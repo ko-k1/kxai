@@ -83,3 +83,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-28 | task | I2 create_image built with [image] config; verified live on a stub images endpoint; images plan complete | used: plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-10-28 | task | command-defined tools built; bash extraction proven by a before/after characterization test; verified live on a stub model | used: plan-change, refactor-safely, verify-change | helped: - | misled: - | changed: -
 - 2026-10-28 | task | synced roadmap, dev trackers, and three stale plan status lines with shipped work through #66; link and agent-file checks green | used: update-docs | helped: - | misled: - | changed: -
+- 2026-10-28 | task | koteli-cli agent inspect prints an agent's card and timeline from graph.node; verified live on a stub model; gate passed | used: L1, plan-change, verify-change | helped: - | misled: - | changed: -

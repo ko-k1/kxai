@@ -243,7 +243,7 @@ task is a unit of work inside a session; only agents create tasks. Planned in
 | `koteli config/trace/log/metrics` | 🟢 Done | Strict config plus text/JSON or NDJSON contracts. |
 | `koteli agent list/kill` | 🟢 Done | Typed daemon operations. |
 | `/undo` command | 🟡 Partial | The TUI takes back the last daemon turn (files through `chat_agent.undo`, then the transcript); the CLI chat has no `/undo`, and undo records live in daemon memory only. |
-| `koteli agent inspect` | ❌ Blocked | No daemon RPC; CLI returns explicit unsupported status rather than placeholder success. |
+| `koteli agent inspect` | 🟢 Done | Prints the agent's card and timeline from the daemon's graph (`graph.node`); `--output json` gives the detail unchanged; an agent the graph does not hold exits 2. |
 
 ## Compaction
 

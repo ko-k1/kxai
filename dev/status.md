@@ -106,8 +106,6 @@ test_command: cargo test --workspace
    `future-directions.md`
 3. **Undo is TUI-only and volatile** — `/undo` takes back daemon turns, but the
    CLI and GUI have none, and records do not survive a daemon restart
-4. **Inspecting agents via CLI** — `koteli agent inspect` has no RPC and returns
-   the documented unsupported exit status
 
 ## Common Commands
 

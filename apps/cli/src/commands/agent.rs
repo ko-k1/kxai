@@ -1,7 +1,9 @@
 use clap::Args;
+use koteli_protocol::{GraphNodeDetail, GraphNodeState, GraphTimelineEntry};
+use koteli_shared::id::AgentId;
 
 use crate::commands::ids::parse_agent_id;
-use crate::error::{CliError, CliResult};
+use crate::error::CliResult;
 use crate::gateway::{AgentGateway, DaemonGateway};
 use crate::output::format::{self, OutputFormat};
 
@@ -25,9 +27,12 @@ pub async fn handle_agent(command: AgentCommand, output: OutputFormat) -> CliRes
             print!("{}", list_agents(&mut gateway, output).await?);
             Ok(())
         }
-        AgentAction::Inspect { agent_id } => Err(CliError::Unsupported(format!(
-            "agent inspect is unsupported: the daemon has no inspect RPC for {agent_id}"
-        ))),
+        AgentAction::Inspect { agent_id } => {
+            let parsed = parse_agent_id(&agent_id)?;
+            let mut gateway = DaemonGateway::connect_current_dir().await?;
+            print!("{}", inspect_agent(&mut gateway, &parsed, output).await?);
+            Ok(())
+        }
         AgentAction::Kill { agent_id } => {
             let parsed = parse_agent_id(&agent_id)?;
             let mut gateway = DaemonGateway::connect_current_dir().await?;
@@ -62,16 +67,116 @@ async fn list_agents(gateway: &mut impl AgentGateway, output: OutputFormat) -> C
     Ok(format::render_table(&["Agent ID"], &rows))
 }
 
+async fn inspect_agent(
+    gateway: &mut impl AgentGateway,
+    agent_id: &AgentId,
+    output: OutputFormat,
+) -> CliResult<String> {
+    let detail = gateway.inspect_agent(agent_id).await?;
+    if output == OutputFormat::Json {
+        return format::render_json(&detail);
+    }
+    Ok(render_detail(&detail))
+}
+
+fn render_detail(detail: &GraphNodeDetail) -> String {
+    let card = &detail.card;
+    let metrics = &card.metrics;
+    let or_dash = |value: &Option<String>| value.clone().unwrap_or_else(|| "-".into());
+    let calls = format!(
+        "{} ({} tokens{})",
+        metrics.model_calls,
+        metrics.tokens,
+        if metrics.estimated { ", estimated" } else { "" }
+    );
+    let mut rows = vec![
+        vec!["Agent ID".into(), card.id.clone()],
+        vec!["Label".into(), card.label.clone()],
+        vec!["Title".into(), card.title.clone()],
+        vec!["Task ID".into(), card.task_id.clone()],
+        vec!["Session".into(), or_dash(&card.session)],
+        vec!["Parent".into(), or_dash(&card.parent_id)],
+        vec!["State".into(), state_label(card.state).into()],
+        vec!["Control".into(), card.control.as_str().into()],
+        vec!["Model".into(), or_dash(&metrics.model)],
+        vec!["Model calls".into(), calls],
+        vec![
+            "Run time".into(),
+            metrics
+                .run_ms
+                .map_or_else(|| "-".into(), |ms| format!("{:.1} s", ms as f64 / 1000.0)),
+        ],
+    ];
+    if let Some(approval) = &card.pending_approval {
+        rows.push(vec!["Waiting for".into(), approval.clone()]);
+    }
+    let mut text = format::render_table(&["Field", "Value"], &rows);
+    text.push_str(&format!("\nTimeline ({})\n", detail.timeline.len()));
+    for entry in &detail.timeline {
+        push_entry(&mut text, entry);
+    }
+    text
+}
+
+fn state_label(state: GraphNodeState) -> &'static str {
+    match state {
+        GraphNodeState::Thinking => "thinking",
+        GraphNodeState::ToolCalling => "tool_calling",
+        GraphNodeState::Completed => "completed",
+        GraphNodeState::Failed => "failed",
+    }
+}
+
+/// One `[kind]` heading line per entry, its text indented below it.
+fn push_entry(text: &mut String, entry: &GraphTimelineEntry) {
+    let (heading, body) = match entry {
+        GraphTimelineEntry::Thinking { text } => ("[thinking]".to_owned(), text.clone()),
+        GraphTimelineEntry::Tool { tool, args, result } => {
+            (format!("[tool] {tool} {args}"), format!("→ {result}"))
+        }
+        GraphTimelineEntry::Output { text } => ("[output]".to_owned(), text.clone()),
+        GraphTimelineEntry::Message { role, text } => {
+            (format!("[message {}]", role.as_str()), text.clone())
+        }
+        GraphTimelineEntry::Control { mode } => {
+            (format!("[control] {}", mode.as_str()), String::new())
+        }
+        GraphTimelineEntry::Approval {
+            call_id,
+            tool,
+            args,
+            state,
+        } => (
+            format!("[approval {}] {tool} {args} ({call_id})", state.as_str()),
+            String::new(),
+        ),
+        GraphTimelineEntry::Settled { failed } => (
+            format!("[settled] {}", if *failed { "failed" } else { "completed" }),
+            String::new(),
+        ),
+    };
+    text.push_str(&heading);
+    text.push('\n');
+    for line in body.lines() {
+        text.push_str("    ");
+        text.push_str(line);
+        text.push('\n');
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
-    use koteli_shared::id::AgentId;
+    use koteli_protocol::{GraphCard, GraphMetrics};
+    use koteli_shared::event::{AgentControlMode, AgentMessageRole, ApprovalState};
 
     use super::*;
+    use crate::error::CliError;
 
     struct FakeAgentGateway {
         agents: Vec<String>,
         killed: Vec<AgentId>,
+        detail: Option<GraphNodeDetail>,
     }
 
     struct FailingAgentGateway;
@@ -86,6 +191,12 @@ mod tests {
             self.killed.push(*agent_id);
             Ok(())
         }
+
+        async fn inspect_agent(&mut self, agent_id: &AgentId) -> CliResult<GraphNodeDetail> {
+            self.detail
+                .clone()
+                .ok_or_else(|| CliError::InvalidInput(format!("graph node {agent_id} not found")))
+        }
     }
 
     #[async_trait]
@@ -97,6 +208,140 @@ mod tests {
         async fn kill_agent(&mut self, _agent_id: &AgentId) -> CliResult<()> {
             Err(CliError::internal(anyhow::anyhow!("broken response")))
         }
+
+        async fn inspect_agent(&mut self, _agent_id: &AgentId) -> CliResult<GraphNodeDetail> {
+            Err(CliError::Unavailable("daemon offline".into()))
+        }
+    }
+
+    fn worker_detail() -> GraphNodeDetail {
+        GraphNodeDetail {
+            next_cursor: 42,
+            card: GraphCard {
+                id: "agent-1".into(),
+                label: "worker".into(),
+                title: "Fix the parser".into(),
+                parent_id: Some("agent-0".into()),
+                task_id: "task-1".into(),
+                session: Some("conversation-1".into()),
+                state: GraphNodeState::Completed,
+                control: AgentControlMode::Running,
+                steerable: true,
+                latest_line: Some("done".into()),
+                pending_approval: Some("write_file src/lib.rs".into()),
+                steps: 2,
+                tool_calls: 1,
+                metrics: GraphMetrics {
+                    model_calls: 3,
+                    tokens: 1234,
+                    estimated: true,
+                    model: Some("stub-model".into()),
+                    run_ms: Some(2_150),
+                },
+            },
+            timeline: vec![
+                GraphTimelineEntry::Message {
+                    role: AgentMessageRole::Task,
+                    text: "Fix the parser".into(),
+                },
+                GraphTimelineEntry::Thinking {
+                    text: "read it first\nthen edit".into(),
+                },
+                GraphTimelineEntry::Tool {
+                    tool: "read_file".into(),
+                    args: "src/lib.rs".into(),
+                    result: "fn main() {}".into(),
+                },
+                GraphTimelineEntry::Control {
+                    mode: AgentControlMode::Paused,
+                },
+                GraphTimelineEntry::Approval {
+                    call_id: "call-7".into(),
+                    tool: "write_file".into(),
+                    args: "src/lib.rs".into(),
+                    state: ApprovalState::Approved,
+                },
+                GraphTimelineEntry::Output {
+                    text: "done".into(),
+                },
+                GraphTimelineEntry::Settled { failed: false },
+            ],
+        }
+    }
+
+    #[tokio::test]
+    async fn inspect_renders_the_card_and_every_timeline_kind() {
+        let mut gateway = FakeAgentGateway {
+            agents: Vec::new(),
+            killed: Vec::new(),
+            detail: Some(worker_detail()),
+        };
+
+        let text = inspect_agent(&mut gateway, &AgentId::new(), OutputFormat::Text)
+            .await
+            .unwrap();
+
+        for expected in [
+            "agent-1",
+            "Fix the parser",
+            "task-1",
+            "conversation-1",
+            "agent-0",
+            "completed",
+            "running",
+            "stub-model",
+            "3 (1234 tokens, estimated)",
+            "2.1 s",
+            "write_file src/lib.rs",
+            "Timeline (7)",
+            "[message task]\n    Fix the parser\n",
+            "[thinking]\n    read it first\n    then edit\n",
+            "[tool] read_file src/lib.rs\n    → fn main() {}\n",
+            "[control] paused\n",
+            "[approval approved] write_file src/lib.rs (call-7)\n",
+            "[output]\n    done\n",
+            "[settled] completed\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn inspect_json_is_the_daemon_detail_unchanged() {
+        let mut gateway = FakeAgentGateway {
+            agents: Vec::new(),
+            killed: Vec::new(),
+            detail: Some(worker_detail()),
+        };
+
+        let json = inspect_agent(&mut gateway, &AgentId::new(), OutputFormat::Json)
+            .await
+            .unwrap();
+
+        let parsed: GraphNodeDetail = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, worker_detail());
+    }
+
+    #[tokio::test]
+    async fn inspect_keeps_not_found_and_unavailable_categories() {
+        let mut missing = FakeAgentGateway {
+            agents: Vec::new(),
+            killed: Vec::new(),
+            detail: None,
+        };
+        let error = inspect_agent(&mut missing, &AgentId::new(), OutputFormat::Text)
+            .await
+            .unwrap_err();
+        assert_eq!(error.exit_status(), 2);
+
+        let error = inspect_agent(
+            &mut FailingAgentGateway,
+            &AgentId::new(),
+            OutputFormat::Text,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.exit_status(), 3);
     }
 
     #[tokio::test]
@@ -105,6 +350,7 @@ mod tests {
         let mut gateway = FakeAgentGateway {
             agents: vec![agent_id.to_string()],
             killed: Vec::new(),
+            detail: None,
         };
 
         let output = list_agents(&mut gateway, OutputFormat::Text).await.unwrap();

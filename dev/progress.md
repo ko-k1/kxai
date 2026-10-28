@@ -69,7 +69,7 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | `task list` / `status` / `cancel` / `retry` | ✅ done | Typed gateway operations with validated IDs and text/JSON output |
 | `config` / `trace` / `log` / `metrics` | ✅ done | Strict config, typed status, text or JSON/NDJSON |
 | `agent list` / `kill` | ✅ done | Typed daemon operations |
-| `agent inspect` | blocked by missing RPC | Returns explicit unsupported status instead of placeholder success |
+| `agent inspect` | ✅ done | Card and timeline from the daemon's graph (`graph.node`), text or JSON |
 | CLI contract tests | ✅ done | Parser/help snapshot, fake gateways, config conformance, binary smoke tests, stable exit codes |
 
 ### TUI — koteli (85%)

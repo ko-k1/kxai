@@ -14,6 +14,11 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **`koteli-cli agent inspect <agent-id>` works** (`apps/cli/src/commands/agent.rs`): it prints the
+  agent's card (task, session, parent, state, control, model, calls and tokens, run time, pending
+  approval) and its timeline from the daemon's graph (`graph.node`), or with `--output json` the
+  detail as the daemon sent it. It used to exit 4 (unsupported); an agent the graph does not hold
+  exits 2.
 - **Operators declare their own tools** (`crates/infrastructure/src/tools/command_tool.rs`):
   each `[[command_tool]]` entry in `koteli.toml` (name, description, a bare `program`, an `args`
   template with `{parameter}` placeholders, string `parameters`, `timeout_secs`, `destructive`)
