@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use koteli_core::authority::Authority;
+use koteli_core::authority::{Authority, Grant, Role};
+use koteli_core::handoff::{HandoffLedger, HandoffRepository};
 use koteli_core::repository::{Repository, WorkspaceRepository};
 use koteli_core::tool::Tool;
 use koteli_infrastructure::repository::CapabilityEnforcer;
@@ -14,10 +15,13 @@ pub(crate) struct PreparedCodeRepository {
     /// The worker's private overlay beneath its capability checks, so
     /// read-only views such as the code graph see the worker's own edits.
     pub(crate) workspace: Arc<WorkspaceRepository>,
+    /// The files the worker handed to children, when it may spawn them.
+    pub(crate) handoff: Option<Arc<HandoffLedger>>,
 }
 
 /// The worker's repository, checked against the file grants of the
-/// `authority` the system compiled for it.
+/// `authority` the system compiled for it and, when it may spawn, against
+/// the files it handed off.
 pub(crate) fn prepare_code_repository(
     base: Arc<dyn Repository>,
     task: &Task,
@@ -25,11 +29,22 @@ pub(crate) fn prepare_code_repository(
 ) -> PreparedCodeRepository {
     let permissions = task.tool_permissions;
     let workspace = Arc::new(WorkspaceRepository::new(base));
-    let repository: Arc<dyn Repository> = Arc::new(CapabilityEnforcer::new(
+    let mut repository: Arc<dyn Repository> = Arc::new(CapabilityEnforcer::new(
         workspace.clone() as Arc<dyn Repository>,
         authority.agent,
         authority.file_capabilities(),
     ));
+    let handoff = authority
+        .grants
+        .contains(&Grant::Spawn(Role::Implementer))
+        .then(|| Arc::new(HandoffLedger::default()));
+    if let Some(ledger) = &handoff {
+        repository = Arc::new(HandoffRepository::new(
+            repository,
+            authority.agent,
+            ledger.clone(),
+        ));
+    }
     let writable_paths = if permissions.write {
         task.writable_paths()
     } else {
@@ -41,6 +56,7 @@ pub(crate) fn prepare_code_repository(
         repository,
         tools,
         workspace,
+        handoff,
     }
 }
 
@@ -119,5 +135,34 @@ mod tests {
             .unwrap();
         let tool_names: Vec<_> = prepared.tools.iter().map(|tool| tool.def().name).collect();
         assert_eq!(tool_names, vec!["edit_file", "write_file"]);
+        assert!(prepared.handoff.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_worker_that_may_spawn_cannot_write_what_it_handed_off() {
+        let mut task = task(ToolPermissions::default());
+        task.context_refs[0].id = "src/".into();
+        let plan = execution_plan::compile(&task, &Coupling::unknown());
+        let prepared = prepare_code_repository(
+            Arc::new(InMemoryRepository::new()),
+            &task,
+            &Authority::compile(&task, &plan, AgentId::new()),
+        );
+        let ledger = prepared.handoff.expect("a directory worker may spawn");
+
+        ledger.hand_off(&["src/a.rs".into()]).unwrap();
+
+        assert!(
+            prepared
+                .repository
+                .write_file(Path::new("src/a.rs"), b"a")
+                .await
+                .is_err()
+        );
+        prepared
+            .repository
+            .write_file(Path::new("src/b.rs"), b"b")
+            .await
+            .unwrap();
     }
 }

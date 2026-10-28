@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 use koteli_agents::coordinator::{CoordinatorAgent, CoordinatorBuildError};
 use koteli_agents::{
-    CodeBehaviorFactory, CodeModelContext, CodeWorkerBuildError, CodeWorkerInput,
+    CodeBehaviorFactory, CodeModelContext, CodeWorkerBuildError, CodeWorkerInput, SpawnSubtask,
     build_code_system_prompt,
 };
 use koteli_core::agent::{AgentBehavior, AgentProfile, BehaviorCreationError, BehaviorFactory};
@@ -302,7 +302,17 @@ impl ApplicationBehaviorFactory {
             system_prompt,
             resolved.context_window,
         );
-        let tools = self.worker_tools(task, &prepared);
+        let mut tools = self.worker_tools(task, &prepared);
+        // WHY only with a ledger: the repository refuses the parent's writes
+        // to what it handed off only when it checks them against one.
+        if let (Some(ledger), Some(runtime)) = (&prepared.handoff, self.runtime.get()) {
+            tools.push(Arc::new(SpawnSubtask::new(
+                task.clone(),
+                agent_id,
+                Arc::new(runtime.clone()),
+                ledger.clone(),
+            )));
+        }
         let input = CodeWorkerInput::new(task.clone(), agent_id, prepared.repository, tools, model);
         let input = match self.code_map(task).await {
             Some(code_map) => input.with_code_map(code_map),
@@ -1002,6 +1012,147 @@ mod tests {
         })
         .await
         .expect("single-worker coordinator deadlocked");
+
+        runtime_handle.shutdown().await.unwrap();
+        runtime_task.await.unwrap();
+    }
+
+    /// Plays a directory worker that hands `src/a.rs` to a sub-agent, then
+    /// tries to write it itself and writes `src/b.rs`; and the sub-agent,
+    /// which writes `src/a.rs`. Keeps every tool result the parent saw.
+    #[derive(Default)]
+    struct SpawningWorker {
+        parent_saw: std::sync::Mutex<Vec<String>>,
+    }
+
+    #[async_trait::async_trait]
+    impl koteli_core::model::SamplingBackend for SpawningWorker {
+        async fn think(
+            &self,
+            conversation: koteli_core::model::Conversation,
+        ) -> Result<koteli_core::model::Response, koteli_shared::error::LLMError> {
+            use koteli_core::model::{MessageRole, Response, ToolCall};
+
+            let call = |name: &str, args: serde_json::Value| ToolCall {
+                id: format!("call_{name}_{}", args["path"].as_str().unwrap_or("spawn")),
+                name: name.into(),
+                args,
+            };
+            let results: Vec<String> = conversation
+                .messages
+                .iter()
+                .filter(|message| message.role == MessageRole::Tool)
+                .map(|message| message.content.clone())
+                .collect();
+            let parent = conversation
+                .tools
+                .iter()
+                .any(|tool| tool.name == "spawn_subtask");
+            let tool_calls = match (parent, results.len()) {
+                (true, 0) => vec![call(
+                    "spawn_subtask",
+                    serde_json::json!({"description": "write a", "targets": ["src/a.rs"]}),
+                )],
+                (true, 1) => vec![
+                    call(
+                        "write_file",
+                        serde_json::json!({"path": "src/a.rs", "content": "parent\n"}),
+                    ),
+                    call(
+                        "write_file",
+                        serde_json::json!({"path": "src/b.rs", "content": "parent\n"}),
+                    ),
+                ],
+                (false, 0) => vec![call(
+                    "write_file",
+                    serde_json::json!({"path": "src/a.rs", "content": "child\n"}),
+                )],
+                _ => Vec::new(),
+            };
+            if parent {
+                *self.parent_saw.lock().unwrap() = results;
+            }
+            Ok(Response {
+                content: if tool_calls.is_empty() { "done" } else { "" }.into(),
+                reasoning: String::new(),
+                reasoning_signature: None,
+                provider_state: None,
+                token_usage: 10,
+                usage: Default::default(),
+                tool_calls,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_directory_worker_hands_a_file_to_a_sub_agent_on_one_runtime_slot() {
+        let base = Arc::new(InMemoryRepository::new());
+        for path in ["src/a.rs", "src/b.rs"] {
+            base.write_file(Path::new(path), b"seed\n").await.unwrap();
+        }
+        let repository: Arc<dyn Repository> = base;
+        let model = Arc::new(SpawningWorker::default());
+        let factory = Arc::new(ApplicationBehaviorFactory::with_profiles_and_context(
+            model.clone(),
+            repository.clone(),
+            "scripted".into(),
+            "scripted".into(),
+            None,
+            Some(32_000),
+            HashMap::new(),
+        ));
+        let mut runtime = runtime_for(factory.clone(), repository.clone());
+        let runtime_handle = runtime.handle();
+        factory.install_runtime(runtime_handle.clone()).unwrap();
+        let runtime_task = tokio::spawn(async move { runtime.run().await });
+        let mut parent = task(&["src/"]);
+        // WHY more than the default: a worker counts its whole prompt, and
+        // the sub-agent gets half of this.
+        parent.budget.max_tokens = 100_000;
+        let parent_id = parent.id;
+
+        runtime_handle.submit_task(parent).await.unwrap();
+        let snapshot = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let snapshot = runtime_handle.snapshot().await.unwrap();
+                if snapshot
+                    .task(parent_id)
+                    .is_some_and(|task| task.state.is_terminal())
+                {
+                    break snapshot;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("a parent waiting on its sub-agent deadlocked one slot");
+
+        assert_eq!(snapshot.task(parent_id).unwrap().state, TaskState::Merged);
+        let children: Vec<_> = snapshot
+            .tasks()
+            .values()
+            .filter(|task| task.parent == Some(parent_id))
+            .collect();
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].state, TaskState::Merged);
+        assert_eq!(
+            children[0].writable_paths(),
+            vec![std::path::PathBuf::from("src/a.rs")]
+        );
+        let saw = model.parent_saw.lock().unwrap().clone();
+        assert!(saw[0].contains("ended Merged for src/a.rs"), "{saw:?}");
+        assert!(
+            saw.iter()
+                .any(|result| result.contains("Write denied: src/a.rs")),
+            "{saw:?}"
+        );
+        for (path, content) in [("src/a.rs", "child\n"), ("src/b.rs", "parent\n")] {
+            assert_eq!(
+                repository.read_file(Path::new(path)).await.unwrap(),
+                content.as_bytes(),
+                "{path}"
+            );
+        }
 
         runtime_handle.shutdown().await.unwrap();
         runtime_task.await.unwrap();

@@ -103,17 +103,44 @@ pub enum AuthorityError {
     Expired { agent: AgentId, at: DateTime<Utc> },
     #[error("the child needs {grant}, which its parent does not hold")]
     Widens { grant: String },
+    #[error("the child would be {depth} tasks deep; at most {MAX_TASK_DEPTH} are allowed")]
+    TooDeep { depth: usize },
 }
+
+/// The most tasks one chain of parents and children may hold, counting the
+/// task a chat delegated.
+///
+/// WHY a bound the runtime checks: a spawned child may spawn in turn, so
+/// without one a chain of agents could grow until it exhausts the budget
+/// that started it (Roadmap 4.1).
+pub const MAX_TASK_DEPTH: usize = 3;
 
 impl Authority {
     /// The authority of `agent` running `task` under `plan`.
     ///
     /// The task's scope gives the file and tool grants; the plan gives the
-    /// role, and only a manager may spawn implementers for its steps.
+    /// role. A manager may spawn implementers for its steps, and so may an
+    /// implementer whose step writes a directory.
+    ///
+    /// WHY a directory: the system cannot split it into files without
+    /// knowing which ones the change needs, so the implementer that finds
+    /// out may hand some of them to children (Roadmap 4.1). A step of named
+    /// files was already split as far as their coupling allows.
     pub fn compile(task: &Task, plan: &ExecutionPlan, agent: AgentId) -> Self {
         let (role, spawn) = match plan.runs_as() {
             ExecutionShape::Coordinator => (Role::Manager, Some(Grant::Spawn(Role::Implementer))),
-            ExecutionShape::Worker => (Role::Implementer, None),
+            ExecutionShape::Worker => {
+                let directory = task.tool_permissions.write
+                    && plan
+                        .steps
+                        .iter()
+                        .flat_map(|step| &step.writes)
+                        .any(|target| is_directory(target));
+                (
+                    Role::Implementer,
+                    directory.then_some(Grant::Spawn(Role::Implementer)),
+                )
+            }
         };
         let mut grants = scope_grants(task);
         grants.extend(spawn);
@@ -215,10 +242,14 @@ fn scope_grants(task: &Task) -> Vec<Grant> {
     grants
 }
 
+fn is_directory(target: &str) -> bool {
+    target == "." || target.ends_with(['/', '\\'])
+}
+
 fn resource_pattern(id: &str) -> ResourcePattern {
     if id == "." {
         ResourcePattern("**".into())
-    } else if id.ends_with(['/', '\\']) {
+    } else if is_directory(id) {
         ResourcePattern(format!("{id}*"))
     } else {
         ResourcePattern(id.to_string())
@@ -272,7 +303,54 @@ mod tests {
         };
         let worker = Authority::compile(&one, &compile(&one, &Coupling::unknown()), AgentId::new());
         assert_eq!(worker.role, Role::Implementer);
-        assert_eq!(shown(&worker), vec!["write:src/*", "execute"]);
+        assert_eq!(
+            shown(&worker),
+            vec!["write:src/*", "execute", "spawn:implementer"]
+        );
+    }
+
+    #[test]
+    fn only_an_implementer_of_a_directory_may_spawn() {
+        for (targets, spawns) in [
+            (&["src/"][..], true),
+            (&["."], true),
+            (&["src/a.rs"], false),
+        ] {
+            let one = task(targets);
+            let worker =
+                Authority::compile(&one, &compile(&one, &Coupling::unknown()), AgentId::new());
+            assert_eq!(
+                worker.grants.contains(&Grant::Spawn(Role::Implementer)),
+                spawns,
+                "{targets:?}"
+            );
+        }
+
+        let mut read_only = task(&["src/"]);
+        read_only.tool_permissions.write = false;
+        let reader = Authority::compile(
+            &read_only,
+            &compile(&read_only, &Coupling::unknown()),
+            AgentId::new(),
+        );
+        assert!(!reader.grants.contains(&Grant::Spawn(Role::Implementer)));
+    }
+
+    #[test]
+    fn a_directory_implementer_admits_a_file_inside_it_only() {
+        let one = task(&["src/"]);
+        let worker = Authority::compile(&one, &compile(&one, &Coupling::unknown()), AgentId::new());
+
+        assert_eq!(
+            worker.admits_child(&task(&["src/a.rs"]), Utc::now()),
+            Ok(())
+        );
+        assert_eq!(
+            worker.admits_child(&task(&["docs/a.md"]), Utc::now()),
+            Err(AuthorityError::Widens {
+                grant: "write:docs/a.md".into()
+            })
+        );
     }
 
     #[test]
