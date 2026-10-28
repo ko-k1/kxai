@@ -80,12 +80,13 @@ concrete adapters stay outside `koteli-agents`.
 
 ## Coordinator behavior
 
-`ApplicationBehaviorFactory` routes a task by the deterministic policy in
-`koteli_core::task_policy` ([adaptive orchestration](../core/adaptive-orchestration.md#what-exists-today)):
-several distinct writable paths go to a `CoordinatorAgent` unless the code
-graph shows one target calling code another defines, in which case one
-worker changes them together. Shared read-only contexts and execution settings are
-copied to each one-writable-path child.
+`ApplicationBehaviorFactory` routes a task by its execution plan
+(`koteli_core::execution_plan`, [adaptive orchestration](../core/adaptive-orchestration.md#what-exists-today)):
+a plan of several steps goes to a `CoordinatorAgent`, which submits one child
+per step. A step is a group of targets the code graph shows calling one
+another, so a child may write several targets; a target with no call to or
+from the others is a step of its own. Shared read-only contexts and execution
+settings are copied to each child.
 
 The coordinator queries reliable runtime snapshots every 50 ms. Observation
 event delivery is not part of its correctness path. It fails on an incomplete

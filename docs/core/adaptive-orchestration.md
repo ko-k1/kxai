@@ -11,8 +11,9 @@ reading_order: 13
 
 Status: **Partial — the orchestration direction accepted by
 [ADR-0013](../adr/0013-adaptive-orchestration.md); AO1 (task brief and
-rule-based risk) and AO2's rule-based policy are built; the LLM gateway is
-not** as of 2026-10-28. [What exists today](#what-exists-today)
+rule-based risk), AO2's rule-based policy, and AO3's execution plans on
+today's worker and coordinator are built; the LLM gateway is not** as of
+2026-10-28. [What exists today](#what-exists-today)
 lists the substrate it builds on, and [`dev/gaps.md`](../../dev/gaps.md#adaptive-orchestration-adr-0013)
 tracks each slice.
 
@@ -166,7 +167,7 @@ risks change it.
 
 | Component | Owns | Built on today |
 |---|---|---|
-| AOE / policy engine | mode selection, policies, plan generation, re-evaluation conditions | `koteli_core::task_policy` (mode selection only) |
+| AOE / policy engine | mode selection, policies, plan generation, re-evaluation conditions | `koteli_core::task_policy` (mode selection) and `execution_plan` (steps) |
 | Context & evidence system | project structure, dependencies, outcomes, logs, snapshots, provenance | code graph, worker code map ([Context Compiler](../semantic/context-compiler.md) first slice), event journal |
 | Agent runtime | root and specialist agents, model choice, tools, A2A transport | runtime, scheduler, event bus, chat turns, `CodeWorkerAgent`, `CoordinatorAgent` |
 | Verification & state supervisor | state transitions, verification, budgets, retries, stop conditions, completion | `WorkflowDriver`, validation pipeline, `TaskBudget`, retries |
@@ -228,25 +229,37 @@ or replanned.
   reads the risk. Not covered: reversibility and external effects, and
   ambiguity in a description.
 - **Policy (AO2)** — `koteli_core::task_policy::decide` picks the mode from
-  the task's distinct writable targets, how they are coupled, and its risk;
-  `ApplicationBehaviorFactory` (`crates/application/src/agent/factory.rs`)
-  runs the decision and logs it (`execution mode decided`, with mode, shape,
-  reasons, and unresolved questions). The first matching rule wins:
+  the task's distinct writable targets, how they are coupled, and its risk.
+  Targets joined by a chain of call edges form a **group**. The first
+  matching rule wins:
 
   | Rule | Mode | Runs as |
   |---|---|---|
   | At most one writable target | Single | one `CodeWorkerAgent` |
-  | A target calls code another target defines | Single | one `CodeWorkerAgent` |
-  | High risk ([AO1](#what-exists-today)) | Full Orchestrated | `CoordinatorAgent`, until AO3/AO7 build the mode |
-  | Otherwise | Small Multi-Agent | `CoordinatorAgent`, one child per target |
+  | All targets form one group | Single | one `CodeWorkerAgent` |
+  | High risk ([AO1](#what-exists-today)) | Full Orchestrated | `CoordinatorAgent`, until AO7 builds the mode |
+  | Otherwise | Small Multi-Agent | `CoordinatorAgent`, one child per group |
 
   Coupling comes from the code graph (`CodeGraphService::target_coupling`):
-  confidently matched call edges between definitions in two target `.rs`
-  files; tests and method calls matched by name alone do not count. It is
-  `Unknown` for directory, non-Rust, or unindexed targets, a graph that is
-  not refreshed within 1 s, or no graph — and an unknown coupling is recorded
-  as unresolved, the input the LLM gateway will answer. Not covered: the
-  gateway itself, type-only dependencies, and coupling of non-Rust targets.
+  every confidently matched call edge between definitions in two target
+  `.rs` files; tests and method calls matched by name alone do not count.
+  It is complete only when every target is an indexed `.rs` file and the
+  graph refreshed within 1 s; an incomplete coupling is recorded as
+  unresolved, the input the LLM gateway will answer, and a target with no
+  edge keeps a group of its own. Not covered: the gateway itself, type-only
+  dependencies, and coupling of non-Rust targets.
+- **Execution plans (AO3)** — `koteli_core::execution_plan::compile` turns
+  the decision into steps: one step with every target for Single, one step
+  per group otherwise, in path order. `ApplicationBehaviorFactory`
+  (`crates/application/src/agent/factory.rs`) logs the plan (`execution plan
+  compiled`, with mode, shape, steps, reasons, and unresolved questions) and
+  runs a one-step plan on a worker; `CoordinatorAgent` runs one child per
+  step, refusing a plan whose steps do not cover each writable target
+  exactly once. For `[lib.rs, parser.rs, util.rs]` where `lib.rs` calls
+  `parser.rs`, the children write `[lib.rs, parser.rs]` and `[util.rs]`. Steps
+  carry only their targets: roles, per-step permissions, budgets, and stop
+  conditions beyond "a failed child cancels its siblings" wait for AO4, AO6,
+  and AO7.
 - **Permissions** — `ToolPermissions { read, write, bash, web }` per profile
   and task, plus the task's writable paths; no spawn or approve grant, no
   expiry, no revocation.

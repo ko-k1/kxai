@@ -47,9 +47,10 @@ The current worker tool catalog does not expose deletion or rename. The core
 `WorkspaceView` and filesystem repository support validated delete changes;
 rename is explicitly unsupported.
 
-When the routing policy runs a task with several distinct writable paths on
-a coordinator ([adaptive orchestration](adaptive-orchestration.md#what-exists-today)),
-`CoordinatorAgent` creates one writable child per path and waits on reliable runtime snapshots. The parent
+When a task's execution plan has several steps
+([adaptive orchestration](adaptive-orchestration.md#what-exists-today)),
+`CoordinatorAgent` creates one child per step, writing that step's group of
+targets, and waits on reliable runtime snapshots. The parent
 yields scheduler execution capacity while waiting, so its children can run at
 a concurrency limit of one. Failed children cancel unfinished siblings; an
 incomplete outcome snapshot cannot be treated as success.
