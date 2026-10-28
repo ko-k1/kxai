@@ -1,6 +1,6 @@
 # Ask owns its tasks
 
-Status: proposed — 2026-10-26
+Status: complete — 2026-10-26 (merged in #42)
 
 ## Goal
 

@@ -1,6 +1,6 @@
 # Scripted ask: one chat turn through the daemon
 
-Status: proposed — 2026-10-26
+Status: complete — 2026-10-26 (merged in #41)
 
 ## Goal
 
