@@ -11,8 +11,8 @@ reading_order: 13
 
 Status: **Partial — the orchestration direction accepted by
 [ADR-0013](../adr/0013-adaptive-orchestration.md); AO1 (task brief and
-rule-based risk), AO2's rule-based policy, and AO3's execution plans on
-today's worker and coordinator are built; the LLM gateway is not** as of
+rule-based risk), AO2's rule-based policy and its LLM gateway, and AO3's
+execution plans on today's worker and coordinator are built** as of
 2026-10-28. [What exists today](#what-exists-today)
 lists the substrate it builds on, and [`dev/gaps.md`](../../dev/gaps.md#adaptive-orchestration-adr-0013)
 tracks each slice.
@@ -235,6 +235,7 @@ or replanned.
 
   | Rule | Mode | Runs as |
   |---|---|---|
+  | A step of its parent's plan (`task.parent` set) | Single | one `CodeWorkerAgent` |
   | At most one writable target | Single | one `CodeWorkerAgent` |
   | All targets form one group | Single | one `CodeWorkerAgent` |
   | High risk ([AO1](#what-exists-today)) | Full Orchestrated | `CoordinatorAgent`, until AO7 builds the mode |
@@ -245,9 +246,26 @@ or replanned.
   `.rs` files; tests and method calls matched by name alone do not count.
   It is complete only when every target is an indexed `.rs` file and the
   graph refreshed within 1 s; an incomplete coupling is recorded as
-  unresolved, the input the LLM gateway will answer, and a target with no
-  edge keeps a group of its own. Not covered: the gateway itself, type-only
-  dependencies, and coupling of non-Rust targets.
+  unresolved, and a target with no edge keeps a group of its own. Not
+  covered: type-only dependencies and structural coupling of non-Rust
+  targets.
+- **LLM gateway (AO2b)** — when a decision is unresolved and the task has at
+  most 12 targets, `ApplicationBehaviorFactory` asks the task's own model one
+  question (`crates/application/src/agent/policy_gateway.rs`): which targets
+  must change together. The task's description, criteria, constraints, and
+  target paths go as untrusted data, plus the first 2,048 characters of each
+  target only when the task may read. The answer is JSON — groups,
+  uncertainty, rationale, recommended mode, missing information — and
+  `task_policy::decide_with_answer` uses only its groups, to join the task's
+  own targets; it can never add targets, split what the code graph coupled,
+  or change grants or risk. An answer with high uncertainty, a malformed
+  answer, a provider error, or no answer within 20 s leaves the question
+  unresolved. The recommended mode is logged, never applied. Children never
+  ask: the parent's plan already grouped them, so a second, different answer
+  cannot re-split a group. The daemon log line `execution plan compiled`
+  carries the outcome (`gateway=answered (low uncertainty, recommends
+  single): …`). Not covered: gateway tokens counting against the task's
+  budget, and questions other than coupling.
 - **Execution plans (AO3)** — `koteli_core::execution_plan::compile` turns
   the decision into steps: one step with every target for Single, one step
   per group otherwise, in path order. `ApplicationBehaviorFactory`
@@ -274,14 +292,12 @@ or replanned.
   content checks run (UTF-8, source policy, semantic). Task states record
   execution (`Passed`, `Merged`), not verification.
 - **Adaptation** — none; the policy decides once, when the task's behavior
-  is built.
+  is built, and the gateway is asked at most once per task.
 
 ## Open questions
 
 - The root of a delegated task's subtree: the session's chat agent for the
   whole tree, or a lead agent per task that reports to it.
-- The task descriptor's schema, the policy table, and the LLM gateway's
-  answer schema (AO1–AO2 define them).
 - How typed capabilities replace `ToolPermissions` on the persisted `Task`
   (a compatibility change with a migration guide).
 - Which non-code checks give a non-Rust proposal real verification.

@@ -14,6 +14,13 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **An LLM gateway answers what the routing rules cannot** (ADR-0013 slice AO2b;
+  `crates/application/src/agent/policy_gateway.rs`): when the code graph cannot tell whether a
+  task's targets are coupled (non-Rust or unindexed files), the task's model is asked once, with a
+  20 s limit, which targets must change together. The policy uses the answer only to put the
+  task's own targets in one step, and ignores an answer with high uncertainty. With the offline
+  `mock` provider the answer does not parse and routing is unchanged. A coordinator's child now
+  always runs its step on one worker. The `execution plan compiled` log line gains `gateway`.
 - **Execution plans group coupled targets** (ADR-0013 slice AO3; `crates/core/src/execution_plan.rs`):
   a multi-target task compiles to steps, each a group of targets the code graph shows calling one
   another, and the coordinator runs one child per step. A task where only some targets are coupled
