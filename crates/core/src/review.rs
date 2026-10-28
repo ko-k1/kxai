@@ -8,6 +8,7 @@
 //! `VERIFIED` (see [`crate::verification::assess`]).
 
 use koteli_shared::event::FileChange;
+use koteli_shared::task::{RiskAssessment, RiskFactor};
 use serde::Deserialize;
 
 use crate::validation::ValidationResult;
@@ -176,12 +177,74 @@ pub fn skipped(reason: impl Into<String>) -> ValidationResult {
     ValidationResult::skipped(REVIEW_CHECK, false, reason)
 }
 
+const SECURITY_CHECKS: &[&str] = &[
+    "[security] No secret, password, token, or private key is written into source, logs, or \
+     error messages.",
+    "[security] Authentication and authorization checks are not removed or weakened.",
+];
+
+const PERSISTED_FORMAT_CHECKS: &[&str] = &[
+    "[persisted format] Data written before the change can still be read after it; a migration \
+     adds or transforms, never silently drops.",
+];
+
+/// The checks a specialist would add for what made `risk` high: security
+/// checks for a security-sensitive target, data compatibility for a
+/// persisted format; each kind once however many targets raised it.
+///
+/// WHY system-written: the delegator's criteria say what the change must
+/// do; these say what a change of this kind must not break, and they are
+/// reviewed even when nobody asked (ADR-0013, AO7).
+pub fn specialist_checks(risk: &RiskAssessment) -> Vec<String> {
+    let has = |kind: fn(&RiskFactor) -> bool| risk.factors.iter().any(kind);
+    let mut checks = Vec::new();
+    if has(|factor| matches!(factor, RiskFactor::SecuritySensitive(_))) {
+        checks.extend(SECURITY_CHECKS.iter().map(|check| (*check).to_owned()));
+    }
+    if has(|factor| matches!(factor, RiskFactor::PersistedFormat(_))) {
+        checks.extend(
+            PERSISTED_FORMAT_CHECKS
+                .iter()
+                .map(|check| (*check).to_owned()),
+        );
+    }
+    checks
+}
+
 #[cfg(test)]
 mod tests {
     use koteli_shared::event::ChangeType;
 
     use super::*;
     use crate::validation::ValidationStatus;
+
+    #[test]
+    fn each_high_risk_factor_kind_adds_its_checks_once() {
+        let checks = |factors: Vec<RiskFactor>| {
+            specialist_checks(&RiskAssessment::from_factors(factors))
+                .iter()
+                .map(|check| check.split(']').next().unwrap_or_default().to_owned() + "]")
+                .collect::<Vec<_>>()
+        };
+        let security = || RiskFactor::SecuritySensitive("src/auth/session.rs".into());
+        let persisted = || RiskFactor::PersistedFormat("db/migrations/001.sql".into());
+
+        assert_eq!(checks(vec![security()]), ["[security]", "[security]"]);
+        assert_eq!(checks(vec![persisted()]), ["[persisted format]"]);
+        assert_eq!(
+            checks(vec![security(), persisted(), security()]),
+            ["[security]", "[security]", "[persisted format]"],
+            "several targets of one kind add its checks once"
+        );
+        assert!(
+            checks(vec![
+                RiskFactor::BuildOrRelease("Cargo.toml".into()),
+                RiskFactor::BroadScope("src/".into()),
+            ])
+            .is_empty(),
+            "elevated factors are not reviewed"
+        );
+    }
 
     fn criteria() -> Vec<String> {
         vec![

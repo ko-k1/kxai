@@ -109,9 +109,10 @@ impl ReviewingPipeline {
     }
 
     async fn review(&self, workspace: &WorkspaceView, task: &Task) -> ValidationResult {
-        let criteria = &task.brief.acceptance_criteria;
-        if criteria.is_empty() {
-            return review::skipped("no acceptance criteria to review against");
+        if checks_for(task).is_empty() {
+            return review::skipped(
+                "no acceptance criteria or specialist checks to review against",
+            );
         }
         let Some(models) = self.models.get() else {
             return review::skipped("no reviewer model is installed");
@@ -136,7 +137,7 @@ impl ReviewingPipeline {
         task: &Task,
         model: &dyn SamplingBackend,
     ) -> ValidationResult {
-        let criteria = &task.brief.acceptance_criteria;
+        let criteria = checks_for(task);
         let conversation = Conversation::new(
             Some(SYSTEM_PROMPT.into()),
             vec![Message::untrusted_user(
@@ -150,7 +151,7 @@ impl ReviewingPipeline {
             Ok(Err(error)) => return review::skipped(format!("the reviewer failed: {error}")),
             Ok(Ok(response)) => response.content,
         };
-        match review::parse(&answer, criteria) {
+        match review::parse(&answer, &criteria) {
             Ok(findings) => review::check(&review::ground(findings, workspace.changes())),
             Err(error) => review::skipped(format!("the reviewer's {error}")),
         }
@@ -162,7 +163,7 @@ impl ReviewingPipeline {
     /// implementer's account of it.
     async fn question(&self, workspace: &WorkspaceView, task: &Task) -> String {
         let mut question = format!("Task: {}\n\nAcceptance criteria:\n", task.description);
-        for (index, criterion) in task.brief.acceptance_criteria.iter().enumerate() {
+        for (index, criterion) in checks_for(task).iter().enumerate() {
             question.push_str(&format!("{}. {criterion}\n", index + 1));
         }
         if !task.brief.constraints.is_empty() {
@@ -187,6 +188,15 @@ impl ReviewingPipeline {
         }
         question
     }
+}
+
+/// What the review checks: the delegator's acceptance criteria, then the
+/// specialist checks for what made the task high-risk, numbered in that
+/// order for the reviewer.
+fn checks_for(task: &Task) -> Vec<String> {
+    let mut checks = task.brief.acceptance_criteria.clone();
+    checks.extend(review::specialist_checks(&task.brief.risk));
+    checks
 }
 
 #[async_trait]
@@ -378,8 +388,10 @@ mod tests {
 
     #[tokio::test]
     async fn the_reviewer_sees_the_task_and_the_change_but_never_the_reasoning() {
-        let model =
-            ScriptedBackend::answering("{\"findings\": [{\"index\": 1, \"verdict\": \"met\"}]}");
+        let model = ScriptedBackend::answering(
+            "{\"findings\": [{\"index\": 1, \"verdict\": \"met\"}, \
+             {\"index\": 2, \"verdict\": \"met\"}, {\"index\": 3, \"verdict\": \"met\"}]}",
+        );
         let (pipeline, models) = pipeline(model);
 
         let report = pipeline
@@ -397,12 +409,17 @@ mod tests {
         assert_eq!(review.status, ValidationStatus::Passed);
         assert_eq!(
             review.message.as_deref(),
-            Some("1 of 1 criteria met; reviewed by profile reviewer (scripted)")
+            Some("3 of 3 criteria met; reviewed by profile reviewer (scripted)"),
+            "the security target adds two specialist checks"
         );
         let seen = models.model.seen.lock().unwrap();
         let question = &seen[0].messages[0].content;
         assert!(
-            question.contains("1. a session older than an hour is rejected"),
+            question.contains("1. a session older than an hour is rejected\n2. [security]"),
+            "the specialist checks follow the delegator's criteria: {question}"
+        );
+        assert!(
+            question.contains("3. [security] Authentication"),
             "{question}"
         );
         assert!(
@@ -426,6 +443,38 @@ mod tests {
 
         assert!(review_of(&report).is_none());
         assert_eq!(models.asked.load(Ordering::SeqCst), 0, "no model call");
+    }
+
+    #[tokio::test]
+    async fn without_criteria_a_high_risk_change_is_reviewed_on_its_specialist_checks() {
+        const LEAK: &str = "{\"findings\": [{\"index\": 1, \"verdict\": \"unmet\", \"file\": \
+            \"src/auth/session.rs\", \"quote\": \"log::info!(\\\"token={token}\\\");\", \
+            \"reason\": \"logs the session token\"}, {\"index\": 2, \"verdict\": \"met\"}]}";
+        let (pipeline, models) = pipeline(ScriptedBackend::answering(LEAK));
+
+        let report = pipeline
+            .validate(
+                &workspace("src/auth/session.rs", "log::info!(\"token={token}\");\n"),
+                &task("src/auth/session.rs", &[]),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            models.asked.load(Ordering::SeqCst),
+            1,
+            "reviewed without criteria"
+        );
+        let review = review_of(&report).unwrap();
+        assert_eq!(review.status, ValidationStatus::Failed);
+        assert!(!review.is_hard);
+        assert!(
+            review.message.as_deref().is_some_and(|message| {
+                message.starts_with("criterion not met: [security] No secret")
+                    && message.contains("logs the session token")
+            }),
+            "{review:?}"
+        );
     }
 
     #[tokio::test]
