@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use koteli_core::completion_gate::GATE_CHECK;
 use koteli_core::state_delta::EvidenceRef;
 use koteli_core::verification::{Verification, VerificationState, assess};
 use koteli_shared::context::truncate_chars;
@@ -239,7 +240,12 @@ pub(super) fn render(
     if let Some(line) = checks_line(settled, prefix) {
         sections.push(line);
     }
-    sections.extend(verification_lines(&verification, brief, merged));
+    sections.extend(verification_lines(
+        &verification,
+        brief,
+        merged,
+        gate_of(settled),
+    ));
     sections.extend(followed_lines(&story.followed, prefix));
     if story.model_turns > 0 || story.tool_calls > 0 || story.tokens > 0 {
         sections.push(format!(
@@ -341,7 +347,12 @@ fn verification_of(settled: &Settled) -> Verification {
 /// WHY: the state is the system's, from recorded checks (ADR-0013, AO6); a
 /// high-risk change that merged on partial evidence must say so plainly,
 /// and acceptance criteria are text no check evaluates.
-fn verification_lines(verification: &Verification, brief: &TaskBrief, merged: bool) -> Vec<String> {
+fn verification_lines(
+    verification: &Verification,
+    brief: &TaskBrief,
+    merged: bool,
+    gate: Option<ValidationStatus>,
+) -> Vec<String> {
     let mut detail = Vec::new();
     if !verification.failed.is_empty() {
         detail.push(format!("failed: {}", verification.failed.join(", ")));
@@ -361,10 +372,22 @@ fn verification_lines(verification: &Verification, brief: &TaskBrief, merged: bo
         && brief.risk.level == RiskLevel::High
         && verification.state < VerificationState::Verified
     {
-        lines.push(format!(
-            "High-risk change merged without full verification ({}): review it before relying on it.",
-            verification.state
-        ));
+        lines.push(match gate {
+            Some(ValidationStatus::Passed) => format!(
+                "High-risk change merged at {} because a human approved it (approve:unverified-merge): review it before relying on it.",
+                verification.state
+            ),
+            _ => format!(
+                "High-risk change merged without full verification ({}): review it before relying on it.",
+                verification.state
+            ),
+        });
+    }
+    if gate == Some(ValidationStatus::Failed) {
+        lines.push(
+            "A high-risk change below VERIFIED merges only with a human's approval (approve:unverified-merge); it was not approved, so it was discarded."
+                .into(),
+        );
     }
     if !brief.acceptance_criteria.is_empty() {
         lines.push(
@@ -373,6 +396,24 @@ fn verification_lines(verification: &Verification, brief: &TaskBrief, merged: bo
         );
     }
     lines
+}
+
+/// What the completion gate decided for the task or any sub-task: a
+/// refusal wins over an approval; `None` when it was never asked.
+fn gate_of(settled: &Settled) -> Option<ValidationStatus> {
+    let children = settled.children();
+    let statuses: Vec<_> = settled
+        .checks()
+        .iter()
+        .chain(children.iter().flat_map(|child| &child.checks))
+        .filter(|check| check.check_name == GATE_CHECK)
+        .map(|check| check.status)
+        .collect();
+    statuses
+        .iter()
+        .find(|status| **status == ValidationStatus::Failed)
+        .or(statuses.first())
+        .copied()
 }
 
 /// The checks the system ran: the task's own, or each sub-task's tagged with
@@ -416,6 +457,10 @@ fn describe_checks(checks: &[ValidationResult]) -> String {
                 .as_deref()
                 .map(|message| truncate_chars(message.trim(), CHECK_MESSAGE_MAX_CHARS));
             match (check.status, message) {
+                // WHY the message: the gate's says who approved the merge.
+                (ValidationStatus::Passed, Some(message)) if name == GATE_CHECK => {
+                    format!("`{name}` passed ({message})")
+                }
                 (ValidationStatus::Passed, _) => format!("`{name}` passed"),
                 (ValidationStatus::Failed, Some(message)) => format!("`{name}` failed ({message})"),
                 (ValidationStatus::Failed, None) => format!("`{name}` failed"),

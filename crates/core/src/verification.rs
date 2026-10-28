@@ -8,6 +8,7 @@
 
 use std::fmt;
 
+use crate::completion_gate::GATE_CHECK;
 use crate::validation::{ValidationResult, ValidationStatus};
 
 /// The verification model's result states this runtime can derive today.
@@ -80,7 +81,18 @@ fn distinct<'a>(names: impl Iterator<Item = &'a String>) -> Vec<String> {
 }
 
 /// The verification state `checks` earn.
+///
+/// A passed [`GATE_CHECK`] is a human's decision, not evidence, so it is
+/// ignored: an approved change keeps the state its checks earned. A refused
+/// one counts as failed.
 pub fn assess(checks: &[ValidationResult]) -> Verification {
+    let evidence: Vec<_> = checks
+        .iter()
+        .filter(|check| {
+            !(check.check_name == GATE_CHECK && check.status == ValidationStatus::Passed)
+        })
+        .collect();
+    let checks = evidence.as_slice();
     let named = |status| {
         checks
             .iter()
@@ -156,6 +168,22 @@ mod tests {
         ]);
         assert_eq!(verification.skipped, ["TypeCheck", "Tests"]);
         assert!(verification.failed.is_empty());
+    }
+
+    #[test]
+    fn an_approval_is_no_evidence_and_a_refusal_fails() {
+        let approved = [
+            check("Tests", ValidationStatus::Skipped),
+            check(GATE_CHECK, ValidationStatus::Passed),
+        ];
+        assert_eq!(assess(&approved).state, VerificationState::Partial);
+        assert_eq!(
+            assess(&[check(GATE_CHECK, ValidationStatus::Passed)]).state,
+            VerificationState::Unverified
+        );
+        let refused = assess(&[check(GATE_CHECK, ValidationStatus::Failed)]);
+        assert_eq!(refused.state, VerificationState::Failed);
+        assert_eq!(refused.failed, [GATE_CHECK]);
     }
 
     fn partial_twice() -> Verification {

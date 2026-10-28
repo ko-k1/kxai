@@ -14,6 +14,14 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **A high-risk change the system cannot verify merges only with a human's yes** (ADR-0013
+  slices AO4b and AO6b; `crates/core/src/completion_gate.rs`): before committing a high-risk
+  task whose checks reach only `PARTIAL` or `UNVERIFIED`, the workflow asks the human whose chat
+  delegated it with a `merge_unverified` confirmation naming the risk and the unchecked checks.
+  Allowing (or `ask --yes`) merges and the report says a human approved it
+  (`approve:unverified-merge`, a grant no agent holds); denying, 300 s without an answer, or a
+  `task retry` with no chat to ask discards the change as a fatal validation failure with a
+  `CompletionGate` result. Other changes merge as before.
 - **Each delegated task gets a verification state from its checks** (ADR-0013 slice AO6a;
   `crates/core/src/verification.rs`): `VERIFIED` when every check ran and passed, `PARTIAL` when
   some were skipped, `FAILED` when one failed, `UNVERIFIED` when none ran; a split task takes its

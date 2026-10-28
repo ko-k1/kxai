@@ -7,6 +7,7 @@
 //! reads its children's — and the lossy event journal only enriches the
 //! report handed back to the model.
 
+mod approval;
 mod report;
 
 use koteli_shared::context::truncate_chars;
@@ -38,6 +39,7 @@ use crate::daemon::{
     CursorEvent, EventService, EventServiceError, EventStream, EventStreamFilter, TaskRequest,
     build_task,
 };
+pub use approval::ChatApprovals;
 use report::{Settled, TaskStory, render, risk_factors};
 
 /// Delegations one turn may start.
@@ -144,8 +146,7 @@ impl ProgressSink {
     /// Hand one critical line to the turn, waiting up to
     /// [`CRITICAL_SEND_LIMIT`] for room in a full channel.
     async fn publish_now(&self, task_id: TaskId, text: String) {
-        // WHY a clone: `clear` takes the lock, so it is not held while waiting.
-        let Some(sender) = self.0.lock().await.clone() else {
+        let Some(sender) = self.sender().await else {
             return;
         };
         let event = ChatEvent::ToolProgress { task_id, text };
@@ -155,6 +156,13 @@ impl ProgressSink {
                 warn!(task = %task_id, "a critical delegation line was dropped: the turn channel stayed full")
             }
         }
+    }
+
+    /// The turn's sender, if one is set.
+    ///
+    /// WHY a clone: `clear` takes the lock, so it is not held while waiting.
+    async fn sender(&self) -> Option<mpsc::Sender<ChatEvent>> {
+        self.0.lock().await.clone()
     }
 
     /// Forget the turn's event channel.
@@ -295,6 +303,8 @@ pub struct CodingTaskPipeline {
     /// The directory task targets are relative to: the task repository root.
     repository_root: PathBuf,
     limits: WaitLimits,
+    /// Where the completion gate finds the human to ask for each delegation.
+    approvals: ChatApprovals,
 }
 
 /// The turn a delegation tool is built for.
@@ -331,7 +341,15 @@ impl CodingTaskPipeline {
             events,
             repository_root,
             limits: WaitLimits::default(),
+            approvals: ChatApprovals::default(),
         }
+    }
+
+    /// Register each delegation's human with `approvals`, the completion
+    /// gate the runtime's workflow asks.
+    pub fn with_approvals(mut self, approvals: ChatApprovals) -> Self {
+        self.approvals = approvals;
+        self
     }
 
     /// The delegation tool for one turn, or `None` when it may not delegate.
@@ -803,6 +821,12 @@ impl RunCodingTask {
         let task = self.task_for(&args, &targets)?;
         let brief = task.brief.clone();
         self.reserve()?;
+        // WHY before submission: a sub-task can reach the gate before this
+        // call sees the task start. Dropped when the delegation returns.
+        let _approver =
+            self.pipeline
+                .approvals
+                .register(task.id, &self.session, self.progress.clone());
         // Captured before submission, so the progress subscription below sees
         // every event the task will publish — including its dispatch.
         let start_cursor = self.pipeline.events.next_cursor().await;

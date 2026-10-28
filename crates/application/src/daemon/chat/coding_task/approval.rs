@@ -1,0 +1,302 @@
+//! The daemon's completion gate: it asks the human whose chat delegated a
+//! task, through that turn's confirmation channel.
+//!
+//! WHY the turn's channel: it already carries `ConfirmRequest` to every
+//! client and back, so asking needs no new wire message. The human is the
+//! only approver: no agent's authority holds `approve:unverified-merge`.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use koteli_core::chat::{ChatEvent, ConfirmationAction};
+use koteli_core::completion_gate::{Approver, CompletionGate, GateDecision, NO_APPROVER};
+use koteli_core::verification::Verification;
+use koteli_shared::id::TaskId;
+use koteli_shared::task::Task;
+use tracing::info;
+
+use super::ProgressSink;
+
+/// The confirmation's tool name, which clients show beside its details.
+pub(crate) const GATE_CONFIRMATION: &str = "merge_unverified";
+
+/// Who may approve each delegated task's merge: the human of the chat turn
+/// that delegated it, while that delegation runs.
+#[derive(Clone, Default)]
+pub struct ChatApprovals(Arc<Mutex<HashMap<TaskId, Asker>>>);
+
+#[derive(Clone)]
+struct Asker {
+    approver: Approver,
+    turn: ProgressSink,
+}
+
+/// Keeps a delegation's approver registered; dropping it forgets the
+/// approver, so a finished delegation's chat is never asked.
+pub(super) struct Registration {
+    approvals: ChatApprovals,
+    root: TaskId,
+}
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        self.approvals.lock().remove(&self.root);
+    }
+}
+
+impl ChatApprovals {
+    /// Ask through `turn` for `root` and its sub-tasks until the returned
+    /// registration drops.
+    pub(super) fn register(&self, root: TaskId, session: &str, turn: ProgressSink) -> Registration {
+        let approver = Approver::human(format!("the human in chat session {session}"));
+        self.lock().insert(root, Asker { approver, turn });
+        Registration {
+            approvals: self.clone(),
+            root,
+        }
+    }
+
+    /// The asker for `task`: its own, or its parent's for a sub-task.
+    fn asker(&self, task: &Task) -> Option<Asker> {
+        let askers = self.lock();
+        askers
+            .get(&task.id)
+            .or_else(|| task.parent.and_then(|parent| askers.get(&parent)))
+            .cloned()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<TaskId, Asker>> {
+        // WHY recover: the map holds plain values, and a panic elsewhere
+        // must not wedge every later merge.
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+#[async_trait]
+impl CompletionGate for ChatApprovals {
+    async fn decide(&self, task: &Task, verification: &Verification) -> GateDecision {
+        let Some(asker) = self
+            .asker(task)
+            .filter(|asker| asker.approver.may_approve_merge())
+        else {
+            return GateDecision::Refused {
+                reason: NO_APPROVER.into(),
+            };
+        };
+        info!(task = %task.id, state = %verification.state, "asking the delegating chat to approve a merge");
+        let id = format!("{GATE_CONFIRMATION}-{}", task.id);
+        match asker.turn.ask(id, question(task, verification)).await {
+            Some(true) => GateDecision::Approved {
+                by: asker.approver.name,
+            },
+            Some(false) => GateDecision::Refused {
+                reason: "the human declined".into(),
+            },
+            None => GateDecision::Refused {
+                reason: "no client answered".into(),
+            },
+        }
+    }
+}
+
+/// Whether `action` lets the change merge.
+fn allows(action: &ConfirmationAction) -> bool {
+    matches!(
+        action,
+        ConfirmationAction::AllowOnce
+            | ConfirmationAction::AllowSession
+            | ConfirmationAction::AllowDir
+    )
+}
+
+/// What the human is asked: why the task is high-risk and what the system
+/// could not check.
+fn question(task: &Task, verification: &Verification) -> String {
+    let factors: Vec<String> = task
+        .brief
+        .risk
+        .factors
+        .iter()
+        .map(|factor| format!("{} ({})", factor.target(), factor.label()))
+        .collect();
+    let mut unchecked = Vec::new();
+    if !verification.failed.is_empty() {
+        unchecked.push(format!("failed: {}", verification.failed.join(", ")));
+    }
+    if !verification.skipped.is_empty() {
+        unchecked.push(format!("skipped: {}", verification.skipped.join(", ")));
+    }
+    if unchecked.is_empty() {
+        unchecked.push("no check ran".into());
+    }
+    format!(
+        "Coding task {} is high-risk ({}) and the system verified its change only as {} ({}). \
+         Merge it anyway? Allowing approves this one merge (approve:unverified-merge); \
+         denying discards the change.",
+        task.id,
+        factors.join(", "),
+        verification.state,
+        unchecked.join("; ")
+    )
+}
+
+impl ProgressSink {
+    /// Ask the turn's human `details`; `None` when no turn listens or the
+    /// question expires unanswered.
+    async fn ask(&self, id: String, details: String) -> Option<bool> {
+        let sender = self.sender().await?;
+        let (response, answer) = tokio::sync::oneshot::channel();
+        let request = ChatEvent::ConfirmRequest {
+            id,
+            name: GATE_CONFIRMATION.into(),
+            details,
+            response,
+        };
+        sender.send(request).await.ok()?;
+        answer.await.ok().map(|action| allows(&action))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use koteli_core::validation::{ValidationResult, ValidationStatus};
+    use koteli_core::verification::assess;
+    use tokio::sync::mpsc;
+
+    use super::*;
+    use crate::daemon::tasks::{TaskRequest, build_task};
+
+    fn high_risk() -> Task {
+        build_task(TaskRequest::new(
+            "expire sessions",
+            ["src/auth/session.rs"],
+            "implement",
+        ))
+        .unwrap()
+    }
+
+    fn partial() -> Verification {
+        assess(&[ValidationResult {
+            check_name: "TypeCheck".into(),
+            status: ValidationStatus::Skipped,
+            is_hard: true,
+            message: None,
+        }])
+    }
+
+    async fn listening() -> (ProgressSink, mpsc::Receiver<ChatEvent>) {
+        let turn = ProgressSink::default();
+        let (sender, receiver) = mpsc::channel(4);
+        turn.set(sender).await;
+        (turn, receiver)
+    }
+
+    /// Answer the next confirmation with `action`, or drop its reply when
+    /// `None`; returns its name and details.
+    async fn answer(
+        receiver: &mut mpsc::Receiver<ChatEvent>,
+        action: Option<ConfirmationAction>,
+    ) -> (String, String) {
+        let Some(ChatEvent::ConfirmRequest {
+            name,
+            details,
+            response,
+            ..
+        }) = receiver.recv().await
+        else {
+            panic!("the gate asks through the turn");
+        };
+        if let Some(action) = action {
+            let _ = response.send(action);
+        }
+        (name, details)
+    }
+
+    #[tokio::test]
+    async fn the_gate_asks_the_delegating_turn_and_an_allow_approves() {
+        let approvals = ChatApprovals::default();
+        let (turn, mut receiver) = listening().await;
+        let task = high_risk();
+        let _registered = approvals.register(task.id, "session-1", turn);
+
+        let verification = partial();
+        let (decision, (name, details)) = tokio::join!(
+            approvals.decide(&task, &verification),
+            answer(&mut receiver, Some(ConfirmationAction::AllowOnce))
+        );
+
+        assert_eq!(
+            decision,
+            GateDecision::Approved {
+                by: "the human in chat session session-1".into()
+            }
+        );
+        assert_eq!(name, GATE_CONFIRMATION);
+        assert!(
+            details.contains("src/auth/session.rs (security-sensitive)")
+                && details.contains("only as PARTIAL (skipped: TypeCheck)"),
+            "{details}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_sub_task_reaches_its_roots_human_and_a_deny_refuses() {
+        let approvals = ChatApprovals::default();
+        let (turn, mut receiver) = listening().await;
+        let root = high_risk();
+        let mut child = high_risk();
+        child.parent = Some(root.id);
+        let _registered = approvals.register(root.id, "session-1", turn);
+
+        let verification = partial();
+        let (decision, _) = tokio::join!(
+            approvals.decide(&child, &verification),
+            answer(&mut receiver, Some(ConfirmationAction::Deny))
+        );
+
+        assert_eq!(
+            decision,
+            GateDecision::Refused {
+                reason: "the human declined".into()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unanswered_question_refuses() {
+        let approvals = ChatApprovals::default();
+        let (turn, mut receiver) = listening().await;
+        let task = high_risk();
+        let _registered = approvals.register(task.id, "session-1", turn);
+
+        let verification = partial();
+        let (decision, _) = tokio::join!(
+            approvals.decide(&task, &verification),
+            answer(&mut receiver, None)
+        );
+
+        assert_eq!(
+            decision,
+            GateDecision::Refused {
+                reason: "no client answered".into()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn with_no_registered_human_or_after_the_delegation_the_gate_refuses() {
+        let approvals = ChatApprovals::default();
+        let task = high_risk();
+        let refused = GateDecision::Refused {
+            reason: NO_APPROVER.into(),
+        };
+        assert_eq!(approvals.decide(&task, &partial()).await, refused);
+
+        let (turn, _receiver) = listening().await;
+        drop(approvals.register(task.id, "session-1", turn));
+        assert_eq!(approvals.decide(&task, &partial()).await, refused);
+    }
+}
