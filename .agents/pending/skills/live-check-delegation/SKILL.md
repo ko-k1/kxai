@@ -1,0 +1,25 @@
+---
+name: live-check-delegation
+description: Runs a scratch kotelid against a scripted OpenAI-compatible stub model and drives one delegated coding task end to end with koteli-cli ask. Use when a change to routing, workers, the coordinator, run_coding_task, or the delegation report needs a live check beyond unit tests.
+metadata:
+  origin: agent
+---
+
+# Live-check a delegation
+
+A delegated task runs through the real daemon, chat turn, factory, worker, and workflow, with no network model and without touching the user's daemon.
+
+1. Build: `cargo build -p kotelid -p koteli-cli`.
+2. Make a scratch dir under the job's tmp with `home/` and a `proj/` git repo holding the files the check needs (leave out `Cargo.toml` to skip cargo validation).
+3. Start the stub and save its PID: `nohup python3 -I assets/stub_model.py <port> <log> > stub.out 2>&1 & echo $! > stub.pid`. Check `stub.out` is empty: a stale stub on the port means the new one exited with `Address already in use`.
+4. Start the daemon once to seed `HOME/.koteli`, from `proj/`: `HOME=<home> RUST_LOG=info nohup kotelid --port <p> --http-port <p+1> --llm-provider stub --llm-base-url http://127.0.0.1:<port> --llm-model stub --llm-api-key stub-key > daemon.log 2>&1 & echo $! > daemon.pid`.
+5. In `<home>/.koteli/agents.toml` set `[default]` to `provider = "stub"`, `api-key = "stub-key"`, `base_url = "http://127.0.0.1:<port>"`, `model = "stub"`, and `[agent.build]` `model = "stub"` (keep its write and bash grants). Restart the daemon (`kill -TERM $(cat daemon.pid)`, then step 4 again).
+6. Delegate: `HOME=<home> koteli-cli ask --yes --timeout 100 "TARGETS: <path> <path>"` from `proj/`.
+7. Verify: the `ask` output shows the task (and children) `Merged`, `daemon.log` holds the log lines the change emits, the stub log shows what each worker wrote, and the files in `proj/` changed.
+8. Stop both with `kill -TERM` on the saved PIDs and confirm `<home>/.koteli/daemon.json` is gone and `~/.koteli/daemon.json` was never written.
+
+## Gotchas
+
+- Never stop them with `pkill -f <pattern>` from a command line that also contains the pattern: it matches the invoking shell and kills it.
+- Workers get file contents wrapped as JSON `{"koteli_untrusted_data":{"content":"file: <path>\n…"}}`; the stub unwraps it, a new fake must too.
+- The stub only edits `.rs` files; a non-Rust target's worker answers nothing and fails with "terminal stream with no output", which is the stub, not the change.
