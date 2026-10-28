@@ -125,11 +125,14 @@ the turn's profile on a delegation budget
 task, and several targets split into one sub-task each. A target is refused
 when the turn already changed that path or anything under it. The call waits —
 streaming the task's thinking steps, tool calls, outputs, and build/test
-results into the conversation as display-only progress lines (sampled at 1 Hz,
-never into history, silenced when the journal gaps) — cancels the task 30 s
+results into the conversation as display-only progress lines (sampled at 1 Hz
+with a count of folded lines; failures and rejections at once as
+`critical: …`; never into history; resynced at the oldest retained event when
+the journal gaps; [state deltas](../core/adaptive-orchestration.md#what-exists-today)) — cancels the task 30 s
 past its budget, when the turn is interrupted, or when
 it loses sight of the task, and returns the outcome: sub-task states, failure
-reasons, usage, and the agent's report labelled as model output. The commit happens outside the turn's
+reasons, the commits and critical events the runtime journaled, usage, and
+the agent's report labelled as model output. The commit happens outside the turn's
 transaction, so a failed turn whose delegated work may have merged cannot be
 retried. See [ADR-0006](../adr/0006-chat-delegates-coding-tasks.md).
 
