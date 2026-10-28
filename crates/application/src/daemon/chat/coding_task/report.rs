@@ -291,13 +291,20 @@ pub(super) fn render(
         decided(settled, REVIEW_CHECK),
     ));
     sections.extend(followed_lines(&story.followed, prefix));
-    if story.model_turns > 0 || story.tool_calls > 0 || story.tokens > 0 {
-        sections.push(format!(
+    // WHY added here: the gateway asks before the task's agent exists, so
+    // no journaled agent event carries its tokens.
+    let gateway_tokens = story.plan.as_ref().map_or(0, |plan| plan.gateway_tokens);
+    if story.model_turns > 0 || story.tool_calls > 0 || story.tokens > 0 || gateway_tokens > 0 {
+        let mut usage = format!(
             "Usage: {}, {}, {} tokens",
             count(story.model_turns, "model turn", "model turns"),
             count(story.tool_calls, "tool call", "tool calls"),
-            story.tokens
-        ));
+            story.tokens + gateway_tokens
+        );
+        if gateway_tokens > 0 {
+            usage.push_str(&format!(" ({gateway_tokens} by the policy gateway)"));
+        }
+        sections.push(usage);
     }
     if let Some(report) = story.report(prefix) {
         sections.push(format!(
@@ -398,8 +405,12 @@ fn plan_line(plan: &PlanRecord, prefix: &str) -> String {
     if !plan.references.is_empty() {
         line.push_str(&format!("; references: {}", plan.references.join(", ")));
     }
+    let spent = match plan.gateway_tokens {
+        0 => String::new(),
+        tokens => format!(", {tokens} tokens from the task's budget"),
+    };
     line.push_str(&format!(
-        "; gateway (its rationale is model output): {}",
+        "; gateway (its rationale is model output{spent}): {}",
         truncate_chars(&plan.gateway, GATEWAY_MAX_CHARS)
     ));
     line
