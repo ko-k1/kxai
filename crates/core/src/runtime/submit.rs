@@ -47,7 +47,9 @@ impl Runtime {
             };
             // WHY the system checks, not the agent: an agent cannot widen
             // its own grants by handing them to a child (ADR-0013).
+            let depth = chain_depth(&*self.tasks.read().await, parent_task) + 1;
             let admitted = match self.agent_authority.read().await.get(&parent_agent) {
+                Some(_) if depth > MAX_TASK_DEPTH => Err(AuthorityError::TooDeep { depth }),
                 Some(authority) => authority.admits_child(&task, Utc::now()),
                 None => Err(AuthorityError::NoSpawnGrant(parent_agent)),
             };
@@ -201,4 +203,16 @@ impl Runtime {
         )
         .await;
     }
+}
+
+/// How many tasks the chain ending at `task_id` holds, counting it and
+/// every parent the runtime still knows.
+fn chain_depth(tasks: &HashMap<TaskId, Task>, task_id: TaskId) -> usize {
+    std::iter::successors(Some(task_id), |id| {
+        tasks.get(id).and_then(|task| task.parent)
+    })
+    // INVARIANT: the runtime sets `parent` only to an earlier task, so a
+    // chain never loops; the bound just keeps a corrupt map finite.
+    .take(MAX_TASK_DEPTH + 1)
+    .count()
 }

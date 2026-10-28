@@ -1,0 +1,403 @@
+//! `spawn_subtask`: an implementer hands some of its files to a child task.
+//!
+//! Roadmap 4.1 inside the authority protocol (ADR-0013, AO4): the factory
+//! offers this tool only to an agent the system granted `spawn:implementer`.
+//! The tool checks what the agent asks for; the runtime checks it again
+//! against the agent's authority and the depth bound, so the agent never
+//! decides alone what a child may do.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use koteli_core::execution_plan::{PlanStep, split_tokens};
+use koteli_core::handoff::HandoffLedger;
+use koteli_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_core::validation::ValidationStatus;
+use koteli_shared::id::{AgentId, TaskId};
+use koteli_shared::task::{Task, TaskState};
+use serde_json::{Value, json};
+use tracing::info;
+
+use crate::coordinator::{ChildTaskRuntime, child_for};
+
+const OUTCOME_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Hands named files of the agent's own write scope to a child task and
+/// waits for its outcome.
+pub struct SpawnSubtask {
+    task: Task,
+    agent: AgentId,
+    runtime: Arc<dyn ChildTaskRuntime>,
+    ledger: Arc<HandoffLedger>,
+}
+
+impl SpawnSubtask {
+    /// The tool of `agent`, running `task`; `ledger` is the one its
+    /// repository checks writes against.
+    pub fn new(
+        task: Task,
+        agent: AgentId,
+        runtime: Arc<dyn ChildTaskRuntime>,
+        ledger: Arc<HandoffLedger>,
+    ) -> Self {
+        Self {
+            task,
+            agent,
+            runtime,
+            ledger,
+        }
+    }
+
+    /// The files the call names, or why they cannot be handed off.
+    fn targets(&self, args: &Value) -> Result<Vec<String>, String> {
+        let targets: Vec<String> = args
+            .get("targets")
+            .and_then(Value::as_array)
+            .map(|targets| {
+                targets
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if targets.is_empty() {
+            return Err("'targets' must name at least one file".into());
+        }
+        for target in &targets {
+            // WHY files only: a directory child would hold the same spawn
+            // grant as its parent, so the chain would only grow, never split.
+            if target == "." || target.ends_with(['/', '\\']) {
+                return Err(format!(
+                    "{target} is a directory; name the files to hand off"
+                ));
+            }
+            if !self.task.can_write_path(std::path::Path::new(target)) {
+                return Err(format!("{target} is outside the files this task may write"));
+            }
+        }
+        Ok(targets)
+    }
+
+    async fn outcome(&self, child: TaskId) -> Result<TaskState, String> {
+        let mut interval = tokio::time::interval(OUTCOME_POLL_INTERVAL);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            let states = self
+                .runtime
+                .task_states(&[child])
+                .await
+                .map_err(|error| format!("could not read the sub-task's state: {error}"))?;
+            match states.get(&child) {
+                Some(state) if state.is_terminal() => return Ok(*state),
+                Some(_) => {}
+                None => return Err(format!("the runtime no longer knows sub-task {child}")),
+            }
+        }
+    }
+}
+
+#[async_trait]
+impl Tool for SpawnSubtask {
+    fn def(&self) -> ToolDef {
+        ToolDef {
+            name: "spawn_subtask".into(),
+            description: "Hand some files of your task to a sub-agent and wait for its result. \
+                The sub-agent changes only those files; afterwards you can read them but not write them. \
+                Use it for a part of the change that stands on its own. \
+                Files you already changed cannot be handed off."
+                .into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "description": { "type": "string", "description": "What the sub-agent must do" },
+                    "targets": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Relative paths of the files the sub-agent changes"
+                    }
+                },
+                "required": ["description", "targets"]
+            }),
+            is_destructive: true,
+        }
+    }
+
+    async fn call(&self, args: Value) -> ToolResult {
+        let Some(description) = args
+            .get("description")
+            .and_then(Value::as_str)
+            .filter(|description| !description.trim().is_empty())
+        else {
+            return ToolResult::Error("missing 'description' argument".into());
+        };
+        let targets = match self.targets(&args) {
+            Ok(targets) => targets,
+            Err(reason) => return ToolResult::Error(format!("spawn_subtask refused: {reason}")),
+        };
+        if let Err(error) = self.ledger.hand_off(&targets) {
+            return ToolResult::Error(format!("spawn_subtask refused: {error}"));
+        }
+
+        // WHY half: the parent keeps working on its own budget, so the
+        // child takes a share of it instead of a copy (AO3b).
+        let tokens = split_tokens(self.task.budget.max_tokens, &[1, 1])[1];
+        let mut child = child_for(
+            &self.task,
+            &PlanStep {
+                writes: targets.clone(),
+            },
+            self.agent,
+            tokens,
+        );
+        child.description = format!("{description} — {}", targets.join(", "));
+        info!(
+            agent = %self.agent,
+            sub_task = %child.id,
+            targets = %targets.join(", "),
+            budget = tokens,
+            "spawning a sub-task"
+        );
+        let child_id = match self.runtime.submit_child_task(self.agent, child).await {
+            Ok(child_id) => child_id,
+            Err(error) => {
+                self.ledger.release(&targets);
+                return ToolResult::Error(format!("spawn_subtask refused: {error}"));
+            }
+        };
+
+        let state = match self.outcome(child_id).await {
+            Ok(state) => state,
+            Err(reason) => return ToolResult::Error(format!("spawn_subtask failed: {reason}")),
+        };
+        let checks = match self.runtime.task_checks(child_id).await {
+            Ok(checks) => checks,
+            Err(error) => {
+                return ToolResult::Error(format!(
+                    "spawn_subtask failed: could not read the sub-task's checks: {error}"
+                ));
+            }
+        };
+        let mut report = format!(
+            "sub-task {child_id} ended {state:?} for {}",
+            targets.join(", ")
+        );
+        report.push_str(if state == TaskState::Merged {
+            "; its changes are committed and readable now"
+        } else {
+            "; it committed nothing, and the files stay handed off"
+        });
+        for check in checks {
+            let status = match check.status {
+                ValidationStatus::Passed => "passed",
+                ValidationStatus::Failed => "failed",
+                ValidationStatus::Skipped => "skipped",
+            };
+            report.push_str(&format!("\n- {} {status}", check.check_name));
+            if let Some(message) = check
+                .message
+                .filter(|_| check.status != ValidationStatus::Passed)
+            {
+                report.push_str(&format!(": {message}"));
+            }
+        }
+        ToolResult::Text(report)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use chrono::Utc;
+    use koteli_core::runtime::RuntimeError;
+    use koteli_core::validation::ValidationResult;
+    use koteli_shared::task::{ContextKind, ContextRef, Scope, TaskBudget, ToolPermissions};
+
+    use super::*;
+
+    /// Records each child and ends it in `state`, or refuses every child
+    /// when `refuses` is set.
+    struct EndsChildren {
+        state: TaskState,
+        refuses: bool,
+        submitted: Mutex<Vec<Task>>,
+    }
+
+    impl EndsChildren {
+        fn in_state(state: TaskState) -> Arc<Self> {
+            Arc::new(Self {
+                state,
+                refuses: false,
+                submitted: Mutex::new(Vec::new()),
+            })
+        }
+    }
+
+    #[async_trait]
+    impl ChildTaskRuntime for EndsChildren {
+        async fn submit_child_task(
+            &self,
+            _parent_agent: AgentId,
+            task: Task,
+        ) -> Result<TaskId, RuntimeError> {
+            if self.refuses {
+                return Err(RuntimeError::Unavailable);
+            }
+            let id = task.id;
+            self.submitted.lock().unwrap().push(task);
+            Ok(id)
+        }
+        async fn task_states(
+            &self,
+            task_ids: &[TaskId],
+        ) -> Result<HashMap<TaskId, TaskState>, RuntimeError> {
+            Ok(task_ids.iter().map(|id| (*id, self.state)).collect())
+        }
+        async fn task_checks(&self, _: TaskId) -> Result<Vec<ValidationResult>, RuntimeError> {
+            Ok(vec![ValidationResult::passed("cargo check", true)])
+        }
+        async fn cancel_task(&self, _: TaskId) -> Result<(), RuntimeError> {
+            Ok(())
+        }
+    }
+
+    fn parent() -> Task {
+        Task {
+            id: TaskId::new(),
+            description: "rework src".into(),
+            kind: "implement".into(),
+            state: TaskState::Running,
+            priority: 0,
+            dependencies: Vec::new(),
+            owner: None,
+            context_refs: vec![ContextRef {
+                kind: ContextKind::File,
+                id: "src/".into(),
+                scope: Scope::ReadWrite,
+            }],
+            budget: TaskBudget {
+                max_tokens: 100_000,
+                ..TaskBudget::default()
+            },
+            created_at: Utc::now(),
+            deadline: None,
+            agent_profile: None,
+            tool_permissions: ToolPermissions {
+                write: true,
+                ..ToolPermissions::default()
+            },
+            retry_feedback: Vec::new(),
+            brief: Default::default(),
+            session: None,
+            parent: None,
+        }
+    }
+
+    fn tool(runtime: Arc<EndsChildren>) -> (SpawnSubtask, Arc<HandoffLedger>, AgentId) {
+        let ledger = Arc::new(HandoffLedger::default());
+        let agent = AgentId::new();
+        (
+            SpawnSubtask::new(parent(), agent, runtime, ledger.clone()),
+            ledger,
+            agent,
+        )
+    }
+
+    fn text(result: ToolResult) -> String {
+        match result {
+            ToolResult::Text(text) => text,
+            ToolResult::Error(error) => panic!("expected text, got error: {error}"),
+        }
+    }
+
+    fn error(result: ToolResult) -> String {
+        match result {
+            ToolResult::Error(error) => error,
+            ToolResult::Text(text) => panic!("expected an error, got: {text}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_inside_the_scope_runs_as_a_child_and_reports_its_outcome() {
+        let runtime = EndsChildren::in_state(TaskState::Merged);
+        let (tool, ledger, agent) = tool(runtime.clone());
+
+        let report = text(
+            tool.call(json!({ "description": "split the parser", "targets": ["src/parser.rs"] }))
+                .await,
+        );
+
+        assert!(
+            report.contains("ended Merged for src/parser.rs"),
+            "{report}"
+        );
+        assert!(report.contains("- cargo check passed"), "{report}");
+        let submitted = runtime.submitted.lock().unwrap();
+        let child = &submitted[0];
+        assert_eq!(child.owner, Some(agent));
+        assert_eq!(
+            child.writable_paths(),
+            vec![std::path::PathBuf::from("src/parser.rs")]
+        );
+        assert_eq!(child.description, "split the parser — src/parser.rs");
+        assert_eq!(child.budget.max_tokens, 50_000);
+        assert_eq!(child.tool_permissions, parent().tool_permissions);
+        assert_eq!(ledger.handed_off(), vec!["src/parser.rs"]);
+    }
+
+    #[tokio::test]
+    async fn targets_outside_the_scope_or_not_files_are_refused() {
+        let runtime = EndsChildren::in_state(TaskState::Merged);
+        let (tool, ledger, _) = tool(runtime.clone());
+
+        for (targets, reason) in [
+            (json!([]), "at least one file"),
+            (json!(["docs/a.md"]), "outside the files"),
+            (json!(["src/sub/"]), "is a directory"),
+        ] {
+            let refused = error(
+                tool.call(json!({ "description": "x", "targets": targets }))
+                    .await,
+            );
+            assert!(refused.contains(reason), "{refused}");
+        }
+        assert!(runtime.submitted.lock().unwrap().is_empty());
+        assert!(ledger.handed_off().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_file_handed_off_once_is_not_handed_off_again() {
+        let runtime = EndsChildren::in_state(TaskState::Failed);
+        let (tool, _, _) = tool(runtime.clone());
+        let call = json!({ "description": "x", "targets": ["src/a.rs"] });
+
+        let first = text(tool.call(call.clone()).await);
+        assert!(first.contains("committed nothing"), "{first}");
+        let second = error(tool.call(call).await);
+
+        assert!(second.contains("already handed to a sub-task"), "{second}");
+        assert_eq!(runtime.submitted.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_child_the_runtime_refuses_gives_its_files_back() {
+        let runtime = Arc::new(EndsChildren {
+            state: TaskState::Merged,
+            refuses: true,
+            submitted: Mutex::new(Vec::new()),
+        });
+        let (tool, ledger, _) = tool(runtime);
+
+        let refused = error(
+            tool.call(json!({ "description": "x", "targets": ["src/a.rs"] }))
+                .await,
+        );
+
+        assert!(refused.contains("refused"), "{refused}");
+        assert!(ledger.handed_off().is_empty());
+    }
+}

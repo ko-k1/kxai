@@ -15,7 +15,7 @@ use tokio::time::Instant;
 use tracing::{error, info, warn};
 
 use crate::agent::{AgentOutput, BehaviorFactory};
-use crate::authority::{Authority, AuthorityError};
+use crate::authority::{Authority, AuthorityError, MAX_TASK_DEPTH};
 use crate::event::EventBus;
 use crate::message::Mailbox;
 use crate::scheduler::{Scheduler, SchedulerError};
@@ -1139,6 +1139,64 @@ mod tests {
 
             stop_runtime(&runtime_api, runtime_handle).await;
         }
+    }
+
+    #[tokio::test]
+    async fn a_chain_of_children_stops_at_the_depth_bound_and_cancels_as_one() {
+        let factory = Arc::new(ManagingFactory::default());
+        let executing = factory.executing.clone();
+        let scheduler = Arc::new(RwLock::new(Scheduler::new(1)));
+        let workflow = Arc::new(ScriptedWorkflow::committed());
+        let mut runtime = Runtime::new(Arc::new(EventBus::new()), scheduler, workflow, factory);
+        let runtime_api = runtime.handle();
+        let runtime_handle = tokio::spawn(async move { runtime.run().await });
+
+        let root = task();
+        let root_id = root.id;
+        let mut parent_agent = running_parent(&runtime_api, root, Some(&executing)).await;
+        let mut chain = vec![root_id];
+        // WHY one slot: each parent yields it to its child, so the chain
+        // runs to the bound without waiting on a free slot.
+        for _ in 1..MAX_TASK_DEPTH {
+            let mut child = task();
+            child.owner = Some(parent_agent);
+            let child_id = runtime_api
+                .submit_child_task(parent_agent, child)
+                .await
+                .unwrap();
+            wait_for_state(&runtime_api, child_id, TaskState::Running).await;
+            tokio::time::timeout(Duration::from_secs(2), executing.notified())
+                .await
+                .expect("the child executes");
+            parent_agent = runtime_api
+                .snapshot()
+                .await
+                .unwrap()
+                .running_agents()
+                .iter()
+                .find_map(|(agent, task)| (*task == child_id).then_some(*agent))
+                .expect("the child runs on an agent");
+            chain.push(child_id);
+        }
+
+        let mut too_deep = task();
+        too_deep.owner = Some(parent_agent);
+        let refused = runtime_api.submit_child_task(parent_agent, too_deep).await;
+        let Err(RuntimeError::ChildOutsideAuthority { source, .. }) = refused else {
+            panic!("expected a refusal, got {refused:?}");
+        };
+        assert_eq!(
+            source,
+            AuthorityError::TooDeep {
+                depth: MAX_TASK_DEPTH + 1
+            }
+        );
+
+        runtime_api.cancel_task(root_id).await.unwrap();
+        for task_id in chain {
+            wait_for_state(&runtime_api, task_id, TaskState::Cancelled).await;
+        }
+        stop_runtime(&runtime_api, runtime_handle).await;
     }
 
     #[tokio::test]

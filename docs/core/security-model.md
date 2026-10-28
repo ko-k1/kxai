@@ -89,8 +89,12 @@ and its execution plan:
 
 The same authority bounds child tasks: the runtime admits a child only when
 its parent's authority holds `spawn:implementer`, has not passed the task's
-deadline, and holds every grant the child's scope needs
-(`RuntimeError::ChildOutsideAuthority` otherwise).
+deadline, and holds every grant the child's scope needs, and the child
+would not make a chain of parents deeper than three tasks
+(`RuntimeError::ChildOutsideAuthority` otherwise). A worker that hands
+files to a child through `spawn_subtask` loses write access to them: its
+repository is wrapped in `HandoffRepository`, which denies writes to every
+handed-off file while reads still pass.
 
 The current `ResourcePattern` matcher is a small wildcard matcher, not a
 full glob engine. Snapshot, rollback, and diff are system workflow operations;

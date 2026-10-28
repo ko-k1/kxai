@@ -14,6 +14,12 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **A directory implementer hands files to sub-agents** (Roadmap 4.1 inside ADR-0013's AO4): a
+  worker whose step writes a directory holds `spawn:implementer` and gets the `spawn_subtask`
+  tool, which hands named files of its scope to a child task, waits, and returns the child's state
+  and checks. The parent can no longer write a handed-off file, and cannot hand off a file it
+  already wrote. The runtime refuses a child that would make a chain deeper than three tasks.
+  File-targeted tasks run as before.
 - **Clients show the plan the system chose for a task** (ADR-0013 slice AO2h): the `task.list` /
   `task.get` summary gains an optional `plan` (mode, shape, steps, and the rules that decided;
   omitted when absent, so older clients and daemons keep working), and `koteli-cli task status`,

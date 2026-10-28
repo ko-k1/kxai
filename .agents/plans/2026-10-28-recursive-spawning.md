@@ -1,110 +1,122 @@
-# Workers spawn bounded sub-agents (Roadmap 4.1)
+# Workers spawn bounded sub-agents (Roadmap 4.1, AO4b)
 
-Status: on hold — 2026-10-28 (after ADR-0013 AO4; see the progress log)
+Status: in progress — 2026-10-29 (R1 agreed)
 
 ## Goal
 
-Open Phase 4 with Roadmap 4.1: a task worker can hand part of its own work to
-a sub-agent, wait for it, and use its outcome, within its own capability
-domain and a bounded depth. The session graph already draws parent chains,
-so a deep hierarchy shows there with no client change.
+Open Phase 4 with Roadmap 4.1 inside ADR-0013's authority protocol: an
+implementer the system granted `spawn:implementer` can hand part of its own
+write scope to a sub-agent, wait for it, and use its outcome. The system, not
+the agent, decides who may spawn, and the runtime bounds the depth. The
+session graph already draws parent chains, so no client change.
 
-## Today (checked in code)
+## Today (checked in code on master fc61f14)
 
-- Only a chat turn (`run_coding_task`) and a `CoordinatorAgent` (multi-file
-  split) create tasks. A worker (`CodeWorkerAgent`) has repository and
-  code-graph tools only (`AgentFactory::worker_tools`,
-  `crates/application/src/agent/factory.rs`).
-- `RuntimeHandle::submit_child_task(parent_agent, task)`
-  (`crates/core/src/runtime/mod.rs`) lets a running agent yield its
-  execution slot while it waits; the runtime sets the child's `parent` and
-  session (ADR-0012) and cascades cancellation to children.
-- Workers write to a private overlay. A child commits to the base
-  repository; the parent's later reads of files it has not written fall
-  through to the base and see the child's result. A parent that wrote the
-  same file would have its own commit rejected by the hash check
-  (`docs/core/consistency-model.md`).
-- `Task` has no depth; depth can be counted along the `parent` chain.
+- `Authority::compile` (`crates/core/src/authority.rs`) gives
+  `spawn:implementer` only to a manager (a coordinator running a plan of
+  several steps); an implementer never spawns.
+- A directory target (`src/`) compiles to `write:src/*`: a scope the system
+  cannot split into files itself, so it runs as one step on one worker.
+- `RuntimeHandle::submit_child_task` (`crates/core/src/runtime/submit.rs`)
+  admits a child only inside its parent's authority (`admits_child`), yields
+  the parent's slot, links `parent` and session, and cascades cancellation.
+  There is no depth bound; `Task.parent` gives the chain.
+- The coordinator awaits children through `ChildTaskRuntime`
+  (`crates/agents/src/coordinator`); a worker's tools come from
+  `AgentFactory::worker_tools`, its file access from the `CapabilityEnforcer`
+  that `repository_scope.rs` builds from its authority.
 
-## Phases (one PR each)
+## Scope
 
-### R1 — `spawn_subtask` for workers
+- In: who gets a spawn grant, the runtime depth bound, a worker
+  `spawn_subtask` tool, the handoff of spawned paths, tests, docs.
+- Out (R2): a `[orchestration]` config section (`max_depth`,
+  `max_children_per_task`), per-child budget carving beyond what AO3b's
+  token split already does. Also out: `spawn:` roles other than implementer,
+  A2A messages between parent and child.
 
-- A worker granted `write` gets `spawn_subtask { description, targets,
-  kind? }` (destructive, like `run_coding_task`). The child:
-  - may write only `targets`, each inside the parent's writable paths and
-    not yet written by the parent (else the call is refused, naming the path);
-  - gets the parent's tool permissions, never more;
-  - is submitted through `submit_child_task`, so the parent yields its slot;
-  - is refused when the parent chain is already `max_depth` deep
-    (default 3; counted from the delegating chat task).
-- **Handoff**: once spawned, the child's targets leave the parent's writable
-  set for the rest of the parent's run; the parent can read them, and sees
-  the child's committed result.
-- The tool result is the child's outcome (state, changed files, final
-  output), the same as `run_coding_task` returns to a chat.
-- Parent cancellation, failure, or a timeout cancels the child (already
-  done by the runtime's cascade; tested here).
+## Changes (R1, one PR)
 
-### R2 — Limits and visibility
-
-- `[orchestration]` in `koteli.toml`: `max_depth` (1..=5) and
-  `max_children_per_task`; unknown or out-of-range values stop the daemon
-  at startup, as other sections do.
-- The child's budget comes out of the parent's remaining budget (tokens and
-  deadline), so a deep chain cannot outlive the turn that started it.
-- Docs: agent model, workflow, roadmap 4.1, gaps; the graph already shows
-  the chain (checked in the TUI and dashboard).
+| File | Change and why |
+|---|---|
+| `crates/core/src/authority.rs` | `compile` adds `spawn:implementer` to an implementer whose step writes a directory or pattern target; `admits_child` unchanged (the child's writes must sit inside the parent's) |
+| `crates/core/src/runtime/{mod,submit}.rs` | refuse a child whose parent chain is already `MAX_DEPTH` (3) deep: `AuthorityError::TooDeep`, counted from the delegating chat task |
+| `crates/agents/src/worker/` (new `spawn.rs`) | `spawn_subtask { description, targets }` tool: builds a child task with the parent's tool permissions and the given file targets, submits it through `ChildTaskRuntime`, waits, returns the child's state, changed files, and checks |
+| `crates/application/src/agent/{factory,repository_scope}.rs` | offer `spawn_subtask` only when the worker's authority holds the spawn grant; the enforcer gains a handed-off set, so after a spawn the parent can read but not write those paths, and a path the parent already wrote cannot be spawned |
+| docs | agent model, adaptive orchestration (AO4), security model, roadmap 4.1, gaps, changelog |
 
 ## Behavior and compatibility
 
-Additive: a new worker tool and an optional config section. No wire field
-(depth is derived), no persisted schema, no client change.
+Additive. A file-targeted task behaves as today (no spawn grant). A
+directory-targeted implementer gets one more tool. New refusals: too deep,
+a target outside the parent's write grant, a path already written or
+handed off. No wire field (depth is derived), no persisted schema, no
+config, no migration guide.
 
 ## Tests
 
-- R1: a spawn inside the parent's scope runs and returns the child's outcome;
-  a target outside the scope, one the parent already wrote, and a spawn at
-  max depth are refused with the reason; after a spawn the parent's write to
-  the handed-off path is refused; cancelling the parent cancels the child;
-  a worker without `write` is not offered the tool.
-- R2: config bounds and startup errors; a child's deadline never exceeds its
-  parent's.
+- Authority: an implementer of a directory step holds `spawn:implementer`;
+  one of file steps does not.
+- Runtime: a child at depth 3 is refused with `TooDeep`; one at depth 2 is
+  admitted; cancelling the parent cancels the grandchild.
+- Worker tool: a spawn inside `src/` runs and returns the child's outcome;
+  a target outside it, one the parent wrote, and a second spawn of the same
+  path are refused with the reason; after a spawn the parent's write to the
+  path is refused; a worker without the grant is not offered the tool.
+- Benchmark: one scenario where a directory task spawns a child.
 
 ## Verification
 
 Focused `cargo test -p koteli-core -p koteli-agents -p koteli-application`,
-the full gate, and a live run: a scratch daemon on a stub model whose worker
-calls `spawn_subtask`; `ask` reports both tasks, `agent inspect` shows the
-child with its parent, and the graph shows three levels.
+the full gate, strict Clippy on latest stable, and live-check-delegation on
+a directory target with a stub model whose worker calls `spawn_subtask`:
+`ask` reports both tasks, `agent inspect` shows the child's parent, and the
+graph shows three levels; with one runtime slot, to rule out deadlock.
 
 ## Risks and rollback
 
-- Runaway fan-out: bounded by depth, per-task children, and the inherited
-  budget.
-- Deadlock when every slot waits on a child: `submit_child_task` already
-  yields the slot; the live run checks it with one worker slot.
-- One PR per phase; each reverts alone.
+- Runaway fan-out: bounded by depth and by the child's writes sitting inside
+  a shrinking parent scope; per-task child counts wait for R2.
+- Deadlock when every slot waits: `submit_child_task` yields the slot; the
+  live check uses one slot.
+- Revert the branch.
 
 ## Decisions needed
 
-1. Handoff (child targets leave the parent's writable set) vs. letting the
-   parent edit them after the child commits (needs a rebase of its overlay,
-   which `dev/gaps.md` lists as not implemented). Draft: handoff.
-2. Default `max_depth`: the vision says 5; the draft says 3 to start small.
-3. Tool name: `spawn_subtask` (draft) or reuse `run_coding_task` for workers.
+1. Who gets `spawn:implementer`: implementers of a directory/pattern step
+   (draft), or every writing implementer.
+2. Handoff (spawned paths leave the parent's writable set) vs. the parent
+   editing them after the child commits (needs an overlay rebase, not
+   implemented). Draft: handoff.
+3. Depth bound: 3 as a constant now, configurable in R2 (draft), or 5.
 
 ## Approvals needed
 
-None for R1. R2 adds a config section (compatible, optional).
+None for R1: no dependency, schema, config, or file deletion.
 
 ## Progress log
 
-- 2026-10-28 — drafted after the agent-inspect PR. Next: agreement on the
-  three decisions.
-- 2026-10-28 — on hold: the owner adopted adaptive orchestration
-  ([ADR-0013](../../docs/adr/0013-adaptive-orchestration.md)). Specialists
-  may spawn only with an explicit `spawn:` grant, and the system compiles the
-  team, so R1 as drafted (every writing worker gets `spawn_subtask`) is
-  withdrawn. It resumes after AO4 (authority protocol) as a grant inside an
-  execution plan; the three decisions are asked again then.
+- 2026-10-28 — drafted after the agent-inspect PR.
+- 2026-10-28 — on hold: ADR-0013 adopted; R1 as drafted (every writing
+  worker spawns) withdrawn until AO4.
+- 2026-10-28 — redrafted after AO4a–AO7c on master: spawning is a
+  `spawn:implementer` grant the system compiles for directory steps, and the
+  runtime bounds depth. Next: agreement on the three decisions.
+- 2026-10-29 — agreed: directory steps only, handoff, depth 3 as a
+  constant. R1 built on `worktree-recursive-spawning`. The handed-off set
+  lives in `koteli_core::handoff` (a `HandoffLedger` and a `HandoffRepository`
+  decorator over the capability enforcer) instead of the enforcer itself, so
+  infrastructure is unchanged; the depth bound is `AuthorityError::TooDeep`
+  under `ChildOutsideAuthority`. Children take half the parent's tokens; the
+  plan's benchmark scenario became a factory end-to-end test on one runtime
+  slot (the benchmark's scripted worker rewrites shown files only).
+  Verified: authority 9, runtime 23, handoff 2, spawn tool 4, factory and
+  repository-scope end-to-end tests; `koteli-core` 125, `koteli-agents` 86,
+  `koteli-application` 244 passed; full gate (10 steps) and strict Clippy on
+  Rust 1.99.1. Live, with live-check-delegation and a stub variant whose
+  directory worker calls `spawn_subtask` on `TARGETS: src/`: the parent
+  logged `grants=read:** write:src/* network spawn:implementer`, the child
+  `write:src/parser.rs` only; the parent's write to `src/parser.rs` was
+  refused (`write to a handed-off file refused`), the child appended to it,
+  the parent wrote `src/lib.rs`, and both tasks merged. Next: R2 (config
+  for depth and child count, budget carved from what the parent has left).

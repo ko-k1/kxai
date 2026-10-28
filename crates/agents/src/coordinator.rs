@@ -461,7 +461,8 @@ fn decompose(
 /// The child task that runs `step` of `task`'s plan with `max_tokens` of
 /// its budget: its targets writable, the task's read-only context shared,
 /// and everything else inherited.
-fn child_for(task: &Task, step: &PlanStep, owner: AgentId, max_tokens: u64) -> Task {
+/// The child task that changes `step`'s targets of `task` for `owner`.
+pub(crate) fn child_for(task: &Task, step: &PlanStep, owner: AgentId, max_tokens: u64) -> Task {
     let mut context_refs: Vec<ContextRef> = step
         .writes
         .iter()

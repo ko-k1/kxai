@@ -210,10 +210,10 @@ lists.
 - [ ] AO8 Evaluation and tuning of mode selection against real tasks — an offline end-to-end benchmark of scripted scenarios with a scorecard built; real tasks and models, and tuning, open
 
 ### 4.1 Recursive Agent Spawning
-After AO4: spawning is a `spawn:` grant inside a compiled plan
-([plan on hold](../../.agents/plans/2026-10-28-recursive-spawning.md)).
-- [ ] Agents can create sub-agents within their capability domain
-- [ ] Bounded recursion depth (configurable)
+Spawning is a `spawn:` grant inside a compiled plan
+([plan](../../.agents/plans/2026-10-28-recursive-spawning.md)).
+- [x] Agents can create sub-agents within their capability domain — the implementer of a directory step hands files to children with `spawn_subtask`
+- [ ] Bounded recursion depth (configurable) — bounded at three tasks; configuration open
 - [ ] Parent responsible for sub-agent output
 - [ ] Sub-agent lifecycle tied to parent
 
