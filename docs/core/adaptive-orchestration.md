@@ -209,7 +209,8 @@ Three designs this one needs, and what each slice takes from them:
 
 AO1–AO3 build on what exists and ship before any dependency. Agents that
 spawn sub-agents (Roadmap 4.1) come after AO4, as a `spawn:` grant inside a
-compiled plan.
+compiled plan; the first such grant goes to the implementer of a directory
+step ([Sub-agents](#what-exists-today)).
 
 ## Evaluation
 
@@ -345,8 +346,9 @@ not model quality. Run it with
 - **Authority (AO4)** — `koteli_core::authority::Authority::compile` gives
   each agent a role and typed grants from its task and plan: `read:**` when
   the task may read, `write:<target>` per writable target, `execute` for
-  `bash`, `network` for `web`, and `spawn:implementer` only for a
-  coordinator (role manager); a worker is an implementer. The grants expire
+  `bash`, `network` for `web`, and `spawn:implementer` for a coordinator
+  (role manager) and for a worker (an implementer) whose step writes a
+  directory, which the system cannot split into files. The grants expire
   at the task's deadline. The factory attaches the authority to the behavior
   it builds, the worker's repository is checked against its file grants, and
   the runtime logs `authority granted` and registers it while the agent
@@ -360,6 +362,20 @@ not model quality. Run it with
   grants for messages between agents, an authority object for the
   session's chat (it keeps `ToolPermissions`), and reads narrower than the
   whole workspace.
+- **Sub-agents (Roadmap 4.1)** — a worker holding `spawn:implementer` gets
+  the `spawn_subtask { description, targets }` tool: it hands named files
+  of its own write scope to a child task, waits, and gets back the child's
+  state and checks. The child gets the parent's tool permissions, brief, and
+  deadline, and half of its token budget. Handed-off files leave the
+  parent's writable set (`koteli_core::handoff`): the parent may read them
+  and sees the child's committed result, but its writes to them are denied,
+  and a file it already wrote, or handed off before, cannot be handed off.
+  Directories cannot be handed off, so a child never holds the spawn grant
+  its parent did. The runtime refuses a child that would make a chain of
+  parents deeper than `MAX_TASK_DEPTH` (3) tasks
+  (`AuthorityError::TooDeep`), and cancelling a parent cancels the chain.
+  Not covered: a configurable depth or per-task child count, carving the
+  child's budget from what the parent has left.
 - **Messages** — agents exchange no messages; a chat delegates through
   `run_coding_task` and receives the outcome. Humans steer workers with
   `agent.steer`.
