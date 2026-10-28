@@ -311,10 +311,15 @@ not model quality. Run it with
   runs a one-step plan on a worker; `CoordinatorAgent` runs one child per
   step, refusing a plan whose steps do not cover each writable target
   exactly once. For `[lib.rs, parser.rs, util.rs]` where `lib.rs` calls
-  `parser.rs`, the children write `[lib.rs, parser.rs]` and `[util.rs]`. Steps
-  carry only their targets: roles, per-step permissions, budgets, and stop
-  conditions beyond "a failed child cancels its siblings" wait for AO4, AO6,
-  and AO7.
+  `parser.rs`, the children write `[lib.rs, parser.rs]` and `[util.rs]`. The
+  steps share the task's token budget (AO3b,
+  `execution_plan::split_tokens`): each gets `max_tokens × its targets /
+  all targets`, at least 16 000 tokens, the shares summing to the task's
+  (equal when the floor cannot hold for every step); a re-plan's joined
+  step gets the shares of the steps it replaces. Duration and retries stay
+  per child, inside the parent's deadline. Roles, per-step permissions,
+  and stop conditions beyond "a failed child cancels its siblings" wait
+  for AO4, AO6, and AO7.
 - **Authority (AO4)** — `koteli_core::authority::Authority::compile` gives
   each agent a role and typed grants from its task and plan: `read:**` when
   the task may read, `write:<target>` per writable target, `execute` for

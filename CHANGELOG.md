@@ -653,6 +653,11 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **A split task's sub-tasks share its token budget** (ADR-0013 slice AO3b;
+  `koteli_core::execution_plan::split_tokens`): each sub-task used to copy the whole delegation
+  budget, so a 200 000-token task split three ways could spend 600 000. The steps now divide it
+  by target count (at least 16 000 tokens each, summing to the task's), and a re-plan's joined
+  sub-task gets the shares of the steps it replaces. Duration and retries are unchanged.
 - **A retried worker now sees why its earlier attempt failed** (`crates/agents/src/worker/context.rs`):
   the runtime recorded each rejected attempt's checks in `task.retry_feedback`, but no worker read
   it, so a retry repeated the same mistake until its budget ran out — including the independent

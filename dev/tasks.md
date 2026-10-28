@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-066: AO3b — a split task's sub-tasks share its token budget (ADR-0013)
+- **Status**: ✅ done | **Priority**: high | **Area**: core/agents/docs
+- **Desc**: `execution_plan::split_tokens` divides a task's `max_tokens` among its steps by target count (decision A), each at least 16 000, summing to the total (equal shares when the floor cannot hold); `CoordinatorAgent` gives each child its share and a re-plan's joined child the replaced shares, and logs each child's budget. Previously every child copied the full budget. Plan: `.agents/plans/2026-10-28-step-budgets.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-065: AO2e — Python and JS/TS targets that import each other stay together (ADR-0013)
 - **Status**: ✅ done | **Priority**: medium | **Area**: core/application/docs
 - **Desc**: `reference_coupling` adds import edges by source extension: Python `import`/`from … import` (absolute modules matched by path suffix, decision A; relative from the package) and JS/TS relative specifiers in `import`/`export … from`, `require`, and `import()`, resolved with the usual extensions and `index` files. Benchmark scenario 9 plans a module and its importer as one step without a gateway call. Plan: `.agents/plans/2026-10-28-import-coupling.md`.

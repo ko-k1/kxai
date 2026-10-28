@@ -86,7 +86,9 @@ a plan of several steps goes to a `CoordinatorAgent`, which submits one child
 per step. A step is a group of targets the code graph shows calling one
 another, so a child may write several targets; a target with no call to or
 from the others is a step of its own. Shared read-only contexts and execution
-settings are copied to each child.
+settings are copied to each child, except the token budget: the steps share
+it by their target counts (`execution_plan::split_tokens`, at least 16 000
+each), so a split task spends what it was granted, not a multiple of it.
 
 The coordinator queries reliable runtime snapshots every 50 ms. Observation
 event delivery is not part of its correctness path. It fails on an incomplete
