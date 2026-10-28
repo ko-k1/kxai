@@ -62,6 +62,11 @@ impl PlanLog {
         }
     }
 
+    /// A copy of `task`'s plan, left in the log for its other readers.
+    pub fn get(&self, task: TaskId) -> Option<PlanRecord> {
+        self.lock().records.get(&task).cloned()
+    }
+
     /// Remove and return `task`'s plan.
     pub fn take(&self, task: TaskId) -> Option<PlanRecord> {
         let mut plans = self.lock();
@@ -103,6 +108,8 @@ mod tests {
         log.record(task, plan("single"));
         log.record(task, plan("small-multi-agent"));
 
+        assert_eq!(log.get(task), Some(plan("small-multi-agent")));
+        assert_eq!(log.get(task), Some(plan("small-multi-agent")), "kept");
         assert_eq!(log.take(task), Some(plan("small-multi-agent")));
         assert_eq!(log.take(task), None);
         assert!(log.lock().order.is_empty());

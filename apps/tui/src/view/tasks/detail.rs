@@ -20,7 +20,7 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
         _ => None,
     };
     let info_lines = task.as_ref().map_or(1, |task| {
-        5 + task.checks.len().min(MAX_CHECK_LINES)
+        6 + task.checks.len().min(MAX_CHECK_LINES)
             + usize::from(task.checks.len() > MAX_CHECK_LINES)
     });
     let chunks = Layout::default()
@@ -69,6 +69,15 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
                 Span::styled(
                     task.verification_label(),
                     Style::default().add_modifier(Modifier::BOLD),
+                ),
+            ]),
+            // WHY: the system's decision, as `task status` shows it (AO2).
+            Line::from(vec![
+                Span::styled("Plan: ", Style::default().fg(theme().muted)),
+                Span::raw(
+                    task.plan
+                        .as_ref()
+                        .map_or_else(|| "-".into(), |plan| plan.line()),
                 ),
             ]),
         ];
@@ -164,7 +173,7 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
 
 #[cfg(test)]
 mod tests {
-    use koteli_protocol::{TaskCheck, TaskSummary};
+    use koteli_protocol::{TaskCheck, TaskPlan, TaskSummary};
     use koteli_shared::id::TaskId;
     use ratatui::{Terminal, backend::TestBackend};
 
@@ -194,6 +203,13 @@ mod tests {
                     Some("no materialized project checkout"),
                 ),
             ],
+            plan: Some(TaskPlan {
+                mode: "single".into(),
+                runs_as: "worker".into(),
+                steps: vec![vec!["src/auth/session.rs".into()]],
+                reasons: vec!["one writable target".into()],
+                unresolved: Vec::new(),
+            }),
             ..Default::default()
         }];
         app.mode = Mode::TaskDetail(id);
@@ -214,6 +230,10 @@ mod tests {
             .collect();
 
         assert!(text.contains("Risk: high  Verification: PARTIAL"), "{text}");
+        assert!(
+            text.contains("Plan: single (worker), 1 step: [src/auth/session.rs]"),
+            "{text}"
+        );
         assert!(text.contains("Syntax: passed"), "{text}");
         assert!(
             text.contains("TypeCheck: skipped (no materialized project checkout)"),
