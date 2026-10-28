@@ -80,6 +80,8 @@ struct Row {
     verification: String,
     /// The model the independent review named, `-` when none ran.
     reviewed_by: String,
+    /// What the review counted (`N of M criteria met`), `-` when none ran.
+    review_counts: String,
     retries: usize,
     replans: usize,
     worker_calls: usize,
@@ -351,10 +353,24 @@ impl ScriptedModels {
         }
     }
 
-    /// Flags the planted defect when the change contains it, else says met.
+    /// Flags the planted defect against the first criterion when the change
+    /// contains it, and says met for every other numbered check.
     fn review(&self, conversation: &Conversation) -> String {
         self.reviews.fetch_add(1, Ordering::SeqCst);
         let question = &conversation.messages[0].content;
+        let numbered = question
+            .lines()
+            .take_while(|line| !line.starts_with("==="))
+            .filter(|line| {
+                line.split_once(". ")
+                    .is_some_and(|(number, _)| number.parse::<usize>().is_ok())
+            })
+            .count();
+        let met = |from: usize| -> Vec<serde_json::Value> {
+            (from..=numbered)
+                .map(|index| json!({"index": index, "verdict": "met"}))
+                .collect()
+        };
         // WHY only the after-section: the before-section is the seed, which
         // never holds the defect, but the reviewer must judge the change.
         let changed = |file: &str| {
@@ -366,12 +382,13 @@ impl ScriptedModels {
                 .to_owned()
         };
         match self.defect {
-            Some((file, line)) if changed(file).contains(line) => json!({
-                "findings": [{"index": 1, "verdict": "unmet", "file": file, "quote": line,
-                              "reason": "two hours, not one"}]
-            })
-            .to_string(),
-            _ => json!({"findings": [{"index": 1, "verdict": "met"}]}).to_string(),
+            Some((file, line)) if changed(file).contains(line) => {
+                let mut findings = vec![json!({"index": 1, "verdict": "unmet", "file": file,
+                    "quote": line, "reason": "two hours, not one"})];
+                findings.extend(met(2));
+                json!({ "findings": findings }).to_string()
+            }
+            _ => json!({ "findings": met(1) }).to_string(),
         }
     }
 
@@ -657,6 +674,7 @@ async fn run(scenario: &Scenario) -> Row {
         mode: plan_mode(&text),
         verification: verification_of(&text),
         reviewed_by: reviewed_by(&text),
+        review_counts: review_counts(&text),
         retries: attempts.saturating_sub(worker_tasks),
         replans,
         worker_calls: models.worker_calls.load(Ordering::SeqCst),
@@ -674,6 +692,16 @@ async fn run(scenario: &Scenario) -> Row {
 
 /// The state the report's `Verification (by the system):` line names.
 /// The model a review named in its `; reviewed by …` suffix.
+/// The counts a passed review recorded, `-` when none passed.
+fn review_counts(report: &str) -> String {
+    report
+        .split("not verification: ")
+        .nth(1)
+        .and_then(|rest| rest.split(";").next())
+        .unwrap_or("-")
+        .to_owned()
+}
+
 fn reviewed_by(report: &str) -> String {
     report
         .split("; reviewed by ")
@@ -778,6 +806,11 @@ async fn orchestration_benchmark() {
             assert_eq!(
                 row.reviewed_by, "the implementer's model (scripted)",
                 "{}: with no reviewer profile the review says it shared the model",
+                scenario.name
+            );
+            assert_eq!(
+                row.review_counts, "3 of 3 criteria met",
+                "{}: the criterion and both security checks were reviewed",
                 scenario.name
             );
         }
