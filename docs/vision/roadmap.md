@@ -24,9 +24,9 @@ labels describe product scope, not release promises:
 | Product phase | Status |
 |---|---|
 | Phase 0: Foundation | Current; refactor compatibility evidence complete |
-| Phase 1: Chat-First | Partial |
+| Phase 1: Chat-First | Done |
 | Phase 2: Node Graph | Done; TUI, web, and GUI graphs per session from a daemon-owned graph; the GUI canvas is not exposed to screen readers |
-| Phase 3: General Tools | Partial; web tools, data summaries/charts, writing recipes |
+| Phase 3: General Tools | Partial; web tools, data summaries/charts, writing recipes, image tools, and command tools; email and calendar are Future |
 | Phase 4: Advanced Orchestration | Future |
 | Semantic World track (S1–S5) | Future; first Context Compiler slice built |
 
@@ -80,7 +80,7 @@ labels describe product scope, not release promises:
   length-prefixed JSON codec in `koteli-protocol`
 - Application-level repository/path/process authorization; no OS sandbox
 
-## Phase 1: Chat-First UX (Current)
+## Phase 1: Chat-First UX (Done)
 
 **Goal:** Make natural chat the primary interface. Task types are open-ended. AI decomposes intent.
 
@@ -93,7 +93,8 @@ labels describe product scope, not release promises:
 
 ### 1.2 Chat as Default Entry Point
 - [x] `koteli` without arguments opens chat session
-- [x] Task creation remains available via CLI for power users
+- [x] Scripts ask for work without a terminal through `koteli-cli ask`;
+  only agents create tasks ([ADR-0012](../adr/0012-sessions-own-orchestration.md))
 
 ### 1.3 AI-Driven Task Decomposition
 - [x] AI chat agent creates sub-tasks from user intent: daemon turns call

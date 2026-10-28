@@ -1,6 +1,6 @@
 ---
 title: Project Progress
-last_updated: 2026-10-01
+last_updated: 2026-10-28
 ---
 
 # Project Progress
@@ -34,14 +34,14 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | Component | Status | Notes |
 |-----------|--------|-------|
 | TCP listener + connection handler | ✅ done | Split-stream lifecycle with typed `RpcMethod` dispatch over `DaemonApplication` |
-| Task submission via RPC | ✅ done | Creates Task, sends SubmitTask command |
+| Task submission via RPC | ⛔ removed | ADR-0012: only agents create tasks; the old `submit_task` answers with guidance for one release |
 | Task list / status / agent list RPCs | ✅ done | Shared typed application services and coherent runtime snapshot |
 | Cursor subscriptions | ✅ done | Connection-owned streams replay retained history and emit explicit terminal gaps |
 | Event filtering | ✅ done | Application converts all/task/agent protocol filters once |
 | Cancel/retry via TCP | ✅ done | Sends real CancelTask / re-submit |
 | Cancel/retry via HTTP | ✅ done | Sends real CancelTask / re-submit |
 | SSE event stream | ✅ done | Global cursor IDs, replay, `Last-Event-ID`, and explicit gap/resync |
-| SPA dashboard | ✅ done | Dark theme, task list + detail + submit |
+| SPA dashboard | ✅ done | Dark theme, task list + detail, per-session agent graph |
 | Real LLM agent execution | ✅ done | `CodeWorkerAgent` receives the profile-resolved `SamplingBackend`; the `mock` selector uses `OfflineBackend` |
 | Config loading | ✅ done | Application-owned strict TOML, CLI precedence, `.env`, offline `mock` default |
 | Endpoint discovery | ✅ done | Atomic diagnostic project/user records, legacy reads, precedence/fallback diagnostics, instance-safe cleanup |
@@ -62,8 +62,8 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | Component | Status | Notes |
 |-----------|--------|-------|
 | `koteli` (default — opens chat) | ✅ done | No args opens interactive chat with mock provider |
-| `task create` (self-contained) | ✅ done | Shared gateway use case with subscribe-before-submit, typed filtering, timeout, and owned shutdown |
-| `task create --connect` | ✅ done | Same use case through typed `DaemonGateway`; reopens a dropped event stream, then names the task to check |
+| `task create` | ⛔ removed | ADR-0012; old invocations print guidance and exit 2 for one release |
+| `ask` | ✅ done | One daemon chat turn in a new session for scripts; reports the tasks it delegated and exits 5 when one failed |
 | `chat` (explicit) | ✅ done | Interactive readline session with tool calls |
 | `start` (daemon mode) | ✅ done | Loop with heartbeat + ctrl-c |
 | `task list` / `status` / `cancel` / `retry` | ✅ done | Typed gateway operations with validated IDs and text/JSON output |
@@ -81,9 +81,9 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | Task list view | ✅ done | Table with ID/desc/kind/state/created |
 | Task detail view | ✅ done | Info pane + 100-event log |
 | Chat mode | ✅ done | Conversation pane + collapsible tool log |
-| Node graph view | 🟡 partial | Renders live agent nodes with task-scoped navigation |
+| Node graph view | ✅ done | Per-session graph from the daemon's snapshot, rooted at the chat turn (`/graph`, Ctrl+G) |
 | Keyboard navigation | ✅ done | j/k, Enter, Esc, r, c, t, q |
-| Submit form | ✅ done | Reducer-driven description/target input and typed submit effect |
+| Submit form | ⛔ removed | ADR-0012: only agents create tasks |
 | Session persistence | ✅ done | Versioned index/messages/archives, transactional append/compaction, Windows startup recovery |
 | Shell service | ✅ done | Bounded input and retained/joined PTY workers |
 | Auto-refresh | ✅ done | 5-second typed service command |
@@ -126,8 +126,8 @@ See [docs/vision/roadmap.md](../docs/vision/roadmap.md) for the new phased plan.
 | Phase | Status | Description |
 |-------|--------|-------------|
 | 0 — Foundation | ✅ Complete | Task system, event bus, agent lifecycle, LLM backends, chat |
-| 1 — Chat-First | 🔶 Partial | TaskKind → String, chat default, chat-driven task delegation, web tools, agent generalization, and `data_analyze` done. Live sub-task progress pending |
-| 2 — Node Graph | 🔶 Partial | Event types and TUI graph view are implemented; web and GUI graph views remain Future |
+| 1 — Chat-First | ✅ Complete | TaskKind → String, chat default, chat-driven task delegation with live progress, web tools, agent generalization, and `data_analyze` |
+| 2 — Node Graph | ✅ Complete | TUI, web, and GUI graphs per session from a daemon-owned graph |
 | 3 — General Tools | 🔶 Partial | `web_search`/`web_fetch`, `data_analyze` summaries + text (Vega/SVG) charts, and `transform_content`/`generate_document` recipes, `describe_image`/`create_image`, and `[[command_tool]]` plugins done; email and calendar integrations pending |
 | 4 — Orchestration | ❌ Not started | Recursive spawning, negotiation, persistent memory |
 
@@ -137,8 +137,8 @@ See [docs/vision/roadmap.md](../docs/vision/roadmap.md) for the new phased plan.
 > aspirational docs and current implementation.
 
 1. **No rate limiting** — kotelid TCP/HTTP handlers have no request throttling
-2. **Node graph visualization partial** — the TUI renderer exists; web and GUI
-   graph views remain pending
+2. **Agent graph is volatile** — the daemon's graph and undo records are not
+   persisted across a restart
 3. **Undo is TUI-only and volatile** — `/undo` takes back daemon turns, but the
    CLI and GUI have none, and records do not survive a daemon restart
 4. **General-purpose worker absent** — the implemented `CodeWorkerAgent` is
