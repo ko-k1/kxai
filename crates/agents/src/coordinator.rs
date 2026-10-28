@@ -1,4 +1,5 @@
-//! Reliable multi-file task decomposition and child outcome reconciliation.
+//! Running an execution plan's steps as child tasks, and reconciling their
+//! outcomes.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -8,6 +9,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use koteli_core::agent::{AgentBehavior, AgentOutput};
 use koteli_core::event::EventBus;
+use koteli_core::execution_plan::ExecutionPlan;
 use koteli_core::message::Mailbox;
 use koteli_core::runtime::{RuntimeError, RuntimeHandle};
 use koteli_shared::error::{AgentError, RepoError, SystemError};
@@ -71,8 +73,12 @@ impl ChildTaskRuntime for RuntimeHandle {
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoordinatorBuildError {
-    #[error("coordinator requires at least two distinct writable file contexts, found {count}")]
-    InsufficientWritableTargets { count: usize },
+    #[error("coordinator requires a plan of at least two steps, found {count}")]
+    TooFewSteps { count: usize },
+    #[error("plan step writes {target}, which is not a writable target of the task")]
+    StepTargetNotWritable { target: String },
+    #[error("writable target {target} is in no plan step, or in more than one")]
+    TargetNotCoveredOnce { target: String },
     #[error("coordinator does not support {kind:?} context {id:?}")]
     UnsupportedContextKind { kind: ContextKind, id: String },
     #[error("coordinator context path {path} is invalid: {source}")]
@@ -99,7 +105,7 @@ enum CoordinatorExecutionError {
     ChildFailures(Vec<(TaskId, TaskState)>),
 }
 
-/// Coordinates one child code task per writable file context.
+/// Coordinates one child code task per step of the task's execution plan.
 pub struct CoordinatorAgent {
     task: Task,
     agent_id: AgentId,
@@ -110,18 +116,20 @@ pub struct CoordinatorAgent {
 impl CoordinatorAgent {
     pub fn new(
         task: Task,
+        plan: &ExecutionPlan,
         agent_id: AgentId,
         runtime: RuntimeHandle,
     ) -> Result<Self, CoordinatorBuildError> {
-        Self::with_runtime(task, agent_id, Arc::new(runtime))
+        Self::with_runtime(task, plan, agent_id, Arc::new(runtime))
     }
 
     pub fn with_runtime(
         task: Task,
+        plan: &ExecutionPlan,
         agent_id: AgentId,
         runtime: Arc<dyn ChildTaskRuntime>,
     ) -> Result<Self, CoordinatorBuildError> {
-        let sub_tasks = decompose(&task, agent_id)?;
+        let sub_tasks = decompose(&task, plan, agent_id)?;
         Ok(Self {
             task,
             agent_id,
@@ -267,7 +275,13 @@ impl AgentBehavior for CoordinatorAgent {
     }
 }
 
-fn decompose(task: &Task, owner: AgentId) -> Result<Vec<Task>, CoordinatorBuildError> {
+/// One child task per plan step, after checking that the steps partition
+/// the task's writable targets.
+fn decompose(
+    task: &Task,
+    plan: &ExecutionPlan,
+    owner: AgentId,
+) -> Result<Vec<Task>, CoordinatorBuildError> {
     validate_file_context_refs(task).map_err(|error| match error {
         FileContextError::UnsupportedKind { kind, id } => {
             CoordinatorBuildError::UnsupportedContextKind { kind, id }
@@ -277,10 +291,34 @@ fn decompose(task: &Task, owner: AgentId) -> Result<Vec<Task>, CoordinatorBuildE
         }
     })?;
 
-    let writable_paths: BTreeSet<PathBuf> = task.writable_paths().into_iter().collect();
-    if writable_paths.len() < 2 {
-        return Err(CoordinatorBuildError::InsufficientWritableTargets {
-            count: writable_paths.len(),
+    if plan.steps.len() < 2 {
+        return Err(CoordinatorBuildError::TooFewSteps {
+            count: plan.steps.len(),
+        });
+    }
+    // INVARIANT: every writable target is in exactly one step, so the
+    // children together may write what the task may and nothing more.
+    let writable: BTreeSet<String> = task
+        .writable_paths()
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    let mut covered = BTreeSet::new();
+    for target in plan.steps.iter().flat_map(|step| &step.writes) {
+        if !writable.contains(target) {
+            return Err(CoordinatorBuildError::StepTargetNotWritable {
+                target: target.clone(),
+            });
+        }
+        if !covered.insert(target.clone()) {
+            return Err(CoordinatorBuildError::TargetNotCoveredOnce {
+                target: target.clone(),
+            });
+        }
+    }
+    if let Some(target) = writable.difference(&covered).next() {
+        return Err(CoordinatorBuildError::TargetNotCoveredOnce {
+            target: target.clone(),
         });
     }
     let shared_read_only: Vec<ContextRef> = task
@@ -290,19 +328,23 @@ fn decompose(task: &Task, owner: AgentId) -> Result<Vec<Task>, CoordinatorBuildE
         .cloned()
         .collect();
 
-    Ok(writable_paths
-        .into_iter()
-        .map(|path| {
-            let mut context_refs = Vec::with_capacity(shared_read_only.len() + 1);
-            context_refs.push(ContextRef {
-                kind: ContextKind::File,
-                id: path.to_string_lossy().to_string(),
-                scope: Scope::ReadWrite,
-            });
+    Ok(plan
+        .steps
+        .iter()
+        .map(|step| {
+            let mut context_refs: Vec<ContextRef> = step
+                .writes
+                .iter()
+                .map(|target| ContextRef {
+                    kind: ContextKind::File,
+                    id: target.clone(),
+                    scope: Scope::ReadWrite,
+                })
+                .collect();
             context_refs.extend(shared_read_only.clone());
             Task {
                 id: TaskId::new(),
-                description: format!("{} — {}", task.description, path.display()),
+                description: format!("{} — {}", task.description, step.writes.join(", ")),
                 kind: task.kind.clone(),
                 state: TaskState::Pending,
                 priority: task.priority,
@@ -329,6 +371,8 @@ mod tests {
 
     use chrono::Utc;
     use koteli_core::agent::AgentBehavior;
+    use koteli_core::execution_plan::PlanStep;
+    use koteli_core::task_policy::Coupling;
     use koteli_shared::message::Message;
     use koteli_shared::task::{TaskBudget, ToolPermissions};
 
@@ -486,12 +530,105 @@ mod tests {
         }
     }
 
+    /// The plan the policy compiles when nothing is known about coupling:
+    /// one step per writable target.
+    fn per_file_plan(task: &Task) -> ExecutionPlan {
+        koteli_core::execution_plan::compile(task, &Coupling::unknown())
+    }
+
+    fn plan_of(task: &Task, steps: &[&[&str]]) -> ExecutionPlan {
+        ExecutionPlan {
+            steps: steps
+                .iter()
+                .map(|writes| PlanStep {
+                    writes: writes.iter().map(|target| (*target).to_owned()).collect(),
+                })
+                .collect(),
+            ..per_file_plan(task)
+        }
+    }
+
+    fn three_file_task() -> Task {
+        let mut task = multi_file_task();
+        task.context_refs.push(ContextRef {
+            kind: ContextKind::File,
+            id: "src/c.rs".into(),
+            scope: Scope::ReadWrite,
+        });
+        task
+    }
+
+    #[tokio::test]
+    async fn each_plan_step_becomes_one_child_with_all_its_targets() {
+        let runtime = Arc::new(FakeChildRuntime::new(TaskState::Merged));
+        let task = three_file_task();
+        let plan = plan_of(&task, &[&["src/a.rs", "src/c.rs"], &["src/b.rs"]]);
+        let agent_id = AgentId::new();
+        let agent = CoordinatorAgent::with_runtime(task, &plan, agent_id, runtime.clone()).unwrap();
+        let mut mailbox = Mailbox::new(agent_id);
+
+        agent.execute(&mut mailbox, &EventBus::new()).await.unwrap();
+
+        let submitted = runtime.submitted.lock().unwrap();
+        let writes: Vec<Vec<PathBuf>> = submitted.iter().map(Task::writable_paths).collect();
+        assert_eq!(
+            writes,
+            vec![
+                vec![PathBuf::from("src/a.rs"), PathBuf::from("src/c.rs")],
+                vec![PathBuf::from("src/b.rs")],
+            ]
+        );
+        assert!(submitted[0].description.ends_with("— src/a.rs, src/c.rs"));
+        assert!(
+            submitted[0]
+                .target_paths()
+                .contains(&PathBuf::from("Cargo.toml"))
+        );
+    }
+
+    type ExpectedError = fn(&CoordinatorBuildError) -> bool;
+
+    #[test]
+    fn a_plan_that_does_not_partition_the_targets_is_refused() {
+        let task = three_file_task();
+        let cases: [(&[&[&str]], ExpectedError); 4] = [
+            (&[&["src/a.rs", "src/b.rs", "src/c.rs"]], |error| {
+                matches!(error, CoordinatorBuildError::TooFewSteps { count: 1 })
+            }),
+            (
+                &[&["src/a.rs", "src/b.rs"], &["src/c.rs", "src/x.rs"]],
+                |error| matches!(error, CoordinatorBuildError::StepTargetNotWritable { target } if target == "src/x.rs"),
+            ),
+            (
+                &[&["src/a.rs", "src/b.rs"], &["src/b.rs", "src/c.rs"]],
+                |error| matches!(error, CoordinatorBuildError::TargetNotCoveredOnce { target } if target == "src/b.rs"),
+            ),
+            (
+                &[&["src/a.rs"], &["src/b.rs"]],
+                |error| matches!(error, CoordinatorBuildError::TargetNotCoveredOnce { target } if target == "src/c.rs"),
+            ),
+        ];
+        for (steps, expected) in cases {
+            let runtime = Arc::new(FakeChildRuntime::new(TaskState::Merged));
+            let plan = plan_of(&task, steps);
+            match CoordinatorAgent::with_runtime(task.clone(), &plan, AgentId::new(), runtime) {
+                Ok(_) => panic!("plan {steps:?} unexpectedly built a coordinator"),
+                Err(error) => assert!(expected(&error), "{steps:?}: {error}"),
+            }
+        }
+    }
+
     #[tokio::test]
     async fn completion_uses_runtime_snapshot_without_observation_events() {
         let runtime = Arc::new(FakeChildRuntime::new(TaskState::Merged));
         let agent_id = AgentId::new();
-        let agent =
-            CoordinatorAgent::with_runtime(multi_file_task(), agent_id, runtime.clone()).unwrap();
+        let agent = CoordinatorAgent::with_runtime(
+            multi_file_task(),
+            &per_file_plan(&multi_file_task()),
+            agent_id,
+            runtime.clone(),
+        )
+        .unwrap();
         let mut mailbox = Mailbox::new(agent_id);
 
         let output = agent.execute(&mut mailbox, &EventBus::new()).await.unwrap();
@@ -508,7 +645,13 @@ mod tests {
         let expected_permissions = task.tool_permissions;
         let expected_brief = task.brief.clone();
         let agent_id = AgentId::new();
-        let agent = CoordinatorAgent::with_runtime(task, agent_id, runtime.clone()).unwrap();
+        let agent = CoordinatorAgent::with_runtime(
+            task.clone(),
+            &per_file_plan(&task),
+            agent_id,
+            runtime.clone(),
+        )
+        .unwrap();
         let mut mailbox = Mailbox::new(agent_id);
 
         agent.execute(&mut mailbox, &EventBus::new()).await.unwrap();
@@ -530,7 +673,13 @@ mod tests {
     async fn child_failure_fails_coordinator() {
         let runtime = Arc::new(FakeChildRuntime::new(TaskState::RetryExhausted));
         let agent_id = AgentId::new();
-        let agent = CoordinatorAgent::with_runtime(multi_file_task(), agent_id, runtime).unwrap();
+        let agent = CoordinatorAgent::with_runtime(
+            multi_file_task(),
+            &per_file_plan(&multi_file_task()),
+            agent_id,
+            runtime,
+        )
+        .unwrap();
         let mut mailbox = Mailbox::new(agent_id);
 
         let error = agent
@@ -549,8 +698,13 @@ mod tests {
             TaskState::Running,
         ]));
         let agent_id = AgentId::new();
-        let agent =
-            CoordinatorAgent::with_runtime(multi_file_task(), agent_id, runtime.clone()).unwrap();
+        let agent = CoordinatorAgent::with_runtime(
+            multi_file_task(),
+            &per_file_plan(&multi_file_task()),
+            agent_id,
+            runtime.clone(),
+        )
+        .unwrap();
         let mut mailbox = Mailbox::new(agent_id);
 
         let error = agent
@@ -566,8 +720,13 @@ mod tests {
     async fn partial_submission_failure_cancels_submitted_children() {
         let runtime = Arc::new(FakeChildRuntime::failing_submission_at(1));
         let agent_id = AgentId::new();
-        let agent =
-            CoordinatorAgent::with_runtime(multi_file_task(), agent_id, runtime.clone()).unwrap();
+        let agent = CoordinatorAgent::with_runtime(
+            multi_file_task(),
+            &per_file_plan(&multi_file_task()),
+            agent_id,
+            runtime.clone(),
+        )
+        .unwrap();
         let mut mailbox = Mailbox::new(agent_id);
 
         let error = agent
@@ -584,8 +743,13 @@ mod tests {
     async fn outcome_query_failure_cancels_submitted_children() {
         let runtime = Arc::new(FakeChildRuntime::failing_queries());
         let agent_id = AgentId::new();
-        let agent =
-            CoordinatorAgent::with_runtime(multi_file_task(), agent_id, runtime.clone()).unwrap();
+        let agent = CoordinatorAgent::with_runtime(
+            multi_file_task(),
+            &per_file_plan(&multi_file_task()),
+            agent_id,
+            runtime.clone(),
+        )
+        .unwrap();
         let mut mailbox = Mailbox::new(agent_id);
 
         let error = agent
@@ -605,8 +769,13 @@ mod tests {
     async fn incomplete_outcome_query_cannot_report_false_completion() {
         let runtime = Arc::new(FakeChildRuntime::with_incomplete_query());
         let agent_id = AgentId::new();
-        let agent =
-            CoordinatorAgent::with_runtime(multi_file_task(), agent_id, runtime.clone()).unwrap();
+        let agent = CoordinatorAgent::with_runtime(
+            multi_file_task(),
+            &per_file_plan(&multi_file_task()),
+            agent_id,
+            runtime.clone(),
+        )
+        .unwrap();
         let mut mailbox = Mailbox::new(agent_id);
 
         let error = agent
@@ -622,8 +791,13 @@ mod tests {
     async fn parent_shutdown_cancels_submitted_children() {
         let runtime = Arc::new(FakeChildRuntime::new(TaskState::Running));
         let agent_id = AgentId::new();
-        let agent =
-            CoordinatorAgent::with_runtime(multi_file_task(), agent_id, runtime.clone()).unwrap();
+        let agent = CoordinatorAgent::with_runtime(
+            multi_file_task(),
+            &per_file_plan(&multi_file_task()),
+            agent_id,
+            runtime.clone(),
+        )
+        .unwrap();
         let mut mailbox = Mailbox::new(agent_id);
         let sender = mailbox.sender();
         let execute = tokio::spawn(async move {
@@ -656,7 +830,12 @@ mod tests {
         let mut task = multi_file_task();
         task.context_refs[0].kind = ContextKind::Schema;
 
-        let error = match CoordinatorAgent::with_runtime(task, AgentId::new(), runtime) {
+        let error = match CoordinatorAgent::with_runtime(
+            task.clone(),
+            &per_file_plan(&task),
+            AgentId::new(),
+            runtime,
+        ) {
             Ok(_) => panic!("unsupported coordinator task unexpectedly constructed"),
             Err(error) => error,
         };
@@ -676,7 +855,12 @@ mod tests {
         let mut task = multi_file_task();
         task.context_refs[0].id = "../outside.rs".into();
 
-        let error = match CoordinatorAgent::with_runtime(task, AgentId::new(), runtime) {
+        let error = match CoordinatorAgent::with_runtime(
+            task.clone(),
+            &per_file_plan(&task),
+            AgentId::new(),
+            runtime,
+        ) {
             Ok(_) => panic!("invalid coordinator path unexpectedly constructed"),
             Err(error) => error,
         };

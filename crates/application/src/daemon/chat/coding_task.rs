@@ -152,8 +152,8 @@ pub(super) struct TaskReading {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ChildReading {
     pub(super) id: TaskId,
-    /// Repository-relative target; a coordinator gives each child one.
-    pub(super) target: String,
+    /// Repository-relative targets, `/`-separated: one plan step's group.
+    pub(super) targets: Vec<String>,
     pub(super) state: TaskState,
 }
 
@@ -207,15 +207,15 @@ impl CodingTaskRuntime for RuntimeHandle {
             })
             .map(|task| ChildReading {
                 id: task.id,
-                target: task
+                targets: task
                     .writable_paths()
-                    .first()
+                    .iter()
                     .map(|path| path.to_string_lossy().replace('\\', "/"))
-                    .unwrap_or_default(),
+                    .collect(),
                 state: task.state,
             })
             .collect();
-        children.sort_by(|left, right| left.target.cmp(&right.target));
+        children.sort_by(|left, right| left.targets.cmp(&right.targets));
         Ok(TaskReading {
             state,
             agents,
@@ -447,7 +447,7 @@ impl CodingTaskPipeline {
         story.absorb(None, &self.events.task_history(task_id).await);
         for child in children {
             story.absorb(
-                Some(child.target.as_str()),
+                Some(child.targets.as_slice()),
                 &self.events.task_history(child.id).await,
             );
         }
@@ -496,6 +496,15 @@ fn reaches(target: &str, path: &Path) -> bool {
 /// turn root is shown as the repository names it.
 fn in_turn<'a>(prefix: &str, target: &'a str) -> &'a str {
     to_inner(prefix, target).unwrap_or(target)
+}
+
+/// Repository-relative `targets` as the turn names them, `, `-joined.
+fn all_in_turn(prefix: &str, targets: &[String]) -> String {
+    targets
+        .iter()
+        .map(|target| in_turn(prefix, target))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// `run_coding_task` bound to one turn.

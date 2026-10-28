@@ -8,7 +8,7 @@ use koteli_shared::event::{Event, EventRecord};
 use koteli_shared::id::TaskId;
 use koteli_shared::task::{RiskAssessment, RiskLevel, TaskState};
 
-use super::{ChildReading, TaskReading, in_turn};
+use super::{ChildReading, TaskReading, all_in_turn, in_turn};
 
 /// Longest agent report handed back to the model, in characters.
 const REPORT_MAX_CHARS: usize = 4_000;
@@ -73,12 +73,12 @@ pub(super) struct TaskStory {
     tokens: u64,
     /// Each task's final report, tagged with the sub-task's target; the
     /// delegated task's own report has none.
-    reports: Vec<(Option<String>, String)>,
+    reports: Vec<(Option<Vec<String>>, String)>,
     failures: HashMap<TaskId, String>,
 }
 
 impl TaskStory {
-    pub(super) fn absorb(&mut self, target: Option<&str>, records: &[EventRecord]) {
+    pub(super) fn absorb(&mut self, targets: Option<&[String]>, records: &[EventRecord]) {
         let mut report = None;
         for record in records {
             match &record.event {
@@ -104,7 +104,7 @@ impl TaskStory {
             }
         }
         if let Some(report) = report {
-            self.reports.push((target.map(str::to_owned), report));
+            self.reports.push((targets.map(<[String]>::to_vec), report));
         }
     }
 
@@ -113,10 +113,10 @@ impl TaskStory {
         let children: Vec<String> = self
             .reports
             .iter()
-            .filter_map(|(target, report)| {
-                target
+            .filter_map(|(targets, report)| {
+                targets
                     .as_deref()
-                    .map(|target| format!("[{}] {report}", in_turn(prefix, target)))
+                    .map(|targets| format!("[{}] {report}", all_in_turn(prefix, targets)))
             })
             .collect();
         if !children.is_empty() {
@@ -180,7 +180,7 @@ pub(super) fn render(
         let lines: Vec<String> = children
             .iter()
             .map(|child| {
-                let target = in_turn(prefix, &child.target);
+                let target = all_in_turn(prefix, &child.targets);
                 match story.failures.get(&child.id) {
                     Some(reason) if child.state != TaskState::Merged => format!(
                         "{target} {}: {}",

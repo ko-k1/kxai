@@ -10,10 +10,11 @@ use koteli_agents::{
     build_code_system_prompt,
 };
 use koteli_core::agent::{AgentBehavior, AgentProfile, BehaviorCreationError, BehaviorFactory};
+use koteli_core::execution_plan::{self, ExecutionPlan};
 use koteli_core::model::SamplingBackend;
 use koteli_core::repository::Repository;
 use koteli_core::runtime::RuntimeHandle;
-use koteli_core::task_policy::{self, Coupling, ExecutionShape, ModeDecision};
+use koteli_core::task_policy::{Coupling, ExecutionShape};
 use koteli_protocol::ProviderStatus;
 use koteli_shared::id::AgentId;
 use koteli_shared::task::{Task, ToolPermissions};
@@ -191,16 +192,18 @@ impl ApplicationBehaviorFactory {
         task: &Task,
         agent_id: AgentId,
     ) -> Result<Box<dyn AgentBehavior>, ApplicationBehaviorCreationError> {
-        let decision = self.mode_decision(task).await;
+        let plan = self.execution_plan(task).await;
+        let decision = &plan.decision;
         info!(
             task = %task.id,
             mode = decision.mode.as_str(),
             runs_as = decision.runs_as.as_str(),
+            steps = %join(&plan.steps, |step| step.writes.join(", ")),
             reasons = %join(&decision.reasons, ToString::to_string),
             unresolved = %join(&decision.unresolved, |item| item.as_str().to_owned()),
-            "execution mode decided"
+            "execution plan compiled"
         );
-        if decision.runs_as == ExecutionShape::Coordinator {
+        if plan.runs_as() == ExecutionShape::Coordinator {
             let runtime = self
                 .runtime
                 .get()
@@ -208,6 +211,7 @@ impl ApplicationBehaviorFactory {
                 .ok_or(ApplicationBehaviorCreationError::RuntimeNotInstalled)?;
             return Ok(Box::new(CoordinatorAgent::new(
                 task.clone(),
+                &plan,
                 agent_id,
                 runtime,
             )?));
@@ -235,12 +239,12 @@ impl ApplicationBehaviorFactory {
         Ok(Box::new(self.code_behaviors.create(input).await?))
     }
 
-    /// The policy's execution mode for `task`, with its targets' coupling
-    /// taken from the code graph when one is configured.
+    /// The execution plan for `task`, with its targets' coupling taken from
+    /// the code graph when one is configured.
     ///
     /// WHY regardless of the task's read grant: the system analyzes the
     /// structure to decide how the task runs; nothing of it reaches the agent.
-    async fn mode_decision(&self, task: &Task) -> ModeDecision {
+    async fn execution_plan(&self, task: &Task) -> ExecutionPlan {
         let targets: BTreeSet<String> = task
             .writable_paths()
             .iter()
@@ -253,9 +257,9 @@ impl ApplicationBehaviorFactory {
                 let targets: Vec<String> = targets.into_iter().collect();
                 graph.target_coupling(&targets).await
             }
-            _ => Coupling::Unknown,
+            _ => Coupling::unknown(),
         };
-        task_policy::decide(task, &coupling)
+        execution_plan::compile(task, &coupling)
     }
 
     /// The worker's tools: its repository tools, plus the code-graph tools
@@ -326,6 +330,7 @@ mod tests {
     use koteli_core::event::EventBus;
     use koteli_core::runtime::Runtime;
     use koteli_core::scheduler::Scheduler;
+    use koteli_core::task_policy::ExecutionMode;
     use koteli_infrastructure::model::OfflineBackend;
     use koteli_infrastructure::repository::InMemoryRepository;
     use koteli_infrastructure::validation::BaselineValidationPipeline;
@@ -455,7 +460,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn coupled_targets_route_to_one_worker_and_independent_ones_to_the_coordinator() {
+    async fn coupled_targets_share_a_plan_step_and_independent_ones_get_their_own() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("src")).unwrap();
         for (path, contents) in [
@@ -482,9 +487,9 @@ mod tests {
         .with_code_graph(graph);
 
         let coupled = task(&["src/lib.rs", "src/parser.rs"]);
-        let decision = factory.mode_decision(&coupled).await;
-        assert_eq!(decision.mode, task_policy::ExecutionMode::Single);
-        assert_eq!(decision.runs_as, ExecutionShape::Worker);
+        let plan = factory.execution_plan(&coupled).await;
+        assert_eq!(plan.decision.mode, ExecutionMode::Single);
+        assert_eq!(plan.runs_as(), ExecutionShape::Worker);
         assert!(
             factory
                 .create_application_behavior(&coupled, AgentId::new())
@@ -492,13 +497,22 @@ mod tests {
                 .is_ok()
         );
 
-        let independent = task(&["src/parser.rs", "src/util.rs"]);
-        let decision = factory.mode_decision(&independent).await;
-        assert_eq!(decision.mode, task_policy::ExecutionMode::SmallMultiAgent);
-        assert!(decision.unresolved.is_empty());
+        let mixed = task(&["src/util.rs", "src/parser.rs", "src/lib.rs"]);
+        let plan = factory.execution_plan(&mixed).await;
+        assert_eq!(plan.decision.mode, ExecutionMode::SmallMultiAgent);
+        assert!(plan.decision.unresolved.is_empty());
+        let steps: Vec<Vec<&str>> = plan
+            .steps
+            .iter()
+            .map(|step| step.writes.iter().map(String::as_str).collect())
+            .collect();
+        assert_eq!(
+            steps,
+            vec![vec!["src/lib.rs", "src/parser.rs"], vec!["src/util.rs"]]
+        );
         assert!(matches!(
             factory
-                .create_application_behavior(&independent, AgentId::new())
+                .create_application_behavior(&mixed, AgentId::new())
                 .await,
             Err(ApplicationBehaviorCreationError::RuntimeNotInstalled)
         ));
