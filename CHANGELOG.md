@@ -14,6 +14,13 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **A split task re-plans once when its plan missed a coupling** (ADR-0013 slice AO6c;
+  `crates/core/src/re_evaluation.rs`): when a sub-task fails and its recorded failed checks name a
+  file another sub-task owns (for example `TypeCheck` reporting `--> src/a.rs:3:5` for the
+  `src/b.rs` sub-task), the coordinator runs those targets as one joined sub-task instead of failing
+  the task, stopping only the named siblings; unrelated sub-tasks keep running. At most once per
+  task. The daemon logs `plan re-evaluated`; `run_coding_task`'s result marks the replaced
+  sub-tasks `superseded` and adds `Plan re-evaluated by the system: …`.
 - **A high-risk change the system cannot verify merges only with a human's yes** (ADR-0013
   slices AO4b and AO6b; `crates/core/src/completion_gate.rs`): before committing a high-risk
   task whose checks reach only `PARTIAL` or `UNVERIFIED`, the workflow asks the human whose chat

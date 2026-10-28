@@ -92,7 +92,13 @@ The coordinator queries reliable runtime snapshots every 50 ms. Observation
 event delivery is not part of its correctness path. It fails on an incomplete
 snapshot, cancels submitted work after submission/query errors or parent
 shutdown, and cancels unfinished siblings as soon as one child reaches a
-non-merged terminal state. A waiting coordinator yields scheduler capacity so
+non-merged terminal state — except once per coordinator, when the failed
+child's recorded failed checks name another step's target
+(`koteli_core::re_evaluation`): it then cancels only the named unfinished
+siblings, submits one child for the failed and named steps' targets joined,
+and keeps waiting for it and the other steps; a second failure fails it. A
+cancelled child, a refused completion gate, or a failure naming no sibling
+fails it as before. A waiting coordinator yields scheduler capacity so
 children can progress even when runtime concurrency is one.
 
 ## Verified Behavior

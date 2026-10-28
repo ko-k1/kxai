@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-059: AO6c — re-plan a split task when a sub-task fails on missed coupling (ADR-0013)
+- **Status**: ✅ done | **Priority**: high | **Area**: core/agents/application/docs
+- **Desc**: `koteli_core::re_evaluation::missed_coupling` finds the other steps a failed sub-task's recorded failed checks name (bounded path match; a refused completion gate never counts); `CoordinatorAgent` then re-plans once, joining those steps into one sub-task, cancelling only the named unfinished siblings while unrelated steps keep running (decision A), and logs `plan re-evaluated`. The delegation report marks replaced sub-tasks `superseded`, leaves them out of the verification state and checks line, and adds `Plan re-evaluated by the system: …`. Plan: `.agents/plans/2026-10-28-re-evaluation.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-058: AO4b/AO6b — `approve:unverified-merge` and the completion gate (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/infrastructure/application/docs
 - **Desc**: `Grant::Approve(Approval::UnverifiedMerge)` exists and `Authority::compile` never issues it. Between an accepted validation and the commit, `TransactionalWorkflowDriver` asks its `CompletionGate` about a high-risk task whose checks assess below `VERIFIED`; the daemon's `ChatApprovals` asks the delegating chat's human with a `merge_unverified` confirmation. Allow merges and records a passed `CompletionGate` result; deny, timeout, or no human (`RefuseAll`, decision 1A) is a fatal validation failure. `ask --yes` counts as approval (decision 2A). Plan: `.agents/plans/2026-10-28-completion-gate.md`.
