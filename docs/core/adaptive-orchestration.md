@@ -15,7 +15,7 @@ rule-based risk), AO2's rule-based policy and its LLM gateway, AO3's
 execution plans on today's worker and coordinator, AO4's typed grants
 for files, tools, and spawning and its `approve:unverified-merge` grant,
 AO5's first state deltas to a delegating chat and check evidence, and AO6's
-verification states, completion gate, and first plan re-evaluation are built** as of 2026-10-28. [What exists today](#what-exists-today)
+verification states, completion gate, and first plan re-evaluation, and AO7's independent review of high-risk changes are built** as of 2026-10-28. [What exists today](#what-exists-today)
 lists the substrate it builds on, and [`dev/gaps.md`](../../dev/gaps.md#adaptive-orchestration-adr-0013)
 tracks each slice.
 
@@ -240,7 +240,7 @@ or replanned.
   | A step of its parent's plan (`task.parent` set) | Single | one `CodeWorkerAgent` |
   | At most one writable target | Single | one `CodeWorkerAgent` |
   | All targets form one group | Single | one `CodeWorkerAgent` |
-  | High risk ([AO1](#what-exists-today)) | Full Orchestrated | `CoordinatorAgent`, until AO7 builds the mode |
+  | High risk ([AO1](#what-exists-today)) | Full Orchestrated | a worker or `CoordinatorAgent`, plus the independent review (AO7a); specialists wait for AO7 |
   | Otherwise | Small Multi-Agent | `CoordinatorAgent`, one child per group |
 
   Coupling comes from the code graph (`CodeGraphService::target_coupling`):
@@ -372,6 +372,19 @@ or replanned.
   Not covered: escalation to Full Orchestrated, splitting a Single task,
   widening targets, triggers from progress, budget, or new risks, and more
   than one re-plan per task.
+- **Independent review (AO7a)** — after every validation check accepted a
+  high-risk change, `ReviewingPipeline` asks the task profile's model, in a
+  context of its own (the task's words, numbered criteria, constraints, and
+  each changed file after and before; never the implementer's reasoning),
+  to rate each criterion `met`, `unmet`, or `unclear` as JSON
+  (`koteli_core::review`). An `unmet` that quotes no line of the changed
+  file it names counts as unclear; a grounded one fails the `Review` check
+  softly, so the commit is rejected and the implementer's next attempt gets
+  the finding as retry feedback. A passed or skipped review (timeout,
+  provider error, malformed answer, no criteria) never moves the
+  verification state; the report calls it an independent model review, not
+  verification. Not covered: specialist implementers, a reviewer on another
+  model, prover/falsifier pairs, conflict resolution.
 
 ## Open questions
 

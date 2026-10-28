@@ -14,6 +14,15 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **High-risk changes get an independent review against their acceptance criteria** (ADR-0013
+  slice AO7a; `crates/core/src/review.rs`, `crates/application/src/agent/reviewer.rs`): once
+  every validation check accepts a high-risk change, the task's model reviews it in a context of
+  its own — the task's words, criteria, constraints, and the changed files, never the
+  implementer's reasoning. An unmet criterion that quotes a line of a changed file rejects the
+  change and sends the finding back to the implementer as retry feedback; anything else is
+  recorded as `` `Review` passed (independent model review, not verification: …) `` or skipped
+  with its reason, and never raises the verification state. One more model call (up to 30 s) per
+  validated high-risk attempt.
 - **A split task re-plans once when its plan missed a coupling** (ADR-0013 slice AO6c;
   `crates/core/src/re_evaluation.rs`): when a sub-task fails and its recorded failed checks name a
   file another sub-task owns (for example `TypeCheck` reporting `--> src/a.rs:3:5` for the

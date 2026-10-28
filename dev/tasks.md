@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-060: AO7a — independent review of high-risk changes (ADR-0013)
+- **Status**: ✅ done | **Priority**: high | **Area**: core/application/docs
+- **Desc**: `koteli_core::review` parses a reviewer's per-criterion verdicts, downgrades an `unmet` that quotes no line of a changed file to unclear, and yields the `Review` check (soft failure on a grounded unmet, passed with counts otherwise, skipped with a reason); `assess` ignores a passed or skipped `Review`. `ReviewingPipeline` runs it after the inner checks accept a high-risk change, asking the task profile's model with the task's words and the changed files only. A grounded unmet sends the change back to its implementer (decision A). Plan: `.agents/plans/2026-10-28-independent-review.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-059: AO6c — re-plan a split task when a sub-task fails on missed coupling (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/agents/application/docs
 - **Desc**: `koteli_core::re_evaluation::missed_coupling` finds the other steps a failed sub-task's recorded failed checks name (bounded path match; a refused completion gate never counts); `CoordinatorAgent` then re-plans once, joining those steps into one sub-task, cancelling only the named unfinished siblings while unrelated steps keep running (decision A), and logs `plan re-evaluated`. The delegation report marks replaced sub-tasks `superseded`, leaves them out of the verification state and checks line, and adds `Plan re-evaluated by the system: …`. Plan: `.agents/plans/2026-10-28-re-evaluation.md`.
