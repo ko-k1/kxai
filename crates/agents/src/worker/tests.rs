@@ -672,25 +672,60 @@ async fn worker_build_rejects_oversized_aggregate_repository_context() {
 }
 
 #[tokio::test]
-async fn worker_build_rejects_multiple_writable_targets() {
+async fn worker_proposes_changes_to_each_of_several_writable_targets() {
     let repo = Arc::new(TestRepository::new());
-    let backend = Arc::new(ScriptedBackend::new(vec![response("unused", 1, vec![])]));
-    let mut unsupported = task("src/lib.rs");
-    unsupported.context_refs.push(ContextRef {
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}\n")
+        .await
+        .unwrap();
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response(
+            "changing both",
+            3,
+            vec![
+                tool_call_with_id(
+                    "call-lib",
+                    "write_file",
+                    json!({"path": "src/lib.rs", "content": "pub fn new() { other::helper(); }\n"}),
+                ),
+                tool_call_with_id(
+                    "call-other",
+                    "write_file",
+                    json!({"path": "src/other.rs", "content": "pub fn helper() {}\n"}),
+                ),
+                tool_call_with_id(
+                    "call-outside",
+                    "write_file",
+                    json!({"path": "src/third.rs", "content": "pub fn no() {}\n"}),
+                ),
+            ],
+        ),
+        response("changed", 2, vec![]),
+    ]));
+    let mut coupled = task("src/lib.rs");
+    coupled.context_refs.push(ContextRef {
         kind: ContextKind::File,
         id: "src/other.rs".into(),
         scope: Scope::ReadWrite,
     });
 
-    let error = match build_worker(unsupported, AgentId::new(), backend, repo).await {
-        Ok(_) => panic!("multi-writable context unexpectedly built a code worker"),
-        Err(error) => error,
-    };
+    let (output, _) = run_worker(coupled, backend, repo.clone()).await;
 
-    assert!(matches!(
-        error,
-        CodeWorkerBuildError::MultipleWritableTargets { count: 2 }
-    ));
+    let changes: Vec<_> = output
+        .changes
+        .iter()
+        .map(|change| (change.path.as_str(), change.change_type))
+        .collect();
+    assert_eq!(
+        changes,
+        vec![
+            ("src/lib.rs", ChangeType::Modify),
+            ("src/other.rs", ChangeType::Create),
+        ]
+    );
+    assert_eq!(
+        repo.read_file(&PathBuf::from("src/lib.rs")).await.unwrap(),
+        b"pub fn old() {}\n"
+    );
 }
 
 #[tokio::test]

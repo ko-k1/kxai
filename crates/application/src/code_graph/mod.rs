@@ -5,6 +5,7 @@
 //! one service for its project, and every turn queries it through the tools
 //! in [`tools`].
 
+mod coupling;
 mod projection;
 mod tools;
 

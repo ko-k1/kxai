@@ -100,7 +100,7 @@ impl CodeGraphService {
     /// WHY spawned: a refresh cut off by the wait keeps running, so the
     /// index a slow first build started is ready for the next task instead
     /// of being thrown away.
-    async fn refresh_within(&self, wait: Duration) -> Result<Freshness, String> {
+    pub(super) async fn refresh_within(&self, wait: Duration) -> Result<Freshness, String> {
         let graph = self.clone();
         let refresh = tokio::spawn(async move { graph.refresh().await });
         match tokio::time::timeout(wait, refresh).await {
@@ -114,7 +114,7 @@ impl CodeGraphService {
 
 /// How current the index a map is drawn from is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Freshness {
+pub(super) enum Freshness {
     /// Refreshed for this map.
     Fresh(IndexStatus),
     /// A refresh is still running; the map uses the index as it stood.

@@ -94,8 +94,6 @@ pub enum CodeWorkerBuildError {
     MissingFileScope,
     #[error("code worker does not support {kind:?} context {id:?}")]
     UnsupportedContextKind { kind: ContextKind, id: String },
-    #[error("code worker received {count} writable file contexts; use a coordinator")]
-    MultipleWritableTargets { count: usize },
     #[error("code worker model name cannot be empty")]
     EmptyModel,
     #[error("code worker system prompt cannot be empty")]
@@ -199,12 +197,9 @@ fn validate_task_shape(task: &Task) -> Result<(), CodeWorkerBuildError> {
     if task.target_paths().is_empty() {
         return Err(CodeWorkerBuildError::MissingFileScope);
     }
-    let writable_count = task.writable_paths().len();
-    if writable_count > 1 {
-        return Err(CodeWorkerBuildError::MultipleWritableTargets {
-            count: writable_count,
-        });
-    }
+    // WHY any number of writable targets: whether several targets run on one
+    // worker or split across a coordinator is the routing policy's decision
+    // (`koteli_core::task_policy`), not a limit of the worker.
     Ok(())
 }
 

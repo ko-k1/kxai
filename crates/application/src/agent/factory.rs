@@ -13,9 +13,11 @@ use koteli_core::agent::{AgentBehavior, AgentProfile, BehaviorCreationError, Beh
 use koteli_core::model::SamplingBackend;
 use koteli_core::repository::Repository;
 use koteli_core::runtime::RuntimeHandle;
+use koteli_core::task_policy::{self, Coupling, ExecutionShape, ModeDecision};
 use koteli_protocol::ProviderStatus;
 use koteli_shared::id::AgentId;
 use koteli_shared::task::{Task, ToolPermissions};
+use tracing::info;
 
 use super::backend_registry::{BackendRegistry, BackendResolutionError};
 use super::profile_resolver::{AgentProfileResolver, ProfileResolutionError};
@@ -189,8 +191,16 @@ impl ApplicationBehaviorFactory {
         task: &Task,
         agent_id: AgentId,
     ) -> Result<Box<dyn AgentBehavior>, ApplicationBehaviorCreationError> {
-        let writable_paths: BTreeSet<_> = task.writable_paths().into_iter().collect();
-        if writable_paths.len() > 1 {
+        let decision = self.mode_decision(task).await;
+        info!(
+            task = %task.id,
+            mode = decision.mode.as_str(),
+            runs_as = decision.runs_as.as_str(),
+            reasons = %join(&decision.reasons, ToString::to_string),
+            unresolved = %join(&decision.unresolved, |item| item.as_str().to_owned()),
+            "execution mode decided"
+        );
+        if decision.runs_as == ExecutionShape::Coordinator {
             let runtime = self
                 .runtime
                 .get()
@@ -223,6 +233,29 @@ impl ApplicationBehaviorFactory {
             None => input,
         };
         Ok(Box::new(self.code_behaviors.create(input).await?))
+    }
+
+    /// The policy's execution mode for `task`, with its targets' coupling
+    /// taken from the code graph when one is configured.
+    ///
+    /// WHY regardless of the task's read grant: the system analyzes the
+    /// structure to decide how the task runs; nothing of it reaches the agent.
+    async fn mode_decision(&self, task: &Task) -> ModeDecision {
+        let targets: BTreeSet<String> = task
+            .writable_paths()
+            .iter()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect();
+        // WHY only for several targets: one target runs on one worker
+        // whatever its structure, so the graph is not consulted for it.
+        let coupling = match &self.code_graph {
+            Some(graph) if targets.len() > 1 => {
+                let targets: Vec<String> = targets.into_iter().collect();
+                graph.target_coupling(&targets).await
+            }
+            _ => Coupling::Unknown,
+        };
+        task_policy::decide(task, &coupling)
     }
 
     /// The worker's tools: its repository tools, plus the code-graph tools
@@ -268,6 +301,10 @@ impl ApplicationBehaviorFactory {
             .collect();
         graph.code_map(&targets).await
     }
+}
+
+fn join<T>(items: &[T], show: impl Fn(&T) -> String) -> String {
+    items.iter().map(show).collect::<Vec<_>>().join("; ")
 }
 
 #[async_trait]
@@ -414,6 +451,56 @@ mod tests {
         assert!(matches!(
             factory.install_runtime(runtime.handle()),
             Err(RuntimeInstallError::AlreadyInstalled)
+        ));
+    }
+
+    #[tokio::test]
+    async fn coupled_targets_route_to_one_worker_and_independent_ones_to_the_coordinator() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("src")).unwrap();
+        for (path, contents) in [
+            ("src/lib.rs", "pub fn run() { parser::parse(); }\n"),
+            ("src/parser.rs", "pub fn parse() {}\n"),
+            ("src/util.rs", "pub fn count() {}\n"),
+        ] {
+            std::fs::write(root.path().join(path), contents).unwrap();
+        }
+        let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
+        let graph = CodeGraphService::new(root.path().to_path_buf());
+        graph.refresh().await.unwrap();
+        // WHY no runtime installed: only a coordinator needs one, so a build
+        // that succeeds without it ran on a worker.
+        let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(OfflineBackend),
+            repository,
+            "offline".into(),
+            "mock".into(),
+            None,
+            None,
+            HashMap::new(),
+        )
+        .with_code_graph(graph);
+
+        let coupled = task(&["src/lib.rs", "src/parser.rs"]);
+        let decision = factory.mode_decision(&coupled).await;
+        assert_eq!(decision.mode, task_policy::ExecutionMode::Single);
+        assert_eq!(decision.runs_as, ExecutionShape::Worker);
+        assert!(
+            factory
+                .create_application_behavior(&coupled, AgentId::new())
+                .await
+                .is_ok()
+        );
+
+        let independent = task(&["src/parser.rs", "src/util.rs"]);
+        let decision = factory.mode_decision(&independent).await;
+        assert_eq!(decision.mode, task_policy::ExecutionMode::SmallMultiAgent);
+        assert!(decision.unresolved.is_empty());
+        assert!(matches!(
+            factory
+                .create_application_behavior(&independent, AgentId::new())
+                .await,
+            Err(ApplicationBehaviorCreationError::RuntimeNotInstalled)
         ));
     }
 
