@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-071: AO5f — the TUI and GUI task views show risk, verification, and checks (ADR-0013)
+- **Status**: ✅ done | **Priority**: medium | **Area**: protocol/cli/tui/gui/docs
+- **Desc**: `TaskCheck::line` (moved from the CLI's `check_value`) and `TaskSummary::risk_label` in `koteli_protocol` word the evidence for every client. The TUI task list gains a Verified column and its detail a Risk/Verification line and up to 8 check lines (the info block sized to them); the GUI task row gains the state and its detail Risk, Verification, and a checks list (decision A: both clients). Plan: `.agents/plans/2026-10-28-ui-task-evidence.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-070: AO5e — `task status` shows a task's risk, verification state, and checks (ADR-0013)
 - **Status**: ✅ done | **Priority**: medium | **Area**: protocol/application/cli/docs
 - **Desc**: `TaskSummary` gains optional `risk`, `verification`, and `checks` (`TaskCheck`), skipped when empty and defaulted when absent; `RuntimeTaskApi::readings` returns each task with its recorded checks from one snapshot, and `task_summary` derives the state with `verification::assess`. `koteli-cli task status` prints Risk, Verification, and `Check <name>` rows (messages one line, cut at 200 chars); `task list` adds a Verification column (decision A). A project-mode daemon test reads the evidence through `get_task`. TUI and GUI unchanged. Plan: `.agents/plans/2026-10-28-task-status-evidence.md`.
