@@ -8,7 +8,7 @@ use koteli_core::repository::{Repository, WorkspaceRepository};
 use koteli_core::tool::{Tool, ToolDef, ToolResult};
 use serde_json::{Value, json};
 
-use crate::process::{OciSandboxRunner, ProcessRunner, ShellPolicy};
+use crate::process::{CommandPolicy, OciSandboxRunner, ProcessOutput, ProcessRunner, ShellPolicy};
 use crate::project_path::ProjectPathResolver;
 
 use super::AgentIgnorePolicy;
@@ -17,6 +17,23 @@ use super::render_process_output;
 /// OCI-backed shell tool whose filesystem changes are reconciled into the
 /// same per-turn overlay used by repository file tools.
 pub struct WorkspaceBash {
+    executor: WorkspaceExecutor,
+}
+
+/// What a [`WorkspaceExecutor`] runs.
+pub enum Invocation {
+    /// A command line for the platform shell (`/bin/sh -lc` in OCI).
+    Shell(String),
+    /// A bare program name and its arguments, passed as argv with no shell.
+    Program { program: String, args: Vec<String> },
+}
+
+/// Runs a process in a private copy of a turn's workspace and stages the
+/// files it changed back into that workspace's overlay.
+///
+/// WHY shared: `bash` and operator-declared command tools must stage
+/// changes the same way, so a turn's commit and `/undo` cover both.
+pub struct WorkspaceExecutor {
     workspace: Arc<WorkspaceRepository>,
     policy: Arc<AgentIgnorePolicy>,
     runner: WorkspaceShellRunner,
@@ -34,12 +51,35 @@ impl WorkspaceBash {
         runner: OciSandboxRunner,
     ) -> Self {
         Self {
+            executor: WorkspaceExecutor::oci(workspace, policy, runner),
+        }
+    }
+
+    pub fn untrusted_host(
+        workspace: Arc<WorkspaceRepository>,
+        policy: Arc<AgentIgnorePolicy>,
+    ) -> Self {
+        Self {
+            executor: WorkspaceExecutor::untrusted_host(workspace, policy),
+        }
+    }
+}
+
+impl WorkspaceExecutor {
+    /// Run in the OCI sandbox `runner` describes.
+    pub fn oci(
+        workspace: Arc<WorkspaceRepository>,
+        policy: Arc<AgentIgnorePolicy>,
+        runner: OciSandboxRunner,
+    ) -> Self {
+        Self {
             workspace,
             policy,
             runner: WorkspaceShellRunner::Oci(runner),
         }
     }
 
+    /// Run on the host, with the daemon's privileges.
     pub fn untrusted_host(
         workspace: Arc<WorkspaceRepository>,
         policy: Arc<AgentIgnorePolicy>,
@@ -49,6 +89,59 @@ impl WorkspaceBash {
             policy,
             runner: WorkspaceShellRunner::UntrustedHost,
         }
+    }
+
+    /// Whether processes run in the OCI sandbox rather than on the host.
+    pub fn is_sandboxed(&self) -> bool {
+        matches!(self.runner, WorkspaceShellRunner::Oci(_))
+    }
+
+    /// Run `invocation` in a fresh copy of the workspace and stage what it
+    /// changed. A nonzero exit is output, not an error.
+    pub async fn execute(
+        &self,
+        invocation: Invocation,
+        workdir: Option<&Path>,
+        timeout: Duration,
+    ) -> Result<ProcessOutput, String> {
+        let materialization = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let baseline = self.materialize(materialization.path()).await?;
+        let output = match (&self.runner, invocation) {
+            (WorkspaceShellRunner::Oci(runner), Invocation::Shell(command)) => {
+                runner
+                    .run(materialization.path(), &command, workdir, timeout)
+                    .await
+            }
+            (WorkspaceShellRunner::Oci(runner), Invocation::Program { program, args }) => {
+                runner
+                    .run_program(materialization.path(), &program, &args, workdir, timeout)
+                    .await
+            }
+            (WorkspaceShellRunner::UntrustedHost, invocation) => {
+                let paths = ProjectPathResolver::new(materialization.path())
+                    .map_err(|error| error.to_string())?;
+                match invocation {
+                    Invocation::Shell(command) => {
+                        ProcessRunner::new_shell(
+                            paths,
+                            ShellPolicy::development_tools().with_sandbox(false),
+                        )
+                        .run_shell(&command, workdir, timeout)
+                        .await
+                    }
+                    Invocation::Program { program, args } => {
+                        ProcessRunner::new(paths, CommandPolicy::single_program(&program))
+                            .run(&program, &args, workdir, timeout)
+                            .await
+                    }
+                }
+            }
+        }
+        .map_err(|error| error.to_string())?;
+        self.reconcile(materialization.path(), baseline)
+            .await
+            .map_err(|error| format!("failed to stage sandbox changes: {error}"))?;
+        Ok(output)
     }
 
     async fn materialize(&self, root: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>, String> {
@@ -122,7 +215,7 @@ impl WorkspaceBash {
 #[async_trait]
 impl Tool for WorkspaceBash {
     fn def(&self) -> ToolDef {
-        let description = match &self.runner {
+        let description = match &self.executor.runner {
             WorkspaceShellRunner::Oci(_) => {
                 "Execute a shell command in a networkless OCI sandbox at stable /workspace. Normal command results, including nonzero exits, stage filesystem changes for the current turn."
             }
@@ -147,7 +240,7 @@ impl Tool for WorkspaceBash {
     }
 
     fn requires_confirmation(&self, args: &Value) -> bool {
-        match &self.runner {
+        match &self.executor.runner {
             WorkspaceShellRunner::Oci(_) => false,
             WorkspaceShellRunner::UntrustedHost => args
                 .get("command")
@@ -167,41 +260,14 @@ impl Tool for WorkspaceBash {
                 .min(120),
         );
         let workdir = args.get("workdir").and_then(Value::as_str).map(Path::new);
-        let materialization = match tempfile::tempdir() {
-            Ok(directory) => directory,
-            Err(error) => return ToolResult::Error(error.to_string()),
-        };
-        let baseline = match self.materialize(materialization.path()).await {
-            Ok(baseline) => baseline,
+        let output = match self
+            .executor
+            .execute(Invocation::Shell(command.to_owned()), workdir, timeout)
+            .await
+        {
+            Ok(output) => output,
             Err(error) => return ToolResult::Error(error),
         };
-        let output = match &self.runner {
-            WorkspaceShellRunner::Oci(runner) => {
-                runner
-                    .run(materialization.path(), command, workdir, timeout)
-                    .await
-            }
-            WorkspaceShellRunner::UntrustedHost => {
-                let paths = match ProjectPathResolver::new(materialization.path()) {
-                    Ok(paths) => paths,
-                    Err(error) => return ToolResult::Error(error.to_string()),
-                };
-                ProcessRunner::new_shell(
-                    paths,
-                    ShellPolicy::development_tools().with_sandbox(false),
-                )
-                .run_shell(command, workdir, timeout)
-                .await
-            }
-        };
-        let output = match output {
-            Ok(output) => output,
-            Err(error) => return ToolResult::Error(error.to_string()),
-        };
-        if let Err(error) = self.reconcile(materialization.path(), baseline).await {
-            return ToolResult::Error(format!("failed to stage sandbox changes: {error}"));
-        }
-
         ToolResult::Text(render_process_output(&output))
     }
 }
@@ -302,6 +368,48 @@ fn walk_files(root: &Path) -> Result<Vec<PathBuf>, String> {
 #[cfg(test)]
 mod tests {
     use super::command_requires_confirmation;
+    use super::*;
+    use crate::repository::WorkingTreeRepository;
+
+    /// A host `bash` over a working tree holding `seed.txt`.
+    fn host_bash() -> (tempfile::TempDir, Arc<WorkspaceRepository>, WorkspaceBash) {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("seed.txt"), "seed\n").unwrap();
+        let base = Arc::new(WorkingTreeRepository::new(root.path().to_path_buf()));
+        let workspace = Arc::new(WorkspaceRepository::new(base));
+        let policy = Arc::new(AgentIgnorePolicy::load(root.path()).unwrap());
+        let bash = WorkspaceBash::untrusted_host(workspace.clone(), policy);
+        (root, workspace, bash)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn host_bash_stages_its_changes_and_reports_nonzero_exits_as_output() {
+        let (root, workspace, bash) = host_bash();
+
+        let result = bash
+            .call(json!({ "command": "cat seed.txt > copy.txt; rm seed.txt; echo done; exit 3" }))
+            .await;
+
+        let ToolResult::Text(text) = result else {
+            panic!("a nonzero exit is output: {result:?}");
+        };
+        assert!(text.starts_with("exit code: 3"), "{text}");
+        assert!(text.contains("stdout:\ndone"), "{text}");
+        assert_eq!(
+            workspace.read_file(Path::new("copy.txt")).await.unwrap(),
+            b"seed\n"
+        );
+        assert!(!workspace.exists(Path::new("seed.txt")).await.unwrap());
+        assert!(
+            root.path().join("seed.txt").exists(),
+            "the project is untouched"
+        );
+        assert!(
+            !root.path().join("copy.txt").exists(),
+            "the project is untouched"
+        );
+    }
 
     #[test]
     fn known_project_commands_run_without_confirmation() {

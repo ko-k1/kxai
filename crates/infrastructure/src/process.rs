@@ -43,6 +43,15 @@ impl CommandPolicy {
         }
     }
 
+    /// Allow exactly `program`, as an operator-declared command tool runs it.
+    pub fn single_program(program: &str) -> Self {
+        Self {
+            allow_execute: true,
+            allowed_programs: [program.to_owned()].into_iter().collect(),
+            max_timeout: Duration::from_secs(120),
+        }
+    }
+
     pub fn permits_execute(&self) -> bool {
         self.allow_execute
     }
@@ -401,7 +410,7 @@ async fn terminate_child(child: &mut tokio::process::Child) {
     let _ = child.wait().await;
 }
 
-fn argument_escapes_root(argument: &str) -> bool {
+pub(crate) fn argument_escapes_root(argument: &str) -> bool {
     if argument.starts_with('@') {
         // Response files can smuggle additional unchecked arguments.
         return true;
