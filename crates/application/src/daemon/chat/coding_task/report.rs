@@ -213,17 +213,33 @@ pub(super) fn render(
             .iter()
             .map(|child| {
                 let target = all_in_turn(prefix, &child.targets);
+                let state = state_word(child.state);
+                let state = match is_superseded(children, child) {
+                    true => format!("superseded by a re-planned sub-task (it {state})"),
+                    false => state.to_owned(),
+                };
                 match story.failures.get(&child.id) {
                     Some(reason) if child.state != TaskState::Merged => format!(
-                        "{target} {}: {}",
-                        state_word(child.state),
+                        "{target} {state}: {}",
                         truncate_chars(reason, CHILD_REASON_MAX_CHARS)
                     ),
-                    _ => format!("{target} {}", state_word(child.state)),
+                    _ => format!("{target} {state}"),
                 }
             })
             .collect();
         sections.push(format!("Sub-tasks: {}", lines.join("; ")));
+        sections.extend(
+            children
+                .iter()
+                .filter(|child| children.iter().any(|other| supersedes(child, other)))
+                .map(|joined| {
+                    format!(
+                        "Plan re-evaluated by the system: a sub-task's failed checks named another \
+                         sub-task's file, so [{}] ran as one sub-task.",
+                        all_in_turn(prefix, &joined.targets)
+                    )
+                }),
+        );
     }
     if !merged {
         sections.push(
@@ -330,10 +346,36 @@ fn followed_lines(followed: &Followed, prefix: &str) -> Vec<String> {
     lines
 }
 
+/// Whether `joined` replaced `child`: it runs every target of `child` and
+/// more.
+///
+/// WHY from targets alone: a plan's steps partition the task's targets, so
+/// only the coordinator's re-plan (ADR-0013, AO6) makes one sub-task's
+/// targets a strict superset of another's.
+fn supersedes(joined: &ChildReading, child: &ChildReading) -> bool {
+    joined.targets.len() > child.targets.len()
+        && child
+            .targets
+            .iter()
+            .all(|target| joined.targets.contains(target))
+}
+
+fn is_superseded(children: &[ChildReading], child: &ChildReading) -> bool {
+    children.iter().any(|joined| supersedes(joined, child))
+}
+
+/// The sub-tasks a re-plan did not replace: the ones the outcome rests on.
+fn current(children: &[ChildReading]) -> Vec<&ChildReading> {
+    children
+        .iter()
+        .filter(|child| !is_superseded(children, child))
+        .collect()
+}
+
 /// The verification state the system recorded: the task's own, or its
-/// weakest sub-task's when it split.
+/// weakest current sub-task's when it split.
 fn verification_of(settled: &Settled) -> Verification {
-    let children = settled.children();
+    let children = current(settled.children());
     if children.is_empty() {
         assess(settled.checks())
     } else {
@@ -401,7 +443,7 @@ fn verification_lines(
 /// What the completion gate decided for the task or any sub-task: a
 /// refusal wins over an approval; `None` when it was never asked.
 fn gate_of(settled: &Settled) -> Option<ValidationStatus> {
-    let children = settled.children();
+    let children = current(settled.children());
     let statuses: Vec<_> = settled
         .checks()
         .iter()
@@ -423,9 +465,8 @@ fn gate_of(settled: &Settled) -> Option<ValidationStatus> {
 /// non-Rust change merges on content checks alone, and the model must see
 /// that `TypeCheck` and `Tests` never ran rather than assume they passed.
 fn checks_line(settled: &Settled, prefix: &str) -> Option<String> {
-    let children: Vec<String> = settled
-        .children()
-        .iter()
+    let children: Vec<String> = current(settled.children())
+        .into_iter()
         .filter(|child| !child.checks.is_empty())
         .map(|child| {
             format!(
