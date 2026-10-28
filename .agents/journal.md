@@ -108,3 +108,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-28 | task | AO2d: targets that link to or name each other stay together; benchmark scenario 8 | used: plan-change, update-docs, verify-change | helped: plan-change | misled: - | changed: -
 - 2026-10-28 | task | AO2e: Python and JS/TS targets that import each other stay together; benchmark scenario 9 | used: plan-change, update-docs, verify-change | helped: plan-change | misled: - | changed: -
 - 2026-10-28 | task | AO3b: a split task's sub-tasks share its token budget instead of each copying it | used: plan-change, update-docs, verify-change | helped: plan-change | misled: - | changed: -
+- 2026-10-28 | task | AO7c: the high-risk review adds system-written specialist checks per risk factor | used: plan-change, update-docs, verify-change | helped: plan-change | misled: - | changed: -
