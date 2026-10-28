@@ -151,7 +151,7 @@ failed task while budget remains, and escalate to a human on exhaustion.
 | 1 | internal | invariant, malformed typed result, uncategorized legacy RPC, local I/O bug |
 | 2 | invalid input | parser/ID/path/config validation, coded invalid/not-found RPC |
 | 3 | unavailable | connect/disconnect, retention gap, closed task stream, timeout |
-| 4 | unsupported | deliberately absent operation (e.g. agent inspection) |
+| 4 | unsupported | deliberately absent operation (e.g. JSON output from interactive `chat`) |
 | 5 | operation failed | task failure, coded conflict/permission/provider rejection |
 
 Status `0` is reserved for completed operations and documented valid no-ops.

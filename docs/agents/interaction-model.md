@@ -150,7 +150,7 @@ Task Management (tasks come from agents; `task create` was removed):
 
 Agent Management:
   koteli-cli agent list | koteli-cli agent kill <agent-id>
-  koteli-cli agent inspect <agent-id>  # explicit unsupported error: no daemon RPC
+  koteli-cli agent inspect <agent-id>  # card and timeline from graph.node; JSON is the detail
 
 Interactive:
   koteli-cli chat [--provider <name>] [--allow-destructive]
