@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-068: AO6d — re-assess risk from the files a change actually writes (ADR-0013)
+- **Status**: ✅ done | **Priority**: high | **Area**: core/infrastructure/application/docs
+- **Desc**: `task_risk::assess_changes` adds each changed path's risk factors to the declared ones (never lowering the level); `TransactionalWorkflowDriver::complete_task` validates (and so reviews) and gates a copy of the task carrying it, logging `changed files raised the task's risk` (decision A: review and gate, not refuse). The delegation report's risk line says when the written files raised it, and its high-risk merge warning also applies when the gate was asked. Benchmark scenario 10: a `src/` change writing `src/auth/session.rs` is reviewed on its two security checks and gated. Plan: `.agents/plans/2026-10-28-changed-file-risk.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-067: AO7c — the review adds specialist checks for why a change is high-risk (ADR-0013)
 - **Status**: ✅ done | **Priority**: medium | **Area**: core/application/docs
 - **Desc**: `review::specialist_checks` writes `[security]` checks for a security-sensitive target and a `[persisted format]` check for a persisted-format one, each kind once; the reviewer numbers them after the delegator's criteria and reviews both, so a high-risk task without criteria is still reviewed. A grounded unmet specialist check is sent back like a criterion (decision A). The benchmark's scripted reviewer answers every numbered check and asserts `3 of 3 criteria met`. Plan: `.agents/plans/2026-10-28-specialist-checks.md`.
