@@ -64,6 +64,10 @@ pub(super) async fn task_status(
     }
     let risk = summary.risk_label().to_owned();
     let verification = summary.verification_label().to_owned();
+    let plan = summary
+        .plan
+        .as_ref()
+        .map_or_else(|| "-".into(), |plan| plan.line());
     let mut rows = vec![
         vec!["Task ID".into(), summary.id],
         vec!["Description".into(), summary.description],
@@ -79,6 +83,7 @@ pub(super) async fn task_status(
         ],
         vec!["Risk".into(), risk],
         vec!["Verification".into(), verification],
+        vec!["Plan".into(), plan],
     ];
     rows.extend(
         summary
@@ -125,7 +130,7 @@ pub(super) async fn retry_task(
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
-    use koteli_protocol::TaskCheck;
+    use koteli_protocol::{TaskCheck, TaskPlan};
 
     use crate::error::CliError;
 
@@ -208,6 +213,13 @@ mod tests {
                         message: Some(format!("no checkout\n{}", "x".repeat(300))),
                     },
                 ],
+                plan: Some(TaskPlan {
+                    mode: "single".into(),
+                    runs_as: "worker".into(),
+                    steps: vec![vec!["src/cli.rs".into()]],
+                    reasons: vec!["one writable target".into()],
+                    unresolved: Vec::new(),
+                }),
             }],
             cancelled: Vec::new(),
             retried: Vec::new(),
@@ -284,6 +296,10 @@ mod tests {
         };
         assert!(row("Risk").contains("high"), "{status}");
         assert!(row("Verification").contains("PARTIAL"), "{status}");
+        assert!(
+            row("Plan").contains("single (worker), 1 step: [src/cli.rs]"),
+            "{status}"
+        );
         assert!(row("Check Syntax").contains("passed"), "{status}");
         let type_check = row("Check TypeCheck");
         assert!(

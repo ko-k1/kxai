@@ -54,6 +54,51 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_reads_as_one_line_and_is_optional_on_the_wire() {
+        let single = TaskPlan {
+            mode: "single".into(),
+            runs_as: "worker".into(),
+            steps: vec![vec!["src/a.rs".into()]],
+            reasons: vec!["one writable target".into()],
+            unresolved: Vec::new(),
+        };
+        assert_eq!(
+            single.line(),
+            "single (worker), 1 step: [src/a.rs]; because: one writable target"
+        );
+        let split = TaskPlan {
+            mode: "small-multi-agent".into(),
+            runs_as: "coordinator".into(),
+            steps: vec![
+                vec!["docs/a.md".into(), "docs/b.md".into()],
+                vec!["src/c.rs".into()],
+            ],
+            reasons: vec!["2 coupling groups".into(), "low risk".into()],
+            unresolved: vec!["docs coupling".into()],
+        };
+        assert_eq!(
+            split.line(),
+            "small-multi-agent (coordinator), 2 steps: [docs/a.md, docs/b.md] [src/c.rs]; \
+             because: 2 coupling groups, low risk; unresolved: docs coupling"
+        );
+
+        let without = summary("task-1", None);
+        let value = serde_json::to_value(&without).unwrap();
+        assert!(value.get("plan").is_none(), "{value}");
+        let planned = TaskSummary {
+            plan: Some(split),
+            ..without
+        };
+        let value = serde_json::to_value(&planned).unwrap();
+        assert_eq!(value["plan"]["mode"], "small-multi-agent");
+        assert_eq!(value["plan"]["steps"][1][0], "src/c.rs");
+        assert_eq!(
+            serde_json::from_value::<TaskSummary>(value).unwrap(),
+            planned
+        );
+    }
+
+    #[test]
     fn a_task_summary_carries_the_system_evidence() {
         let summary = TaskSummary {
             risk: Some("high".into()),
@@ -170,6 +215,57 @@ pub struct TaskSummary {
     /// The checks the system ran on the task's last attempt, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<TaskCheck>,
+    /// The plan the system compiled for the task's last attempt (ADR-0013,
+    /// AO2); absent when the daemon kept none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<TaskPlan>,
+}
+
+/// What the system's policy decided for a task: no model output.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskPlan {
+    /// `single`, `small-multi-agent`, or `full-orchestrated`.
+    pub mode: String,
+    /// `worker` or `coordinator`.
+    pub runs_as: String,
+    /// Each step's targets, in order.
+    #[serde(default)]
+    pub steps: Vec<Vec<String>>,
+    /// The rules that decided.
+    #[serde(default)]
+    pub reasons: Vec<String>,
+    /// What the rules could not decide.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unresolved: Vec<String>,
+}
+
+impl TaskPlan {
+    /// How every client shows the plan, worded as the delegation report's
+    /// plan line.
+    pub fn line(&self) -> String {
+        let steps: Vec<String> = self
+            .steps
+            .iter()
+            .map(|step| format!("[{}]", step.join(", ")))
+            .collect();
+        let mut line = format!(
+            "{} ({}), {} {}: {}; because: {}",
+            self.mode,
+            self.runs_as,
+            self.steps.len(),
+            if self.steps.len() == 1 {
+                "step"
+            } else {
+                "steps"
+            },
+            steps.join(" "),
+            self.reasons.join(", ")
+        );
+        if !self.unresolved.is_empty() {
+            line.push_str(&format!("; unresolved: {}", self.unresolved.join(", ")));
+        }
+        line
+    }
 }
 
 /// One check the system recorded for a task.

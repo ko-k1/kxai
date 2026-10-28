@@ -864,6 +864,21 @@ impl App {
                     .child(format!("Verification: {}", task.verification_label()))
                     .child(div().font_family(theme::MONO_FONT).child(task.id.clone())),
             )
+            // WHY: the system's decision, as `koteli-cli task status` shows
+            // it (ADR-0013, AO2).
+            .when_some(task.plan.as_ref(), |detail, plan| {
+                detail.child(
+                    div()
+                        .px(px(20.))
+                        .py(px(8.))
+                        .border_b_1()
+                        .border_color(theme::BORDER_SUBTLE)
+                        .text_size(px(12.))
+                        .text_color(theme::TEXT_SECONDARY)
+                        .truncate()
+                        .child(format!("Plan: {}", plan.line())),
+                )
+            })
             // WHY: the system's evidence, as `koteli-cli task status` shows
             // it (ADR-0013, AO5).
             .when(!task.checks.is_empty(), |detail| {

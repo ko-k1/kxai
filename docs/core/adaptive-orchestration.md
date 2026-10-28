@@ -302,7 +302,13 @@ not model quality. Run it with
   in-process `PlanLog` (bounded to 1 024 tasks), and the delegation report
   states the root's as `Plan (by the system): <mode> (<shape>), <n> steps:
   [..]; because: <rules>; gateway (its rationale is model output): …`
-  (AO2c). The tokens the question spent — answered or malformed; a
+  (AO2c). Clients show the same decision without the gateway's rationale
+  (AO2h): `task.list` / `task.get` carry an optional `plan` (`TaskPlan`:
+  mode, shape, steps, reasons, unresolved) read from the `PlanLog`, which
+  the delegation now reads instead of emptying, so plans leave it only by
+  its bound; `koteli-cli task status` prints a Plan row and the TUI and GUI
+  task details a Plan line, all worded by `TaskPlan::line`. Like checks,
+  plans live in the daemon's memory. The tokens the question spent — answered or malformed; a
   timeout or provider error reports none — come out of the task's budget
   before its worker or coordinator is built (AO2f), so the agent runs on
   `max_tokens` minus them; a gateway that spent the whole budget leaves

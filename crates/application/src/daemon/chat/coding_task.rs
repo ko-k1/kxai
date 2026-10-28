@@ -884,14 +884,14 @@ impl RunCodingTask {
 
         let mut story = self.pipeline.story(task_id, settled.children()).await;
         story.follow(followed);
-        // WHY take the children's too: the delegation is their only reader,
-        // and the log is bounded, not pruned.
+        // WHY take the children's review tokens too: the delegation is their
+        // only reader, and the log is bounded, not pruned. Plans stay: task
+        // status shows them later, and their log's bound evicts them.
         let mut review_tokens = self.pipeline.reviews.take(task_id);
         for child in settled.children() {
-            self.pipeline.plans.take(child.id);
             review_tokens = review_tokens.saturating_add(self.pipeline.reviews.take(child.id));
         }
-        story.plan(self.pipeline.plans.take(task_id));
+        story.plan(self.pipeline.plans.get(task_id));
         story.reviewed(review_tokens);
         render(
             &settled,

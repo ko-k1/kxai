@@ -9,7 +9,7 @@ use koteli_core::runtime::{RuntimeError, RuntimeHandle};
 use koteli_core::task_risk;
 use koteli_core::validation::{ValidationResult, ValidationStatus};
 use koteli_core::verification::assess;
-use koteli_protocol::{TaskCheck, TaskSummary};
+use koteli_protocol::{TaskCheck, TaskPlan, TaskSummary};
 use koteli_shared::id::TaskId;
 use koteli_shared::task::{
     ContextKind, ContextRef, RiskAssessment, RiskLevel, Scope, Task, TaskBrief, TaskBudget,
@@ -18,6 +18,7 @@ use koteli_shared::task::{
 use tracing::info;
 
 use super::DaemonApplicationError;
+use crate::agent::{PlanLog, PlanRecord};
 
 /// A task an agent asks for: what delegation validates into a [`Task`].
 /// Only agents create tasks (ADR-0012), so no transport accepts one.
@@ -105,6 +106,8 @@ impl RuntimeTaskApi for RuntimeHandle {
 #[derive(Clone)]
 pub struct TaskService {
     runtime: Arc<dyn RuntimeTaskApi>,
+    /// The plans the behavior factory compiled for each task.
+    plans: PlanLog,
 }
 
 impl TaskService {
@@ -113,7 +116,25 @@ impl TaskService {
     }
 
     pub fn with_runtime(runtime: Arc<dyn RuntimeTaskApi>) -> Self {
-        Self { runtime }
+        Self {
+            runtime,
+            plans: PlanLog::default(),
+        }
+    }
+
+    /// Show each task's plan from `plans`, which the behavior factory
+    /// writes.
+    pub fn with_plans(mut self, plans: PlanLog) -> Self {
+        self.plans = plans;
+        self
+    }
+
+    /// `task`'s summary with the plan the system compiled for it.
+    fn summary(&self, task: &Task, checks: &[ValidationResult]) -> TaskSummary {
+        TaskSummary {
+            plan: self.plans.get(task.id).map(task_plan),
+            ..task_summary(task, checks)
+        }
     }
 
     pub async fn list_tasks(&self) -> Result<Vec<TaskSummary>, DaemonApplicationError> {
@@ -124,7 +145,7 @@ impl TaskService {
             .map_err(|error| map_runtime_error("list tasks", error))?;
         let mut summaries: Vec<_> = readings
             .iter()
-            .map(|(task, checks)| task_summary(task, checks))
+            .map(|(task, checks)| self.summary(task, checks))
             .collect();
         summaries.sort_by(|left, right| {
             left.created_at
@@ -141,7 +162,7 @@ impl TaskService {
             .map_err(|error| map_runtime_error("get task", error))?
             .iter()
             .find(|(task, _)| task.id == task_id)
-            .map(|(task, checks)| task_summary(task, checks))
+            .map(|(task, checks)| self.summary(task, checks))
             .ok_or_else(|| DaemonApplicationError::NotFound(format!("task {task_id} not found")))
     }
 
@@ -328,6 +349,19 @@ fn task_summary(task: &Task, checks: &[ValidationResult]) -> TaskSummary {
                 message: check.message.clone(),
             })
             .collect(),
+        plan: None,
+    }
+}
+
+/// The system's decision for clients, without the gateway's rationale:
+/// that is model output, which only the delegation report quotes.
+fn task_plan(record: PlanRecord) -> TaskPlan {
+    TaskPlan {
+        mode: record.mode,
+        runs_as: record.runs_as,
+        steps: record.steps,
+        reasons: record.reasons,
+        unresolved: record.unresolved,
     }
 }
 
@@ -515,6 +549,40 @@ mod tests {
         let summary = task_summary(&submitted[0], &[]);
         assert_eq!(summary.session.as_deref(), Some("conversation-1"));
         assert_eq!(summary.parent_id, None);
+    }
+
+    #[tokio::test]
+    async fn a_task_shows_the_plan_the_system_compiled_for_it() {
+        let runtime = Arc::new(FakeRuntime::default());
+        let plans = PlanLog::default();
+        let service = TaskService::with_runtime(runtime.clone()).with_plans(plans.clone());
+        let planned = build_task(TaskRequest::new("work", ["src/a.rs"], "implement")).unwrap();
+        let unplanned = build_task(TaskRequest::new("work", ["src/b.rs"], "implement")).unwrap();
+        for task in [&planned, &unplanned] {
+            runtime.tasks.write().await.insert(task.id, task.clone());
+        }
+        plans.record(
+            planned.id,
+            PlanRecord {
+                mode: "single".into(),
+                runs_as: "worker".into(),
+                steps: vec![vec!["src/a.rs".into()]],
+                reasons: vec!["one writable target".into()],
+                unresolved: Vec::new(),
+                gateway: "not asked".into(),
+                gateway_tokens: 0,
+                references: Vec::new(),
+            },
+        );
+
+        let plan = service.get_task(planned.id).await.unwrap().plan;
+        assert_eq!(
+            plan.map(|plan| plan.line()).as_deref(),
+            Some("single (worker), 1 step: [src/a.rs]; because: one writable target")
+        );
+        assert_eq!(service.get_task(unplanned.id).await.unwrap().plan, None);
+        let listed = service.list_tasks().await.unwrap();
+        assert_eq!(listed.iter().filter(|task| task.plan.is_some()).count(), 1);
     }
 
     #[test]

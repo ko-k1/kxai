@@ -14,6 +14,11 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **Clients show the plan the system chose for a task** (ADR-0013 slice AO2h): the `task.list` /
+  `task.get` summary gains an optional `plan` (mode, shape, steps, and the rules that decided;
+  omitted when absent, so older clients and daemons keep working), and `koteli-cli task status`,
+  the TUI task detail, and the GUI task detail show it on one line. Plans live in the daemon's
+  memory, like checks.
 - **The independent review's tokens count against the task's budget** (ADR-0013 slice AO2g):
   the tokens a high-risk change's review spent come out of the budget of the task's next attempt,
   as the policy gateway's do, and the delegation report's `Usage:` names them
