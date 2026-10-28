@@ -110,6 +110,12 @@ the reason and returns a fatal `ValidationFailed`, so no retry asks again. A
 driver built without a gate refuses (`RefuseAll`); the daemon's gate asks the
 human whose chat delegated the task ([adaptive orchestration](adaptive-orchestration.md#what-exists-today)).
 
+The daemon wraps the validation pipeline in `ReviewingPipeline`: once the
+checks above accept a high-risk change, it adds a `Review` result from an
+independent model review of the change against the task's acceptance
+criteria. A grounded unmet criterion is a soft failure (the change is
+retried with the finding); a passed or skipped review only adds its result.
+
 ## Exact-byte binding
 
 After checks run, the materialized proposed files are hashed. Workflow accepts

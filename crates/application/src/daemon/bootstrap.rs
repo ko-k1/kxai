@@ -28,7 +28,7 @@ use tokio::task::JoinHandle;
 use tracing::info;
 
 use crate::ApplicationBehaviorFactory;
-use crate::agent::RuntimeInstallError;
+use crate::agent::{ReviewingPipeline, RuntimeInstallError};
 use crate::code_graph::CodeGraphService;
 use crate::workspace::WorkspaceService;
 
@@ -199,6 +199,11 @@ pub async fn bootstrap_daemon_runtime(
         )),
         super::RepositoryMode::Memory => Arc::new(BaselineValidationPipeline),
     };
+    // WHY wrapped here: a high-risk change gets its independent review after
+    // these checks; the reviewer's models come from the behavior factory,
+    // installed below once it exists.
+    let reviewing = Arc::new(ReviewingPipeline::new(validation, repository.clone()));
+    let validation: Arc<dyn ValidationPipeline> = reviewing.clone();
     // One registry: the pipeline registers each delegation's human, and the
     // workflow's completion gate asks them.
     let approvals = ChatApprovals::default();
@@ -259,6 +264,7 @@ pub async fn bootstrap_daemon_runtime(
         profiles,
         task_graph,
     );
+    reviewing.install(behaviors.clone());
     let workspaces = WorkspaceService::new(repository);
 
     let mut runtime = Runtime::new(event_bus.clone(), scheduler, workflow, behaviors.clone());

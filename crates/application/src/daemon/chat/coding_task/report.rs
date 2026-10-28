@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use koteli_core::completion_gate::GATE_CHECK;
+use koteli_core::review::REVIEW_CHECK;
 use koteli_core::state_delta::EvidenceRef;
 use koteli_core::verification::{Verification, VerificationState, assess};
 use koteli_shared::context::truncate_chars;
@@ -261,6 +262,7 @@ pub(super) fn render(
         brief,
         merged,
         gate_of(settled),
+        decided(settled, REVIEW_CHECK),
     ));
     sections.extend(followed_lines(&story.followed, prefix));
     if story.model_turns > 0 || story.tool_calls > 0 || story.tokens > 0 {
@@ -394,6 +396,7 @@ fn verification_lines(
     brief: &TaskBrief,
     merged: bool,
     gate: Option<ValidationStatus>,
+    review: Option<ValidationStatus>,
 ) -> Vec<String> {
     let mut detail = Vec::new();
     if !verification.failed.is_empty() {
@@ -432,10 +435,10 @@ fn verification_lines(
         );
     }
     if !brief.acceptance_criteria.is_empty() {
-        lines.push(
-            "The acceptance criteria were not checked by the system; confirm them by reading the change."
-                .into(),
-        );
+        lines.push(match review {
+            Some(ValidationStatus::Passed) => "The acceptance criteria were reviewed by an independent model, which is not verification; confirm them by reading the change.",
+            _ => "The acceptance criteria were not checked by the system; confirm them by reading the change.",
+        }.into());
     }
     lines
 }
@@ -443,12 +446,18 @@ fn verification_lines(
 /// What the completion gate decided for the task or any sub-task: a
 /// refusal wins over an approval; `None` when it was never asked.
 fn gate_of(settled: &Settled) -> Option<ValidationStatus> {
+    decided(settled, GATE_CHECK)
+}
+
+/// The outcome of the `name` check across the task and its current
+/// sub-tasks: a failure wins; `None` when it never ran.
+fn decided(settled: &Settled, name: &str) -> Option<ValidationStatus> {
     let children = current(settled.children());
     let statuses: Vec<_> = settled
         .checks()
         .iter()
         .chain(children.iter().flat_map(|child| &child.checks))
-        .filter(|check| check.check_name == GATE_CHECK)
+        .filter(|check| check.check_name == name)
         .map(|check| check.status)
         .collect();
     statuses
@@ -501,6 +510,11 @@ fn describe_checks(checks: &[ValidationResult]) -> String {
                 // WHY the message: the gate's says who approved the merge.
                 (ValidationStatus::Passed, Some(message)) if name == GATE_CHECK => {
                     format!("`{name}` passed ({message})")
+                }
+                (ValidationStatus::Passed, Some(message)) if name == REVIEW_CHECK => {
+                    format!(
+                        "`{name}` passed (independent model review, not verification: {message})"
+                    )
                 }
                 (ValidationStatus::Passed, _) => format!("`{name}` passed"),
                 (ValidationStatus::Failed, Some(message)) => format!("`{name}` failed ({message})"),

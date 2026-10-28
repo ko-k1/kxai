@@ -1,0 +1,340 @@
+//! Independent review of high-risk changes (ADR-0013, slice AO7a).
+//!
+//! After every validation check passed, a high-risk change is shown to a
+//! reviewer with its own context — the task's words, criteria, and
+//! constraints, and each changed file before and after — never the
+//! implementer's reasoning. `koteli_core::review` turns the answer into the
+//! `Review` check; only a grounded unmet criterion rejects the change.
+
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use koteli_core::model::{Conversation, Message, SamplingBackend};
+use koteli_core::repository::Repository;
+use koteli_core::review;
+use koteli_core::validation::{
+    ValidationPipeline, ValidationReport, ValidationResult, WorkspaceView,
+};
+use koteli_shared::context::truncate_chars;
+use koteli_shared::error::SystemError;
+use koteli_shared::task::{RiskLevel, Task};
+use tracing::info;
+
+use super::ApplicationBehaviorFactory;
+
+/// How long the reviewer may take before the review is skipped.
+pub const REVIEW_WAIT: Duration = Duration::from_secs(30);
+
+const MAX_ANSWER_TOKENS: u64 = 1024;
+const FILE_CHARS: usize = 8_000;
+
+const SYSTEM_PROMPT: &str = "You review a code change against its acceptance criteria. You \
+see the task, its numbered acceptance criteria, its constraints, and each changed file after \
+and before the change. Decide for each criterion whether the change meets it. Reply with one \
+JSON object and nothing else: {\"findings\": [{\"index\": <criterion number>, \"verdict\": \
+\"met\" | \"unmet\" | \"unclear\", \"file\": \"<changed file path>\", \"quote\": \"<one line \
+copied exactly from that file after the change>\", \"reason\": \"<one sentence>\"}]}. Answer \
+every criterion. For unmet, quote the line of the changed file that shows it is not met; when \
+you cannot point at such a line, say unclear.";
+
+/// Where the reviewer's model comes from: the task profile's.
+#[async_trait]
+pub trait ReviewModels: Send + Sync {
+    async fn model_for(&self, task: &Task) -> Result<Arc<dyn SamplingBackend>, String>;
+}
+
+#[async_trait]
+impl ReviewModels for ApplicationBehaviorFactory {
+    async fn model_for(&self, task: &Task) -> Result<Arc<dyn SamplingBackend>, String> {
+        self.resolve_chat_backend(task.agent_profile.as_deref())
+            .await
+            .map(|resolved| resolved.backend)
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// A validation pipeline that adds the `Review` check to a high-risk change
+/// its inner pipeline accepted.
+pub struct ReviewingPipeline {
+    inner: Arc<dyn ValidationPipeline>,
+    repository: Arc<dyn Repository>,
+    /// Installed once the behavior factory exists: it is built after the
+    /// workflow that owns this pipeline.
+    models: OnceLock<Arc<dyn ReviewModels>>,
+    wait: Duration,
+}
+
+impl ReviewingPipeline {
+    pub fn new(inner: Arc<dyn ValidationPipeline>, repository: Arc<dyn Repository>) -> Self {
+        Self {
+            inner,
+            repository,
+            models: OnceLock::new(),
+            wait: REVIEW_WAIT,
+        }
+    }
+
+    /// Give the reviewer its models; a second call is ignored.
+    pub fn install(&self, models: Arc<dyn ReviewModels>) {
+        let _ = self.models.set(models);
+    }
+
+    async fn review(&self, workspace: &WorkspaceView, task: &Task) -> ValidationResult {
+        let criteria = &task.brief.acceptance_criteria;
+        if criteria.is_empty() {
+            return review::skipped("no acceptance criteria to review against");
+        }
+        let Some(models) = self.models.get() else {
+            return review::skipped("no reviewer model is installed");
+        };
+        let model = match models.model_for(task).await {
+            Ok(model) => model,
+            Err(error) => return review::skipped(format!("no reviewer model: {error}")),
+        };
+        let conversation = Conversation::new(
+            Some(SYSTEM_PROMPT.into()),
+            vec![Message::untrusted_user(
+                self.question(workspace, task).await,
+                "change_review",
+            )],
+            MAX_ANSWER_TOKENS,
+        );
+        let answer = match tokio::time::timeout(self.wait, model.think(conversation)).await {
+            Err(_) => return review::skipped(format!("no answer within {:?}", self.wait)),
+            Ok(Err(error)) => return review::skipped(format!("the reviewer failed: {error}")),
+            Ok(Ok(response)) => response.content,
+        };
+        match review::parse(&answer, criteria) {
+            Ok(findings) => review::check(&review::ground(findings, workspace.changes())),
+            Err(error) => review::skipped(format!("the reviewer's {error}")),
+        }
+    }
+
+    /// The task's words and each changed file after and before the change.
+    ///
+    /// WHY no proposal reasoning: the reviewer judges the change, not the
+    /// implementer's account of it.
+    async fn question(&self, workspace: &WorkspaceView, task: &Task) -> String {
+        let mut question = format!("Task: {}\n\nAcceptance criteria:\n", task.description);
+        for (index, criterion) in task.brief.acceptance_criteria.iter().enumerate() {
+            question.push_str(&format!("{}. {criterion}\n", index + 1));
+        }
+        if !task.brief.constraints.is_empty() {
+            question.push_str("\nConstraints:\n");
+            for constraint in &task.brief.constraints {
+                question.push_str(&format!("- {constraint}\n"));
+            }
+        }
+        for change in workspace.changes() {
+            let after = String::from_utf8_lossy(&change.new_content);
+            let before = match self.repository.read_file(Path::new(&change.path)).await {
+                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                Err(_) => "(the file did not exist)".into(),
+            };
+            question.push_str(&format!(
+                "\n=== {} after the change ===\n{}\n=== {} before the change ===\n{}\n",
+                change.path,
+                truncate_chars(&after, FILE_CHARS),
+                change.path,
+                truncate_chars(&before, FILE_CHARS)
+            ));
+        }
+        question
+    }
+}
+
+#[async_trait]
+impl ValidationPipeline for ReviewingPipeline {
+    async fn validate(
+        &self,
+        workspace: &WorkspaceView,
+        task: &Task,
+    ) -> Result<ValidationReport, SystemError> {
+        let mut report = self.inner.validate(workspace, task).await?;
+        // WHY after the checks: a change they reject costs no model call.
+        if task.brief.risk.level != RiskLevel::High || !report.accepted() {
+            return Ok(report);
+        }
+        let result = self.review(workspace, task).await;
+        info!(
+            task = %task.id,
+            status = ?result.status,
+            message = result.message.as_deref().unwrap_or(""),
+            "independent review"
+        );
+        report.results.push(result);
+        Ok(report)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use koteli_core::validation::ValidationStatus;
+    use koteli_infrastructure::repository::InMemoryRepository;
+    use koteli_infrastructure::validation::BaselineValidationPipeline;
+    use koteli_shared::event::{ChangeType, FileChange};
+
+    use super::super::policy_gateway::tests::ScriptedBackend;
+    use super::*;
+    use crate::daemon::{TaskRequest, build_task};
+
+    const UNMET: &str = "{\"findings\": [{\"index\": 1, \"verdict\": \"unmet\", \"file\": \
+        \"src/auth/session.rs\", \"quote\": \"pub const TTL: u64 = 7200;\", \"reason\": \
+        \"two hours, not one\"}]}";
+
+    /// Hands out one scripted model and counts the calls.
+    struct Models {
+        model: Arc<ScriptedBackend>,
+        asked: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl ReviewModels for Models {
+        async fn model_for(&self, _task: &Task) -> Result<Arc<dyn SamplingBackend>, String> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            Ok(self.model.clone())
+        }
+    }
+
+    fn pipeline(model: ScriptedBackend) -> (ReviewingPipeline, Arc<Models>) {
+        let repository = Arc::new(InMemoryRepository::new());
+        let pipeline = ReviewingPipeline::new(Arc::new(BaselineValidationPipeline), repository);
+        let models = Arc::new(Models {
+            model: Arc::new(model),
+            asked: AtomicUsize::new(0),
+        });
+        pipeline.install(models.clone());
+        (pipeline, models)
+    }
+
+    fn task(target: &str, criteria: &[&str]) -> Task {
+        let mut request = TaskRequest::new("expire sessions after an hour", [target], "implement");
+        request.acceptance_criteria = criteria.iter().map(|c| (*c).into()).collect();
+        build_task(request).unwrap()
+    }
+
+    fn workspace(path: &str, content: &str) -> WorkspaceView {
+        WorkspaceView::try_new(vec![FileChange {
+            path: path.into(),
+            old_hash: None,
+            new_content: content.as_bytes().to_vec(),
+            change_type: ChangeType::Create,
+        }])
+        .unwrap()
+    }
+
+    fn review_of(report: &ValidationReport) -> Option<&ValidationResult> {
+        report
+            .results
+            .iter()
+            .find(|result| result.check_name == review::REVIEW_CHECK)
+    }
+
+    #[tokio::test]
+    async fn a_grounded_unmet_criterion_fails_the_review_softly() {
+        let (pipeline, _) = pipeline(ScriptedBackend::answering(UNMET));
+        let session = "pub const TTL: u64 = 7200;\n";
+
+        let report = pipeline
+            .validate(
+                &workspace("src/auth/session.rs", session),
+                &task(
+                    "src/auth/session.rs",
+                    &["a session older than an hour is rejected"],
+                ),
+            )
+            .await
+            .unwrap();
+
+        let review = review_of(&report).expect("a high-risk change is reviewed");
+        assert_eq!(review.status, ValidationStatus::Failed);
+        assert!(!review.is_hard);
+        assert!(
+            !report.accepted(),
+            "a grounded unmet criterion rejects the change"
+        );
+        assert!(
+            review
+                .message
+                .as_deref()
+                .is_some_and(|message| message.contains("`pub const TTL: u64 = 7200;`")),
+            "{review:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_reviewer_sees_the_task_and_the_change_but_never_the_reasoning() {
+        let model =
+            ScriptedBackend::answering("{\"findings\": [{\"index\": 1, \"verdict\": \"met\"}]}");
+        let (pipeline, models) = pipeline(model);
+
+        let report = pipeline
+            .validate(
+                &workspace("src/auth/session.rs", "pub const TTL: u64 = 3600;\n"),
+                &task(
+                    "src/auth/session.rs",
+                    &["a session older than an hour is rejected"],
+                ),
+            )
+            .await
+            .unwrap();
+
+        let review = review_of(&report).unwrap();
+        assert_eq!(review.status, ValidationStatus::Passed);
+        assert_eq!(review.message.as_deref(), Some("1 of 1 criteria met"));
+        let seen = models.model.seen.lock().unwrap();
+        let question = &seen[0].messages[0].content;
+        assert!(
+            question.contains("1. a session older than an hour is rejected"),
+            "{question}"
+        );
+        assert!(
+            question.contains("=== src/auth/session.rs after the change ==="),
+            "{question}"
+        );
+        assert!(question.contains("(the file did not exist)"), "{question}");
+    }
+
+    #[tokio::test]
+    async fn a_low_risk_change_is_not_reviewed() {
+        let (pipeline, models) = pipeline(ScriptedBackend::answering(UNMET));
+
+        let report = pipeline
+            .validate(
+                &workspace("src/util.rs", "pub fn f() {}\n"),
+                &task("src/util.rs", &["it compiles"]),
+            )
+            .await
+            .unwrap();
+
+        assert!(review_of(&report).is_none());
+        assert_eq!(models.asked.load(Ordering::SeqCst), 0, "no model call");
+    }
+
+    #[tokio::test]
+    async fn a_slow_reviewer_is_skipped_and_blocks_nothing() {
+        let mut model = ScriptedBackend::answering(UNMET);
+        model.delay = Duration::from_millis(200);
+        let (mut pipeline, _) = pipeline(model);
+        pipeline.wait = Duration::from_millis(10);
+
+        let report = pipeline
+            .validate(
+                &workspace("src/auth/session.rs", "pub const TTL: u64 = 7200;\n"),
+                &task(
+                    "src/auth/session.rs",
+                    &["a session older than an hour is rejected"],
+                ),
+            )
+            .await
+            .unwrap();
+
+        let review = review_of(&report).unwrap();
+        assert_eq!(review.status, ValidationStatus::Skipped);
+        assert!(report.accepted());
+    }
+}
