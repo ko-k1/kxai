@@ -203,7 +203,7 @@ lists.
 - [x] AO1 Task descriptor, risk model, and acceptance criteria
 - [ ] AO2 Decision sequence and deterministic policy engine (replaces the file-count routing rule) — policy, coupling-aware routing, and the LLM gateway for unknown coupling built; non-Rust structural coupling open
 - [ ] AO3 Execution plans for Single, Small Multi-Agent, and Full Orchestrated — steps grouped by coupling built; roles, per-step permissions, and budgets open
-- [ ] AO4 Authority protocol: agent identity, role, task scope, typed capabilities
+- [ ] AO4 Authority protocol: agent identity, role, task scope, typed capabilities — typed grants, spawn admission, expiry and revocation built; `approve:` grants and A2A messages open
 - [ ] AO5 State delta protocol and Shared State & Evidence Store
 - [ ] AO6 Evidence-based verification, completion gates, runtime re-evaluation
 - [ ] AO7 Full Orchestrated: specialist contexts, independent review, conflict resolution

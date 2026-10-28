@@ -14,6 +14,13 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **Agents hold typed authority, and children stay inside their parent's** (ADR-0013 slice AO4;
+  `crates/core/src/authority.rs`): each agent gets a role and grants compiled from its task and
+  plan — `read:**`, `write:<target>`, `execute`, `network`, and `spawn:implementer` for a
+  coordinator only — expiring at the task's deadline. The worker's repository enforces the file
+  grants, and the runtime refuses a child task its parent's authority does not cover with
+  `ChildOutsideAuthority`, or any child from an agent without a spawn grant. The daemon logs
+  `authority granted` per agent. Routing and file access are unchanged.
 - **An LLM gateway answers what the routing rules cannot** (ADR-0013 slice AO2b;
   `crates/application/src/agent/policy_gateway.rs`): when the code graph cannot tell whether a
   task's targets are coupled (non-Rust or unindexed files), the task's model is asked once, with a

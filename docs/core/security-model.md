@@ -76,11 +76,21 @@ and a missing `web` as `true`.
 read/write checks to file access, filters glob results, validates proposal
 paths, and records which proposal IDs the wrapped agent is allowed to commit.
 
-Worker capabilities are derived from task file context:
+Worker capabilities are the file grants of the agent's
+[authority](adaptive-orchestration.md#authority-protocol)
+(`koteli_core::authority`), which the behavior factory compiles from the task
+and its execution plan:
 
-- read permission grants `Read` for file context;
-- write permission grants `Write` only for `ReadWrite` file context;
+- read permission grants `read:**`, so a reading agent explores the whole
+  workspace;
+- write permission grants `write:<target>` only for `ReadWrite` file context
+  (a directory target `dir/` becomes `dir/*`);
 - an empty capability set denies agent-facing repository reads and writes.
+
+The same authority bounds child tasks: the runtime admits a child only when
+its parent's authority holds `spawn:implementer`, has not passed the task's
+deadline, and holds every grant the child's scope needs
+(`RuntimeError::ChildOutsideAuthority` otherwise).
 
 The current `ResourcePattern` matcher is a small wildcard matcher, not a
 full glob engine. Snapshot, rollback, and diff are system workflow operations;
