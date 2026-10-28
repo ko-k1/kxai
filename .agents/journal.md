@@ -107,3 +107,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-28 | task | AO2c: the delegation report states the plan the system chose; the benchmark reads the mode from it | used: plan-change, update-docs, verify-change | helped: plan-change | misled: - | changed: -
 - 2026-10-28 | task | AO2d: targets that link to or name each other stay together; benchmark scenario 8 | used: plan-change, update-docs, verify-change | helped: plan-change | misled: - | changed: -
 - 2026-10-28 | task | AO2e: Python and JS/TS targets that import each other stay together; benchmark scenario 9 | used: plan-change, update-docs, verify-change | helped: plan-change | misled: - | changed: -
+- 2026-10-28 | task | AO3b: a split task's sub-tasks share its token budget instead of each copying it | used: plan-change, update-docs, verify-change | helped: plan-change | misled: - | changed: -
