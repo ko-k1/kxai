@@ -46,6 +46,7 @@ After exploring, open what matches the task. Rules live in `.agents/rules/`; pro
 | moving, renaming, or splitting code | skill [refactor-safely](.agents/skills/refactor-safely/SKILL.md) |
 | reviewing a diff or pull request | skill [review-change](.agents/skills/review-change/SKILL.md) |
 | changed TUI terminal handling or daemon wiring | skill [run-terminal-acceptance](.agents/skills/run-terminal-acceptance/SKILL.md) |
+| changed routing, workers, the coordinator, or `run_coding_task` and need a live check | skill [live-check-delegation](.agents/skills/live-check-delegation/SKILL.md) |
 | before calling any change done | skill [verify-change](.agents/skills/verify-change/SKILL.md) |
 | editing `.agents/` or this file | [`.agents/README.md`](.agents/README.md) |
 
@@ -57,4 +58,6 @@ Lessons agents proposed through [improve-agents](.agents/skills/improve-agents/S
 - L1: Expect any test kotelid, even on --port overrides, to rewrite ~/.koteli/daemon.json; stop it with SIGTERM so it removes the file and stops shadowing the user's daemon.
 - L3: Make multi-line source edits with an exact-match edit tool, not perl -0pi: with | as the delimiter an escaped \| becomes regex alternation and rewrites matches across the whole file.
 - L4: Replay TUI test frames from the buffer Terminal::draw returns, not TestBackend::buffer(): the backend keeps stale symbols under wide glyphs that a real diff would resend.
+- L13: Stop test processes by the PID saved at launch ($!), never pkill -f with a pattern that also appears in the same command line: it matches the invoking shell and kills it.
+- L14: Before planning a change to which agent behavior runs a task, read that behavior's build-time shape checks (validate_task_shape in worker/context.rs, CoordinatorBuildError): they encode the old routing and refuse the new shape.
 <!-- learned:end -->

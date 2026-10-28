@@ -21,6 +21,4 @@ Instruction changes agents proposed through [improve-agents](skills/improve-agen
 - P8: verify-change: promote L1 into Gotchas as: Stop a manual test kotelid with SIGTERM, even one on --port overrides: it rewrites ~/.koteli/daemon.json and removes it only on a clean stop, so a killed one keeps shadowing the user daemon. Then remove L1 from AGENTS.md Learned — helped 6x in 20 uses, never misled
 - L11: For a live delegation check, grant the scratch agents.toml [agent.build] tools write and bash and answer run_coding_task from a fake OpenAI-compatible model: chat turns are offered delegation only with both grants, and without it the fake's write_file answer makes the chat edit files itself.
 - L12: Build client test fixtures from each source in its real wire form: graph cards send AgentId as Display (agent-<uuid>) but events send its serde form (bare uuid), and one id on both sides hid a dashboard that dropped every live event.
-- L13: Stop test processes by the PID saved at launch ($!), never pkill -f with a pattern that also appears in the same command line: it matches the invoking shell and kills it.
-- L14: Before planning a change to which agent behavior runs a task, read that behavior's build-time shape checks (validate_task_shape in worker/context.rs, CoordinatorBuildError): they encode the old routing and refuse the new shape.
 <!-- pending:end -->

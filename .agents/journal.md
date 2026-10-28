@@ -88,3 +88,6 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-28 | task | AO1 task brief and rule-based risk built; high-risk delegations need acceptance criteria; verified live on a stub model; gate passed | used: L1, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-10-28 | curate | curation: L1 and L3 promotions already pending as P8 and P5; no new proposals | used: - | helped: - | misled: - | changed: -
 - 2026-10-28 | task | AO2 policy engine built: task_policy decides mode from targets, code-graph coupling, and risk; coupled Rust targets run on one worker (worker guard relaxed, agreed mid-task); verified live on a stub model; gate passed | used: L1, plan-change, verify-change | helped: L1 | misled: - | changed: L13, L14, pending skill live-check-delegation
+- 2026-10-28 | review | approve lesson L13 | used: - | helped: - | misled: - | changed: L13
+- 2026-10-28 | review | approve lesson L14 | used: - | helped: - | misled: - | changed: L14
+- 2026-10-28 | review | approve skill live-check-delegation | used: - | helped: - | misled: - | changed: live-check-delegation
