@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-061: AO8a — offline orchestration benchmark; retried workers see their feedback (ADR-0013)
+- **Status**: ✅ done | **Priority**: high | **Area**: agents/application/docs
+- **Desc**: `orchestration_benchmark` runs seven scripted scenarios end to end (delegation, policy, coordinator, runtime, workflow, review, gate, re-plan) and asserts a scorecard row per scenario, zero missed critical errors, and zero wrong modes. Building it found that `task.retry_feedback` never reached a worker; `worker/context.rs` now adds each entry as untrusted data after the instruction (decision A). Plan: `.agents/plans/2026-10-28-orchestration-benchmark.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-060: AO7a — independent review of high-risk changes (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/application/docs
 - **Desc**: `koteli_core::review` parses a reviewer's per-criterion verdicts, downgrades an `unmet` that quotes no line of a changed file to unclear, and yields the `Review` check (soft failure on a grounded unmet, passed with counts otherwise, skipped with a reason); `assess` ignores a passed or skipped `Review`. `ReviewingPipeline` runs it after the inner checks accept a high-risk change, asking the task profile's model with the task's words and the changed files only. A grounded unmet sends the change back to its implementer (decision A). Plan: `.agents/plans/2026-10-28-independent-review.md`.

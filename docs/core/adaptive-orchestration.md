@@ -218,6 +218,21 @@ missed critical errors, wrong mode selections, verification reliability,
 cost, completion time, communication volume, and how often work is retried
 or replanned.
 
+The first benchmark task set (AO8a) is offline: seven scripted scenarios
+run end to end through the real chat delegation, policy, coordinator,
+runtime, workflow, independent review, completion gate, and re-plan —
+one low-risk file; two independent files; a high-risk change met,
+fixed on retry after a review finding, defective on every attempt, and
+denied by the human; and a split rename that breaks a sibling and is
+re-planned. Its scorecard reports outcome, mode, verification state,
+retries, re-plans, model calls by role, human questions, quality met,
+missed critical errors (a planted defect that merged), and time, and the
+test fails on any row that differs from its expectation, on a missed
+critical error, or on a wrong mode. Models and the human are scripted
+and `TypeCheck` is simulated, so it measures the deterministic system,
+not model quality. Run it with
+`cargo test -p koteli-application orchestration_benchmark -- --nocapture`.
+
 ## What exists today
 
 - **Task descriptor (AO1)** — a task's `brief` holds acceptance criteria and
@@ -393,7 +408,8 @@ or replanned.
 - Whether typed grants replace `ToolPermissions` on `Task` itself; `Task`
   is held in memory only, so the change is workspace-internal.
 - Which non-code checks give a non-Rust proposal real verification.
-- The benchmark task set AO8 measures against.
+- Which real tasks extend the offline benchmark set ([Evaluation](#evaluation)),
+  and how it is run against real models.
 
 ## Related documents
 
