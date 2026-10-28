@@ -15,7 +15,7 @@ A delegated task runs through the real daemon, chat turn, factory, worker, and w
 4. Start the daemon once to seed `HOME/.koteli`, from `proj/`: `HOME=<home> RUST_LOG=info nohup kotelid --port <p> --http-port <p+1> --llm-provider stub --llm-base-url http://127.0.0.1:<port> --llm-model stub --llm-api-key stub-key > daemon.log 2>&1 & echo $! > daemon.pid`.
 5. In `<home>/.koteli/agents.toml` set `[default]` to `provider = "stub"`, `api-key = "stub-key"`, `base_url = "http://127.0.0.1:<port>"`, `model = "stub"`, and `[agent.build]` `model = "stub"` (keep its write and bash grants). Restart the daemon (`kill -TERM $(cat daemon.pid)`, then step 4 again).
 6. Delegate: `HOME=<home> koteli-cli ask --yes --timeout 100 "TARGETS: <path> <path>"` from `proj/`.
-7. Verify: the `ask` output shows the task (and children) `Merged`, `daemon.log` holds the log lines the change emits, the stub log shows what each worker wrote, and the files in `proj/` changed.
+7. Verify: the `ask` output shows the task (and children) `Merged`, `daemon.log` holds the log lines the change emits, the stub log shows what each worker wrote, and the files in `proj/` changed. The `run_coding_task` result (the delegation report) appears only in the stub log, after `tool result:`: neither `ask --output text` nor `json` prints it, so grep the log for it.
 8. Stop both with `kill -TERM` on the saved PIDs and confirm `<home>/.koteli/daemon.json` is gone and `~/.koteli/daemon.json` was never written.
 
 ## Gotchas

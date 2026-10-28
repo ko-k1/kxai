@@ -26,6 +26,10 @@ def decide(request):
     messages = request.get("messages", [])
     tools = {tool["function"]["name"] for tool in request.get("tools") or []}
     if any(message.get("role") == "tool" for message in messages):
+        # The delegation report reaches only this request; ask prints none of it.
+        for message in messages:
+            if message.get("role") == "tool":
+                LOG.write("tool result:\n" + text_of(message) + "\n")
         return {"content": "done", "tool_calls": []}
     if "run_coding_task" in tools:
         prompt = next(text_of(m) for m in reversed(messages) if m.get("role") == "user")
