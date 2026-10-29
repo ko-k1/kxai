@@ -53,7 +53,10 @@ When a task's execution plan has several steps
 targets, and waits on reliable runtime snapshots. The parent
 yields scheduler execution capacity while waiting, so its children can run at
 a concurrency limit of one. Failed children cancel unfinished siblings; an
-incomplete outcome snapshot cannot be treated as success.
+incomplete outcome snapshot cannot be treated as success. When a parent's
+attempt ends without a commit — it fails, times out, or is retried — the
+runtime cancels the children it left unfinished, so none commits for an
+attempt that is over; children that merged keep their commits.
 
 ## Validation workspace
 

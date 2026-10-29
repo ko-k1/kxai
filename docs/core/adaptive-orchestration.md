@@ -381,9 +381,18 @@ not model quality. Run it with
   implementer's child past `max_children_per_task` in one attempt
   (`TooManyChildren`); both come from `[orchestration]` in `koteli.toml`
   ([configuration](../architecture/configuration.md#kotelitoml), defaults 3
-  and 4) as `koteli_core::authority::SpawnLimits`. Cancelling a parent
-  cancels the chain. Not covered: subtracting the tokens the parent has
-  already spent from what its children may take.
+  and 4) as `koteli_core::authority::SpawnLimits`. A child belongs to its
+  parent's attempt: cancelling the parent, and any attempt that ends
+  without a commit (an agent error, a timeout, a failed validation, a
+  retry, an exhausted retry budget), cancels its unfinished children and
+  theirs. A child that already merged keeps its commit, so the delegation
+  report of a task that did not merge names the files its sub-tasks
+  committed (`Committed by sub-tasks: …; nothing else of this task
+  landed.`). The report reads every descendant through `Task.parent`, so a
+  sub-agent's own children count too. Not covered: subtracting the tokens
+  the parent has already spent from what its children may take, and
+  landing a parent's change and its children's as one commit (children
+  commit to the base repository on their own).
 - **Messages** — agents exchange no messages; a chat delegates through
   `run_coding_task` and receives the outcome. Humans steer workers with
   `agent.steer`.
@@ -429,7 +438,10 @@ not model quality. Run it with
 - **Verification state (AO6a)** — `koteli_core::verification::assess`
   derives a task's state from its recorded checks alone: none →
   `UNVERIFIED`, any failed → `FAILED`, all passed → `VERIFIED`, none failed
-  but some skipped → `PARTIAL`; a split task takes its weakest child's
+  but some skipped → `PARTIAL`; a task with sub-tasks takes the weakest of
+  every current descendant's and, unless its sub-tasks took all its
+  targets (a coordinator's steps do), its own, which the report's
+  `Checks` line then lists under the task's targets
   (`FAILED` < `UNVERIFIED` < `PARTIAL` < `VERIFIED`). The runtime logs
   `task verification` per validated attempt, and the delegation report
   puts the state in a merged headline and a `Verification (by the
