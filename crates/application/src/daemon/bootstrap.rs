@@ -264,7 +264,7 @@ pub async fn bootstrap_daemon_runtime(
         profiles,
         task_graph,
     );
-    reviewing.install(behaviors.clone(), behaviors.reviews());
+    reviewing.install(behaviors.clone(), behaviors.reviews(), behaviors.disputes());
     let workspaces = WorkspaceService::new(repository);
 
     let mut runtime = Runtime::new(event_bus.clone(), scheduler, workflow, behaviors.clone())

@@ -13,6 +13,7 @@ mod backend;
 mod changes;
 mod clock;
 mod context;
+mod dispute;
 mod events;
 mod factory;
 mod prompt;
@@ -27,6 +28,7 @@ use steering::Steering;
 
 pub use clock::{SystemWorkerClock, WorkerClock};
 pub use context::{CodeModelContext, CodeWorkerBuildError, CodeWorkerInput};
+pub use dispute::DisputeReview;
 pub use factory::CodeBehaviorFactory;
 pub use prompt::{build_code_system_prompt, build_generic_system_prompt, is_code_target};
 pub use spawn::SpawnSubtask;

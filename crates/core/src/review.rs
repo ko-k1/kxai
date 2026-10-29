@@ -122,13 +122,18 @@ fn is_grounded(finding: &Finding, changes: &[FileChange]) -> bool {
     let (Some(file), Some(quote)) = (&finding.file, &finding.quote) else {
         return false;
     };
+    quotes_change(file, quote, changes)
+}
+
+/// Whether `quote` is part of a line `file` holds after `changes`.
+pub(crate) fn quotes_change(file: &str, quote: &str, changes: &[FileChange]) -> bool {
     let quote = quote.trim();
     if quote.chars().count() < MIN_QUOTE_CHARS {
         return false;
     }
     changes
         .iter()
-        .filter(|change| &change.path == file)
+        .filter(|change| change.path == file)
         .any(|change| {
             String::from_utf8_lossy(&change.new_content)
                 .lines()

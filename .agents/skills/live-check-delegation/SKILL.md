@@ -11,12 +11,12 @@ A delegated task runs through the real daemon, chat turn, factory, worker, and w
 
 1. Build: `cargo build -p kotelid -p koteli-cli`.
 2. Make a scratch dir under the job's tmp with `home/` and a `proj/` git repo holding the files the check needs (leave out `Cargo.toml` to skip cargo validation).
-3. Start the stub and save its PID: `nohup python3 -I assets/stub_model.py <port> <log> > stub.out 2>&1 & echo $! > stub.pid`. Check `stub.out` is empty: a stale stub on the port means the new one exited with `Address already in use`.
-4. Start the daemon once to seed `HOME/.koteli`, from `proj/`: `HOME=<home> RUST_LOG=info nohup kotelid --port <p> --http-port <p+1> --llm-provider stub --llm-base-url http://127.0.0.1:<port> --llm-model stub --llm-api-key stub-key > daemon.log 2>&1 & echo $! > daemon.pid`.
+3. Start the stub and save its PID, running `cd` as its own statement first: `nohup python3 -I assets/stub_model.py <port> <log> > stub.out 2>&1 & echo $! > stub.pid`. Never `cd <dir> && nohup <cmd> &`: that backgrounds the whole list as a subshell, so `$!` is the subshell's PID and SIGTERM to it leaves the process running. Check `stub.out` is empty: a stale stub on the port means the new one exited with `Address already in use`.
+4. Start the daemon once to seed `HOME/.koteli`: `cd proj/` as its own statement, then `HOME=<home> RUST_LOG=info nohup kotelid --port <p> --http-port <p+1> --llm-provider stub --llm-base-url http://127.0.0.1:<port> --llm-model stub --llm-api-key stub-key > daemon.log 2>&1 & echo $! > daemon.pid`.
 5. In `<home>/.koteli/agents.toml` set `[default]` to `provider = "stub"`, `api-key = "stub-key"`, `base_url = "http://127.0.0.1:<port>"`, `model = "stub"`, and `[agent.build]` `model = "stub"` (keep its write and bash grants). Restart the daemon (`kill -TERM $(cat daemon.pid)`, then step 4 again).
 6. Delegate: `HOME=<home> koteli-cli ask --yes --timeout 100 "TARGETS: <path> <path>"` from `proj/`.
 7. Verify: the `ask` output shows the task (and children) `Merged`, `daemon.log` holds the log lines the change emits, the stub log shows what each worker wrote, and the files in `proj/` changed. The `run_coding_task` result (the delegation report) appears only in the stub log, after `tool result:`: neither `ask --output text` nor `json` prints it, so grep the log for it.
-8. Stop both with `kill -TERM` on the saved PIDs and confirm `<home>/.koteli/daemon.json` is gone and `~/.koteli/daemon.json` was never written.
+8. Stop both with `kill -TERM` on the saved PIDs, confirm with `pgrep -a kotelid` and `pgrep -a python3` that neither still runs (not `pgrep -f <pattern>`, which matches its own shell), and confirm `<home>/.koteli/daemon.json` is gone and `~/.koteli/daemon.json` was never written.
 
 ## Gotchas
 

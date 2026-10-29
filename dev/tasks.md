@@ -7,6 +7,11 @@ last_updated: 2026-10-29
 
 ## Active
 
+### T-076: Roadmap 4.2 N1 — an implementer disputes a review finding with evidence (ADR-0013 AO7)
+- **Status**: ✅ done | **Priority**: medium | **Area**: core/agents/infrastructure/application/docs
+- **Desc**: `koteli_core::dispute` holds each task's open review findings and its implementer's disputes (`DisputeLedger`), grounds a dispute on a line of the change, and turns a finding both sides still ground into a skipped `ReviewDispute` check. The factory offers `dispute_review` only after a review found criteria unmet; the reviewer sees weighed disputes; `CompletionGate::decide` receives the checks so the human's question quotes the dispute; the report quotes it up to 600 characters. Plan: `.agents/plans/2026-10-29-review-disputes.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-075: Roadmap 4.1 R3 — a parent ends its sub-agents and answers for their output (ADR-0013)
 - **Status**: ✅ done | **Priority**: medium | **Area**: core/application/docs
 - **Desc**: An attempt that ends without a commit (agent error, timeout, failed validation, retry, exhausted retries) cancels its agents' unfinished children through the cancel cascade (`Runtime::cancel_children_of`); merged children keep their commits. The delegation reads every descendant through `Task.parent`; its verification is the weakest of each current descendant's and of the task's own checks unless its sub-tasks took all its targets, and the `Checks` line lists the task's own then. A task that did not merge says which files its sub-tasks committed. Decisions: retried attempts cancel too; merged children are kept and reported. Plan: `.agents/plans/2026-10-29-parent-owns-children.md`.

@@ -134,7 +134,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         let mut checks = report.results;
         let verification = assess(&checks);
         if needs_approval(task, &verification) {
-            let decision = self.completion.decide(task, &verification).await;
+            let decision = self.completion.decide(task, &verification, &checks).await;
             let state = verification.state;
             let (status, message) = match decision {
                 GateDecision::Approved { by } => {
@@ -461,7 +461,12 @@ mod tests {
 
     #[async_trait]
     impl CompletionGate for ScriptedGate {
-        async fn decide(&self, _task: &Task, verification: &Verification) -> GateDecision {
+        async fn decide(
+            &self,
+            _task: &Task,
+            verification: &Verification,
+            _checks: &[ValidationResult],
+        ) -> GateDecision {
             assert_eq!(verification.state, VerificationState::Partial);
             self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.decision.clone()

@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use koteli_core::chat::{ChatEvent, ConfirmationAction};
 use koteli_core::completion_gate::{Approver, CompletionGate, GateDecision, NO_APPROVER};
+use koteli_core::dispute::DISPUTE_CHECK;
+use koteli_core::validation::ValidationResult;
 use koteli_core::verification::Verification;
 use koteli_shared::id::TaskId;
 use koteli_shared::task::Task;
@@ -77,7 +79,12 @@ impl ChatApprovals {
 
 #[async_trait]
 impl CompletionGate for ChatApprovals {
-    async fn decide(&self, task: &Task, verification: &Verification) -> GateDecision {
+    async fn decide(
+        &self,
+        task: &Task,
+        verification: &Verification,
+        checks: &[ValidationResult],
+    ) -> GateDecision {
         let Some(asker) = self
             .asker(task)
             .filter(|asker| asker.approver.may_approve_merge())
@@ -88,7 +95,11 @@ impl CompletionGate for ChatApprovals {
         };
         info!(task = %task.id, state = %verification.state, "asking the delegating chat to approve a merge");
         let id = format!("{GATE_CONFIRMATION}-{}", task.id);
-        match asker.turn.ask(id, question(task, verification)).await {
+        match asker
+            .turn
+            .ask(id, question(task, verification, checks))
+            .await
+        {
             Some(true) => GateDecision::Approved {
                 by: asker.approver.name,
             },
@@ -112,9 +123,10 @@ fn allows(action: &ConfirmationAction) -> bool {
     )
 }
 
-/// What the human is asked: why the task is high-risk and what the system
-/// could not check.
-fn question(task: &Task, verification: &Verification) -> String {
+/// What the human is asked: why the task is high-risk, what the system
+/// could not check, and each criterion the reviewer and the implementer
+/// still dispute, with both sides' lines.
+fn question(task: &Task, verification: &Verification, checks: &[ValidationResult]) -> String {
     let factors: Vec<String> = task
         .brief
         .risk
@@ -132,10 +144,18 @@ fn question(task: &Task, verification: &Verification) -> String {
     if unchecked.is_empty() {
         unchecked.push("no check ran".into());
     }
+    // WHY quote the dispute: the human arbitrates it, so they need both
+    // sides' lines, not only that a check was skipped.
+    let disputed: String = checks
+        .iter()
+        .filter(|check| check.check_name == DISPUTE_CHECK)
+        .filter_map(|check| check.message.as_deref())
+        .map(|message| format!(" The reviewer and the implementer disagree: {message}."))
+        .collect();
     format!(
-        "Coding task {} is high-risk ({}) and the system verified its change only as {} ({}). \
-         Merge it anyway? Allowing approves this one merge (approve:unverified-merge); \
-         denying discards the change.",
+        "Coding task {} is high-risk ({}) and the system verified its change only as {} ({}).\
+         {disputed} Merge it anyway? Allowing approves this one merge \
+         (approve:unverified-merge); denying discards the change.",
         task.id,
         factors.join(", "),
         verification.state,
@@ -224,7 +244,7 @@ mod tests {
 
         let verification = partial();
         let (decision, (name, details)) = tokio::join!(
-            approvals.decide(&task, &verification),
+            approvals.decide(&task, &verification, &[]),
             answer(&mut receiver, Some(ConfirmationAction::AllowOnce))
         );
 
@@ -240,6 +260,38 @@ mod tests {
                 && details.contains("only as PARTIAL (skipped: TypeCheck)"),
             "{details}"
         );
+        assert!(!details.contains("disagree"), "{details}");
+    }
+
+    #[tokio::test]
+    async fn the_question_quotes_both_sides_of_a_contested_criterion() {
+        let approvals = ChatApprovals::default();
+        let (turn, mut receiver) = listening().await;
+        let task = high_risk();
+        let _registered = approvals.register(task.id, "session-1", turn);
+        let contested = ValidationResult::skipped(
+            DISPUTE_CHECK,
+            false,
+            "criterion contested: sessions expire — reviewer src/auth/session.rs: `TTL = 0`; \
+             implementer src/auth/session.rs: `TTL = 3600` (an hour); a human decides",
+        );
+        let checks = [contested];
+        let verification = assess(&checks);
+
+        let (_, (_, details)) = tokio::join!(
+            approvals.decide(&task, &verification, &checks),
+            answer(&mut receiver, Some(ConfirmationAction::Deny))
+        );
+
+        assert!(
+            details.contains(
+                "skipped: ReviewDispute). The reviewer and the implementer disagree: criterion \
+                 contested: sessions expire — reviewer src/auth/session.rs: `TTL = 0`; \
+                 implementer src/auth/session.rs: `TTL = 3600` (an hour); a human decides. \
+                 Merge it anyway?"
+            ),
+            "{details}"
+        );
     }
 
     #[tokio::test]
@@ -253,7 +305,7 @@ mod tests {
 
         let verification = partial();
         let (decision, _) = tokio::join!(
-            approvals.decide(&child, &verification),
+            approvals.decide(&child, &verification, &[]),
             answer(&mut receiver, Some(ConfirmationAction::Deny))
         );
 
@@ -274,7 +326,7 @@ mod tests {
 
         let verification = partial();
         let (decision, _) = tokio::join!(
-            approvals.decide(&task, &verification),
+            approvals.decide(&task, &verification, &[]),
             answer(&mut receiver, None)
         );
 
@@ -293,10 +345,10 @@ mod tests {
         let refused = GateDecision::Refused {
             reason: NO_APPROVER.into(),
         };
-        assert_eq!(approvals.decide(&task, &partial()).await, refused);
+        assert_eq!(approvals.decide(&task, &partial(), &[]).await, refused);
 
         let (turn, _receiver) = listening().await;
         drop(approvals.register(task.id, "session-1", turn));
-        assert_eq!(approvals.decide(&task, &partial()).await, refused);
+        assert_eq!(approvals.decide(&task, &partial(), &[]).await, refused);
     }
 }

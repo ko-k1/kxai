@@ -12,9 +12,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use koteli_core::dispute::{self, Dispute, DisputeLedger};
 use koteli_core::model::{Conversation, Message, SamplingBackend};
 use koteli_core::repository::Repository;
-use koteli_core::review;
+use koteli_core::review::{self, Verdict};
 use koteli_core::validation::{
     ValidationPipeline, ValidationReport, ValidationResult, ValidationStatus, WorkspaceView,
 };
@@ -161,6 +162,9 @@ pub struct ReviewingPipeline {
 struct Installed {
     models: Arc<dyn ReviewModels>,
     spend: ReviewSpend,
+    /// The implementers' disputes, and what each task's last review found
+    /// unmet.
+    disputes: Arc<DisputeLedger>,
 }
 
 impl ReviewingPipeline {
@@ -173,48 +177,87 @@ impl ReviewingPipeline {
         }
     }
 
-    /// Give the reviewer its models and the log its tokens go to; a second
-    /// call is ignored.
-    pub fn install(&self, models: Arc<dyn ReviewModels>, spend: ReviewSpend) {
-        let _ = self.installed.set(Installed { models, spend });
+    /// Give the reviewer its models, the log its tokens go to, and the
+    /// ledger the implementers' disputes are filed in; a second call is
+    /// ignored.
+    pub fn install(
+        &self,
+        models: Arc<dyn ReviewModels>,
+        spend: ReviewSpend,
+        disputes: Arc<DisputeLedger>,
+    ) {
+        let _ = self.installed.set(Installed {
+            models,
+            spend,
+            disputes,
+        });
     }
 
-    async fn review(&self, workspace: &WorkspaceView, task: &Task) -> ValidationResult {
+    /// The `Review` check, and the `ReviewDispute` check when a finding and
+    /// the implementer's dispute of it both stand.
+    async fn review(
+        &self,
+        workspace: &WorkspaceView,
+        task: &Task,
+    ) -> (ValidationResult, Option<ValidationResult>) {
         if checks_for(task).is_empty() {
-            return review::skipped(
-                "no acceptance criteria or specialist checks to review against",
+            return (
+                review::skipped("no acceptance criteria or specialist checks to review against"),
+                None,
             );
         }
         let Some(installed) = self.installed.get() else {
-            return review::skipped("no reviewer model is installed");
+            return (review::skipped("no reviewer model is installed"), None);
         };
         let model = match installed.models.model_for(task).await {
             Ok(model) => model,
-            Err(error) => return review::skipped(format!("no reviewer model: {error}")),
+            Err(error) => return (review::skipped(format!("no reviewer model: {error}")), None),
         };
-        let (mut result, tokens) = self.ask(workspace, task, model.backend.as_ref()).await;
+        let (disputes, notes) =
+            dispute::ground(installed.disputes.take(task.id), workspace.changes());
+        let (answer, tokens) = self
+            .ask(workspace, task, model.backend.as_ref(), &disputes)
+            .await;
         installed.spend.add(task.id, tokens);
+        let findings = match answer.and_then(|answer| {
+            review::parse(&answer, &checks_for(task))
+                .map_err(|error| review::skipped(format!("the reviewer's {error}")))
+        }) {
+            Ok(findings) => review::ground(findings, workspace.changes()),
+            Err(skipped) => return (with_notes(skipped, &notes), None),
+        };
+        let (findings, contests) = dispute::contest(findings, &disputes);
+        installed.disputes.record_unmet(
+            task.id,
+            findings
+                .iter()
+                .filter(|finding| finding.verdict == Verdict::Unmet)
+                .map(|finding| finding.criterion.clone())
+                .collect(),
+        );
+        let mut result = with_notes(review::check(&findings), &notes);
         // WHY not on a failure: its message is the implementer's retry
         // feedback, which needs the finding, not who found it.
         if result.status != ValidationStatus::Failed {
             let message = result.message.take().unwrap_or_default();
             result.message = Some(format!("{message}; reviewed by {}", model.label));
         }
-        result
+        (result, dispute::check(&contests))
     }
 
-    /// The review's check and the tokens the provider says it spent.
+    /// The reviewer's answer, or the skipped check when it gave none, and
+    /// the tokens the provider says it spent.
     async fn ask(
         &self,
         workspace: &WorkspaceView,
         task: &Task,
         model: &dyn SamplingBackend,
-    ) -> (ValidationResult, u64) {
-        let criteria = checks_for(task);
+        disputes: &[Dispute],
+    ) -> (Result<String, ValidationResult>, u64) {
         let conversation = Conversation::new(
             Some(SYSTEM_PROMPT.into()),
             vec![Message::untrusted_user(
-                self.question(workspace, task).await,
+                self.question(workspace, task, disputes).await,
                 "change_review",
             )],
             MAX_ANSWER_TOKENS,
@@ -224,30 +267,54 @@ impl ReviewingPipeline {
         let response = match tokio::time::timeout(self.wait, model.think(conversation)).await {
             Err(_) => {
                 return (
-                    review::skipped(format!("no answer within {:?}", self.wait)),
+                    Err(review::skipped(format!("no answer within {:?}", self.wait))),
                     0,
                 );
             }
             Ok(Err(error)) => {
-                return (review::skipped(format!("the reviewer failed: {error}")), 0);
+                return (
+                    Err(review::skipped(format!("the reviewer failed: {error}"))),
+                    0,
+                );
             }
             Ok(Ok(response)) => response,
         };
-        let check = match review::parse(&response.content, &criteria) {
-            Ok(findings) => review::check(&review::ground(findings, workspace.changes())),
-            Err(error) => review::skipped(format!("the reviewer's {error}")),
-        };
-        (check, response.token_usage)
+        (Ok(response.content), response.token_usage)
     }
 
-    /// The task's words and each changed file after and before the change.
+    /// The task's words, the implementer's disputes, and each changed file
+    /// after and before the change.
     ///
     /// WHY no proposal reasoning: the reviewer judges the change, not the
-    /// implementer's account of it.
-    async fn question(&self, workspace: &WorkspaceView, task: &Task) -> String {
+    /// implementer's account of it. A dispute is not that account: it is a
+    /// claim the system already checked against a line of the change, and
+    /// the reviewer may concede it (Roadmap 4.2).
+    async fn question(
+        &self,
+        workspace: &WorkspaceView,
+        task: &Task,
+        disputes: &[Dispute],
+    ) -> String {
+        let criteria = checks_for(task);
         let mut question = format!("Task: {}\n\nAcceptance criteria:\n", task.description);
-        for (index, criterion) in checks_for(task).iter().enumerate() {
+        for (index, criterion) in criteria.iter().enumerate() {
             question.push_str(&format!("{}. {criterion}\n", index + 1));
+        }
+        if !disputes.is_empty() {
+            question.push_str(
+                "\nThe implementer disputes an earlier review that found these criteria unmet. \
+                 Weigh each line against the criterion; say met if it shows the criterion met:\n",
+            );
+            for dispute in disputes {
+                let index = criteria
+                    .iter()
+                    .position(|criterion| *criterion == dispute.criterion)
+                    .map_or_else(|| "?".to_owned(), |index| (index + 1).to_string());
+                question.push_str(&format!(
+                    "- criterion {index}: {}: `{}` — {}\n",
+                    dispute.file, dispute.quote, dispute.claim
+                ));
+            }
         }
         if !task.brief.constraints.is_empty() {
             question.push_str("\nConstraints:\n");
@@ -282,6 +349,16 @@ fn checks_for(task: &Task) -> Vec<String> {
     checks
 }
 
+/// `result` with a note for each dispute the review did not weigh, so the
+/// implementer's retry says why.
+fn with_notes(mut result: ValidationResult, notes: &[String]) -> ValidationResult {
+    if !notes.is_empty() {
+        let message = result.message.take().unwrap_or_default();
+        result.message = Some(format!("{message}; {}", notes.join("; ")));
+    }
+    result
+}
+
 #[async_trait]
 impl ValidationPipeline for ReviewingPipeline {
     async fn validate(
@@ -294,7 +371,7 @@ impl ValidationPipeline for ReviewingPipeline {
         if task.brief.risk.level != RiskLevel::High || !report.accepted() {
             return Ok(report);
         }
-        let result = self.review(workspace, task).await;
+        let (result, contested) = self.review(workspace, task).await;
         info!(
             task = %task.id,
             status = ?result.status,
@@ -306,6 +383,14 @@ impl ValidationPipeline for ReviewingPipeline {
             "independent review"
         );
         report.results.push(result);
+        if let Some(contested) = contested {
+            info!(
+                task = %task.id,
+                message = contested.message.as_deref().unwrap_or(""),
+                "a review finding stays disputed; a human decides"
+            );
+            report.results.push(contested);
+        }
         Ok(report)
     }
 }
@@ -413,6 +498,18 @@ mod tests {
     }
 
     fn spending(model: ScriptedBackend) -> (ReviewingPipeline, Arc<Models>, ReviewSpend) {
+        let (pipeline, models, spend, _) = disputing(model);
+        (pipeline, models, spend)
+    }
+
+    fn disputing(
+        model: ScriptedBackend,
+    ) -> (
+        ReviewingPipeline,
+        Arc<Models>,
+        ReviewSpend,
+        Arc<DisputeLedger>,
+    ) {
         let repository = Arc::new(InMemoryRepository::new());
         let pipeline = ReviewingPipeline::new(Arc::new(BaselineValidationPipeline), repository);
         let models = Arc::new(Models {
@@ -420,8 +517,99 @@ mod tests {
             asked: AtomicUsize::new(0),
         });
         let spend = ReviewSpend::default();
-        pipeline.install(models.clone(), spend.clone());
-        (pipeline, models, spend)
+        let disputes = Arc::new(DisputeLedger::new(PLAN_LOG_CAPACITY));
+        pipeline.install(models.clone(), spend.clone(), disputes.clone());
+        (pipeline, models, spend, disputes)
+    }
+
+    const TTL_CRITERION: &str = "a session older than an hour is rejected";
+
+    fn ttl_dispute(quote: &str) -> Dispute {
+        Dispute {
+            criterion: TTL_CRITERION.into(),
+            file: "src/auth/session.rs".into(),
+            quote: quote.into(),
+            claim: "the constant is in minutes, so 7200 is under an hour and a half".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_finding_both_sides_ground_is_left_to_a_human_not_sent_back() {
+        let (pipeline, models, _, disputes) = disputing(ScriptedBackend::answering(UNMET));
+        let session_task = task("src/auth/session.rs", &[TTL_CRITERION]);
+        let changed = workspace("src/auth/session.rs", "pub const TTL: u64 = 7200;\n");
+
+        let first = pipeline.validate(&changed, &session_task).await.unwrap();
+        assert!(!first.accepted());
+        assert!(
+            disputes.has_open(session_task.id),
+            "the unmet one may be disputed"
+        );
+        disputes
+            .submit(session_task.id, ttl_dispute("pub const TTL: u64 = 7200;"))
+            .unwrap();
+
+        let second = pipeline.validate(&changed, &session_task).await.unwrap();
+
+        let seen = models.model.seen.lock().unwrap();
+        let question = &seen[1].messages[0].content;
+        assert!(
+            question.contains(
+                "- criterion 1: src/auth/session.rs: `pub const TTL: u64 = 7200;` — the constant \
+                 is in minutes"
+            ),
+            "the reviewer weighs the dispute: {question}"
+        );
+        assert!(
+            !seen[0].messages[0].content.contains("disputes"),
+            "no dispute before one is filed"
+        );
+        assert!(second.accepted(), "a contest does not send the change back");
+        let review = review_of(&second).unwrap();
+        assert_eq!(review.status, ValidationStatus::Passed);
+        let contested = second
+            .results
+            .iter()
+            .find(|result| result.check_name == dispute::DISPUTE_CHECK)
+            .expect("the contest is recorded");
+        assert_eq!(contested.status, ValidationStatus::Skipped);
+        assert!(
+            contested.message.as_deref().is_some_and(|message| message
+                .contains("reviewer src/auth/session.rs: `pub const TTL: u64 = 7200;`")
+                && message.contains("a human decides")),
+            "{contested:?}"
+        );
+        assert!(!disputes.has_open(session_task.id), "no second round");
+    }
+
+    #[tokio::test]
+    async fn a_dispute_that_quotes_no_line_of_the_change_is_not_weighed() {
+        let (pipeline, models, _, disputes) = disputing(ScriptedBackend::answering(UNMET));
+        let session_task = task("src/auth/session.rs", &[TTL_CRITERION]);
+        let changed = workspace("src/auth/session.rs", "pub const TTL: u64 = 7200;\n");
+        pipeline.validate(&changed, &session_task).await.unwrap();
+        disputes
+            .submit(session_task.id, ttl_dispute("pub const TTL: u64 = 3600;"))
+            .unwrap();
+
+        let second = pipeline.validate(&changed, &session_task).await.unwrap();
+
+        assert!(!second.accepted(), "the finding stands");
+        let review = review_of(&second).unwrap();
+        assert!(
+            review
+                .message
+                .as_deref()
+                .is_some_and(|message| message.contains(
+                    "the dispute of \"a session older than an hour is rejected\" was not weighed"
+                )),
+            "the retry says why: {review:?}"
+        );
+        let seen = models.model.seen.lock().unwrap();
+        assert!(
+            !seen[1].messages[0].content.contains("disputes"),
+            "the reviewer never sees it"
+        );
     }
 
     #[tokio::test]
