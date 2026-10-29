@@ -206,7 +206,7 @@ lists.
 - [ ] AO4 Authority protocol: agent identity, role, task scope, typed capabilities — typed grants, spawn admission, expiry and revocation, and the human-only `approve:unverified-merge` grant built; other `approve:` grants and A2A messages open
 - [ ] AO5 State delta protocol and Shared State & Evidence Store — system-derived progress, critical, and evidence deltas to a delegating chat, and per-task check evidence in the runtime, shown by `koteli-cli task status` and `task list`, built; decision deltas, acknowledgments, and the store open
 - [ ] AO6 Evidence-based verification, completion gates, runtime re-evaluation — system-derived verification states per task and a completion gate that asks the delegating human before a high-risk change below `VERIFIED` merges built, and a once-per-task re-plan that joins coupled steps when a sub-task's failed checks name a sibling's file, and re-assessing risk from the files a change wrote, built; other re-evaluation triggers and escalation open
-- [ ] AO7 Full Orchestrated: specialist contexts, independent review, conflict resolution — a grounded independent review of high-risk changes against their acceptance criteria, optionally on its own reviewer model and with specialist checks per risk factor, built; specialist implementers and conflict resolution open
+- [ ] AO7 Full Orchestrated: specialist contexts, independent review, conflict resolution — a grounded independent review of high-risk changes against their acceptance criteria, optionally on its own reviewer model and with specialist checks per risk factor, and the implementer's disputes of its findings, built; specialist implementers and other conflict resolution open
 - [ ] AO8 Evaluation and tuning of mode selection against real tasks — an offline end-to-end benchmark of scripted scenarios with a scorecard built; real tasks and models, and tuning, open
 
 ### 4.1 Recursive Agent Spawning
@@ -218,9 +218,11 @@ Spawning is a `spawn:` grant inside a compiled plan
 - [x] Sub-agent lifecycle tied to parent — an attempt that ends without a commit cancels its unfinished children
 
 ### 4.2 Agent Negotiation
-- [ ] Agents can present proposals and evidence
-- [ ] Voting and arbitration mechanisms
-- [ ] Resolution strategies (priority, evidence, escalation)
+The first negotiation is between an implementer and the independent review
+([plan](../../.agents/plans/2026-10-29-review-disputes.md)).
+- [x] Agents can present proposals and evidence — an implementer disputes a review finding with a quoted line of its change (`dispute_review`), and the next review weighs it
+- [ ] Voting and arbitration mechanisms — a human arbitrates a finding both sides still ground, at the completion gate; voting among more agents and an LLM judge open
+- [ ] Resolution strategies (priority, evidence, escalation) — evidence (only a quoted line of the change counts, once per criterion) and escalation to the delegating human built; priority open
 
 ### 4.3 Persistent Memory
 - [ ] SQLite-backed memory storage

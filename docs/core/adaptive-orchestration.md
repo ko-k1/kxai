@@ -15,7 +15,7 @@ rule-based risk), AO2's rule-based policy and its LLM gateway, AO3's
 execution plans on today's worker and coordinator, AO4's typed grants
 for files, tools, and spawning and its `approve:unverified-merge` grant,
 AO5's first state deltas to a delegating chat and check evidence, and AO6's
-verification states, completion gate, plan re-evaluation, and re-assessment of risk from changed files, and AO7's independent review of high-risk changes are built** as of 2026-10-28. [What exists today](#what-exists-today)
+verification states, completion gate, plan re-evaluation, and re-assessment of risk from changed files, and AO7's independent review of high-risk changes and the implementer's disputes of its findings are built** as of 2026-10-29. [What exists today](#what-exists-today)
 lists the substrate it builds on, and [`dev/gaps.md`](../../dev/gaps.md#adaptive-orchestration-adr-0013)
 tracks each slice.
 
@@ -511,7 +511,27 @@ not model quality. Run it with
   grounded unmet one is sent back to the implementer, and a high-risk task
   without criteria is still reviewed on them. Not covered: specialist
   implementers, a different model or prompt per specialist, user-defined
-  checklists, prover/falsifier pairs, conflict resolution.
+  checklists, prover/falsifier pairs, conflict resolution beyond review
+  disputes.
+- **Review disputes (Roadmap 4.2, AO7d)** — after a review found criteria
+  unmet, the implementer's next attempt gets the `dispute_review` tool
+  (`koteli_agents::DisputeReview`), and only then. A dispute names one of
+  those criteria and quotes the line of its change that meets it, with a
+  one-sentence claim. The system keeps it in `koteli_core::dispute::DisputeLedger`
+  and decides what it counts for: a criterion the last review did not find
+  unmet is refused, each criterion is disputed once per task, and a dispute
+  whose quote is not a line of a changed file is not weighed (the retry
+  feedback says so). The next review sees each weighed dispute beside the
+  change — a claim the system checked against the change, not the
+  implementer's reasoning — and may concede. When it still finds the
+  criterion unmet on a quoted line, both sides stand on the change: the
+  finding no longer sends the change back; instead a skipped
+  `ReviewDispute` check quotes both lines, so the change is `PARTIAL` and
+  the completion gate asks the delegating human, whose question quotes the
+  dispute. Allow merges it, deny or no human discards it, and the gate
+  check records the decision. Not covered: voting among more than two
+  agents, an LLM judge, disputes between sibling sub-tasks, and keeping
+  disputes over a daemon restart.
 
 ## Open questions
 

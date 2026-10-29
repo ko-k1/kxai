@@ -14,6 +14,13 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **An implementer can dispute a review finding** (Roadmap 4.2): after the independent review of a
+  high-risk change finds an acceptance criterion unmet, the implementer's retry may answer it
+  once with the line of its change that meets it (`dispute_review`). The next review sees the
+  dispute and may concede. When the reviewer still points at a line that shows the criterion
+  unmet, the change is no longer sent back until its retries run out: a `ReviewDispute` check
+  quotes both sides, and the delegating human decides at the completion gate, whose question
+  now quotes the dispute.
 - **A parent ends its sub-agents and answers for their output** (Roadmap 4.1 R3): when a task's
   attempt fails, times out, or is retried, the sub-tasks it left running are cancelled instead of
   committing on their own. The delegation report counts a spawning task's own checks beside its
