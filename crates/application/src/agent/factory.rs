@@ -21,6 +21,7 @@ use koteli_core::reference_coupling;
 use koteli_core::repository::Repository;
 use koteli_core::runtime::RuntimeHandle;
 use koteli_core::task_policy::{CallEdge, Coupling, ExecutionShape, GatewayAnswer};
+use koteli_core::tool_loop::TokenMeter;
 use koteli_protocol::ProviderStatus;
 use koteli_shared::id::AgentId;
 use koteli_shared::task::{Task, ToolPermissions};
@@ -313,6 +314,11 @@ impl ApplicationBehaviorFactory {
             resolved.context_window,
         );
         let mut tools = self.worker_tools(task, &prepared);
+        // WHY one meter for the loop and the tool: sub-tasks get only what
+        // the worker has not spent, and the worker may not spend what they
+        // got. With no sub-task nothing is reserved, so the loop's limit is
+        // the task's budget as before.
+        let meter = Arc::new(TokenMeter::default());
         // WHY only with a ledger: the repository refuses the parent's writes
         // to what it handed off only when it checks them against one.
         if let (Some(ledger), Some(runtime)) = (&prepared.handoff, self.runtime.get()) {
@@ -321,6 +327,7 @@ impl ApplicationBehaviorFactory {
                 agent_id,
                 Arc::new(runtime.clone()),
                 ledger.clone(),
+                meter.clone(),
             )));
         }
         // WHY only then: the tool can do nothing until a review found a
@@ -331,7 +338,8 @@ impl ApplicationBehaviorFactory {
                 self.disputes.clone(),
             )));
         }
-        let input = CodeWorkerInput::new(task.clone(), agent_id, prepared.repository, tools, model);
+        let input = CodeWorkerInput::new(task.clone(), agent_id, prepared.repository, tools, model)
+            .with_meter(meter);
         let input = match self.code_map(task).await {
             Some(code_map) => input.with_code_map(code_map),
             None => input,

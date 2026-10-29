@@ -6,13 +6,14 @@
 //! against the agent's authority and the depth bound, so the agent never
 //! decides alone what a child may do.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use koteli_core::execution_plan::{PlanStep, STEP_TOKEN_FLOOR};
 use koteli_core::handoff::HandoffLedger;
 use koteli_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_core::tool_loop::TokenMeter;
 use koteli_core::validation::ValidationStatus;
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::task::{Task, TaskState};
@@ -30,59 +31,58 @@ pub struct SpawnSubtask {
     agent: AgentId,
     runtime: Arc<dyn ChildTaskRuntime>,
     ledger: Arc<HandoffLedger>,
-    /// Tokens of the task's budget already given to sub-tasks.
-    carved: Mutex<u64>,
+    /// What the agent spent and already gave to sub-tasks; its tool loop
+    /// counts the same meter.
+    meter: Arc<TokenMeter>,
 }
 
 impl SpawnSubtask {
     /// The tool of `agent`, running `task`; `ledger` is the one its
-    /// repository checks writes against.
+    /// repository checks writes against, and `meter` the one its tool
+    /// loop records its spend in.
     pub fn new(
         task: Task,
         agent: AgentId,
         runtime: Arc<dyn ChildTaskRuntime>,
         ledger: Arc<HandoffLedger>,
+        meter: Arc<TokenMeter>,
     ) -> Self {
         Self {
             task,
             agent,
             runtime,
             ledger,
-            carved: Mutex::new(0),
+            meter,
         }
     }
 
-    /// Takes the next sub-task's tokens out of the budget earlier sub-tasks
-    /// left: half of it, or why too little is left.
+    /// Takes the next sub-task's tokens out of what the agent has neither
+    /// spent nor given to earlier sub-tasks: half of it, or why too little
+    /// is left.
     ///
-    /// WHY half of what is left: the parent keeps working on its own
-    /// budget, so all its sub-tasks together never get more than it has
-    /// (AO3b), however many it starts.
+    /// WHY half of what is left: the agent's own work and all its
+    /// sub-tasks together never get more than the task's budget (AO3b),
+    /// however many it starts; its loop stops before spending what it
+    /// gave away.
     fn carve(&self) -> Result<u64, String> {
         let total = self.task.budget.max_tokens;
-        let mut carved = self
-            .carved
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let share = total.saturating_sub(*carved) / 2;
         let floor = STEP_TOKEN_FLOOR.min(total / 2);
-        if share == 0 || share < floor {
-            return Err(format!(
-                "only {} of this task's {total} tokens are left for sub-tasks; \
-                 finish the remaining files yourself",
-                total.saturating_sub(*carved)
-            ));
-        }
-        *carved += share;
-        Ok(share)
+        self.meter
+            .reserve(total, |left| {
+                let share = left / 2;
+                (share > 0 && share >= floor).then_some(share)
+            })
+            .map_err(|left| {
+                format!(
+                    "only {left} of this task's {total} tokens are left after your own work \
+                     ({} so far) and earlier sub-tasks; finish the remaining files yourself",
+                    self.meter.spent()
+                )
+            })
     }
 
     fn give_back(&self, tokens: u64) {
-        let mut carved = self
-            .carved
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *carved = carved.saturating_sub(tokens);
+        self.meter.release(tokens);
     }
 
     /// The files the call names, or why they cannot be handed off.
@@ -337,13 +337,59 @@ mod tests {
     }
 
     fn tool(runtime: Arc<EndsChildren>) -> (SpawnSubtask, Arc<HandoffLedger>, AgentId) {
+        metered(runtime, Arc::new(TokenMeter::default()))
+    }
+
+    fn metered(
+        runtime: Arc<EndsChildren>,
+        meter: Arc<TokenMeter>,
+    ) -> (SpawnSubtask, Arc<HandoffLedger>, AgentId) {
         let ledger = Arc::new(HandoffLedger::default());
         let agent = AgentId::new();
         (
-            SpawnSubtask::new(parent(), agent, runtime, ledger.clone()),
+            SpawnSubtask::new(parent(), agent, runtime, ledger.clone(), meter),
             ledger,
             agent,
         )
+    }
+
+    #[tokio::test]
+    async fn a_sub_task_gets_half_of_what_the_parent_neither_spent_nor_gave_away() {
+        let runtime = EndsChildren::in_state(TaskState::Merged);
+        let meter = Arc::new(TokenMeter::default());
+        let (tool, _, _) = metered(runtime.clone(), meter.clone());
+        meter.record_spent(60_000);
+
+        text(
+            tool.call(json!({ "description": "x", "targets": ["src/a.rs"] }))
+                .await,
+        );
+        meter.record_spent(70_000);
+        let refused = error(
+            tool.call(json!({ "description": "x", "targets": ["src/b.rs"] }))
+                .await,
+        );
+
+        let budgets: Vec<u64> = runtime
+            .submitted
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|child| child.budget.max_tokens)
+            .collect();
+        assert_eq!(budgets, vec![20_000], "half of the 40 000 left");
+        assert_eq!(
+            meter.reserved(),
+            20_000,
+            "the parent's loop may not spend it"
+        );
+        // WHY refused: 100 000 - 70 000 spent - 20 000 given leaves 10 000.
+        assert!(
+            refused.contains("only 10000 of this task's 100000 tokens")
+                && refused.contains("(70000 so far)"),
+            "{refused}"
+        );
+        assert_eq!(meter.reserved(), 20_000, "a refused spawn reserves nothing");
     }
 
     fn text(result: ToolResult) -> String {
@@ -470,6 +516,6 @@ mod tests {
 
         assert!(refused.contains("refused"), "{refused}");
         assert!(ledger.handed_off().is_empty());
-        assert_eq!(*tool.carved.lock().unwrap(), 0);
+        assert_eq!(tool.meter.reserved(), 0);
     }
 }
