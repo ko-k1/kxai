@@ -253,6 +253,49 @@ async fn worker_returns_text_response() {
 }
 
 #[tokio::test]
+async fn a_worker_may_not_spend_the_tokens_it_gave_its_sub_tasks() {
+    let run = |reserve: u64| async move {
+        let repo = Arc::new(TestRepository::new());
+        repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+            .await
+            .unwrap();
+        let mut budgeted = task("src/lib.rs");
+        budgeted.budget.max_tokens = 100;
+        let meter = Arc::new(koteli_core::tool_loop::TokenMeter::default());
+        assert_eq!(meter.reserve(100, |_| Some(reserve)), Ok(reserve));
+        let agent_id = AgentId::new();
+        let backend = Arc::new(ScriptedBackend::new(vec![response("done", 50, vec![])]));
+        let agent = CodeBehaviorFactory::default()
+            .create(worker_input(budgeted, agent_id, backend, repo).with_meter(meter.clone()))
+            .await
+            .unwrap();
+        let result = agent
+            .execute(&mut Mailbox::new(agent_id), &EventBus::new())
+            .await;
+        (result, meter)
+    };
+
+    let (spent_half, meter) = run(40).await;
+    assert!(spent_half.is_ok(), "50 spent and 40 given fit in 100");
+    assert_eq!(meter.spent(), 50, "the worker's loop records its spend");
+
+    let (over, _) = run(60).await;
+    assert!(
+        matches!(
+            over,
+            Err(koteli_shared::error::SystemError::Task(
+                koteli_shared::error::TaskError::BudgetExceeded {
+                    kind: koteli_shared::error::BudgetKind::Tokens,
+                    limit: 100,
+                    actual: 110,
+                }
+            ))
+        ),
+        "{over:?}"
+    );
+}
+
+#[tokio::test]
 async fn worker_latency_uses_the_injected_monotonic_clock() {
     let repo = Arc::new(TestRepository::new());
     repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")

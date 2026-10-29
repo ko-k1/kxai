@@ -7,7 +7,7 @@ use koteli_core::chat::LlmRequestContext;
 use koteli_core::model::SamplingBackend;
 use koteli_core::repository::Repository;
 use koteli_core::tool::{ChatMessage, Tool};
-use koteli_core::tool_loop::ToolLoopConfig;
+use koteli_core::tool_loop::{TokenMeter, ToolLoopConfig};
 use koteli_shared::error::RepoError;
 use koteli_shared::id::AgentId;
 use koteli_shared::task::{ContextKind, Scope, Task};
@@ -54,6 +54,7 @@ pub struct CodeWorkerInput {
     tools: Vec<Arc<dyn Tool>>,
     model: CodeModelContext,
     code_map: Option<String>,
+    meter: Option<Arc<TokenMeter>>,
 }
 
 impl CodeWorkerInput {
@@ -71,6 +72,7 @@ impl CodeWorkerInput {
             tools,
             model,
             code_map: None,
+            meter: None,
         }
     }
 
@@ -82,6 +84,14 @@ impl CodeWorkerInput {
     /// untrusted repository content, like the files themselves.
     pub fn with_code_map(mut self, code_map: String) -> Self {
         self.code_map = Some(code_map);
+        self
+    }
+
+    /// Records the worker's spend in `meter` and keeps it within the task's
+    /// budget less what `meter` reserved for sub-tasks; the same meter
+    /// goes to the worker's `spawn_subtask` tool.
+    pub fn with_meter(mut self, meter: Arc<TokenMeter>) -> Self {
+        self.meter = Some(meter);
         self
     }
 }
@@ -159,7 +169,12 @@ impl WorkerContext {
             input.code_map.as_deref(),
         )
         .await?;
-        let max_tokens = input.task.budget.max_tokens;
+        let mut loop_config = ToolLoopConfig::new(MAX_TOOL_TURNS)
+            .with_max_continuations(MAX_TOOL_TURN_CONTINUATIONS)
+            .with_max_total_tokens(input.task.budget.max_tokens);
+        if let Some(meter) = input.meter {
+            loop_config = loop_config.with_meter(meter);
+        }
         Ok(Self {
             task: input.task,
             agent_id: input.agent_id,
@@ -174,9 +189,7 @@ impl WorkerContext {
                 context_window: input.model.context_window,
                 ..LlmRequestContext::default()
             },
-            loop_config: ToolLoopConfig::new(MAX_TOOL_TURNS)
-                .with_max_continuations(MAX_TOOL_TURN_CONTINUATIONS)
-                .with_max_total_tokens(max_tokens),
+            loop_config,
             clock,
         })
     }

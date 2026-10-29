@@ -21,6 +21,9 @@ pub struct ToolLoopConfig {
     /// Context-window fill percentage at which the loop reports pressure, so
     /// clients can compact before [`CONTEXT_OVERFLOW_PERCENT`] fails the turn.
     pub context_warning_percent: u8,
+    /// Where the loop records its spend; its reserve counts against
+    /// `max_total_tokens`.
+    pub meter: Option<Arc<TokenMeter>>,
 }
 
 /// Default for [`ToolLoopConfig::context_warning_percent`].
@@ -37,6 +40,7 @@ impl ToolLoopConfig {
             max_total_tokens: None,
             max_turn_message: "Reached maximum turn limit.".into(),
             context_warning_percent: DEFAULT_CONTEXT_WARNING_PERCENT,
+            meter: None,
         }
     }
 
@@ -58,6 +62,73 @@ impl ToolLoopConfig {
     pub fn with_max_total_tokens(mut self, max_total_tokens: u64) -> Self {
         self.max_total_tokens = Some(max_total_tokens);
         self
+    }
+
+    /// Record the loop's spend in `meter`, and stop once that spend and
+    /// the tokens `meter` reserved for children pass `max_total_tokens`.
+    pub fn with_meter(mut self, meter: Arc<TokenMeter>) -> Self {
+        self.meter = Some(meter);
+        self
+    }
+}
+
+/// What one agent attempt's model calls spent and what it reserved for its
+/// children, shared by its tool loop and its `spawn_subtask` tool.
+///
+/// WHY one meter for both: a parent and its children draw on one task
+/// budget (AO3b), so a child's share must come out of what the parent has
+/// not spent, and the parent may not spend what it handed on.
+#[derive(Debug, Default)]
+pub struct TokenMeter {
+    state: std::sync::Mutex<MeterState>,
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+struct MeterState {
+    spent: u64,
+    reserved: u64,
+}
+
+impl TokenMeter {
+    /// Tokens the agent's own model calls spent.
+    pub fn spent(&self) -> u64 {
+        self.lock().spent
+    }
+
+    /// Tokens reserved for children.
+    pub fn reserved(&self) -> u64 {
+        self.lock().reserved
+    }
+
+    /// Reserves what `share` picks from the tokens of `total` the spend and
+    /// earlier reserves left, or returns those left tokens when it picks
+    /// nothing.
+    pub fn reserve(&self, total: u64, share: impl FnOnce(u64) -> Option<u64>) -> Result<u64, u64> {
+        let mut state = self.lock();
+        let left = total.saturating_sub(state.spent.saturating_add(state.reserved));
+        let tokens = share(left).filter(|tokens| *tokens <= left).ok_or(left)?;
+        state.reserved += tokens;
+        Ok(tokens)
+    }
+
+    /// Returns `tokens` a child never got.
+    pub fn release(&self, tokens: u64) {
+        let mut state = self.lock();
+        state.reserved = state.reserved.saturating_sub(tokens);
+    }
+
+    /// Sets what the agent's own model calls spent so far; its tool loop
+    /// calls this after every response.
+    pub fn record_spent(&self, spent: u64) {
+        self.lock().spent = spent;
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, MeterState> {
+        // WHY recover: the meter holds two numbers, and a panicked tool
+        // must not stop the loop from counting.
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -213,11 +284,16 @@ pub async fn run_tool_loop(
         }
 
         accumulated_tokens = accumulated_tokens.saturating_add(response.token_usage);
+        let reserved = config.meter.as_ref().map_or(0, |meter| {
+            meter.record_spent(accumulated_tokens);
+            meter.reserved()
+        });
+        let committed = accumulated_tokens.saturating_add(reserved);
         if let Some(limit) = config.max_total_tokens
-            && accumulated_tokens > limit
+            && committed > limit
         {
             return Err(LLMError::TokenLimit {
-                requested: accumulated_tokens,
+                requested: committed,
                 max: limit,
             }
             .into());
@@ -711,6 +787,65 @@ mod tests {
                 max: 5
             }
         ));
+    }
+
+    #[tokio::test]
+    async fn tokens_reserved_for_children_lower_the_loops_own_limit() {
+        let run = |meter: Arc<TokenMeter>| async move {
+            let mut first = response("searching", vec![tool_call("call_1")]);
+            first.token_usage = 3;
+            let mut second = response("finished", vec![]);
+            second.token_usage = 3;
+            let backend = ScriptedBackend::new(vec![first, second]);
+            let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(SearchTool)];
+            let mut conversation = Conversation::new(None);
+            conversation.messages.push(ChatMessage::user("use tools"));
+            run_tool_loop(
+                &backend,
+                &tools,
+                &mut conversation,
+                ToolLoopConfig::new(2)
+                    .with_max_total_tokens(10)
+                    .with_meter(meter),
+                &mut NoopToolLoopObserver,
+            )
+            .await
+        };
+
+        let unreserved = Arc::new(TokenMeter::default());
+        assert!(run(unreserved.clone()).await.is_ok());
+        assert_eq!(unreserved.spent(), 6, "the loop records its spend");
+
+        let reserved = Arc::new(TokenMeter::default());
+        assert_eq!(reserved.reserve(10, |left| Some(left / 2)), Ok(5));
+        let failure = run(reserved).await.unwrap_err();
+        assert!(matches!(
+            failure.error,
+            LLMError::TokenLimit {
+                requested: 11,
+                max: 10
+            }
+        ));
+    }
+
+    #[test]
+    fn a_meter_reserves_only_from_what_spend_and_earlier_reserves_left() {
+        let meter = TokenMeter::default();
+        meter.record_spent(60);
+
+        assert_eq!(meter.reserve(100, |left| Some(left / 2)), Ok(20));
+        assert_eq!(meter.reserve(100, |left| Some(left / 2)), Ok(10));
+        assert_eq!(
+            meter.reserve(100, |left| (left >= 16).then_some(left)),
+            Err(10)
+        );
+        assert_eq!(
+            meter.reserve(100, |left| Some(left + 1)),
+            Err(10),
+            "never more than is left"
+        );
+        meter.release(10);
+        assert_eq!(meter.reserved(), 20);
     }
 
     #[test]

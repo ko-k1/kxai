@@ -7,6 +7,11 @@ last_updated: 2026-10-29
 
 ## Active
 
+### T-077: Roadmap 4.1 follow-up — a parent's spent tokens come out of its sub-agents' share (ADR-0013 AO3b)
+- **Status**: ✅ done | **Priority**: medium | **Area**: core/agents/application/docs
+- **Desc**: `koteli_core::tool_loop::TokenMeter` records an attempt's own spend (the tool loop, after every response) and the tokens reserved for its sub-tasks (`spawn_subtask`); a child gets half of `max_tokens − spent − reserved`, and the loop stops once `spent + reserved` passes `max_tokens`. The factory gives one meter to each worker and its `spawn_subtask`. Plan: `.agents/plans/2026-10-29-parent-spend-budget.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-076: Roadmap 4.2 N1 — an implementer disputes a review finding with evidence (ADR-0013 AO7)
 - **Status**: ✅ done | **Priority**: medium | **Area**: core/agents/infrastructure/application/docs
 - **Desc**: `koteli_core::dispute` holds each task's open review findings and its implementer's disputes (`DisputeLedger`), grounds a dispute on a line of the change, and turns a finding both sides still ground into a skipped `ReviewDispute` check. The factory offers `dispute_review` only after a review found criteria unmet; the reviewer sees weighed disputes; `CompletionGate::decide` receives the checks so the human's question quotes the dispute; the report quotes it up to 600 characters. Plan: `.agents/plans/2026-10-29-review-disputes.md`.
