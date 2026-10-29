@@ -11,13 +11,14 @@ mod approval;
 mod report;
 
 use koteli_shared::context::truncate_chars;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use koteli_core::authority::SpawnLimits;
 use koteli_core::chat::ChatEvent;
 use koteli_core::repository::WorkspaceRepository;
 use koteli_core::runtime::{RuntimeError, RuntimeHandle};
@@ -257,6 +258,7 @@ impl CodingTaskRuntime for RuntimeHandle {
             .filter(|task| {
                 task.owner
                     .is_some_and(|owner| owners.contains(&owner) || agents.contains(&owner))
+                    || descends_from(snapshot.tasks(), task, task_id)
             })
             .map(|task| ChildReading {
                 id: task.id,
@@ -277,6 +279,19 @@ impl CodingTaskRuntime for RuntimeHandle {
             checks: snapshot.checks(task_id).to_vec(),
         })
     }
+}
+
+/// Whether `task` sits below `ancestor` in the runtime's parent chains.
+///
+/// WHY by parent, not only by owner: a sub-agent's own children belong to
+/// an agent the delegation never saw running, yet the task answers for
+/// them too (Roadmap 4.1).
+fn descends_from(tasks: &HashMap<TaskId, Task>, task: &Task, ancestor: TaskId) -> bool {
+    std::iter::successors(task.parent, |id| tasks.get(id).and_then(|task| task.parent))
+        // INVARIANT: the runtime links a child only to an earlier task, so a
+        // chain never loops; the bound just keeps a corrupt map finite.
+        .take(SpawnLimits::MAX_DEPTH)
+        .any(|id| id == ancestor)
 }
 
 /// How long a delegation waits, and how often it looks.

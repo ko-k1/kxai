@@ -444,8 +444,10 @@ async fn a_failed_split_task_names_the_sub_tasks_that_merged_with_all_their_targ
     assert!(text.contains("src/b.rs failed: "), "{text}");
     assert!(text.contains("b: tests failed"), "{text}");
     assert!(
-        text.contains("Sub-tasks marked merged are committed"),
-        "{text}"
+        text.contains(
+            "Committed by sub-tasks: src/a.rs, src/c.rs; nothing else of this task landed."
+        ),
+        "a failed task names the files its sub-tasks committed: {text}"
     );
     assert!(text.contains("[src/a.rs, src/c.rs] wrote a"), "{text}");
     assert!(
@@ -600,6 +602,67 @@ async fn a_merged_report_says_which_checks_ran_and_which_were_skipped() {
     assert!(
         !text.contains("High-risk") && !text.contains("acceptance criteria"),
         "a low-risk task without criteria earns no notes: {text}"
+    );
+}
+
+#[tokio::test]
+async fn an_implementer_that_handed_files_off_answers_for_its_own_checks_too() {
+    let child = TaskId::new();
+    let merged = TaskReading {
+        children: vec![ChildReading {
+            id: child,
+            targets: vec!["src/parser.rs".into()],
+            state: TaskState::Merged,
+            checks: vec![check("TypeCheck", ValidationStatus::Passed, None)],
+        }],
+        checks: vec![check(
+            "Tests",
+            ValidationStatus::Skipped,
+            Some("no Cargo.toml"),
+        )],
+        ..reading(TaskState::Merged)
+    };
+    let harness = harness(vec![merged], |_| Vec::new());
+
+    let result = harness.tool.call(call_args(json!(["src/"]))).await;
+
+    let ToolResult::Text(text) = result else {
+        panic!("a merged task is a success: {result:?}");
+    };
+    assert!(
+        text.contains("(verification PARTIAL)."),
+        "the parent's own skipped check counts beside its sub-task's: {text}"
+    );
+    assert!(
+        text.contains(
+            "Checks (run by the system): [src/] `Tests` skipped (no Cargo.toml); \
+             [src/parser.rs] `TypeCheck` passed"
+        ),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_task_whose_sub_tasks_merged_nothing_says_nothing_landed() {
+    let finished = TaskReading {
+        children: vec![ChildReading {
+            id: TaskId::new(),
+            targets: vec!["src/a.rs".into()],
+            state: TaskState::Cancelled,
+            checks: Vec::new(),
+        }],
+        ..reading(TaskState::Failed)
+    };
+    let harness = harness(vec![finished], |_| Vec::new());
+
+    let result = harness.tool.call(call_args(json!(["src/a.rs"]))).await;
+
+    let ToolResult::Error(text) = result else {
+        panic!("a failed task is an error: {result:?}");
+    };
+    assert!(
+        text.contains("No sub-task merged, so nothing was committed."),
+        "{text}"
     );
 }
 
@@ -1641,4 +1704,40 @@ fn a_delegation_hears_its_tasks_and_their_agents_only() {
         )),
         "the shared subscription sees every task"
     );
+}
+
+#[test]
+fn a_sub_agents_own_children_descend_from_the_delegated_task() {
+    let linked = |parent: Option<TaskId>| Task {
+        id: TaskId::new(),
+        description: "x".into(),
+        kind: "implement".into(),
+        state: TaskState::Running,
+        priority: 0,
+        dependencies: Vec::new(),
+        owner: None,
+        context_refs: Vec::new(),
+        budget: TaskBudget::default(),
+        created_at: chrono::Utc::now(),
+        deadline: None,
+        agent_profile: None,
+        tool_permissions: ToolPermissions::default(),
+        retry_feedback: Vec::new(),
+        brief: Default::default(),
+        session: None,
+        parent,
+    };
+    let root = linked(None);
+    let child = linked(Some(root.id));
+    let grandchild = linked(Some(child.id));
+    let unrelated = linked(Some(TaskId::new()));
+    let tasks: HashMap<TaskId, Task> = [&root, &child, &grandchild, &unrelated]
+        .into_iter()
+        .map(|task| (task.id, task.clone()))
+        .collect();
+
+    assert!(descends_from(&tasks, &child, root.id));
+    assert!(descends_from(&tasks, &grandchild, root.id));
+    assert!(!descends_from(&tasks, &unrelated, root.id));
+    assert!(!descends_from(&tasks, &root, root.id));
 }

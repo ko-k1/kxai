@@ -54,6 +54,20 @@ impl Runtime {
         Ok(())
     }
 
+    /// Cancels the unfinished children `agents` started, and theirs in turn.
+    ///
+    /// WHY: a child belongs to its parent's attempt (Roadmap 4.1). Once that
+    /// attempt ends without a commit, a child still running would commit
+    /// for a parent that failed, or race the parent's next attempt.
+    pub(super) async fn cancel_children_of(&mut self, agents: &[(AgentId, mpsc::Sender<Message>)]) {
+        for child_task_id in self.coordinator_children(agents).await {
+            info!(task = %child_task_id, "cancelling a child of an ended attempt");
+            if let Err(error) = Box::pin(self.handle_cancel_task(child_task_id)).await {
+                warn!(task = %child_task_id, "child cancellation failed: {error}");
+            }
+        }
+    }
+
     /// Unfinished tasks submitted by the cancelled coordinator `agents`.
     async fn coordinator_children(
         &self,

@@ -188,7 +188,7 @@ pub(super) fn render(
     let risk = &brief.risk;
     let merged =
         matches!(settled, Settled::Finished(reading) if reading.state == TaskState::Merged);
-    let verification = verification_of(settled);
+    let verification = verification_of(settled, targets);
     let headline = match settled {
         Settled::Finished(reading) if reading.state == TaskState::Merged => format!(
             "Coding task {task_id} merged: its change is committed (verification {}).",
@@ -276,18 +276,15 @@ pub(super) fn render(
         );
     }
     if !merged {
-        sections.push(
-            match (settled, children.is_empty()) {
-                (Settled::Committing { .. } | Settled::Lost { .. }, _) => {
-                    "Read the targets to see what changed."
-                }
-                (_, true) => "Nothing was committed.",
-                (_, false) => "Sub-tasks marked merged are committed; the rest are not.",
+        sections.push(match (settled, children.is_empty()) {
+            (Settled::Committing { .. } | Settled::Lost { .. }, _) => {
+                "Read the targets to see what changed.".to_owned()
             }
-            .to_owned(),
-        );
+            (_, true) => "Nothing was committed.".to_owned(),
+            (_, false) => partial_output_line(children, prefix),
+        });
     }
-    if let Some(line) = checks_line(settled, prefix) {
+    if let Some(line) = checks_line(settled, targets, prefix) {
         sections.push(line);
     }
     sections.extend(verification_lines(
@@ -459,16 +456,54 @@ fn current(children: &[ChildReading]) -> Vec<&ChildReading> {
         .collect()
 }
 
-/// The verification state the system recorded: the task's own, or its
-/// weakest current sub-task's when it split.
-fn verification_of(settled: &Settled) -> Verification {
+/// Whether the task's current sub-tasks took every one of its `targets`, so
+/// the task changed nothing itself: a coordinator's steps do.
+fn covered(settled: &Settled, targets: &[String]) -> bool {
+    let children = current(settled.children());
+    targets
+        .iter()
+        .all(|target| children.iter().any(|child| child.targets.contains(target)))
+}
+
+/// What landed of a task that did not merge but has sub-tasks: the files
+/// the merged ones committed.
+///
+/// WHY name them: a sub-task commits on its own (Roadmap 4.1), so its files
+/// stay changed when the task that started it fails; the chat must know
+/// which ones to review or revert.
+fn partial_output_line(children: &[ChildReading], prefix: &str) -> String {
+    let committed: Vec<String> = current(children)
+        .into_iter()
+        .filter(|child| child.state == TaskState::Merged)
+        .flat_map(|child| child.targets.iter().cloned())
+        .collect();
+    if committed.is_empty() {
+        "No sub-task merged, so nothing was committed.".to_owned()
+    } else {
+        format!(
+            "Committed by sub-tasks: {}; nothing else of this task landed.",
+            all_in_turn(prefix, &committed)
+        )
+    }
+}
+
+/// The verification state the system recorded: the weakest of the task's
+/// own and each current sub-task's, at any depth.
+///
+/// WHY the task's own only when its sub-tasks leave a target to it: a
+/// coordinator's steps cover its targets and it changes nothing itself,
+/// while an implementer that handed some files to sub-agents answers for
+/// the files it changed too (Roadmap 4.1).
+fn verification_of(settled: &Settled, targets: &[String]) -> Verification {
     let children = current(settled.children());
     if children.is_empty() {
-        assess(settled.checks())
-    } else {
-        let parts: Vec<_> = children.iter().map(|child| assess(&child.checks)).collect();
-        Verification::weakest(&parts)
+        return assess(settled.checks());
     }
+    let mut parts: Vec<_> = children.iter().map(|child| assess(&child.checks)).collect();
+    if !covered(settled, targets) {
+        parts.push(assess(settled.checks()));
+    }
+    Verification::weakest(&parts)
 }
 
 /// The verification line, and the notes a merge below `VERIFIED` earns.
@@ -560,8 +595,8 @@ fn decided(settled: &Settled, name: &str) -> Option<ValidationStatus> {
 /// WHY: a merge says the change passed what ran, not what was skipped. A
 /// non-Rust change merges on content checks alone, and the model must see
 /// that `TypeCheck` and `Tests` never ran rather than assume they passed.
-fn checks_line(settled: &Settled, prefix: &str) -> Option<String> {
-    let children: Vec<String> = current(settled.children())
+fn checks_line(settled: &Settled, targets: &[String], prefix: &str) -> Option<String> {
+    let mut children: Vec<String> = current(settled.children())
         .into_iter()
         .filter(|child| !child.checks.is_empty())
         .map(|child| {
@@ -572,6 +607,18 @@ fn checks_line(settled: &Settled, prefix: &str) -> Option<String> {
             )
         })
         .collect();
+    // WHY: the task's own checks count toward its verification when its
+    // sub-tasks leave a target to it, so the evidence must show them too.
+    if !children.is_empty() && !settled.checks().is_empty() && !covered(settled, targets) {
+        children.insert(
+            0,
+            format!(
+                "[{}] {}",
+                all_in_turn(prefix, targets),
+                describe_checks(settled.checks())
+            ),
+        );
+    }
     let checks = if children.is_empty() {
         let own = settled.checks();
         if own.is_empty() {
