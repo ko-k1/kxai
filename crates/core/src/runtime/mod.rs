@@ -1315,6 +1315,211 @@ mod tests {
             .expect("the task runs on an agent")
     }
 
+    /// How a root attempt of [`AbandoningFactory`] ends after it started
+    /// its children.
+    #[derive(Clone, Copy, Debug)]
+    enum AttemptEnd {
+        /// The agent fails.
+        Error,
+        /// The agent proposes a change that fails validation, retryably.
+        Retried,
+        /// The agent proposes a change that fails validation fatally.
+        Rejected,
+    }
+
+    /// A root task whose agent starts a child that merges and one that
+    /// waits, then ends its attempt as `end` says; every child task runs
+    /// [`ImmediateBehavior`] or [`WaitingBehavior`] by its description.
+    struct AbandoningFactory {
+        runtime: std::sync::OnceLock<RuntimeHandle>,
+        end: AttemptEnd,
+        children: Arc<StdMutex<Vec<TaskId>>>,
+    }
+
+    struct AbandoningBehavior {
+        authority: Authority,
+        task_id: TaskId,
+        runtime: RuntimeHandle,
+        end: AttemptEnd,
+        children: Arc<StdMutex<Vec<TaskId>>>,
+    }
+
+    #[async_trait]
+    impl AgentBehavior for AbandoningBehavior {
+        async fn execute(
+            &self,
+            _mailbox: &mut Mailbox,
+            _bus: &EventBus,
+        ) -> Result<AgentOutput, SystemError> {
+            let agent = self.authority.agent;
+            for description in ["finishes", "waits"] {
+                let mut child = task();
+                child.description = description.into();
+                child.owner = Some(agent);
+                let child_id = self
+                    .runtime
+                    .submit_child_task(agent, child)
+                    .await
+                    .map_err(|error| SystemError::Internal(error.to_string()))?;
+                let wanted = if description == "finishes" {
+                    TaskState::Merged
+                } else {
+                    TaskState::Running
+                };
+                wait_for_state(&self.runtime, child_id, wanted).await;
+                self.children.lock().unwrap().push(child_id);
+            }
+            match self.end {
+                AttemptEnd::Error => Err(SystemError::Internal("the parent broke".into())),
+                AttemptEnd::Retried | AttemptEnd::Rejected => Ok(AgentOutput {
+                    task_id: self.task_id,
+                    agent_id: agent,
+                    changes: Vec::new(),
+                    reasoning: "proposal".into(),
+                    token_usage: 1,
+                    latency_ms: 1,
+                    model: "test".into(),
+                    snapshot_id: SnapshotId::new(),
+                }),
+            }
+        }
+
+        fn authority(&self) -> Option<&Authority> {
+            Some(&self.authority)
+        }
+    }
+
+    #[async_trait]
+    impl BehaviorFactory for AbandoningFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            if task.parent.is_some() {
+                return Ok(if task.description == "finishes" {
+                    Box::new(ImmediateBehavior {
+                        task_id: task.id,
+                        agent_id,
+                        reasoning: "done".into(),
+                    })
+                } else {
+                    Box::new(WaitingBehavior)
+                });
+            }
+            let plan = ExecutionPlan {
+                decision: ModeDecision {
+                    mode: ExecutionMode::SmallMultiAgent,
+                    runs_as: ExecutionShape::Coordinator,
+                    reasons: Vec::new(),
+                    unresolved: Vec::new(),
+                },
+                steps: Vec::new(),
+            };
+            Ok(Box::new(AbandoningBehavior {
+                authority: Authority::compile(task, &plan, agent_id),
+                task_id: task.id,
+                runtime: self.runtime.get().expect("runtime installed").clone(),
+                end: self.end,
+                children: self.children.clone(),
+            }))
+        }
+    }
+
+    /// Fails the root task's first proposal as `end` says; commits the rest.
+    struct FailsFirstRootProposal {
+        end: AttemptEnd,
+        failed: std::sync::atomic::AtomicBool,
+    }
+
+    #[async_trait]
+    impl WorkflowDriver for FailsFirstRootProposal {
+        async fn complete_task(
+            &self,
+            task: &Task,
+            _agent_id: AgentId,
+            _based_on_snapshot: SnapshotId,
+            _changes: Vec<FileChange>,
+            _reasoning: String,
+        ) -> Result<WorkflowResult, SystemError> {
+            if task.parent.is_none() && !self.failed.swap(true, Ordering::SeqCst) {
+                return Ok(WorkflowResult::ValidationFailed {
+                    results: vec![ValidationResult {
+                        check_name: "test".into(),
+                        status: ValidationStatus::Failed,
+                        is_hard: false,
+                        message: Some("broken".into()),
+                    }],
+                    is_fatal: matches!(self.end, AttemptEnd::Rejected),
+                });
+            }
+            Ok(WorkflowResult::Committed {
+                commit: CommitId::new(),
+                checks: Vec::new(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn an_attempt_that_ends_without_a_commit_cancels_its_running_children() {
+        for (end, parent_ends) in [
+            (AttemptEnd::Error, None),
+            (AttemptEnd::Rejected, Some(TaskState::Failed)),
+            (AttemptEnd::Retried, None),
+        ] {
+            let children = Arc::new(StdMutex::new(Vec::new()));
+            let factory = Arc::new(AbandoningFactory {
+                runtime: std::sync::OnceLock::new(),
+                end,
+                children: children.clone(),
+            });
+            let workflow = Arc::new(FailsFirstRootProposal {
+                end,
+                failed: Default::default(),
+            });
+            let scheduler = Arc::new(RwLock::new(Scheduler::new(4)));
+            let mut runtime = Runtime::new(
+                Arc::new(EventBus::new()),
+                scheduler,
+                workflow,
+                factory.clone(),
+            );
+            let runtime_api = runtime.handle();
+            assert!(factory.runtime.set(runtime_api.clone()).is_ok());
+            let runtime_handle = tokio::spawn(async move { runtime.run().await });
+            let mut root = task();
+            // WHY no retries for an agent error: it ends the task at once,
+            // and only a validation failure is retried.
+            root.budget.max_retries = 1;
+            let root_id = root.id;
+            runtime_api.submit_task(root).await.unwrap();
+
+            let [finished, waiting] = tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    let first = children.lock().unwrap().get(..2).map(<[TaskId]>::to_vec);
+                    if let Some(first) = first {
+                        return [first[0], first[1]];
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the first attempt starts both children");
+
+            wait_for_state(&runtime_api, waiting, TaskState::Cancelled).await;
+            let snapshot = runtime_api.snapshot().await.unwrap();
+            assert_eq!(
+                snapshot.task(finished).unwrap().state,
+                TaskState::Merged,
+                "{end:?}: a merged child stays merged"
+            );
+            if let Some(parent_ends) = parent_ends {
+                wait_for_state(&runtime_api, root_id, parent_ends).await;
+            }
+            stop_runtime(&runtime_api, runtime_handle).await;
+        }
+    }
+
     #[tokio::test]
     async fn submission_does_not_hold_scheduler_while_reading_task_registry() {
         let event_bus = Arc::new(EventBus::new());

@@ -14,6 +14,11 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **A parent ends its sub-agents and answers for their output** (Roadmap 4.1 R3): when a task's
+  attempt fails, times out, or is retried, the sub-tasks it left running are cancelled instead of
+  committing on their own. The delegation report counts a spawning task's own checks beside its
+  sub-tasks' (and its sub-tasks' sub-tasks'), so its verification is no longer read from its
+  children alone, and a task that did not merge names the files its sub-tasks committed.
 - **Limits for sub-agents** (Roadmap 4.1 R2): an optional `[orchestration]` section in
   `koteli.toml` sets `max_depth` (default 3, 2–5) and `max_children_per_task` (default 4, 1–16);
   without it the daemon behaves as before. A `spawn_subtask` child now takes half of the tokens

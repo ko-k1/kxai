@@ -248,7 +248,8 @@ impl Runtime {
                 self.retry_counts.write().await.remove(&task_id);
                 self.task_started_at.remove(&task_id);
                 self.scheduler.write().await.fail_task(task_id);
-                self.remove_agents_for_task(task_id).await;
+                let agents = self.remove_agents_for_task(task_id).await;
+                self.cancel_children_of(&agents).await;
                 let terminal_error = SystemError::Task(TaskError::RetryExhausted {
                     attempts: attempt,
                     last_error: Box::new(failure),
@@ -284,7 +285,8 @@ impl Runtime {
                 TaskStateMachine::transition(task, TaskState::Queued).map_err(SystemError::Task)?;
                 task.clone()
             };
-            self.remove_agents_for_task(task_id).await;
+            let agents = self.remove_agents_for_task(task_id).await;
+            self.cancel_children_of(&agents).await;
             let mut scheduler = self.scheduler.write().await;
             scheduler.retry_task(task_id);
             scheduler
@@ -298,7 +300,8 @@ impl Runtime {
         self.retry_counts.write().await.remove(&task_id);
         self.task_started_at.remove(&task_id);
         self.scheduler.write().await.fail_task(task_id);
-        self.remove_agents_for_task(task_id).await;
+        let agents = self.remove_agents_for_task(task_id).await;
+        self.cancel_children_of(&agents).await;
         self.publish_event(Event::TaskFailed(task_id, failure), agent_id, None)
             .await;
         self.cancel_dependents(task_id, "dependency failed").await;

@@ -7,6 +7,11 @@ last_updated: 2026-10-29
 
 ## Active
 
+### T-075: Roadmap 4.1 R3 — a parent ends its sub-agents and answers for their output (ADR-0013)
+- **Status**: ✅ done | **Priority**: medium | **Area**: core/application/docs
+- **Desc**: An attempt that ends without a commit (agent error, timeout, failed validation, retry, exhausted retries) cancels its agents' unfinished children through the cancel cascade (`Runtime::cancel_children_of`); merged children keep their commits. The delegation reads every descendant through `Task.parent`; its verification is the weakest of each current descendant's and of the task's own checks unless its sub-tasks took all its targets, and the `Checks` line lists the task's own then. A task that did not merge says which files its sub-tasks committed. Decisions: retried attempts cancel too; merged children are kept and reported. Plan: `.agents/plans/2026-10-29-parent-owns-children.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-074: Roadmap 4.1 R2 — limits for sub-agents and their budgets (ADR-0013 AO4b)
 - **Status**: ✅ done | **Priority**: medium | **Area**: core/agents/application/docs
 - **Desc**: `koteli_core::authority::SpawnLimits` replaces the fixed depth: `[orchestration]` in `koteli.toml` sets `max_depth` (default 3, `2..=5`) and `max_children_per_task` (default 4, `1..=16`), out-of-range or unknown keys stop the daemon. The runtime refuses a chain past the depth and an implementer attempt's child past the count (`TooManyChildren`; a coordinator's plan steps are not counted), and cuts a child's deadline to its parent's end. `spawn_subtask` gives each child half of the tokens earlier children left and refuses below the 16 000 floor. Plan: `.agents/plans/2026-10-28-recursive-spawning.md`.
