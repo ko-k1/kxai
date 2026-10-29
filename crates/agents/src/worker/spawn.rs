@@ -24,6 +24,13 @@ use crate::coordinator::{ChildTaskRuntime, child_for};
 
 const OUTCOME_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
+/// What the system recorded a task's attempts spending.
+pub trait ChildSpend: Send + Sync {
+    /// The tokens every attempt of `task` used, with what the system spent
+    /// on it; `None` when nothing was recorded.
+    fn used(&self, task: TaskId) -> Option<u64>;
+}
+
 /// Hands named files of the agent's own write scope to a child task and
 /// waits for its outcome.
 pub struct SpawnSubtask {
@@ -34,18 +41,22 @@ pub struct SpawnSubtask {
     /// What the agent spent and already gave to sub-tasks; its tool loop
     /// counts the same meter.
     meter: Arc<TokenMeter>,
+    /// What each sub-task used, read once it ends.
+    spend: Arc<dyn ChildSpend>,
 }
 
 impl SpawnSubtask {
     /// The tool of `agent`, running `task`; `ledger` is the one its
-    /// repository checks writes against, and `meter` the one its tool
-    /// loop records its spend in.
+    /// repository checks writes against, `meter` the one its tool loop
+    /// records its spend in, and `spend` where its sub-tasks' spend is
+    /// recorded.
     pub fn new(
         task: Task,
         agent: AgentId,
         runtime: Arc<dyn ChildTaskRuntime>,
         ledger: Arc<HandoffLedger>,
         meter: Arc<TokenMeter>,
+        spend: Arc<dyn ChildSpend>,
     ) -> Self {
         Self {
             task,
@@ -53,7 +64,31 @@ impl SpawnSubtask {
             runtime,
             ledger,
             meter,
+            spend,
         }
+    }
+
+    /// Gives back what the ended `child` left of its `share`, and says how
+    /// much it used.
+    ///
+    /// WHY nothing back when unknown or over: a share is the most a child
+    /// may cost its parent, so the parent gets back only tokens the system
+    /// saw the child leave.
+    fn settle(&self, child: TaskId, share: u64) -> Option<String> {
+        let used = self.spend.used(child)?;
+        let left = share.saturating_sub(used);
+        self.give_back(left);
+        info!(
+            agent = %self.agent,
+            sub_task = %child,
+            used,
+            returned = left,
+            "a sub-task gave back what it left of its budget"
+        );
+        Some(match left {
+            0 => format!("it used {used} of its {share} tokens"),
+            left => format!("it used {used} of its {share} tokens; {left} are yours again"),
+        })
     }
 
     /// Takes the next sub-task's tokens out of what the agent has neither
@@ -211,6 +246,7 @@ impl Tool for SpawnSubtask {
             Ok(state) => state,
             Err(reason) => return ToolResult::Error(format!("spawn_subtask failed: {reason}")),
         };
+        let spent = self.settle(child_id, tokens);
         let checks = match self.runtime.task_checks(child_id).await {
             Ok(checks) => checks,
             Err(error) => {
@@ -228,6 +264,9 @@ impl Tool for SpawnSubtask {
         } else {
             "; it committed nothing, and the files stay handed off"
         });
+        if let Some(spent) = spent {
+            report.push_str(&format!("; {spent}"));
+        }
         for check in checks {
             let status = match check.status {
                 ValidationStatus::Passed => "passed",
@@ -336,6 +375,15 @@ mod tests {
         }
     }
 
+    /// Answers every child with the same recorded spend, or with none.
+    struct RecordsSpend(Option<u64>);
+
+    impl ChildSpend for RecordsSpend {
+        fn used(&self, _: TaskId) -> Option<u64> {
+            self.0
+        }
+    }
+
     fn tool(runtime: Arc<EndsChildren>) -> (SpawnSubtask, Arc<HandoffLedger>, AgentId) {
         metered(runtime, Arc::new(TokenMeter::default()))
     }
@@ -344,13 +392,82 @@ mod tests {
         runtime: Arc<EndsChildren>,
         meter: Arc<TokenMeter>,
     ) -> (SpawnSubtask, Arc<HandoffLedger>, AgentId) {
+        spending(runtime, meter, None)
+    }
+
+    fn spending(
+        runtime: Arc<EndsChildren>,
+        meter: Arc<TokenMeter>,
+        used: Option<u64>,
+    ) -> (SpawnSubtask, Arc<HandoffLedger>, AgentId) {
         let ledger = Arc::new(HandoffLedger::default());
         let agent = AgentId::new();
         (
-            SpawnSubtask::new(parent(), agent, runtime, ledger.clone(), meter),
+            SpawnSubtask::new(
+                parent(),
+                agent,
+                runtime,
+                ledger.clone(),
+                meter,
+                Arc::new(RecordsSpend(used)),
+            ),
             ledger,
             agent,
         )
+    }
+
+    #[tokio::test]
+    async fn an_ended_sub_task_gives_back_what_it_left_of_its_share() {
+        let runtime = EndsChildren::in_state(TaskState::Merged);
+        let meter = Arc::new(TokenMeter::default());
+        let (tool, _, _) = spending(runtime.clone(), meter.clone(), Some(10_000));
+
+        let report = text(
+            tool.call(json!({ "description": "x", "targets": ["src/a.rs"] }))
+                .await,
+        );
+        text(
+            tool.call(json!({ "description": "x", "targets": ["src/b.rs"] }))
+                .await,
+        );
+
+        assert!(
+            report.contains("it used 10000 of its 50000 tokens; 40000 are yours again"),
+            "{report}"
+        );
+        let budgets: Vec<u64> = runtime
+            .submitted
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|child| child.budget.max_tokens)
+            .collect();
+        // WHY 45 000: half of 100 000 less the 10 000 the first child used.
+        assert_eq!(budgets, vec![50_000, 45_000]);
+        assert_eq!(meter.reserved(), 20_000, "each child holds what it used");
+    }
+
+    #[tokio::test]
+    async fn a_sub_task_with_no_recorded_or_too_much_spend_gives_nothing_back() {
+        for used in [None, Some(70_000)] {
+            let runtime = EndsChildren::in_state(TaskState::Merged);
+            let meter = Arc::new(TokenMeter::default());
+            let (tool, _, _) = spending(runtime, meter.clone(), used);
+
+            let report = text(
+                tool.call(json!({ "description": "x", "targets": ["src/a.rs"] }))
+                    .await,
+            );
+
+            assert_eq!(meter.reserved(), 50_000, "{used:?}");
+            assert!(!report.contains("yours again"), "{report}");
+            if used.is_some() {
+                assert!(
+                    report.contains("it used 70000 of its 50000 tokens"),
+                    "{report}"
+                );
+            }
+        }
     }
 
     #[tokio::test]

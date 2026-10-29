@@ -100,6 +100,16 @@ impl TokenMeter {
         self.lock().reserved
     }
 
+    /// Tokens the attempt used: its own spend and what its children still
+    /// hold.
+    ///
+    /// WHY the reserve counts: a child gives back what it left when it
+    /// ends, so a reserve is what the children used or may still use.
+    pub fn used(&self) -> u64 {
+        let state = self.lock();
+        state.spent.saturating_add(state.reserved)
+    }
+
     /// Reserves what `share` picks from the tokens of `total` the spend and
     /// earlier reserves left, or returns those left tokens when it picks
     /// nothing.
@@ -846,6 +856,7 @@ mod tests {
         );
         meter.release(10);
         assert_eq!(meter.reserved(), 20);
+        assert_eq!(meter.used(), 80, "spend and what children still hold");
     }
 
     #[test]

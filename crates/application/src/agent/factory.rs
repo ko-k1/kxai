@@ -33,6 +33,7 @@ use super::policy_gateway::{self, GATEWAY_WAIT, MAX_TARGETS};
 use super::profile_resolver::{AgentProfileResolver, ProfileResolutionError};
 use super::repository_scope::{PreparedCodeRepository, prepare_code_repository};
 use super::reviewer::ReviewSpend;
+use super::spend::TaskSpend;
 use crate::code_graph::CodeGraphService;
 
 /// Model selection used by the daemon's conversational chat boundary.
@@ -101,6 +102,9 @@ pub struct ApplicationBehaviorFactory {
     reviews: ReviewSpend,
     /// The implementers' disputes of review findings, read by the review.
     disputes: Arc<DisputeLedger>,
+    /// What each task's worker attempts used, read by the parent that gave
+    /// the task its share.
+    spend: TaskSpend,
 }
 
 impl ApplicationBehaviorFactory {
@@ -160,6 +164,7 @@ impl ApplicationBehaviorFactory {
             default_api_key,
             &profiles,
         );
+        let reviews = ReviewSpend::default();
         Self {
             profiles: AgentProfileResolver::new(profiles, default_context_window),
             backends,
@@ -168,7 +173,8 @@ impl ApplicationBehaviorFactory {
             runtime: OnceLock::new(),
             code_graph: None,
             plans: PlanLog::default(),
-            reviews: ReviewSpend::default(),
+            spend: TaskSpend::new(reviews.clone()),
+            reviews,
             disputes: Arc::new(DisputeLedger::new(PLAN_LOG_CAPACITY)),
         }
     }
@@ -319,6 +325,9 @@ impl ApplicationBehaviorFactory {
         // got. With no sub-task nothing is reserved, so the loop's limit is
         // the task's budget as before.
         let meter = Arc::new(TokenMeter::default());
+        // WHY recorded: a parent that gave this task its share gets back what
+        // the task's attempts leave of it.
+        self.spend.record(task.id, meter.clone(), gateway.tokens());
         // WHY only with a ledger: the repository refuses the parent's writes
         // to what it handed off only when it checks them against one.
         if let (Some(ledger), Some(runtime)) = (&prepared.handoff, self.runtime.get()) {
@@ -328,6 +337,7 @@ impl ApplicationBehaviorFactory {
                 Arc::new(runtime.clone()),
                 ledger.clone(),
                 meter.clone(),
+                Arc::new(self.spend.clone()),
             )));
         }
         // WHY only then: the tool can do nothing until a review found a
@@ -957,6 +967,50 @@ mod tests {
             let plan = factory.plans().take(docs.id).expect("the plan is recorded");
             assert_eq!(plan.gateway_tokens, 1_000);
         }
+    }
+
+    #[tokio::test]
+    async fn each_built_attempt_counts_toward_what_its_task_used() {
+        use super::super::policy_gateway::tests::{GROUPED, ScriptedBackend};
+        use koteli_agents::ChildSpend;
+
+        let mut docs = task(&["docs/b.md", "docs/a.md"]);
+        let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(ScriptedBackend {
+                tokens: 1_000,
+                ..ScriptedBackend::answering(GROUPED)
+            }),
+            Arc::new(InMemoryRepository::new()),
+            "offline".into(),
+            "mock".into(),
+            None,
+            None,
+            HashMap::new(),
+        );
+
+        docs.budget.max_tokens = 1_000;
+        assert!(
+            factory
+                .create_application_behavior(&docs, AgentId::new())
+                .await
+                .is_err()
+        );
+        assert_eq!(factory.spend.used(docs.id), None, "a refused attempt");
+
+        docs.budget.max_tokens = 32_000;
+        for _ in 0..2 {
+            assert!(
+                factory
+                    .create_application_behavior(&docs, AgentId::new())
+                    .await
+                    .is_ok()
+            );
+        }
+        assert_eq!(
+            factory.spend.used(docs.id),
+            Some(2_000),
+            "each attempt's gateway question, before any model call"
+        );
     }
 
     #[tokio::test]
