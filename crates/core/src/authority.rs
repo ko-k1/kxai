@@ -103,17 +103,44 @@ pub enum AuthorityError {
     Expired { agent: AgentId, at: DateTime<Utc> },
     #[error("the child needs {grant}, which its parent does not hold")]
     Widens { grant: String },
-    #[error("the child would be {depth} tasks deep; at most {MAX_TASK_DEPTH} are allowed")]
-    TooDeep { depth: usize },
+    #[error("the child would be {depth} tasks deep; at most {max} are allowed")]
+    TooDeep { depth: usize, max: usize },
+    #[error("agent {agent} reached its sub-agent limit (max_children_per_task = {max})")]
+    TooManyChildren { agent: AgentId, max: usize },
 }
 
-/// The most tasks one chain of parents and children may hold, counting the
-/// task a chat delegated.
+/// How far the runtime lets agents spawn (Roadmap 4.1), from
+/// `[orchestration]` in `koteli.toml`.
 ///
-/// WHY a bound the runtime checks: a spawned child may spawn in turn, so
-/// without one a chain of agents could grow until it exhausts the budget
-/// that started it (Roadmap 4.1).
-pub const MAX_TASK_DEPTH: usize = 3;
+/// WHY bounds the runtime checks: a spawned child may spawn in turn, so
+/// without them a chain of agents could grow until it exhausts the budget
+/// that started it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpawnLimits {
+    /// The most tasks one chain of parents and children may hold, counting
+    /// the task a chat delegated.
+    pub max_depth: usize,
+    /// The most sub-agents one implementer's attempt may start. A
+    /// manager's children are its plan's steps, which the system compiled,
+    /// so they are not counted.
+    pub max_children: usize,
+}
+
+impl SpawnLimits {
+    /// The smallest depth that still runs a coordinator's steps.
+    pub const MIN_DEPTH: usize = 2;
+    pub const MAX_DEPTH: usize = 5;
+    pub const MAX_CHILDREN: usize = 16;
+}
+
+impl Default for SpawnLimits {
+    fn default() -> Self {
+        Self {
+            max_depth: 3,
+            max_children: 4,
+        }
+    }
+}
 
 impl Authority {
     /// The authority of `agent` running `task` under `plan`.

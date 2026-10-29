@@ -6,11 +6,11 @@
 //! against the agent's authority and the depth bound, so the agent never
 //! decides alone what a child may do.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use koteli_core::execution_plan::{PlanStep, split_tokens};
+use koteli_core::execution_plan::{PlanStep, STEP_TOKEN_FLOOR};
 use koteli_core::handoff::HandoffLedger;
 use koteli_core::tool::{Tool, ToolDef, ToolResult};
 use koteli_core::validation::ValidationStatus;
@@ -30,6 +30,8 @@ pub struct SpawnSubtask {
     agent: AgentId,
     runtime: Arc<dyn ChildTaskRuntime>,
     ledger: Arc<HandoffLedger>,
+    /// Tokens of the task's budget already given to sub-tasks.
+    carved: Mutex<u64>,
 }
 
 impl SpawnSubtask {
@@ -46,7 +48,41 @@ impl SpawnSubtask {
             agent,
             runtime,
             ledger,
+            carved: Mutex::new(0),
         }
+    }
+
+    /// Takes the next sub-task's tokens out of the budget earlier sub-tasks
+    /// left: half of it, or why too little is left.
+    ///
+    /// WHY half of what is left: the parent keeps working on its own
+    /// budget, so all its sub-tasks together never get more than it has
+    /// (AO3b), however many it starts.
+    fn carve(&self) -> Result<u64, String> {
+        let total = self.task.budget.max_tokens;
+        let mut carved = self
+            .carved
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let share = total.saturating_sub(*carved) / 2;
+        let floor = STEP_TOKEN_FLOOR.min(total / 2);
+        if share == 0 || share < floor {
+            return Err(format!(
+                "only {} of this task's {total} tokens are left for sub-tasks; \
+                 finish the remaining files yourself",
+                total.saturating_sub(*carved)
+            ));
+        }
+        *carved += share;
+        Ok(share)
+    }
+
+    fn give_back(&self, tokens: u64) {
+        let mut carved = self
+            .carved
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *carved = carved.saturating_sub(tokens);
     }
 
     /// The files the call names, or why they cannot be handed off.
@@ -137,13 +173,15 @@ impl Tool for SpawnSubtask {
             Ok(targets) => targets,
             Err(reason) => return ToolResult::Error(format!("spawn_subtask refused: {reason}")),
         };
+        let tokens = match self.carve() {
+            Ok(tokens) => tokens,
+            Err(reason) => return ToolResult::Error(format!("spawn_subtask refused: {reason}")),
+        };
         if let Err(error) = self.ledger.hand_off(&targets) {
+            self.give_back(tokens);
             return ToolResult::Error(format!("spawn_subtask refused: {error}"));
         }
 
-        // WHY half: the parent keeps working on its own budget, so the
-        // child takes a share of it instead of a copy (AO3b).
-        let tokens = split_tokens(self.task.budget.max_tokens, &[1, 1])[1];
         let mut child = child_for(
             &self.task,
             &PlanStep {
@@ -164,6 +202,7 @@ impl Tool for SpawnSubtask {
             Ok(child_id) => child_id,
             Err(error) => {
                 self.ledger.release(&targets);
+                self.give_back(tokens);
                 return ToolResult::Error(format!("spawn_subtask refused: {error}"));
             }
         };
@@ -350,6 +389,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn each_sub_task_takes_half_of_what_earlier_ones_left_until_too_little_is_left() {
+        let runtime = EndsChildren::in_state(TaskState::Merged);
+        let (tool, ledger, _) = tool(runtime.clone());
+
+        for file in ["src/a.rs", "src/b.rs"] {
+            text(
+                tool.call(json!({ "description": "x", "targets": [file] }))
+                    .await,
+            );
+        }
+        let refused = error(
+            tool.call(json!({ "description": "x", "targets": ["src/c.rs"] }))
+                .await,
+        );
+
+        let budgets: Vec<u64> = runtime
+            .submitted
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|child| child.budget.max_tokens)
+            .collect();
+        // WHY refused: a third would get 12 500, below the 16 000 floor.
+        assert_eq!(budgets, vec![50_000, 25_000]);
+        assert!(
+            refused.contains("only 25000 of this task's 100000 tokens"),
+            "{refused}"
+        );
+        assert!(!ledger.handed_off().contains(&"src/c.rs".to_string()));
+    }
+
+    #[tokio::test]
     async fn targets_outside_the_scope_or_not_files_are_refused() {
         let runtime = EndsChildren::in_state(TaskState::Merged);
         let (tool, ledger, _) = tool(runtime.clone());
@@ -399,5 +470,6 @@ mod tests {
 
         assert!(refused.contains("refused"), "{refused}");
         assert!(ledger.handed_off().is_empty());
+        assert_eq!(*tool.carved.lock().unwrap(), 0);
     }
 }

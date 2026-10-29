@@ -47,10 +47,35 @@ impl Runtime {
             };
             // WHY the system checks, not the agent: an agent cannot widen
             // its own grants by handing them to a child (ADR-0013).
-            let depth = chain_depth(&*self.tasks.read().await, parent_task) + 1;
+            let limits = self.spawn_limits;
+            let (depth, started) = {
+                let tasks = self.tasks.read().await;
+                let started = tasks
+                    .values()
+                    .filter(|child| {
+                        child.parent == Some(parent_task) && child.owner == Some(parent_agent)
+                    })
+                    .count();
+                (
+                    chain_depth(&tasks, parent_task, limits.max_depth) + 1,
+                    started,
+                )
+            };
             let admitted = match self.agent_authority.read().await.get(&parent_agent) {
-                Some(_) if depth > MAX_TASK_DEPTH => Err(AuthorityError::TooDeep { depth }),
-                Some(authority) => authority.admits_child(&task, Utc::now()),
+                Some(_) if depth > limits.max_depth => Err(AuthorityError::TooDeep {
+                    depth,
+                    max: limits.max_depth,
+                }),
+                Some(authority) => authority.admits_child(&task, Utc::now()).and_then(|()| {
+                    if authority.role == Role::Implementer && started >= limits.max_children {
+                        Err(AuthorityError::TooManyChildren {
+                            agent: parent_agent,
+                            max: limits.max_children,
+                        })
+                    } else {
+                        Ok(())
+                    }
+                }),
                 None => Err(AuthorityError::NoSpawnGrant(parent_agent)),
             };
             if let Err(source) = admitted {
@@ -68,12 +93,22 @@ impl Runtime {
         // and to the session the parent belongs to (ADR-0012).
         if let Some(parent_task) = yielding_task {
             task.parent = Some(parent_task);
-            task.session = self
-                .tasks
-                .read()
-                .await
-                .get(&parent_task)
-                .and_then(|parent| parent.session.clone());
+            let parent = self.tasks.read().await.get(&parent_task).cloned();
+            if let Some(parent) = parent {
+                task.session = parent.session.clone();
+                // WHY the parent's end: a child started late in its parent's
+                // run would otherwise get a whole budget of its own and run
+                // until the parent's timeout cancels it.
+                let parent_ends = chrono::Duration::from_std(self.remaining_task_time(&parent))
+                    .ok()
+                    .and_then(|remaining| Utc::now().checked_add_signed(remaining));
+                if let Some(parent_ends) = parent_ends {
+                    task.deadline = Some(
+                        task.deadline
+                            .map_or(parent_ends, |own| own.min(parent_ends)),
+                    );
+                }
+            }
         }
 
         let ready = {
@@ -207,12 +242,12 @@ impl Runtime {
 
 /// How many tasks the chain ending at `task_id` holds, counting it and
 /// every parent the runtime still knows.
-fn chain_depth(tasks: &HashMap<TaskId, Task>, task_id: TaskId) -> usize {
+fn chain_depth(tasks: &HashMap<TaskId, Task>, task_id: TaskId, max_depth: usize) -> usize {
     std::iter::successors(Some(task_id), |id| {
         tasks.get(id).and_then(|task| task.parent)
     })
     // INVARIANT: the runtime sets `parent` only to an earlier task, so a
     // chain never loops; the bound just keeps a corrupt map finite.
-    .take(MAX_TASK_DEPTH + 1)
+    .take(max_depth + 1)
     .count()
 }
