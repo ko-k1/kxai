@@ -371,7 +371,13 @@ not model quality. Run it with
   attempt counts both for the parent's tool loop and its tool, and the loop
   stops once the parent's spend and its children's shares pass the budget,
   so the parent and all its children together never get more than the
-  task's budget (a finished child's unused tokens are not given back); a spawn whose
+  task's budget. A share is held, not spent: once the child ends, the
+  tool gives back what the child's attempts left of it (their own spend,
+  what their children still hold, and their gateway and review tokens, as
+  the factory's `TaskSpend` records them), says so in its result, and the
+  parent's loop and later shares may use it; a child whose spend the system
+  did not record (one run as a coordinator) or that used more than its
+  share gives nothing back, and its parent is not charged the excess. A spawn whose
   share would fall below 16 000 tokens (or half the budget, if that is
   smaller) is refused. The runtime ends the child no later than the parent:
   its deadline is cut to the parent's own deadline or time budget,

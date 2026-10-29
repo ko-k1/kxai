@@ -7,6 +7,7 @@ mod policy_gateway;
 mod profile_resolver;
 mod repository_scope;
 mod reviewer;
+mod spend;
 
 pub use backend_registry::BackendResolutionError;
 pub use factory::{

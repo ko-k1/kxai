@@ -14,6 +14,11 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **A finished sub-task gives its unused tokens back** (Roadmap 4.1 follow-up): when a sub-task
+  started with `spawn_subtask` ends, the parent gets back what the sub-task's attempts left of its
+  share, for its own model calls and later sub-tasks, and the tool's result says how much the
+  sub-task used. A sub-task whose spend was not recorded (one that ran as a coordinator) or that
+  used more than its share gives nothing back.
 - **A parent and its sub-agents share one token budget** (Roadmap 4.1 follow-up): a sub-task
   started with `spawn_subtask` now gets half of what the parent has neither spent itself nor
   given to earlier sub-tasks, and the parent's own model calls stop once its spend and its
