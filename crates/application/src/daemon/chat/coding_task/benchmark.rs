@@ -586,7 +586,7 @@ async fn run(scenario: &Scenario) -> Row {
     ));
     // WHY the factory: the review picks its model as the daemon does; with
     // no `reviewer` profile that is the scripted default backend.
-    reviewing.install(factory.clone(), factory.reviews());
+    reviewing.install(factory.clone(), factory.reviews(), factory.disputes());
     let approvals = ChatApprovals::default();
     let workflow = Arc::new(
         TransactionalWorkflowDriver::new(repository.clone(), reviewing)

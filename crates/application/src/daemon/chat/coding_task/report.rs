@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use koteli_core::completion_gate::GATE_CHECK;
+use koteli_core::dispute::DISPUTE_CHECK;
 use koteli_core::review::REVIEW_CHECK;
 use koteli_core::state_delta::EvidenceRef;
 use koteli_core::verification::{Verification, VerificationState, assess};
@@ -31,6 +32,8 @@ const MAX_EVIDENCE_ITEMS: usize = 12;
 const MAX_CRITICAL_LINES: usize = 5;
 /// Longest check message quoted in a report, in characters.
 const CHECK_MESSAGE_MAX_CHARS: usize = 160;
+/// Longest quoted message of a contested review finding.
+const DISPUTE_MESSAGE_MAX_CHARS: usize = 600;
 const NO_FAILURE_DETAIL: &str = "the runtime retained no failure detail";
 
 /// How a delegated task ended, as far as the runtime can say.
@@ -636,10 +639,17 @@ fn describe_checks(checks: &[ValidationResult]) -> String {
         .iter()
         .map(|check| {
             let name = &check.check_name;
+            // WHY longer for a dispute: it quotes both sides, and cutting the
+            // implementer's would leave only the reviewer's.
+            let limit = if name == DISPUTE_CHECK {
+                DISPUTE_MESSAGE_MAX_CHARS
+            } else {
+                CHECK_MESSAGE_MAX_CHARS
+            };
             let message = check
                 .message
                 .as_deref()
-                .map(|message| truncate_chars(message.trim(), CHECK_MESSAGE_MAX_CHARS));
+                .map(|message| truncate_chars(message.trim(), limit));
             match (check.status, message) {
                 // WHY the message: the gate's says who approved the merge.
                 (ValidationStatus::Passed, Some(message)) if name == GATE_CHECK => {

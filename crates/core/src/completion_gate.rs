@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use koteli_shared::task::{RiskLevel, Task};
 
 use crate::authority::{Approval, Grant};
+use crate::validation::ValidationResult;
 use crate::verification::{Verification, VerificationState};
 
 /// The name of the check a refusal records, beside the validation checks.
@@ -58,7 +59,14 @@ pub enum GateDecision {
 /// Decides whether a change [`needs_approval`] marked may merge.
 #[async_trait]
 pub trait CompletionGate: Send + Sync {
-    async fn decide(&self, task: &Task, verification: &Verification) -> GateDecision;
+    /// `checks` are the change's validation results, `verification` what
+    /// they earned.
+    async fn decide(
+        &self,
+        task: &Task,
+        verification: &Verification,
+        checks: &[ValidationResult],
+    ) -> GateDecision;
 }
 
 /// The gate when no human can be asked: it refuses every change.
@@ -70,7 +78,12 @@ pub const NO_APPROVER: &str =
 
 #[async_trait]
 impl CompletionGate for RefuseAll {
-    async fn decide(&self, _task: &Task, _verification: &Verification) -> GateDecision {
+    async fn decide(
+        &self,
+        _task: &Task,
+        _verification: &Verification,
+        _checks: &[ValidationResult],
+    ) -> GateDecision {
         GateDecision::Refused {
             reason: NO_APPROVER.into(),
         }
@@ -140,6 +153,7 @@ mod tests {
             .decide(
                 &assessed(&["src/auth/session.rs"]),
                 &checked(ValidationStatus::Skipped),
+                &[],
             )
             .await;
         assert_eq!(

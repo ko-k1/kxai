@@ -7,11 +7,12 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 use koteli_agents::coordinator::{CoordinatorAgent, CoordinatorBuildError};
 use koteli_agents::{
-    CodeBehaviorFactory, CodeModelContext, CodeWorkerBuildError, CodeWorkerInput, SpawnSubtask,
-    build_code_system_prompt,
+    CodeBehaviorFactory, CodeModelContext, CodeWorkerBuildError, CodeWorkerInput, DisputeReview,
+    SpawnSubtask, build_code_system_prompt,
 };
 use koteli_core::agent::{AgentBehavior, AgentProfile, BehaviorCreationError, BehaviorFactory};
 use koteli_core::authority::Authority;
+use koteli_core::dispute::DisputeLedger;
 use koteli_core::event::EventBus;
 use koteli_core::execution_plan::{self, ExecutionPlan};
 use koteli_core::message::Mailbox;
@@ -26,7 +27,7 @@ use koteli_shared::task::{Task, ToolPermissions};
 use tracing::info;
 
 use super::backend_registry::{BackendRegistry, BackendResolutionError};
-use super::plan_log::{PlanLog, PlanRecord};
+use super::plan_log::{PLAN_LOG_CAPACITY, PlanLog, PlanRecord};
 use super::policy_gateway::{self, GATEWAY_WAIT, MAX_TARGETS};
 use super::profile_resolver::{AgentProfileResolver, ProfileResolutionError};
 use super::repository_scope::{PreparedCodeRepository, prepare_code_repository};
@@ -97,6 +98,8 @@ pub struct ApplicationBehaviorFactory {
     /// What each task's independent reviews spent, charged to its next
     /// attempt.
     reviews: ReviewSpend,
+    /// The implementers' disputes of review findings, read by the review.
+    disputes: Arc<DisputeLedger>,
 }
 
 impl ApplicationBehaviorFactory {
@@ -165,6 +168,7 @@ impl ApplicationBehaviorFactory {
             code_graph: None,
             plans: PlanLog::default(),
             reviews: ReviewSpend::default(),
+            disputes: Arc::new(DisputeLedger::new(PLAN_LOG_CAPACITY)),
         }
     }
 
@@ -178,6 +182,12 @@ impl ApplicationBehaviorFactory {
     /// them and the delegation that reports them.
     pub fn reviews(&self) -> ReviewSpend {
         self.reviews.clone()
+    }
+
+    /// The ledger implementers file disputes in, for the reviewer that
+    /// weighs them.
+    pub fn disputes(&self) -> Arc<DisputeLedger> {
+        self.disputes.clone()
     }
 
     /// Give each code worker a code map of its files from `code_graph`,
@@ -311,6 +321,14 @@ impl ApplicationBehaviorFactory {
                 agent_id,
                 Arc::new(runtime.clone()),
                 ledger.clone(),
+            )));
+        }
+        // WHY only then: the tool can do nothing until a review found a
+        // criterion unmet, and every other attempt would carry it for nothing.
+        if self.disputes.has_open(task.id) {
+            tools.push(Arc::new(DisputeReview::new(
+                task.clone(),
+                self.disputes.clone(),
             )));
         }
         let input = CodeWorkerInput::new(task.clone(), agent_id, prepared.repository, tools, model);

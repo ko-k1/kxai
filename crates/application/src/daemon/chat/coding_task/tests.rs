@@ -871,6 +871,46 @@ async fn a_reviewed_high_risk_merge_says_the_review_is_no_verification() {
 }
 
 #[tokio::test]
+async fn a_contested_finding_is_quoted_with_both_sides() {
+    let contested = "criterion contested: a session older than an hour is rejected — reviewer \
+        src/auth/session.rs: `pub const TTL: u64 = 7200;` (two hours, not one); implementer \
+        src/auth/session.rs: `pub const TTL: u64 = 7200;` (the constant is in half-seconds); \
+        a human decides";
+    let merged = TaskReading {
+        checks: vec![
+            check("TypeCheck", ValidationStatus::Passed, None),
+            check(
+                koteli_core::dispute::DISPUTE_CHECK,
+                ValidationStatus::Skipped,
+                Some(contested),
+            ),
+        ],
+        ..reading(TaskState::Merged)
+    };
+    let harness = harness(vec![merged], |task_id| {
+        vec![(Event::TaskCompleted(task_id, Ok(())), None)]
+    });
+
+    let result = harness
+        .tool
+        .call(json!({
+            "description": "expire sessions after an hour",
+            "targets": ["src/auth/session.rs"],
+            "acceptance_criteria": ["a session older than an hour is rejected"]
+        }))
+        .await;
+
+    let ToolResult::Text(text) = result else {
+        panic!("the approved change merged: {result:?}");
+    };
+    assert!(
+        text.contains(&format!("`ReviewDispute` skipped ({contested})")),
+        "the implementer's side is not cut off: {text}"
+    );
+    assert!(text.contains("(verification PARTIAL)"), "{text}");
+}
+
+#[tokio::test]
 async fn a_low_risk_report_has_no_risk_line() {
     let harness = harness(vec![reading(TaskState::Merged)], |task_id| {
         vec![(Event::TaskCompleted(task_id, Ok(())), None)]
