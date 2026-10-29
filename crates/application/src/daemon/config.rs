@@ -2,6 +2,7 @@ use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+pub use koteli_core::authority::SpawnLimits;
 pub use koteli_infrastructure::model::image::ImageGenerationConfig;
 use koteli_infrastructure::model::provider;
 pub use koteli_infrastructure::process::{AgentSandboxConfig, AgentShellConfig};
@@ -22,6 +23,14 @@ pub enum RepositoryMode {
     #[default]
     Project,
     Memory,
+}
+
+/// `[orchestration]`: how far agents may spawn sub-agents (Roadmap 4.1).
+#[derive(Debug, Clone, Copy, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct OrchestrationConfig {
+    pub max_depth: Option<usize>,
+    pub max_children_per_task: Option<usize>,
 }
 
 /// Optional values read from `koteli.toml`, at either configuration level.
@@ -48,6 +57,8 @@ pub struct DaemonFileConfig {
     pub image: Option<ImageGenerationConfig>,
     /// Operator-declared tools, `[[command_tool]]`, offered to turns with `bash`.
     pub command_tool: Option<Vec<CommandToolConfig>>,
+    /// Limits on sub-agents; without it the runtime's defaults apply.
+    pub orchestration: Option<OrchestrationConfig>,
     /// Run destructive tool calls without asking for confirmation first.
     pub allow_destructive: Option<bool>,
 }
@@ -77,6 +88,7 @@ impl fmt::Debug for DaemonFileConfig {
             .field("agent_shell", &self.agent_shell)
             .field("image", &self.image)
             .field("command_tool", &self.command_tool)
+            .field("orchestration", &self.orchestration)
             .finish()
     }
 }
@@ -141,6 +153,7 @@ pub struct ResolvedDaemonConfig {
     pub agent_shell: Option<AgentShellConfig>,
     pub image: Option<ImageGenerationConfig>,
     pub command_tools: Vec<CommandToolConfig>,
+    pub spawn_limits: SpawnLimits,
 }
 
 impl fmt::Debug for ResolvedDaemonConfig {
@@ -169,6 +182,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("agent_shell", &self.agent_shell)
             .field("image", &self.image)
             .field("command_tools", &self.command_tools)
+            .field("spawn_limits", &self.spawn_limits)
             .finish()
     }
 }
@@ -375,6 +389,8 @@ pub fn resolve_daemon_config(
     )
     .map_err(DaemonConfigError::Invalid)?;
 
+    let spawn_limits = spawn_limits(file.orchestration.unwrap_or_default())?;
+
     let repository_mode = overrides
         .repository_mode
         .or(file.repository_mode)
@@ -417,6 +433,32 @@ pub fn resolve_daemon_config(
         agent_shell: file.agent_shell,
         image: file.image,
         command_tools,
+        spawn_limits,
+    })
+}
+
+fn spawn_limits(config: OrchestrationConfig) -> Result<SpawnLimits, DaemonConfigError> {
+    let defaults = SpawnLimits::default();
+    let max_depth = config.max_depth.unwrap_or(defaults.max_depth);
+    if !(SpawnLimits::MIN_DEPTH..=SpawnLimits::MAX_DEPTH).contains(&max_depth) {
+        return Err(DaemonConfigError::Invalid(format!(
+            "orchestration.max_depth must be between {} and {}",
+            SpawnLimits::MIN_DEPTH,
+            SpawnLimits::MAX_DEPTH
+        )));
+    }
+    let max_children = config
+        .max_children_per_task
+        .unwrap_or(defaults.max_children);
+    if !(1..=SpawnLimits::MAX_CHILDREN).contains(&max_children) {
+        return Err(DaemonConfigError::Invalid(format!(
+            "orchestration.max_children_per_task must be between 1 and {}",
+            SpawnLimits::MAX_CHILDREN
+        )));
+    }
+    Ok(SpawnLimits {
+        max_depth,
+        max_children,
     })
 }
 
@@ -569,6 +611,47 @@ mod tests {
         assert!(
             toml::from_str::<DaemonFileConfig>("[image]\nprovider = \"mock\"\nsize = 1").is_err()
         );
+    }
+
+    #[test]
+    fn the_orchestration_section_sets_spawn_limits_within_their_bounds() {
+        let resolve_with = |section: &str| {
+            let file: DaemonFileConfig = toml::from_str(section).unwrap();
+            resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
+        };
+
+        assert_eq!(
+            resolve_with("").unwrap().spawn_limits,
+            SpawnLimits::default()
+        );
+        let set = resolve_with("[orchestration]\nmax_depth = 5\nmax_children_per_task = 1")
+            .unwrap()
+            .spawn_limits;
+        assert_eq!(
+            set,
+            SpawnLimits {
+                max_depth: 5,
+                max_children: 1
+            }
+        );
+        for (section, key) in [
+            ("[orchestration]\nmax_depth = 1", "max_depth"),
+            ("[orchestration]\nmax_depth = 6", "max_depth"),
+            (
+                "[orchestration]\nmax_children_per_task = 0",
+                "max_children_per_task",
+            ),
+            (
+                "[orchestration]\nmax_children_per_task = 17",
+                "max_children_per_task",
+            ),
+        ] {
+            let Err(DaemonConfigError::Invalid(message)) = resolve_with(section) else {
+                panic!("{section}: expected a startup error");
+            };
+            assert!(message.contains(key), "{message}");
+        }
+        assert!(toml::from_str::<DaemonFileConfig>("[orchestration]\nmax_width = 2").is_err());
     }
 
     #[test]

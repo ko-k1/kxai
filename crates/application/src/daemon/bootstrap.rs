@@ -267,7 +267,8 @@ pub async fn bootstrap_daemon_runtime(
     reviewing.install(behaviors.clone(), behaviors.reviews());
     let workspaces = WorkspaceService::new(repository);
 
-    let mut runtime = Runtime::new(event_bus.clone(), scheduler, workflow, behaviors.clone());
+    let mut runtime = Runtime::new(event_bus.clone(), scheduler, workflow, behaviors.clone())
+        .with_spawn_limits(config.spawn_limits);
     let runtime_handle = runtime.handle();
     behaviors.install_runtime(runtime_handle.clone())?;
     let runtime_task = tokio::spawn(async move { runtime.run().await });

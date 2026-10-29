@@ -365,17 +365,25 @@ not model quality. Run it with
 - **Sub-agents (Roadmap 4.1)** — a worker holding `spawn:implementer` gets
   the `spawn_subtask { description, targets }` tool: it hands named files
   of its own write scope to a child task, waits, and gets back the child's
-  state and checks. The child gets the parent's tool permissions, brief, and
-  deadline, and half of its token budget. Handed-off files leave the
+  state and checks. The child gets the parent's tool permissions and brief,
+  and half of the tokens earlier children left of the parent's budget, so
+  all children together never get more than the parent has; a spawn whose
+  share would fall below 16 000 tokens (or half the budget, if that is
+  smaller) is refused. The runtime ends the child no later than the parent:
+  its deadline is cut to the parent's own deadline or time budget,
+  whichever comes first. Handed-off files leave the
   parent's writable set (`koteli_core::handoff`): the parent may read them
   and sees the child's committed result, but its writes to them are denied,
   and a file it already wrote, or handed off before, cannot be handed off.
   Directories cannot be handed off, so a child never holds the spawn grant
   its parent did. The runtime refuses a child that would make a chain of
-  parents deeper than `MAX_TASK_DEPTH` (3) tasks
-  (`AuthorityError::TooDeep`), and cancelling a parent cancels the chain.
-  Not covered: a configurable depth or per-task child count, carving the
-  child's budget from what the parent has left.
+  parents deeper than `max_depth` tasks (`AuthorityError::TooDeep`), or an
+  implementer's child past `max_children_per_task` in one attempt
+  (`TooManyChildren`); both come from `[orchestration]` in `koteli.toml`
+  ([configuration](../architecture/configuration.md#kotelitoml), defaults 3
+  and 4) as `koteli_core::authority::SpawnLimits`. Cancelling a parent
+  cancels the chain. Not covered: subtracting the tokens the parent has
+  already spent from what its children may take.
 - **Messages** — agents exchange no messages; a chat delegates through
   `run_coding_task` and receives the outcome. Humans steer workers with
   `agent.steer`.

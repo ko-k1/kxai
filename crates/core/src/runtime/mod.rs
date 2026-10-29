@@ -15,7 +15,7 @@ use tokio::time::Instant;
 use tracing::{error, info, warn};
 
 use crate::agent::{AgentOutput, BehaviorFactory};
-use crate::authority::{Authority, AuthorityError, MAX_TASK_DEPTH};
+use crate::authority::{Authority, AuthorityError, Role, SpawnLimits};
 use crate::event::EventBus;
 use crate::message::Mailbox;
 use crate::scheduler::{Scheduler, SchedulerError};
@@ -260,6 +260,7 @@ pub struct Runtime {
     running_agents: Arc<RwLock<HashMap<AgentId, TaskId>>>,
     /// The authority of each running agent whose behavior holds one.
     agent_authority: Arc<RwLock<HashMap<AgentId, Authority>>>,
+    spawn_limits: SpawnLimits,
     retry_counts: Arc<RwLock<HashMap<TaskId, u8>>>,
     /// Each task's checks from its latest validated attempt: evidence the
     /// system recorded, kept as long as the task itself (ADR-0013, AO5).
@@ -384,6 +385,8 @@ mod tests {
     #[derive(Default)]
     struct ManagingFactory {
         executing: Arc<tokio::sync::Notify>,
+        /// The role of the root's agent; every other agent manages.
+        role: Option<Role>,
     }
 
     #[async_trait]
@@ -402,8 +405,14 @@ mod tests {
                 },
                 steps: Vec::new(),
             };
+            let mut authority = Authority::compile(task, &plan, agent_id);
+            if task.parent.is_none()
+                && let Some(role) = self.role
+            {
+                authority.role = role;
+            }
             Ok(Box::new(ManagingBehavior(
-                Authority::compile(task, &plan, agent_id),
+                authority,
                 self.executing.clone(),
             )))
         }
@@ -1142,7 +1151,115 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_chain_of_children_stops_at_the_depth_bound_and_cancels_as_one() {
+    async fn a_chain_of_children_stops_at_the_configured_depth_and_cancels_as_one() {
+        for max_depth in [2, 4] {
+            let factory = Arc::new(ManagingFactory::default());
+            let executing = factory.executing.clone();
+            let scheduler = Arc::new(RwLock::new(Scheduler::new(1)));
+            let workflow = Arc::new(ScriptedWorkflow::committed());
+            let mut runtime = Runtime::new(Arc::new(EventBus::new()), scheduler, workflow, factory)
+                .with_spawn_limits(SpawnLimits {
+                    max_depth,
+                    ..SpawnLimits::default()
+                });
+            let runtime_api = runtime.handle();
+            let runtime_handle = tokio::spawn(async move { runtime.run().await });
+
+            let root = task();
+            let root_id = root.id;
+            let mut parent_agent = running_parent(&runtime_api, root, Some(&executing)).await;
+            let mut chain = vec![root_id];
+            // WHY one slot: each parent yields it to its child, so the chain
+            // runs to the bound without waiting on a free slot.
+            for _ in 1..max_depth {
+                let mut child = task();
+                child.owner = Some(parent_agent);
+                let child_id = runtime_api
+                    .submit_child_task(parent_agent, child)
+                    .await
+                    .unwrap();
+                wait_for_state(&runtime_api, child_id, TaskState::Running).await;
+                tokio::time::timeout(Duration::from_secs(2), executing.notified())
+                    .await
+                    .expect("the child executes");
+                parent_agent = agent_running(&runtime_api, child_id).await;
+                chain.push(child_id);
+            }
+
+            let mut too_deep = task();
+            too_deep.owner = Some(parent_agent);
+            let refused = runtime_api.submit_child_task(parent_agent, too_deep).await;
+            let Err(RuntimeError::ChildOutsideAuthority { source, .. }) = refused else {
+                panic!("max_depth {max_depth}: expected a refusal, got {refused:?}");
+            };
+            assert_eq!(
+                source,
+                AuthorityError::TooDeep {
+                    depth: max_depth + 1,
+                    max: max_depth
+                }
+            );
+
+            runtime_api.cancel_task(root_id).await.unwrap();
+            for task_id in chain {
+                wait_for_state(&runtime_api, task_id, TaskState::Cancelled).await;
+            }
+            stop_runtime(&runtime_api, runtime_handle).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn an_implementer_starts_at_most_max_children_but_a_manager_runs_every_step() {
+        for role in [Role::Implementer, Role::Manager] {
+            let factory = Arc::new(ManagingFactory {
+                role: Some(role),
+                ..ManagingFactory::default()
+            });
+            let executing = factory.executing.clone();
+            let scheduler = Arc::new(RwLock::new(Scheduler::new(4)));
+            let workflow = Arc::new(ScriptedWorkflow::committed());
+            let mut runtime = Runtime::new(Arc::new(EventBus::new()), scheduler, workflow, factory)
+                .with_spawn_limits(SpawnLimits {
+                    max_children: 2,
+                    ..SpawnLimits::default()
+                });
+            let runtime_api = runtime.handle();
+            let runtime_handle = tokio::spawn(async move { runtime.run().await });
+            let parent_agent = running_parent(&runtime_api, task(), Some(&executing)).await;
+
+            let mut submitted = Vec::new();
+            for _ in 0..3 {
+                let mut child = task();
+                child.owner = Some(parent_agent);
+                submitted.push(runtime_api.submit_child_task(parent_agent, child).await);
+            }
+
+            assert!(
+                submitted[..2].iter().all(Result::is_ok),
+                "{role:?}: {submitted:?}"
+            );
+            match role {
+                Role::Implementer => {
+                    let Err(RuntimeError::ChildOutsideAuthority { source, .. }) = &submitted[2]
+                    else {
+                        panic!("expected a refusal, got {:?}", submitted[2]);
+                    };
+                    assert_eq!(
+                        *source,
+                        AuthorityError::TooManyChildren {
+                            agent: parent_agent,
+                            max: 2
+                        }
+                    );
+                }
+                Role::Manager => assert!(submitted[2].is_ok(), "{:?}", submitted[2]),
+            }
+            stop_runtime(&runtime_api, runtime_handle).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_child_ends_no_later_than_its_parent() {
         let factory = Arc::new(ManagingFactory::default());
         let executing = factory.executing.clone();
         let scheduler = Arc::new(RwLock::new(Scheduler::new(1)));
@@ -1150,53 +1267,52 @@ mod tests {
         let mut runtime = Runtime::new(Arc::new(EventBus::new()), scheduler, workflow, factory);
         let runtime_api = runtime.handle();
         let runtime_handle = tokio::spawn(async move { runtime.run().await });
+        let mut parent = task();
+        parent.budget.max_duration_secs = 60;
+        let parent_agent = running_parent(&runtime_api, parent, Some(&executing)).await;
 
-        let root = task();
-        let root_id = root.id;
-        let mut parent_agent = running_parent(&runtime_api, root, Some(&executing)).await;
-        let mut chain = vec![root_id];
-        // WHY one slot: each parent yields it to its child, so the chain
-        // runs to the bound without waiting on a free slot.
-        for _ in 1..MAX_TASK_DEPTH {
-            let mut child = task();
-            child.owner = Some(parent_agent);
-            let child_id = runtime_api
-                .submit_child_task(parent_agent, child)
-                .await
-                .unwrap();
-            wait_for_state(&runtime_api, child_id, TaskState::Running).await;
-            tokio::time::timeout(Duration::from_secs(2), executing.notified())
-                .await
-                .expect("the child executes");
-            parent_agent = runtime_api
-                .snapshot()
-                .await
-                .unwrap()
-                .running_agents()
-                .iter()
-                .find_map(|(agent, task)| (*task == child_id).then_some(*agent))
-                .expect("the child runs on an agent");
-            chain.push(child_id);
-        }
+        let mut later = task();
+        later.owner = Some(parent_agent);
+        later.deadline = Some(Utc::now() + chrono::Duration::hours(1));
+        let mut sooner = task();
+        sooner.owner = Some(parent_agent);
+        let sooner_deadline = Utc::now() + chrono::Duration::seconds(10);
+        sooner.deadline = Some(sooner_deadline);
+        let later_id = runtime_api
+            .submit_child_task(parent_agent, later)
+            .await
+            .unwrap();
+        let sooner_id = runtime_api
+            .submit_child_task(parent_agent, sooner)
+            .await
+            .unwrap();
 
-        let mut too_deep = task();
-        too_deep.owner = Some(parent_agent);
-        let refused = runtime_api.submit_child_task(parent_agent, too_deep).await;
-        let Err(RuntimeError::ChildOutsideAuthority { source, .. }) = refused else {
-            panic!("expected a refusal, got {refused:?}");
-        };
-        assert_eq!(
-            source,
-            AuthorityError::TooDeep {
-                depth: MAX_TASK_DEPTH + 1
-            }
+        let snapshot = runtime_api.snapshot().await.unwrap();
+        let clamped = snapshot.task(later_id).unwrap().deadline.unwrap();
+        assert!(
+            clamped <= Utc::now() + chrono::Duration::seconds(60),
+            "{clamped}"
         );
-
-        runtime_api.cancel_task(root_id).await.unwrap();
-        for task_id in chain {
-            wait_for_state(&runtime_api, task_id, TaskState::Cancelled).await;
-        }
+        assert!(
+            clamped > Utc::now() + chrono::Duration::seconds(50),
+            "{clamped}"
+        );
+        assert_eq!(
+            snapshot.task(sooner_id).unwrap().deadline,
+            Some(sooner_deadline)
+        );
         stop_runtime(&runtime_api, runtime_handle).await;
+    }
+
+    async fn agent_running(runtime_api: &RuntimeHandle, task_id: TaskId) -> AgentId {
+        runtime_api
+            .snapshot()
+            .await
+            .unwrap()
+            .running_agents()
+            .iter()
+            .find_map(|(agent, task)| (*task == task_id).then_some(*agent))
+            .expect("the task runs on an agent")
     }
 
     #[tokio::test]

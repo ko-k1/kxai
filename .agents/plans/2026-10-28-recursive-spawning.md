@@ -1,6 +1,6 @@
 # Workers spawn bounded sub-agents (Roadmap 4.1, AO4b)
 
-Status: in progress — 2026-10-29 (R1 agreed)
+Status: complete — 2026-10-29 (R1 and R2 built)
 
 ## Goal
 
@@ -120,3 +120,28 @@ None for R1: no dependency, schema, config, or file deletion.
   refused (`write to a handed-off file refused`), the child appended to it,
   the parent wrote `src/lib.rs`, and both tasks merged. Next: R2 (config
   for depth and child count, budget carved from what the parent has left).
+- 2026-10-29 — R2 drafted and agreed ("go ahead") with four decisions:
+  `max_depth` 2..=5 (2 still runs a coordinator's steps), the child count
+  limits only an implementer's sub-agents (a coordinator's steps are its
+  compiled plan), tokens are carved from what earlier children left rather
+  than what the parent spent, default 4 children. Built on
+  `feat/spawn-limits`: `koteli_core::authority::SpawnLimits` replaces
+  `MAX_TASK_DEPTH`; `Runtime::with_spawn_limits` (callers of `new`
+  unchanged); the runtime refuses `TooManyChildren` per implementer attempt
+  (children owned by the parent agent) and cuts a child's deadline to the
+  parent's end; `spawn_subtask` takes half of the un-carved tokens, gives
+  them back on a refusal, and refuses below `STEP_TOKEN_FLOOR` (or half the
+  budget); `[orchestration]` in `koteli.toml` with startup errors out of
+  range. `koteli-cli config show` does not list the section, as it lists
+  neither `[image]` nor `[[command_tool]]`. Verified: depth test at limits
+  2 and 4, child-count test for implementer and manager, deadline test
+  (both new runtime tests fail with their check removed), spawn carving
+  test, config bounds test; `koteli-core` 127, `koteli-agents` 87,
+  `koteli-application` 245 passed; full gate (10 steps, strict Clippy) on
+  Rust 1.99.1 (latest stable). Live, with live-check-delegation, a stub
+  whose directory worker calls `spawn_subtask` twice and writes
+  `src/lib.rs`, and `[orchestration] max_children_per_task = 1`: the first
+  child got `budget=100000`, the second `budget=50000` and was refused
+  (`child task refused … already started 1 sub-agents`, wording then
+  changed to name `max_children_per_task`), the parent wrote `src/lib.rs`,
+  and both tasks merged. Not covered: subtracting the parent's spent tokens.

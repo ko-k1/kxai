@@ -14,6 +14,11 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **Limits for sub-agents** (Roadmap 4.1 R2): an optional `[orchestration]` section in
+  `koteli.toml` sets `max_depth` (default 3, 2–5) and `max_children_per_task` (default 4, 1–16);
+  without it the daemon behaves as before. A `spawn_subtask` child now takes half of the tokens
+  earlier children left rather than half of the parent's whole budget, a spawn below 16 000
+  tokens is refused, and a child's deadline never falls after its parent's.
 - **A directory implementer hands files to sub-agents** (Roadmap 4.1 inside ADR-0013's AO4): a
   worker whose step writes a directory holds `spawn:implementer` and gets the `spawn_subtask`
   tool, which hands named files of its scope to a child task, waits, and returns the child's state

@@ -90,8 +90,11 @@ and its execution plan:
 The same authority bounds child tasks: the runtime admits a child only when
 its parent's authority holds `spawn:implementer`, has not passed the task's
 deadline, and holds every grant the child's scope needs, and the child
-would not make a chain of parents deeper than three tasks
-(`RuntimeError::ChildOutsideAuthority` otherwise). A worker that hands
+would not make a chain of parents deeper than `[orchestration] max_depth`
+(default 3) tasks, nor take an implementer past `max_children_per_task`
+(default 4) sub-agents in one attempt
+(`RuntimeError::ChildOutsideAuthority` otherwise). A child's deadline never
+falls after its parent's. A worker that hands
 files to a child through `spawn_subtask` loses write access to them: its
 repository is wrapped in `HandoffRepository`, which denies writes to every
 handed-off file while reads still pass.

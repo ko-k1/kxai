@@ -23,6 +23,7 @@ impl Runtime {
             tasks: Arc::new(RwLock::new(HashMap::new())),
             running_agents: Arc::new(RwLock::new(HashMap::new())),
             agent_authority: Arc::new(RwLock::new(HashMap::new())),
+            spawn_limits: SpawnLimits::default(),
             retry_counts: Arc::new(RwLock::new(HashMap::new())),
             task_checks: Arc::new(RwLock::new(HashMap::new())),
             agent_mailboxes: Arc::new(RwLock::new(HashMap::new())),
@@ -31,6 +32,12 @@ impl Runtime {
             agent_tasks: JoinSet::new(),
             workflow_tasks: JoinSet::new(),
         }
+    }
+
+    /// Bounds spawning by `limits` instead of the defaults.
+    pub fn with_spawn_limits(mut self, limits: SpawnLimits) -> Self {
+        self.spawn_limits = limits;
+        self
     }
 
     pub fn handle(&self) -> RuntimeHandle {

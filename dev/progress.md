@@ -129,7 +129,7 @@ See [docs/vision/roadmap.md](../docs/vision/roadmap.md) for the new phased plan.
 | 1 — Chat-First | ✅ Complete | TaskKind → String, chat default, chat-driven task delegation with live progress, web tools, agent generalization, and `data_analyze` |
 | 2 — Node Graph | ✅ Complete | TUI, web, and GUI graphs per session from a daemon-owned graph |
 | 3 — General Tools | 🔶 Partial | `web_search`/`web_fetch`, `data_analyze` summaries + text (Vega/SVG) charts, and `transform_content`/`generate_document` recipes, `describe_image`/`create_image`, and `[[command_tool]]` plugins done; email and calendar integrations pending |
-| 4 — Orchestration | ❌ Not started | Recursive spawning, negotiation, persistent memory |
+| 4 — Orchestration | 🔶 Partial | Adaptive orchestration (ADR-0013) slices and bounded recursive spawning with `[orchestration]` limits done; negotiation and persistent memory pending |
 
 ## Known Gaps
 
