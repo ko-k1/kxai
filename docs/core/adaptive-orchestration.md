@@ -366,8 +366,12 @@ not model quality. Run it with
   the `spawn_subtask { description, targets }` tool: it hands named files
   of its own write scope to a child task, waits, and gets back the child's
   state and checks. The child gets the parent's tool permissions and brief,
-  and half of the tokens earlier children left of the parent's budget, so
-  all children together never get more than the parent has; a spawn whose
+  and half of what the parent's budget still holds after its own spend and
+  earlier children's shares. One `koteli_core::tool_loop::TokenMeter` per
+  attempt counts both for the parent's tool loop and its tool, and the loop
+  stops once the parent's spend and its children's shares pass the budget,
+  so the parent and all its children together never get more than the
+  task's budget (a finished child's unused tokens are not given back); a spawn whose
   share would fall below 16 000 tokens (or half the budget, if that is
   smaller) is refused. The runtime ends the child no later than the parent:
   its deadline is cut to the parent's own deadline or time budget,
