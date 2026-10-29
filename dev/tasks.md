@@ -1,11 +1,16 @@
 ---
 title: Project Tasks
-last_updated: 2026-10-28
+last_updated: 2026-10-29
 ---
 
 # Project Tasks
 
 ## Active
+
+### T-074: Roadmap 4.1 R2 — limits for sub-agents and their budgets (ADR-0013 AO4b)
+- **Status**: ✅ done | **Priority**: medium | **Area**: core/agents/application/docs
+- **Desc**: `koteli_core::authority::SpawnLimits` replaces the fixed depth: `[orchestration]` in `koteli.toml` sets `max_depth` (default 3, `2..=5`) and `max_children_per_task` (default 4, `1..=16`), out-of-range or unknown keys stop the daemon. The runtime refuses a chain past the depth and an implementer attempt's child past the count (`TooManyChildren`; a coordinator's plan steps are not counted), and cuts a child's deadline to its parent's end. `spawn_subtask` gives each child half of the tokens earlier children left and refuses below the 16 000 floor. Plan: `.agents/plans/2026-10-28-recursive-spawning.md`.
+- **Acceptance passed**: see the plan's progress log.
 
 ### T-073: AO2h — clients show the plan the system chose for a task (ADR-0013)
 - **Status**: ✅ done | **Priority**: medium | **Area**: protocol/application/cli/tui/gui/docs

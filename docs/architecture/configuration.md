@@ -150,6 +150,11 @@ auto_compact_threshold = 80
 # [command_tool.parameters]
 # value = "The quantity, such as 12kg"
 # unit = "The unit to convert to"
+
+# How far implementers may hand files to sub-agents with spawn_subtask.
+# [orchestration]
+# max_depth = 3               # tasks in one chain, 2..=5
+# max_children_per_task = 4   # sub-agents per implementer attempt, 1..=16
 ```
 
 The accepted top-level fields are exactly:
@@ -158,7 +163,8 @@ The accepted top-level fields are exactly:
 port, http_port, workers, repository_mode, repo_path,
 llm_provider, llm_api_key, llm_model, llm_base_url,
 llm_temperature, context_window, auto_compact, auto_compact_threshold,
-sandbox, agent_shell, agent_sandbox, image, command_tool, allow_destructive
+sandbox, agent_shell, agent_sandbox, image, command_tool, orchestration,
+allow_destructive
 ```
 
 `[image]` accepts `provider` (`openai_compat` or `mock`, required),
@@ -180,6 +186,14 @@ refuses to start, naming the tool, on any mistake: a malformed, repeated, or
 built-in name; an empty description; a program with a path; a timeout of 0 or
 over 120; a placeholder with no parameter, or a parameter never used; or a
 fixed argument that is an absolute or parent path.
+
+`[orchestration]` bounds sub-agents (Roadmap 4.1). `max_depth` (default 3,
+`2..=5`) is the most tasks one chain of parents and children may hold,
+counting the task a chat delegated; a coordinator's steps already sit at
+depth 2, so 2 keeps them and stops implementers from spawning under one.
+`max_children_per_task` (default 4, `1..=16`) is the most sub-agents one
+implementer's attempt may start with `spawn_subtask`; a coordinator's plan
+steps are not counted. The runtime refuses a child past either limit.
 
 Unknown fields and malformed TOML are startup errors. The daemon no longer
 logs a warning and silently falls back to defaults, because that can run with a
@@ -325,7 +339,9 @@ Configuration resolution rejects:
 - an empty provider selector;
 - a zero context window;
 - a non-finite temperature;
-- `auto_compact_threshold` outside `51..=95`.
+- `auto_compact_threshold` outside `51..=95`;
+- `orchestration.max_depth` outside `2..=5` or
+  `orchestration.max_children_per_task` outside `1..=16`;
 - `repo_path` in `memory` repository mode.
 
 Repository-relative task targets are validated separately by `TaskService`.

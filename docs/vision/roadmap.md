@@ -213,7 +213,7 @@ lists.
 Spawning is a `spawn:` grant inside a compiled plan
 ([plan](../../.agents/plans/2026-10-28-recursive-spawning.md)).
 - [x] Agents can create sub-agents within their capability domain — the implementer of a directory step hands files to children with `spawn_subtask`
-- [ ] Bounded recursion depth (configurable) — bounded at three tasks; configuration open
+- [x] Bounded recursion depth (configurable) — `[orchestration] max_depth` (default 3) and `max_children_per_task` (default 4)
 - [ ] Parent responsible for sub-agent output
 - [ ] Sub-agent lifecycle tied to parent
 
