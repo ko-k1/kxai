@@ -7,6 +7,11 @@ last_updated: 2026-10-29
 
 ## Active
 
+### T-078: Roadmap 4.1 follow-up — a finished sub-task gives its unused tokens back to its parent (ADR-0013 AO3b)
+- **Status**: ✅ done | **Priority**: medium | **Area**: core/agents/application/docs
+- **Desc**: The factory's `TaskSpend` records each worker attempt's `TokenMeter` and gateway tokens per task and adds the task's review tokens; `TokenMeter::used` is the attempt's spend plus what its children still hold. When a child ends, `spawn_subtask` releases `share − used` on the parent's meter and its result says how much the child used and gave back; a child with no recorded attempt (a coordinator) or one over its share gives nothing back. Plan: `.agents/plans/2026-10-29-child-token-return.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-077: Roadmap 4.1 follow-up — a parent's spent tokens come out of its sub-agents' share (ADR-0013 AO3b)
 - **Status**: ✅ done | **Priority**: medium | **Area**: core/agents/application/docs
 - **Desc**: `koteli_core::tool_loop::TokenMeter` records an attempt's own spend (the tool loop, after every response) and the tokens reserved for its sub-tasks (`spawn_subtask`); a child gets half of `max_tokens − spent − reserved`, and the loop stops once `spent + reserved` passes `max_tokens`. The factory gives one meter to each worker and its `spawn_subtask`. Plan: `.agents/plans/2026-10-29-parent-spend-budget.md`.
