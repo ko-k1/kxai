@@ -26,4 +26,6 @@ Instruction changes agents proposed through [improve-agents](skills/improve-agen
 - L16: Before relying on a field that carries state into an agent's next attempt (retry_feedback, brief), grep crates/agents for its readers: the runtime wrote retry_feedback and no worker read it, so AO7a's review findings never reached a retry.
 - P14: .agents/rules/rust.md: promote L13 into Tests as: Stop a test process by the PID saved at launch, never pkill -f with a pattern that also appears in the invoking command line, because the pattern matches the shell running the command and kills it. Then remove L13 from AGENTS.md Learned — helped 4x in 10 uses, never misled
 - L17: Quote loop.py propose text in single quotes: backticks and $! inside double quotes expand in the shell first, so the stored proposal loses its code and a backtick can run the command it wraps.
+- L18: In TUI rendering, dim a block with Modifier::DIM; replacing span foregrounds with theme().muted strips its syntax and markdown colours.
+- L19: Leave an already-muted thought rail at its default colour; adding Modifier::DIM to it makes the rail disappear.
 <!-- pending:end -->

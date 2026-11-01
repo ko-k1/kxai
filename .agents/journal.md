@@ -126,3 +126,6 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-31 | curate | curation: L1 and L3 already have pending promotions P8 and P5; live-check-delegation misleads are covered by applied P9 and pending P11/P12; proposed promoting L13 into rules/rust Tests | used: - | helped: - | misled: - | changed: L17, P14
 - 2026-10-31 | task | tui: each chat answer rail takes its turn agent color; gate passed | used: plan-change, rules/docs, rules/rust, verify-change | helped: plan-change, verify-change | misled: - | changed: L17, P14
 - 2026-11-01 | task | tui: the drawn answer-rail test scans only the transcript, so the composer border cannot satisfy the Ask assertion | used: review-change, verify-change | helped: review-change, verify-change | misled: - | changed: -
+- 2026-11-01 | task | feat(tui): render thought bodies in the muted colour like OpenCode | used: plan-change, verify-change | helped: verify-change | misled: - | changed: -
+- 2026-11-01 | task | fix(tui): dim thought bodies while keeping their markdown colours | used: verify-change | helped: verify-change | misled: - | changed: L18
+- 2026-11-01 | task | fix(tui): keep the thought rail at its default muted colour | used: verify-change | helped: verify-change | misled: - | changed: L19
