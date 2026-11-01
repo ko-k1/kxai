@@ -14,6 +14,9 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **The TUI chat answer rail takes its agent's colour**: the `│` rail beside an answer uses the
+  colour of the agent that produced it, so a finished answer keeps its colour after switching
+  agents; the answer still streaming follows the current agent. Thought rails stay dimmed.
 - **A finished sub-task gives its unused tokens back** (Roadmap 4.1 follow-up): when a sub-task
   started with `spawn_subtask` ends, the parent gets back what the sub-task's attempts left of its
   share, for its own model calls and later sub-tasks, and the tool's result says how much the

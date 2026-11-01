@@ -73,6 +73,7 @@ pub(super) fn render_assistant_blocks(
     text: &str,
     avail: usize,
     mode: markdown::MarkdownRenderMode,
+    rail_color: Color,
     parts: &mut crate::render::MarkdownLayoutCache,
 ) -> crate::render::BlockLayout {
     let width = avail
@@ -82,10 +83,8 @@ pub(super) fn render_assistant_blocks(
     if layout.lines.is_empty() {
         layout.lines.push(crate::render::RenderedLine::default());
     }
-    let prefix_style = Style::default()
-        .fg(theme().success)
-        .add_modifier(Modifier::BOLD);
-    let rail_style = Style::default().fg(theme().success);
+    let prefix_style = Style::default().fg(rail_color).add_modifier(Modifier::BOLD);
+    let rail_style = Style::default().fg(rail_color);
     layout.prefixed(|row| {
         if row == 0 {
             Span::styled(ASSISTANT_PREFIX, prefix_style)
@@ -419,10 +418,8 @@ fn footer_pieces(text: &str) -> Vec<(String, Style)> {
     let parts: Vec<&str> = text.split('|').collect();
     let agent_name = parts.first().copied().unwrap_or("");
     let rest: &[&str] = parts.get(1..).unwrap_or(&[]);
-    let agent_color = AgentType::list()
-        .iter()
-        .find(|a| a.name() == agent_name)
-        .map(|a| a.color())
+    let agent_color = AgentType::from_name(agent_name)
+        .map(|agent| agent.color())
         .unwrap_or(theme().muted);
 
     let mut pieces = Vec::new();
@@ -533,11 +530,12 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_uses_the_rail_and_its_markdown_width() {
+    fn an_answer_uses_the_rail_in_its_agent_color() {
         let layout = render_assistant_blocks(
             "**bold** words that wrap across several lines",
             11,
             markdown::MarkdownRenderMode::Final,
+            AgentType::Plan.color(),
             &mut crate::render::MarkdownLayoutCache::default(),
         );
         let lines = drawn(layout);
@@ -552,10 +550,10 @@ mod tests {
         assert!(text.join("\n").contains("bold"));
         assert!(lines.iter().all(|line| line.width() <= 11));
         let prefix = lines[0].spans[0].style;
-        assert_eq!(prefix.fg, Some(theme().success));
+        assert_eq!(prefix.fg, Some(theme().accent));
         assert!(prefix.add_modifier.contains(Modifier::BOLD));
         let rail = lines[1].spans[0].style;
-        assert_eq!(rail.fg, Some(theme().success));
+        assert_eq!(rail.fg, Some(theme().accent));
         assert!(!rail.add_modifier.contains(Modifier::BOLD));
     }
 

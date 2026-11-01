@@ -70,6 +70,8 @@ pub(super) fn search_text(entry: &ChatEntry, mode: MarkdownRenderMode, avail: us
         key: 0,
         markdown_mode: mode,
         live_thought: None,
+        // The projection ignores chrome, so any agent's rail colour will do.
+        agent: crate::model::chat::AgentType::Build,
         lead_rows: 0,
         indent: 0,
     };
@@ -278,6 +280,7 @@ mod tests {
             key: 0,
             markdown_mode: MarkdownRenderMode::Final,
             live_thought: None,
+            agent: crate::model::chat::AgentType::Build,
             lead_rows: 0,
             indent: 0,
         };

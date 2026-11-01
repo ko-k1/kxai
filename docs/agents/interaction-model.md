@@ -226,10 +226,12 @@ sequences) is also drawn with its trailing cells blanked first, the trailing cel
 ratatui's diff sends after it dropped, and an explicit cursor move past it, so
 terminals that size it differently keep their rows aligned while scrolling.
 Every entry lays out as Render Blocks
-([ADR-0011](../adr/0011-tui-render-blocks.md)): an answer's code blocks and
-tables sit 2 columns in from its prose with a blank row above and below; a
-code block's background is as wide as its longest line or label (at least 8
-columns, at most the width less a column; longer lines wrap), and tables keep
+([ADR-0011](../adr/0011-tui-render-blocks.md)): an answer's left rail takes the
+colour of the agent that produced it, while a thought's rail stays dimmed; an
+answer's code blocks and tables sit 2 columns in from its prose with a blank
+row above and below; a code block's background is as wide as its longest line
+or label (at least 8 columns, at most the width less a column; longer lines
+wrap), and tables keep
 their box, header rule, column separators, and striped rows. A tool call's
 arguments, diffs, and `read_file` output sit 2 columns in under its heading,
 a column short of the edge, set apart by a blank row above and below; the
