@@ -193,9 +193,17 @@ pub(super) fn render_thought_block(
     }
     let width = avail.saturating_sub(ASSISTANT_RAIL.chars().count()).max(1);
     let rail_style = Style::default().fg(theme().muted);
-    let mut body = parts
-        .layout(text, width, mode, crate::render::active_profile())
-        .prefixed(|_| Span::styled(ASSISTANT_RAIL, rail_style));
+    let mut body = parts.layout(text, width, mode, crate::render::active_profile());
+    // WHY: reasoning is background, not answer. Dimming keeps every markdown
+    // and syntax colour, unlike replacing them with one muted grey, while the
+    // terminal's DIM attribute lets the prose recede behind the answer.
+    for line in &mut body.lines {
+        for span in &mut line.line.spans {
+            span.style = span.style.add_modifier(Modifier::DIM);
+        }
+    }
+    // The rail is already muted; dimming it too made it disappear.
+    let mut body = body.prefixed(|_| Span::styled(ASSISTANT_RAIL, rail_style));
     body.lines.insert(0, heading);
     body
 }
@@ -821,6 +829,70 @@ mod tests {
         );
         assert!(expanded.lines.len() > 1);
         assert_eq!(expanded.text, collapsed.text);
+    }
+
+    #[test]
+    fn a_thought_body_is_dimmed_but_keeps_its_colours() {
+        let mut parts = crate::render::MarkdownLayoutCache::default();
+        let text = "# Plan\n\nCheck **cache** and [docs](https://example.com).\n\n```rust\nlet x = 1;\n```";
+        let layout = render_thought_block(
+            text,
+            60,
+            Some(Duration::from_secs(2)),
+            true,
+            None,
+            &mut parts,
+        );
+        let spans: Vec<_> = layout.lines[1..]
+            .iter()
+            .flat_map(|line| line.line.spans.iter().skip(1))
+            .collect();
+        assert!(!spans.is_empty());
+        for line in &layout.lines[1..] {
+            let (rail, content) = line
+                .line
+                .spans
+                .split_first()
+                .expect("every body row carries its rail");
+            assert_eq!(rail.content, ASSISTANT_RAIL);
+            assert_eq!(rail.style.fg, Some(theme().muted));
+            assert!(
+                !rail.style.add_modifier.contains(Modifier::DIM),
+                "the rail keeps its muted colour without the extra dimming"
+            );
+            for span in content {
+                assert!(
+                    span.style.add_modifier.contains(Modifier::DIM),
+                    "{:?} is not dimmed",
+                    span.content
+                );
+            }
+        }
+        let colours: std::collections::HashSet<_> =
+            spans.iter().filter_map(|span| span.style.fg).collect();
+        assert!(
+            colours.len() > 1,
+            "the body keeps its markdown and syntax colours: {colours:?}"
+        );
+        assert!(
+            colours.contains(&theme().warn),
+            "the heading keeps its colour"
+        );
+        assert!(colours.contains(&theme().link), "the link keeps its colour");
+        assert!(
+            spans
+                .iter()
+                .any(|span| span.style.add_modifier.contains(Modifier::BOLD)),
+            "emphasis survives the dimming"
+        );
+        // The heading is not part of the dimmed body.
+        assert_eq!(layout.lines[0].line.spans[0].style.fg, Some(theme().accent));
+        assert!(
+            !layout.lines[0].line.spans[0]
+                .style
+                .add_modifier
+                .contains(Modifier::DIM)
+        );
     }
 
     #[test]

@@ -13,6 +13,11 @@
   work instead; humans keep list, status, cancel, and retry. A boundary check keeps task creation
   out of `apps/` and `crates/client`.
 
+### Changed
+- **TUI thought bodies are dimmed but keep their colours**: a thought block's body uses
+  `Modifier::DIM` so it recedes behind the answer while keeping its markdown and syntax colours;
+  the already-muted thought rail keeps its default colour instead of being dimmed away.
+
 ### Added
 - **The TUI chat answer rail takes its agent's colour**: the `│` rail beside an answer uses the
   colour of the agent that produced it, so a finished answer keeps its colour after switching
