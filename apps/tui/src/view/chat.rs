@@ -25,7 +25,9 @@ use crate::app::{
     HitArea, SessionCatalogView,
 };
 use crate::markdown;
-use crate::model::chat::{ChatEntryKind, ChatModel, ChatTabId, ChatWorkspace, PaneLayout};
+use crate::model::chat::{
+    AgentType, ChatEntryKind, ChatModel, ChatTabId, ChatWorkspace, PaneLayout,
+};
 use crate::shell::ShellRenderSnapshot;
 use crate::theme::*;
 use uuid::Uuid;
@@ -1052,10 +1054,44 @@ struct EntryRenderInput {
     key: u64,
     markdown_mode: markdown::MarkdownRenderMode,
     live_thought: Option<LiveThought>,
+    /// The agent whose answer rail this entry draws with.
+    agent: AgentType,
     /// Blank rows setting the entry apart from the one before.
     lead_rows: usize,
     /// Columns the entry's rows are indented by.
     indent: usize,
+}
+
+/// The agent each entry belongs to.
+///
+/// A turn's footer names the agent that answered it, and the entries of that
+/// turn sit above it. Walking backwards lets every entry see its own footer;
+/// a prompt starts the next turn, whose answer has no footer yet and so runs
+/// as `current`. Entries before the first prompt or without a footer also
+/// fall back to `current`.
+fn entry_agents(entries: &[crate::model::chat::ChatEntry], current: AgentType) -> Vec<AgentType> {
+    let mut agents = vec![current; entries.len()];
+    let mut agent = current;
+    for (idx, entry) in entries.iter().enumerate().rev() {
+        match entry.kind {
+            ChatEntryKind::ResponseFooter => {
+                agent = entry
+                    .text
+                    .split('|')
+                    .next()
+                    .map(str::trim)
+                    .and_then(AgentType::from_name)
+                    .unwrap_or(current);
+                agents[idx] = agent;
+            }
+            ChatEntryKind::UserMessage => {
+                agents[idx] = agent;
+                agent = current;
+            }
+            _ => agents[idx] = agent,
+        }
+    }
+    agents
 }
 
 /// Columns a run of two or more adjacent tool calls (such as one response's
@@ -1120,11 +1156,13 @@ fn entry_render_inputs(chat: &ChatModel, thinking_wave_phase: f64) -> Vec<EntryR
         .map(|started| started.elapsed())
         .unwrap_or_default();
     let indents = entry_indents(&chat.entries);
+    let agents = entry_agents(&chat.entries, chat.current_agent);
     chat.entries
         .iter()
         .enumerate()
         .map(|(entry_idx, entry)| {
             let indent = indents[entry_idx];
+            let agent = agents[entry_idx];
             let lead_rows = lead_rows(
                 entry_idx
                     .checked_sub(1)
@@ -1149,11 +1187,12 @@ fn entry_render_inputs(chat: &ChatModel, thinking_wave_phase: f64) -> Vec<EntryR
             };
             let mut hasher = DefaultHasher::new();
             render_cache_key(entry, markdown_mode, live_thought.is_some()).hash(&mut hasher);
-            (lead_rows, indent).hash(&mut hasher);
+            (lead_rows, indent, agent.name()).hash(&mut hasher);
             EntryRenderInput {
                 key: hasher.finish(),
                 markdown_mode,
                 live_thought,
+                agent,
                 lead_rows,
                 indent,
             }
@@ -1218,6 +1257,7 @@ fn entry_body_layout(
             &entry.text,
             avail,
             input.markdown_mode,
+            input.agent.color(),
             &mut cache.render_parts,
         ),
         ChatEntryKind::Thought { duration, expanded } => messages::render_thought_block(
@@ -2082,6 +2122,14 @@ mod tests {
         ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default())
     }
 
+    fn entry(kind: ChatEntryKind, text: &str) -> ChatEntry {
+        ChatEntry {
+            kind,
+            text: text.into(),
+            action: None,
+        }
+    }
+
     fn session_info(id: Uuid, title: &str) -> crate::app::SessionListItem {
         let now = chrono::Utc::now();
         crate::app::SessionListItem {
@@ -2126,6 +2174,106 @@ mod tests {
         set_theme_preview(&original.0, original.1);
 
         assert_ne!(before, after);
+    }
+
+    #[test]
+    fn each_answer_takes_its_own_turns_agent() {
+        let entries = [
+            entry(ChatEntryKind::UserMessage, "first"),
+            entry(ChatEntryKind::AssistantToken, "planned"),
+            entry(ChatEntryKind::ResponseFooter, "Plan|mock|1s"),
+            entry(ChatEntryKind::UserMessage, "second"),
+            entry(ChatEntryKind::AssistantToken, "asking"),
+        ];
+
+        let agents = entry_agents(&entries, AgentType::Ask);
+
+        assert_eq!(
+            agents[1],
+            AgentType::Plan,
+            "a finished answer keeps the agent its footer names"
+        );
+        assert_eq!(
+            agents[4],
+            AgentType::Ask,
+            "the answer still streaming has no footer and runs as the current agent"
+        );
+    }
+
+    #[test]
+    fn an_answer_without_a_known_footer_agent_falls_back_to_the_current_agent() {
+        let entries = [
+            entry(ChatEntryKind::AssistantToken, "legacy answer"),
+            entry(ChatEntryKind::ResponseFooter, "Custom|mock|1s"),
+        ];
+
+        let agents = entry_agents(&entries, AgentType::Refactor);
+
+        assert_eq!(agents, [AgentType::Refactor, AgentType::Refactor]);
+    }
+
+    #[test]
+    fn a_drawn_answer_rail_takes_its_turns_agent_color() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let mut chat = chat();
+        chat.current_agent = AgentType::Ask;
+        chat.entries = vec![
+            entry(ChatEntryKind::UserMessage, "first"),
+            entry(ChatEntryKind::AssistantToken, "planned answer"),
+            entry(ChatEntryKind::ResponseFooter, "Plan|mock|1s"),
+            entry(ChatEntryKind::UserMessage, "second"),
+            entry(ChatEntryKind::AssistantToken, "asked answer"),
+        ];
+        let mut pane_render = ChatPaneRenderState::default();
+        let mut terminal = Terminal::new(TestBackend::new(60, 40)).unwrap();
+
+        let buffer = draw_pane(
+            &mut terminal,
+            &mut chat,
+            &mut pane_render,
+            Rect::new(0, 0, 60, 40),
+        );
+
+        // Only the transcript draws answer rails; the composer's border uses
+        // the current agent's colour too, so scanning the whole pane would let
+        // it stand in for the streaming answer.
+        let transcript = pane_render.transcript.area;
+        let rails = |color| {
+            (transcript.y..transcript.bottom())
+                .filter(|&y| {
+                    (transcript.x..transcript.right()).any(|x| {
+                        let cell = &buffer[(x, y)];
+                        cell.symbol() == "│" && cell.fg == color
+                    })
+                })
+                .count()
+        };
+        assert!(
+            rails(AgentType::Plan.color()) > 0,
+            "the finished Plan answer keeps the Plan rail"
+        );
+        assert!(
+            rails(AgentType::Ask.color()) > 0,
+            "the streaming answer uses the Ask rail"
+        );
+    }
+
+    #[test]
+    fn switching_agents_rekeys_a_streaming_answer() {
+        let mut chat = chat();
+        chat.current_agent = AgentType::Plan;
+        chat.entries = vec![
+            entry(ChatEntryKind::UserMessage, "question"),
+            entry(ChatEntryKind::AssistantToken, "answer"),
+        ];
+        let plan_key = entry_render_inputs(&chat, 0.0)[1].key;
+
+        chat.current_agent = AgentType::Ask;
+        let ask_key = entry_render_inputs(&chat, 0.0)[1].key;
+
+        assert_ne!(plan_key, ask_key);
     }
 
     #[test]

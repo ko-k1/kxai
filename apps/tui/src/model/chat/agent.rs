@@ -47,6 +47,14 @@ impl AgentType {
         ]
     }
 
+    /// The agent a turn footer names, if it is one this build knows.
+    pub fn from_name(name: &str) -> Option<AgentType> {
+        Self::list()
+            .iter()
+            .copied()
+            .find(|agent| agent.name() == name)
+    }
+
     pub fn next_in_rotation(self) -> AgentType {
         let agents = Self::list();
         let idx = agents.iter().position(|agent| *agent == self).unwrap_or(0);

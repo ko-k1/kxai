@@ -122,3 +122,7 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-29 | review | approve change P9, applied by hand | used: - | helped: - | misled: - | changed: P9
 - 2026-10-29 | task | Roadmap 4.1 follow-up: a parent's spent tokens come out of its sub-agents' share, and its loop may not spend what it gave away | used: plan-change, update-docs, verify-change | helped: verify-change | misled: - | changed: -
 - 2026-10-29 | task | Roadmap 4.1 follow-up: a finished sub-task gives back what its attempts left of its share (TaskSpend in the factory); gate passed after freeing disk (full disk failed linking) | used: plan-change, update-docs, verify-change | helped: - | misled: - | changed: -
+- 2026-10-31 | review | reject P13 | used: - | helped: - | misled: - | changed: P13
+- 2026-10-31 | curate | curation: L1 and L3 already have pending promotions P8 and P5; live-check-delegation misleads are covered by applied P9 and pending P11/P12; proposed promoting L13 into rules/rust Tests | used: - | helped: - | misled: - | changed: L17, P14
+- 2026-10-31 | task | tui: each chat answer rail takes its turn agent color; gate passed | used: plan-change, rules/docs, rules/rust, verify-change | helped: plan-change, verify-change | misled: - | changed: L17, P14
+- 2026-11-01 | task | tui: the drawn answer-rail test scans only the transcript, so the composer border cannot satisfy the Ask assertion | used: review-change, verify-change | helped: review-change, verify-change | misled: - | changed: -
