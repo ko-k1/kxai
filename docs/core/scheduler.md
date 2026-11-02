@@ -21,7 +21,9 @@ not a distributed planner and does not estimate semantic complexity or cost.
 - a `BinaryHeap<ScheduledTask>`;
 - sets for queued, running, capacity-yielding, and completed task IDs;
 - a validated dependency `Dag`;
-- one global maximum-concurrency value.
+- one global maximum-concurrency value;
+- each running task's writable targets and parent, and the queued tasks
+  waiting on them.
 
 Only queued tasks can enter the heap. Registration and queueing return
 `SchedulerError`; invalid input does not partially register or schedule work.
@@ -49,8 +51,24 @@ Lower numeric task priorities therefore run first, while age gradually reduces
 starvation. Creation time breaks equal-score ties in favor of older tasks.
 
 `schedule_next` scans the heap for a queued task whose dependencies are all in
-the completed set. Ineligible entries are restored to the heap. Work is
-returned only while capacity is available.
+the completed set and whose writable targets overlap no running task's.
+Ineligible entries are restored to the heap. Work is returned only while
+capacity is available.
+
+## Overlapping writes
+
+Two targets overlap when they can name the same file: equal paths, a
+directory target (`dir/`) and a path under it, or `.`
+(`koteli_shared::task::targets_overlap`). A queued task whose targets overlap
+a running task's stays queued until that task completes, fails, is cancelled,
+or retries; the runtime publishes `TaskBlocked(task, [running task])` once
+per wait. Without this, both tasks spent a full attempt and validation and
+the repository refused the later commit (`MergeConflict`).
+
+A task never waits on its own ancestors or descendants: a coordinator's
+targets contain every child's, and its children run while it waits for them.
+Tasks with no writable targets never wait. Time spent waiting is queue time,
+which is not charged to a task's budget.
 
 ## Dependency and capacity state
 
@@ -72,7 +90,7 @@ The current scheduler has:
 - one global concurrency limit;
 - no domain/resource-class limits;
 - no deadlines in priority scoring;
-- no semantic conflict detection;
+- no semantic conflict detection (overlap is by path only);
 - no distributed leases or durable queue;
 - no preemption beyond explicit cancellation/suspension paths.
 
@@ -82,7 +100,9 @@ Those are **Future** product capabilities, not implied by the current API.
 
 Tests cover invalid registration, cancellation, dependency readiness,
 concurrency, capacity yielding, age recomputation, generated acyclic graphs,
-and runtime integration for dependency release/failure and shutdown.
+overlapping writes (waiting, release on every end, ancestry exemption, one
+announcement), and runtime integration for dependency release/failure and
+shutdown.
 
 See [Task System](task-system.md) for lifecycle ownership and
 [Consistency Model](consistency-model.md) for the current file-level limits.

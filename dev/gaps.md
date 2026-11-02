@@ -142,7 +142,9 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Execution snapshots and store (R1) | 🟡 Partial | `ExecutionSnapshot` (version 1) and `FileExecutionStore` under `~/.koteli/runtime/<project-hash>/` exist and are tested; nothing writes snapshots yet. |
 | Per-task timing (S1) | 🟢 Done | The runtime records each task's queue wait and, per attempt, its agent run, human wait, workflow time, every check's duration and timeout, and how it ended; `task.get`/`task.list` carry it and `koteli-cli task status` shows it. The TUI and GUI do not show it yet. In memory only. |
 | Validation corpus (S1) | 🟢 Done | Seven real-cargo scenarios pin `TypeCheck` and `Tests` verdicts, including the ones a stale build would get wrong (`crates/infrastructure/tests/validation_corpus.rs`). |
-| Explicit waits, resource queue, overlapping writes (S2) | ⚪ Design | Validation and a human's gate answer are charged to the task's deadline; overlapping tasks collide at commit (`MergeConflict`) and the later one fails. |
+| Overlapping writes wait (S2a) | 🟢 Done | A queued task whose writable targets overlap a running task's (outside its own ancestry) waits for it, announced once as `TaskBlocked`. Overlap is by path only. |
+| Human gate answer off the deadline (S2a) | 🟢 Done | The workflow runs on a `HumanWaitClock`; the completion gate's question is a human wait. Validation itself is still charged. |
+| Lifecycle events and snapshots, unknown-event tolerance (S2b) | ⚪ Design | Clients fail a subscription on an event variant they do not know; agents have no visible lifecycle state. |
 | Warm validation and incomplete checks (S3) | ⚪ Design | Every validation is a cold build in a temp dir; a check that times out counts as failed, so a soft one retries the whole agent run. |
 | Worker type-check tool (S4) | ⚪ Design | Workers have no way to compile their change; a compile error ends the task. |
 | Concurrent safe tool calls (S5) | ⚪ Design | Tool calls in one turn run one after another, so two delegations in one chat turn run in sequence. |

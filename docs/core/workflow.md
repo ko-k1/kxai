@@ -123,8 +123,10 @@ the reason and returns a fatal `ValidationFailed`, so no retry asks again. A
 driver built without a gate refuses (`RefuseAll`); the daemon's gate asks the
 human whose chat delegated the task ([adaptive orchestration](adaptive-orchestration.md#what-exists-today)).
 The `CompletionGate` result records how long the human took to answer. The
-workflow runs under the task's remaining time, so that answer and every
-check are charged to the task's deadline.
+workflow runs under the task's remaining time on a `HumanWaitClock`
+(`WorkflowDriver::complete_task` takes it): the driver marks the gate's
+question as a human wait, so the answer is not charged to the deadline, as a
+human steering an agent is not. Every check still is.
 
 The daemon wraps the validation pipeline in `ReviewingPipeline`: once the
 checks above accept a high-risk change, it adds a `Review` result from an

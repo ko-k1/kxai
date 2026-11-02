@@ -12,7 +12,9 @@ reading_order: 14
 Status: **Partial** as of 2026-11-02. The lifecycle model, execution
 snapshots, and a file-backed snapshot store exist in code; the runtime does
 not drive them, so agents still run as in-memory futures and a restart still
-loses running work. The runtime records where each task's time goes (S1).
+loses running work. The runtime records where each task's time goes (S1),
+holds back tasks whose writes overlap a running one, and keeps a human's
+gate answer off the deadline (S2a).
 Every other slice under [Delivery slices](#delivery-slices) is Future.
 
 Decided by [ADR-0014](../adr/0014-durable-execution-runtime.md).
@@ -92,8 +94,9 @@ durability, which helps none of them:
 |---|---|---|
 | R1 | Lifecycle model, snapshots, store port, file store | Partial: built, not wired |
 | S1 | Measure: per-task timing by attempt, check durations and timeouts, the validation corpus ([task system](task-system.md#timing)) | Current |
-| S2 | Waits made explicit: one wait clock for humans, children, and queued resources, kept off deadlines in the workflow too; the runtime drives `waiting` (adding `waiting -> running`), publishes lifecycle changes, and saves snapshots; a resource queue; overlapping writes wait at dispatch | Future |
-| S3 | Warm validation: persistent per-project build slots under `~/.koteli/runtime/<project-hash>/`, a cold-start limit, and a timed-out check re-validated as incomplete instead of re-running the model | Future |
+| S2a | Overlapping writes wait at dispatch ([scheduler](scheduler.md#overlapping-writes)); a human answering the completion gate is kept off the deadline ([workflow](workflow.md)) | Current |
+| S2b | Clients skip event variants they do not know; the runtime drives lifecycle states (adding `waiting -> running`), publishes lifecycle changes, and saves snapshots | Future |
+| S3 | Warm validation: persistent per-project build slots under `~/.koteli/runtime/<project-hash>/` behind a resource queue, a cold-start limit, and a timed-out check re-validated as incomplete instead of re-running the model | Future |
 | S4 | A worker tool that type-checks its change before it finishes | Future |
 | S5 | Concurrent tool calls for tools declared safe, including several delegations in one chat turn | Future |
 | S6 | Ordered plan steps, only if S1's numbers show long chains of coupled steps | Future |
