@@ -124,6 +124,23 @@ summaries and typed task operations, but restarting the daemon does not restore
 the runtime task registry. Durable TUI chat sessions are a separate
 presentation concern.
 
+## Timing
+
+The runtime records where each task's time goes (`RuntimeSnapshot::timing`),
+and decides nothing from it:
+
+- the wait from the task's creation to its first dispatch;
+- one record per dispatch (attempt): how long the agent ran, the part of that
+  spent waiting for a human, how long the workflow took (validation, the
+  completion gate, the commit), each check with its duration and whether it
+  timed out, and how the attempt ended: `committed`, `retried`, `failed`
+  (with its kind: `checks`, `deadline`, `budget`, `agent`, `commit`, or
+  `internal`, from the error's type), or `cancelled`.
+
+`task.list` and `task.get` carry it as an optional `timing` field, and
+`koteli-cli task status` shows a `Queued` row and one row per attempt. Like
+checks, timing lives in memory and is gone after a daemon restart.
+
 ## Verification
 
 Current coverage includes:
@@ -132,6 +149,8 @@ Current coverage includes:
 - retry exhaustion and feedback tests;
 - dependency release/failure and generated DAG/property tests;
 - runtime lag, timeout, deadline, cancellation, and shutdown tests;
+- per-attempt timing for committed, retried, failed, cancelled, and
+  timed-out attempts;
 - capability-scoped repository and worker-context tests;
 - daemon/client task-operation compatibility tests.
 

@@ -19,6 +19,17 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Where a task's time goes** (ADR-0014 practical order, slice S1): the runtime records each task's
+  queue wait and, for every attempt, how long its agent ran, the part spent waiting for a human, how
+  long the workflow took, each check's duration and whether it timed out, and how the attempt ended
+  (`committed`, `retried`, `failed` with its kind, or `cancelled`). `task.list` and `task.get` carry
+  it as an optional `timing` field; `koteli-cli task status` shows a `Queued` row and one row per
+  attempt. `ValidationResult` gains `run` (`CheckRun { duration_ms, timed_out }`), filled for Cargo
+  checks and the completion gate. Nothing decides on it yet: verdicts, retries, and scheduling are
+  unchanged.
+- **Validation corpus**: `crates/infrastructure/tests/validation_corpus.rs` runs real cargo on a
+  fixture crate and pins seven verdicts, including deleted, renamed, and still-declared files and a
+  build script change.
 - **Durable execution model** (ADR-0014, slice R1): `koteli_core::execution` adds a ten-state
   `LifecycleState` with validated transitions (leaving `failed` takes an explicit recovery), a
   versioned `ExecutionSnapshot` that refuses other schema versions and unknown fields, and the

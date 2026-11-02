@@ -12,8 +12,8 @@ reading_order: 14
 Status: **Partial** as of 2026-11-02. The lifecycle model, execution
 snapshots, and a file-backed snapshot store exist in code; the runtime does
 not drive them, so agents still run as in-memory futures and a restart still
-loses running work. Everything under [Delivery slices](#delivery-slices)
-after R1 is Future.
+loses running work. The runtime records where each task's time goes (S1).
+Every other slice under [Delivery slices](#delivery-slices) is Future.
 
 Decided by [ADR-0014](../adr/0014-durable-execution-runtime.md).
 
@@ -83,12 +83,21 @@ crash leaves the previous snapshot readable.
 
 ## Delivery slices
 
+R1 came first. The remaining slices were reordered on 2026-11-02 to go
+where time and tokens are actually spent (cold validation builds, retries
+caused by timeouts, late compile feedback, colliding tasks) before restart
+durability, which helps none of them:
+
 | Slice | Outcome | Status |
 |---|---|---|
 | R1 | Lifecycle model, snapshots, store port, file store | Partial: built, not wired |
-| R2 | The runtime drives the lifecycle per agent, publishes lifecycle changes, writes a snapshot per transition; a parent waiting on children is suspended | Future |
-| R3 | The code worker runs in execution slices: each completed model turn is persisted before its tools run | Future |
-| R4 | Restart recovery: the daemon resumes suspended agents from snapshots and reconciles operations of unknown status instead of repeating them | Future |
+| S1 | Measure: per-task timing by attempt, check durations and timeouts, the validation corpus ([task system](task-system.md#timing)) | Current |
+| S2 | Waits made explicit: one wait clock for humans, children, and queued resources, kept off deadlines in the workflow too; the runtime drives `waiting` (adding `waiting -> running`), publishes lifecycle changes, and saves snapshots; a resource queue; overlapping writes wait at dispatch | Future |
+| S3 | Warm validation: persistent per-project build slots under `~/.koteli/runtime/<project-hash>/`, a cold-start limit, and a timed-out check re-validated as incomplete instead of re-running the model | Future |
+| S4 | A worker tool that type-checks its change before it finishes | Future |
+| S5 | Concurrent tool calls for tools declared safe, including several delegations in one chat turn | Future |
+| S6 | Ordered plan steps, only if S1's numbers show long chains of coupled steps | Future |
+| S7 | R3 and R4: execution slices for the code worker and restart recovery | Future |
 
 Later phases of ADR-0014 (unified input messages and deduplication, async
 tool dispatch, agent mailboxes and reports, semantic state references, a
