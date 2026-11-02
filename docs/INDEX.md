@@ -262,6 +262,23 @@ referenced_by: [adr/0013-adaptive-orchestration.md, agents/agent-model.md, visio
 contains_decisions: false
 ```
 
+### core/execution-runtime.md
+```yaml
+title: Execution Runtime
+task_type: design
+priority: required
+reading_order: 14
+status: Partial (ADR-0014; R1 built, not wired)
+concepts:
+  - Ten-state agent lifecycle with validated transitions; recovery-only exit from failed
+  - Execution snapshots: versioned, references to other layers' state, pending operations with seven statuses
+  - ExecutionStore port with optimistic revisions; FileExecutionStore under ~/.koteli/runtime/<project-hash>/
+  - Delivery slices R1-R4 toward restart recovery
+depends_on: [adr/0014-durable-execution-runtime.md, core/scheduler.md, core/task-system.md]
+referenced_by: [adr/0014-durable-execution-runtime.md]
+contains_decisions: false
+```
+
 ## Cross-Cutting Documents
 
 ### quality/coding-restriction.md
@@ -1321,6 +1338,24 @@ concepts:
   - Decision: completion and verification come from evidence, not agent reports
 depends_on: [core/adaptive-orchestration.md, adr/0012-sessions-own-orchestration.md, adr/0010-semantic-world-direction.md]
 referenced_by: [core/adaptive-orchestration.md, vision/roadmap.md]
+contains_decisions: true
+```
+
+### adr/0014-durable-execution-runtime.md
+```yaml
+title: ADR-0014 Agents Run as Durable, Event-Driven Executions
+task_type: decision
+priority: required
+reading_order: 14
+status: Accepted (behavior Partial)
+concepts:
+  - Intent: the owner's request to wire the async agent runtime proposal (Infinity / RAP inspired)
+  - Decision: agents run in bounded execution slices and never wait on external operations
+  - Decision: a durable ten-state lifecycle; completed is not verified
+  - Decision: at-least-once delivery with deduplication, FIFO per agent, never exactly-once claims
+  - Decision: local first; snapshots as one JSON file per agent under ~/.koteli/runtime
+depends_on: [core/execution-runtime.md, adr/0013-adaptive-orchestration.md]
+referenced_by: [core/execution-runtime.md]
 contains_decisions: true
 ```
 

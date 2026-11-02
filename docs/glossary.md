@@ -187,6 +187,10 @@ volatile journal supports observation replay only.
 
 **Execution Plan** — *(Future)* The compiled form of a chosen execution mode: roles, contexts, dependencies, permissions, budget, verification criteria, and stop conditions.
 
+**Execution Slice** — *(Future)* One bounded unit of agent execution: at most one model completion, its turn persisted, its operations dispatched, then the worker released. See [core/execution-runtime.md](core/execution-runtime.md).
+
+**Execution Snapshot** — The persisted, versioned execution state of one agent (`koteli_core::execution::ExecutionSnapshot`), enough to rebuild it without process memory. Stored but not yet written by the runtime. See [core/execution-runtime.md](core/execution-runtime.md).
+
 ## F
 
 **Failure Mode** — A specific way the system can fail. Each failure mode has defined detection, recovery, and prevention mechanisms.
@@ -214,6 +218,8 @@ volatile journal supports observation replay only.
 **Knowledge Compression** — The process of reducing context to the minimal semantic subset before LLM invocation.
 
 ## L
+
+**Lifecycle State** — One of ten states of an agent execution (`created` … `archived`) in `koteli_core::execution::LifecycleState`, changed only through validated transitions. Not yet driven by the runtime. See [core/execution-runtime.md](core/execution-runtime.md).
 
 **LLM (Large Language Model)** — The inference engine used by agents for semantic reasoning. Treated as a pluggable component behind the SamplingBackend trait.
 
