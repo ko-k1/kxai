@@ -129,3 +129,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-01 | task | feat(tui): render thought bodies in the muted colour like OpenCode | used: plan-change, verify-change | helped: verify-change | misled: - | changed: -
 - 2026-11-01 | task | fix(tui): dim thought bodies while keeping their markdown colours | used: verify-change | helped: verify-change | misled: - | changed: L18
 - 2026-11-01 | task | fix(tui): keep the thought rail at its default muted colour | used: verify-change | helped: verify-change | misled: - | changed: L19
+- 2026-11-02 | task | feat(core): durable execution lifecycle, snapshots, and file store (ADR-0014 R1) | used: plan-change, rules/architecture, rules/compatibility, rules/docs, rules/git, rules/rust, verify-change | helped: plan-change, rules/architecture | misled: - | changed: -

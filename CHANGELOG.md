@@ -19,6 +19,12 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Durable execution model** (ADR-0014, slice R1): `koteli_core::execution` adds a ten-state
+  `LifecycleState` with validated transitions (leaving `failed` takes an explicit recovery), a
+  versioned `ExecutionSnapshot` that refuses other schema versions and unknown fields, and the
+  `ExecutionStore` port with optimistic revisions. `koteli_infrastructure::execution_store::FileExecutionStore`
+  keeps one atomically replaced JSON file per agent under `~/.koteli/runtime/<project-hash>/`. The
+  runtime does not use them yet.
 - **The TUI chat answer rail takes its agent's colour**: the `│` rail beside an answer uses the
   colour of the agent that produced it, so a finished answer keeps its colour after switching
   agents; the answer still streaming follows the current agent. Thought rails stay dimmed.

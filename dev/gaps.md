@@ -27,7 +27,7 @@ Future behavior explicitly. This ledger lists the remaining features that are
 | Domain Lead agent | ⚪ Design | `AgentRole::DomainLead` is a model value only; no domain ownership behavior exists. |
 | Code worker agent | 🟢 Done | `CodeWorkerAgent` executes validated one-writable-file tasks through an injected `SamplingBackend`, uses the shared tool loop and a capability-scoped repository, and reports deterministic changes. No generic/mock worker alias remains. |
 | Reviewer / Planner / Tester agents | ⚪ Design | Reviewer and Planner role values exist, but no dedicated production behaviors do; Tester is not a role. |
-| Agent lifecycle FSM (9 states) | 🟡 Partial | `AgentState` validates nine transitions in the core model, but runtime execution is governed by `TaskState` and does not drive the full agent FSM. |
+| Agent lifecycle FSM (9 states) | 🟡 Partial | `AgentState` validates nine transitions in the core model, but runtime execution is governed by `TaskState` and does not drive the full agent FSM. `LifecycleState` (ADR-0014) supersedes it and will replace it once the runtime drives it. |
 | Suspension mechanism | 🟡 Partial | A human can pause a code worker (`agent.steer` interrupt) and resume it; the wait is off the task deadline and bounded at 30 minutes. The runtime never suspends agents itself, and `Suspended` states stay unused. |
 | Spawn conditions (complexity, impact) | ⚪ Design | All tasks are treated equally; no complexity scoring. |
 
@@ -130,6 +130,20 @@ owner's decision is quoted in [ADR-0013](../docs/adr/0013-adaptive-orchestration
 | Evidence-based completion (AO6) | 🟡 Partial | `koteli_core::verification` derives `VERIFIED`, `PARTIAL`, `UNVERIFIED`, or `FAILED` per task from recorded checks (a task with sub-tasks takes the weakest of every descendant's and of its own, unless its sub-tasks took all its targets); the runtime logs it and the delegation report states it, warning on a high-risk merge below `VERIFIED`. Before a high-risk change below `VERIFIED` commits, the workflow's completion gate asks the human whose chat delegated it (a `merge_unverified` confirmation); a deny, a timeout, or no human to ask discards it. A split task whose sub-task fails with checks naming another step's target re-plans once: the coupled steps run as one joined sub-task while unrelated steps continue. Before a change commits, its risk is re-assessed with the files it wrote, so a directory-scoped change that writes a security-sensitive or persisted-format file is reviewed and gated as high-risk. Missing: checking acceptance criteria, `UNKNOWN`/`CONFLICT`/`STALE`, other re-evaluation triggers (progress, budget) and escalation. |
 | Full Orchestrated specialists (AO7) | 🟡 Partial | High-risk changes get an independent review after every validation check passed: the task profile's model sees only the task's words, criteria, constraints, and the changed files (never the implementer's reasoning) and rates each criterion; an unmet criterion counts only when it quotes a line of a changed file, and then sends the change back to its implementer as a soft `Review` failure. A review never raises the verification state. An optional `reviewer` profile in `agents.toml` runs the review on its own model, and the report names which model reviewed. The review adds system-written `[security]` and `[persisted format]` checks for the risk factors present. After a review found criteria unmet, the implementer's next attempt may dispute each once with a quoted line of its change (`dispute_review`, Roadmap 4.2); the system drops a dispute that quotes no line of the change, the next review sees the rest, and a finding the reviewer still grounds becomes a skipped `ReviewDispute` check quoting both sides, so the completion gate asks the delegating human. Missing: specialist implementers and contexts, a model or prompt per specialist, prover/falsifier pairs, other conflict resolution (voting, an LLM judge, sibling sub-tasks), disputes kept over a restart. |
 | Evaluation (AO8) | 🟡 Partial | An offline benchmark of ten scripted scenarios runs end to end through delegation, policy, coordinator, workflow, review, gate, and re-plan, and scores outcome, mode, verification, retries, re-plans, model calls, human questions, quality, and missed critical errors (`orchestration_benchmark`). Missing: real tasks and models, cost in money, trends across runs, tuning thresholds against it. |
+
+## Durable Execution Runtime (ADR-0014)
+
+Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's request is quoted in
+[ADR-0014](../docs/adr/0014-durable-execution-runtime.md).
+
+| Component | Status | Reality |
+|-----------|--------|---------|
+| Lifecycle model (R1) | 🟡 Partial | `koteli_core::execution::LifecycleState` validates ten states and their transitions; the runtime does not drive it yet. |
+| Execution snapshots and store (R1) | 🟡 Partial | `ExecutionSnapshot` (version 1) and `FileExecutionStore` under `~/.koteli/runtime/<project-hash>/` exist and are tested; nothing writes snapshots yet. |
+| Runtime-driven lifecycle and suspension (R2) | ⚪ Design | Agents are in-memory futures; a parent waiting on children only yields its scheduler slot. |
+| Execution slices for the code worker (R3) | ⚪ Design | A worker's conversation lives only in its tool loop. |
+| Restart recovery (R4) | ⚪ Design | A daemon restart loses every running task. |
+| Input messages, deduplication, async tool dispatch, mailboxes, distributed runtime | ⚪ Design | Not planned yet. |
 
 ## Workflow Pipeline (aspirational: docs/core/workflow.md)
 
