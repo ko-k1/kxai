@@ -69,6 +69,18 @@ impl Default for HumanWaitClock {
     }
 }
 
+/// A wait for a human in progress; dropping it ends the wait.
+#[must_use = "the wait ends when this guard drops"]
+pub struct HumanWait {
+    clock: HumanWaitClock,
+}
+
+impl Drop for HumanWait {
+    fn drop(&mut self) {
+        self.clock.end();
+    }
+}
+
 impl HumanWaitClock {
     /// Starts a wait; a wait already in progress keeps its start.
     pub fn begin(&self) {
@@ -95,6 +107,15 @@ impl HumanWaitClock {
 
     pub fn is_waiting(&self) -> bool {
         self.state.borrow().since.is_some()
+    }
+
+    /// Starts a wait that ends when the returned guard drops, so a waiting
+    /// future that is cancelled still ends its wait.
+    pub fn waiting(&self) -> HumanWait {
+        self.begin();
+        HumanWait {
+            clock: self.clone(),
+        }
     }
 
     /// Every wait so far, including the one in progress.

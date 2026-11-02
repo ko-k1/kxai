@@ -199,16 +199,21 @@ impl Runtime {
         let outcome_tx = self.outcome_tx.clone();
         self.workflow_tasks.spawn(async move {
             let started = Instant::now();
+            // WHY a clock, not a plain timeout: a human answering the
+            // completion gate is not the task's work, as a human steering
+            // its agent is not; both stay off the deadline.
+            let waits = HumanWaitClock::default();
             let workflow = workflow_driver.complete_task(
                 &task,
                 agent_id,
                 output.snapshot_id,
                 output.changes,
                 output.reasoning,
+                &waits,
             );
-            let result = match tokio::time::timeout(remaining, workflow).await {
-                Ok(result) => result,
-                Err(_) => Err(SystemError::Task(TaskError::Timeout(remaining))),
+            let result = match waits.run_until(started + remaining, workflow).await {
+                Some(result) => result,
+                None => Err(SystemError::Task(TaskError::Timeout(remaining))),
             };
             if outcome_tx
                 .send(RuntimeOutcome::WorkflowFinished {

@@ -289,6 +289,22 @@ impl Task {
     }
 }
 
+/// Two writable targets can name the same file: they are equal, one is a
+/// directory target (`dir/`) containing the other, or either is `.`.
+pub fn targets_overlap(left: &str, right: &str) -> bool {
+    fn normalized(target: &str) -> std::path::PathBuf {
+        std::path::Path::new(target)
+            .components()
+            .filter(|component| !matches!(component, std::path::Component::CurDir))
+            .collect()
+    }
+    let is_directory = |target: &str| target == "." || target.ends_with(['/', '\\']);
+    let (left_path, right_path) = (normalized(left), normalized(right));
+    left_path == right_path
+        || (is_directory(left) && right_path.starts_with(&left_path))
+        || (is_directory(right) && left_path.starts_with(&right_path))
+}
+
 pub fn target_includes_path(target: &str, path: &std::path::Path) -> bool {
     target == "."
         || if target.ends_with(['/', '\\']) {
@@ -300,8 +316,29 @@ pub fn target_includes_path(target: &str, path: &std::path::Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{ToolPermissions, target_includes_path};
+    use super::{ToolPermissions, target_includes_path, targets_overlap};
     use std::path::Path;
+
+    #[test]
+    fn targets_overlap_when_they_can_name_the_same_file() {
+        let cases = [
+            ("src/lib.rs", "src/lib.rs", true),
+            ("./src/lib.rs", "src/lib.rs", true),
+            ("src/", "src/auth/session.rs", true),
+            ("src/auth/session.rs", "src/", true),
+            ("src/", "src/auth/", true),
+            (".", "docs/notes.md", true),
+            ("src/lib.rs", "src/main.rs", false),
+            ("src/auth/", "src/authz.rs", false),
+            ("src/lib.rs", "src/lib.rs/", true),
+            ("docs/", "src/", false),
+            // A file target names one file, never what lies under it.
+            ("src/lib", "src/lib/mod.rs", false),
+        ];
+        for (left, right, expected) in cases {
+            assert_eq!(targets_overlap(left, right), expected, "{left} vs {right}");
+        }
+    }
 
     #[test]
     fn directory_and_repository_targets_include_descendants() {
