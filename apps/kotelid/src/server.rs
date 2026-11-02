@@ -17,7 +17,10 @@ use crate::handler::handle_connection;
 
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
     let project_root = std::env::current_dir().context("failed to determine current directory")?;
-    let config = load_daemon_config(cli.into_overrides(), project_root)?;
+    let mut config = load_daemon_config(cli.into_overrides(), project_root)?;
+    // WHY here, not in the resolver: only the real daemon saves agent
+    // snapshots under the user's home; daemons in tests keep them in memory.
+    config.execution_home = koteli_shared::config_dir::home();
 
     info!("kotelid v{} starting", env!("CARGO_PKG_VERSION"));
     let tcp_listener = TcpListener::bind(("127.0.0.1", config.port)).await?;

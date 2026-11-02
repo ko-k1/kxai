@@ -4,6 +4,7 @@ pub mod context;
 pub mod error;
 pub mod event;
 pub mod id;
+pub mod lifecycle;
 pub mod message;
 pub mod task;
 pub mod text_window;

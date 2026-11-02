@@ -66,6 +66,15 @@ pub enum Event {
         state: ApprovalState,
     },
 
+    /// An agent's execution moved from one lifecycle state to another
+    /// (ADR-0014); published by the runtime for every legal move.
+    AgentLifecycleChanged {
+        id: AgentId,
+        task_id: TaskId,
+        from: crate::lifecycle::LifecycleState,
+        to: crate::lifecycle::LifecycleState,
+    },
+
     /// A chat session's agent turn started: the session's root card
     /// (ADR-0012) is busy. Carries ids only, never chat content.
     ChatTurnStarted {
@@ -148,6 +157,7 @@ impl Event {
             | Event::AgentNodeMessage { task_id, .. }
             | Event::AgentNodeControl { task_id, .. }
             | Event::AgentNodeApproval { task_id, .. }
+            | Event::AgentLifecycleChanged { task_id, .. }
             | Event::AIThinkStarted { task_id, .. }
             | Event::AIThinkCompleted { task_id, .. }
             | Event::AIThinkToken { task_id, .. }
@@ -168,7 +178,8 @@ impl Event {
             | Event::AgentNodeOutput { id, .. }
             | Event::AgentNodeMessage { id, .. }
             | Event::AgentNodeControl { id, .. }
-            | Event::AgentNodeApproval { id, .. } => Some(*id),
+            | Event::AgentNodeApproval { id, .. }
+            | Event::AgentLifecycleChanged { id, .. } => Some(*id),
             Event::AIThinkStarted { agent_id, .. }
             | Event::AIThinkCompleted { agent_id, .. }
             | Event::AIThinkToken { agent_id, .. }
@@ -220,6 +231,9 @@ impl Event {
             Event::AgentNodeApproval {
                 id, tool, state, ..
             } => format!("🛂 Agent {id} tool {tool}: {}", state.as_str()),
+            Event::AgentLifecycleChanged { id, from, to, .. } => {
+                format!("🔁 Agent {id}: {} -> {}", from.as_str(), to.as_str())
+            }
             Event::ChatTurnStarted { session, .. } => {
                 format!("💬 Chat session {session}: turn started")
             }

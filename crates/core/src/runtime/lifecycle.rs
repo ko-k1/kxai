@@ -27,6 +27,9 @@ impl Runtime {
             retry_counts: Arc::new(RwLock::new(HashMap::new())),
             task_checks: Arc::new(RwLock::new(HashMap::new())),
             task_timing: Arc::new(RwLock::new(HashMap::new())),
+            agent_lifecycles: HashMap::new(),
+            execution_store: None,
+            snapshot_writer: None,
             agent_mailboxes: Arc::new(RwLock::new(HashMap::new())),
             task_started_at: HashMap::new(),
             committing_tasks: HashSet::new(),
@@ -38,6 +41,13 @@ impl Runtime {
     /// Bounds spawning by `limits` instead of the defaults.
     pub fn with_spawn_limits(mut self, limits: SpawnLimits) -> Self {
         self.spawn_limits = limits;
+        self
+    }
+
+    /// Save each agent's lifecycle snapshot in `store` while it runs; the
+    /// snapshot is removed when the agent ends.
+    pub fn with_execution_store(mut self, store: Arc<dyn ExecutionStore>) -> Self {
+        self.execution_store = Some(store);
         self
     }
 
@@ -53,6 +63,11 @@ impl Runtime {
 
     pub async fn run(&mut self) {
         info!("koteli runtime starting");
+        if self.snapshot_writer.is_none()
+            && let Some(store) = self.execution_store.clone()
+        {
+            self.snapshot_writer = Some(agent_lifecycle::SnapshotWriter::start(store));
+        }
 
         loop {
             tokio::select! {
@@ -219,6 +234,7 @@ impl Runtime {
             .await;
         }
 
+        self.shutdown_lifecycles().await;
         self.running_agents.write().await.clear();
         self.agent_authority.write().await.clear();
         self.agent_mailboxes.write().await.clear();

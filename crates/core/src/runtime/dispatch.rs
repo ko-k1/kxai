@@ -48,6 +48,7 @@ impl Runtime {
 
         let mut mailbox = Mailbox::new(agent_id);
         self.running_agents.write().await.insert(agent_id, task_id);
+        self.track_agent(agent_id, task_id).await;
         self.agent_mailboxes
             .write()
             .await

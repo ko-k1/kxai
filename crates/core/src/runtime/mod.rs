@@ -14,9 +14,12 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tracing::{error, info, warn};
 
+use koteli_shared::lifecycle::LifecycleState;
+
 use crate::agent::{AgentOutput, BehaviorFactory};
 use crate::authority::{Authority, AuthorityError, Role, SpawnLimits};
 use crate::event::EventBus;
+use crate::execution::ExecutionStore;
 use crate::message::{HumanWaitClock, Mailbox};
 use crate::scheduler::{Scheduler, SchedulerError};
 use crate::task::TaskStateMachine;
@@ -25,6 +28,7 @@ use crate::workflow::{WorkflowDriver, WorkflowResult};
 
 const RUNTIME_CHANNEL_CAPACITY: usize = 256;
 
+mod agent_lifecycle;
 mod cancel;
 mod dispatch;
 mod lifecycle;
@@ -289,6 +293,11 @@ pub struct Runtime {
     task_checks: Arc<RwLock<HashMap<TaskId, Vec<ValidationResult>>>>,
     /// Where each task's time went, attempt by attempt.
     task_timing: Arc<RwLock<HashMap<TaskId, TaskTiming>>>,
+    /// The lifecycle of each agent still running or waiting.
+    agent_lifecycles: HashMap<AgentId, agent_lifecycle::TrackedAgent>,
+    /// Where lifecycle snapshots are saved; none keeps them in memory only.
+    execution_store: Option<Arc<dyn ExecutionStore>>,
+    snapshot_writer: Option<agent_lifecycle::SnapshotWriter>,
     agent_mailboxes: Arc<RwLock<HashMap<AgentId, mpsc::Sender<Message>>>>,
     task_started_at: HashMap<TaskId, Instant>,
     committing_tasks: HashSet<TaskId>,
@@ -1281,6 +1290,184 @@ mod tests {
         assert_eq!(child.session.as_deref(), Some("conversation-1"));
 
         stop_runtime(&runtime_api, runtime_handle).await;
+    }
+
+    /// The lifecycle moves the runtime published for `agent`, in order.
+    async fn lifecycle_moves(
+        event_bus: &EventBus,
+        task_id: TaskId,
+        agent: Option<AgentId>,
+    ) -> Vec<(LifecycleState, LifecycleState)> {
+        event_bus
+            .events_for_task(task_id)
+            .await
+            .into_iter()
+            .filter_map(|record| match record.event {
+                Event::AgentLifecycleChanged { id, from, to, .. }
+                    if agent.is_none_or(|agent| agent == id) =>
+                {
+                    Some((from, to))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Keeps snapshots in memory and records every write it was asked for.
+    #[derive(Default)]
+    struct RecordingStore {
+        snapshots: StdMutex<HashMap<AgentId, crate::execution::ExecutionSnapshot>>,
+        writes: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl crate::execution::ExecutionStore for RecordingStore {
+        async fn save(
+            &self,
+            snapshot: &crate::execution::ExecutionSnapshot,
+        ) -> Result<(), crate::execution::ExecutionStoreError> {
+            self.writes.fetch_add(1, Ordering::SeqCst);
+            self.snapshots
+                .lock()
+                .unwrap()
+                .insert(snapshot.agent_id, snapshot.clone());
+            Ok(())
+        }
+
+        async fn load(
+            &self,
+            agent_id: AgentId,
+        ) -> Result<
+            Option<crate::execution::ExecutionSnapshot>,
+            crate::execution::ExecutionStoreError,
+        > {
+            Ok(self.snapshots.lock().unwrap().get(&agent_id).cloned())
+        }
+
+        async fn list(
+            &self,
+        ) -> Result<crate::execution::StoredSnapshots, crate::execution::ExecutionStoreError>
+        {
+            Ok(crate::execution::StoredSnapshots {
+                snapshots: self.snapshots.lock().unwrap().values().cloned().collect(),
+                unreadable: Vec::new(),
+            })
+        }
+
+        async fn remove(
+            &self,
+            agent_id: AgentId,
+        ) -> Result<(), crate::execution::ExecutionStoreError> {
+            self.snapshots.lock().unwrap().remove(&agent_id);
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_committed_agent_publishes_each_move_and_leaves_no_snapshot() {
+        let event_bus = Arc::new(EventBus::new());
+        let store = Arc::new(RecordingStore::default());
+        let mut runtime = Runtime::new(
+            event_bus.clone(),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(ImmediateFactory),
+        )
+        .with_execution_store(store.clone());
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let task = task();
+        let task_id = task.id;
+
+        api.submit_task(task).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Merged).await;
+        stop_runtime(&api, handle).await;
+
+        use LifecycleState::*;
+        assert_eq!(
+            lifecycle_moves(&event_bus, task_id, None).await,
+            vec![(Created, Ready), (Ready, Running), (Running, Completed)]
+        );
+        assert!(store.snapshots.lock().unwrap().is_empty());
+        assert_eq!(store.writes.load(Ordering::SeqCst), 2, "ready and running");
+    }
+
+    #[tokio::test]
+    async fn a_running_agent_keeps_a_snapshot_until_it_is_cancelled() {
+        let event_bus = Arc::new(EventBus::new());
+        let store = Arc::new(RecordingStore::default());
+        let mut runtime = Runtime::new(
+            event_bus.clone(),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(WaitingFactory),
+        )
+        .with_execution_store(store.clone());
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let task = task();
+        let task_id = task.id;
+
+        api.submit_task(task).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Running).await;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while store.snapshots.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let saved: Vec<_> = store.snapshots.lock().unwrap().values().cloned().collect();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].task_id, task_id);
+        assert_eq!(saved[0].lifecycle_state, LifecycleState::Running);
+        assert_eq!(saved[0].revision, 1, "ready was revision 0");
+
+        api.cancel_task(task_id).await.unwrap();
+        stop_runtime(&api, handle).await;
+        assert!(store.snapshots.lock().unwrap().is_empty());
+        assert_eq!(
+            lifecycle_moves(&event_bus, task_id, None).await.last(),
+            Some(&(LifecycleState::Running, LifecycleState::Cancelled))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_parent_waits_while_its_child_runs_and_runs_again_after() {
+        let event_bus = Arc::new(EventBus::new());
+        let factory = Arc::new(ManagingFactory::default());
+        let executing = factory.executing.clone();
+        let mut runtime = Runtime::new(
+            event_bus.clone(),
+            Arc::new(RwLock::new(Scheduler::new(2))),
+            Arc::new(ScriptedWorkflow::committed()),
+            factory,
+        );
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let parent = task();
+        let parent_id = parent.id;
+        let parent_agent = running_parent(&api, parent, Some(&executing)).await;
+        let mut child = task();
+        child.owner = Some(parent_agent);
+        let child_id = child.id;
+
+        api.submit_child_task(parent_agent, child).await.unwrap();
+        wait_for_state(&api, child_id, TaskState::Running).await;
+        api.cancel_task(child_id).await.unwrap();
+
+        use LifecycleState::*;
+        assert_eq!(
+            lifecycle_moves(&event_bus, parent_id, Some(parent_agent)).await,
+            vec![
+                (Created, Ready),
+                (Ready, Running),
+                (Running, Waiting),
+                (Waiting, Running)
+            ]
+        );
+        api.cancel_task(parent_id).await.unwrap();
+        stop_runtime(&api, handle).await;
     }
 
     /// Start `parent` and return its agent, once its behavior executes when

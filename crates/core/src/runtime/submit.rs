@@ -201,6 +201,14 @@ impl Runtime {
         self.tasks.write().await.insert(task_id, task);
         self.publish_event(Event::TaskCreated(task_id), None, None)
             .await;
+        // WHY after the child is recorded: the parent waits on its
+        // unfinished children, so the wait begins once one exists.
+        if let Some(parent_agent) = yielding_agent
+            && self.agent_state(parent_agent) == Some(LifecycleState::Running)
+        {
+            self.advance_agent(parent_agent, LifecycleState::Waiting)
+                .await;
+        }
         if !ready {
             self.publish_event(Event::TaskBlocked(task_id, dependencies), None, None)
                 .await;
