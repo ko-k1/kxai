@@ -22,6 +22,29 @@ pub struct ValidationResult {
     /// Hard validations are blocking. Soft failures may be retried by policy.
     pub is_hard: bool,
     pub message: Option<String>,
+    /// How the check ran, when it took measurable time: a command, or a
+    /// human's decision. `None` for checks computed in memory.
+    pub run: Option<CheckRun>,
+}
+
+/// How long a check took and whether it ran out of time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CheckRun {
+    pub duration_ms: u64,
+    /// The check was stopped at its time limit: its status says nothing
+    /// about the change itself.
+    pub timed_out: bool,
+}
+
+impl CheckRun {
+    /// A run that took `elapsed`.
+    pub fn new(elapsed: std::time::Duration, timed_out: bool) -> Self {
+        Self {
+            // Saturates only past half a billion years.
+            duration_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+            timed_out,
+        }
+    }
 }
 
 impl ValidationResult {
@@ -31,6 +54,7 @@ impl ValidationResult {
             status: ValidationStatus::Passed,
             is_hard,
             message: None,
+            run: None,
         }
     }
 
@@ -44,6 +68,7 @@ impl ValidationResult {
             status: ValidationStatus::Failed,
             is_hard,
             message: Some(message.into()),
+            run: None,
         }
     }
 
@@ -57,11 +82,23 @@ impl ValidationResult {
             status: ValidationStatus::Skipped,
             is_hard,
             message: Some(message.into()),
+            run: None,
         }
     }
 
     pub fn is_failed(&self) -> bool {
         self.status == ValidationStatus::Failed
+    }
+
+    /// This result, with how its check ran.
+    pub fn with_run(mut self, run: CheckRun) -> Self {
+        self.run = Some(run);
+        self
+    }
+
+    /// The check was stopped at its time limit.
+    pub fn timed_out(&self) -> bool {
+        self.run.is_some_and(|run| run.timed_out)
     }
 }
 

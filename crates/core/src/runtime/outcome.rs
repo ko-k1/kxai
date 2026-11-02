@@ -7,12 +7,17 @@ impl Runtime {
     pub(super) async fn handle_outcome(&mut self, outcome: RuntimeOutcome) {
         let task_id = outcome.task_id();
         let result = match outcome {
-            RuntimeOutcome::AgentCompleted(output) => self.handle_agent_completed(output).await,
+            RuntimeOutcome::AgentCompleted { output, run } => {
+                self.record_agent_run(output.task_id, run).await;
+                self.handle_agent_completed(output).await
+            }
             RuntimeOutcome::AgentFailed {
                 task_id,
                 agent_id,
                 error,
+                run,
             } => {
+                self.record_agent_run(task_id, run).await;
                 if self.task_state(task_id).await == Some(TaskState::Cancelled) {
                     self.remove_agents_for_task(task_id).await;
                     Ok(())
@@ -25,8 +30,15 @@ impl Runtime {
                 task_id,
                 agent_id,
                 result,
+                elapsed,
             } => {
                 self.committing_tasks.remove(&task_id);
+                let checks = match &result {
+                    Ok(WorkflowResult::Committed { checks, .. }) => checks.clone(),
+                    Ok(WorkflowResult::ValidationFailed { results, .. }) => results.clone(),
+                    Err(_) => Vec::new(),
+                };
+                self.record_workflow(task_id, elapsed, checks).await;
                 match result {
                     Ok(WorkflowResult::Committed { commit, checks }) => {
                         self.record_checks(task_id, checks).await;
@@ -67,6 +79,47 @@ impl Runtime {
             self.handle_invariant_failure(task_id, error).await;
         }
         self.dispatch_pending().await;
+    }
+
+    /// Record how long the agent of `task_id`'s running attempt ran.
+    async fn record_agent_run(&self, task_id: TaskId, run: AgentRun) {
+        if let Some(attempt) = self
+            .task_timing
+            .write()
+            .await
+            .get_mut(&task_id)
+            .and_then(TaskTiming::running)
+        {
+            attempt.agent = Some(run.elapsed);
+            attempt.human_wait = run.human_wait;
+        }
+    }
+
+    /// Record how long the workflow of `task_id`'s running attempt took and
+    /// the checks it ran.
+    async fn record_workflow(
+        &self,
+        task_id: TaskId,
+        elapsed: Duration,
+        checks: Vec<ValidationResult>,
+    ) {
+        if let Some(attempt) = self
+            .task_timing
+            .write()
+            .await
+            .get_mut(&task_id)
+            .and_then(TaskTiming::running)
+        {
+            attempt.workflow = Some(elapsed);
+            attempt.checks = checks;
+        }
+    }
+
+    /// End `task_id`'s running attempt with `outcome`.
+    pub(super) async fn end_attempt(&self, task_id: TaskId, outcome: AttemptOutcome) {
+        if let Some(timing) = self.task_timing.write().await.get_mut(&task_id) {
+            timing.end(outcome);
+        }
     }
 
     /// Keep `checks` as `task_id`'s evidence and log the verification state
@@ -145,6 +198,7 @@ impl Runtime {
         let workflow_driver = self.workflow_driver.clone();
         let outcome_tx = self.outcome_tx.clone();
         self.workflow_tasks.spawn(async move {
+            let started = Instant::now();
             let workflow = workflow_driver.complete_task(
                 &task,
                 agent_id,
@@ -161,6 +215,7 @@ impl Runtime {
                     task_id,
                     agent_id,
                     result,
+                    elapsed: started.elapsed(),
                 })
                 .await
                 .is_err()
@@ -179,6 +234,7 @@ impl Runtime {
     ) -> Result<(), SystemError> {
         self.transition_task(task_id, TaskState::Passed).await?;
         self.transition_task(task_id, TaskState::Merged).await?;
+        self.end_attempt(task_id, AttemptOutcome::Committed).await;
         self.scheduler.write().await.complete_task(task_id);
         self.retry_counts.write().await.remove(&task_id);
         self.task_started_at.remove(&task_id);
@@ -236,6 +292,8 @@ impl Runtime {
                 })?;
 
             if attempt > max_retries {
+                self.end_attempt(task_id, AttemptOutcome::Failed(FailureKind::of(&failure)))
+                    .await;
                 warn!(
                     task = %task_id,
                     attempts = attempt,
@@ -261,6 +319,7 @@ impl Runtime {
                 return Ok(());
             }
 
+            self.end_attempt(task_id, AttemptOutcome::Retried).await;
             info!(
                 task = %task_id,
                 attempt,
@@ -296,6 +355,8 @@ impl Runtime {
         }
 
         warn!(task = %task_id, error = %failure, "task failed");
+        self.end_attempt(task_id, AttemptOutcome::Failed(FailureKind::of(&failure)))
+            .await;
         self.transition_task(task_id, TaskState::Failed).await?;
         self.retry_counts.write().await.remove(&task_id);
         self.task_started_at.remove(&task_id);
@@ -333,6 +394,9 @@ impl Runtime {
 
     pub(super) async fn handle_invariant_failure(&mut self, task_id: TaskId, failure: SystemError) {
         error!(task = %task_id, error = %failure, "runtime invariant failure");
+        // WHY internal whatever the error: the runtime, not the task, broke.
+        self.end_attempt(task_id, AttemptOutcome::Failed(FailureKind::Internal))
+            .await;
         self.committing_tasks.remove(&task_id);
         if let Some(state) = self.task_state(task_id).await
             && !state.is_terminal()

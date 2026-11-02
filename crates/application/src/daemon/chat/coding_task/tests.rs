@@ -93,6 +93,7 @@ fn check(name: &str, status: ValidationStatus, message: Option<&str>) -> Validat
         status,
         is_hard: true,
         message: message.map(Into::into),
+        run: None,
     }
 }
 

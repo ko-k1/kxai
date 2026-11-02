@@ -204,6 +204,7 @@ mod tests {
             status: ValidationStatus::Skipped,
             is_hard: true,
             message: None,
+            run: None,
         }])
     }
 

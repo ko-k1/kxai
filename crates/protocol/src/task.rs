@@ -30,6 +30,70 @@ mod tests {
         assert_eq!(summary.verification, None);
         assert!(summary.checks.is_empty());
         assert_eq!(summary.verification_label(), "-");
+        assert_eq!(summary.timing, None);
+    }
+
+    fn retried_attempt() -> TaskAttempt {
+        let check = |name: &str, status: &str, duration_ms, timed_out| TaskCheckRun {
+            name: name.into(),
+            status: status.into(),
+            duration_ms,
+            timed_out,
+        };
+        TaskAttempt {
+            outcome: "retried".into(),
+            failure: None,
+            agent_ms: Some(41_230),
+            human_wait_ms: 0,
+            workflow_ms: Some(203_400),
+            checks: vec![
+                check("UTF-8", "passed", None, false),
+                check("TypeCheck", "passed", Some(63_100), false),
+                check("Lint", "failed", Some(20_050), false),
+                check("Tests", "failed", Some(120_000), true),
+            ],
+        }
+    }
+
+    #[test]
+    fn timing_field_names_are_pinned_and_empty_parts_are_left_out() {
+        let timing = TaskTiming {
+            queued_ms: Some(350),
+            attempts: vec![retried_attempt()],
+        };
+        let value = serde_json::to_value(&timing).unwrap();
+        assert_eq!(value["queued_ms"], 350);
+        let attempt = &value["attempts"][0];
+        assert_eq!(attempt["outcome"], "retried");
+        assert_eq!(attempt["agent_ms"], 41_230);
+        assert_eq!(attempt["workflow_ms"], 203_400);
+        assert!(attempt.get("failure").is_none());
+        assert!(attempt.get("human_wait_ms").is_none());
+        assert!(attempt["checks"][0].get("duration_ms").is_none());
+        assert!(attempt["checks"][0].get("timed_out").is_none());
+        assert_eq!(attempt["checks"][3]["timed_out"], true);
+        assert_eq!(serde_json::from_value::<TaskTiming>(value).unwrap(), timing);
+    }
+
+    #[test]
+    fn an_attempt_reads_as_one_line_naming_timed_checks() {
+        assert_eq!(
+            retried_attempt().line(),
+            "retried; agent 41.2s; workflow 203.4s: TypeCheck 63.1s, Lint 20.0s failed, \
+             Tests 120.0s timed out"
+        );
+        let waited = TaskAttempt {
+            outcome: "failed".into(),
+            failure: Some("deadline".into()),
+            agent_ms: Some(900),
+            human_wait_ms: 12_000,
+            ..TaskAttempt::default()
+        };
+        assert_eq!(
+            waited.line(),
+            "failed (deadline); agent 900ms (12.0s waiting for a human)"
+        );
+        assert_eq!(TaskTiming::default().queued_label(), "-");
     }
 
     #[test]
@@ -219,6 +283,11 @@ pub struct TaskSummary {
     /// AO2); absent when the daemon kept none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<TaskPlan>,
+    /// Where the task's time went: its queue wait and each attempt. Absent
+    /// before its first dispatch, or when the daemon restarted since
+    /// (timing lives in memory).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<TaskTiming>,
 }
 
 /// What the system's policy decided for a task: no model output.
@@ -293,6 +362,118 @@ impl TaskCheck {
             cut.push('…');
         }
         format!("{} ({})", self.status, cut.replace('\n', " "))
+    }
+}
+
+/// Where a task's time went.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskTiming {
+    /// From the task's creation to its first dispatch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued_ms: Option<u64>,
+    /// One per dispatch, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attempts: Vec<TaskAttempt>,
+}
+
+/// One dispatch of a task: its agent's run, then its workflow.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskAttempt {
+    /// `running`, `committed`, `retried`, `failed`, or `cancelled`.
+    pub outcome: String,
+    /// Why a failed attempt failed: `checks`, `deadline`, `budget`,
+    /// `agent`, `commit`, or `internal`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+    /// The agent's run, human waits included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_ms: Option<u64>,
+    /// The part of the agent's run spent waiting for a human.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub human_wait_ms: u64,
+    /// Validation, the completion gate, and the commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_ms: Option<u64>,
+    /// The checks the workflow ran, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<TaskCheckRun>,
+}
+
+/// One check of an attempt and how it ran.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskCheckRun {
+    pub name: String,
+    /// `passed`, `failed`, or `skipped`.
+    pub status: String,
+    /// Absent for checks computed in memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    /// Stopped at its time limit: the status says nothing about the change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timed_out: bool,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
+/// A duration as clients show it: milliseconds below a second, else
+/// seconds with one decimal.
+pub fn duration_label(ms: u64) -> String {
+    if ms < 1000 {
+        format!("{ms}ms")
+    } else {
+        format!("{}.{}s", ms / 1000, ms % 1000 / 100)
+    }
+}
+
+impl TaskTiming {
+    /// The queue wait for a status row, or `-` without one.
+    pub fn queued_label(&self) -> String {
+        self.queued_ms.map_or_else(|| "-".into(), duration_label)
+    }
+}
+
+impl TaskAttempt {
+    /// How every client shows the attempt: its outcome, then where its time
+    /// went, naming each timed check and any that did not pass.
+    pub fn line(&self) -> String {
+        let mut parts = vec![match &self.failure {
+            Some(failure) => format!("{} ({failure})", self.outcome),
+            None => self.outcome.clone(),
+        }];
+        if let Some(agent) = self.agent_ms {
+            let mut part = format!("agent {}", duration_label(agent));
+            if self.human_wait_ms > 0 {
+                part.push_str(&format!(
+                    " ({} waiting for a human)",
+                    duration_label(self.human_wait_ms)
+                ));
+            }
+            parts.push(part);
+        }
+        if let Some(workflow) = self.workflow_ms {
+            let checks: Vec<String> = self
+                .checks
+                .iter()
+                .filter_map(|check| {
+                    let duration = duration_label(check.duration_ms?);
+                    Some(if check.timed_out {
+                        format!("{} {duration} timed out", check.name)
+                    } else if check.status == "passed" {
+                        format!("{} {duration}", check.name)
+                    } else {
+                        format!("{} {duration} {}", check.name, check.status)
+                    })
+                })
+                .collect();
+            let mut part = format!("workflow {}", duration_label(workflow));
+            if !checks.is_empty() {
+                part.push_str(&format!(": {}", checks.join(", ")));
+            }
+            parts.push(part);
+        }
+        parts.join("; ")
     }
 }
 

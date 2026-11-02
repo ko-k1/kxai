@@ -91,6 +91,16 @@ pub(super) async fn task_status(
             .iter()
             .map(|check| vec![format!("Check {}", check.name), check.line()]),
     );
+    if let Some(timing) = &summary.timing {
+        rows.push(vec!["Queued".into(), timing.queued_label()]);
+        rows.extend(
+            timing
+                .attempts
+                .iter()
+                .enumerate()
+                .map(|(index, attempt)| vec![format!("Attempt {}", index + 1), attempt.line()]),
+        );
+    }
     Ok(format::render_table(&["Field", "Value"], &rows))
 }
 
@@ -130,7 +140,7 @@ pub(super) async fn retry_task(
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
-    use koteli_protocol::{TaskCheck, TaskPlan};
+    use koteli_protocol::{TaskAttempt, TaskCheck, TaskCheckRun, TaskPlan, TaskTiming};
 
     use crate::error::CliError;
 
@@ -220,6 +230,21 @@ mod tests {
                     reasons: vec!["one writable target".into()],
                     unresolved: Vec::new(),
                 }),
+                timing: Some(TaskTiming {
+                    queued_ms: Some(350),
+                    attempts: vec![TaskAttempt {
+                        outcome: "retried".into(),
+                        agent_ms: Some(41_230),
+                        workflow_ms: Some(203_400),
+                        checks: vec![TaskCheckRun {
+                            name: "Tests".into(),
+                            status: "failed".into(),
+                            duration_ms: Some(120_000),
+                            timed_out: true,
+                        }],
+                        ..TaskAttempt::default()
+                    }],
+                }),
             }],
             cancelled: Vec::new(),
             retried: Vec::new(),
@@ -305,6 +330,21 @@ mod tests {
         assert!(
             type_check.contains("skipped (no checkout xxx") && type_check.contains("…)"),
             "the message is on one line and cut: {type_check}"
+        );
+        assert!(row("Queued").contains("350ms"), "{status}");
+        assert!(
+            row("Attempt 1")
+                .contains("retried; agent 41.2s; workflow 203.4s: Tests 120.0s timed out"),
+            "{status}"
+        );
+        let status_json = task_status(&mut gateway, &task_id, OutputFormat::Json)
+            .await
+            .unwrap();
+        let status_json: serde_json::Value = serde_json::from_str(&status_json).unwrap();
+        assert_eq!(status_json["timing"]["attempts"][0]["outcome"], "retried");
+        assert_eq!(
+            status_json["timing"]["attempts"][0]["checks"][0]["timed_out"],
+            true
         );
         assert_eq!(
             cancel,

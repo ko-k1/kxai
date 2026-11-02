@@ -30,6 +30,9 @@ mod dispatch;
 mod lifecycle;
 mod outcome;
 mod submit;
+mod timing;
+
+pub use timing::{AttemptOutcome, AttemptTiming, FailureKind, TaskTiming};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RuntimeError {
@@ -78,9 +81,16 @@ pub struct RuntimeSnapshot {
     queued_count: usize,
     running_count: usize,
     checks: HashMap<TaskId, Vec<ValidationResult>>,
+    timing: HashMap<TaskId, TaskTiming>,
 }
 
 impl RuntimeSnapshot {
+    /// Where `task_id`'s time went so far; `None` before it was dispatched
+    /// or for a task this runtime never ran.
+    pub fn timing(&self, task_id: TaskId) -> Option<&TaskTiming> {
+        self.timing.get(&task_id)
+    }
+
     /// The checks the system ran on `task_id`'s latest validated attempt;
     /// empty when none ran.
     pub fn checks(&self, task_id: TaskId) -> &[ValidationResult] {
@@ -225,26 +235,38 @@ enum RuntimeCommand {
 }
 
 enum RuntimeOutcome {
-    AgentCompleted(AgentOutput),
+    AgentCompleted {
+        output: AgentOutput,
+        run: AgentRun,
+    },
     AgentFailed {
         task_id: TaskId,
         agent_id: AgentId,
         error: SystemError,
+        run: AgentRun,
     },
     WorkflowFinished {
         task_id: TaskId,
         agent_id: AgentId,
         result: Result<WorkflowResult, SystemError>,
+        elapsed: Duration,
     },
 }
 
 impl RuntimeOutcome {
     fn task_id(&self) -> TaskId {
         match self {
-            Self::AgentCompleted(output) => output.task_id,
+            Self::AgentCompleted { output, .. } => output.task_id,
             Self::AgentFailed { task_id, .. } | Self::WorkflowFinished { task_id, .. } => *task_id,
         }
     }
+}
+
+/// How long one agent ran, measured by the task that ran it.
+#[derive(Debug, Clone, Copy)]
+struct AgentRun {
+    elapsed: Duration,
+    human_wait: Duration,
 }
 
 pub struct Runtime {
@@ -265,6 +287,8 @@ pub struct Runtime {
     /// Each task's checks from its latest validated attempt: evidence the
     /// system recorded, kept as long as the task itself (ADR-0013, AO5).
     task_checks: Arc<RwLock<HashMap<TaskId, Vec<ValidationResult>>>>,
+    /// Where each task's time went, attempt by attempt.
+    task_timing: Arc<RwLock<HashMap<TaskId, TaskTiming>>>,
     agent_mailboxes: Arc<RwLock<HashMap<AgentId, mpsc::Sender<Message>>>>,
     task_started_at: HashMap<TaskId, Instant>,
     committing_tasks: HashSet<TaskId>,
@@ -323,7 +347,7 @@ mod tests {
     use crate::execution_plan::ExecutionPlan;
     use crate::message::Mailbox;
     use crate::task_policy::{ExecutionMode, ExecutionShape, ModeDecision};
-    use crate::validation::{ValidationResult, ValidationStatus};
+    use crate::validation::{CheckRun, ValidationResult, ValidationStatus};
 
     struct WaitingBehavior;
 
@@ -823,6 +847,7 @@ mod tests {
                     status: ValidationStatus::Failed,
                     is_hard: false,
                     message: Some("still broken".into()),
+                    run: None,
                 }],
                 is_fatal: false,
             })
@@ -868,12 +893,91 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_committed_task_records_its_queue_wait_agent_run_and_workflow() {
+        let typecheck = ValidationResult::passed("TypeCheck", true).with_run(CheckRun {
+            duration_ms: 63_000,
+            timed_out: false,
+        });
+        let workflow = Arc::new(ScriptedWorkflow::with_results(vec![Ok(
+            WorkflowResult::Committed {
+                commit: CommitId::new(),
+                checks: vec![typecheck.clone()],
+            },
+        )]));
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            workflow,
+            Arc::new(ImmediateFactory),
+        );
+        let api = runtime.handle();
+        let task = task();
+        let task_id = task.id;
+        let handle = tokio::spawn(async move { runtime.run().await });
+        assert!(api.snapshot().await.unwrap().timing(task_id).is_none());
+
+        api.submit_task(task).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Merged).await;
+
+        let snapshot = api.snapshot().await.unwrap();
+        let timing = snapshot.timing(task_id).unwrap();
+        assert!(timing.queued.is_some());
+        assert_eq!(timing.attempts.len(), 1);
+        let attempt = &timing.attempts[0];
+        assert_eq!(attempt.outcome, AttemptOutcome::Committed);
+        assert!(attempt.agent.is_some());
+        assert!(attempt.workflow.is_some());
+        assert_eq!(attempt.human_wait, Duration::ZERO);
+        assert_eq!(attempt.checks, vec![typecheck]);
+        stop_runtime(&api, handle).await;
+    }
+
+    #[tokio::test]
+    async fn a_retried_attempt_keeps_its_timed_out_check_and_the_next_one_commits() {
+        let timed_out =
+            ValidationResult::failed("Tests", false, "process timed out").with_run(CheckRun {
+                duration_ms: 120_000,
+                timed_out: true,
+            });
+        let workflow = Arc::new(ScriptedWorkflow::with_results(vec![Ok(
+            WorkflowResult::ValidationFailed {
+                results: vec![timed_out.clone()],
+                is_fatal: false,
+            },
+        )]));
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            workflow,
+            Arc::new(ImmediateFactory),
+        );
+        let api = runtime.handle();
+        let mut retried = task();
+        retried.budget.max_retries = 1;
+        let task_id = retried.id;
+        let handle = tokio::spawn(async move { runtime.run().await });
+
+        api.submit_task(retried).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Merged).await;
+
+        let snapshot = api.snapshot().await.unwrap();
+        let attempts = &snapshot.timing(task_id).unwrap().attempts;
+        assert_eq!(attempts.len(), 2);
+        assert_eq!(attempts[0].outcome, AttemptOutcome::Retried);
+        assert_eq!(attempts[0].checks, vec![timed_out]);
+        assert!(attempts[0].checks[0].timed_out());
+        assert_eq!(attempts[1].outcome, AttemptOutcome::Committed);
+        stop_runtime(&api, handle).await;
+    }
+
+    #[tokio::test]
     async fn the_snapshot_serves_the_checks_of_a_tasks_latest_validated_attempt() {
         let check = |name: &str, status| ValidationResult {
             check_name: name.into(),
             status,
             is_hard: true,
             message: (status != ValidationStatus::Passed).then(|| format!("{name} said so")),
+            run: None,
         };
         let passing = vec![
             check("TypeCheck", ValidationStatus::Passed),
@@ -1449,6 +1553,7 @@ mod tests {
                         status: ValidationStatus::Failed,
                         is_hard: false,
                         message: Some("broken".into()),
+                        run: None,
                     }],
                     is_fatal: matches!(self.end, AttemptEnd::Rejected),
                 });
@@ -1655,6 +1760,13 @@ mod tests {
 
         let snapshot = api.snapshot().await.unwrap();
         assert_eq!(snapshot.task(slow_id).unwrap().state, TaskState::Failed);
+        let attempts = &snapshot.timing(slow_id).unwrap().attempts;
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(
+            attempts[0].outcome,
+            AttemptOutcome::Failed(FailureKind::Deadline)
+        );
+        assert!(attempts[0].agent.unwrap() >= Duration::from_millis(900));
         stop_runtime(&api, handle).await;
     }
 
@@ -1686,9 +1798,12 @@ mod tests {
             failures[0],
             SystemError::Task(TaskError::Cancelled { .. })
         ));
+        let snapshot = api.snapshot().await.unwrap();
+        assert_eq!(snapshot.task(task_id).unwrap().state, TaskState::Cancelled);
+        // The agent finished after the cancel; its attempt stays cancelled.
         assert_eq!(
-            api.snapshot().await.unwrap().task(task_id).unwrap().state,
-            TaskState::Cancelled
+            snapshot.timing(task_id).unwrap().attempts[0].outcome,
+            AttemptOutcome::Cancelled
         );
         stop_runtime(&api, handle).await;
     }
@@ -1779,6 +1894,9 @@ mod tests {
         let snapshot = api.snapshot().await.unwrap();
         assert!(snapshot.running_agents().is_empty());
         assert_eq!(snapshot.agent_mailbox_count(), 0);
+        let attempt = &snapshot.timing(task_id).unwrap().attempts[0];
+        assert_eq!(attempt.outcome, AttemptOutcome::Failed(FailureKind::Agent));
+        assert!(attempt.workflow.is_none());
         stop_runtime(&api, handle).await;
     }
 
@@ -1842,6 +1960,7 @@ mod tests {
                 status: ValidationStatus::Failed,
                 is_hard: true,
                 message: Some("cannot continue".into()),
+                run: None,
             }],
             is_fatal: true,
         });

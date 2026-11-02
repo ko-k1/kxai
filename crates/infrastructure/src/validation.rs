@@ -7,7 +7,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use koteli_core::repository::{content_hash, is_reserved_repository_path};
 pub use koteli_core::validation::{
-    ValidationPipeline, ValidationReport, ValidationResult, ValidationStatus, WorkspaceView,
+    CheckRun, ValidationPipeline, ValidationReport, ValidationResult, ValidationStatus,
+    WorkspaceView,
 };
 use koteli_shared::error::SystemError;
 use koteli_shared::event::ChangeType;
@@ -15,7 +16,7 @@ use koteli_shared::task::Task;
 use tempfile::TempDir;
 use tokio::process::Command;
 
-use crate::process::{MAX_PROCESS_STREAM_BYTES, run_bounded_output};
+use crate::process::{MAX_PROCESS_STREAM_BYTES, ProcessError, run_bounded_output};
 use crate::project_path::is_reparse_point;
 
 const MAX_MATERIALIZED_FILE_BYTES: u64 = 16 * 1024 * 1024;
@@ -113,6 +114,7 @@ impl CommandValidationPipeline {
             .kill_on_drop(true)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        let started = std::time::Instant::now();
         let output = match run_bounded_output(
             command,
             self.config.timeout,
@@ -122,12 +124,17 @@ impl CommandValidationPipeline {
         {
             Ok(output) => output,
             Err(error) => {
-                return ValidationResult::failed(name, hard, error.to_string());
+                // WHY from the variant: whether a check ran out of time is
+                // data for retry decisions (S3), never read from its text.
+                let timed_out = matches!(error, ProcessError::Timeout(_));
+                return ValidationResult::failed(name, hard, error.to_string())
+                    .with_run(CheckRun::new(started.elapsed(), timed_out));
             }
         };
+        let run = CheckRun::new(started.elapsed(), false);
 
         if output.status.success() {
-            ValidationResult::passed(name, hard)
+            ValidationResult::passed(name, hard).with_run(run)
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let stdout = String::from_utf8_lossy(&output.stdout);
@@ -136,7 +143,7 @@ impl CommandValidationPipeline {
             } else {
                 stdout.lines().take(8).collect::<Vec<_>>().join("\n")
             };
-            ValidationResult::failed(name, hard, message)
+            ValidationResult::failed(name, hard, message).with_run(run)
         }
     }
 
@@ -782,6 +789,42 @@ mod tests {
             result.check_name != "TypeCheck" || result.status == ValidationStatus::Passed
         }));
         assert!(report.hashes_match(&workspace));
+        let typecheck = report
+            .results
+            .iter()
+            .find(|result| result.check_name == "TypeCheck")
+            .unwrap();
+        assert!(typecheck.run.is_some(), "{typecheck:?}");
+        assert!(!typecheck.timed_out());
+        // Checks computed in memory take no measurable time.
+        assert!(
+            report
+                .results
+                .iter()
+                .filter(|result| result.check_name != "TypeCheck")
+                .all(|result| result.run.is_none())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_check_stopped_at_its_limit_is_marked_timed_out() {
+        let project = rust_project();
+        let config = ValidationConfig {
+            timeout: Duration::from_millis(1),
+            ..typecheck_only()
+        };
+        let pipeline = CommandValidationPipeline::new(project.path().to_path_buf(), config);
+        let workspace = change(b"pub fn value() -> u8 { 2 }\n");
+
+        let report = pipeline.validate(&workspace, &task()).await.unwrap();
+
+        let typecheck = report
+            .results
+            .iter()
+            .find(|result| result.check_name == "TypeCheck")
+            .unwrap();
+        assert_eq!(typecheck.status, ValidationStatus::Failed);
+        assert!(typecheck.timed_out(), "{typecheck:?}");
     }
 
     #[tokio::test]

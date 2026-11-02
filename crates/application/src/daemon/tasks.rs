@@ -5,10 +5,15 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use koteli_core::repository::validate_workspace_path;
-use koteli_core::runtime::{RuntimeError, RuntimeHandle};
+use koteli_core::runtime::{
+    AttemptOutcome, AttemptTiming, FailureKind, RuntimeError, RuntimeHandle, TaskTiming,
+};
 use koteli_core::task_risk;
 use koteli_core::validation::{ValidationResult, ValidationStatus};
 use koteli_core::verification::assess;
+use koteli_protocol::{
+    TaskAttempt as WireAttempt, TaskCheckRun as WireCheckRun, TaskTiming as WireTiming,
+};
 use koteli_protocol::{TaskCheck, TaskPlan, TaskSummary};
 use koteli_shared::id::TaskId;
 use koteli_shared::task::{
@@ -62,14 +67,19 @@ pub trait RuntimeTaskApi: Send + Sync {
     async fn cancel_task(&self, task_id: TaskId) -> Result<(), RuntimeError>;
     async fn tasks(&self) -> Result<Vec<Task>, RuntimeError>;
 
-    /// Each task with the checks the runtime recorded for its last attempt,
-    /// from one snapshot; without a runtime that records checks, none.
-    async fn readings(&self) -> Result<Vec<(Task, Vec<ValidationResult>)>, RuntimeError> {
+    /// Each task with the checks the runtime recorded for its last attempt
+    /// and where its time went, from one snapshot; without a runtime that
+    /// records them, none.
+    async fn readings(&self) -> Result<Vec<TaskReading>, RuntimeError> {
         Ok(self
             .tasks()
             .await?
             .into_iter()
-            .map(|task| (task, Vec::new()))
+            .map(|task| TaskReading {
+                task,
+                checks: Vec::new(),
+                timing: None,
+            })
             .collect())
     }
 }
@@ -93,14 +103,27 @@ impl RuntimeTaskApi for RuntimeHandle {
             .collect())
     }
 
-    async fn readings(&self) -> Result<Vec<(Task, Vec<ValidationResult>)>, RuntimeError> {
+    async fn readings(&self) -> Result<Vec<TaskReading>, RuntimeError> {
         let snapshot = RuntimeHandle::snapshot(self).await?;
         Ok(snapshot
             .tasks()
             .values()
-            .map(|task| (task.clone(), snapshot.checks(task.id).to_vec()))
+            .map(|task| TaskReading {
+                task: task.clone(),
+                checks: snapshot.checks(task.id).to_vec(),
+                timing: snapshot.timing(task.id).cloned(),
+            })
             .collect())
     }
+}
+
+/// One task as the runtime recorded it.
+pub struct TaskReading {
+    pub task: Task,
+    /// The checks of its last validated attempt.
+    pub checks: Vec<ValidationResult>,
+    /// Where its time went; `None` before its first dispatch.
+    pub timing: Option<TaskTiming>,
 }
 
 #[derive(Clone)]
@@ -129,11 +152,13 @@ impl TaskService {
         self
     }
 
-    /// `task`'s summary with the plan the system compiled for it.
-    fn summary(&self, task: &Task, checks: &[ValidationResult]) -> TaskSummary {
+    /// The task's summary with the plan the system compiled for it and
+    /// where its time went.
+    fn summary(&self, reading: &TaskReading) -> TaskSummary {
         TaskSummary {
-            plan: self.plans.get(task.id).map(task_plan),
-            ..task_summary(task, checks)
+            plan: self.plans.get(reading.task.id).map(task_plan),
+            timing: reading.timing.as_ref().map(task_timing),
+            ..task_summary(&reading.task, &reading.checks)
         }
     }
 
@@ -145,7 +170,7 @@ impl TaskService {
             .map_err(|error| map_runtime_error("list tasks", error))?;
         let mut summaries: Vec<_> = readings
             .iter()
-            .map(|(task, checks)| self.summary(task, checks))
+            .map(|reading| self.summary(reading))
             .collect();
         summaries.sort_by(|left, right| {
             left.created_at
@@ -161,8 +186,8 @@ impl TaskService {
             .await
             .map_err(|error| map_runtime_error("get task", error))?
             .iter()
-            .find(|(task, _)| task.id == task_id)
-            .map(|(task, checks)| self.summary(task, checks))
+            .find(|reading| reading.task.id == task_id)
+            .map(|reading| self.summary(reading))
             .ok_or_else(|| DaemonApplicationError::NotFound(format!("task {task_id} not found")))
     }
 
@@ -340,17 +365,71 @@ fn task_summary(task: &Task, checks: &[ValidationResult]) -> TaskSummary {
             .iter()
             .map(|check| TaskCheck {
                 name: check.check_name.clone(),
-                status: match check.status {
-                    ValidationStatus::Passed => "passed",
-                    ValidationStatus::Failed => "failed",
-                    ValidationStatus::Skipped => "skipped",
-                }
-                .into(),
+                status: status_name(check.status).into(),
                 message: check.message.clone(),
             })
             .collect(),
         plan: None,
+        timing: None,
     }
+}
+
+fn status_name(status: ValidationStatus) -> &'static str {
+    match status {
+        ValidationStatus::Passed => "passed",
+        ValidationStatus::Failed => "failed",
+        ValidationStatus::Skipped => "skipped",
+    }
+}
+
+/// Where a task's time went, for clients.
+fn task_timing(timing: &TaskTiming) -> WireTiming {
+    WireTiming {
+        queued_ms: timing.queued.map(millis),
+        attempts: timing.attempts.iter().map(task_attempt).collect(),
+    }
+}
+
+fn task_attempt(attempt: &AttemptTiming) -> WireAttempt {
+    let (outcome, failure) = match attempt.outcome {
+        AttemptOutcome::Running => ("running", None),
+        AttemptOutcome::Committed => ("committed", None),
+        AttemptOutcome::Retried => ("retried", None),
+        AttemptOutcome::Cancelled => ("cancelled", None),
+        AttemptOutcome::Failed(kind) => (
+            "failed",
+            Some(match kind {
+                FailureKind::Checks => "checks",
+                FailureKind::Deadline => "deadline",
+                FailureKind::Budget => "budget",
+                FailureKind::Agent => "agent",
+                FailureKind::Commit => "commit",
+                FailureKind::Internal => "internal",
+            }),
+        ),
+    };
+    WireAttempt {
+        outcome: outcome.into(),
+        failure: failure.map(str::to_owned),
+        agent_ms: attempt.agent.map(millis),
+        human_wait_ms: millis(attempt.human_wait),
+        workflow_ms: attempt.workflow.map(millis),
+        checks: attempt
+            .checks
+            .iter()
+            .map(|check| WireCheckRun {
+                name: check.check_name.clone(),
+                status: status_name(check.status).into(),
+                duration_ms: check.run.map(|run| run.duration_ms),
+                timed_out: check.timed_out(),
+            })
+            .collect(),
+    }
+}
+
+/// Whole milliseconds, saturating only past half a billion years.
+fn millis(duration: std::time::Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// The system's decision for clients, without the gateway's rationale:
@@ -621,5 +700,61 @@ mod tests {
         );
         assert_eq!((quiet.risk, quiet.verification), (None, None));
         assert!(quiet.checks.is_empty());
+        assert_eq!(quiet.timing, None);
+    }
+
+    #[test]
+    fn timing_reaches_clients_in_milliseconds_with_named_outcomes() {
+        use koteli_core::validation::CheckRun;
+        use std::time::Duration;
+
+        let timing = TaskTiming {
+            queued: Some(Duration::from_millis(350)),
+            attempts: vec![
+                AttemptTiming {
+                    agent: Some(Duration::from_millis(41_230)),
+                    human_wait: Duration::ZERO,
+                    workflow: Some(Duration::from_millis(203_400)),
+                    checks: vec![
+                        ValidationResult::passed("UTF-8", true),
+                        ValidationResult::failed("Tests", false, "process timed out").with_run(
+                            CheckRun {
+                                duration_ms: 120_000,
+                                timed_out: true,
+                            },
+                        ),
+                    ],
+                    outcome: AttemptOutcome::Retried,
+                },
+                AttemptTiming {
+                    agent: Some(Duration::from_secs(2)),
+                    human_wait: Duration::from_secs(1),
+                    workflow: None,
+                    checks: Vec::new(),
+                    outcome: AttemptOutcome::Failed(FailureKind::Deadline),
+                },
+            ],
+        };
+
+        let wire = task_timing(&timing);
+
+        assert_eq!(wire.queued_ms, Some(350));
+        let retried = &wire.attempts[0];
+        assert_eq!(
+            (retried.outcome.as_str(), retried.failure.as_deref()),
+            ("retried", None)
+        );
+        assert_eq!(
+            (retried.agent_ms, retried.workflow_ms),
+            (Some(41_230), Some(203_400))
+        );
+        assert_eq!(retried.checks[0].duration_ms, None);
+        assert_eq!(retried.checks[1].duration_ms, Some(120_000));
+        assert!(retried.checks[1].timed_out);
+        assert_eq!(retried.checks[1].status, "failed");
+        let failed = &wire.attempts[1];
+        assert_eq!(failed.outcome, "failed");
+        assert_eq!(failed.failure.as_deref(), Some("deadline"));
+        assert_eq!(failed.human_wait_ms, 1_000);
     }
 }

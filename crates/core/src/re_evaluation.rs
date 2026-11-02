@@ -124,6 +124,7 @@ mod tests {
             status: ValidationStatus::Failed,
             is_hard: true,
             message: Some(message.into()),
+            run: None,
         }
     }
 

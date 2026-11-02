@@ -26,6 +26,7 @@ impl Runtime {
             self.handle_invariant_failure(task_id, error).await;
             return Err(runtime_error);
         }
+        self.end_attempt(task_id, AttemptOutcome::Cancelled).await;
 
         let agents = self.remove_agents_for_task(task_id).await;
         Self::signal_shutdown_to(&agents);
