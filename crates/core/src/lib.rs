@@ -4,6 +4,7 @@ pub mod chat;
 pub mod completion_gate;
 pub mod dispute;
 pub mod event;
+pub mod execution;
 pub mod execution_plan;
 pub mod handoff;
 pub mod memory;
