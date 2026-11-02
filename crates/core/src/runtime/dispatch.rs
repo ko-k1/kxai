@@ -28,6 +28,17 @@ impl Runtime {
         self.task_started_at
             .entry(task_id)
             .or_insert_with(Instant::now);
+        // WHY zero for a creation time ahead of this clock: the wait is
+        // a measurement, and a skewed clock must not invent one.
+        let queued = (Utc::now() - task.created_at)
+            .to_std()
+            .unwrap_or(Duration::ZERO);
+        self.task_timing
+            .write()
+            .await
+            .entry(task_id)
+            .or_default()
+            .begin_attempt(queued);
 
         let mut mailbox = Mailbox::new(agent_id);
         self.running_agents.write().await.insert(agent_id, task_id);
@@ -63,11 +74,20 @@ impl Runtime {
         // runtime's only task, so every ready task stalled cancel, snapshot
         // and submit in turn; failures still arrive as ordinary outcomes.
         self.agent_tasks.spawn(async move {
-            let deadline = Instant::now() + remaining;
+            let started = Instant::now();
+            let deadline = started + remaining;
+            // Time the agent spends waiting for a human (steering) does not
+            // count against its deadline.
+            let wait_clock = mailbox.wait_clock();
+            let run = || AgentRun {
+                elapsed: started.elapsed(),
+                human_wait: wait_clock.waited(),
+            };
             let timed_out = || RuntimeOutcome::AgentFailed {
                 task_id,
                 agent_id,
                 error: SystemError::Task(TaskError::Timeout(remaining)),
+                run: run(),
             };
             let outcome = match tokio::time::timeout_at(
                 deadline,
@@ -82,6 +102,7 @@ impl Runtime {
                     error: SystemError::Agent(AgentError::SpawnFailed(format!(
                         "behavior creation failed: {error}"
                     ))),
+                    run: run(),
                 },
                 Ok(Ok(behavior)) => {
                     // WHY before executing: the agent submits children only
@@ -107,16 +128,14 @@ impl Runtime {
                             registered.insert(agent_id, authority.clone());
                         }
                     }
-                    // Time the agent spends waiting for a human (steering)
-                    // does not count against its deadline.
-                    let wait_clock = mailbox.wait_clock();
                     let execution = behavior.execute(&mut mailbox, &event_bus);
                     match wait_clock.run_until(deadline, execution).await {
-                        Some(Ok(output)) => RuntimeOutcome::AgentCompleted(output),
+                        Some(Ok(output)) => RuntimeOutcome::AgentCompleted { output, run: run() },
                         Some(Err(error)) => RuntimeOutcome::AgentFailed {
                             task_id,
                             agent_id,
                             error,
+                            run: run(),
                         },
                         None => timed_out(),
                     }

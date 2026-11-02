@@ -110,6 +110,7 @@ mod tests {
             status,
             is_hard: true,
             message: None,
+            run: None,
         }])
     }
 

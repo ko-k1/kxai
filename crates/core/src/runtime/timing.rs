@@ -1,0 +1,185 @@
+//! Where each task's time goes, attempt by attempt.
+//!
+//! The runtime records this while it runs a task and decides nothing from
+//! it: it is the baseline later changes are measured against.
+
+use std::time::Duration;
+
+use koteli_shared::error::{SystemError, TaskError};
+
+use crate::validation::ValidationResult;
+
+/// One task's queue wait and attempts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskTiming {
+    /// From the task's creation to its first dispatch.
+    pub queued: Option<Duration>,
+    /// One per dispatch, in order.
+    pub attempts: Vec<AttemptTiming>,
+}
+
+/// One dispatch of a task: its agent's run, then its workflow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttemptTiming {
+    /// The agent's run, from dispatch to its outcome, human waits included.
+    pub agent: Option<Duration>,
+    /// The part of the agent's run spent waiting for a human, which is not
+    /// charged to the task's deadline.
+    pub human_wait: Duration,
+    /// Validation, the completion gate, and the commit.
+    pub workflow: Option<Duration>,
+    /// The checks the workflow ran, each with how it ran.
+    pub checks: Vec<ValidationResult>,
+    /// How the attempt ended, or `Running` while it has not.
+    pub outcome: AttemptOutcome,
+}
+
+/// How an attempt ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttemptOutcome {
+    /// The agent or the workflow is still at work.
+    Running,
+    /// The change was validated and committed.
+    Committed,
+    /// Validation failed softly and the task runs again.
+    Retried,
+    /// The task failed on this attempt.
+    Failed(FailureKind),
+    /// The task was cancelled during this attempt.
+    Cancelled,
+}
+
+/// What ended a failed attempt, read from the error's type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureKind {
+    /// Validation failed: a hard check, or soft checks after the last retry.
+    Checks,
+    /// The task's time ran out.
+    Deadline,
+    /// The task's token budget ran out.
+    Budget,
+    /// The agent or its model failed, or the agent broke its permissions.
+    Agent,
+    /// The repository refused the commit.
+    Commit,
+    /// Anything else, including broken runtime invariants.
+    Internal,
+}
+
+impl FailureKind {
+    /// The kind of `error`, from its variant, never its text.
+    pub fn of(error: &SystemError) -> Self {
+        match error {
+            SystemError::Task(
+                TaskError::ValidationFailed { .. } | TaskError::RetryExhausted { .. },
+            ) => Self::Checks,
+            SystemError::Task(TaskError::Timeout(_)) | SystemError::Timeout { .. } => {
+                Self::Deadline
+            }
+            SystemError::Task(TaskError::BudgetExceeded { .. }) => Self::Budget,
+            SystemError::Agent(_) | SystemError::LLM(_) | SystemError::Capability(_) => Self::Agent,
+            SystemError::Repository(_) => Self::Commit,
+            _ => Self::Internal,
+        }
+    }
+}
+
+impl TaskTiming {
+    /// Start an attempt; the first one also records how long the task
+    /// waited to be dispatched.
+    pub(super) fn begin_attempt(&mut self, queued: Duration) {
+        if self.attempts.is_empty() {
+            self.queued = Some(queued);
+        }
+        self.attempts.push(AttemptTiming {
+            agent: None,
+            human_wait: Duration::ZERO,
+            workflow: None,
+            checks: Vec::new(),
+            outcome: AttemptOutcome::Running,
+        });
+    }
+
+    /// The attempt still running, if any.
+    pub(super) fn running(&mut self) -> Option<&mut AttemptTiming> {
+        self.attempts
+            .last_mut()
+            .filter(|attempt| attempt.outcome == AttemptOutcome::Running)
+    }
+
+    /// End the running attempt with `outcome`.
+    ///
+    /// INVARIANT: an ended attempt keeps its outcome, so a late agent
+    /// outcome cannot turn a cancelled attempt into a failed one.
+    pub(super) fn end(&mut self, outcome: AttemptOutcome) {
+        if let Some(attempt) = self.running() {
+            attempt.outcome = outcome;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use koteli_shared::error::{AgentError, RepoError};
+    use std::path::PathBuf;
+
+    #[test]
+    fn the_first_attempt_records_the_queue_wait_and_later_ones_keep_it() {
+        let mut timing = TaskTiming::default();
+        timing.begin_attempt(Duration::from_millis(40));
+        timing.end(AttemptOutcome::Retried);
+        timing.begin_attempt(Duration::from_millis(900));
+
+        assert_eq!(timing.queued, Some(Duration::from_millis(40)));
+        assert_eq!(timing.attempts.len(), 2);
+        assert_eq!(timing.attempts[0].outcome, AttemptOutcome::Retried);
+        assert_eq!(timing.attempts[1].outcome, AttemptOutcome::Running);
+    }
+
+    #[test]
+    fn an_ended_attempt_keeps_its_outcome() {
+        let mut timing = TaskTiming::default();
+        timing.begin_attempt(Duration::ZERO);
+        timing.end(AttemptOutcome::Cancelled);
+        timing.end(AttemptOutcome::Failed(FailureKind::Agent));
+
+        assert_eq!(timing.attempts[0].outcome, AttemptOutcome::Cancelled);
+        assert!(timing.running().is_none());
+    }
+
+    #[test]
+    fn failure_kinds_come_from_the_error_type() {
+        let cases = [
+            (
+                SystemError::Task(TaskError::ValidationFailed {
+                    reasons: vec!["Tests: failed".into()],
+                    is_fatal: true,
+                }),
+                FailureKind::Checks,
+            ),
+            (
+                SystemError::Task(TaskError::Timeout(Duration::from_secs(1))),
+                FailureKind::Deadline,
+            ),
+            (
+                SystemError::Agent(AgentError::SpawnFailed("no model".into())),
+                FailureKind::Agent,
+            ),
+            (
+                SystemError::Repository(RepoError::MergeConflict {
+                    path: PathBuf::from("src/lib.rs"),
+                    details: "changed since read".into(),
+                }),
+                FailureKind::Commit,
+            ),
+            (
+                SystemError::Internal("broken".into()),
+                FailureKind::Internal,
+            ),
+        ];
+        for (error, kind) in cases {
+            assert_eq!(FailureKind::of(&error), kind, "{error}");
+        }
+    }
+}

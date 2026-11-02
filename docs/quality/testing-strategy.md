@@ -69,6 +69,15 @@ as terminal gap; exact proposed bytes materialized and hash-bound. Model/human
 escalation, semantic-conflict arbitration, resource domains, and deadlock
 detection are not current integration contracts.
 
+The validation corpus (`crates/infrastructure/tests/validation_corpus.rs`)
+runs the real `CommandValidationPipeline` with real cargo on a fixture crate
+with no dependencies, so it builds offline in seconds. Each scenario pins a
+`TypeCheck` and `Tests` verdict: a valid change, a compile error, a failing
+unit test, a deleted test file, a renamed module, a module deleted while still
+declared, and a build script change. The last four would pass or fail wrongly
+if a build reused stale files or outputs, so any faster validation path must
+keep every verdict. `-- --nocapture` prints each check's duration.
+
 ### Level 3: AI Quality Evaluation (Manual / Not in CI)
 
 Real-provider quality is future/manual work, never checked-in automation or

@@ -140,9 +140,14 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 |-----------|--------|---------|
 | Lifecycle model (R1) | 🟡 Partial | `koteli_core::execution::LifecycleState` validates ten states and their transitions; the runtime does not drive it yet. |
 | Execution snapshots and store (R1) | 🟡 Partial | `ExecutionSnapshot` (version 1) and `FileExecutionStore` under `~/.koteli/runtime/<project-hash>/` exist and are tested; nothing writes snapshots yet. |
-| Runtime-driven lifecycle and suspension (R2) | ⚪ Design | Agents are in-memory futures; a parent waiting on children only yields its scheduler slot. |
-| Execution slices for the code worker (R3) | ⚪ Design | A worker's conversation lives only in its tool loop. |
-| Restart recovery (R4) | ⚪ Design | A daemon restart loses every running task. |
+| Per-task timing (S1) | 🟢 Done | The runtime records each task's queue wait and, per attempt, its agent run, human wait, workflow time, every check's duration and timeout, and how it ended; `task.get`/`task.list` carry it and `koteli-cli task status` shows it. The TUI and GUI do not show it yet. In memory only. |
+| Validation corpus (S1) | 🟢 Done | Seven real-cargo scenarios pin `TypeCheck` and `Tests` verdicts, including the ones a stale build would get wrong (`crates/infrastructure/tests/validation_corpus.rs`). |
+| Explicit waits, resource queue, overlapping writes (S2) | ⚪ Design | Validation and a human's gate answer are charged to the task's deadline; overlapping tasks collide at commit (`MergeConflict`) and the later one fails. |
+| Warm validation and incomplete checks (S3) | ⚪ Design | Every validation is a cold build in a temp dir; a check that times out counts as failed, so a soft one retries the whole agent run. |
+| Worker type-check tool (S4) | ⚪ Design | Workers have no way to compile their change; a compile error ends the task. |
+| Concurrent safe tool calls (S5) | ⚪ Design | Tool calls in one turn run one after another, so two delegations in one chat turn run in sequence. |
+| Ordered plan steps (S6) | ⚪ Design | Coupled targets are merged into one step; steps cannot wait for each other. |
+| Runtime-driven lifecycle, execution slices, restart recovery (S2, S7) | ⚪ Design | Agents are in-memory futures; a parent waiting on children only yields its scheduler slot; a daemon restart loses every running task. |
 | Input messages, deduplication, async tool dispatch, mailboxes, distributed runtime | ⚪ Design | Not planned yet. |
 
 ## Workflow Pipeline (aspirational: docs/core/workflow.md)

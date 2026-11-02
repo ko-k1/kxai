@@ -8,7 +8,7 @@ use koteli_core::completion_gate::{
 use koteli_core::repository::{Repository, enforce_task_scope};
 use koteli_core::task_risk::assess_changes;
 use koteli_core::validation::{
-    ValidationPipeline, ValidationResult, ValidationStatus, WorkspaceView,
+    CheckRun, ValidationPipeline, ValidationResult, ValidationStatus, WorkspaceView,
 };
 use koteli_core::verification::assess;
 pub use koteli_core::workflow::{WorkflowDriver, WorkflowResult};
@@ -134,7 +134,11 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         let mut checks = report.results;
         let verification = assess(&checks);
         if needs_approval(task, &verification) {
+            let asked = std::time::Instant::now();
             let decision = self.completion.decide(task, &verification, &checks).await;
+            // WHY measured: the human's answer is part of the workflow's
+            // time, and S1's baseline must show it apart from validation.
+            let decided_in = asked.elapsed();
             let state = verification.state;
             let (status, message) = match decision {
                 GateDecision::Approved { by } => {
@@ -158,6 +162,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
                 status,
                 is_hard: true,
                 message: Some(message),
+                run: Some(CheckRun::new(decided_in, false)),
             });
             // WHY fatal: a retry would reach the same gate with the same
             // checks, and the human already answered.

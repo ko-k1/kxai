@@ -105,6 +105,16 @@ every result it was accepted on, skipped ones included. The runtime keeps each
 task's results from its latest validated attempt and serves them as
 `RuntimeSnapshot::checks`; the delegation report quotes them.
 
+Each Cargo check records how long its command ran and whether it was stopped
+at its time limit (`ValidationResult::run`, read from the process error's
+type, never its text). A timed-out check is still reported as `Failed`, so it
+feeds retries exactly as before; the record only makes it visible. Checks
+computed in memory carry no run. Every check gets a fresh build directory
+inside the copied workspace, so each validation is a cold build: on this
+repository a cold `cargo check` took about 63 s and a cold
+`cargo test --no-run` 120 s, against a 120 s limit per check (measured
+2026-11-02, 16 cores).
+
 Between an accepted validation and the commit, a task whose risk is high and
 whose checks assess below `VERIFIED` asks the driver's `CompletionGate`
 (`koteli_core::completion_gate`). An approval adds a passed `CompletionGate`
@@ -112,6 +122,9 @@ result naming the approver and commits; a refusal adds a failed hard one with
 the reason and returns a fatal `ValidationFailed`, so no retry asks again. A
 driver built without a gate refuses (`RefuseAll`); the daemon's gate asks the
 human whose chat delegated the task ([adaptive orchestration](adaptive-orchestration.md#what-exists-today)).
+The `CompletionGate` result records how long the human took to answer. The
+workflow runs under the task's remaining time, so that answer and every
+check are charged to the task's deadline.
 
 The daemon wraps the validation pipeline in `ReviewingPipeline`: once the
 checks above accept a high-risk change, it adds a `Review` result from an
