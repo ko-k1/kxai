@@ -46,6 +46,41 @@ pub struct EventStream {
     pub(crate) endpoint: DaemonEndpoint,
     /// Bytes read from `stream` that do not yet form a whole frame.
     read_buf: Vec<u8>,
+    /// Event frames skipped because this client does not know their event.
+    skipped_events: u64,
+}
+
+/// A frame read from the stream, before its subscription id is checked.
+enum Incoming {
+    Frame(SubscriptionFrame),
+    /// A well-formed event frame whose event this client cannot decode: one
+    /// a newer daemon added.
+    UnknownEvent {
+        subscription_id: u64,
+        cursor: u64,
+    },
+}
+
+/// The envelope of an event frame, without decoding its event.
+#[derive(serde::Deserialize)]
+struct EventEnvelope {
+    subscription_id: u64,
+    #[serde(default)]
+    cursor: u64,
+    // WHY decoded though unread: a frame must still look like an event
+    // record to be skipped as one.
+    #[serde(rename = "event")]
+    _event: RecordEnvelope,
+}
+
+#[derive(serde::Deserialize)]
+struct RecordEnvelope {
+    #[serde(rename = "id")]
+    _id: koteli_shared::id::EventId,
+    #[serde(rename = "timestamp")]
+    _timestamp: String,
+    #[serde(rename = "event")]
+    _event: Value,
 }
 
 impl EventStream {
@@ -65,7 +100,14 @@ impl EventStream {
             pending_frames: VecDeque::new(),
             endpoint,
             read_buf: Vec::new(),
+            skipped_events: 0,
         }
+    }
+
+    /// How many event frames this stream skipped because their event is
+    /// one this client does not know.
+    pub fn skipped_events(&self) -> u64 {
+        self.skipped_events
     }
 
     pub fn endpoint(&self) -> &DaemonEndpoint {
@@ -103,13 +145,27 @@ impl EventStream {
     /// Cancel-safe: dropping the future mid-frame keeps the bytes read so far,
     /// so it can race other work in `tokio::select!`.
     pub async fn recv(&mut self) -> Result<Option<EventFrame>, ClientError> {
-        let frame = match self.pending_frames.pop_front() {
-            Some(frame) => Some(frame),
-            None => self
-                .next_value()
-                .await?
-                .map(Self::decode_frame)
-                .transpose()?,
+        let frame = loop {
+            let incoming = match self.pending_frames.pop_front() {
+                Some(frame) => Some(Incoming::Frame(frame)),
+                None => self
+                    .next_value()
+                    .await?
+                    .map(Self::decode_frame)
+                    .transpose()?,
+            };
+            match incoming {
+                Some(Incoming::Frame(frame)) => break Some(frame),
+                Some(Incoming::UnknownEvent {
+                    subscription_id,
+                    cursor,
+                }) => {
+                    self.validate_subscription_id(subscription_id)?;
+                    self.skip_unknown_event(cursor);
+                    self.last_cursor = Some(cursor);
+                }
+                None => break None,
+            }
         };
         match frame {
             Some(SubscriptionFrame::Event(frame)) => {
@@ -146,6 +202,11 @@ impl EventStream {
             if let Ok(frame) = serde_json::from_value::<SubscriptionFrame>(value.clone()) {
                 self.validate_frame_subscription_id(&frame)?;
                 self.pending_frames.push_back(frame);
+                continue;
+            }
+            if let Ok(envelope) = serde_json::from_value::<EventEnvelope>(value.clone()) {
+                self.validate_subscription_id(envelope.subscription_id)?;
+                self.skip_unknown_event(envelope.cursor);
                 continue;
             }
 
@@ -213,13 +274,34 @@ impl EventStream {
         Ok(Some(value))
     }
 
-    fn decode_frame(value: serde_json::Value) -> Result<SubscriptionFrame, ClientError> {
-        serde_json::from_value(value).map_err(|_| {
-            ProtocolViolation::UnexpectedFrame {
-                expected: "subscription event or gap",
-            }
-            .into()
-        })
+    /// Decode a frame. WHY an event this client does not know is skipped,
+    /// not an error: a daemon adds event variants over time, and one new
+    /// variant must not end every older client's subscription. Everything
+    /// around the event stays strict.
+    fn decode_frame(value: serde_json::Value) -> Result<Incoming, ClientError> {
+        if let Ok(frame) = serde_json::from_value::<SubscriptionFrame>(value.clone()) {
+            return Ok(Incoming::Frame(frame));
+        }
+        serde_json::from_value::<EventEnvelope>(value)
+            .map(|envelope| Incoming::UnknownEvent {
+                subscription_id: envelope.subscription_id,
+                cursor: envelope.cursor,
+            })
+            .map_err(|_| {
+                ProtocolViolation::UnexpectedFrame {
+                    expected: "subscription event or gap",
+                }
+                .into()
+            })
+    }
+
+    fn skip_unknown_event(&mut self, cursor: u64) {
+        self.skipped_events += 1;
+        tracing::warn!(
+            subscription = self.subscription_id,
+            cursor,
+            "skipped an event this client does not know"
+        );
     }
 
     fn validate_frame_subscription_id(&self, frame: &SubscriptionFrame) -> Result<(), ClientError> {
@@ -326,6 +408,81 @@ mod tests {
         assert!(gap.resync_required);
         let resynced = SubscriptionCheckpoint::after_resync(SubscribeFilter::all(), &gap);
         assert_eq!(resynced.next_cursor, 40);
+        send.await.unwrap();
+    }
+
+    /// An event frame carrying a variant this build does not know.
+    fn future_event_frame(subscription_id: u64, cursor: u64) -> Value {
+        let mut frame = serde_json::to_value(SubscriptionFrame::Event(Box::new(EventFrame {
+            subscription_id,
+            cursor,
+            event: record(),
+        })))
+        .unwrap();
+        frame["event"]["event"] = serde_json::json!({ "AgentFromTheFuture": { "id": 1 } });
+        frame
+    }
+
+    #[tokio::test]
+    async fn an_event_this_client_does_not_know_is_skipped_not_fatal() {
+        let (mut stream, mut server) = connected_stream(4, 22).await;
+        let send = tokio::spawn(async move {
+            connection::send_frame(&mut server, &future_event_frame(4, 22))
+                .await
+                .unwrap();
+            connection::send_frame(
+                &mut server,
+                &SubscriptionFrame::Event(Box::new(EventFrame {
+                    subscription_id: 4,
+                    cursor: 23,
+                    event: record(),
+                })),
+            )
+            .await
+            .unwrap();
+        });
+
+        let event = stream.recv().await.unwrap().unwrap();
+        assert_eq!(event.cursor, 23);
+        assert_eq!(stream.skipped_events(), 1);
+        assert_eq!(stream.checkpoint().next_cursor, 24);
+        send.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_unknown_event_for_another_subscription_is_still_a_violation() {
+        let (mut stream, mut server) = connected_stream(4, 22).await;
+        let send = tokio::spawn(async move {
+            connection::send_frame(&mut server, &future_event_frame(9, 22))
+                .await
+                .unwrap();
+        });
+
+        let error = stream.recv().await.unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ClientError::ProtocolViolation(ProtocolViolation::SubscriptionIdMismatch { .. })
+            ),
+            "{error:?}"
+        );
+        send.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_frame_that_is_no_event_record_stays_a_violation() {
+        let (mut stream, mut server) = connected_stream(4, 22).await;
+        let send = tokio::spawn(async move {
+            connection::send_frame(
+                &mut server,
+                &serde_json::json!({ "subscription_id": 4, "cursor": 22, "event": { "kind": 1 } }),
+            )
+            .await
+            .unwrap();
+        });
+
+        assert!(stream.recv().await.is_err());
+        assert_eq!(stream.skipped_events(), 0);
         send.await.unwrap();
     }
 
