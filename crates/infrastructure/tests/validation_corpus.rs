@@ -12,6 +12,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
+use koteli_core::message::WaitClock;
 use koteli_core::repository::content_hash;
 use koteli_infrastructure::validation::{
     CommandValidationPipeline, ValidationConfig, ValidationPipeline, ValidationStatus,
@@ -113,6 +114,7 @@ fn config() -> ValidationConfig {
         // WHY off: the scope check reads the task's targets, not cargo.
         run_semantic: false,
         timeout: Duration::from_secs(120),
+        cold_timeout: Duration::from_secs(900),
     }
 }
 
@@ -228,10 +230,29 @@ fn status_of(
 async fn every_scenario_keeps_its_verdict_and_reports_its_timing() {
     let root = fixture();
     let pipeline = CommandValidationPipeline::new(root.path().to_path_buf(), config());
+    run_corpus(&root, &pipeline).await;
+}
+
+/// The same scenarios, in order, through one warm slot: every build after
+/// the first reuses the last one's checkout and outputs, which is where a
+/// stale file or output would change a verdict.
+#[tokio::test]
+async fn every_scenario_keeps_its_verdict_in_one_warm_slot() {
+    let root = fixture();
+    let slot = tempfile::tempdir().unwrap();
+    let pipeline = CommandValidationPipeline::new(root.path().to_path_buf(), config())
+        .with_warm_slot(slot.path());
+    run_corpus(&root, &pipeline).await;
+}
+
+async fn run_corpus(root: &tempfile::TempDir, pipeline: &CommandValidationPipeline) {
     let started = Instant::now();
     for scenario in scenarios() {
         let workspace = WorkspaceView::try_new(scenario.changes).unwrap();
-        let report = pipeline.validate(&workspace, &task()).await.unwrap();
+        let report = pipeline
+            .validate(&workspace, &task(), &WaitClock::default())
+            .await
+            .unwrap();
         for result in &report.results {
             let timing = result.run.map_or_else(
                 || "-".to_owned(),

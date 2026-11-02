@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use koteli_core::chat::{ChatEvent, ConfirmationAction};
 use koteli_core::event::EventBus;
+use koteli_core::message::WaitClock;
 use koteli_core::model::{Conversation, MessageRole, Response, SamplingBackend, ToolCall};
 use koteli_core::repository::Repository;
 use koteli_core::runtime::Runtime;
@@ -518,8 +519,11 @@ impl ValidationPipeline for SimulatedTypeCheck {
         &self,
         workspace: &WorkspaceView,
         task: &Task,
+        waits: &WaitClock,
     ) -> Result<ValidationReport, SystemError> {
-        let mut report = BaselineValidationPipeline.validate(workspace, task).await?;
+        let mut report = BaselineValidationPipeline
+            .validate(workspace, task, waits)
+            .await?;
         let (Some(a), Some(b)) = (
             self.content(workspace, "src/a.rs").await,
             self.content(workspace, "src/b.rs").await,

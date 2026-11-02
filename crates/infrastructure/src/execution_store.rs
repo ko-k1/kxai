@@ -39,11 +39,7 @@ impl FileExecutionStore {
     /// The caller passes the project root in the canonical form it uses
     /// everywhere else: two spellings of one root get two stores.
     pub fn for_project(koteli_home: &Path, project_root: &Path) -> Self {
-        Self::new(
-            koteli_home
-                .join(RUNTIME_DIR)
-                .join(project_key(project_root)),
-        )
+        Self::new(project_runtime_dir(koteli_home, project_root))
     }
 
     /// Where this store keeps its files.
@@ -168,6 +164,15 @@ impl ExecutionStore for FileExecutionStore {
             Err(error) => Err(io("removing a snapshot", &path, error)),
         }
     }
+}
+
+/// Where koteli keeps runtime state for `project_root` inside the user's
+/// `koteli_home`: `runtime/<project-hash>`. Snapshots and validation slots
+/// live under it.
+pub fn project_runtime_dir(koteli_home: &Path, project_root: &Path) -> PathBuf {
+    koteli_home
+        .join(RUNTIME_DIR)
+        .join(project_key(project_root))
 }
 
 /// The directory name for `project_root`: a short hash of its bytes.

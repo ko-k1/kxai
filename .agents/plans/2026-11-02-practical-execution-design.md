@@ -1,6 +1,6 @@
 # Practical execution: measured waits, warm validation, and pause points
 
-Status: in progress (S1, S2a, S2b done; S3 next) — 2026-11-02. Supersedes the deleted R2 draft.
+Status: in progress (S1, S2a, S2b, S3a done; S3b next) — 2026-11-02. Supersedes the deleted R2 draft.
 Builds on ADR-0014 R1 (PR #105, merged). One slice per session; the
 decisions below were all agreed on 2026-11-02.
 
@@ -324,6 +324,29 @@ driver marks the wait while the gate asks.
 A failing agent that was waiting first returns to `running` (its wait
 ended), since the lifecycle has no `waiting -> failed` edge.
 
+## S3 split
+
+### S3a plan: warm validation slot
+
+| File | Change |
+|---|---|
+| `crates/core/src/message.rs` | `HumanWaitClock` becomes `WaitClock` (it now marks slot waits too), `HumanWait` becomes `WaitGuard`; deprecated aliases for one release |
+| `crates/core/src/validation.rs` | `ValidationPipeline::validate` takes the workflow's `WaitClock` |
+| `crates/infrastructure/src/validation.rs` | Optional warm slot: one persistent checkout and build directory per project, used by one validation at a time; the wait for it is marked on the clock; the proposal is materialized as today, then mirrored into the checkout (changed files written, absent files deleted, the rest untouched); a cold limit for the slot's first build |
+| `crates/infrastructure/src/execution_store.rs` | `project_runtime_dir(home, project_root)`, shared by snapshots and slots |
+| `crates/application/src/daemon/{config,bootstrap}.rs` | `[validation] cache` (default true) and `cold_timeout_secs` (default 900); the slot lives under `execution_home`, so only `kotelid` gets one |
+| Every `ValidationPipeline` implementation and caller | The new parameter |
+| `crates/infrastructure/tests/validation_corpus.rs` | Every scenario again, in order, through one warm slot: same verdicts |
+| Docs | workflow, configuration, execution runtime, gaps, changelog |
+
+The resource queue of the design is, for K = 1, the slot's lock; a general
+queue waits for a second user.
+
+### S3b (next)
+
+A timed-out check becomes `Incomplete`: the same change is re-validated
+without a model run, bounded; idle slots are evicted.
+
 ## Risks
 
 - A warm slot that disagrees with a cold build would merge broken code: the
@@ -355,3 +378,8 @@ ended), since the lifecycle has no `waiting -> failed` edge.
   states, publishes `AgentLifecycleChanged`, and saves snapshots through a
   writer task; `kotelid` alone sets the store; `AgentState` and `Agent`
   deprecated. Next: S3.
+- 2026-11-02 — S3a built on `feat/warm-validation`: `WaitClock` (renamed,
+  aliases kept), `validate` takes it, a warm slot per project under
+  `execution_home` with mirroring, a slot lock whose wait is marked, a cold
+  limit, `[validation] cache` and `cold_timeout_secs`; the corpus runs warm
+  too and keeps every verdict. Next: S3b.

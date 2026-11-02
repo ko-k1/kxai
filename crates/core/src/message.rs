@@ -13,7 +13,7 @@ pub struct Mailbox {
     pub agent_id: AgentId,
     tx: mpsc::Sender<Message>,
     rx: Option<mpsc::Receiver<Message>>,
-    wait_clock: HumanWaitClock,
+    wait_clock: WaitClock,
 }
 
 impl Mailbox {
@@ -23,12 +23,12 @@ impl Mailbox {
             agent_id,
             tx,
             rx: Some(rx),
-            wait_clock: HumanWaitClock::default(),
+            wait_clock: WaitClock::default(),
         }
     }
 
     /// The clock an agent stops while it waits for a human.
-    pub fn wait_clock(&self) -> HumanWaitClock {
+    pub fn wait_clock(&self) -> WaitClock {
         self.wait_clock.clone()
     }
 
@@ -53,15 +53,25 @@ struct WaitState {
     since: Option<Instant>,
 }
 
-/// Time an agent spends waiting for a human. It does not count against the
-/// agent's task deadline: a steered worker may wait as long as its own bound
-/// allows without the runtime timing it out.
+/// Time a task spends waiting on something that is not its work: a human
+/// steering its agent or answering the completion gate, or a validation
+/// slot another task holds. It does not count against the task's deadline:
+/// a steered worker may wait as long as its own bound allows without the
+/// runtime timing it out.
 #[derive(Debug, Clone)]
-pub struct HumanWaitClock {
+pub struct WaitClock {
     state: Arc<watch::Sender<WaitState>>,
 }
 
-impl Default for HumanWaitClock {
+/// The old name, from when only human waits were marked.
+#[deprecated(note = "renamed to WaitClock; removed in a later release")]
+pub type HumanWaitClock = WaitClock;
+
+/// The old name of [`WaitGuard`].
+#[deprecated(note = "renamed to WaitGuard; removed in a later release")]
+pub type HumanWait = WaitGuard;
+
+impl Default for WaitClock {
     fn default() -> Self {
         Self {
             state: Arc::new(watch::Sender::new(WaitState::default())),
@@ -69,19 +79,19 @@ impl Default for HumanWaitClock {
     }
 }
 
-/// A wait for a human in progress; dropping it ends the wait.
+/// A wait in progress; dropping it ends the wait.
 #[must_use = "the wait ends when this guard drops"]
-pub struct HumanWait {
-    clock: HumanWaitClock,
+pub struct WaitGuard {
+    clock: WaitClock,
 }
 
-impl Drop for HumanWait {
+impl Drop for WaitGuard {
     fn drop(&mut self) {
         self.clock.end();
     }
 }
 
-impl HumanWaitClock {
+impl WaitClock {
     /// Starts a wait; a wait already in progress keeps its start.
     pub fn begin(&self) {
         self.state.send_if_modified(|state| {
@@ -111,9 +121,9 @@ impl HumanWaitClock {
 
     /// Starts a wait that ends when the returned guard drops, so a waiting
     /// future that is cancelled still ends its wait.
-    pub fn waiting(&self) -> HumanWait {
+    pub fn waiting(&self) -> WaitGuard {
         self.begin();
-        HumanWait {
+        WaitGuard {
             clock: self.clone(),
         }
     }
@@ -155,7 +165,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_future_past_its_deadline_times_out() {
-        let clock = HumanWaitClock::default();
+        let clock = WaitClock::default();
         let outcome = clock
             .run_until(Instant::now() + DEADLINE, tokio::time::sleep(DEADLINE * 4))
             .await;
@@ -164,7 +174,7 @@ mod tests {
 
     #[tokio::test]
     async fn waiting_for_a_human_does_not_use_up_the_deadline() {
-        let clock = HumanWaitClock::default();
+        let clock = WaitClock::default();
         let waiter = clock.clone();
         let work = async move {
             waiter.begin();
@@ -182,7 +192,7 @@ mod tests {
 
     #[tokio::test]
     async fn work_after_a_wait_still_has_only_the_rest_of_the_deadline() {
-        let clock = HumanWaitClock::default();
+        let clock = WaitClock::default();
         let waiter = clock.clone();
         let work = async move {
             waiter.begin();
@@ -196,7 +206,7 @@ mod tests {
 
     #[test]
     fn begin_and_end_are_idempotent() {
-        let clock = HumanWaitClock::default();
+        let clock = WaitClock::default();
         clock.end();
         assert_eq!(clock.waited(), Duration::ZERO);
         clock.begin();

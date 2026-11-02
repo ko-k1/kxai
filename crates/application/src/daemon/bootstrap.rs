@@ -13,7 +13,7 @@ use koteli_core::runtime::Runtime;
 use koteli_core::scheduler::Scheduler;
 use koteli_core::validation::ValidationPipeline;
 use koteli_core::workflow::WorkflowDriver;
-use koteli_infrastructure::execution_store::FileExecutionStore;
+use koteli_infrastructure::execution_store::{FileExecutionStore, project_runtime_dir};
 use koteli_infrastructure::model::provider;
 use koteli_infrastructure::process::{AgentShellMode, OciSandboxRunner};
 use koteli_infrastructure::repository::{FilesystemRepository, InMemoryRepository};
@@ -191,13 +191,31 @@ pub async fn bootstrap_daemon_runtime(
         }
     };
     let validation: Arc<dyn ValidationPipeline> = match config.repository_mode {
-        super::RepositoryMode::Project => Arc::new(CommandValidationPipeline::new(
-            config
-                .repo_path
-                .clone()
-                .expect("project repository mode resolves a repository path"),
-            ValidationConfig::default(),
-        )),
+        super::RepositoryMode::Project => {
+            let mut pipeline = CommandValidationPipeline::new(
+                config
+                    .repo_path
+                    .clone()
+                    .expect("project repository mode resolves a repository path"),
+                ValidationConfig {
+                    cold_timeout: config.validation.cold_timeout,
+                    ..ValidationConfig::default()
+                },
+            );
+            // WHY only with `execution_home`: the slot holds a full build
+            // (gigabytes for a large workspace); only the real daemon puts
+            // one under the user's home.
+            if config.validation.cache
+                && let Some(home) = &config.execution_home
+            {
+                let slot = project_runtime_dir(home, &config.project_root)
+                    .join("validation")
+                    .join("slot-0");
+                info!(slot = %slot.display(), "validation builds in a warm slot");
+                pipeline = pipeline.with_warm_slot(slot);
+            }
+            Arc::new(pipeline)
+        }
         super::RepositoryMode::Memory => Arc::new(BaselineValidationPipeline),
     };
     // WHY wrapped here: a high-risk change gets its independent review after
