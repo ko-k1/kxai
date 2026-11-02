@@ -1,6 +1,6 @@
 # Practical execution: measured waits, warm validation, and pause points
 
-Status: in progress (S1 and S2a done, S2b next) — 2026-11-02. Supersedes the deleted R2 draft.
+Status: in progress (S1, S2a, S2b done; S3 next) — 2026-11-02. Supersedes the deleted R2 draft.
 Builds on ADR-0014 R1 (PR #105, merged). One slice per session; the
 decisions below were all agreed on 2026-11-02.
 
@@ -306,12 +306,23 @@ disjoint tasks run together; a blocked task is reported once; a workflow
 whose human answer outlasts the task's remaining time still commits; the
 driver marks the wait while the gate asks.
 
-### S2b (next)
+### S2b plan: unknown events, lifecycle events, snapshots
 
-Clients skip unknown event variants; `LifecycleState` moves to
-`koteli-shared` with `waiting -> running`; the runtime drives lifecycle
-states, publishes `AgentLifecycleChanged`, and saves snapshots; `AgentState`
-deprecated.
+| File | Change |
+|---|---|
+| `crates/client/src/subscription.rs` | An event frame whose envelope decodes but whose event does not is skipped (cursor advanced, counted, logged), in `recv` and while draining on `close`; frames, ids, and versions stay strict |
+| `crates/shared/src/lifecycle.rs` (new) | `LifecycleState` moves here; core re-exports it |
+| `crates/core/src/execution/lifecycle.rs` | Adds `waiting -> running`; tests follow |
+| `crates/shared/src/event.rs` | `Event::AgentLifecycleChanged { id, task_id, from, to }` |
+| `crates/core/src/runtime/` | Per-agent lifecycle: `created -> ready -> running` at dispatch, `running -> waiting` when a parent submits a child, back to `running` when its last child ends, then `completed`, `failed`, or `cancelled`; each change published and saved through an optional `ExecutionStore` by a writer task the runtime owns; the snapshot is removed when the agent ends |
+| `crates/application/src/daemon/` | `ResolvedDaemonConfig::execution_home`; the bootstrap builds `FileExecutionStore` from it and logs snapshots a previous run left |
+| `apps/kotelid` | Sets `execution_home` to `~/.koteli`; tests that bootstrap a daemon leave it unset, so they never write under the user's home |
+| `crates/core/src/agent.rs` | `AgentState` and `Agent` deprecated |
+| Exhaustive event matches | Graph ignores it; the CLI prints it |
+| Docs | execution runtime, event system, gaps, changelog |
+
+A failing agent that was waiting first returns to `running` (its wait
+ended), since the lifecycle has no `waiting -> failed` edge.
 
 ## Risks
 
@@ -338,3 +349,9 @@ deprecated.
   `TaskBlocked` each, ancestry exempt; the workflow runs on a
   `HumanWaitClock` and the gate's question is a human wait. The resource
   queue moved to S3 with its first user. Next: S2b.
+- 2026-11-02 — S2b built on `feat/lifecycle-events` (stacked on S2a): the
+  client skips unknown event variants; `LifecycleState` lives in
+  `koteli-shared` with `waiting -> running`; the runtime drives lifecycle
+  states, publishes `AgentLifecycleChanged`, and saves snapshots through a
+  writer task; `kotelid` alone sets the store; `AgentState` and `Agent`
+  deprecated. Next: S3.
