@@ -22,6 +22,17 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Agent lifecycle events and snapshots** (ADR-0014 practical order, S2b): the runtime moves each
+  agent through `created`, `ready`, `running`, `waiting` (while its child tasks run), and
+  `completed`, `failed`, or `cancelled`, and publishes `Event::AgentLifecycleChanged { id, task_id,
+  from, to }` for every move. `Runtime::with_execution_store` saves a snapshot per move and removes
+  it when the agent ends; `kotelid` stores them under `~/.koteli/runtime/<project-hash>/` and logs
+  any a crashed run left. `LifecycleState` moves to `koteli_shared::lifecycle` (still re-exported from
+  `koteli_core::execution`) and gains `waiting -> running`. `koteli-cli trace` prints the moves.
+- **Clients survive event variants they do not know**: the typed client skips an event frame whose
+  envelope decodes but whose event does not, advances its cursor, and counts it
+  (`EventStream::skipped_events`); a frame for another subscription or that is no event record is
+  still a protocol violation.
 - **Overlapping writes wait instead of colliding** (ADR-0014 practical order, S2a): a queued task
   whose writable targets overlap a running task's (equal paths, a directory and a path under it, or
   `.`) stays queued until that task ends, and the runtime publishes `TaskBlocked(task, [running
@@ -904,6 +915,10 @@
   preflight). No CORS headers are sent, and the `tower-http` dependency is
   gone. The dashboard, the CLI, and other clients that send no `Origin` are
   unaffected.
+
+### Deprecated
+- **`koteli_core::agent::AgentState` and `Agent`**: superseded by `LifecycleState`, which the runtime
+  drives; `Agent` was never constructed. Both are removed in a later release.
 
 ## [0.1.0] — 2026-07-26
 

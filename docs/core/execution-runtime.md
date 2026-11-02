@@ -9,13 +9,14 @@ reading_order: 14
 
 # Execution Runtime
 
-Status: **Partial** as of 2026-11-02. The lifecycle model, execution
-snapshots, and a file-backed snapshot store exist in code; the runtime does
-not drive them, so agents still run as in-memory futures and a restart still
-loses running work. The runtime records where each task's time goes (S1),
-holds back tasks whose writes overlap a running one, and keeps a human's
-gate answer off the deadline (S2a).
-Every other slice under [Delivery slices](#delivery-slices) is Future.
+Status: **Partial** as of 2026-11-02. The runtime drives each agent's
+lifecycle (`created`, `ready`, `running`, `waiting` on its children, then
+`completed`, `failed`, or `cancelled`), publishes every move, and the daemon
+saves a snapshot per move while the agent runs. Nothing resumes from a
+snapshot yet, so a restart still loses running work. The runtime also
+records where each task's time goes (S1), holds back tasks whose writes
+overlap a running one, and keeps a human's gate answer off the deadline
+(S2a). `suspended` and `resuming` are not used yet.
 
 Decided by [ADR-0014](../adr/0014-durable-execution-runtime.md).
 
@@ -35,19 +36,45 @@ accepts these moves and refuses every other:
 | `created` | `ready` | execution |
 | `ready` | `running`, `cancelled` | execution |
 | `running` | `completed`, `failed`, `waiting`, `cancelled` | execution |
-| `waiting` | `suspended`, `cancelled` | execution |
+| `waiting` | `running`, `suspended`, `cancelled` | execution |
 | `suspended` | `resuming`, `cancelled` | execution |
 | `resuming` | `ready`, `failed` | execution |
 | `completed` | `archived` | execution |
 | `failed` | `ready` | recovery only |
 
-Two moves go beyond the proposal: `ready -> cancelled`, because the runtime
-already cancels queued tasks, and `resuming -> failed`, so a snapshot that
-cannot be rebuilt does not leave the agent stuck. `completed`, `cancelled`,
+Three moves go beyond the proposal: `ready -> cancelled`, because the
+runtime already cancels queued tasks; `resuming -> failed`, so a snapshot
+that cannot be rebuilt does not leave the agent stuck; and
+`waiting -> running` (added in S2b), so a wait that ends while the agent is
+still in memory needs no detour through suspension. `completed`, `cancelled`,
 and `archived` are terminal. Only `running` and `resuming` hold a worker.
 
 `Lifecycle` wraps one agent's state and changes it only through
 `check_transition`; a refused move leaves the state as it was.
+
+## How the runtime drives it
+
+| Runtime point | Moves |
+|---|---|
+| An agent is dispatched | `created -> ready -> running` |
+| A parent submits a child task | `running -> waiting` |
+| The parent's last unfinished child ends | `waiting -> running` |
+| The agent returns its output (validation still follows) | `-> completed` |
+| The agent fails or runs out of time | `-> failed` |
+| Its task is cancelled, or the runtime shuts down | `-> cancelled` |
+
+An agent that completes or fails while waiting first returns to `running`,
+since there is no edge from `waiting` to either. Each move is published as
+`Event::AgentLifecycleChanged { id, task_id, from, to }`. A failed agent is
+done: a retry runs a new agent.
+
+With an execution store (`Runtime::with_execution_store`), a writer task the
+runtime owns saves the snapshot after each move and removes it when the
+agent ends, so a slow disk never stalls the runtime. It numbers revisions
+itself, so a failed save is retried at the same revision. `kotelid` sets the
+store to `~/.koteli/runtime/<project-hash>/`; daemons started by tests keep
+snapshots in memory. At start the daemon logs how many snapshots a previous
+run left; they are kept for recovery (S7).
 
 ## Execution snapshots
 
@@ -95,7 +122,7 @@ durability, which helps none of them:
 | R1 | Lifecycle model, snapshots, store port, file store | Partial: built, not wired |
 | S1 | Measure: per-task timing by attempt, check durations and timeouts, the validation corpus ([task system](task-system.md#timing)) | Current |
 | S2a | Overlapping writes wait at dispatch ([scheduler](scheduler.md#overlapping-writes)); a human answering the completion gate is kept off the deadline ([workflow](workflow.md)) | Current |
-| S2b | Clients skip event variants they do not know; the runtime drives lifecycle states (adding `waiting -> running`), publishes lifecycle changes, and saves snapshots | Future |
+| S2b | Clients skip event variants they do not know ([event system](event-system.md#versioning)); the runtime drives lifecycle states (adding `waiting -> running`), publishes lifecycle changes, and saves snapshots | Current |
 | S3 | Warm validation: persistent per-project build slots under `~/.koteli/runtime/<project-hash>/` behind a resource queue, a cold-start limit, and a timed-out check re-validated as incomplete instead of re-running the model | Future |
 | S4 | A worker tool that type-checks its change before it finishes | Future |
 | S5 | Concurrent tool calls for tools declared safe, including several delegations in one chat turn | Future |
@@ -114,7 +141,8 @@ distributed runtime) are Future and unplanned.
 - `cargo test -p koteli-infrastructure execution_store` covers save and load,
   stale revisions, unreadable and misplaced files, removal, and per-project
   directories.
-- Nothing writes snapshots yet, so no file appears under `~/.koteli/runtime`.
+- A snapshot exists only while its agent runs; after a clean shutdown the
+  directory is empty, and only a crash leaves files behind.
 
 ## Related documents
 

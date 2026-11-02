@@ -158,6 +158,14 @@ RPC request and response envelopes carry the protocol version. Individual
 version. Compatible wire changes use Serde defaults and golden fixtures;
 incompatible protocol versions fail with a coded unsupported-version error.
 
+A daemon adds `Event` variants over time. The typed client skips an event
+frame whose envelope decodes (subscription id, cursor, record id and
+timestamp) but whose event does not: it advances its cursor, counts the frame
+(`EventStream::skipped_events`), and logs a warning. Everything around the
+event stays strict: a frame for another subscription, or one that is not an
+event record at all, is still a protocol violation. The dashboard ignores
+event names it does not handle.
+
 ## Future work
 
 Not implemented:
