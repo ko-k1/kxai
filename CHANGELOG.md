@@ -14,6 +14,8 @@
   out of `apps/` and `crates/client`.
 
 ### Changed
+- **`ValidationPipeline::validate` takes the workflow's `WaitClock`**, so a pipeline can keep time
+  spent waiting for a shared resource off the task's deadline; implementations add the parameter.
 - **A human answering the completion gate is no longer charged to the task's deadline**: the
   workflow runs on a `HumanWaitClock`, and `WorkflowDriver::complete_task` takes it as a new
   parameter (implementations mark their human waits with `HumanWaitClock::waiting()`).
@@ -22,6 +24,15 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Warm validation** (ADR-0014 practical order, S3a): `kotelid` validates every delegated change in
+  one persistent checkout and build directory per project
+  (`~/.koteli/runtime/<project-hash>/validation/slot-0/`) instead of a fresh cold build. The proposal
+  is mirrored in (changed files written, deleted files removed, the rest untouched), so cargo
+  rebuilds only what changed: a `cargo check` after a one-crate change took 3.0 s here against about
+  63 s cold. Validations take turns in the slot, and the wait is kept off the task's deadline; until
+  the slot has finished one build each check gets a cold limit. New `[validation]` keys: `cache`
+  (default true) and `cold_timeout_secs` (default 900). The validation corpus now also runs every
+  scenario through one warm slot and requires the same verdicts.
 - **Agent lifecycle events and snapshots** (ADR-0014 practical order, S2b): the runtime moves each
   agent through `created`, `ready`, `running`, `waiting` (while its child tasks run), and
   `completed`, `failed`, or `cancelled`, and publishes `Event::AgentLifecycleChanged { id, task_id,
@@ -917,6 +928,9 @@
   unaffected.
 
 ### Deprecated
+- **`koteli_core::message::HumanWaitClock` and `HumanWait`**: renamed `WaitClock` and `WaitGuard`,
+  since the clock now also marks waits for a validation slot; the old names are aliases until a later
+  release.
 - **`koteli_core::agent::AgentState` and `Agent`**: superseded by `LifecycleState`, which the runtime
   drives; `Agent` was never constructed. Both are removed in a later release.
 

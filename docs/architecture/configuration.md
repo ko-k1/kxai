@@ -155,6 +155,11 @@ auto_compact_threshold = 80
 # [orchestration]
 # max_depth = 3               # tasks in one chain, 2..=5
 # max_children_per_task = 4   # sub-agents per implementer attempt, 1..=16
+
+# How delegated changes are built and tested.
+# [validation]
+# cache = true                # keep a warm build directory per project
+# cold_timeout_secs = 900     # limit per check for that directory's first build
 ```
 
 The accepted top-level fields are exactly:
@@ -164,7 +169,7 @@ port, http_port, workers, repository_mode, repo_path,
 llm_provider, llm_api_key, llm_model, llm_base_url,
 llm_temperature, context_window, auto_compact, auto_compact_threshold,
 sandbox, agent_shell, agent_sandbox, image, command_tool, orchestration,
-allow_destructive
+allow_destructive, validation
 ```
 
 `[image]` accepts `provider` (`openai_compat` or `mock`, required),
@@ -194,6 +199,15 @@ depth 2, so 2 keeps them and stops implementers from spawning under one.
 `max_children_per_task` (default 4, `1..=16`) is the most sub-agents one
 implementer's attempt may start with `spawn_subtask`; a coordinator's plan
 steps are not counted. The runtime refuses a child past either limit.
+
+`[validation]` controls the warm validation slot. With `cache` (default
+true), `kotelid` validates every delegated change in one persistent checkout
+and build directory per project, under
+`~/.koteli/runtime/<project-hash>/validation/slot-0/`, instead of a fresh
+temporary build each time; it can hold several gigabytes for a large
+workspace. `cold_timeout_secs` (default 900, above zero) is the limit per
+check until that directory has finished one build; after that the normal
+120 s limit applies. Daemons started by tests never get a slot.
 
 Unknown fields and malformed TOML are startup errors. The daemon no longer
 logs a warning and silently falls back to defaults, because that can run with a

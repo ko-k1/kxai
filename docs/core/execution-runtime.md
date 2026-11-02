@@ -123,7 +123,8 @@ durability, which helps none of them:
 | S1 | Measure: per-task timing by attempt, check durations and timeouts, the validation corpus ([task system](task-system.md#timing)) | Current |
 | S2a | Overlapping writes wait at dispatch ([scheduler](scheduler.md#overlapping-writes)); a human answering the completion gate is kept off the deadline ([workflow](workflow.md)) | Current |
 | S2b | Clients skip event variants they do not know ([event system](event-system.md#versioning)); the runtime drives lifecycle states (adding `waiting -> running`), publishes lifecycle changes, and saves snapshots | Current |
-| S3 | Warm validation: persistent per-project build slots under `~/.koteli/runtime/<project-hash>/` behind a resource queue, a cold-start limit, and a timed-out check re-validated as incomplete instead of re-running the model | Future |
+| S3a | Warm validation: one persistent checkout and build directory per project under `~/.koteli/runtime/<project-hash>/validation/`, used by one validation at a time with the wait kept off the deadline, and a cold-start limit ([workflow](workflow.md#validation-workspace)) | Current |
+| S3b | A timed-out check re-validated as incomplete instead of re-running the model; idle slots evicted | Future |
 | S4 | A worker tool that type-checks its change before it finishes | Future |
 | S5 | Concurrent tool calls for tools declared safe, including several delegations in one chat turn | Future |
 | S6 | Ordered plan steps, only if S1's numbers show long chains of coupled steps | Future |

@@ -75,8 +75,24 @@ attempt that is over; children that merged keep their commits.
 `CommandValidationPipeline` copies the repository to a temporary directory,
 excluding `.git`, `target`, and `.koteli/store`, refuses links/reparse points,
 checks each modify/delete original hash, and applies the proposed bytes there.
-Cargo commands use that temporary directory and a temporary target directory.
-The base checkout is not the command working directory.
+Without a warm slot, cargo commands run in that temporary directory with a
+temporary target directory: every validation is a cold build. The base
+checkout is never the command working directory.
+
+With a warm slot (`with_warm_slot`, set up by `kotelid` per
+[`[validation]`](../architecture/configuration.md)), the temporary copy is
+mirrored into the slot's persistent checkout: files whose bytes differ are
+written, files the copy lacks are deleted (cargo discovers `tests/*.rs` and
+modules by location), and the rest keep their timestamps so cargo rebuilds
+only what changed. Commands then run there with the slot's persistent target
+directory. One validation uses the slot at a time; another waits, and the
+wait is marked on the workflow's `WaitClock`, so it is not charged to that
+task's deadline. Each check's limit starts when its command starts; until the
+slot has finished one build the limit is the cold one (900 s by default). The
+validated hashes are read from the slot's checkout, the bytes actually built.
+On this repository a warm `cargo check` after a one-crate change took 3.0 s,
+against about 63 s cold. The validation corpus runs every scenario both cold
+and through one warm slot and requires the same verdicts.
 
 ## Current checks
 
