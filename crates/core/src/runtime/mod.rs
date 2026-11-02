@@ -20,7 +20,7 @@ use crate::agent::{AgentOutput, BehaviorFactory};
 use crate::authority::{Authority, AuthorityError, Role, SpawnLimits};
 use crate::event::EventBus;
 use crate::execution::ExecutionStore;
-use crate::message::{HumanWaitClock, Mailbox};
+use crate::message::{Mailbox, WaitClock};
 use crate::scheduler::{Scheduler, SchedulerError};
 use crate::task::TaskStateMachine;
 use crate::validation::ValidationResult;
@@ -527,7 +527,7 @@ mod tests {
             _based_on_snapshot: SnapshotId,
             _changes: Vec<FileChange>,
             _reasoning: String,
-            _waits: &HumanWaitClock,
+            _waits: &WaitClock,
         ) -> Result<WorkflowResult, SystemError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             self.task_order.lock().unwrap().push(task.id);
@@ -563,7 +563,7 @@ mod tests {
             _based_on_snapshot: SnapshotId,
             _changes: Vec<FileChange>,
             _reasoning: String,
-            _waits: &HumanWaitClock,
+            _waits: &WaitClock,
         ) -> Result<WorkflowResult, SystemError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             std::future::pending().await
@@ -967,7 +967,7 @@ mod tests {
             _based_on_snapshot: SnapshotId,
             _changes: Vec<FileChange>,
             _reasoning: String,
-            waits: &HumanWaitClock,
+            waits: &WaitClock,
         ) -> Result<WorkflowResult, SystemError> {
             let _waiting = waits.waiting();
             tokio::time::sleep(self.0).await;
@@ -1839,7 +1839,7 @@ mod tests {
             _based_on_snapshot: SnapshotId,
             _changes: Vec<FileChange>,
             _reasoning: String,
-            _waits: &HumanWaitClock,
+            _waits: &WaitClock,
         ) -> Result<WorkflowResult, SystemError> {
             if task.parent.is_none() && !self.failed.swap(true, Ordering::SeqCst) {
                 return Ok(WorkflowResult::ValidationFailed {

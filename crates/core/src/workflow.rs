@@ -4,7 +4,7 @@ use koteli_shared::event::FileChange;
 use koteli_shared::id::{AgentId, CommitId, SnapshotId};
 use koteli_shared::task::Task;
 
-use crate::message::HumanWaitClock;
+use crate::message::WaitClock;
 use crate::validation::ValidationResult;
 
 /// `WorkflowResult` describes the outcome of completing a workflow task.
@@ -47,7 +47,7 @@ pub trait WorkflowDriver: Send + Sync {
         based_on_snapshot: SnapshotId,
         changes: Vec<FileChange>,
         reasoning: String,
-        waits: &HumanWaitClock,
+        waits: &WaitClock,
     ) -> Result<WorkflowResult, SystemError>;
 
     /// Stops admitting new commits and waits until every in-flight commit has

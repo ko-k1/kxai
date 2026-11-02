@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use koteli_core::chat::ChatFailure;
 use koteli_core::event::EventBus;
-use koteli_core::message::HumanWaitClock;
+use koteli_core::message::WaitClock;
 use koteli_core::tool::{ToolCall, ToolResult};
 use koteli_core::tool_loop::ToolDecision;
 use koteli_shared::context::truncate_chars;
@@ -46,7 +46,7 @@ pub(super) struct Steering {
     task_id: TaskId,
     bus: EventBus,
     rx: Option<mpsc::Receiver<MailboxMessage>>,
-    clock: HumanWaitClock,
+    clock: WaitClock,
     mode: AgentControlMode,
     /// Human messages for the next model turn.
     pending: Vec<String>,
@@ -63,7 +63,7 @@ impl Steering {
         task_id: TaskId,
         bus: EventBus,
         rx: Option<mpsc::Receiver<MailboxMessage>>,
-        clock: HumanWaitClock,
+        clock: WaitClock,
     ) -> Self {
         Self {
             agent_id,
@@ -418,7 +418,7 @@ mod tests {
     #[tokio::test]
     async fn a_wait_ends_at_its_limit_and_stops_the_clock() {
         let (tx, rx) = mpsc::channel(4);
-        let clock = HumanWaitClock::default();
+        let clock = WaitClock::default();
         let mut steering = Steering::new(
             AgentId::new(),
             TaskId::new(),
@@ -445,7 +445,7 @@ mod tests {
             TaskId::new(),
             EventBus::new(),
             None,
-            HumanWaitClock::default(),
+            WaitClock::default(),
         );
         steering.mode = AgentControlMode::Interrupting;
         assert!(steering.before_model_turn().await.is_err());

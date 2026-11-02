@@ -205,7 +205,7 @@ impl Runtime {
             // WHY a clock, not a plain timeout: a human answering the
             // completion gate is not the task's work, as a human steering
             // its agent is not; both stay off the deadline.
-            let waits = HumanWaitClock::default();
+            let waits = WaitClock::default();
             let workflow = workflow_driver.complete_task(
                 &task,
                 agent_id,

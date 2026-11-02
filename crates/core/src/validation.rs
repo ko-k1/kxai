@@ -6,6 +6,7 @@ use koteli_shared::error::{RepoError, SystemError};
 use koteli_shared::event::{ChangeType, FileChange};
 use koteli_shared::task::Task;
 
+use crate::message::WaitClock;
 use crate::repository::{content_hash, validate_workspace_path};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,10 +194,14 @@ impl ValidationReport {
 
 #[async_trait]
 pub trait ValidationPipeline: Send + Sync {
+    /// Check `workspace` for `task`. Time spent waiting for a shared
+    /// resource (a validation slot another task holds) is marked on `waits`,
+    /// which keeps it off the task's deadline.
     async fn validate(
         &self,
         workspace: &WorkspaceView,
         task: &Task,
+        waits: &WaitClock,
     ) -> Result<ValidationReport, SystemError>;
 }
 
