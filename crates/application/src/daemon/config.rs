@@ -154,6 +154,10 @@ pub struct ResolvedDaemonConfig {
     pub image: Option<ImageGenerationConfig>,
     pub command_tools: Vec<CommandToolConfig>,
     pub spawn_limits: SpawnLimits,
+    /// The `~/.koteli` under which agents' execution snapshots are saved
+    /// (ADR-0014); `None` keeps them in memory. Set by the daemon binary
+    /// only, so a daemon started by a test never writes under a user's home.
+    pub execution_home: Option<PathBuf>,
 }
 
 impl fmt::Debug for ResolvedDaemonConfig {
@@ -183,6 +187,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("image", &self.image)
             .field("command_tools", &self.command_tools)
             .field("spawn_limits", &self.spawn_limits)
+            .field("execution_home", &self.execution_home)
             .finish()
     }
 }
@@ -434,6 +439,7 @@ pub fn resolve_daemon_config(
         image: file.image,
         command_tools,
         spawn_limits,
+        execution_home: None,
     })
 }
 

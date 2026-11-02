@@ -6,65 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Where one agent execution stands in its lifecycle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LifecycleState {
-    /// Initialized; not yet admitted to run.
-    Created,
-    /// Admitted and waiting for an execution worker.
-    Ready,
-    /// Executing a slice on a worker.
-    Running,
-    /// Waiting for external input or an operation, still in memory.
-    Waiting,
-    /// Persisted with its execution resources released.
-    Suspended,
-    /// Reconstructing its state from a snapshot.
-    Resuming,
-    /// Finished its execution. Not proof the task is verified.
-    Completed,
-    /// Hit a failure it cannot recover from by itself.
-    Failed,
-    /// Explicitly cancelled.
-    Cancelled,
-    /// Kept for history only.
-    Archived,
-}
-
-impl LifecycleState {
-    /// Every state, in declaration order.
-    pub const ALL: [LifecycleState; 10] = [
-        LifecycleState::Created,
-        LifecycleState::Ready,
-        LifecycleState::Running,
-        LifecycleState::Waiting,
-        LifecycleState::Suspended,
-        LifecycleState::Resuming,
-        LifecycleState::Completed,
-        LifecycleState::Failed,
-        LifecycleState::Cancelled,
-        LifecycleState::Archived,
-    ];
-
-    /// No transition leaves this state except into [`LifecycleState::Archived`].
-    ///
-    /// `Failed` is not terminal: an explicit recovery may make it ready again.
-    pub fn is_terminal(self) -> bool {
-        matches!(
-            self,
-            LifecycleState::Completed | LifecycleState::Cancelled | LifecycleState::Archived
-        )
-    }
-
-    /// The state occupies an execution worker.
-    ///
-    /// INVARIANT: `Waiting` and `Suspended` never do, so an agent blocked on
-    /// an external event cannot starve the scheduler.
-    pub fn holds_worker(self) -> bool {
-        matches!(self, LifecycleState::Running | LifecycleState::Resuming)
-    }
-}
+pub use koteli_shared::lifecycle::LifecycleState;
 
 /// Why a transition is being made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -103,6 +45,10 @@ pub fn check_transition(
                 | (Waiting, Suspended)
                 | (Suspended, Resuming)
                 | (Resuming, Ready)
+                // WHY: a wait that ends while the agent is still in memory
+                // (its last child finished) needs no detour through
+                // suspension. Recorded in the execution runtime page.
+                | (Waiting, Running)
                 // WHY: a snapshot can fail to reconstruct (stale revision,
                 // unreadable state); without this edge the agent would be
                 // stuck in Resuming forever.
@@ -173,12 +119,13 @@ mod tests {
     use super::LifecycleState::*;
     use super::*;
 
-    const EXECUTION_EDGES: [(LifecycleState, LifecycleState); 14] = [
+    const EXECUTION_EDGES: [(LifecycleState, LifecycleState); 15] = [
         (Created, Ready),
         (Ready, Running),
         (Running, Completed),
         (Running, Failed),
         (Running, Waiting),
+        (Waiting, Running),
         (Waiting, Suspended),
         (Suspended, Resuming),
         (Resuming, Ready),

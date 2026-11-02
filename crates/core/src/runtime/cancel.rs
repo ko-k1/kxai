@@ -30,6 +30,10 @@ impl Runtime {
 
         let agents = self.remove_agents_for_task(task_id).await;
         Self::signal_shutdown_to(&agents);
+        for (agent_id, _) in &agents {
+            self.finish_agent(*agent_id, LifecycleState::Cancelled)
+                .await;
+        }
         let children = self.coordinator_children(&agents).await;
         self.retry_counts.write().await.remove(&task_id);
         self.task_started_at.remove(&task_id);
@@ -51,6 +55,7 @@ impl Runtime {
                 warn!(task = %child_task_id, "child cancellation failed: {error}");
             }
         }
+        self.resume_parent_after(task_id).await;
         self.dispatch_pending().await;
         Ok(())
     }

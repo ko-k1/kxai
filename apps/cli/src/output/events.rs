@@ -41,6 +41,9 @@ pub fn format_event_message(event: &Event) -> Option<String> {
             AgentMessageRole::Task => format!("agent {id}: prompt: {}", first_line(content)),
         }),
         Event::AgentNodeControl { id, mode, .. } => Some(format!("agent {id}: {}", mode.as_str())),
+        Event::AgentLifecycleChanged { id, from, to, .. } => {
+            Some(format!("agent {id}: {} -> {}", from.as_str(), to.as_str()))
+        }
         Event::AgentNodeApproval {
             id, tool, state, ..
         } => Some(format!("agent {id}: tool {tool} {}", state.as_str())),

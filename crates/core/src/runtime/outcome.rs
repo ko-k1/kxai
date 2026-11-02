@@ -9,6 +9,8 @@ impl Runtime {
         let result = match outcome {
             RuntimeOutcome::AgentCompleted { output, run } => {
                 self.record_agent_run(output.task_id, run).await;
+                self.finish_agent(output.agent_id, LifecycleState::Completed)
+                    .await;
                 self.handle_agent_completed(output).await
             }
             RuntimeOutcome::AgentFailed {
@@ -18,6 +20,7 @@ impl Runtime {
                 run,
             } => {
                 self.record_agent_run(task_id, run).await;
+                self.finish_agent(agent_id, LifecycleState::Failed).await;
                 if self.task_state(task_id).await == Some(TaskState::Cancelled) {
                     self.remove_agents_for_task(task_id).await;
                     Ok(())
@@ -256,6 +259,7 @@ impl Runtime {
         .await;
         self.publish_event(Event::TaskCompleted(task_id, Ok(())), Some(agent_id), None)
             .await;
+        self.resume_parent_after(task_id).await;
         self.release_dependents(task_id).await
     }
 
@@ -321,6 +325,7 @@ impl Runtime {
                     .await;
                 self.cancel_dependents(task_id, "dependency exhausted its retry budget")
                     .await;
+                self.resume_parent_after(task_id).await;
                 return Ok(());
             }
 
@@ -371,6 +376,7 @@ impl Runtime {
         self.publish_event(Event::TaskFailed(task_id, failure), agent_id, None)
             .await;
         self.cancel_dependents(task_id, "dependency failed").await;
+        self.resume_parent_after(task_id).await;
         Ok(())
     }
 
@@ -417,9 +423,13 @@ impl Runtime {
         self.task_started_at.remove(&task_id);
         let agents = self.remove_agents_for_task(task_id).await;
         Self::signal_shutdown_to(&agents);
+        for (agent_id, _) in &agents {
+            self.finish_agent(*agent_id, LifecycleState::Failed).await;
+        }
         self.publish_event(Event::TaskFailed(task_id, failure), None, None)
             .await;
         self.cancel_dependents(task_id, "runtime invariant failed")
             .await;
+        self.resume_parent_after(task_id).await;
     }
 }

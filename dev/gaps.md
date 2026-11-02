@@ -27,7 +27,7 @@ Future behavior explicitly. This ledger lists the remaining features that are
 | Domain Lead agent | ⚪ Design | `AgentRole::DomainLead` is a model value only; no domain ownership behavior exists. |
 | Code worker agent | 🟢 Done | `CodeWorkerAgent` executes validated one-writable-file tasks through an injected `SamplingBackend`, uses the shared tool loop and a capability-scoped repository, and reports deterministic changes. No generic/mock worker alias remains. |
 | Reviewer / Planner / Tester agents | ⚪ Design | Reviewer and Planner role values exist, but no dedicated production behaviors do; Tester is not a role. |
-| Agent lifecycle FSM (9 states) | 🟡 Partial | `AgentState` validates nine transitions in the core model, but runtime execution is governed by `TaskState` and does not drive the full agent FSM. `LifecycleState` (ADR-0014) supersedes it and will replace it once the runtime drives it. |
+| Agent lifecycle FSM (9 states) | 🟡 Partial | `AgentState` validates nine transitions in the core model, but runtime execution is governed by `TaskState` and does not drive the full agent FSM. `AgentState` is deprecated: `LifecycleState` (ADR-0014) supersedes it, and the runtime drives that one. |
 | Suspension mechanism | 🟡 Partial | A human can pause a code worker (`agent.steer` interrupt) and resume it; the wait is off the task deadline and bounded at 30 minutes. The runtime never suspends agents itself, and `Suspended` states stay unused. |
 | Spawn conditions (complexity, impact) | ⚪ Design | All tasks are treated equally; no complexity scoring. |
 
@@ -138,18 +138,18 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| Lifecycle model (R1) | 🟡 Partial | `koteli_core::execution::LifecycleState` validates ten states and their transitions; the runtime does not drive it yet. |
-| Execution snapshots and store (R1) | 🟡 Partial | `ExecutionSnapshot` (version 1) and `FileExecutionStore` under `~/.koteli/runtime/<project-hash>/` exist and are tested; nothing writes snapshots yet. |
+| Lifecycle model (R1, S2b) | 🟢 Done | `LifecycleState` (in `koteli-shared`) validates ten states; the runtime drives `created`, `ready`, `running`, `waiting`, and the three endings, and publishes `AgentLifecycleChanged`. `suspended` and `resuming` are unused until S7. No client shows the state yet. |
+| Execution snapshots and store (R1, S2b) | 🟡 Partial | `kotelid` saves a snapshot per lifecycle move under `~/.koteli/runtime/<project-hash>/` and removes it when the agent ends; a crash leaves them, the next start logs them, and nothing recovers them yet. |
 | Per-task timing (S1) | 🟢 Done | The runtime records each task's queue wait and, per attempt, its agent run, human wait, workflow time, every check's duration and timeout, and how it ended; `task.get`/`task.list` carry it and `koteli-cli task status` shows it. The TUI and GUI do not show it yet. In memory only. |
 | Validation corpus (S1) | 🟢 Done | Seven real-cargo scenarios pin `TypeCheck` and `Tests` verdicts, including the ones a stale build would get wrong (`crates/infrastructure/tests/validation_corpus.rs`). |
 | Overlapping writes wait (S2a) | 🟢 Done | A queued task whose writable targets overlap a running task's (outside its own ancestry) waits for it, announced once as `TaskBlocked`. Overlap is by path only. |
 | Human gate answer off the deadline (S2a) | 🟢 Done | The workflow runs on a `HumanWaitClock`; the completion gate's question is a human wait. Validation itself is still charged. |
-| Lifecycle events and snapshots, unknown-event tolerance (S2b) | ⚪ Design | Clients fail a subscription on an event variant they do not know; agents have no visible lifecycle state. |
+| Unknown-event tolerance (S2b) | 🟢 Done | The typed client skips an event frame it cannot decode when its envelope is well formed, and counts it. |
 | Warm validation and incomplete checks (S3) | ⚪ Design | Every validation is a cold build in a temp dir; a check that times out counts as failed, so a soft one retries the whole agent run. |
 | Worker type-check tool (S4) | ⚪ Design | Workers have no way to compile their change; a compile error ends the task. |
 | Concurrent safe tool calls (S5) | ⚪ Design | Tool calls in one turn run one after another, so two delegations in one chat turn run in sequence. |
 | Ordered plan steps (S6) | ⚪ Design | Coupled targets are merged into one step; steps cannot wait for each other. |
-| Runtime-driven lifecycle, execution slices, restart recovery (S2, S7) | ⚪ Design | Agents are in-memory futures; a parent waiting on children only yields its scheduler slot; a daemon restart loses every running task. |
+| Execution slices and restart recovery (S7) | ⚪ Design | Agents are in-memory futures; a daemon restart loses every running task. |
 | Input messages, deduplication, async tool dispatch, mailboxes, distributed runtime | ⚪ Design | Not planned yet. |
 
 ## Workflow Pipeline (aspirational: docs/core/workflow.md)
@@ -261,7 +261,7 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Real LLM agent execution | 🟢 Done | Uses the configured `SamplingBackend`; `OfflineBackend` completes locally when the `mock` provider is selected. |
 | Config loading | 🟢 Done | Strict application resolver, offline mock default, CLI/file/env precedence. |
 | Endpoint discovery | 🟢 Done | Atomic diagnostic project/user records, exact precedence, legacy reads, and instance-safe cleanup. |
-| Typed client strictness | 🟢 Done | Complete endpoints are retained for every socket; mismatched IDs/types/versions/results and disconnects are explicit errors. |
+| Typed client strictness | 🟢 Done | Complete endpoints are retained for every socket; mismatched IDs/types/versions/results and disconnects are explicit errors. An event variant the client does not know is skipped and counted, not an error (S2b). |
 | Chat turns | 🟢 Done | CLI and TUI turns run in the daemon with its tools; one turn per conversation at a time (ADR-0005). |
 | Chat → task delegation | 🟢 Done | `run_coding_task` submits a scoped coding task, streams its progress into the turn as display-only `ToolProgress` lines, and returns its outcome (ADR-0006). |
 | HTTP origin guard | 🟢 Done | Non-loopback `Host` or foreign `Origin` is refused with 403; no CORS headers. |

@@ -58,6 +58,9 @@ pub enum AgentRole {
     Planner,
 }
 
+#[deprecated(
+    note = "superseded by koteli_core::execution::LifecycleState, which the runtime drives (ADR-0014); removed in a later release"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AgentState {
     Spawned,
@@ -71,6 +74,7 @@ pub enum AgentState {
     Destroyed,
 }
 
+#[allow(deprecated)]
 impl AgentState {
     pub fn is_active(&self) -> bool {
         !matches!(self, AgentState::Destroyed)
@@ -132,6 +136,10 @@ pub trait BehaviorFactory: Send + Sync {
     ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError>;
 }
 
+#[deprecated(
+    note = "never constructed; the runtime tracks agents itself (ADR-0014); removed in a later release"
+)]
+#[allow(deprecated)]
 pub struct Agent {
     pub id: AgentId,
     pub role: AgentRole,
@@ -141,6 +149,7 @@ pub struct Agent {
     pub behavior: Option<Box<dyn AgentBehavior>>,
 }
 
+#[allow(deprecated)]
 impl Agent {
     pub fn new(role: AgentRole, capabilities: Vec<Capability>) -> Self {
         let id = AgentId::new();

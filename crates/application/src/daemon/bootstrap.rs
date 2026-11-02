@@ -13,6 +13,7 @@ use koteli_core::runtime::Runtime;
 use koteli_core::scheduler::Scheduler;
 use koteli_core::validation::ValidationPipeline;
 use koteli_core::workflow::WorkflowDriver;
+use koteli_infrastructure::execution_store::FileExecutionStore;
 use koteli_infrastructure::model::provider;
 use koteli_infrastructure::process::{AgentShellMode, OciSandboxRunner};
 use koteli_infrastructure::repository::{FilesystemRepository, InMemoryRepository};
@@ -25,7 +26,7 @@ use koteli_protocol::ProviderReadinessState;
 use koteli_shared::error::{ProviderErrorKind, RepoError};
 use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::ApplicationBehaviorFactory;
 use crate::agent::{ReviewingPipeline, RuntimeInstallError};
@@ -269,6 +270,11 @@ pub async fn bootstrap_daemon_runtime(
 
     let mut runtime = Runtime::new(event_bus.clone(), scheduler, workflow, behaviors.clone())
         .with_spawn_limits(config.spawn_limits);
+    if let Some(home) = &config.execution_home {
+        let store = FileExecutionStore::for_project(home, &config.project_root);
+        report_leftover_snapshots(&store).await;
+        runtime = runtime.with_execution_store(Arc::new(store));
+    }
     let runtime_handle = runtime.handle();
     behaviors.install_runtime(runtime_handle.clone())?;
     let runtime_task = tokio::spawn(async move { runtime.run().await });
@@ -424,6 +430,23 @@ fn task_code_graph(
     } else {
         CodeGraphService::new(task_root.clone())
     })
+}
+
+/// Say how many agents a previous run left unfinished. They are kept:
+/// recovering them is a later slice (ADR-0014, S7), and nothing here may
+/// throw away the only record of interrupted work.
+async fn report_leftover_snapshots(store: &FileExecutionStore) {
+    use koteli_core::execution::ExecutionStore;
+    match store.list().await {
+        Ok(listing) if listing.snapshots.is_empty() && listing.unreadable.is_empty() => {}
+        Ok(listing) => warn!(
+            unfinished = listing.snapshots.len(),
+            unreadable = listing.unreadable.len(),
+            directory = %store.root().display(),
+            "a previous daemon run left agent snapshots; they are kept for recovery"
+        ),
+        Err(error) => warn!(%error, "could not list agent snapshots"),
+    }
 }
 
 #[cfg(test)]
