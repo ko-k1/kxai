@@ -14,11 +14,19 @@
   out of `apps/` and `crates/client`.
 
 ### Changed
+- **A human answering the completion gate is no longer charged to the task's deadline**: the
+  workflow runs on a `HumanWaitClock`, and `WorkflowDriver::complete_task` takes it as a new
+  parameter (implementations mark their human waits with `HumanWaitClock::waiting()`).
 - **TUI thought bodies are dimmed but keep their colours**: a thought block's body uses
   `Modifier::DIM` so it recedes behind the answer while keeping its markdown and syntax colours;
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Overlapping writes wait instead of colliding** (ADR-0014 practical order, S2a): a queued task
+  whose writable targets overlap a running task's (equal paths, a directory and a path under it, or
+  `.`) stays queued until that task ends, and the runtime publishes `TaskBlocked(task, [running
+  task])` once. Before, both ran and the repository refused the later commit after a full attempt and
+  validation. A task never waits on its own ancestors or descendants.
 - **Where a task's time goes** (ADR-0014 practical order, slice S1): the runtime records each task's
   queue wait and, for every attempt, how long its agent ran, the part spent waiting for a human, how
   long the workflow took, each check's duration and whether it timed out, and how the attempt ended

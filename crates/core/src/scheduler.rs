@@ -1,9 +1,9 @@
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use koteli_shared::id::TaskId;
-use koteli_shared::task::{Task, TaskState};
+use koteli_shared::task::{ContextKind, Scope, Task, TaskState, targets_overlap};
 
 use crate::task::Dag;
 
@@ -63,6 +63,18 @@ pub struct Scheduler {
     capacity_yielding_tasks: HashSet<TaskId>,
     completed_tasks: HashSet<TaskId>,
     max_concurrent: usize,
+    /// What each running task may write, and its parent.
+    running_writes: HashMap<TaskId, RunningWrites>,
+    /// Queued tasks waiting on a running task's writes, by the task they
+    /// wait on.
+    write_waits: HashMap<TaskId, TaskId>,
+    /// Write waits not yet taken by [`Scheduler::take_new_write_waits`].
+    new_write_waits: Vec<(TaskId, TaskId)>,
+}
+
+struct RunningWrites {
+    targets: Vec<String>,
+    parent: Option<TaskId>,
 }
 
 impl Scheduler {
@@ -75,6 +87,9 @@ impl Scheduler {
             capacity_yielding_tasks: HashSet::new(),
             completed_tasks: HashSet::new(),
             max_concurrent,
+            running_writes: HashMap::new(),
+            write_waits: HashMap::new(),
+            new_write_waits: Vec::new(),
         }
     }
 
@@ -187,15 +202,34 @@ impl Scheduler {
         let mut result = None;
 
         while let Some(st) = self.queue.pop() {
-            if self.can_run(&st.task) {
-                let id = st.task.id;
-                let task = st.task;
-                self.queued_tasks.remove(&id);
-                self.running_tasks.insert(id);
-                result = Some(task);
-                break;
+            if !self.can_run(&st.task) {
+                temp.push(st);
+                continue;
             }
-            temp.push(st);
+            // WHY wait instead of run: two tasks writing the same file both
+            // spend a full attempt and validation, and the repository then
+            // refuses the later commit. Waiting costs neither.
+            if let Some(blocker) = self.write_conflict(&st.task) {
+                if self.write_waits.insert(st.task.id, blocker) != Some(blocker) {
+                    self.new_write_waits.push((st.task.id, blocker));
+                }
+                temp.push(st);
+                continue;
+            }
+            let id = st.task.id;
+            let task = st.task;
+            self.queued_tasks.remove(&id);
+            self.write_waits.remove(&id);
+            self.running_tasks.insert(id);
+            self.running_writes.insert(
+                id,
+                RunningWrites {
+                    targets: writable_targets(&task),
+                    parent: task.parent,
+                },
+            );
+            result = Some(task);
+            break;
         }
 
         for st in temp {
@@ -228,17 +262,21 @@ impl Scheduler {
     pub fn complete_task(&mut self, task_id: TaskId) {
         self.running_tasks.remove(&task_id);
         self.capacity_yielding_tasks.remove(&task_id);
+        self.running_writes.remove(&task_id);
         self.completed_tasks.insert(task_id);
     }
 
     pub fn fail_task(&mut self, task_id: TaskId) {
         self.running_tasks.remove(&task_id);
         self.capacity_yielding_tasks.remove(&task_id);
+        self.running_writes.remove(&task_id);
     }
 
     pub fn cancel_task(&mut self, task_id: TaskId) {
         self.running_tasks.remove(&task_id);
         self.capacity_yielding_tasks.remove(&task_id);
+        self.running_writes.remove(&task_id);
+        self.write_waits.remove(&task_id);
         self.queue.retain(|scheduled| scheduled.task.id != task_id);
         self.queued_tasks.remove(&task_id);
     }
@@ -246,6 +284,57 @@ impl Scheduler {
     pub fn retry_task(&mut self, task_id: TaskId) {
         self.running_tasks.remove(&task_id);
         self.capacity_yielding_tasks.remove(&task_id);
+        self.running_writes.remove(&task_id);
+    }
+
+    /// Queued tasks that started waiting on a running task's writes since
+    /// the last call, each with the task it waits on. A task is reported
+    /// again only when it comes to wait on a different task.
+    pub fn take_new_write_waits(&mut self) -> Vec<(TaskId, TaskId)> {
+        std::mem::take(&mut self.new_write_waits)
+    }
+
+    /// The running task `task` must wait for, if any: one whose writable
+    /// targets overlap `task`'s and that is neither its ancestor nor its
+    /// descendant. The lowest id wins, so the answer is stable.
+    fn write_conflict(&self, task: &Task) -> Option<TaskId> {
+        let targets = writable_targets(task);
+        if targets.is_empty() {
+            return None;
+        }
+        self.running_writes
+            .iter()
+            .filter(|(running, writes)| {
+                !self.related(task, **running)
+                    && writes
+                        .targets
+                        .iter()
+                        .any(|held| targets.iter().any(|wanted| targets_overlap(held, wanted)))
+            })
+            .map(|(running, _)| *running)
+            .min_by_key(|running| running.0)
+    }
+
+    /// `running` is an ancestor or a descendant of `task`.
+    ///
+    /// WHY exempt: a coordinator's targets contain every child's, and its
+    /// children run while it waits for them.
+    fn related(&self, task: &Task, running: TaskId) -> bool {
+        let ancestors = |start: Option<TaskId>| {
+            std::iter::successors(start, |id| {
+                self.running_writes.get(id).and_then(|writes| writes.parent)
+            })
+            // INVARIANT: parents form no cycle; the bound only keeps a broken
+            // chain from looping.
+            .take(self.running_writes.len() + 1)
+        };
+        ancestors(task.parent).any(|id| id == running)
+            || ancestors(
+                self.running_writes
+                    .get(&running)
+                    .and_then(|writes| writes.parent),
+            )
+            .any(|id| id == task.id)
     }
 
     /// Keep an orchestration task visible as running while allowing its child
@@ -288,6 +377,17 @@ impl Scheduler {
     }
 }
 
+/// The targets `task` may write, as the task names them.
+fn writable_targets(task: &Task) -> Vec<String> {
+    task.context_refs
+        .iter()
+        .filter(|context| {
+            matches!(context.kind, ContextKind::File) && context.scope == Scope::ReadWrite
+        })
+        .map(|context| context.id.clone())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
@@ -315,6 +415,88 @@ mod tests {
             session: None,
             parent: None,
         }
+    }
+
+    fn writing(targets: &[&str]) -> Task {
+        use koteli_shared::task::ContextRef;
+        Task {
+            context_refs: targets
+                .iter()
+                .map(|target| ContextRef {
+                    kind: ContextKind::File,
+                    id: (*target).into(),
+                    scope: Scope::ReadWrite,
+                })
+                .collect(),
+            ..queued_task()
+        }
+    }
+
+    #[test]
+    fn an_overlapping_task_waits_until_the_writer_ends_and_is_reported_once() {
+        let mut scheduler = Scheduler::new(4);
+        let writer = writing(&["src/auth/"]);
+        let overlapping = writing(&["src/auth/session.rs"]);
+        let disjoint = writing(&["docs/notes.md"]);
+        scheduler.enqueue(writer.clone()).unwrap();
+        assert_eq!(scheduler.schedule_next().unwrap().id, writer.id);
+        scheduler.enqueue(overlapping.clone()).unwrap();
+        scheduler.enqueue(disjoint.clone()).unwrap();
+
+        assert_eq!(scheduler.schedule_next().unwrap().id, disjoint.id);
+        assert!(scheduler.schedule_next().is_none());
+        assert!(scheduler.schedule_next().is_none());
+        assert_eq!(
+            scheduler.take_new_write_waits(),
+            vec![(overlapping.id, writer.id)]
+        );
+        assert!(scheduler.take_new_write_waits().is_empty());
+
+        scheduler.complete_task(writer.id);
+        assert_eq!(scheduler.schedule_next().unwrap().id, overlapping.id);
+    }
+
+    #[test]
+    fn a_task_never_waits_on_its_ancestors_or_for_read_only_work() {
+        let mut scheduler = Scheduler::new(4);
+        let parent = writing(&["src/"]);
+        let child = Task {
+            parent: Some(parent.id),
+            ..writing(&["src/a.rs"])
+        };
+        let grandchild = Task {
+            parent: Some(child.id),
+            ..writing(&["src/a.rs"])
+        };
+        let reader = queued_task();
+        scheduler.enqueue(parent.clone()).unwrap();
+        scheduler.schedule_next().unwrap();
+        scheduler.enqueue(child.clone()).unwrap();
+        assert_eq!(scheduler.schedule_next().unwrap().id, child.id);
+        scheduler.enqueue(grandchild.clone()).unwrap();
+        assert_eq!(scheduler.schedule_next().unwrap().id, grandchild.id);
+        scheduler.enqueue(reader.clone()).unwrap();
+        assert_eq!(scheduler.schedule_next().unwrap().id, reader.id);
+        assert!(scheduler.take_new_write_waits().is_empty());
+    }
+
+    #[test]
+    fn a_cancelled_or_failed_writer_releases_its_targets() {
+        let mut scheduler = Scheduler::new(4);
+        let first = writing(&["src/lib.rs"]);
+        let second = writing(&["src/lib.rs"]);
+        let third = writing(&["./src/lib.rs"]);
+        scheduler.enqueue(first.clone()).unwrap();
+        scheduler.schedule_next().unwrap();
+        scheduler.enqueue(second.clone()).unwrap();
+        assert!(scheduler.schedule_next().is_none());
+
+        scheduler.fail_task(first.id);
+        assert_eq!(scheduler.schedule_next().unwrap().id, second.id);
+        scheduler.enqueue(third.clone()).unwrap();
+        assert!(scheduler.schedule_next().is_none());
+        scheduler.cancel_task(second.id);
+        assert_eq!(scheduler.schedule_next().unwrap().id, third.id);
     }
 
     #[test]

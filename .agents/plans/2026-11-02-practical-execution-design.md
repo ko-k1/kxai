@@ -1,6 +1,6 @@
 # Practical execution: measured waits, warm validation, and pause points
 
-Status: in progress (S1 done, S2 next) — 2026-11-02. Supersedes the deleted R2 draft.
+Status: in progress (S1 and S2a done, S2b next) — 2026-11-02. Supersedes the deleted R2 draft.
 Builds on ADR-0014 R1 (PR #105, merged). One slice per session; the
 decisions below were all agreed on 2026-11-02.
 
@@ -280,6 +280,39 @@ deadline attempts each record the right end and durations; a check run
 carries a duration; a 1 ms limit marks a check timed out; DTO field names
 pinned and an old payload without `timing` decodes; the CLI shows the rows.
 
+## S2 split
+
+S2 is split by value. S2a does the two changes that remove wasted work and
+false timeouts; S2b adds visibility. The resource queue moves to S3, where
+validation slots are its first user, so it never ships unused.
+
+### S2a plan: overlapping writes wait, human gate waits off the deadline
+
+| File | Change |
+|---|---|
+| `crates/shared/src/task.rs` | `targets_overlap(a, b)`: equal paths, a directory target and a path under it, or `.` |
+| `crates/core/src/scheduler.rs` | Keep each running task's writable targets and parent; `can_run` refuses a queued task whose targets overlap a running task outside its own ancestry; report each newly blocked task once |
+| `crates/core/src/runtime/dispatch.rs` | Publish `TaskBlocked(task, [running task])` once per new write wait |
+| `crates/core/src/message.rs` | `HumanWaitClock::waiting()` guard that ends the wait on drop |
+| `crates/core/src/workflow.rs` | `complete_task` takes the workflow's wait clock |
+| `crates/core/src/runtime/outcome.rs` | The workflow runs under that clock (`run_until`) instead of a plain timeout |
+| `crates/infrastructure/src/workflow.rs` | The completion gate's question runs inside the guard |
+| Docs | scheduler, workflow, task system, execution runtime, gaps, changelog |
+
+Ancestry is exempt because a coordinator's targets contain its children's.
+Tests: overlap rules; a second overlapping task stays queued until the
+first ends, then runs; a descendant is never blocked by its ancestor;
+disjoint tasks run together; a blocked task is reported once; a workflow
+whose human answer outlasts the task's remaining time still commits; the
+driver marks the wait while the gate asks.
+
+### S2b (next)
+
+Clients skip unknown event variants; `LifecycleState` moves to
+`koteli-shared` with `waiting -> running`; the runtime drives lifecycle
+states, publishes `AgentLifecycleChanged`, and saves snapshots; `AgentState`
+deprecated.
+
 ## Risks
 
 - A warm slot that disagrees with a cold build would merge broken code: the
@@ -300,3 +333,8 @@ pinned and an old payload without `timing` decodes; the CLI shows the rows.
   `TaskSummary`, CLI rows, and the validation corpus (seven scenarios,
   about 4 s, so it runs in the gate instead of being ignored). Tool-call
   durations moved to S5. Next: S2.
+- 2026-11-02 — S2 split by value. S2a built on `feat/explicit-waits`
+  (stacked on S1): overlapping writes wait at dispatch with one
+  `TaskBlocked` each, ancestry exempt; the workflow runs on a
+  `HumanWaitClock` and the gate's question is a human wait. The resource
+  queue moved to S3 with its first user. Next: S2b.

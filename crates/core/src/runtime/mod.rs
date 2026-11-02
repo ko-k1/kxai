@@ -17,7 +17,7 @@ use tracing::{error, info, warn};
 use crate::agent::{AgentOutput, BehaviorFactory};
 use crate::authority::{Authority, AuthorityError, Role, SpawnLimits};
 use crate::event::EventBus;
-use crate::message::Mailbox;
+use crate::message::{HumanWaitClock, Mailbox};
 use crate::scheduler::{Scheduler, SchedulerError};
 use crate::task::TaskStateMachine;
 use crate::validation::ValidationResult;
@@ -518,6 +518,7 @@ mod tests {
             _based_on_snapshot: SnapshotId,
             _changes: Vec<FileChange>,
             _reasoning: String,
+            _waits: &HumanWaitClock,
         ) -> Result<WorkflowResult, SystemError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             self.task_order.lock().unwrap().push(task.id);
@@ -553,6 +554,7 @@ mod tests {
             _based_on_snapshot: SnapshotId,
             _changes: Vec<FileChange>,
             _reasoning: String,
+            _waits: &HumanWaitClock,
         ) -> Result<WorkflowResult, SystemError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             std::future::pending().await
@@ -890,6 +892,111 @@ mod tests {
         ));
 
         stop_runtime(&runtime_api, runtime_handle).await;
+    }
+
+    fn writing_task(target: &str) -> Task {
+        use koteli_shared::task::{ContextKind, ContextRef, Scope};
+        Task {
+            context_refs: vec![ContextRef {
+                kind: ContextKind::File,
+                id: target.into(),
+                scope: Scope::ReadWrite,
+            }],
+            ..task()
+        }
+    }
+
+    #[tokio::test]
+    async fn an_overlapping_task_waits_for_the_writer_and_is_announced_once() {
+        let event_bus = Arc::new(EventBus::new());
+        let mut runtime = Runtime::new(
+            event_bus.clone(),
+            Arc::new(RwLock::new(Scheduler::new(2))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(WaitingFactory),
+        );
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let writer = writing_task("src/lib.rs");
+        let waiting = writing_task("src/lib.rs");
+        let (writer_id, waiting_id) = (writer.id, waiting.id);
+
+        api.submit_task(writer).await.unwrap();
+        wait_for_state(&api, writer_id, TaskState::Running).await;
+        api.submit_task(waiting).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let snapshot = api.snapshot().await.unwrap();
+        assert_eq!(snapshot.task(waiting_id).unwrap().state, TaskState::Queued);
+        assert_eq!(snapshot.running_count(), 1);
+
+        api.cancel_task(writer_id).await.unwrap();
+        wait_for_state(&api, waiting_id, TaskState::Running).await;
+        let blocked: Vec<_> = event_bus
+            .events_for_task(waiting_id)
+            .await
+            .into_iter()
+            .filter_map(|record| match record.event {
+                Event::TaskBlocked(_, by) => Some(by),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(blocked, vec![vec![writer_id]]);
+
+        api.cancel_task(waiting_id).await.unwrap();
+        stop_runtime(&api, handle).await;
+    }
+
+    /// Commits after marking a human wait longer than the task's whole time.
+    struct HumanGateWorkflow(Duration);
+
+    #[async_trait]
+    impl WorkflowDriver for HumanGateWorkflow {
+        async fn complete_task(
+            &self,
+            _task: &Task,
+            _agent_id: AgentId,
+            _based_on_snapshot: SnapshotId,
+            _changes: Vec<FileChange>,
+            _reasoning: String,
+            waits: &HumanWaitClock,
+        ) -> Result<WorkflowResult, SystemError> {
+            let _waiting = waits.waiting();
+            tokio::time::sleep(self.0).await;
+            Ok(WorkflowResult::Committed {
+                commit: CommitId::new(),
+                checks: Vec::new(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_human_answering_the_gate_is_not_charged_to_the_deadline() {
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(HumanGateWorkflow(Duration::from_millis(1500))),
+            Arc::new(ImmediateFactory),
+        );
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let mut gated = task();
+        gated.budget.max_duration_secs = 1;
+        let task_id = gated.id;
+
+        api.submit_task(gated).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let state = api.snapshot().await.unwrap().task(task_id).unwrap().state;
+                if state.is_terminal() {
+                    break state;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .map(|state| assert_eq!(state, TaskState::Merged))
+        .unwrap();
+        stop_runtime(&api, handle).await;
     }
 
     #[tokio::test]
@@ -1545,6 +1652,7 @@ mod tests {
             _based_on_snapshot: SnapshotId,
             _changes: Vec<FileChange>,
             _reasoning: String,
+            _waits: &HumanWaitClock,
         ) -> Result<WorkflowResult, SystemError> {
             if task.parent.is_none() && !self.failed.swap(true, Ordering::SeqCst) {
                 return Ok(WorkflowResult::ValidationFailed {

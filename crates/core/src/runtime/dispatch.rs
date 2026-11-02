@@ -7,6 +7,12 @@ impl Runtime {
         loop {
             let task = self.scheduler.write().await.schedule_next();
             let Some(task) = task else {
+                let waits = self.scheduler.write().await.take_new_write_waits();
+                for (waiting, writer) in waits {
+                    info!(task = %waiting, writer = %writer, "task waits for an overlapping writer");
+                    self.publish_event(Event::TaskBlocked(waiting, vec![writer]), None, None)
+                        .await;
+                }
                 return;
             };
             let task_id = task.id;

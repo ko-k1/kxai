@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use koteli_core::completion_gate::{
     CompletionGate, GATE_CHECK, GateDecision, RefuseAll, needs_approval,
 };
+use koteli_core::message::HumanWaitClock;
 use koteli_core::repository::{Repository, enforce_task_scope};
 use koteli_core::task_risk::assess_changes;
 use koteli_core::validation::{
@@ -110,6 +111,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         based_on_snapshot: SnapshotId,
         changes: Vec<FileChange>,
         reasoning: String,
+        waits: &HumanWaitClock,
     ) -> Result<WorkflowResult, SystemError> {
         let workspace = WorkspaceView::try_new(changes).map_err(SystemError::Repository)?;
         enforce_task_scope(task, workspace.changes(), agent_id).map_err(SystemError::Repository)?;
@@ -135,7 +137,10 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         let verification = assess(&checks);
         if needs_approval(task, &verification) {
             let asked = std::time::Instant::now();
-            let decision = self.completion.decide(task, &verification, &checks).await;
+            let decision = {
+                let _waiting = waits.waiting();
+                self.completion.decide(task, &verification, &checks).await
+            };
             // WHY measured: the human's answer is part of the workflow's
             // time, and S1's baseline must show it apart from validation.
             let decided_in = asked.elapsed();
@@ -235,6 +240,8 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
+
+    use koteli_core::message::HumanWaitClock;
     use std::time::Duration;
 
     use async_trait::async_trait;
@@ -423,6 +430,7 @@ mod tests {
                     change_type: ChangeType::Modify,
                 }],
                 "reason".into(),
+                &HumanWaitClock::default(),
             )
             .await
             .unwrap();
@@ -493,6 +501,7 @@ mod tests {
                 SnapshotId::new(),
                 modify_lib(b"before", b"after"),
                 "reason".into(),
+                &HumanWaitClock::default(),
             )
             .await
             .unwrap()
@@ -537,6 +546,62 @@ mod tests {
             repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
             b"after"
         );
+    }
+
+    /// Approves after a moment, noting whether its wait was marked.
+    struct WaitObservingGate {
+        waits: HumanWaitClock,
+        marked: std::sync::atomic::AtomicBool,
+    }
+
+    #[async_trait]
+    impl CompletionGate for WaitObservingGate {
+        async fn decide(
+            &self,
+            _task: &Task,
+            _verification: &Verification,
+            _checks: &[ValidationResult],
+        ) -> GateDecision {
+            self.marked
+                .store(self.waits.is_waiting(), std::sync::atomic::Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            GateDecision::Approved {
+                by: "a human".into(),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_gate_question_is_a_human_wait_and_is_timed() {
+        let repo = baseline_repo().await;
+        let waits = HumanWaitClock::default();
+        let gate = Arc::new(WaitObservingGate {
+            waits: waits.clone(),
+            marked: std::sync::atomic::AtomicBool::new(false),
+        });
+        let driver =
+            TransactionalWorkflowDriver::new(repo.clone(), Arc::new(BaselineValidationPipeline))
+                .with_gate(gate.clone());
+
+        let result = driver
+            .complete_task(
+                &high_risk(),
+                AgentId::new(),
+                SnapshotId::new(),
+                modify_lib(b"before", b"after"),
+                "reason".into(),
+                &waits,
+            )
+            .await
+            .unwrap();
+
+        assert!(gate.marked.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!waits.is_waiting(), "the wait ends with the answer");
+        assert!(waits.waited() >= Duration::from_millis(20));
+        let WorkflowResult::Committed { checks, .. } = result else {
+            panic!("an approved change commits");
+        };
+        assert!(gate_result(&checks).run.unwrap().duration_ms >= 20);
     }
 
     #[tokio::test]
@@ -633,6 +698,7 @@ mod tests {
                 SnapshotId::new(),
                 changes,
                 "reason".into(),
+                &HumanWaitClock::default(),
             )
             .await
             .unwrap()
@@ -687,6 +753,7 @@ mod tests {
                     change_type: ChangeType::Modify,
                 }],
                 "reason".into(),
+                &HumanWaitClock::default(),
             )
             .await;
 
@@ -718,6 +785,7 @@ mod tests {
                     change_type: ChangeType::Modify,
                 }],
                 "validated overlay".into(),
+                &HumanWaitClock::default(),
             )
             .await
             .unwrap();
@@ -748,6 +816,7 @@ mod tests {
                     change_type: ChangeType::Modify,
                 }],
                 "broken overlay".into(),
+                &HumanWaitClock::default(),
             )
             .await
             .unwrap();
@@ -779,6 +848,7 @@ mod tests {
                         SnapshotId::new(),
                         modify_lib(b"before", b"after"),
                         "reason".into(),
+                        &HumanWaitClock::default(),
                     )
                     .await
             }
@@ -822,6 +892,7 @@ mod tests {
                 SnapshotId::new(),
                 modify_lib(b"before", b"after"),
                 "reason".into(),
+                &HumanWaitClock::default(),
             )
             .await;
 
