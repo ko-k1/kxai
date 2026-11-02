@@ -1,0 +1,302 @@
+# Practical execution: measured waits, warm validation, and pause points
+
+Status: in progress (S1 done, S2 next) — 2026-11-02. Supersedes the deleted R2 draft.
+Builds on ADR-0014 R1 (PR #105, merged). One slice per session; the
+decisions below were all agreed on 2026-11-02.
+
+## Goal
+
+Delegated work gets faster and cheaper without losing accuracy:
+
+- every wait is explicit, costs no tokens, and is never charged to a time
+  limit meant for work;
+- the system, not the model, decides where work must pause (dependencies,
+  shared resources, overlapping writes, humans);
+- validation stops rebuilding the project from nothing on every attempt;
+- an infrastructure timeout never counts as the agent's mistake.
+
+"Better than before" is measured: each slice names its metric and a guard
+that must not regress (verdicts, tokens per task, the gate).
+
+## What the code does today (verified)
+
+| Area | Behavior | Where |
+|---|---|---|
+| Worker tools | read, search, grep, data, edit, write, code-graph queries, `spawn_subtask`, `dispute_review`. **No shell**: a worker cannot compile or test its own change. | `crates/agents/src/repository_tools.rs:27-38`, `crates/application/src/agent/factory.rs:467-483` |
+| Chat bash | Only with `[agent_shell].mode` `transactional_host` or `oci`. Each call copies the whole workspace to a fresh temp dir; 60 s default, 120 s cap. | `crates/application/src/chat_tools/mod.rs:277-310`, `crates/infrastructure/src/tools/workspace_bash.rs:107,233`, `crates/infrastructure/src/process.rs:99` |
+| Tool calls in one turn | Run one after another, each behind its own approval/steering decision. Shared by chat and workers. | `crates/core/src/tool_loop.rs:362,492` |
+| Delegation | `run_coding_task` waits for the task to settle, so two delegations in one turn run one after the other. | `crates/application/src/daemon/chat/coding_task.rs:1-6` |
+| Validation | After the agent finishes: copy the live repo (minus `.git`, `target`, `.koteli`) to a temp dir, apply the change, run `cargo check` (hard), `clippy` (soft), `cargo test` (soft) in sequence, 120 s each, with `CARGO_TARGET_DIR` inside the temp dir. Every validation is a cold build. | `crates/infrastructure/src/validation.rs:70,112,240-300,335-345,437` |
+| Timeouts | A check that times out is reported as **failed**. | `crates/infrastructure/src/validation.rs:118-124` |
+| Retries | Only soft validation failures retry (default 3, so up to 4 model runs). A failed hard check (compile error or TypeCheck timeout) ends the task with no retry. Repository errors are not retried. | `crates/core/src/runtime/outcome.rs:212-217`, `crates/infrastructure/src/workflow.rs:124-130`, `crates/shared/src/task.rs:106` |
+| Split tasks | All steps start together; a child cannot depend on another; coupled targets are merged into one step (today's only "pause" between steps). The coordinator returns no changes, so the parent's validation re-checks the merged live repo: N steps cost N+1 cold validations, the N running at once. | `crates/core/src/execution_plan.rs:17`, `crates/core/src/runtime/submit.rs:35`, `crates/agents/src/coordinator.rs:226-246,382` |
+| Slots | A task holds a worker slot from dispatch through validation, the completion gate, and commit. Default 5 workers. A parent waiting on children yields its slot until it ends. | `crates/core/src/scheduler.rs:176-182,228-256`, `crates/application/src/daemon/config.rs:15` |
+| Deadlines | The agent phase keeps human waits off the deadline (`HumanWaitClock`); the workflow phase runs under a plain timeout, so validation and a human's gate decision are charged to the task. | `crates/core/src/message.rs:60-125`, `crates/core/src/runtime/outcome.rs:155` |
+| Overlapping tasks | Two concurrent tasks writing the same file: the later commit is refused (`MergeConflict`) after a full attempt and validation, and the task fails. | `crates/infrastructure/src/repository/working_tree.rs:243`, `crates/core/src/runtime/outcome.rs:212` |
+| Events | Clients decode events strictly; one unknown variant fails the subscription. New variants shipped this way before (`ChatTurnStarted`). | `crates/client/src/subscription.rs:216-222` |
+| Timing data | Model latency and tokens per call exist (`AIThinkCompleted`, `LLMCallCompleted`). Tool calls and checks carry no duration. The orchestration benchmark uses the baseline validator (no real commands). | `crates/shared/src/event.rs`, `crates/core/src/validation.rs:19-25` |
+
+## Measured on this repo
+
+16 cores, idle machine, validation-style fresh `CARGO_TARGET_DIR`:
+
+| Run | Time | Disk |
+|---|---|---|
+| Cold `cargo check`, all members | ~63 s | 1.4 GB |
+| Warm `cargo check` after touching `koteli-core` | 3.0 s | |
+| Warm `cargo check`, nothing changed | 0.4 s | |
+| Cold `cargo test --no-run` | 120 s | 8.9 GB |
+| Warm `cargo test` (build cached, tests run) | 13 s | |
+
+Consequence: the cold Tests check cannot finish inside its 120 s on this repo
+(120 s to build, then 13 s to run). It fails as a soft check, the task
+retries, and every retry runs the model again to hit the same cold build.
+Not measured: the exact check→clippy→test sequence end to end, and several
+cold builds at once (5 workers sharing 16 cores).
+
+## Correction to the earlier answer
+
+Parallel bash and "three test commands in one turn" apply to the chat agent
+only. Workers cannot run commands; their only compile feedback is validation
+after they finish, where a compile error ends the task and a test failure
+costs a full new attempt.
+
+## Where time and tokens go
+
+1. **Validation wall time** dominates each attempt on a Rust repo (cold
+   builds), and it holds a worker slot throughout.
+2. **Retries multiply tokens.** A timeout that is not the agent's fault
+   triggers a full model re-run (soft) or kills the task (hard).
+3. **Late feedback.** A worker that could check its change before finishing
+   would fix a compile error for a few hundred tokens instead of losing the
+   task.
+4. **Collisions.** Overlapping concurrent tasks waste a whole attempt each.
+5. Model calls themselves are network-bound and already overlap across
+   agents; waiting costs no tokens today because nothing polls.
+
+Items 1-4 are where the savings are. Restart durability (ADR-0014 R3/R4)
+helps none of them and is moved last.
+
+## Design principles
+
+1. Measure first; keep a change only when its metric improves and its guard
+   holds.
+2. The system decides pause points from facts it has. The model never
+   schedules.
+3. A wait is visible (lifecycle `waiting` with a reason), burns no tokens,
+   and is never charged to a work limit.
+4. A check that did not finish is **incomplete**, not failed: re-validate the
+   same change; never re-run the model for it.
+5. Reuse, do not redo: build caches persist per project.
+6. Keep the crate boundaries: pure policy in `koteli-core`, filesystem and
+   processes in `koteli-infrastructure`, wiring in `koteli-application`.
+7. Compatible by default: additive wire fields; new event variants only
+   after a decision on client tolerance.
+
+## Architecture
+
+### 1. Waits
+
+Generalize `HumanWaitClock` into `WaitClock` with typed reasons
+(`Human`, `Children`, `Resource(key)`), overlapping waits counted once, and a
+total per reason. `run_until` keeps excluding all waits from the deadline, as
+it does for humans today.
+
+- The workflow phase runs under the same clock (replacing the plain timeout
+  at `outcome.rs:155`), so a queue wait or a gate decision stops being
+  charged to the task.
+- Waiting starts → lifecycle `running -> waiting`; all waits end →
+  `waiting -> running` (new edge; R1's table and test change). The agent task
+  forwards clock changes to the runtime inside its existing `select!`, no
+  extra spawned task; the runtime stays the single writer of lifecycle state,
+  publishes the change, and saves the snapshot (the R2 tracker, unchanged).
+- Steering's 30-minute bound stays a per-reason bound on `Human`.
+
+### 2. Pause points
+
+| Point | Fact the system uses | Mechanism | Today |
+|---|---|---|---|
+| B needs A's result | top-level task dependencies | scheduler DAG, `TaskBlocked` | exists |
+| Coupled targets | code-graph and reference coupling | merged into one step | exists |
+| Parent needs children | child outcomes | parent yields its slot | exists, lifecycle not shown |
+| Same build directory | resource key | resource queue | missing (cold builds instead) |
+| Overlapping writes between tasks | each task's write set | dispatch waits while a running task's write set overlaps | missing (collides at commit) |
+| Human decision | approvals, steering, gate | wait clock | exists, gate wait charged |
+| Step B after step A, unmerged | plan step order | ordered steps | missing, deferred to data |
+
+Write-set waits go in `Scheduler::can_run`: a queued task whose writable
+paths overlap (path or directory prefix) a running task's waits as `ready`.
+Children of one plan are disjoint by construction, so it only affects
+independent tasks, which today collide.
+
+### 3. Resource queue
+
+A small async primitive in `koteli-core` (tokio is already a dependency):
+`ResourceQueue` keyed by `ResourceKey`, a capacity per key, FIFO by task
+priority then age, cancel-safe acquire, permit released on drop. Acquiring
+registers `WaitReason::Resource` on the caller's clock. First users: the
+validation slots; later the worker check tool and chat bash.
+
+### 4. Validation
+
+- **Warm slots.** Replace the temp-dir copy with K persistent slots per
+  project under `~/.koteli/runtime/<project-hash>/validation/slot-<n>/`
+  (`checkout/` and `target/`). Before a run, mirror the live repo plus the
+  change into the checkout: write only files whose bytes differ, delete files
+  absent from the source, leave the rest untouched so cargo's fingerprints
+  stay valid. The `hashes_match` binding is unchanged.
+- **Slots are a resource** (`validation:<project>`, capacity K, default 1).
+  A validation waits for a slot instead of starting another cold build.
+- **Timeouts measure work.** The clock starts after the slot is acquired. A
+  slot with no completed build uses a cold timeout (config) for its first
+  run.
+- **Incomplete is not failed.** A timed-out check yields a new
+  `WorkflowResult::Incomplete`; the runtime keeps the agent's output and
+  re-validates the same change, bounded (no model run). If it never
+  finishes: a hard check fails the task with "validation could not finish"
+  (not "your change is wrong"); a soft check is recorded as skipped with its
+  reason (verification `PARTIAL`, so a high-risk change goes to the human
+  gate, as it does when cargo is missing).
+- **Escape hatch.** `[validation] cache = false` restores today's cold temp
+  dirs.
+
+### 5. Worker self-check (decision)
+
+A `check_change` tool for workers: run the validation's hard check
+(`cargo check`) on the worker's current overlay in a validation slot, return
+the first errors (bounded), at most N calls per attempt. No shell, no
+arguments. It executes what validation already executes (build scripts,
+proc macros), so it adds no new capability class, but it runs it more often.
+Granted only where delegation is (`write` + `bash`, `coding_task.rs:41`).
+
+### 6. Concurrency inside one turn (narrow)
+
+Run consecutive tool calls concurrently only when every call in the group is
+declared concurrency-safe by its tool (new `Tool::concurrency()`, default
+exclusive), needs no confirmation, and the observer allows it (a worker under
+human control never batches). Decisions still happen per call, in order,
+before anything runs; results enter the conversation in the model's order.
+
+- Safe: file reads, search, grep, code-graph queries, web fetch/search,
+  `run_coding_task` (independent tasks; overlapping ones wait through §2).
+- Never: edit, write, bash (two calls would reconcile into the same overlay),
+  `spawn_subtask`.
+- Real gain: chat turns that delegate several tasks or fetch several pages.
+  Worker reads take milliseconds; batching them is not worth it.
+
+### 7. Ordered steps (deferred)
+
+`PlanStep { writes, after }`, with the coordinator holding a step until its
+`after` steps merge (the runtime rule against child dependencies stays).
+Today coupled work is serialized by merging it into one step, which already
+gives the right order. Ordered steps help only long chains (smaller
+contexts, localized retries). Built only if S1 shows large coupled groups.
+
+## Conflicts found and their resolution
+
+| Conflict | Resolution |
+|---|---|
+| Lifecycle `waiting` can only leave through `suspended` (ADR-0014) | Add `waiting -> running`; record it on the execution-runtime page (accepted ADRs are immutable). |
+| `LifecycleState` lives in core; `Event` lives in shared | Move the enum to `koteli-shared`, re-export from core. |
+| New event variants break older connected clients | Decide: accept (clients ship with the daemon, as before) or first make clients skip unknown variants while staying strict on frames, ids, and versions. |
+| Workflow phase charges waits to the task deadline | Run it under `WaitClock` (§1). |
+| `ValidationPipeline::validate` cannot report waits | Add a context parameter carrying the clock; update every implementation and fake. No task-local hidden state. |
+| Persistent checkout vs cargo mtime freshness | Write only changed files; force their mtime past the last build start; equivalence tests (below). |
+| Deleted files lingering in a checkout (`tests/*.rs` is auto-discovered) | Mirror deletes everything absent from the source; test it. |
+| Disk: ~10 GB per slot on this repo | K = 1 by default, eviction of idle slots, documented location, `cache = false`. |
+| Validating against a moving live repo | Unchanged from today (it already copies the live repo); write-set waits remove most collisions. |
+| A timeout is a check failure today, feeding retries and verification | `Incomplete` outcome; re-validate without the model (§4). |
+| Tool calls with approvals and steering are sequential by design | Decide per call first, then run the safe group; controlled workers never batch. |
+| Two shell calls in one agent would race on the overlay | The shell tool stays exclusive. |
+| Progress lines render "under the running tool call" (singular) | Route by `task_id` before enabling concurrent delegations; verify in the TUI and GUI. |
+| Coordinator retries re-run all steps when the parent's integration validation fails softly | Out of scope; noted in `dev/gaps.md`. |
+| Strict config resolver | New keys go in templates, docs, and the resolver with tests. |
+| The daemon writes only under `~/.koteli` | Slots live under `~/.koteli/runtime/<project-hash>/`. |
+
+## Slices
+
+One session each; each ends with the full gate.
+
+| # | Outcome | Metric (must improve) | Guard (must not regress) |
+|---|---|---|---|
+| S1 | Durations on checks and tool calls (optional fields), wait totals per task, retries by cause; a real-cargo validation benchmark on fixture repos (no model cost) | baseline recorded | wire compatibility (additive only) |
+| S2 | `WaitClock`, lifecycle `waiting` + events + snapshots, workflow under the clock, `ResourceQueue`, write-set waits at dispatch | collisions → 0; wait time off deadlines | gate; existing timeout tests |
+| S3 | Warm validation slots, cold timeout, `Incomplete` re-validation, eviction, config | validation time per attempt (63 s+ → seconds when warm); infra-caused retries → 0 | verdict equivalence warm vs cold on a corpus: pass, compile error, test failure, deleted test, renamed module, `build.rs` change |
+| S4 | Worker `check_change` (if approved) | tasks failed by TypeCheck; tokens per task | security review; call bound |
+| S5 | Concurrent safe tool calls; concurrent delegations | turn wall time with ≥2 slow calls | conversation order; approvals; steering |
+| S6 | Ordered steps (only if S1 data supports it) | retries per long chain | plan tests |
+| S7 | ADR-0014 R3/R4 (restart recovery) | — | — |
+
+## Decisions (agreed 2026-11-02)
+
+1. This order (S1-S7) instead of R2-R4.
+2. Move `LifecycleState` to `koteli-shared`; add the `waiting -> running`
+   edge.
+3. Clients skip event variants they do not know (strict on frames, ids, and
+   versions), before S2 adds new variants. Taken as the recommended side of
+   the question; confirm if the other was meant.
+4. Validation semantics: warm persistent slots (about 10 GB per slot on this
+   repo, under `~/.koteli/runtime/`), `Incomplete` instead of failed on
+   timeout, new `[validation]` config keys.
+5. The worker `check_change` tool (S4).
+6. Deprecate `AgentState` and the uncalled `Agent` struct (with S2's
+   lifecycle work); remove them in a later release.
+7. Idle-slot eviction may delete koteli's own cache dirs; the superseded R2
+   draft is deleted.
+
+## S1 plan: measure where a task's time goes
+
+Outcome: each task records, per attempt, how long its agent ran, how long it
+waited for a human, how long the workflow (validation, gate, commit) took,
+how each check ran (duration, timed out), and how the attempt ended.
+`task.list`/`task.get` carry it as an optional `timing` field and
+`koteli-cli task status` shows it. A corpus test runs real cargo on fixture
+crates and prints per-check durations: the cold baseline S3 compares against.
+
+Moved out: tool-call durations go to the start of S5, the slice that uses
+them; nothing reads them before.
+
+| File | Change |
+|---|---|
+| `crates/core/src/validation.rs` | `CheckRun { duration_ms, timed_out }`; `ValidationResult.run: Option<CheckRun>` |
+| `crates/core/src/runtime/timing.rs` (new) | `TaskTiming`, `AttemptTiming`, `AttemptEnd`, `FailureKind` (from the typed error, never its text) |
+| `crates/core/src/runtime/{mod,dispatch,outcome,cancel}.rs` | Record queue time at first dispatch, one attempt per dispatch, the agent's run and human wait (mailbox clock), the workflow's duration and checks, and the end; `RuntimeSnapshot::timing` |
+| `crates/infrastructure/src/validation.rs` | Time each command; `timed_out` from `ProcessError::Timeout` |
+| `crates/infrastructure/src/workflow.rs` | The gate check records the human's decision time |
+| 25 `ValidationResult` literals in 11 files | `run: None` |
+| `crates/protocol/src/task.rs` | `TaskTiming`, `TaskAttempt`, `TaskCheckRun`; optional `TaskSummary.timing`; `TaskAttempt::line()` for every client |
+| `crates/application/src/daemon/tasks.rs` | Readings carry timing; the summary maps it |
+| `TaskSummary` literals without `..Default` | `timing: None` |
+| `apps/cli/src/commands/task/query.rs` | `Queued` row and one row per attempt |
+| `crates/infrastructure/tests/validation_corpus.rs` (new, ignored) | Six scenarios with real cargo: pass, compile error, failing test, deleted test file, renamed module, `build.rs` change |
+| Docs | `docs/core/task-system.md`, `docs/core/workflow.md`, `docs/quality/testing-strategy.md`, `docs/core/execution-runtime.md` (slice order), `dev/gaps.md`, `CHANGELOG.md` |
+
+Behavior: none changes. Scheduling, verdicts, retries, and existing fields
+stay as they are. Wire: one additive optional field; older clients ignore it
+and older daemons omit it.
+
+Tests: committed, retried-then-committed, cancelled, agent-failed, and
+deadline attempts each record the right end and durations; a check run
+carries a duration; a 1 ms limit marks a check timed out; DTO field names
+pinned and an old payload without `timing` decodes; the CLI shows the rows.
+
+## Risks
+
+- A warm slot that disagrees with a cold build would merge broken code: the
+  equivalence corpus and the `cache = false` hatch cover it.
+- A cold first build still exceeds 120 s: the cold timeout covers it, and
+  `Incomplete` keeps it from costing model runs.
+- Write-set waits could starve a task behind a long-running one: FIFO by
+  priority then age, and the waiting task's deadline is not charged.
+- Measurement fields grow events: optional and bounded.
+
+## Progress log
+
+- 2026-11-02 — Design drafted after reading the worker tools, tool loop,
+  validation, workflow, retry, scheduler, coordinator, wait clock, and
+  client decoding. Measured cold and warm cargo on this repo. No code.
+- 2026-11-02 — All decisions agreed. S1 built on `feat/validation-measurement`:
+  per-attempt timing in the runtime, `CheckRun` on checks, `timing` on
+  `TaskSummary`, CLI rows, and the validation corpus (seven scenarios,
+  about 4 s, so it runs in the gate instead of being ignored). Tool-call
+  durations moved to S5. Next: S2.
