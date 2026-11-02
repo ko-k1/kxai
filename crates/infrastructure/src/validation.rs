@@ -5,6 +5,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use koteli_core::message::WaitClock;
 use koteli_core::repository::{content_hash, is_reserved_repository_path};
 pub use koteli_core::validation::{
     CheckRun, ValidationPipeline, ValidationReport, ValidationResult, ValidationStatus,
@@ -33,6 +34,7 @@ impl ValidationPipeline for BaselineValidationPipeline {
         &self,
         workspace: &WorkspaceView,
         _task: &Task,
+        _waits: &WaitClock,
     ) -> Result<ValidationReport, SystemError> {
         Ok(ValidationReport {
             results: [
@@ -57,6 +59,9 @@ pub struct ValidationConfig {
     pub run_tests: bool,
     pub run_semantic: bool,
     pub timeout: Duration,
+    /// The limit per check while a warm slot has no finished build: its
+    /// first build compiles every dependency.
+    pub cold_timeout: Duration,
 }
 
 impl Default for ValidationConfig {
@@ -69,6 +74,7 @@ impl Default for ValidationConfig {
             run_tests: true,
             run_semantic: true,
             timeout: Duration::from_secs(120),
+            cold_timeout: Duration::from_secs(900),
         }
     }
 }
@@ -77,6 +83,23 @@ pub struct CommandValidationPipeline {
     repo_path: PathBuf,
     config: ValidationConfig,
     cargo_available: bool,
+    slot: Option<WarmSlot>,
+}
+
+/// A persistent checkout and build directory that validations take turns
+/// in, so each build reuses the last one's work.
+struct WarmSlot {
+    checkout: PathBuf,
+    target: PathBuf,
+    /// Held for a whole validation; `true` once a build finished here.
+    built: tokio::sync::Mutex<bool>,
+}
+
+/// Where one validation's commands run.
+struct BuildSite<'a> {
+    root: &'a Path,
+    target: PathBuf,
+    timeout: Duration,
 }
 
 impl CommandValidationPipeline {
@@ -86,7 +109,21 @@ impl CommandValidationPipeline {
             repo_path,
             config,
             cargo_available,
+            slot: None,
         }
+    }
+
+    /// Validate in a warm slot kept in `directory` instead of a fresh
+    /// temporary build each time. One validation uses the slot at a time;
+    /// the others wait, and their wait is marked on their clock.
+    pub fn with_warm_slot(mut self, directory: impl Into<PathBuf>) -> Self {
+        let directory = directory.into();
+        self.slot = Some(WarmSlot {
+            checkout: directory.join("checkout"),
+            target: directory.join("target"),
+            built: tokio::sync::Mutex::new(false),
+        });
+        self
     }
 
     fn probe_cargo() -> bool {
@@ -100,7 +137,7 @@ impl CommandValidationPipeline {
 
     async fn run_command(
         &self,
-        workspace_root: &Path,
+        site: &BuildSite<'_>,
         name: &str,
         program: &str,
         args: &[&str],
@@ -109,18 +146,13 @@ impl CommandValidationPipeline {
         let mut command = Command::new(program);
         command
             .args(args)
-            .current_dir(workspace_root)
-            .env("CARGO_TARGET_DIR", workspace_root.join("target"))
+            .current_dir(site.root)
+            .env("CARGO_TARGET_DIR", &site.target)
             .kill_on_drop(true)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let started = std::time::Instant::now();
-        let output = match run_bounded_output(
-            command,
-            self.config.timeout,
-            MAX_PROCESS_STREAM_BYTES,
-        )
-        .await
+        let output = match run_bounded_output(command, site.timeout, MAX_PROCESS_STREAM_BYTES).await
         {
             Ok(output) => output,
             Err(error) => {
@@ -241,12 +273,42 @@ impl ValidationPipeline for CommandValidationPipeline {
         &self,
         workspace: &WorkspaceView,
         task: &Task,
+        waits: &WaitClock,
     ) -> Result<ValidationReport, SystemError> {
         let materialized = self.materialize(workspace).await?;
         // WHY Phase-1 generalization: non-Rust work (notes, reports, data)
         // has no Cargo project. Cargo checks skip instead of failing; content
         // checks still run so the change is validated.
         let is_rust = materialized.root().join("Cargo.toml").is_file();
+
+        // INVARIANT: the slot's lock is held until the hashes are taken, so
+        // no other validation changes the checkout these checks build.
+        let mut built = None;
+        let site = match &self.slot {
+            None => BuildSite {
+                root: materialized.root(),
+                target: materialized.root().join("target"),
+                timeout: self.config.timeout,
+            },
+            Some(slot) => {
+                let guard = {
+                    let _waiting = waits.waiting();
+                    slot.built.lock().await
+                };
+                mirror_into(materialized.root(), &slot.checkout).await?;
+                let timeout = if *guard {
+                    self.config.timeout
+                } else {
+                    self.config.cold_timeout
+                };
+                built = Some(guard);
+                BuildSite {
+                    root: &slot.checkout,
+                    target: slot.target.clone(),
+                    timeout,
+                }
+            }
+        };
 
         let mut results = Vec::new();
         results.push(if self.config.run_ast {
@@ -258,14 +320,8 @@ impl ValidationPipeline for CommandValidationPipeline {
             if !is_rust {
                 ValidationResult::skipped("TypeCheck", false, "no Cargo.toml: not a Rust workspace")
             } else if self.cargo_available {
-                self.run_command(
-                    materialized.root(),
-                    "TypeCheck",
-                    "cargo",
-                    &["check", "--quiet"],
-                    true,
-                )
-                .await
+                self.run_command(&site, "TypeCheck", "cargo", &["check", "--quiet"], true)
+                    .await
             } else {
                 self.unavailable_result("TypeCheck", true)
             }
@@ -277,7 +333,7 @@ impl ValidationPipeline for CommandValidationPipeline {
                 ValidationResult::skipped("Lint", false, "no Cargo.toml: not a Rust workspace")
             } else if self.cargo_available {
                 self.run_command(
-                    materialized.root(),
+                    &site,
                     "Lint",
                     "cargo",
                     &["clippy", "--quiet", "--no-deps", "--", "-D", "warnings"],
@@ -299,14 +355,8 @@ impl ValidationPipeline for CommandValidationPipeline {
             if !is_rust {
                 ValidationResult::skipped("Tests", false, "no Cargo.toml: not a Rust workspace")
             } else if self.cargo_available {
-                self.run_command(
-                    materialized.root(),
-                    "Tests",
-                    "cargo",
-                    &["test", "--quiet"],
-                    false,
-                )
-                .await
+                self.run_command(&site, "Tests", "cargo", &["test", "--quiet"], false)
+                    .await
             } else {
                 self.unavailable_result("Tests", false)
             }
@@ -319,11 +369,135 @@ impl ValidationPipeline for CommandValidationPipeline {
             self.disabled_result("Semantic", true)
         });
 
+        let validated_hashes = hashes_in(site.root, workspace)?;
+        if let Some(mut built) = built
+            && results
+                .iter()
+                .any(|result| result.run.is_some_and(|run| !run.timed_out))
+        {
+            // WHY any finished command: it built every dependency it needed,
+            // so later builds here are incremental and get the normal limit.
+            *built = true;
+        }
         Ok(ValidationReport {
             results,
-            validated_hashes: materialized.hashes(workspace)?,
+            validated_hashes,
         })
     }
+}
+
+/// Make `destination` hold exactly the files of `source`: write the ones
+/// whose bytes differ, delete the ones `source` lacks, and leave the rest
+/// untouched so cargo's freshness checks still see them as unchanged.
+async fn mirror_into(source: &Path, destination: &Path) -> Result<(), SystemError> {
+    let (source, destination) = (source.to_path_buf(), destination.to_path_buf());
+    tokio::task::spawn_blocking(move || mirror_tree(&source, &destination))
+        .await
+        .map_err(|error| SystemError::Internal(format!("validation slot sync failed: {error}")))?
+}
+
+fn mirror_tree(source: &Path, destination: &Path) -> Result<(), SystemError> {
+    let io = |what: &str, path: &Path, error: std::io::Error| {
+        SystemError::Internal(format!(
+            "validation slot: {what} {}: {error}",
+            path.display()
+        ))
+    };
+    let mut wanted = std::collections::HashSet::new();
+    let mut pending = vec![source.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(&directory).map_err(|e| io("reading", &directory, e))? {
+            let entry = entry.map_err(|e| io("reading", &directory, e))?;
+            let path = entry.path();
+            let relative = path
+                .strip_prefix(source)
+                .map_err(|error| SystemError::Internal(error.to_string()))?
+                .to_path_buf();
+            let kind = entry.file_type().map_err(|e| io("inspecting", &path, e))?;
+            if kind.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let bytes = fs::read(&path).map_err(|e| io("reading", &path, e))?;
+            let target = destination.join(&relative);
+            if fs::read(&target).ok().as_deref() != Some(bytes.as_slice()) {
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent).map_err(|e| io("creating", parent, e))?;
+                }
+                fs::write(&target, &bytes).map_err(|e| io("writing", &target, e))?;
+            }
+            wanted.insert(relative);
+        }
+    }
+    remove_unwanted(destination, destination, &wanted)
+}
+
+/// Delete every file under `directory` not in `wanted`, and directories
+/// left empty. WHY: cargo discovers `tests/*.rs` and modules by location, so
+/// a file the change deleted must not linger.
+fn remove_unwanted(
+    root: &Path,
+    directory: &Path,
+    wanted: &std::collections::HashSet<PathBuf>,
+) -> Result<(), SystemError> {
+    let io = |what: &str, path: &Path, error: std::io::Error| {
+        SystemError::Internal(format!(
+            "validation slot: {what} {}: {error}",
+            path.display()
+        ))
+    };
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(io("reading", directory, error)),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|e| io("reading", directory, e))?;
+        let path = entry.path();
+        let kind = entry.file_type().map_err(|e| io("inspecting", &path, e))?;
+        if kind.is_dir() {
+            remove_unwanted(root, &path, wanted)?;
+            if fs::read_dir(&path)
+                .map_err(|e| io("reading", &path, e))?
+                .next()
+                .is_none()
+            {
+                fs::remove_dir(&path).map_err(|e| io("removing", &path, e))?;
+            }
+            continue;
+        }
+        let relative = path
+            .strip_prefix(root)
+            .map_err(|error| SystemError::Internal(error.to_string()))?;
+        if !wanted.contains(relative) {
+            fs::remove_file(&path).map_err(|e| io("removing", &path, e))?;
+        }
+    }
+    Ok(())
+}
+
+/// The content hash of each path `workspace` changes, as `root` holds it.
+fn hashes_in(
+    root: &Path,
+    workspace: &WorkspaceView,
+) -> Result<BTreeMap<PathBuf, Option<String>>, SystemError> {
+    let mut hashes = BTreeMap::new();
+    for path in workspace.expected_hashes().keys() {
+        let materialized_path = root.join(path);
+        let hash = if materialized_path.exists() {
+            let content = fs::read(&materialized_path).map_err(|error| {
+                SystemError::Internal(format!(
+                    "failed to hash validated file {}: {error}",
+                    materialized_path.display()
+                ))
+            })?;
+            Some(content_hash(&content))
+        } else {
+            None
+        };
+        hashes.insert(path.clone(), hash);
+    }
+    Ok(hashes)
 }
 
 struct MaterializedWorkspace {
@@ -359,29 +533,6 @@ impl MaterializedWorkspace {
 
     fn root(&self) -> &Path {
         &self.root
-    }
-
-    fn hashes(
-        &self,
-        workspace: &WorkspaceView,
-    ) -> Result<BTreeMap<PathBuf, Option<String>>, SystemError> {
-        let mut hashes = BTreeMap::new();
-        for path in workspace.expected_hashes().keys() {
-            let materialized_path = self.root.join(path);
-            let hash = if materialized_path.exists() {
-                let content = fs::read(&materialized_path).map_err(|error| {
-                    SystemError::Internal(format!(
-                        "failed to hash validated file {}: {error}",
-                        materialized_path.display()
-                    ))
-                })?;
-                Some(content_hash(&content))
-            } else {
-                None
-            };
-            hashes.insert(path.clone(), hash);
-        }
-        Ok(hashes)
     }
 }
 
@@ -542,6 +693,7 @@ fn write_materialized_file(destination: &Path, content: &[u8]) -> Result<(), Sys
 
 #[cfg(test)]
 mod tests {
+    use koteli_core::message::WaitClock;
     use std::fs;
     use std::path::PathBuf;
     use std::time::Duration;
@@ -602,6 +754,7 @@ mod tests {
             run_tests: false,
             run_semantic: false,
             timeout: Duration::from_secs(30),
+            cold_timeout: Duration::from_secs(900),
         }
     }
 
@@ -663,7 +816,7 @@ mod tests {
         let workspace = change(b"pub fn value() -> u8 { 2 }\n");
 
         let report = BaselineValidationPipeline
-            .validate(&workspace, &task())
+            .validate(&workspace, &task(), &WaitClock::default())
             .await
             .unwrap();
 
@@ -696,7 +849,10 @@ mod tests {
         let mut md_task = task();
         md_task.context_refs[0].id = "notes.md".into();
 
-        let report = pipeline.validate(&workspace, &md_task).await.unwrap();
+        let report = pipeline
+            .validate(&workspace, &md_task, &WaitClock::default())
+            .await
+            .unwrap();
 
         assert!(
             report.accepted(),
@@ -746,7 +902,10 @@ mod tests {
         let mut md_task = task();
         md_task.context_refs[0].id = "notes.md".into();
 
-        let report = pipeline.validate(&workspace, &md_task).await.unwrap();
+        let report = pipeline
+            .validate(&workspace, &md_task, &WaitClock::default())
+            .await
+            .unwrap();
 
         assert!(!report.accepted(), "{report:?}");
         assert!(
@@ -765,7 +924,10 @@ mod tests {
             CommandValidationPipeline::new(project.path().to_path_buf(), typecheck_only());
         let workspace = change(b"pub fn broken( {\n");
 
-        let report = pipeline.validate(&workspace, &task()).await.unwrap();
+        let report = pipeline
+            .validate(&workspace, &task(), &WaitClock::default())
+            .await
+            .unwrap();
 
         assert!(report.results.iter().any(|result| {
             result.check_name == "TypeCheck" && result.status == ValidationStatus::Failed
@@ -783,7 +945,10 @@ mod tests {
             CommandValidationPipeline::new(project.path().to_path_buf(), typecheck_only());
         let workspace = change(b"pub fn value() -> u8 { 2 }\n");
 
-        let report = pipeline.validate(&workspace, &task()).await.unwrap();
+        let report = pipeline
+            .validate(&workspace, &task(), &WaitClock::default())
+            .await
+            .unwrap();
 
         assert!(report.results.iter().all(|result| {
             result.check_name != "TypeCheck" || result.status == ValidationStatus::Passed
@@ -816,7 +981,10 @@ mod tests {
         let pipeline = CommandValidationPipeline::new(project.path().to_path_buf(), config);
         let workspace = change(b"pub fn value() -> u8 { 2 }\n");
 
-        let report = pipeline.validate(&workspace, &task()).await.unwrap();
+        let report = pipeline
+            .validate(&workspace, &task(), &WaitClock::default())
+            .await
+            .unwrap();
 
         let typecheck = report
             .results
@@ -825,6 +993,95 @@ mod tests {
             .unwrap();
         assert_eq!(typecheck.status, ValidationStatus::Failed);
         assert!(typecheck.timed_out(), "{typecheck:?}");
+    }
+
+    #[tokio::test]
+    async fn a_warm_slot_builds_the_change_and_keeps_its_build() {
+        let project = rust_project();
+        let slot = tempfile::tempdir().unwrap();
+        let pipeline =
+            CommandValidationPipeline::new(project.path().to_path_buf(), typecheck_only())
+                .with_warm_slot(slot.path());
+        let workspace = change(b"pub fn value() -> u8 { 2 }\n");
+
+        let report = pipeline
+            .validate(&workspace, &task(), &WaitClock::default())
+            .await
+            .unwrap();
+
+        assert!(report.accepted(), "{report:?}");
+        assert!(report.hashes_match(&workspace));
+        assert_eq!(
+            fs::read(slot.path().join("checkout/src/lib.rs")).unwrap(),
+            b"pub fn value() -> u8 { 2 }\n"
+        );
+        assert!(slot.path().join("target").is_dir());
+        assert!(!project.path().join("target").exists());
+        assert_eq!(
+            fs::read(project.path().join("src/lib.rs")).unwrap(),
+            b"pub fn value() -> u8 { 1 }\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn only_a_slots_first_build_gets_the_cold_limit() {
+        let project = rust_project();
+        let slot = tempfile::tempdir().unwrap();
+        let config = ValidationConfig {
+            timeout: Duration::from_millis(1),
+            cold_timeout: Duration::from_secs(120),
+            ..typecheck_only()
+        };
+        let pipeline = CommandValidationPipeline::new(project.path().to_path_buf(), config)
+            .with_warm_slot(slot.path());
+        let workspace = change(b"pub fn value() -> u8 { 2 }\n");
+        let typecheck = |report: &super::ValidationReport| {
+            report
+                .results
+                .iter()
+                .find(|result| result.check_name == "TypeCheck")
+                .cloned()
+                .unwrap()
+        };
+
+        let first = pipeline
+            .validate(&workspace, &task(), &WaitClock::default())
+            .await
+            .unwrap();
+        let second = pipeline
+            .validate(&workspace, &task(), &WaitClock::default())
+            .await
+            .unwrap();
+
+        assert_eq!(typecheck(&first).status, ValidationStatus::Passed);
+        assert!(typecheck(&second).timed_out(), "{second:?}");
+    }
+
+    #[tokio::test]
+    async fn a_validation_waiting_for_the_slot_marks_its_wait() {
+        let project = rust_project();
+        let slot = tempfile::tempdir().unwrap();
+        let pipeline = std::sync::Arc::new(
+            CommandValidationPipeline::new(project.path().to_path_buf(), typecheck_only())
+                .with_warm_slot(slot.path()),
+        );
+        let run = |pipeline: std::sync::Arc<CommandValidationPipeline>| async move {
+            let waits = WaitClock::default();
+            let report = pipeline
+                .validate(&change(b"pub fn value() -> u8 { 2 }\n"), &task(), &waits)
+                .await
+                .unwrap();
+            assert!(report.accepted(), "{report:?}");
+            assert!(!waits.is_waiting());
+            waits.waited()
+        };
+
+        let (left, right) = tokio::join!(run(pipeline.clone()), run(pipeline.clone()));
+
+        assert!(
+            left.max(right) > Duration::ZERO,
+            "one validation waited for the other: {left:?} {right:?}"
+        );
     }
 
     #[tokio::test]
@@ -839,7 +1096,10 @@ mod tests {
         )
         .unwrap();
 
-        let error = pipeline.validate(&workspace, &task()).await.unwrap_err();
+        let error = pipeline
+            .validate(&workspace, &task(), &WaitClock::default())
+            .await
+            .unwrap_err();
 
         assert!(error.to_string().contains("base hash mismatch"));
         assert_eq!(

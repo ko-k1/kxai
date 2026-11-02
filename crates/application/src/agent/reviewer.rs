@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use koteli_core::dispute::{self, Dispute, DisputeLedger};
+use koteli_core::message::WaitClock;
 use koteli_core::model::{Conversation, Message, SamplingBackend};
 use koteli_core::repository::Repository;
 use koteli_core::review::{self, Verdict};
@@ -365,8 +366,9 @@ impl ValidationPipeline for ReviewingPipeline {
         &self,
         workspace: &WorkspaceView,
         task: &Task,
+        waits: &WaitClock,
     ) -> Result<ValidationReport, SystemError> {
-        let mut report = self.inner.validate(workspace, task).await?;
+        let mut report = self.inner.validate(workspace, task, waits).await?;
         // WHY after the checks: a change they reject costs no model call.
         if task.brief.risk.level != RiskLevel::High || !report.accepted() {
             return Ok(report);
@@ -539,7 +541,10 @@ mod tests {
         let session_task = task("src/auth/session.rs", &[TTL_CRITERION]);
         let changed = workspace("src/auth/session.rs", "pub const TTL: u64 = 7200;\n");
 
-        let first = pipeline.validate(&changed, &session_task).await.unwrap();
+        let first = pipeline
+            .validate(&changed, &session_task, &WaitClock::default())
+            .await
+            .unwrap();
         assert!(!first.accepted());
         assert!(
             disputes.has_open(session_task.id),
@@ -549,7 +554,10 @@ mod tests {
             .submit(session_task.id, ttl_dispute("pub const TTL: u64 = 7200;"))
             .unwrap();
 
-        let second = pipeline.validate(&changed, &session_task).await.unwrap();
+        let second = pipeline
+            .validate(&changed, &session_task, &WaitClock::default())
+            .await
+            .unwrap();
 
         let seen = models.model.seen.lock().unwrap();
         let question = &seen[1].messages[0].content;
@@ -587,12 +595,18 @@ mod tests {
         let (pipeline, models, _, disputes) = disputing(ScriptedBackend::answering(UNMET));
         let session_task = task("src/auth/session.rs", &[TTL_CRITERION]);
         let changed = workspace("src/auth/session.rs", "pub const TTL: u64 = 7200;\n");
-        pipeline.validate(&changed, &session_task).await.unwrap();
+        pipeline
+            .validate(&changed, &session_task, &WaitClock::default())
+            .await
+            .unwrap();
         disputes
             .submit(session_task.id, ttl_dispute("pub const TTL: u64 = 3600;"))
             .unwrap();
 
-        let second = pipeline.validate(&changed, &session_task).await.unwrap();
+        let second = pipeline
+            .validate(&changed, &session_task, &WaitClock::default())
+            .await
+            .unwrap();
 
         assert!(!second.accepted(), "the finding stands");
         let review = review_of(&second).unwrap();
@@ -624,8 +638,14 @@ mod tests {
             model.tokens = 1_500;
             let (pipeline, _, spend) = spending(model);
 
-            pipeline.validate(&changed, &session_task).await.unwrap();
-            pipeline.validate(&changed, &session_task).await.unwrap();
+            pipeline
+                .validate(&changed, &session_task, &WaitClock::default())
+                .await
+                .unwrap();
+            pipeline
+                .validate(&changed, &session_task, &WaitClock::default())
+                .await
+                .unwrap();
 
             assert_eq!(spend.spent(session_task.id), 3_000, "{answer}");
             assert_eq!(spend.take(session_task.id), 3_000, "{answer}");
@@ -641,7 +661,11 @@ mod tests {
         let util = task("src/util.rs", &["it compiles"]);
 
         pipeline
-            .validate(&workspace("src/util.rs", "pub fn f() {}\n"), &util)
+            .validate(
+                &workspace("src/util.rs", "pub fn f() {}\n"),
+                &util,
+                &WaitClock::default(),
+            )
             .await
             .unwrap();
 
@@ -699,6 +723,7 @@ mod tests {
                     "src/auth/session.rs",
                     &["a session older than an hour is rejected"],
                 ),
+                &WaitClock::default(),
             )
             .await
             .unwrap();
@@ -734,6 +759,7 @@ mod tests {
                     "src/auth/session.rs",
                     &["a session older than an hour is rejected"],
                 ),
+                &WaitClock::default(),
             )
             .await
             .unwrap();
@@ -770,6 +796,7 @@ mod tests {
             .validate(
                 &workspace("src/util.rs", "pub fn f() {}\n"),
                 &task("src/util.rs", &["it compiles"]),
+                &WaitClock::default(),
             )
             .await
             .unwrap();
@@ -789,6 +816,7 @@ mod tests {
             .validate(
                 &workspace("src/auth/session.rs", "log::info!(\"token={token}\");\n"),
                 &task("src/auth/session.rs", &[]),
+                &WaitClock::default(),
             )
             .await
             .unwrap();
@@ -824,6 +852,7 @@ mod tests {
                     "src/auth/session.rs",
                     &["a session older than an hour is rejected"],
                 ),
+                &WaitClock::default(),
             )
             .await
             .unwrap();

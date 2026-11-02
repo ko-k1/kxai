@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use koteli_core::completion_gate::{
     CompletionGate, GATE_CHECK, GateDecision, RefuseAll, needs_approval,
 };
-use koteli_core::message::HumanWaitClock;
+use koteli_core::message::WaitClock;
 use koteli_core::repository::{Repository, enforce_task_scope};
 use koteli_core::task_risk::assess_changes;
 use koteli_core::validation::{
@@ -111,13 +111,13 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         based_on_snapshot: SnapshotId,
         changes: Vec<FileChange>,
         reasoning: String,
-        waits: &HumanWaitClock,
+        waits: &WaitClock,
     ) -> Result<WorkflowResult, SystemError> {
         let workspace = WorkspaceView::try_new(changes).map_err(SystemError::Repository)?;
         enforce_task_scope(task, workspace.changes(), agent_id).map_err(SystemError::Repository)?;
         let reassessed = with_changed_risk(task, workspace.changes());
         let task = reassessed.as_ref().unwrap_or(task);
-        let report = self.validation.validate(&workspace, task).await?;
+        let report = self.validation.validate(&workspace, task, waits).await?;
         if !report.hashes_match(&workspace) {
             return Err(SystemError::Internal(
                 "validated workspace hashes do not match the proposed commit bytes".into(),
@@ -241,7 +241,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
-    use koteli_core::message::HumanWaitClock;
+    use koteli_core::message::WaitClock;
     use std::time::Duration;
 
     use async_trait::async_trait;
@@ -279,6 +279,7 @@ mod tests {
             &self,
             _workspace: &WorkspaceView,
             _task: &Task,
+            _waits: &WaitClock,
         ) -> Result<ValidationReport, SystemError> {
             Ok(ValidationReport {
                 results: vec![ValidationResult::passed("test", true)],
@@ -406,6 +407,7 @@ mod tests {
                 run_tests: false,
                 run_semantic: false,
                 timeout: Duration::from_secs(30),
+                cold_timeout: Duration::from_secs(900),
             },
         ))
     }
@@ -430,7 +432,7 @@ mod tests {
                     change_type: ChangeType::Modify,
                 }],
                 "reason".into(),
-                &HumanWaitClock::default(),
+                &WaitClock::default(),
             )
             .await
             .unwrap();
@@ -501,7 +503,7 @@ mod tests {
                 SnapshotId::new(),
                 modify_lib(b"before", b"after"),
                 "reason".into(),
-                &HumanWaitClock::default(),
+                &WaitClock::default(),
             )
             .await
             .unwrap()
@@ -550,7 +552,7 @@ mod tests {
 
     /// Approves after a moment, noting whether its wait was marked.
     struct WaitObservingGate {
-        waits: HumanWaitClock,
+        waits: WaitClock,
         marked: std::sync::atomic::AtomicBool,
     }
 
@@ -574,7 +576,7 @@ mod tests {
     #[tokio::test]
     async fn the_gate_question_is_a_human_wait_and_is_timed() {
         let repo = baseline_repo().await;
-        let waits = HumanWaitClock::default();
+        let waits = WaitClock::default();
         let gate = Arc::new(WaitObservingGate {
             waits: waits.clone(),
             marked: std::sync::atomic::AtomicBool::new(false),
@@ -698,7 +700,7 @@ mod tests {
                 SnapshotId::new(),
                 changes,
                 "reason".into(),
-                &HumanWaitClock::default(),
+                &WaitClock::default(),
             )
             .await
             .unwrap()
@@ -753,7 +755,7 @@ mod tests {
                     change_type: ChangeType::Modify,
                 }],
                 "reason".into(),
-                &HumanWaitClock::default(),
+                &WaitClock::default(),
             )
             .await;
 
@@ -785,7 +787,7 @@ mod tests {
                     change_type: ChangeType::Modify,
                 }],
                 "validated overlay".into(),
-                &HumanWaitClock::default(),
+                &WaitClock::default(),
             )
             .await
             .unwrap();
@@ -816,7 +818,7 @@ mod tests {
                     change_type: ChangeType::Modify,
                 }],
                 "broken overlay".into(),
-                &HumanWaitClock::default(),
+                &WaitClock::default(),
             )
             .await
             .unwrap();
@@ -848,7 +850,7 @@ mod tests {
                         SnapshotId::new(),
                         modify_lib(b"before", b"after"),
                         "reason".into(),
-                        &HumanWaitClock::default(),
+                        &WaitClock::default(),
                     )
                     .await
             }
@@ -892,7 +894,7 @@ mod tests {
                 SnapshotId::new(),
                 modify_lib(b"before", b"after"),
                 "reason".into(),
-                &HumanWaitClock::default(),
+                &WaitClock::default(),
             )
             .await;
 

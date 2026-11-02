@@ -33,6 +33,27 @@ pub struct OrchestrationConfig {
     pub max_children_per_task: Option<usize>,
 }
 
+/// `[validation]`: how delegated changes are built and tested.
+#[derive(Debug, Clone, Copy, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ValidationFileConfig {
+    /// Keep a warm build directory per project (default true).
+    pub cache: Option<bool>,
+    /// The limit per check for a warm slot's first build (default 900).
+    pub cold_timeout_secs: Option<u64>,
+}
+
+/// Resolved `[validation]` settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ValidationSettings {
+    pub cache: bool,
+    pub cold_timeout: std::time::Duration,
+}
+
+/// The default `[validation] cold_timeout_secs`: a cold build of a large
+/// workspace compiles every dependency (measured 120 s for this one).
+pub const DEFAULT_COLD_TIMEOUT_SECS: u64 = 900;
+
 /// Optional values read from `koteli.toml`, at either configuration level.
 #[derive(Clone, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -61,6 +82,8 @@ pub struct DaemonFileConfig {
     pub orchestration: Option<OrchestrationConfig>,
     /// Run destructive tool calls without asking for confirmation first.
     pub allow_destructive: Option<bool>,
+    /// How delegated changes are validated.
+    pub validation: Option<ValidationFileConfig>,
 }
 
 impl fmt::Debug for DaemonFileConfig {
@@ -89,6 +112,7 @@ impl fmt::Debug for DaemonFileConfig {
             .field("image", &self.image)
             .field("command_tool", &self.command_tool)
             .field("orchestration", &self.orchestration)
+            .field("validation", &self.validation)
             .finish()
     }
 }
@@ -158,6 +182,9 @@ pub struct ResolvedDaemonConfig {
     /// (ADR-0014); `None` keeps them in memory. Set by the daemon binary
     /// only, so a daemon started by a test never writes under a user's home.
     pub execution_home: Option<PathBuf>,
+    /// How delegated changes are validated; the warm slot also needs
+    /// `execution_home`.
+    pub validation: ValidationSettings,
 }
 
 impl fmt::Debug for ResolvedDaemonConfig {
@@ -188,6 +215,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("command_tools", &self.command_tools)
             .field("spawn_limits", &self.spawn_limits)
             .field("execution_home", &self.execution_home)
+            .field("validation", &self.validation)
             .finish()
     }
 }
@@ -395,6 +423,7 @@ pub fn resolve_daemon_config(
     .map_err(DaemonConfigError::Invalid)?;
 
     let spawn_limits = spawn_limits(file.orchestration.unwrap_or_default())?;
+    let validation = validation_settings(file.validation.unwrap_or_default())?;
 
     let repository_mode = overrides
         .repository_mode
@@ -440,6 +469,24 @@ pub fn resolve_daemon_config(
         command_tools,
         spawn_limits,
         execution_home: None,
+        validation,
+    })
+}
+
+fn validation_settings(
+    config: ValidationFileConfig,
+) -> Result<ValidationSettings, DaemonConfigError> {
+    let cold_timeout_secs = config
+        .cold_timeout_secs
+        .unwrap_or(DEFAULT_COLD_TIMEOUT_SECS);
+    if cold_timeout_secs == 0 {
+        return Err(DaemonConfigError::Invalid(
+            "validation.cold_timeout_secs must be greater than zero".into(),
+        ));
+    }
+    Ok(ValidationSettings {
+        cache: config.cache.unwrap_or(true),
+        cold_timeout: std::time::Duration::from_secs(cold_timeout_secs),
     })
 }
 
@@ -617,6 +664,30 @@ mod tests {
         assert!(
             toml::from_str::<DaemonFileConfig>("[image]\nprovider = \"mock\"\nsize = 1").is_err()
         );
+    }
+
+    #[test]
+    fn the_validation_section_sets_the_cache_and_cold_limit() {
+        let resolve_with = |section: &str| {
+            let file: DaemonFileConfig = toml::from_str(section).map_err(|_| ())?;
+            resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
+                .map_err(|_| ())
+        };
+        let defaults = resolve_with("").unwrap().validation;
+        assert!(defaults.cache);
+        assert_eq!(
+            defaults.cold_timeout,
+            std::time::Duration::from_secs(DEFAULT_COLD_TIMEOUT_SECS)
+        );
+
+        let set = resolve_with("[validation]\ncache = false\ncold_timeout_secs = 60")
+            .unwrap()
+            .validation;
+        assert!(!set.cache);
+        assert_eq!(set.cold_timeout, std::time::Duration::from_secs(60));
+
+        assert!(resolve_with("[validation]\ncold_timeout_secs = 0").is_err());
+        assert!(resolve_with("[validation]\nslots = 2").is_err());
     }
 
     #[test]
