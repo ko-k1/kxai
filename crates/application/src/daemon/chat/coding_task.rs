@@ -23,7 +23,7 @@ use koteli_core::chat::ChatEvent;
 use koteli_core::repository::WorkspaceRepository;
 use koteli_core::runtime::{RuntimeError, RuntimeHandle};
 use koteli_core::state_delta::{DeltaKind, DeltaLog, EvidenceRef};
-use koteli_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_core::tool::{Tool, ToolCall, ToolConcurrency, ToolDef, ToolResult};
 use koteli_core::validation::{ValidationResult, ValidationStatus};
 use koteli_protocol::{EventGap, EventGapReason};
 use koteli_shared::event::{Event, EventRecord};
@@ -128,20 +128,46 @@ impl DelegatedWork {
 /// other direction. Absent by default: callers that never set it keep the old
 /// blocking wait, which is also what every existing test does.
 #[derive(Clone, Debug, Default)]
-pub(super) struct ProgressSink(Arc<tokio::sync::Mutex<Option<mpsc::Sender<ChatEvent>>>>);
+pub(super) struct ProgressSink {
+    sender: Arc<tokio::sync::Mutex<Option<mpsc::Sender<ChatEvent>>>>,
+    /// The tool call the lines belong to, so a client shows each
+    /// delegation's progress under its own call when several run at once.
+    call_id: Option<String>,
+    /// Held while the turn's human is asked something.
+    ///
+    /// WHY: delegations of one turn may run together, and a client shows one
+    /// question at a time; a second would replace the first unanswered.
+    asking: Arc<tokio::sync::Mutex<()>>,
+}
 
 impl ProgressSink {
     /// Remember the turn's event channel. Called once by `run_turn`.
     pub(super) async fn set(&self, sender: mpsc::Sender<ChatEvent>) {
-        *self.0.lock().await = Some(sender);
+        *self.sender.lock().await = Some(sender);
+    }
+
+    /// This sink, with its lines marked as `call_id`'s.
+    pub(super) fn for_call(&self, call_id: &str) -> Self {
+        Self {
+            call_id: Some(call_id.to_owned()),
+            ..self.clone()
+        }
+    }
+
+    fn progress(&self, task_id: TaskId, text: String) -> ChatEvent {
+        ChatEvent::ToolProgress {
+            task_id,
+            text,
+            call_id: self.call_id.clone(),
+        }
     }
 
     /// Offer one progress line to the turn. Never blocks: a full or closed
     /// channel drops the line, and a turn that never set a sink skips it.
     async fn publish(&self, task_id: TaskId, text: String) {
-        let guard = self.0.lock().await;
+        let guard = self.sender.lock().await;
         if let Some(sender) = guard.as_ref() {
-            let _ = sender.try_send(ChatEvent::ToolProgress { task_id, text });
+            let _ = sender.try_send(self.progress(task_id, text));
         }
     }
 
@@ -151,7 +177,7 @@ impl ProgressSink {
         let Some(sender) = self.sender().await else {
             return;
         };
-        let event = ChatEvent::ToolProgress { task_id, text };
+        let event = self.progress(task_id, text);
         match tokio::time::timeout(CRITICAL_SEND_LIMIT, sender.send(event)).await {
             Ok(_) => {}
             Err(_) => {
@@ -164,23 +190,24 @@ impl ProgressSink {
     ///
     /// WHY a clone: `clear` takes the lock, so it is not held while waiting.
     async fn sender(&self) -> Option<mpsc::Sender<ChatEvent>> {
-        self.0.lock().await.clone()
+        self.sender.lock().await.clone()
     }
 
     /// Forget the turn's event channel.
     ///
     /// WHY: the channel stays open while any sender lives, and the forward
     /// loop ends only at end-of-stream. Called when the turn future finishes —
-    /// no delegation is in flight then, the tool loop is sequential — so a
-    /// retained clone can never wedge the join with the forwarder.
+    /// every delegation of the turn, concurrent ones included, has returned
+    /// by then — so a retained clone can never wedge the join with the
+    /// forwarder.
     pub(super) async fn clear(&self) {
-        *self.0.lock().await = None;
+        *self.sender.lock().await = None;
     }
 
     /// Whether a sender is currently published.
     #[cfg(test)]
     pub(super) fn is_set(&self) -> bool {
-        self.0
+        self.sender
             .try_lock()
             .map(|guard| guard.is_some())
             .unwrap_or(false)
@@ -837,20 +864,37 @@ struct RunCodingTask {
 
 #[async_trait]
 impl Tool for RunCodingTask {
+    /// WHY shared: each call submits an independent task; tasks whose
+    /// targets overlap wait for each other at dispatch.
+    fn concurrency(&self) -> ToolConcurrency {
+        ToolConcurrency::Shared
+    }
+
     fn def(&self) -> ToolDef {
         coding_task::definition()
     }
 
     async fn call(&self, args: Value) -> ToolResult {
-        match self.delegate(&args).await {
-            Ok(report) => ToolResult::Text(report),
-            Err(report) => ToolResult::Error(report),
-        }
+        self.delegate(&args, &self.progress).await
+    }
+
+    /// WHY: the call's id marks its progress lines, so a client shows each
+    /// of several concurrent delegations under its own call.
+    async fn invoke(&self, call: &ToolCall) -> ToolResult {
+        self.delegate(&call.args, &self.progress.for_call(&call.id))
+            .await
     }
 }
 
 impl RunCodingTask {
-    async fn delegate(&self, args: &Value) -> Result<String, String> {
+    async fn delegate(&self, args: &Value, progress: &ProgressSink) -> ToolResult {
+        match self.delegate_with(args, progress).await {
+            Ok(report) => ToolResult::Text(report),
+            Err(report) => ToolResult::Error(report),
+        }
+    }
+
+    async fn delegate_with(&self, args: &Value, progress: &ProgressSink) -> Result<String, String> {
         let args = CodingTaskArgs::parse(args)?;
         let targets = without_covered(self.with_directory_form(args.targets.clone()).await);
         self.refuse_staged(&targets)?;
@@ -859,10 +903,10 @@ impl RunCodingTask {
         self.reserve()?;
         // WHY before submission: a sub-task can reach the gate before this
         // call sees the task start. Dropped when the delegation returns.
-        let _approver =
-            self.pipeline
-                .approvals
-                .register(task.id, &self.session, self.progress.clone());
+        let _approver = self
+            .pipeline
+            .approvals
+            .register(task.id, &self.session, progress.clone());
         // Captured before submission, so the progress subscription below sees
         // every event the task will publish — including its dispatch.
         let start_cursor = self.pipeline.events.next_cursor().await;
@@ -880,10 +924,7 @@ impl RunCodingTask {
             task_id,
             armed: true,
         };
-        let (settled, followed) = self
-            .pipeline
-            .settle(task_id, start_cursor, &self.progress)
-            .await;
+        let (settled, followed) = self.pipeline.settle(task_id, start_cursor, progress).await;
         if matches!(settled, Settled::Lost { .. }) {
             // WHY: a call that lost sight of its task abandons it, which is
             // what the guard is for; every other outcome saw the task end or

@@ -233,7 +233,7 @@ async fn harness_with_sink(
 fn drain_progress(receiver: &mut mpsc::Receiver<ChatEvent>) -> Vec<(TaskId, String)> {
     let mut lines = Vec::new();
     while let Ok(event) = receiver.try_recv() {
-        let ChatEvent::ToolProgress { task_id, text } = event else {
+        let ChatEvent::ToolProgress { task_id, text, .. } = event else {
             panic!("only delegation progress streams here: {event:?}");
         };
         lines.push((task_id, text));
@@ -304,6 +304,7 @@ async fn a_merged_task_reports_its_commit_usage_and_agent_report() {
                         tool: "write_file".into(),
                         args: "{}".into(),
                         result: "ok".into(),
+                        duration_ms: None,
                     },
                     None,
                 ),
@@ -1314,6 +1315,7 @@ fn worker_history(task_id: TaskId) -> Vec<(Event, Option<String>)> {
                 tool: "write_file".into(),
                 args: "{}".into(),
                 result: "ok".into(),
+                duration_ms: None,
             },
             None,
         ),
@@ -1353,6 +1355,31 @@ async fn a_waiting_turn_streams_delegation_progress() {
         assert_eq!(task_id, submitted[0]);
         assert!(!text.is_empty());
     }
+}
+
+#[tokio::test]
+async fn a_delegation_invoked_by_the_tool_loop_marks_progress_with_its_call() {
+    let (harness, _sender, mut progress) =
+        harness_with_sink(slow_merge(), worker_history, 256, 64).await;
+    assert_eq!(harness.tool.concurrency(), ToolConcurrency::Shared);
+
+    let call = ToolCall {
+        id: "call-9".into(),
+        name: coding_task::CODING_TASK_TOOL.into(),
+        args: call_args(json!(["src/lib.rs"])),
+    };
+    let result = harness.tool.invoke(&call).await;
+
+    assert!(matches!(result, ToolResult::Text(_)), "{result:?}");
+    let mut marked = 0;
+    while let Ok(event) = progress.try_recv() {
+        let ChatEvent::ToolProgress { call_id, .. } = event else {
+            panic!("only delegation progress streams here: {event:?}");
+        };
+        assert_eq!(call_id.as_deref(), Some("call-9"));
+        marked += 1;
+    }
+    assert!(marked > 0, "the delegation streamed progress");
 }
 
 #[tokio::test]
@@ -1423,6 +1450,7 @@ async fn a_full_progress_channel_drops_lines_never_the_delegation() {
         .try_send(ChatEvent::ToolProgress {
             task_id,
             text: "older".into(),
+            call_id: None,
         })
         .expect("the channel starts empty");
 
@@ -1528,6 +1556,7 @@ async fn a_set_sink_delivers_until_its_receiver_is_gone() {
     let ChatEvent::ToolProgress {
         task_id: delivered,
         text,
+        ..
     } = receiver.recv().await.expect("a set sink delivers")
     else {
         panic!("only progress publishes here");
@@ -1536,6 +1565,27 @@ async fn a_set_sink_delivers_until_its_receiver_is_gone() {
 
     drop(receiver);
     sink.publish(task_id, "gone".into()).await;
+}
+
+#[tokio::test]
+async fn a_calls_sink_marks_its_lines_with_the_call() {
+    let sink = ProgressSink::default();
+    let (sender, mut receiver) = mpsc::channel(8);
+    sink.set(sender).await;
+
+    sink.for_call("call-7")
+        .publish(TaskId::new(), "worker thinking".into())
+        .await;
+    sink.publish(TaskId::new(), "unmarked".into()).await;
+
+    let ids: Vec<_> = [receiver.recv().await, receiver.recv().await]
+        .into_iter()
+        .map(|event| match event {
+            Some(ChatEvent::ToolProgress { call_id, .. }) => call_id,
+            other => panic!("only progress publishes here: {other:?}"),
+        })
+        .collect();
+    assert_eq!(ids, [Some("call-7".to_string()), None]);
 }
 
 fn retried_validation_failure(task_id: TaskId) -> Event {
@@ -1589,6 +1639,7 @@ async fn a_full_channel_takes_a_critical_line_once_the_turn_reads() {
         .try_send(ChatEvent::ToolProgress {
             task_id: TaskId::new(),
             text: "older".into(),
+            call_id: None,
         })
         .expect("the channel starts empty");
     let tool = harness.tool.clone();
