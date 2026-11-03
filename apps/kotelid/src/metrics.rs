@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use koteli_application::daemon::ChatUsage;
+use koteli_application::daemon::{ChatUsage, DURATION_BUCKETS_MS, DurationHistogram};
 use koteli_protocol::{DaemonStatusResult, GraphNodeState, GraphSnapshotResult, TaskSummary};
 use koteli_shared::task::TaskState;
 
@@ -24,6 +24,7 @@ pub fn render(
     tasks: &[TaskSummary],
     graph: &GraphSnapshotResult,
     chat: &BTreeMap<String, ChatUsage>,
+    chat_turns: &BTreeMap<&str, DurationHistogram>,
 ) -> String {
     let mut out = Metrics::default();
     out.family(
@@ -206,6 +207,18 @@ pub fn render(
     }
 
     durations(&mut out, tasks);
+    out.family(
+        "koteli_chat_turn_seconds",
+        "histogram",
+        "Chat agent turns since the daemon started, by how they ended; waits for a human or a delegated task included.",
+    );
+    for (outcome, histogram) in chat_turns {
+        out.histogram(
+            "koteli_chat_turn_seconds",
+            Some(("outcome", outcome)),
+            histogram,
+        );
+    }
     out.0
 }
 
@@ -213,10 +226,10 @@ pub fn render(
 /// each task records; an attempt still running has no agent or workflow
 /// time yet and is left out.
 fn durations(out: &mut Metrics, tasks: &[TaskSummary]) {
-    let mut queue = Histogram::default();
-    let mut agent = Histogram::default();
-    let mut workflow = Histogram::default();
-    let mut checks: BTreeMap<&str, Histogram> = BTreeMap::new();
+    let mut queue = DurationHistogram::default();
+    let mut agent = DurationHistogram::default();
+    let mut workflow = DurationHistogram::default();
+    let mut checks: BTreeMap<&str, DurationHistogram> = BTreeMap::new();
     for timing in tasks.iter().filter_map(|task| task.timing.as_ref()) {
         if let Some(ms) = timing.queued_ms {
             queue.observe(ms);
@@ -266,31 +279,6 @@ fn durations(out: &mut Metrics, tasks: &[TaskSummary]) {
             Some(("check", check)),
             histogram,
         );
-    }
-}
-
-/// Upper bounds of the duration buckets, in milliseconds: 0.1 s to 30 min.
-const BUCKETS_MS: [u64; 11] = [
-    100, 500, 1_000, 5_000, 10_000, 30_000, 60_000, 120_000, 300_000, 600_000, 1_800_000,
-];
-
-#[derive(Default)]
-struct Histogram {
-    /// Observations at or below each of [`BUCKETS_MS`].
-    at_or_below: [u64; BUCKETS_MS.len()],
-    count: u64,
-    sum_ms: u64,
-}
-
-impl Histogram {
-    fn observe(&mut self, ms: u64) {
-        for (bound, below) in BUCKETS_MS.iter().zip(&mut self.at_or_below) {
-            if ms <= *bound {
-                *below += 1;
-            }
-        }
-        self.count += 1;
-        self.sum_ms = self.sum_ms.saturating_add(ms);
     }
 }
 
@@ -368,11 +356,16 @@ impl Metrics {
         };
     }
 
-    fn histogram(&mut self, name: &str, label: Option<(&str, &str)>, histogram: &Histogram) {
+    fn histogram(
+        &mut self,
+        name: &str,
+        label: Option<(&str, &str)>,
+        histogram: &DurationHistogram,
+    ) {
         let labels = label
             .map(|(key, value)| format!("{key}=\"{}\",", escape(value)))
             .unwrap_or_default();
-        for (bound, count) in BUCKETS_MS.iter().zip(histogram.at_or_below) {
+        for (bound, count) in DURATION_BUCKETS_MS.iter().zip(histogram.at_or_below) {
             let _ = writeln!(
                 self.0,
                 "{name}_bucket{{{labels}le=\"{}\"}} {count}",
@@ -530,6 +523,7 @@ mod tests {
             &tasks,
             &graph(&[GraphNodeState::Thinking, GraphNodeState::Completed]),
             &BTreeMap::new(),
+            &BTreeMap::new(),
         );
 
         assert_eq!(
@@ -598,6 +592,7 @@ mod tests {
             &[task("Merged", vec![attempt(1, 1, 1)], None)],
             &graph(&[]),
             &BTreeMap::new(),
+            &BTreeMap::new(),
         );
         assert!(!text.contains("koteli_task_cost_usd"), "{text}");
         assert!(!text.contains("koteli_task_unpriced_tokens"), "{text}");
@@ -610,7 +605,13 @@ mod tests {
             vec![timed(1_000, 2_000, &[("Lint", 300)])],
             None,
         )];
-        let text = render(&status(), &tasks, &graph(&[]), &BTreeMap::new());
+        let text = render(
+            &status(),
+            &tasks,
+            &graph(&[]),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        );
         let mut declared = std::collections::BTreeMap::new();
         for line in text.lines() {
             if let Some(rest) = line.strip_prefix("# TYPE ") {
@@ -671,7 +672,13 @@ mod tests {
             None,
         );
         queued.timing.as_mut().unwrap().queued_ms = Some(1_500);
-        let text = render(&status(), &[queued], &graph(&[]), &BTreeMap::new());
+        let text = render(
+            &status(),
+            &[queued],
+            &graph(&[]),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        );
 
         assert!(
             text.contains("# TYPE koteli_task_agent_seconds histogram"),
@@ -718,11 +725,48 @@ mod tests {
             vec![timed(1, 1, &[("say \"hi\"\\\n", 1)])],
             None,
         )];
-        let text = render(&status(), &tasks, &graph(&[]), &BTreeMap::new());
+        let text = render(
+            &status(),
+            &tasks,
+            &graph(&[]),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        );
         assert!(
             text.contains(r#"koteli_task_check_seconds_count{check="say \"hi\"\\\n"} 1"#),
             "{text}"
         );
+    }
+
+    #[test]
+    fn chat_turns_are_timed_by_outcome() {
+        let mut completed = DurationHistogram::default();
+        completed.observe(2_000);
+        completed.observe(45_000);
+        let turns = BTreeMap::from([("completed", completed)]);
+        let text = render(&status(), &[], &graph(&[]), &BTreeMap::new(), &turns);
+
+        assert!(
+            text.contains("# TYPE koteli_chat_turn_seconds histogram"),
+            "{text}"
+        );
+        for (sample, value) in [
+            (
+                r#"koteli_chat_turn_seconds_bucket{outcome="completed",le="5"}"#,
+                "1",
+            ),
+            (
+                r#"koteli_chat_turn_seconds_bucket{outcome="completed",le="60"}"#,
+                "2",
+            ),
+            (r#"koteli_chat_turn_seconds_sum{outcome="completed"}"#, "47"),
+            (
+                r#"koteli_chat_turn_seconds_count{outcome="completed"}"#,
+                "2",
+            ),
+        ] {
+            assert_eq!(line(&text, sample), format!("{sample} {value}"));
+        }
     }
 
     #[test]
@@ -757,7 +801,7 @@ mod tests {
                 },
             ),
         ]);
-        let text = render(&status(), &[], &graph(&[]), &chat);
+        let text = render(&status(), &[], &graph(&[]), &chat, &BTreeMap::new());
 
         assert!(
             text.contains("# TYPE koteli_chat_tokens_total counter"),
@@ -810,7 +854,13 @@ mod tests {
                 None,
             ),
         ];
-        let text = render(&status(), &tasks, &graph(&[]), &BTreeMap::new());
+        let text = render(
+            &status(),
+            &tasks,
+            &graph(&[]),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        );
 
         for (sample, value) in [
             (r#"koteli_task_model_calls_by_model{model="big"}"#, "3"),

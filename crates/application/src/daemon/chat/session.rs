@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::Instant;
 
 use koteli_protocol::{
     ChatAgentEvent, ChatCompletionParams, ChatCompletionResult, ChatFailure, ChatSessionDelta,
@@ -12,6 +13,7 @@ use tokio::sync::{Mutex, broadcast, mpsc};
 use tokio::task::JoinHandle;
 use tracing::warn;
 
+use super::usage::ChatTurnTimes;
 use crate::daemon::EventService;
 
 const CHAT_SESSION_REPLAY_CAPACITY: usize = 4_096;
@@ -59,6 +61,7 @@ pub(super) struct ChatSession {
     task: Mutex<Option<JoinHandle<()>>>,
     /// Set for agent turns, which announce their end on the event bus.
     announcer: Option<TurnAnnouncer>,
+    started: Instant,
 }
 
 /// Where an agent turn announces its end (ADR-0012: the session root card).
@@ -66,6 +69,8 @@ pub(super) struct TurnAnnouncer {
     pub(super) events: EventService,
     /// The conversation id the turn belongs to.
     pub(super) session: String,
+    /// Where the turn's duration is counted when it ends.
+    pub(super) turn_times: ChatTurnTimes,
 }
 
 struct ChatSessionState {
@@ -95,6 +100,7 @@ impl ChatSession {
             status: AtomicU8::new(STATUS_RUNNING),
             task: Mutex::new(None),
             announcer: None,
+            started: Instant::now(),
         }
     }
 
@@ -261,6 +267,7 @@ impl ChatSession {
             if let Err(error) = announcer.events.publish(ended).await {
                 warn!(turn = %self.id, %error, "could not announce the chat turn's end");
             }
+            announcer.turn_times.record(outcome, self.started.elapsed());
         }
         true
     }
@@ -570,6 +577,7 @@ mod tests {
         ChatSession::new(id.into(), request()).announcing(TurnAnnouncer {
             events: EventService::new(bus.clone()),
             session: "conversation".into(),
+            turn_times: ChatTurnTimes::default(),
         })
     }
 
@@ -609,6 +617,36 @@ mod tests {
                 ("done".to_string(), ChatTurnOutcome::Completed),
                 ("failed".to_string(), ChatTurnOutcome::Failed),
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn each_turn_is_timed_once_under_how_it_ended() {
+        let bus = Arc::new(koteli_core::event::EventBus::new());
+        let times = ChatTurnTimes::default();
+        let turn = |id: &str| {
+            ChatSession::new(id.into(), request()).announcing(TurnAnnouncer {
+                events: EventService::new(bus.clone()),
+                session: "conversation".into(),
+                turn_times: times.clone(),
+            })
+        };
+        let (done, failed, stopped) = (turn("done"), turn("failed"), turn("stopped"));
+
+        assert!(done.finish(Ok(completion("done"))).await);
+        assert!(!done.interrupt().await);
+        assert!(failed.finish(Err(ChatFailure::invalid("boom"))).await);
+        assert!(stopped.interrupt().await);
+        assert!(!stopped.finish(Err(ChatFailure::invalid("late"))).await);
+
+        let counted: Vec<(&str, u64)> = times
+            .snapshot()
+            .into_iter()
+            .map(|(outcome, histogram)| (outcome, histogram.count))
+            .collect();
+        assert_eq!(
+            counted,
+            [("completed", 1), ("failed", 1), ("interrupted", 1)]
         );
     }
 

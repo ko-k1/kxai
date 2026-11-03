@@ -7,7 +7,7 @@ mod usage;
 
 pub use coding_task::{ChatApprovals, CodingTaskPipeline};
 pub use session::ChatSessionError;
-pub use usage::ChatUsage;
+pub use usage::{ChatUsage, DURATION_BUCKETS_MS, DurationHistogram};
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -208,6 +208,8 @@ pub struct ChatService {
     events: EventService,
     /// What every agent turn's own provider calls spent.
     usage: usage::ChatUsageTotals,
+    /// How long agent turns took.
+    turn_times: usage::ChatTurnTimes,
 }
 
 /// Why `chat_agent.undo` took nothing back.
@@ -248,6 +250,7 @@ impl ChatService {
             undo: UndoStore::default(),
             events,
             usage: usage::ChatUsageTotals::default(),
+            turn_times: usage::ChatTurnTimes::default(),
         }
     }
 
@@ -262,6 +265,13 @@ impl ChatService {
     /// started, by model; delegated tasks' usage is not in it.
     pub fn usage(&self) -> std::collections::BTreeMap<String, ChatUsage> {
         self.usage.snapshot()
+    }
+
+    /// How long agent turns took since this service started, by how they
+    /// ended (`completed`, `failed`, `interrupted`): from the turn's start to
+    /// its end, waits for a human or a delegated task included.
+    pub fn turn_times(&self) -> std::collections::BTreeMap<&'static str, DurationHistogram> {
+        self.turn_times.snapshot()
     }
 
     /// Resolve the configured provider/profile as a core chat backend for
@@ -525,6 +535,7 @@ impl ChatService {
             ChatSession::new(session_id, agent_turn_request(&params)).announcing(TurnAnnouncer {
                 events: self.events.clone(),
                 session: params.conversation_id.clone(),
+                turn_times: self.turn_times.clone(),
             }),
         );
         {
