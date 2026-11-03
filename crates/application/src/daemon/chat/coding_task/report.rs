@@ -121,6 +121,12 @@ pub(super) struct TaskStory {
 }
 
 impl TaskStory {
+    /// Whether a task here failed because the model provider was
+    /// unavailable for now.
+    pub(super) fn provider_unavailable(&self) -> bool {
+        self.provider_unavailable
+    }
+
     pub(super) fn follow(&mut self, followed: Followed) {
         self.followed = followed;
     }

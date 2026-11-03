@@ -504,7 +504,7 @@ fn task_plan(record: PlanRecord) -> TaskPlan {
     }
 }
 
-fn clone_for_retry(original: Task) -> Task {
+pub(crate) fn clone_for_retry(original: Task) -> Task {
     Task {
         id: TaskId::new(),
         description: original.description,

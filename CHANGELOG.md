@@ -41,6 +41,11 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **A delegation resumes a task a provider outage failed**: `run_coding_task` waits 30 s, 60 s, then 60 s
+  and resubmits the task as a retry from its checkpoint, instead of handing the failure to the chat model,
+  which cannot run `task retry` and delegated the work again from nothing. Only a task that did not split,
+  only within the call's task deadline; the report names every attempt.
+  `CodingTaskPipeline::with_resumes` supplies the checkpoints.
 - **A chat turn survives a provider outage**: when its model call still fails after the client's own
   retries with the provider unavailable (rate limited, overloaded, unreachable, timed out, not ready),
   the turn waits 30 s, 60 s, then 60 s and resumes where it stood instead of rolling back. Completed

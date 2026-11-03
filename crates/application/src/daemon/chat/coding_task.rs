@@ -34,15 +34,27 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
 use tracing::{debug, info, warn};
 
-use crate::agent::{PlanLog, ReviewSpend};
+use crate::agent::{PlanLog, ResumePlan, Resumes, ReviewSpend};
 use crate::chat_tools::coding_task::{self, CodingTaskArgs, without_covered};
 use crate::chat_tools::paths::{root_prefix, to_inner, to_outer};
 use crate::daemon::{
     CursorEvent, EventService, EventServiceError, EventStream, EventStreamFilter, TaskRequest,
-    build_task,
+    build_task, clone_for_retry,
 };
 pub use approval::ChatApprovals;
 use report::{Settled, TaskStory, render, risk_factors};
+
+/// How long a delegation waits before resuming a task that failed because
+/// the model provider was unavailable, one entry per resumption.
+///
+/// WHY in the call: the chat model cannot run `task retry`, and told to,
+/// it delegated the same work again from nothing (seen live), losing the
+/// checkpoint the failed attempt kept. The resumed task continues from it.
+const PROVIDER_COOLDOWNS: [Duration; 3] = [
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(60),
+];
 
 /// Delegations one turn may start.
 ///
@@ -308,6 +320,32 @@ impl CodingTaskRuntime for RuntimeHandle {
     }
 }
 
+/// The report line naming the attempts a provider outage failed and the
+/// one the report describes.
+fn outages_line(outages: &[TaskId], last: TaskId) -> String {
+    let chain: Vec<String> = outages
+        .iter()
+        .chain(std::iter::once(&last))
+        .map(TaskId::to_string)
+        .collect();
+    format!(
+        "Resumed by the system after the model provider was unavailable {}: {}; the outcome above is the last attempt's.",
+        match outages.len() {
+            1 => "once".to_owned(),
+            count => format!("{count} times"),
+        },
+        chain.join(" → ")
+    )
+}
+
+/// `text` with `line` inserted after its first line.
+fn with_second_line(text: String, line: &str) -> String {
+    match text.split_once('\n') {
+        Some((head, rest)) => format!("{head}\n{line}\n{rest}"),
+        None => format!("{text}\n{line}"),
+    }
+}
+
 /// Whether `task` sits below `ancestor` in the runtime's parent chains.
 ///
 /// WHY by parent, not only by owner: a sub-agent's own children belong to
@@ -352,6 +390,10 @@ pub struct CodingTaskPipeline {
     plans: PlanLog,
     /// The tokens each task's independent reviews spent.
     reviews: ReviewSpend,
+    /// Where a resumed task finds the checkpoint of the attempt it resumes.
+    resumes: Resumes,
+    /// See [`PROVIDER_COOLDOWNS`].
+    provider_cooldowns: Vec<Duration>,
 }
 
 /// The turn a delegation tool is built for.
@@ -391,7 +433,16 @@ impl CodingTaskPipeline {
             approvals: ChatApprovals::default(),
             plans: PlanLog::default(),
             reviews: ReviewSpend::default(),
+            resumes: Resumes::default(),
+            provider_cooldowns: PROVIDER_COOLDOWNS.to_vec(),
         }
+    }
+
+    /// Resume a task a provider outage failed from the checkpoints in
+    /// `resumes`, the ones `task retry` uses.
+    pub fn with_resumes(mut self, resumes: Resumes) -> Self {
+        self.resumes = resumes;
+        self
     }
 
     /// Register each delegation's human with `approvals`, the completion
@@ -898,9 +949,72 @@ impl RunCodingTask {
         let args = CodingTaskArgs::parse(args)?;
         let targets = without_covered(self.with_directory_form(args.targets.clone()).await);
         self.refuse_staged(&targets)?;
-        let task = self.task_for(&args, &targets)?;
+        let mut task = self.task_for(&args, &targets)?;
         let brief = task.brief.clone();
         self.reserve()?;
+        let started_at = Instant::now();
+        let mut cooldowns = self.pipeline.provider_cooldowns.iter();
+        // The attempts a provider outage failed, oldest first; the last one
+        // is what the current attempt resumes.
+        let mut outages: Vec<TaskId> = Vec::new();
+        loop {
+            let retry_base = task.clone();
+            let (task_id, settled, story) = self
+                .attempt(task, outages.last().copied(), progress)
+                .await?;
+            let failed = matches!(&settled, Settled::Finished(reading) if reading.state == TaskState::Failed);
+            // WHY a single task only: a split task's merged sub-tasks have
+            // landed, and resuming the coordinator would plan them again.
+            if failed
+                && story.provider_unavailable()
+                && settled.children().is_empty()
+                && started_at.elapsed() < self.pipeline.limits.deadline
+                && let Some(&delay) = cooldowns.next()
+            {
+                info!(task = %task_id, wait_ms = delay.as_millis() as u64, "delegated task failed on a provider outage; resuming it");
+                progress
+                    .publish_now(
+                        task_id,
+                        format!(
+                            "the model provider was unavailable; resuming the task in {}s",
+                            delay.as_secs()
+                        ),
+                    )
+                    .await;
+                tokio::time::sleep(delay).await;
+                outages.push(task_id);
+                task = clone_for_retry(retry_base);
+                continue;
+            }
+            let report = render(
+                &settled,
+                task_id,
+                &targets,
+                &brief,
+                &self.prefix,
+                &story,
+                self.pipeline.limits.deadline,
+            );
+            return match outages.is_empty() {
+                true => report,
+                false => {
+                    let line = outages_line(&outages, task_id);
+                    report
+                        .map(|text| with_second_line(text, &line))
+                        .map_err(|text| with_second_line(text, &line))
+                }
+            };
+        }
+    }
+
+    /// Submit `task`, resuming `resumes`'s checkpoint when given, and follow
+    /// it until it settles.
+    async fn attempt(
+        &self,
+        task: Task,
+        resumes: Option<TaskId>,
+        progress: &ProgressSink,
+    ) -> Result<(TaskId, Settled, TaskStory), String> {
         // WHY before submission: a sub-task can reach the gate before this
         // call sees the task start. Dropped when the delegation returns.
         let _approver = self
@@ -910,14 +1024,49 @@ impl RunCodingTask {
         // Captured before submission, so the progress subscription below sees
         // every event the task will publish — including its dispatch.
         let start_cursor = self.pipeline.events.next_cursor().await;
+        let retry_id = task.id;
+        let plan = match resumes {
+            Some(original) => {
+                self.pipeline
+                    .resumes
+                    .prepare(original, retry_id, false)
+                    .await
+            }
+            None => ResumePlan::None,
+        };
+        let targets: Vec<String> = task
+            .writable_paths()
+            .iter()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect();
         let task_id = match self.pipeline.runtime.submit_task(task).await {
             Ok(task_id) => task_id,
             Err(error) => {
-                self.started.fetch_sub(1, Ordering::AcqRel);
-                return Err(format!("the coding task was not started: {error}"));
+                return Err(match resumes {
+                    None => {
+                        self.started.fetch_sub(1, Ordering::AcqRel);
+                        format!("the coding task was not started: {error}")
+                    }
+                    Some(original) => {
+                        self.pipeline.resumes.abandoned(retry_id);
+                        format!(
+                            "Coding task {original} failed because the model provider was \
+                             unavailable, and its resumption was not started: {error}"
+                        )
+                    }
+                });
             }
         };
-        info!(task = %task_id, ?targets, "chat turn delegated a coding task");
+        match resumes {
+            None => info!(task = %task_id, ?targets, "chat turn delegated a coding task"),
+            Some(original) => {
+                self.pipeline.resumes.submitted(original).await;
+                info!(task = %task_id, resumes = %original, plan = ?plan, "delegation resumed a coding task");
+                if let Some(note) = plan.note() {
+                    progress.publish_now(task_id, note).await;
+                }
+            }
+        }
 
         let guard = CancelOnDrop {
             runtime: self.pipeline.runtime.clone(),
@@ -949,15 +1098,7 @@ impl RunCodingTask {
         }
         story.plan(self.pipeline.plans.get(task_id));
         story.reviewed(review_tokens);
-        render(
-            &settled,
-            task_id,
-            &targets,
-            &brief,
-            &self.prefix,
-            &story,
-            self.pipeline.limits.deadline,
-        )
+        Ok((task_id, settled, story))
     }
 
     /// Give an existing directory named without `/` its directory form, so
