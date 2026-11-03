@@ -346,6 +346,9 @@ impl Runtime {
             }
 
             self.end_attempt(task_id, AttemptOutcome::Retried).await;
+            // WHY: the next attempt starts over with the checks' feedback; a
+            // stop before its first turn must not resume the rejected one.
+            self.discard_checkpoint(task_id).await;
             info!(
                 task = %task_id,
                 attempt,

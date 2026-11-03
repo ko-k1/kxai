@@ -3,11 +3,16 @@
 //!
 //! Pure model and ports; storage adapters live in `koteli-infrastructure`.
 
+mod checkpoint;
 mod lifecycle;
 mod snapshot;
 mod store;
 mod task_record;
 
+pub use checkpoint::{
+    CHECKPOINT_VERSION, CheckpointDecodeError, CheckpointFile, CheckpointStore,
+    CheckpointStoreError, WorkerCheckpoint,
+};
 pub use lifecycle::{Lifecycle, LifecycleError, LifecycleState, TransitionCause, check_transition};
 pub use snapshot::{
     ExecutionSnapshot, OperationStatus, PendingOperation, SNAPSHOT_VERSION, SnapshotDecodeError,

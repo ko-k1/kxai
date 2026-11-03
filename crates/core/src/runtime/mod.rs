@@ -19,7 +19,7 @@ use koteli_shared::lifecycle::LifecycleState;
 use crate::agent::{AgentOutput, BehaviorFactory};
 use crate::authority::{Authority, AuthorityError, Role, SpawnLimits};
 use crate::event::EventBus;
-use crate::execution::{ExecutionStore, TaskRecord, TaskRecordStore};
+use crate::execution::{CheckpointStore, ExecutionStore, TaskRecord, TaskRecordStore};
 use crate::message::{Mailbox, WaitClock};
 use crate::scheduler::{Scheduler, SchedulerError};
 use crate::task::TaskStateMachine;
@@ -299,6 +299,9 @@ pub struct Runtime {
     execution_store: Option<Arc<dyn ExecutionStore>>,
     /// Where each unfinished task's record is kept; none keeps nothing.
     task_store: Option<Arc<dyn TaskRecordStore>>,
+    /// Where workers' checkpoints are kept; the runtime removes a task's
+    /// when it ends, unless a daemon stop interrupted it.
+    checkpoint_store: Option<Arc<dyn CheckpointStore>>,
     /// The task records a previous run left, restored when the runtime
     /// starts.
     previous: Vec<TaskRecord>,
@@ -332,6 +335,7 @@ impl Runtime {
         reasoning: Option<String>,
     ) {
         self.record_task(&event).await;
+        self.forget_checkpoint(&event).await;
         if let Err(error) = self
             .event_bus
             .publish(event, agent_id, reasoning, None)
@@ -391,6 +395,31 @@ impl Runtime {
             _ => return,
         };
         writer.send(command).await;
+    }
+
+    /// Remove `task_id`'s worker checkpoint.
+    async fn discard_checkpoint(&self, task_id: TaskId) {
+        if let (Some(writer), true) = (&self.snapshot_writer, self.checkpoint_store.is_some()) {
+            writer
+                .send(agent_lifecycle::SnapshotCommand::RemoveCheckpoint(task_id))
+                .await;
+        }
+    }
+
+    /// Remove the checkpoint of a task that ended, unless a daemon stop
+    /// interrupted it: only an interrupted task is resumed.
+    async fn forget_checkpoint(&self, event: &Event) {
+        let task_id = match event {
+            Event::TaskFailed(_, SystemError::Task(TaskError::Interrupted)) => return,
+            Event::TaskFailed(_, SystemError::Task(TaskError::Cancelled { .. }))
+                if self.stopping =>
+            {
+                return;
+            }
+            Event::TaskCompleted(task_id, _) | Event::TaskFailed(task_id, _) => *task_id,
+            _ => return,
+        };
+        self.discard_checkpoint(task_id).await;
     }
 
     /// Put the tasks a previous run recorded back in the registry: a
@@ -1771,6 +1800,102 @@ mod tests {
             event_bus.events_for_task(merged.id).await.is_empty(),
             "a finished task is history, not news"
         );
+    }
+
+    /// Holds a checkpoint per task id and nothing else.
+    #[derive(Default)]
+    struct SeededCheckpoints(StdMutex<HashSet<TaskId>>);
+
+    #[async_trait]
+    impl crate::execution::CheckpointStore for SeededCheckpoints {
+        async fn save(
+            &self,
+            checkpoint: &crate::execution::WorkerCheckpoint,
+        ) -> Result<(), crate::execution::CheckpointStoreError> {
+            self.0.lock().unwrap().insert(checkpoint.task_id);
+            Ok(())
+        }
+        async fn load(
+            &self,
+            _task_id: TaskId,
+        ) -> Result<
+            Option<crate::execution::WorkerCheckpoint>,
+            crate::execution::CheckpointStoreError,
+        > {
+            Ok(None)
+        }
+        async fn task_ids(&self) -> Result<Vec<TaskId>, crate::execution::CheckpointStoreError> {
+            Ok(self.0.lock().unwrap().iter().copied().collect())
+        }
+        async fn remove(
+            &self,
+            task_id: TaskId,
+        ) -> Result<(), crate::execution::CheckpointStoreError> {
+            self.0.lock().unwrap().remove(&task_id);
+            Ok(())
+        }
+    }
+
+    fn checkpointed_runtime(
+        factory: Arc<dyn BehaviorFactory>,
+        checkpoints: &Arc<SeededCheckpoints>,
+    ) -> Runtime {
+        Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(2))),
+            Arc::new(ScriptedWorkflow::committed()),
+            factory,
+        )
+        .with_checkpoint_store(checkpoints.clone())
+    }
+
+    #[tokio::test]
+    async fn only_an_interrupted_task_keeps_its_checkpoint() {
+        let checkpoints = Arc::new(SeededCheckpoints::default());
+        let (cancelled, stopped) = (task(), task());
+        let mut interrupted = task();
+        interrupted.state = TaskState::Running;
+        for id in [cancelled.id, stopped.id, interrupted.id] {
+            checkpoints.0.lock().unwrap().insert(id);
+        }
+        let mut runtime = checkpointed_runtime(Arc::new(WaitingFactory), &checkpoints)
+            .with_previous_tasks(vec![crate::execution::TaskRecord::new(interrupted.clone())]);
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+
+        api.submit_task(cancelled.clone()).await.unwrap();
+        api.submit_task(stopped.clone()).await.unwrap();
+        wait_for_state(&api, cancelled.id, TaskState::Running).await;
+        wait_for_state(&api, stopped.id, TaskState::Running).await;
+        api.cancel_task(cancelled.id).await.unwrap();
+        stop_runtime(&api, handle).await;
+
+        let kept = checkpoints.0.lock().unwrap().clone();
+        assert!(
+            !kept.contains(&cancelled.id),
+            "a cancelled task is not resumed"
+        );
+        assert!(
+            kept.contains(&stopped.id),
+            "the daemon's stop interrupted it"
+        );
+        assert!(kept.contains(&interrupted.id), "restored as interrupted");
+    }
+
+    #[tokio::test]
+    async fn a_committed_task_loses_its_checkpoint() {
+        let checkpoints = Arc::new(SeededCheckpoints::default());
+        let committed = task();
+        checkpoints.0.lock().unwrap().insert(committed.id);
+        let mut runtime = checkpointed_runtime(Arc::new(ImmediateFactory), &checkpoints);
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+
+        api.submit_task(committed.clone()).await.unwrap();
+        wait_for_state(&api, committed.id, TaskState::Merged).await;
+        stop_runtime(&api, handle).await;
+
+        assert!(checkpoints.0.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
