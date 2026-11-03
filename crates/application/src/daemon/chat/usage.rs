@@ -4,6 +4,7 @@
 //! usage per attempt; these are the chat agents' own provider calls, which
 //! no task holds.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use koteli_shared::context::{LlmUsage, LlmUsageStatus};
@@ -22,17 +23,18 @@ pub struct ChatUsage {
     pub reasoning_tokens: u64,
 }
 
-/// The daemon's running [`ChatUsage`], shared by every turn.
+/// The daemon's running [`ChatUsage`] per model, shared by every turn.
 #[derive(Clone, Default)]
-pub(crate) struct ChatUsageTotals(Arc<Mutex<ChatUsage>>);
+pub(crate) struct ChatUsageTotals(Arc<Mutex<BTreeMap<String, ChatUsage>>>);
 
 impl ChatUsageTotals {
-    /// Add one provider call.
-    pub(crate) fn record(&self, usage: &LlmUsage) {
-        let mut totals = self
+    /// Add one provider call to `model`'s totals.
+    pub(crate) fn record(&self, model: &str, usage: &LlmUsage) {
+        let mut models = self
             .0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let totals = models.entry(model.to_owned()).or_default();
         totals.model_calls += 1;
         if usage.status == LlmUsageStatus::Estimated {
             totals.estimated_calls += 1;
@@ -47,11 +49,12 @@ impl ChatUsageTotals {
         add(&mut totals.reasoning_tokens, usage.reasoning_tokens);
     }
 
-    pub(crate) fn snapshot(&self) -> ChatUsage {
-        *self
-            .0
+    /// Each model's totals, by model name.
+    pub(crate) fn snapshot(&self) -> BTreeMap<String, ChatUsage> {
+        self.0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 }
 
@@ -60,21 +63,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn calls_add_up_and_estimates_are_counted() {
+    fn calls_add_up_per_model_and_estimates_are_counted() {
         let totals = ChatUsageTotals::default();
-        totals.record(&LlmUsage {
-            status: LlmUsageStatus::Exact,
-            input_tokens: Some(100),
-            output_tokens: Some(20),
-            cached_input_tokens: Some(60),
-            cache_write_tokens: Some(10),
-            reasoning_tokens: Some(5),
-            total_tokens: None,
-        });
-        totals.record(&LlmUsage::estimated(7, 3));
+        totals.record(
+            "big",
+            &LlmUsage {
+                status: LlmUsageStatus::Exact,
+                input_tokens: Some(100),
+                output_tokens: Some(20),
+                cached_input_tokens: Some(60),
+                cache_write_tokens: Some(10),
+                reasoning_tokens: Some(5),
+                total_tokens: None,
+            },
+        );
+        totals.record("big", &LlmUsage::estimated(7, 3));
+        totals.record("small", &LlmUsage::estimated(1, 1));
 
+        let snapshot = totals.clone().snapshot();
         assert_eq!(
-            totals.clone().snapshot(),
+            snapshot["big"],
             ChatUsage {
                 model_calls: 2,
                 estimated_calls: 1,
@@ -85,5 +93,7 @@ mod tests {
                 reasoning_tokens: 5,
             }
         );
+        assert_eq!(snapshot["small"].model_calls, 1);
+        assert_eq!(snapshot.len(), 2);
     }
 }
