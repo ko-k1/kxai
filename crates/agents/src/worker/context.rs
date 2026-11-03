@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use koteli_core::chat::LlmRequestContext;
+use koteli_core::dispute::DisputeLedger;
 use koteli_core::execution::{CheckpointStore, WorkerCheckpoint};
 use koteli_core::handoff::HandoffLedger;
 use koteli_core::model::SamplingBackend;
@@ -67,6 +68,8 @@ pub struct Checkpointing {
     pub(super) store: Arc<dyn CheckpointStore>,
     /// The files the worker handed to sub-tasks, saved with each checkpoint.
     pub(super) handoff: Option<Arc<HandoffLedger>>,
+    /// The review disputes of the worker's task, saved with each checkpoint.
+    pub(super) disputes: Option<Arc<DisputeLedger>>,
 }
 
 impl CodeWorkerInput {
@@ -91,13 +94,19 @@ impl CodeWorkerInput {
     }
 
     /// Save a checkpoint in `store` after each completed turn, with the
-    /// files handed off through `handoff`.
+    /// files handed off through `handoff` and the task's state in
+    /// `disputes`.
     pub fn with_checkpoints(
         mut self,
         store: Arc<dyn CheckpointStore>,
         handoff: Option<Arc<HandoffLedger>>,
+        disputes: Option<Arc<DisputeLedger>>,
     ) -> Self {
-        self.checkpoints = Some(Checkpointing { store, handoff });
+        self.checkpoints = Some(Checkpointing {
+            store,
+            handoff,
+            disputes,
+        });
         self
     }
 

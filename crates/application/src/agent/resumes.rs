@@ -231,6 +231,7 @@ mod tests {
                     },
                 ],
                 handed_off: Vec::new(),
+                disputes: None,
             })
             .await
             .unwrap();

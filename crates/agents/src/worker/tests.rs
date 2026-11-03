@@ -1510,8 +1510,16 @@ async fn each_completed_turn_saves_a_checkpoint_of_the_conversation_and_edits() 
     let task = task("src/lib.rs");
     let task_id = task.id;
     let agent_id = AgentId::new();
+    let disputes = Arc::new(koteli_core::dispute::DisputeLedger::new(8));
+    disputes.record_unmet(task_id, vec!["Errors are logged".into()]);
     let agent = CodeBehaviorFactory::default()
-        .create(worker_input(task, agent_id, backend, repo).with_checkpoints(store.clone(), None))
+        .create(
+            worker_input(task, agent_id, backend, repo).with_checkpoints(
+                store.clone(),
+                None,
+                Some(disputes.clone()),
+            ),
+        )
         .await
         .unwrap();
 
@@ -1521,6 +1529,12 @@ async fn each_completed_turn_saves_a_checkpoint_of_the_conversation_and_edits() 
         .unwrap();
 
     let checkpoint = store.0.lock().unwrap()[&task_id].clone();
+    assert_eq!(
+        checkpoint.disputes,
+        disputes.snapshot(task_id),
+        "what the last review left open to dispute survives a restart"
+    );
+    assert_eq!(checkpoint.disputes.unwrap().unmet, ["Errors are logged"]);
     assert_eq!(
         checkpoint.turns, 1,
         "only the turn with tool calls completes one"
@@ -1565,6 +1579,7 @@ async fn a_resumed_worker_continues_the_conversation_and_keeps_the_restored_edit
             content: "pub fn new() {}".into(),
         }],
         handed_off: Vec::new(),
+        disputes: None,
     };
     // What the factory does before the worker is built.
     let overlay = Arc::new(WorkspaceRepository::new(repo.clone()));
@@ -1636,6 +1651,7 @@ async fn a_resumed_worker_that_fails_at_once_keeps_its_checkpoint() {
             content: "pub fn new() {}".into(),
         }],
         handed_off: Vec::new(),
+        disputes: None,
     };
     let overlay = Arc::new(WorkspaceRepository::new(repo.clone()));
     overlay
@@ -1666,7 +1682,7 @@ async fn a_resumed_worker_that_fails_at_once_keeps_its_checkpoint() {
         .create(
             CodeWorkerInput::new(task, agent_id, repository, tools, model)
                 .with_resume(resumed)
-                .with_checkpoints(store.clone(), None),
+                .with_checkpoints(store.clone(), None, None),
         )
         .await
         .unwrap();

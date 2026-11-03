@@ -379,6 +379,11 @@ impl ApplicationBehaviorFactory {
         let prepared = prepare_code_repository(self.repository.clone(), task, &authority);
         if let Some(checkpoint) = &resume {
             restore_into(&prepared, checkpoint).await?;
+            // WHY before the tools: whether `dispute_review` is offered
+            // depends on what the review left open before the restart.
+            if let Some(disputes) = checkpoint.disputes.clone() {
+                self.disputes.restore(task.id, disputes);
+            }
         }
         let system_prompt = resolved
             .prompt
@@ -429,7 +434,11 @@ impl ApplicationBehaviorFactory {
             CodeWorkerInput::new(task.clone(), agent_id, prepared.repository, tools, model)
                 .with_meter(meter);
         if let Some(store) = self.resumes.store() {
-            input = input.with_checkpoints(store, prepared.handoff.clone());
+            input = input.with_checkpoints(
+                store,
+                prepared.handoff.clone(),
+                Some(self.disputes.clone()),
+            );
         }
         if let Some(checkpoint) = resume {
             info!(task = %task.id, turns = checkpoint.turns, files = checkpoint.files.len(), "resuming an interrupted worker");

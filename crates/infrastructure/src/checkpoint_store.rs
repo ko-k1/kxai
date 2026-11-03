@@ -181,6 +181,7 @@ mod tests {
                 content: "pub fn value() -> u8 { 2 }\n".into(),
             }],
             handed_off: Vec::new(),
+            disputes: None,
         }
     }
 

@@ -11,6 +11,7 @@ use koteli_shared::event::{ChangeType, FileChange};
 use koteli_shared::id::TaskId;
 use serde::{Deserialize, Serialize};
 
+use crate::dispute::TaskDisputeState;
 use crate::model::Message;
 
 /// The checkpoint schema this build writes and the only one it reads.
@@ -35,6 +36,11 @@ pub struct WorkerCheckpoint {
     /// Files the worker handed to sub-tasks, which it may not write.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub handed_off: Vec<String>,
+    /// Where the task stood in its review dispute rounds (AO7), so a
+    /// resumed worker may still dispute what the last review found unmet,
+    /// and never a criterion twice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disputes: Option<TaskDisputeState>,
 }
 
 /// One staged file of a checkpoint.
@@ -166,6 +172,16 @@ mod tests {
                 content: "pub fn value() -> u8 { 2 }\n".into(),
             }],
             handed_off: vec!["src/a.rs".into()],
+            disputes: Some(TaskDisputeState {
+                unmet: vec!["Errors are logged".into()],
+                pending: vec![crate::dispute::Dispute {
+                    criterion: "Errors are logged".into(),
+                    file: "src/lib.rs".into(),
+                    quote: "log(error);".into(),
+                    claim: "It logs the error.".into(),
+                }],
+                disputed: vec!["Inputs are checked".into()],
+            }),
         }
     }
 
@@ -236,5 +252,28 @@ mod tests {
         assert_eq!(decoded.messages[0].content, "fix the parser");
         assert_eq!(decoded.files[0].content, "pub fn value() -> u8 { 2 }\n");
         assert_eq!(decoded.handed_off, ["src/a.rs"]);
+        assert_eq!(decoded.disputes, None);
+    }
+
+    #[test]
+    fn the_dispute_state_pins_its_field_names() {
+        let value = serde_json::to_value(checkpoint()).unwrap();
+        assert_eq!(
+            value["disputes"],
+            serde_json::json!({
+                "unmet": ["Errors are logged"],
+                "pending": [{
+                    "criterion": "Errors are logged",
+                    "file": "src/lib.rs",
+                    "quote": "log(error);",
+                    "claim": "It logs the error."
+                }],
+                "disputed": ["Inputs are checked"]
+            })
+        );
+        let mut without = checkpoint();
+        without.disputes = None;
+        let value = serde_json::to_value(without).unwrap();
+        assert!(value.get("disputes").is_none(), "{value}");
     }
 }
