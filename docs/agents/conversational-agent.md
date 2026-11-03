@@ -196,7 +196,7 @@ Two delegations in one response therefore run at the same time; tasks whose
 targets overlap still wait for each other at dispatch. Each delegation's
 progress lines carry its call id (`ToolProgress.call_id`), so the TUI and GUI
 show them under the right call (the plain CLI prefixes each line with the
-start of its task id, as the delegation's report names it), and the turn's human is asked one completion
+end of its task id, as the delegation's report names it), and the turn's human is asked one completion
 question at a time. The TUI keeps a pending question while other calls report
 progress or finish; the asked call's own result or the turn's next step
 settles it.

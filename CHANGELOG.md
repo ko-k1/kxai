@@ -59,7 +59,7 @@
   record how many checks an attempt's agent ran and how many passed or found compile errors;
   `TaskAttempt.change_checks` (optional) carries it and `koteli-cli task status` shows it.
 - **CLI delegation progress names its task**: `koteli-cli chat` and `ask --stream` prefix each progress
-  line with the start of its task id, so concurrent delegations can be told apart.
+  line with the end of its task id (`[task …269ee51d]`), so concurrent delegations can be told apart.
 - **Safe tool calls run concurrently** (S5): consecutive calls whose tools declare
   `ToolConcurrency::Shared` (`Tool::concurrency`, default `Exclusive`) run together, at most 8, after
   every call was decided in order; results enter the conversation in the model's order. Reads,
