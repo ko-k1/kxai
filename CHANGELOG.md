@@ -51,6 +51,9 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **The TUI and GUI task details show where the task's time went**: the `Queued`, per-attempt, and `Cost` rows
+  `koteli-cli task status` prints (now shared as `TaskTiming::rows`); the TUI lists the latest four attempts and
+  counts earlier ones.
 - **Java/Kotlin and Ruby imports keep their files in one plan step**: a `.java`/`.kt`/`.kts` target couples to
   the targets its `import a.b.C` (static and Kotlin `as` imports too) ends at, to those of a package it imports
   with `.*`, and to the other targets of its own `package` (or, undeclared, its directory); a `.rb` target
