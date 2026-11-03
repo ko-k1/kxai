@@ -1,6 +1,6 @@
 # Practical execution: measured waits, warm validation, and pause points
 
-Status: in progress (S1-S4 done; S5 next) — 2026-11-02. Supersedes the deleted R2 draft.
+Status: in progress (S1-S5 done; S6 only if the data supports it) — 2026-11-02. Supersedes the deleted R2 draft.
 Builds on ADR-0014 R1 (PR #105, merged). One slice per session; the
 decisions below were all agreed on 2026-11-02.
 
@@ -385,6 +385,25 @@ Agreed 2026-11-03 with two refinements of §5:
 | `crates/application/src/agent/factory.rs` | `with_change_check`; offered to writing workers |
 | `crates/application/src/daemon/bootstrap.rs` | Passes the pipeline when it can answer |
 
+## S5 plan: concurrent safe tool calls
+
+| File | Change |
+|---|---|
+| `crates/core/src/tool.rs` | `ToolConcurrency` and `Tool::concurrency` (default exclusive); `Tool::invoke(&ToolCall)` |
+| `crates/core/src/tool_loop.rs` | Decide each call in order; batch consecutive shared calls (at most 8) polled in place; observer hears results as they finish, the conversation gets them in order; `on_tool_result` takes the duration; `allows_concurrent_tools` |
+| Tools | Reads, search, grep, data, code graph, `describe_image`, web, `run_coding_task` shared |
+| `crates/core/src/chat.rs`, `crates/agents/src/worker/` | Chat allows batching; a worker only while `Running` |
+| `crates/shared/src/event.rs` | `AgentNodeToolCall.duration_ms` (optional) |
+| `crates/application/src/daemon/chat/coding_task*` | Progress per call (`ProgressSink::for_call`), questions one at a time |
+| `crates/core/src/chat.rs`, `crates/protocol/src/agent_loop.rs` | `ToolProgress.call_id` (optional on the wire) |
+| `apps/tui`, `apps/gui` | Progress routed by call id; the TUI keeps a pending question across other calls' events |
+
+Found while planning: the TUI dropped a pending question on any later
+event, and a second question replaced the first. Sequential calls made
+that safe; concurrent delegations would have cancelled each other's gate.
+`futures` is not a `koteli-core` dependency, so batches are polled in place
+instead of adding one.
+
 ## Risks
 
 - A warm slot that disagrees with a cold build would merge broken code: the
@@ -430,3 +449,9 @@ Agreed 2026-11-03 with two refinements of §5:
   pipeline answers it in the warm slot, the `check_change` worker tool (five
   per attempt), factory and bootstrap wiring; cargo checks drop credential
   variables. Savings need a real model to measure. Next: S5.
+- 2026-11-03 — S5 built on `feat/concurrent-tools` (stacked on S4):
+  consecutive shared calls run together (two 300 ms calls: under 550 ms,
+  against 600 ms one after another, in the tool-loop test); delegations
+  among them; progress by call id; one gate question at a time; tool-call
+  durations. Next: S6 only if the timing data shows long coupled chains;
+  otherwise S7.
