@@ -54,7 +54,9 @@
 - **Rust paths through another workspace crate keep its files in one plan step**: `use koteli_core::a::B` in
   one crate couples to `a.rs` and `lib.rs` of the target crate, named from the `Cargo.toml` beside each `.rs`
   target's `src` (`[lib] name`, else the package name with `_`), so a change across crates is no longer planned
-  as workers that cannot compile without each other.
+  as workers that cannot compile without each other. A crate renamed in a target crate's `Cargo.toml`
+  (`geo = { package = "demo-model" }` in any dependency table, or inherited through the root manifest's
+  `[workspace.dependencies]`) resolves as `geo::` in that crate's sources only.
 - **Go, C/C++, and aliased JS/TS imports keep their files in one plan step**: a `.go` target couples to the
   other `.go` targets of its package directory and to those of a directory its imports end with; a C/C++
   `#include "…"` couples to the header at that path from the file or ending the include (`<…>` ignored);
