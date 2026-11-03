@@ -1183,6 +1183,7 @@ mod tests {
             duration_ms: 63_000,
             timed_out: false,
             model_tokens: None,
+            model_call: None,
         });
         let workflow = Arc::new(ScriptedWorkflow::with_results(vec![Ok(
             WorkflowResult::Committed {
@@ -1225,6 +1226,7 @@ mod tests {
                 duration_ms: 120_000,
                 timed_out: true,
                 model_tokens: None,
+                model_call: None,
             });
         let workflow = Arc::new(ScriptedWorkflow::with_results(vec![Ok(
             WorkflowResult::ValidationFailed {
@@ -1286,7 +1288,7 @@ mod tests {
                         ..Default::default()
                     };
                     mailbox.usage().add_call("test-model", &usage, 2);
-                    mailbox.usage().add_gateway(300);
+                    mailbox.usage().add_gateway(300, None);
                     if let Some(error) = &self.2 {
                         return Err(error.clone());
                     }
@@ -1309,8 +1311,16 @@ mod tests {
 
     #[tokio::test]
     async fn each_attempt_keeps_what_it_spent_its_review_included() {
-        let review = ValidationResult::failed("Review", false, "criterion not met")
-            .with_run(CheckRun::new(Duration::from_secs(3), false).with_model_tokens(700));
+        let review = ValidationResult::failed("Review", false, "criterion not met").with_run(
+            CheckRun::new(Duration::from_secs(3), false)
+                .with_model_tokens(700)
+                .with_model_call(Some(crate::usage::ModelCall {
+                    model: "review-model".into(),
+                    input_tokens: 650,
+                    output_tokens: 50,
+                    ..Default::default()
+                })),
+        );
         let workflow = Arc::new(ScriptedWorkflow::with_results(vec![Ok(
             WorkflowResult::ValidationFailed {
                 results: vec![review],
@@ -1347,6 +1357,10 @@ mod tests {
         assert_eq!(first.cached_input_tokens, 1_000);
         assert_eq!(first.first_call_input_tokens, Some(1_800));
         assert_eq!((first.gateway_tokens, first.review_tokens), (300, 700));
+        assert_eq!(
+            first.review_call.as_ref().map(|call| call.model.as_str()),
+            Some("review-model")
+        );
         let second = attempts[1]
             .usage
             .as_ref()

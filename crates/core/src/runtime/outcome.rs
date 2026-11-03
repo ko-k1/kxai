@@ -132,15 +132,14 @@ impl Runtime {
             .and_then(TaskTiming::running)
         {
             attempt.workflow = Some(elapsed);
-            let review_tokens = checks
-                .iter()
-                .filter_map(|check| check.run.and_then(|run| run.model_tokens))
+            let runs = || checks.iter().filter_map(|check| check.run.as_ref());
+            let review_tokens = runs()
+                .filter_map(|run| run.model_tokens)
                 .fold(0u64, u64::saturating_add);
             if review_tokens > 0 {
-                attempt
-                    .usage
-                    .get_or_insert_with(Default::default)
-                    .review_tokens = review_tokens;
+                let usage = attempt.usage.get_or_insert_with(Default::default);
+                usage.review_tokens = review_tokens;
+                usage.review_call = runs().find_map(|run| run.model_call.as_deref().cloned());
             }
             attempt.checks = checks;
         }

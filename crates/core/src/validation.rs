@@ -29,7 +29,7 @@ pub struct ValidationResult {
 }
 
 /// How long a check took and whether it ran out of time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CheckRun {
     pub duration_ms: u64,
     /// The check was stopped at its time limit: its status says nothing
@@ -39,6 +39,11 @@ pub struct CheckRun {
     /// does; `None` for checks that ask none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_tokens: Option<u64>,
+    /// That model call, when its provider reported the usage, so its tokens
+    /// can be priced. Boxed: most checks ask no model, and every check
+    /// result carries this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_call: Option<Box<crate::usage::ModelCall>>,
 }
 
 impl CheckRun {
@@ -49,12 +54,19 @@ impl CheckRun {
             duration_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
             timed_out,
             model_tokens: None,
+            model_call: None,
         }
     }
 
     /// This run, having spent `tokens` asking a model.
     pub fn with_model_tokens(mut self, tokens: u64) -> Self {
         self.model_tokens = Some(tokens);
+        self
+    }
+
+    /// This run, having made `call`.
+    pub fn with_model_call(mut self, call: Option<crate::usage::ModelCall>) -> Self {
+        self.model_call = call.map(Box::new);
         self
     }
 }
@@ -110,7 +122,7 @@ impl ValidationResult {
 
     /// The check was stopped at its time limit.
     pub fn timed_out(&self) -> bool {
-        self.run.is_some_and(|run| run.timed_out)
+        self.run.as_ref().is_some_and(|run| run.timed_out)
     }
 }
 

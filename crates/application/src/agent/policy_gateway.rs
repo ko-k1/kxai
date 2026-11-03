@@ -52,6 +52,8 @@ pub(super) enum GatewayError {
 pub(super) struct Asked {
     pub(super) result: Result<GatewayAnswer, GatewayError>,
     pub(super) tokens: u64,
+    /// What the provider reported the answer spent, for pricing it.
+    pub(super) usage: koteli_shared::context::LlmUsage,
 }
 
 /// Ask `backend` which of `task`'s `targets` must change together.
@@ -81,6 +83,7 @@ pub(super) async fn ask(
     Asked {
         result: parse(&response.content),
         tokens: response.token_usage,
+        usage: response.usage,
     }
 }
 
@@ -89,6 +92,7 @@ impl Asked {
         Self {
             result: Err(error),
             tokens: 0,
+            usage: Default::default(),
         }
     }
 }
@@ -204,6 +208,8 @@ pub(super) mod tests {
         pub(crate) delay: Duration,
         /// The `token_usage` each answer reports.
         pub(crate) tokens: u64,
+        /// The structured usage each answer reports.
+        pub(crate) usage: LlmUsage,
     }
 
     impl ScriptedBackend {
@@ -213,6 +219,7 @@ pub(super) mod tests {
                 answer: Ok(answer),
                 delay: Duration::ZERO,
                 tokens: 0,
+                usage: LlmUsage::default(),
             }
         }
     }
@@ -229,7 +236,7 @@ pub(super) mod tests {
                 reasoning_signature: None,
                 provider_state: None,
                 token_usage: self.tokens,
-                usage: LlmUsage::default(),
+                usage: self.usage.clone(),
                 tool_calls: Vec::new(),
             })
         }

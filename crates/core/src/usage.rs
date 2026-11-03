@@ -46,6 +46,50 @@ pub struct AttemptUsage {
     /// What the independent review of the attempt's change spent.
     #[serde(default)]
     pub review_tokens: u64,
+    /// The gateway's call, when its provider reported the usage: it prices
+    /// `gateway_tokens`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gateway_call: Option<ModelCall>,
+    /// The review's call, when its provider reported the usage: it prices
+    /// `review_tokens`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_call: Option<ModelCall>,
+}
+
+/// One model call the system made for an attempt, not its agent: the policy
+/// gateway's question or the independent review.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelCall {
+    pub model: String,
+    /// Includes the cached and cache-write tokens.
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+    #[serde(default)]
+    pub cached_input_tokens: u64,
+    #[serde(default)]
+    pub cache_write_tokens: u64,
+    #[serde(default)]
+    pub reasoning_tokens: u64,
+}
+
+impl ModelCall {
+    /// The call to `model` that spent `usage`, when its provider reported
+    /// it.
+    ///
+    /// WHY not an estimate: a missing count would be priced as nothing
+    /// spent; the call's tokens stay unpriced instead.
+    pub fn reported(model: &str, usage: &LlmUsage) -> Option<Self> {
+        (usage.status == LlmUsageStatus::Exact && !model.is_empty()).then(|| Self {
+            model: model.to_owned(),
+            input_tokens: usage.input_tokens.unwrap_or_default(),
+            output_tokens: usage.output_tokens.unwrap_or_default(),
+            cached_input_tokens: usage.cached_input_tokens.unwrap_or_default(),
+            cache_write_tokens: usage.cache_write_tokens.unwrap_or_default(),
+            reasoning_tokens: usage.reasoning_tokens.unwrap_or_default(),
+        })
+    }
 }
 
 impl AttemptUsage {
@@ -142,7 +186,8 @@ pub struct Cost {
     /// Millionths of a US dollar.
     pub micro_usd: u64,
     /// Tokens left out of `micro_usd`: calls to a model the table does not
-    /// price, and the gateway's and review's, whose model is not recorded.
+    /// price, and the gateway's and review's when their provider reported
+    /// no usage.
     pub unpriced_tokens: u64,
 }
 
@@ -167,36 +212,64 @@ impl PriceTable {
     /// Reasoning tokens are billed as output: the providers that report them
     /// apart (Gemini thoughts, OpenAI reasoning) charge the output price.
     pub fn cost(&self, usage: &AttemptUsage) -> Cost {
-        let side = usage.gateway_tokens.saturating_add(usage.review_tokens);
-        let agent = usage
-            .input_tokens
-            .saturating_add(usage.output_tokens)
-            .saturating_add(usage.reasoning_tokens);
-        let Some(price) = usage
-            .model
-            .as_deref()
-            .and_then(|model| self.models.get(model))
-        else {
+        let agent = self.call_cost(
+            usage.model.as_deref(),
+            usage.input_tokens,
+            usage.cached_input_tokens,
+            usage.cache_write_tokens,
+            usage.output_tokens.saturating_add(usage.reasoning_tokens),
+        );
+        [
+            (usage.gateway_tokens, &usage.gateway_call),
+            (usage.review_tokens, &usage.review_call),
+        ]
+        .into_iter()
+        .fold(agent, |total, (tokens, call)| {
+            total.plus(match call {
+                Some(call) => self.call_cost(
+                    Some(&call.model),
+                    call.input_tokens,
+                    call.cached_input_tokens,
+                    call.cache_write_tokens,
+                    call.output_tokens.saturating_add(call.reasoning_tokens),
+                ),
+                None => Cost {
+                    micro_usd: 0,
+                    unpriced_tokens: tokens,
+                },
+            })
+        })
+    }
+
+    /// What calls to `model` cost, or their tokens unpriced when the table
+    /// has no price for it.
+    fn call_cost(
+        &self,
+        model: Option<&str>,
+        input: u64,
+        cached: u64,
+        written: u64,
+        output: u64,
+    ) -> Cost {
+        let Some(price) = model.and_then(|model| self.models.get(model)) else {
             return Cost {
                 micro_usd: 0,
-                unpriced_tokens: agent.saturating_add(side),
+                unpriced_tokens: input.saturating_add(output),
             };
         };
-        let cached = usage.cached_input_tokens.min(usage.input_tokens);
-        let written = usage
-            .cache_write_tokens
-            .min(usage.input_tokens.saturating_sub(cached));
-        let fresh = usage.input_tokens - cached - written;
+        let cached = cached.min(input);
+        let written = written.min(input - cached);
+        let fresh = input - cached - written;
         // A price per million tokens is a price in millionths of a dollar
         // per token.
         let micro = fresh as f64 * price.input
             + cached as f64 * price.cached_input.unwrap_or(price.input)
             + written as f64 * price.cache_write.unwrap_or(price.input)
-            + usage.output_tokens.saturating_add(usage.reasoning_tokens) as f64 * price.output;
+            + output as f64 * price.output;
         Cost {
             // Saturates (the `as` cast) only past 18 trillion dollars.
             micro_usd: micro.round() as u64,
-            unpriced_tokens: side,
+            unpriced_tokens: 0,
         }
     }
 }
@@ -217,10 +290,14 @@ impl UsageTally {
         self.lock().add_call(model, usage, tool_calls);
     }
 
-    /// Add what the policy gateway spent planning the attempt.
-    pub fn add_gateway(&self, tokens: u64) {
+    /// Add what the policy gateway spent planning the attempt, and its call
+    /// when the provider reported the usage.
+    pub fn add_gateway(&self, tokens: u64, call: Option<ModelCall>) {
         let mut usage = self.lock();
         usage.gateway_tokens = usage.gateway_tokens.saturating_add(tokens);
+        if call.is_some() {
+            usage.gateway_call = call;
+        }
     }
 
     /// The usage so far.
@@ -257,7 +334,7 @@ mod tests {
         tally.add_call("deepseek-chat", &exact(1_800, 40, 0), 2);
         tally.add_call("deepseek-chat", &exact(2_100, 60, 1_700), 1);
         tally.add_call("deepseek-chat", &LlmUsage::estimated(2_300, 20), 0);
-        tally.add_gateway(300);
+        tally.add_gateway(300, None);
 
         let usage = tally.snapshot();
         assert_eq!(usage.model.as_deref(), Some("deepseek-chat"));
@@ -276,7 +353,7 @@ mod tests {
     fn an_attempt_that_spent_nothing_is_empty() {
         assert!(AttemptUsage::default().is_empty());
         let tally = UsageTally::default();
-        tally.add_gateway(5);
+        tally.add_gateway(5, None);
         assert!(!tally.snapshot().is_empty());
     }
 
@@ -317,6 +394,41 @@ mod tests {
             Cost {
                 micro_usd: 81_000 + 42_000 + 27_000 + 33_000,
                 unpriced_tokens: 1_000,
+            }
+        );
+    }
+
+    #[test]
+    fn a_reported_side_call_is_priced_by_its_own_model() {
+        let gateway = ModelCall::reported("deepseek-chat", &exact(2_000, 100, 0));
+        assert!(gateway.is_some());
+        assert_eq!(
+            ModelCall::reported("deepseek-chat", &LlmUsage::estimated(2_000, 100)),
+            None,
+            "an estimate stays unpriced"
+        );
+        let usage = AttemptUsage {
+            model: Some("deepseek-chat".into()),
+            input_tokens: 1_000,
+            gateway_tokens: 2_100,
+            gateway_call: gateway,
+            review_tokens: 900,
+            review_call: Some(ModelCall {
+                model: "other-model".into(),
+                input_tokens: 800,
+                output_tokens: 100,
+                ..ModelCall::default()
+            }),
+            ..AttemptUsage::default()
+        };
+
+        // Agent: 1_000 × 0.27; gateway: 2_000 × 0.27 + 100 × 1.10; the
+        // review's model has no price.
+        assert_eq!(
+            table().cost(&usage),
+            Cost {
+                micro_usd: 270 + 540 + 110,
+                unpriced_tokens: 900,
             }
         );
     }

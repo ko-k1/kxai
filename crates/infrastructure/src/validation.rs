@@ -187,13 +187,13 @@ impl CommandValidationPipeline {
             .run_command(site, name, program, args, hard, REPORT_LINES)
             .await;
         while site.resumable && result.timed_out() && runs <= RESUMES_AFTER_TIMEOUT {
-            spent += result.run.map_or(0, |run| run.duration_ms);
+            spent += result.run.as_ref().map_or(0, |run| run.duration_ms);
             runs += 1;
             result = self
                 .run_command(site, name, program, args, hard, REPORT_LINES)
                 .await;
         }
-        let Some(run) = result.run.filter(|run| run.timed_out) else {
+        let Some(run) = result.run.clone().filter(|run| run.timed_out) else {
             return result;
         };
         let total = CheckRun {
@@ -458,7 +458,7 @@ impl ValidationPipeline for CommandValidationPipeline {
         if let Some(mut built) = built
             && results
                 .iter()
-                .any(|result| result.run.is_some_and(|run| !run.timed_out))
+                .any(|result| result.run.as_ref().is_some_and(|run| !run.timed_out))
         {
             // WHY any finished command: it built every dependency it needed,
             // so later builds here are incremental and get the normal limit.
@@ -533,7 +533,7 @@ impl ChangeCheck for CommandValidationPipeline {
                 CHANGE_CHECK_LINES,
             )
             .await;
-        let Some(run) = result.run else {
+        let Some(run) = result.run.clone() else {
             return Ok(result);
         };
         if run.timed_out {

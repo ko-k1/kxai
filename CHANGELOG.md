@@ -41,6 +41,10 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **The policy gateway's and the review's calls are priced**: each attempt records the model and the
+  provider-reported tokens of its gateway question and its review (`gateway_call`, `review_call`; the review's
+  also on its `CheckRun` as `model_call`), and `[prices]` costs them at that model's price. A call whose
+  provider reported no usage stays unpriced. `CheckRun` is no longer `Copy`.
 - **`koteli-cli task cost` measures cost per task**: `kotelid` appends each finished task's usage to
   `~/.koteli/runtime/<project-hash>/usage.jsonl` (tokens and outcomes, never money), and `task cost` reports
   over it at the current `[prices]`: tasks and solved tasks (sub-tasks roll up into their root), total, mean,

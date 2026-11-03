@@ -22,6 +22,7 @@ use koteli_core::repository::Repository;
 use koteli_core::runtime::RuntimeHandle;
 use koteli_core::task_policy::{CallEdge, Coupling, ExecutionShape, GatewayAnswer};
 use koteli_core::tool_loop::TokenMeter;
+use koteli_core::usage::ModelCall;
 use koteli_core::validation::ChangeCheck;
 use koteli_protocol::ProviderStatus;
 use koteli_shared::id::AgentId;
@@ -359,6 +360,7 @@ impl ApplicationBehaviorFactory {
                 authority,
                 change_check: None,
                 gateway_tokens: gateway.tokens(),
+                gateway_call: gateway.call(),
             }));
         }
 
@@ -430,6 +432,7 @@ impl ApplicationBehaviorFactory {
             authority,
             change_check,
             gateway_tokens: gateway.tokens(),
+            gateway_call: gateway.call(),
         }))
     }
 
@@ -470,14 +473,14 @@ impl ApplicationBehaviorFactory {
                 references,
             );
         }
-        let (answer, tokens) = self.ask_gateway(task, &targets).await;
+        let (answer, spent) = self.ask_gateway(task, &targets).await;
         let answer = match answer {
             Ok(answer) => answer,
-            Err(error) => return (plan, GatewayOutcome::Failed(error, tokens), references),
+            Err(error) => return (plan, GatewayOutcome::Failed(error, spent), references),
         };
         (
             execution_plan::compile_with_answer(task, &coupling, Some(&answer)),
-            GatewayOutcome::Answered(answer, tokens),
+            GatewayOutcome::Answered(answer, spent),
             references,
         )
     }
@@ -504,18 +507,18 @@ impl ApplicationBehaviorFactory {
     }
 
     /// Ask the task's own model which of its targets must change together;
-    /// also the tokens the question spent.
+    /// also what the question spent.
     async fn ask_gateway(
         &self,
         task: &Task,
         targets: &[String],
-    ) -> (Result<GatewayAnswer, String>, u64) {
+    ) -> (Result<GatewayAnswer, String>, GatewaySpent) {
         let resolved = match self
             .resolve_chat_backend(task.agent_profile.as_deref())
             .await
         {
             Ok(resolved) => resolved,
-            Err(error) => return (Err(error.to_string()), 0),
+            Err(error) => return (Err(error.to_string()), GatewaySpent::default()),
         };
         let asked = policy_gateway::ask(
             resolved.backend.as_ref(),
@@ -527,7 +530,10 @@ impl ApplicationBehaviorFactory {
         .await;
         (
             asked.result.map_err(|error| error.to_string()),
-            asked.tokens,
+            GatewaySpent {
+                tokens: asked.tokens,
+                call: ModelCall::reported(&resolved.model, &asked.usage),
+            },
         )
     }
 
@@ -629,6 +635,7 @@ struct Authorized {
     change_check: Option<Arc<koteli_agents::CheckChange>>,
     /// What the policy gateway spent planning this attempt.
     gateway_tokens: u64,
+    gateway_call: Option<ModelCall>,
 }
 
 #[async_trait]
@@ -638,7 +645,9 @@ impl AgentBehavior for Authorized {
         mailbox: &mut Mailbox,
         bus: &EventBus,
     ) -> Result<koteli_core::agent::AgentOutput, koteli_shared::error::SystemError> {
-        mailbox.usage().add_gateway(self.gateway_tokens);
+        mailbox
+            .usage()
+            .add_gateway(self.gateway_tokens, self.gateway_call.clone());
         let mut output = self.inner.execute(mailbox, bus).await?;
         output.change_checks = self.change_check.as_ref().map(|tool| tool.used());
         Ok(output)
@@ -679,17 +688,34 @@ enum GatewayOutcome {
     /// The rules settled the decision.
     NotAsked,
     TooManyTargets(usize),
-    /// Why no answer was used, and the tokens the question spent.
-    Failed(String, u64),
-    Answered(GatewayAnswer, u64),
+    /// Why no answer was used, and what the question spent.
+    Failed(String, GatewaySpent),
+    Answered(GatewayAnswer, GatewaySpent),
+}
+
+/// What one gateway question spent.
+#[derive(Debug, Clone, Default)]
+struct GatewaySpent {
+    tokens: u64,
+    /// The call, when the provider reported its usage, for pricing it.
+    call: Option<ModelCall>,
 }
 
 impl GatewayOutcome {
     /// The tokens the gateway question spent, charged to the task.
     fn tokens(&self) -> u64 {
+        self.spent().map_or(0, |spent| spent.tokens)
+    }
+
+    /// The gateway's call, when there was one its provider reported.
+    fn call(&self) -> Option<ModelCall> {
+        self.spent().and_then(|spent| spent.call.clone())
+    }
+
+    fn spent(&self) -> Option<&GatewaySpent> {
         match self {
-            Self::NotAsked | Self::TooManyTargets(_) => 0,
-            Self::Failed(_, tokens) | Self::Answered(_, tokens) => *tokens,
+            Self::NotAsked | Self::TooManyTargets(_) => None,
+            Self::Failed(_, spent) | Self::Answered(_, spent) => Some(spent),
         }
     }
 }
@@ -1154,6 +1180,48 @@ mod tests {
             let plan = factory.plans().take(docs.id).expect("the plan is recorded");
             assert_eq!(plan.gateway_tokens, 1_000);
         }
+    }
+
+    #[tokio::test]
+    async fn an_attempt_records_the_gateway_call_its_provider_reported() {
+        use super::super::policy_gateway::tests::{GROUPED, ScriptedBackend};
+
+        let mut docs = task(&["docs/b.md", "docs/a.md"]);
+        docs.budget.max_tokens = 32_000;
+        let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(ScriptedBackend {
+                tokens: 1_000,
+                usage: koteli_shared::context::LlmUsage {
+                    status: koteli_shared::context::LlmUsageStatus::Exact,
+                    input_tokens: Some(900),
+                    output_tokens: Some(100),
+                    ..Default::default()
+                },
+                ..ScriptedBackend::answering(GROUPED)
+            }),
+            Arc::new(InMemoryRepository::new()),
+            "offline".into(),
+            "mock".into(),
+            None,
+            None,
+            HashMap::new(),
+        );
+        let agent_id = AgentId::new();
+        let behavior = factory
+            .create_application_behavior(&docs, agent_id)
+            .await
+            .unwrap();
+        let mut mailbox = koteli_core::message::Mailbox::new(agent_id);
+
+        let _ = behavior
+            .execute(&mut mailbox, &koteli_core::event::EventBus::new())
+            .await;
+
+        let usage = mailbox.usage().snapshot();
+        assert_eq!(usage.gateway_tokens, 1_000);
+        let call = usage.gateway_call.expect("the gateway's reported call");
+        assert!(!call.model.is_empty());
+        assert_eq!((call.input_tokens, call.output_tokens), (900, 100));
     }
 
     #[tokio::test]

@@ -219,6 +219,7 @@ pub(crate) mod tests {
                 duration_ms: 3_000,
                 timed_out: false,
                 model_tokens: None,
+                model_call: None,
             }),
         ];
         let timing = TaskTiming {

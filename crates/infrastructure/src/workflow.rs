@@ -603,7 +603,7 @@ mod tests {
         let WorkflowResult::Committed { checks, .. } = result else {
             panic!("an approved change commits");
         };
-        assert!(gate_result(&checks).run.unwrap().duration_ms >= 20);
+        assert!(gate_result(&checks).run.as_ref().unwrap().duration_ms >= 20);
     }
 
     #[tokio::test]

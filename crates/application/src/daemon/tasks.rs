@@ -508,7 +508,7 @@ fn task_attempt(attempt: &AttemptTiming, prices: &PriceTable) -> WireAttempt {
             .map(|check| WireCheckRun {
                 name: check.check_name.clone(),
                 status: status_name(check.status).into(),
-                duration_ms: check.run.map(|run| run.duration_ms),
+                duration_ms: check.run.as_ref().map(|run| run.duration_ms),
                 timed_out: check.timed_out(),
             })
             .collect(),
@@ -905,6 +905,7 @@ mod tests {
                                 duration_ms: 120_000,
                                 timed_out: true,
                                 model_tokens: None,
+                                model_call: None,
                             },
                         ),
                     ],

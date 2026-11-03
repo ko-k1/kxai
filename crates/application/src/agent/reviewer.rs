@@ -17,11 +17,12 @@ use koteli_core::message::WaitClock;
 use koteli_core::model::{Conversation, Message, SamplingBackend};
 use koteli_core::repository::Repository;
 use koteli_core::review::{self, Verdict};
+use koteli_core::usage::ModelCall;
 use koteli_core::validation::{
     CheckRun, ValidationPipeline, ValidationReport, ValidationResult, ValidationStatus,
     WorkspaceView,
 };
-use koteli_shared::context::truncate_chars;
+use koteli_shared::context::{LlmUsage, truncate_chars};
 use koteli_shared::error::SystemError;
 use koteli_shared::id::TaskId;
 use koteli_shared::task::{RiskLevel, Task};
@@ -53,6 +54,8 @@ pub struct ReviewModel {
     pub backend: Arc<dyn SamplingBackend>,
     /// `profile reviewer (<model>)` or `the implementer's model (<model>)`.
     pub label: String,
+    /// The model's name, which prices the review's tokens.
+    pub model: String,
 }
 
 /// Where the reviewer's model comes from.
@@ -74,6 +77,7 @@ impl ReviewModels for ApplicationBehaviorFactory {
                 .await
                 .map(|resolved| ReviewModel {
                     label: format!("profile {REVIEWER_PROFILE} ({})", resolved.model),
+                    model: resolved.model,
                     backend: resolved.backend,
                 })
                 .map_err(|error| format!("the {REVIEWER_PROFILE} profile failed: {error}"));
@@ -82,6 +86,7 @@ impl ReviewModels for ApplicationBehaviorFactory {
             .await
             .map(|resolved| ReviewModel {
                 label: format!("the implementer's model ({})", resolved.model),
+                model: resolved.model,
                 backend: resolved.backend,
             })
             .map_err(|error| error.to_string())
@@ -218,13 +223,15 @@ impl ReviewingPipeline {
         let (disputes, notes) =
             dispute::ground(installed.disputes.take(task.id), workspace.changes());
         let started = std::time::Instant::now();
-        let (answer, tokens) = self
+        let (answer, tokens, usage) = self
             .ask(workspace, task, model.backend.as_ref(), &disputes)
             .await;
         installed.spend.add(task.id, tokens);
         // WHY on the check: the runtime records the attempt's usage from the
         // checks it ran, so the last attempt's review is counted too.
-        let run = CheckRun::new(started.elapsed(), false).with_model_tokens(tokens);
+        let run = CheckRun::new(started.elapsed(), false)
+            .with_model_tokens(tokens)
+            .with_model_call(ModelCall::reported(&model.model, &usage));
         let findings = match answer.and_then(|answer| {
             review::parse(&answer, &checks_for(task))
                 .map_err(|error| review::skipped(format!("the reviewer's {error}")))
@@ -259,7 +266,7 @@ impl ReviewingPipeline {
         task: &Task,
         model: &dyn SamplingBackend,
         disputes: &[Dispute],
-    ) -> (Result<String, ValidationResult>, u64) {
+    ) -> (Result<String, ValidationResult>, u64, LlmUsage) {
         let conversation = Conversation::new(
             Some(SYSTEM_PROMPT.into()),
             vec![Message::untrusted_user(
@@ -275,17 +282,19 @@ impl ReviewingPipeline {
                 return (
                     Err(review::skipped(format!("no answer within {:?}", self.wait))),
                     0,
+                    LlmUsage::default(),
                 );
             }
             Ok(Err(error)) => {
                 return (
                     Err(review::skipped(format!("the reviewer failed: {error}"))),
                     0,
+                    LlmUsage::default(),
                 );
             }
             Ok(Ok(response)) => response,
         };
-        (Ok(response.content), response.token_usage)
+        (Ok(response.content), response.token_usage, response.usage)
     }
 
     /// The task's words, the implementer's disputes, and each changed file
@@ -432,6 +441,7 @@ mod tests {
             Ok(ReviewModel {
                 backend: self.model.clone(),
                 label: "profile reviewer (scripted)".into(),
+                model: "scripted".into(),
             })
         }
     }
@@ -632,6 +642,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_review_its_provider_reported_carries_its_call_for_pricing() {
+        let session_task = task(
+            "src/auth/session.rs",
+            &["a session older than an hour is rejected"],
+        );
+        let changed = workspace("src/auth/session.rs", "pub const TTL: u64 = 7200;\n");
+        let mut model = ScriptedBackend::answering(UNMET);
+        model.tokens = 1_500;
+        model.usage = LlmUsage {
+            status: koteli_shared::context::LlmUsageStatus::Exact,
+            input_tokens: Some(1_400),
+            output_tokens: Some(100),
+            cached_input_tokens: Some(600),
+            ..LlmUsage::default()
+        };
+        let (pipeline, _, _) = spending(model);
+
+        let report = pipeline
+            .validate(&changed, &session_task, &WaitClock::default())
+            .await
+            .unwrap();
+
+        let call = review_of(&report)
+            .and_then(|review| review.run.clone()?.model_call)
+            .expect("the review's reported call");
+        assert_eq!(call.model, "scripted");
+        assert_eq!(
+            (
+                call.input_tokens,
+                call.output_tokens,
+                call.cached_input_tokens
+            ),
+            (1_400, 100, 600)
+        );
+    }
+
+    #[tokio::test]
     async fn every_answered_review_records_its_tokens() {
         let session_task = task(
             "src/auth/session.rs",
@@ -648,9 +695,14 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(
-                review_of(&first).and_then(|review| review.run?.model_tokens),
+                review_of(&first).and_then(|review| review.run.as_ref()?.model_tokens),
                 Some(1_500),
                 "the check carries what it spent: {answer}"
+            );
+            assert_eq!(
+                review_of(&first).and_then(|review| review.run.clone()?.model_call),
+                None::<Box<ModelCall>>,
+                "an estimated usage is not priced: {answer}"
             );
             pipeline
                 .validate(&changed, &session_task, &WaitClock::default())
