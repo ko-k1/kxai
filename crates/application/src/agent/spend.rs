@@ -65,6 +65,17 @@ impl TaskSpend {
         }
     }
 
+    /// What `task`'s recorded attempts spent with their gateway questions,
+    /// reviews aside; 0 before its first attempt.
+    pub fn attempts_used(&self, task: TaskId) -> u64 {
+        self.lock().by_task.get(&task).map_or(0, |attempts| {
+            attempts.iter().fold(0u64, |used, attempt| {
+                used.saturating_add(attempt.meter.used())
+                    .saturating_add(attempt.gateway_tokens)
+            })
+        })
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Attempts> {
         // WHY recover: the map holds meters and counts, and a panic elsewhere
         // must not stop later attempts from being recorded.
@@ -76,16 +87,13 @@ impl TaskSpend {
 
 impl ChildSpend for TaskSpend {
     fn used(&self, task: TaskId) -> Option<u64> {
-        let attempts = self.lock();
-        let used = attempts
-            .by_task
-            .get(&task)?
-            .iter()
-            .fold(0u64, |used, attempt| {
-                used.saturating_add(attempt.meter.used())
-                    .saturating_add(attempt.gateway_tokens)
-            });
-        Some(used.saturating_add(self.reviews.spent(task)))
+        if !self.lock().by_task.contains_key(&task) {
+            return None;
+        }
+        Some(
+            self.attempts_used(task)
+                .saturating_add(self.reviews.spent(task)),
+        )
     }
 }
 

@@ -356,9 +356,15 @@ not model quality. Run it with
   review's tokens (a malformed answer too; a timeout or provider error
   reports none) per task in an in-process `ReviewSpend` (bounded to 1 024
   tasks), the factory takes them from the budget of the task's next
-  attempt alongside the gateway's, and spends that leave nothing refuse
-  the attempt ("the policy gateway and earlier reviews spent the task's
-  token budget (G + R of B tokens)"). The delegation report takes the
+  attempt alongside the gateway's. So do the task's earlier worker
+  attempts, with their gateway questions (`TaskSpend::attempts_used`): the
+  budget bounds every attempt together, so a retry runs on what earlier
+  attempts left, and a child cannot spend more than its share across its
+  retries. A resumed attempt is charged only the checkpoint's tokens the
+  record does not already hold. Spends that leave nothing refuse the
+  attempt ("the policy gateway, earlier attempts, and earlier reviews spent
+  the task's token budget (G + A + R of B tokens)"); `task retry` starts a
+  new task with the whole budget. The delegation report takes the
   task's and its sub-tasks' review tokens into `Usage:`
   (`(N by the reviewer)`). Not covered: questions other than coupling.
 - **Execution plans (AO3)** — `koteli_core::execution_plan::compile` turns
