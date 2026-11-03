@@ -489,7 +489,13 @@ async fn metrics_handler(State(state): State<HttpState>) -> Result<Response, Api
             axum::http::header::CONTENT_TYPE,
             crate::metrics::CONTENT_TYPE,
         )],
-        crate::metrics::render(&status, &tasks, &graph, &application.chat().usage()),
+        crate::metrics::render(
+            &status,
+            &tasks,
+            &graph,
+            &application.chat().usage(),
+            &application.chat().turn_times(),
+        ),
     )
         .into_response())
 }

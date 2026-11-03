@@ -6,8 +6,10 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use koteli_shared::context::{LlmUsage, LlmUsageStatus};
+use koteli_shared::event::ChatTurnOutcome;
 
 /// Totals of every chat provider call that reported usage. `input_tokens`
 /// includes the cached and cache-write tokens.
@@ -58,6 +60,55 @@ impl ChatUsageTotals {
     }
 }
 
+/// Upper bounds of the duration buckets, in milliseconds: 0.1 s to 30 min.
+pub const DURATION_BUCKETS_MS: [u64; 11] = [
+    100, 500, 1_000, 5_000, 10_000, 30_000, 60_000, 120_000, 300_000, 600_000, 1_800_000,
+];
+
+/// Durations counted into [`DURATION_BUCKETS_MS`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DurationHistogram {
+    /// Observations at or below each bucket's bound.
+    pub at_or_below: [u64; DURATION_BUCKETS_MS.len()],
+    pub count: u64,
+    pub sum_ms: u64,
+}
+
+impl DurationHistogram {
+    pub fn observe(&mut self, ms: u64) {
+        for (bound, below) in DURATION_BUCKETS_MS.iter().zip(&mut self.at_or_below) {
+            if ms <= *bound {
+                *below += 1;
+            }
+        }
+        self.count += 1;
+        self.sum_ms = self.sum_ms.saturating_add(ms);
+    }
+}
+
+/// How long the daemon's chat agent turns took, by how they ended.
+#[derive(Clone, Default)]
+pub(crate) struct ChatTurnTimes(Arc<Mutex<BTreeMap<&'static str, DurationHistogram>>>);
+
+impl ChatTurnTimes {
+    pub(crate) fn record(&self, outcome: ChatTurnOutcome, took: Duration) {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .entry(outcome.as_str())
+            .or_default()
+            .observe(u64::try_from(took.as_millis()).unwrap_or(u64::MAX));
+    }
+
+    /// Each outcome's histogram, by `ChatTurnOutcome::as_str`.
+    pub(crate) fn snapshot(&self) -> BTreeMap<&'static str, DurationHistogram> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,5 +146,16 @@ mod tests {
         );
         assert_eq!(snapshot["small"].model_calls, 1);
         assert_eq!(snapshot.len(), 2);
+    }
+
+    #[test]
+    fn a_duration_falls_in_every_bucket_at_or_above_it() {
+        let mut histogram = DurationHistogram::default();
+        histogram.observe(100);
+        histogram.observe(7_000);
+        assert_eq!(histogram.at_or_below[0], 1, "a bound is inclusive");
+        assert_eq!(histogram.at_or_below[3], 1);
+        assert_eq!(histogram.at_or_below[4], 2);
+        assert_eq!((histogram.count, histogram.sum_ms), (2, 7_100));
     }
 }
