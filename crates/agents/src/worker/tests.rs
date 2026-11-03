@@ -1555,7 +1555,7 @@ async fn a_resumed_worker_continues_the_conversation_and_keeps_the_restored_edit
     let sent = backend.conversations.lock().unwrap()[0].messages.clone();
     assert_eq!(sent[0].content, "the earlier prompt");
     assert!(
-        sent.last().unwrap().content.contains("daemon restarted"),
+        sent.last().unwrap().content.contains("was interrupted"),
         "{:?}",
         sent.last()
     );
@@ -1567,4 +1567,76 @@ async fn a_resumed_worker_continues_the_conversation_and_keeps_the_restored_edit
         "bound to the committed file, not the restored bytes"
     );
     assert_eq!(output.changes[0].change_type, ChangeType::Modify);
+}
+
+#[tokio::test]
+async fn a_resumed_worker_that_fails_at_once_keeps_its_checkpoint() {
+    use koteli_core::execution::{CHECKPOINT_VERSION, CheckpointFile, WorkerCheckpoint};
+    use koteli_core::repository::content_hash;
+    use koteli_core::tool::ChatMessage;
+
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    let task = task("src/lib.rs");
+    let task_id = task.id;
+    let resumed = WorkerCheckpoint {
+        checkpoint_version: CHECKPOINT_VERSION,
+        task_id: TaskId::new(),
+        saved_at: Utc::now(),
+        turns: 2,
+        tokens_spent: 7,
+        messages: vec![ChatMessage::user("the earlier prompt")],
+        files: vec![CheckpointFile {
+            path: "src/lib.rs".into(),
+            old_hash: Some(content_hash(b"pub fn old() {}")),
+            content: "pub fn new() {}".into(),
+        }],
+        handed_off: Vec::new(),
+    };
+    let overlay = Arc::new(WorkspaceRepository::new(repo.clone()));
+    overlay
+        .write_file(&PathBuf::from("src/lib.rs"), b"pub fn new() {}")
+        .await
+        .unwrap();
+    // The provider is still unavailable on the resumed attempt's first call.
+    let backend = Arc::new(ScriptedBackend::with_results(vec![Err(
+        LLMError::provider_error(
+            "test",
+            ProviderErrorKind::RateLimit,
+            Some(429),
+            None,
+            "busy",
+        ),
+    )]));
+    let store = Arc::new(MemoryCheckpoints::default());
+    let agent_id = AgentId::new();
+    let repository: Arc<dyn Repository> = overlay;
+    let tools = code_repository_tools(repository.clone(), true, task.writable_paths());
+    let model = CodeModelContext::new(
+        backend,
+        "test-model".into(),
+        build_code_system_prompt(&task.target_paths()),
+        None,
+    );
+    let agent = CodeBehaviorFactory::default()
+        .create(
+            CodeWorkerInput::new(task, agent_id, repository, tools, model)
+                .with_resume(resumed)
+                .with_checkpoints(store.clone(), None),
+        )
+        .await
+        .unwrap();
+
+    agent
+        .execute(&mut Mailbox::new(agent_id), &EventBus::new())
+        .await
+        .unwrap_err();
+
+    let kept = store.0.lock().unwrap()[&task_id].clone();
+    assert_eq!(kept.task_id, task_id, "saved under the resumed task");
+    assert_eq!((kept.turns, kept.tokens_spent), (2, 7));
+    assert_eq!(kept.files[0].content, "pub fn new() {}");
+    assert_eq!(kept.messages[0].content, "the earlier prompt");
 }

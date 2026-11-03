@@ -169,6 +169,9 @@ fn harness_with(
     let (runtime, events) = fake_runtime(readings, history);
     let pipeline = CodingTaskPipeline {
         limits,
+        // WHY none by default: a scripted failure must not wait out real
+        // cooldowns; the resuming tests set their own.
+        provider_cooldowns: Vec::new(),
         ..CodingTaskPipeline::with_runtime(runtime.clone(), events, repository.path().to_path_buf())
     };
     let (delegating, delegated) = turn(repository.path(), delegating_grant());
@@ -207,6 +210,7 @@ async fn harness_with_sink(
     let (runtime, events) = fake_runtime_with_retention(retention, readings, history);
     let pipeline = CodingTaskPipeline {
         limits: fast(),
+        provider_cooldowns: Vec::new(),
         ..CodingTaskPipeline::with_runtime(runtime.clone(), events, repository.path().to_path_buf())
     };
     let (delegating, delegated) = turn(repository.path(), delegating_grant());
@@ -411,6 +415,133 @@ async fn a_provider_outage_reads_as_resumable_not_as_a_bad_change() {
         panic!("a failed task is an error");
     };
     assert!(!text.contains("model provider was unavailable"), "{text}");
+}
+
+/// A harness that resumes provider failures after `cooldowns` zero waits.
+fn resuming_harness(
+    readings: Vec<TaskReading>,
+    history: impl Fn(TaskId) -> Vec<(Event, Option<String>)> + Send + Sync + 'static,
+    cooldowns: usize,
+) -> Harness {
+    let repository = tempfile::tempdir().unwrap();
+    let (runtime, events) = fake_runtime(readings, history);
+    let pipeline = CodingTaskPipeline {
+        limits: fast(),
+        provider_cooldowns: vec![Duration::ZERO; cooldowns],
+        ..CodingTaskPipeline::with_runtime(runtime.clone(), events, repository.path().to_path_buf())
+    };
+    let (delegating, delegated) = turn(repository.path(), delegating_grant());
+    let overlay = delegating.overlay.clone();
+    let tool = pipeline.tool_for_turn(delegating).unwrap();
+    Harness {
+        _repository: repository,
+        runtime,
+        overlay,
+        delegated,
+        tool,
+    }
+}
+
+fn rate_limited(task_id: TaskId) -> Vec<(Event, Option<String>)> {
+    vec![(
+        Event::TaskFailed(
+            task_id,
+            SystemError::LLM(koteli_shared::error::LLMError::provider_error(
+                "inferx",
+                koteli_shared::error::ProviderErrorKind::RateLimit,
+                Some(429),
+                None,
+                "all replicas at capacity",
+            )),
+        ),
+        None,
+    )]
+}
+
+#[tokio::test]
+async fn a_provider_failure_is_resumed_by_the_delegation_itself() {
+    let first = Arc::new(Mutex::new(None::<TaskId>));
+    let seen = first.clone();
+    let harness = resuming_harness(
+        // Each attempt reads twice: the poll that sees it end, and a re-read.
+        vec![
+            reading(TaskState::Failed),
+            reading(TaskState::Failed),
+            reading(TaskState::Merged),
+        ],
+        move |task_id| {
+            // Only the first attempt meets the outage.
+            if *seen.lock().unwrap().get_or_insert(task_id) == task_id {
+                rate_limited(task_id)
+            } else {
+                Vec::new()
+            }
+        },
+        1,
+    );
+
+    let result = harness.tool.call(call_args(json!(["src/lib.rs"]))).await;
+
+    let ToolResult::Text(text) = result else {
+        panic!("the resumed attempt merged: {result:?}");
+    };
+    let submitted = harness.runtime.submitted.lock().unwrap();
+    assert_eq!(submitted.len(), 2);
+    assert_ne!(submitted[0].id, submitted[1].id);
+    assert_eq!(submitted[0].description, submitted[1].description);
+    assert_eq!(submitted[0].brief, submitted[1].brief);
+    let first = first.lock().unwrap().unwrap();
+    assert!(
+        text.contains(&format!(
+            "Resumed by the system after the model provider was unavailable once: {first} → {}",
+            submitted[1].id
+        )),
+        "{text}"
+    );
+    assert!(
+        text.starts_with(&format!("Coding task {} merged", submitted[1].id)),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn an_outage_that_outlasts_the_cooldowns_fails_the_delegation() {
+    let harness = resuming_harness(vec![reading(TaskState::Failed)], rate_limited, 2);
+
+    let ToolResult::Error(text) = harness.tool.call(call_args(json!(["src/lib.rs"]))).await else {
+        panic!("every attempt failed");
+    };
+
+    assert_eq!(harness.runtime.submitted.lock().unwrap().len(), 3);
+    assert!(text.contains("unavailable 2 times"), "{text}");
+    assert!(
+        text.contains("The model provider was unavailable"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn only_a_provider_failure_is_resumed() {
+    let harness = resuming_harness(
+        vec![reading(TaskState::Failed)],
+        |task_id| {
+            vec![(
+                Event::TaskFailed(
+                    task_id,
+                    SystemError::Task(TaskError::Timeout(std::time::Duration::from_secs(1))),
+                ),
+                None,
+            )]
+        },
+        3,
+    );
+
+    let ToolResult::Error(text) = harness.tool.call(call_args(json!(["src/lib.rs"]))).await else {
+        panic!("the task failed");
+    };
+
+    assert_eq!(harness.runtime.submitted.lock().unwrap().len(), 1);
+    assert!(!text.contains("Resumed by the system"), "{text}");
 }
 
 #[tokio::test]
@@ -1140,6 +1271,7 @@ async fn the_task_names_repository_targets_and_runs_the_turn_profile_on_its_budg
     let (runtime, events) = fake_runtime(vec![reading(TaskState::Merged)], |_| Vec::new());
     let pipeline = CodingTaskPipeline {
         limits: fast(),
+        provider_cooldowns: Vec::new(),
         ..CodingTaskPipeline::with_runtime(runtime.clone(), events, repository.path().to_path_buf())
     };
     let (delegating, _) = turn(&turn_root, delegating_grant());

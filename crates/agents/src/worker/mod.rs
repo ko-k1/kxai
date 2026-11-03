@@ -132,6 +132,9 @@ impl AgentBehavior for CodeWorkerAgent {
             .map(|message| message.content.clone())
             .collect();
         observer.publish_task_prompt(&prompts).await;
+        if self.context.resumed.is_some() {
+            observer.save_checkpoint(&conversation, 0).await;
+        }
 
         info!(agent = %agent_id, task = %task.id, "code worker thinking");
         let outcome = run_tool_loop(

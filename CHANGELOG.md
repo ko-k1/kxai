@@ -41,6 +41,11 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **A delegation resumes a task a provider outage failed**: `run_coding_task` waits 30 s, 60 s, then 60 s
+  and resubmits the task as a retry from its checkpoint, instead of handing the failure to the chat model,
+  which cannot run `task retry` and delegated the work again from nothing. Only a task that did not split,
+  only within the call's task deadline; the report names every attempt.
+  `CodingTaskPipeline::with_resumes` supplies the checkpoints.
 - **A chat turn survives a provider outage**: when its model call still fails after the client's own
   retries with the provider unavailable (rate limited, overloaded, unreachable, timed out, not ready),
   the turn waits 30 s, 60 s, then 60 s and resumes where it stood instead of rolling back. Completed
@@ -852,6 +857,12 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **A resumed worker that fails before its first turn keeps its checkpoint**: it saves the restored state
+  under its own task before the first model call; before, the handed-over checkpoint was gone, so the
+  next retry started over (seen live when a provider outage hit the resumed attempt at once). Its note
+  now says the work was interrupted rather than that the daemon restarted.
+- **`koteli-cli ask` no longer exits 5 for a failure the turn redid**: a failed task is left out when a
+  later task of the turn with the same description did not fail, as a resumed retry does.
 - **Rust targets that use each other's types are no longer split across workers**: the reference scan
   now resolves `crate::`, `super::`, and `self::` paths in `.rs` targets, so `use crate::parser::{Op}`
   couples a file to `parser.rs`. Before, a fresh code graph that saw no calls between the targets

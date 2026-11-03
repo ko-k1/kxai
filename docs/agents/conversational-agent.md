@@ -234,6 +234,16 @@ succeeds. The resumed request is an automatic continuation, so an
 interrupt refuses it; in the daemon an interrupt also aborts the wait. Only
 an outage that outlasts the three cooldowns fails the turn.
 
+A delegated task that fails the same way is resumed by `run_coding_task`
+itself, since the chat model cannot run `task retry`: the call waits 30 s,
+60 s, then 60 s, and resubmits the task as a retry that continues from the
+failed attempt's checkpoint (the same path as `task retry`), with the same
+targets and brief, counted as no new delegation. It resumes only a task that
+did not split (a split task's merged sub-tasks have landed) and only while
+the call is inside its task deadline. The report names every attempt
+(`Resumed by the system after the model provider was unavailable once:
+task-… → task-…`) and describes the last.
+
 ## Known limits
 
 - Path checks reduce accidental escape but not a hostile same-user process

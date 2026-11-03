@@ -145,7 +145,10 @@ the `fresh` parameter of `retry_task`, `koteli-cli task retry --fresh`):
   checkpoint recorded, the retry resumes: its worker's overlay gets the
   restored files, its handoff ledger the handed-off ones, its budget is what
   the interrupted attempt left, and its conversation is the checkpoint's
-  plus a note that the daemon restarted and unedited files may have changed;
+  plus a note that its work was interrupted and unedited files may have
+  changed. The resumed worker saves that state as its own checkpoint before
+  its first model call, so failing again at once (a provider still
+  unavailable) keeps the progress for the next retry;
 - otherwise, or with `fresh`, or when the checkpoint cannot be read, it
   starts over and drops the checkpoint;
 - answers which it did (`TaskRetriedResult.resume`, e.g. `resuming from turn
@@ -153,7 +156,9 @@ the `fresh` parameter of `retry_task`, `koteli-cli task retry --fresh`):
   interruption`).
 
 Only code workers resume: a task that now plans as a coordinator starts
-over, and soft-check retries inside one daemon run stay fresh.
+over, and soft-check retries inside one daemon run stay fresh. A delegation
+retries a provider-failed task this way itself (see the
+[conversational agent](../agents/conversational-agent.md#provider-outages)).
 
 ## Execution snapshots
 

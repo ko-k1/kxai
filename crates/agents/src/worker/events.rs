@@ -230,6 +230,30 @@ impl ToolLoopObserver for WorkerLoopObserver {
 
     async fn after_tool_results(&mut self, conversation: &Conversation, tokens: u64) {
         self.turns = self.turns.saturating_add(1);
+        self.save_checkpoint(conversation, tokens).await;
+    }
+
+    async fn take_user_messages(&mut self) -> Vec<String> {
+        self.steering.take_pending()
+    }
+
+    async fn continue_after_answer(
+        &mut self,
+        _response: &ChatResponse,
+    ) -> Result<Vec<String>, ChatFailure> {
+        self.steering.after_answer().await
+    }
+}
+
+impl WorkerLoopObserver {
+    /// Save where the worker stands as its task's checkpoint, `tokens` being
+    /// what this attempt's loop spent so far.
+    ///
+    /// Called after each completed turn, and by a resumed worker before its
+    /// first: the checkpoint it resumed was handed over and removed, so an
+    /// attempt failing before it completes a turn would otherwise lose it
+    /// (seen live: a provider outage hit the resumed attempt's first call).
+    pub(super) async fn save_checkpoint(&self, conversation: &Conversation, tokens: u64) {
         let Some(checkpoints) = &self.checkpoints else {
             return;
         };
@@ -258,16 +282,5 @@ impl ToolLoopObserver for WorkerLoopObserver {
         if let Err(error) = checkpoints.store.save(&checkpoint).await {
             warn!(task = %self.task_id, %error, "worker checkpoint not saved");
         }
-    }
-
-    async fn take_user_messages(&mut self) -> Vec<String> {
-        self.steering.take_pending()
-    }
-
-    async fn continue_after_answer(
-        &mut self,
-        _response: &ChatResponse,
-    ) -> Result<Vec<String>, ChatFailure> {
-        self.steering.after_answer().await
     }
 }
