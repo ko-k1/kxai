@@ -8,6 +8,7 @@ mod lifecycle;
 mod snapshot;
 mod store;
 mod task_record;
+mod usage_log;
 
 pub use checkpoint::{
     CHECKPOINT_VERSION, CheckpointDecodeError, CheckpointFile, CheckpointStore,
@@ -22,4 +23,7 @@ pub use store::{ExecutionStore, ExecutionStoreError, StoredSnapshots};
 pub use task_record::{
     StoredTaskRecords, TASK_RECORD_VERSION, TaskRecord, TaskRecordDecodeError, TaskRecordStore,
     TaskRecordStoreError,
+};
+pub use usage_log::{
+    LoggedUsage, USAGE_RECORD_VERSION, UsageAttempt, UsageLog, UsageLogError, UsageRecord,
 };

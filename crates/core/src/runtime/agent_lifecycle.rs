@@ -7,7 +7,7 @@ use koteli_shared::lifecycle::LifecycleState;
 use super::*;
 use crate::execution::{
     CheckpointStore, ExecutionSnapshot, ExecutionStore, Lifecycle, TaskRecord, TaskRecordStore,
-    TransitionCause,
+    TransitionCause, UsageLog, UsageRecord,
 };
 
 /// Snapshots waiting for the writer task; when full, the runtime waits
@@ -26,6 +26,7 @@ pub(super) enum SnapshotCommand {
     SaveTask(Box<TaskRecord>),
     RemoveTask(TaskId),
     RemoveCheckpoint(TaskId),
+    AppendUsage(Box<UsageRecord>),
 }
 
 /// The task that writes snapshots and task records, so a slow disk never
@@ -40,11 +41,12 @@ impl SnapshotWriter {
         snapshots: Option<Arc<dyn ExecutionStore>>,
         tasks: Option<Arc<dyn TaskRecordStore>>,
         checkpoints: Option<Arc<dyn CheckpointStore>>,
+        usage: Option<Arc<dyn UsageLog>>,
     ) -> Self {
         let (tx, rx) = mpsc::channel(SNAPSHOT_CHANNEL_CAPACITY);
         Self {
             tx,
-            task: tokio::spawn(write_snapshots(snapshots, tasks, checkpoints, rx)),
+            task: tokio::spawn(write_snapshots(snapshots, tasks, checkpoints, usage, rx)),
         }
     }
 
@@ -72,10 +74,19 @@ async fn write_snapshots(
     snapshots: Option<Arc<dyn ExecutionStore>>,
     tasks: Option<Arc<dyn TaskRecordStore>>,
     checkpoints: Option<Arc<dyn CheckpointStore>>,
+    usage: Option<Arc<dyn UsageLog>>,
     mut rx: mpsc::Receiver<SnapshotCommand>,
 ) {
     let mut saved: HashMap<AgentId, u64> = HashMap::new();
     while let Some(command) = rx.recv().await {
+        if let SnapshotCommand::AppendUsage(record) = command {
+            if let Some(usage) = &usage
+                && let Err(error) = usage.append(&record).await
+            {
+                error!(task = %record.task_id, %error, "task usage not logged");
+            }
+            continue;
+        }
         if let SnapshotCommand::RemoveCheckpoint(task_id) = command {
             if let Some(checkpoints) = &checkpoints
                 && let Err(error) = checkpoints.remove(task_id).await

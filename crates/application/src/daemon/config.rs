@@ -46,8 +46,8 @@ pub struct ValidationFileConfig {
     pub idle_slot_days: Option<u64>,
 }
 
-/// `[prices]`: what models cost, for costing tasks' usage. A project's
-/// section replaces the home one whole.
+/// `[prices]`: what models cost, for costing tasks' usage. Like every daemon
+/// setting it is read from `~/.koteli/koteli.toml` only.
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct PricesFileConfig {
@@ -502,7 +502,7 @@ pub fn resolve_daemon_config(
     })
 }
 
-fn price_table(config: PricesFileConfig) -> Result<PriceTable, DaemonConfigError> {
+pub(super) fn price_table(config: PricesFileConfig) -> Result<PriceTable, DaemonConfigError> {
     let models = config.models.unwrap_or_default();
     if let Some((model, _)) = models.iter().find(|(_, price)| !price.is_valid()) {
         return Err(DaemonConfigError::Invalid(format!(

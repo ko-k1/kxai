@@ -6,6 +6,7 @@ use crate::output::format::OutputFormat;
 
 use super::ids::parse_task_id;
 
+mod cost;
 pub(crate) mod create;
 pub(crate) mod query;
 
@@ -28,6 +29,9 @@ pub enum TaskAction {
     Status {
         task_id: String,
     },
+    /// Cost per task over the usage kotelid logged for this project, at
+    /// the prices in ~/.koteli/koteli.toml.
+    Cost,
     Cancel {
         task_id: String,
     },
@@ -55,6 +59,10 @@ pub async fn handle_task(command: TaskCommand, output: OutputFormat) -> CliResul
                 "{}",
                 query::task_status(&mut gateway, &task_id, output).await?
             );
+            Ok(())
+        }
+        TaskAction::Cost => {
+            print!("{}", cost::task_cost(output).await?);
             Ok(())
         }
         TaskAction::Cancel { task_id } => {

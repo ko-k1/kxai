@@ -130,7 +130,7 @@ pub enum TaskRecordStoreError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use koteli_shared::task::{TaskBudget, TaskState};
 
     use super::*;
