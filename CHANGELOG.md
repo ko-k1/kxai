@@ -14,6 +14,9 @@
   out of `apps/` and `crates/client`.
 
 ### Changed
+- **Validation's cargo commands run without credential variables**: names carrying `SECRET`,
+  `PASSWORD`, `TOKEN`, `API_KEY`, or `CREDENTIAL`, or ending in `_KEY`, are removed from their
+  environment (cargo registry tokens stay), so a build script cannot print them to an agent.
 - **A check that times out is no longer a verdict on the change** (S3b): in a warm slot it runs again,
   at most twice more, resuming the build. A soft check that still does not finish is `Skipped` with
   the timeout as its reason, so the task is not retried with a new model run for it (verification
@@ -29,6 +32,11 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Workers can check their change before finishing** (S4): under `kotelid`, a worker that may
+  write gets `check_change`, which runs the validation's `cargo check` on its edits so far in the
+  warm slot and returns up to 40 diagnostic lines, at most five times per attempt. Changes that
+  `SourcePolicy` or `Semantic` refuse are not built. New port `koteli_core::validation::ChangeCheck`,
+  `ApplicationBehaviorFactory::with_change_check`, `CommandValidationPipeline::checks_changes`.
 - **Idle validation slots are deleted** (S3b): at start the daemon deletes every project's warm slot
   unused for `[validation] idle_slot_days` (default 14; `0` keeps them).
 - **Warm validation** (ADR-0014 practical order, S3a): `kotelid` validates every delegated change in

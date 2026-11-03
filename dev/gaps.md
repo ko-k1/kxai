@@ -147,7 +147,7 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Unknown-event tolerance (S2b) | 🟢 Done | The typed client skips an event frame it cannot decode when its envelope is well formed, and counts it. |
 | Warm validation (S3a) | 🟢 Done | `kotelid` validates in one persistent checkout and build directory per project; validations take turns, the wait is off the deadline, and the first build gets a cold limit. One slot per project. The validation corpus holds warm and cold verdicts equal. |
 | Timeouts are not verdicts, slot eviction (S3b) | 🟢 Done | A timed-out check resumes in the warm slot up to twice; a soft one that never finishes is skipped with the reason, a hard one fails as unfinished; no model run is spent on either. Slots idle longer than `idle_slot_days` are deleted at start. |
-| Worker type-check tool (S4) | ⚪ Design | Workers have no way to compile their change; a compile error ends the task. |
+| Worker change check (S4) | 🟢 Done | A writing worker under `kotelid` can run `check_change` (cargo check on its overlay, in the warm slot, five per attempt) before it finishes. Whether it lowers TypeCheck failures and tokens per task is not measured yet: the mock provider never calls it. |
 | Concurrent safe tool calls (S5) | ⚪ Design | Tool calls in one turn run one after another, so two delegations in one chat turn run in sequence. |
 | Ordered plan steps (S6) | ⚪ Design | Coupled targets are merged into one step; steps cannot wait for each other. |
 | Execution slices and restart recovery (S7) | ⚪ Design | Agents are in-memory futures; a daemon restart loses every running task. |
