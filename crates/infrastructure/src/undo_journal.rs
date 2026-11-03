@@ -238,7 +238,7 @@ mod tests {
             conversation_id: "c".into(),
             turn_id: turn.into(),
             root: PathBuf::from("/project"),
-            delegated: sequence % 2 == 0,
+            delegated: sequence.is_multiple_of(2),
             inverse: vec![
                 FileChange {
                     path: "src/lib.rs".into(),

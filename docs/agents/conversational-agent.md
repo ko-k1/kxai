@@ -98,7 +98,15 @@ commit, each carrying the hash the turn wrote. `chat_agent.undo` applies
 them as one change proposal on the project store, so a file edited since
 the turn refuses the whole undo before anything is written. Turns are taken
 back newest first, never while a turn runs in the conversation. Records are
-bounded (20 per conversation, 64 MiB in all) and lost on restart. A
+bounded (20 per conversation, 64 MiB in all). `kotelid` also writes each to
+`~/.koteli/runtime/<project-hash>/undo/<sequence>.json` (format version 1:
+the conversation and turn ids, the project root, whether the turn delegated,
+and each inverse change with its content in base64) and loads them at start,
+so they survive a restart; an undone or evicted record's file is deleted,
+and one that does not parse or that a newer koteli wrote is skipped with a
+warning and left in place. Like worker checkpoints, the files hold earlier
+contents of project files. A daemon without a koteli home, such as
+`koteli-cli chat`'s in-process one, keeps them in memory only. A
 delegated coding task merged through the task pipeline and is not undone
 (ADR-0006); the result says so. The TUI's and `koteli-cli chat`'s `/undo` use this; see the
 [interaction model](interaction-model.md).

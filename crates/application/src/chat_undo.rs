@@ -500,12 +500,13 @@ mod tests {
                 .record("c", &turn.to_string(), root, vec![create("f", b"x")], false)
                 .await;
         }
-        let state = store.state();
-        let records = &state.conversations["c"];
-        assert_eq!(records.len(), MAX_RECORDS_PER_CONVERSATION);
-        assert_eq!(records.front().unwrap().turn_id, "1");
-        assert_eq!(state.bytes, MAX_RECORDS_PER_CONVERSATION * 2);
-        drop(state);
+        {
+            let state = store.state();
+            let records = &state.conversations["c"];
+            assert_eq!(records.len(), MAX_RECORDS_PER_CONVERSATION);
+            assert_eq!(records.front().unwrap().turn_id, "1");
+            assert_eq!(state.bytes, MAX_RECORDS_PER_CONVERSATION * 2);
+        }
 
         let big = vec![0u8; MAX_STORED_BYTES / 2 + 1];
         store

@@ -280,10 +280,12 @@ until it is done the count ends in `…`.
 `/undo` takes back the last turn: the daemon restores the files the turn
 changed (`chat_agent.undo`), then the turn leaves the history and the
 transcript and its prompt returns to an empty composer; repeating it walks
-further back. The daemon keeps what takes a turn back in memory only, for the
-last 20 turns of a conversation and 64 MiB in all, so after a daemon restart,
-or for a turn another TUI ran or this one ran before it was reopened, `/undo`
-removes the turn and warns that its files were left as they are. It is
+further back. The daemon keeps what takes a turn back for the last 20 turns
+of a conversation and 64 MiB in all, on disk as well as in memory (see the
+[conversational agent](conversational-agent.md)), so a reopened session's
+turns can still be undone after a daemon restart. For a turn the daemon kept
+nothing for (evicted, too large, or run by a daemon without a koteli home),
+`/undo` removes the turn and warns that its files were left as they are. It is
 refused, and changes nothing, while a turn runs, while a failed turn waits
 for `/retry`, and when a file the turn changed was edited since. A delegated
 `run_coding_task` change stays, with a warning. The session file keeps the
