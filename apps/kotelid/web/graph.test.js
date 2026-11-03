@@ -779,3 +779,48 @@ describe('accessibility', () => {
     expect(waiting.size).toBe(0);
   });
 });
+
+describe('the lifecycle', () => {
+  const { applyEventAt, loadSnapshot, loadDetail, waitsForSubAgents } = KoteliGraph;
+  const moved = (id, to) => ({ id, task_id: TASK_A, from: 'running', to });
+
+  test('a parent waiting on its sub-agents says so until it runs or settles', () => {
+    const graph = createGraph();
+    spawn(graph, 'p');
+    const parent = graph.nodes[0];
+    expect(waitsForSubAgents(parent)).toBe(false);
+
+    expect(applyEvent(graph, 'AgentLifecycleChanged', moved('p', 'waiting'))).toBe(true);
+    expect(waitsForSubAgents(parent)).toBe(true);
+    expect(applyEvent(graph, 'AgentLifecycleChanged', moved('p', 'waiting'))).toBe(false);
+    expect(applyEvent(graph, 'AgentLifecycleChanged', moved('p', 'sleeping'))).toBe(false);
+
+    applyEvent(graph, 'AgentLifecycleChanged', moved('p', 'running'));
+    expect(waitsForSubAgents(parent)).toBe(false);
+    applyEvent(graph, 'AgentLifecycleChanged', moved('p', 'waiting'));
+    applyEvent(graph, 'TaskCompleted', [TASK_A, { Ok: null }]);
+    expect(parent.state).toBe('done');
+    expect(waitsForSubAgents(parent)).toBe(false);
+  });
+
+  test('a card carries it, and an event the card already holds is skipped', () => {
+    const graph = createGraph();
+    const card = {
+      id: 'agent-p', label: 'coordinate', title: 'split', task_id: `task-${TASK_A}`, state: 'thinking',
+      lifecycle: 'waiting', control: 'running', steerable: false, steps: 0, tool_calls: 0,
+      metrics: { model_calls: 0, tokens: 0, estimated: false },
+    };
+    loadSnapshot(graph, { next_cursor: 10, complete: true, sessions: [], nodes: [card] });
+    expect(waitsForSubAgents(graph.nodes[0])).toBe(true);
+
+    expect(applyEventAt(graph, 'AgentLifecycleChanged', moved('p', 'running'), 9)).toBe(false);
+    expect(graph.nodes[0].lifecycle).toBe('waiting');
+    expect(applyEventAt(graph, 'AgentLifecycleChanged', moved('p', 'running'), 11)).toBe(true);
+    expect(waitsForSubAgents(graph.nodes[0])).toBe(false);
+
+    expect(loadDetail(graph, { next_cursor: 12, card: { ...card, lifecycle: 'waiting' }, timeline: [] })).toBe(true);
+    expect(graph.nodes[0].lifecycle).toBe('waiting');
+    loadSnapshot(graph, { next_cursor: 13, complete: true, sessions: [], nodes: [{ ...card, lifecycle: undefined }] });
+    expect(graph.nodes[0].lifecycle).toBe(null);
+  });
+});

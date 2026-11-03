@@ -771,6 +771,7 @@ function nodeTitle(node) {
 }
 
 function nodeState(node) {
+  if (KoteliGraph.waitsForSubAgents(node)) return 'waiting for sub-agents';
   return GRAPH_STATE_TEXT[node.state] || node.state;
 }
 
@@ -1299,7 +1300,7 @@ function paneSignature(node) {
   if (!node) return '';
   const last = node.timeline[node.timeline.length - 1];
   const approvals = node.timeline.filter(entry => entry.kind === 'approval').map(entry => entry.state).join(',');
-  return [node.id, node.state, node.control, node.partial, node.timeline.length, approvals, nodeTitle(node),
+  return [node.id, node.state, node.lifecycle, node.control, node.partial, node.timeline.length, approvals, nodeTitle(node),
     last ? last.kind + ':' + String(last.text || last.tool || last.state || last.mode || '').length : ''].join('|');
 }
 

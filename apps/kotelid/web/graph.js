@@ -30,6 +30,12 @@
 
   const MESSAGE_ROLES = ['task', 'assistant', 'human'];
   const CONTROL_MODES = ['running', 'interrupting', 'paused', 'controlled', 'awaiting'];
+  // An agent's execution lifecycle (ADR-0014), as `AgentLifecycleChanged`
+  // and a card's `lifecycle` spell it.
+  const LIFECYCLE_STATES = [
+    'created', 'ready', 'running', 'waiting', 'suspended', 'resuming', 'completed', 'failed', 'cancelled',
+    'archived',
+  ];
   const APPROVAL_STATES = ['pending', 'approved', 'denied'];
   // Task states (`TaskState` names) that are not settled yet.
   const ACTIVE_TASK_STATES = ['Pending', 'Queued', 'Running', 'Retry', 'Suspended'];
@@ -200,6 +206,9 @@
         label: isText(payload.label) ? payload.label : '',
         taskId: bareTaskId(payload.task_id),
         state: 'thinking',
+        // Its execution lifecycle since it spawned; `waiting` is a parent
+        // paused on its sub-agents.
+        lifecycle: null,
         thinkingSteps: [],
         toolCalls: [],
         output: null,
@@ -271,6 +280,10 @@
         pushTimeline(node, { kind: 'tool', ...call });
         return true;
       }
+      case 'AgentLifecycleChanged':
+        if (!LIFECYCLE_STATES.includes(payload.to) || node.lifecycle === payload.to) return false;
+        node.lifecycle = payload.to;
+        return true;
       case 'AgentNodeOutput':
         if (!isText(payload.summary)) return false;
         advance(node, 'done');
@@ -709,6 +722,7 @@
 
   function cardFields(node, card) {
     node.state = WIRE_STATES[card.state] || 'thinking';
+    node.lifecycle = LIFECYCLE_STATES.includes(card.lifecycle) ? card.lifecycle : null;
     node.control = CONTROL_MODES.includes(card.control) ? card.control : 'running';
     node.steerable = card.steerable === true;
     node.metrics = wireMetrics(card.metrics);
@@ -761,7 +775,9 @@
     if (eventName === 'LLMCallCompleted' || eventName === 'AIThinkCompleted') {
       return isText(payload.agent_id) ? payload.agent_id : null;
     }
-    return eventName.startsWith('AgentNode') && isText(payload.id) ? payload.id : null;
+    return (eventName.startsWith('AgentNode') || eventName === 'AgentLifecycleChanged') && isText(payload.id)
+      ? payload.id
+      : null;
   }
 
   // applyEvent for the event at `cursor`, except to a node that already holds
@@ -896,6 +912,11 @@
       && (node.control === 'paused' || node.control === 'awaiting');
   }
 
+  // Whether the agent is paused until its sub-agents end.
+  function waitsForSubAgents(node) {
+    return node.state !== 'done' && node.state !== 'failed' && node.lifecycle === 'waiting';
+  }
+
   // The agents that started to wait for a human since the last call.
   // `waiting` holds the ids that waited then and is brought up to date, so
   // a wait is reported once however long it lasts.
@@ -910,7 +931,7 @@
   const api = {
     MAX_NODES, MAX_THINKING_STEPS, MAX_TOOL_CALLS, MAX_TIMELINE, MAX_TIMELINE_BYTES,
     loadSnapshot, applyEventAt, loadDetail, latestLine, stepCount, toolCount,
-    treeOrder, waitingForHuman, newWaits,
+    treeOrder, waitingForHuman, waitsForSubAgents, newWaits,
     CARD_WIDTH, CARD_HEIGHT, CARD_HEADER, PORT_ROW, MIN_SCALE, MAX_SCALE,
     createGraph, applyEvent, layout, sameTask, bareTaskId,
     placeCards, wireEnds, wirePath, zoomAt, fitView, clampScale, middleTruncate, steerActions,
