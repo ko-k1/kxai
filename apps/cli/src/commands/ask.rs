@@ -472,6 +472,13 @@ mod tests {
             self.cancelled.lock().unwrap().push(conversation_id.into());
             Ok(())
         }
+
+        async fn undo_agent_turn(
+            &self,
+            _params: koteli_protocol::ChatAgentUndoParams,
+        ) -> CliResult<koteli_protocol::ChatAgentUndoResult> {
+            unreachable!("ask never undoes")
+        }
     }
 
     #[async_trait]

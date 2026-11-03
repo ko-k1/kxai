@@ -100,7 +100,7 @@ the turn refuses the whole undo before anything is written. Turns are taken
 back newest first, never while a turn runs in the conversation. Records are
 bounded (20 per conversation, 64 MiB in all) and lost on restart. A
 delegated coding task merged through the task pipeline and is not undone
-(ADR-0006); the result says so. The TUI's `/undo` uses this; see the
+(ADR-0006); the result says so. The TUI's and `koteli-cli chat`'s `/undo` use this; see the
 [interaction model](interaction-model.md).
 
 ## Non-code writing recipes

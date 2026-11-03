@@ -3,9 +3,10 @@ use std::path::Path;
 use async_trait::async_trait;
 use koteli_client::{ClientError, DaemonClient, SubscriptionCheckpoint};
 use koteli_protocol::{
-    ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams, ChatSessionDelta,
-    ChatSessionStartResult, DaemonEndpoint, DaemonStatusResult, EventGapReason, GraphNodeDetail,
-    ProtocolErrorCode, SubscribeFilter, TaskSummary,
+    ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams, ChatAgentUndoParams,
+    ChatAgentUndoResult, ChatSessionDelta, ChatSessionStartResult, DaemonEndpoint,
+    DaemonStatusResult, EventGapReason, GraphNodeDetail, ProtocolErrorCode, SubscribeFilter,
+    TaskSummary,
 };
 use koteli_shared::id::{AgentId, TaskId};
 
@@ -108,6 +109,15 @@ impl ChatAgentGateway for DaemonChatGateway {
             .chat_session_cancel(conversation_id)
             .await
             .map(|_| ())
+            .map_err(map_request_error)
+    }
+
+    async fn undo_agent_turn(&self, params: ChatAgentUndoParams) -> CliResult<ChatAgentUndoResult> {
+        self.client
+            .lock()
+            .await
+            .chat_agent_undo(params.conversation_id, params.session_id)
+            .await
             .map_err(map_request_error)
     }
 }

@@ -288,6 +288,10 @@ refused, and changes nothing, while a turn runs, while a failed turn waits
 for `/retry`, and when a file the turn changed was edited since. A delegated
 `run_coding_task` change stays, with a warning. The session file keeps the
 dropped messages in a compaction archive with method `undo`.
+`koteli-cli chat` has `/undo` too, with the same order: the turn's files are
+restored first, and only then does the turn leave the history the next
+request sends, so a refusal prints its reason and changes nothing; it says
+`Nothing to undo.` once every turn of the session is taken back.
 `/export` hands the whole transcript to `$PAGER` (run through the shell, so
 `PAGER="less -R"` works; `less` when unset, `more` on Windows): the TUI
 releases the terminal, waits for the pager, and takes the terminal back.

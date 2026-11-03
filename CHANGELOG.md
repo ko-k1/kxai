@@ -51,6 +51,9 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **`/undo` in `koteli-cli chat`**: takes back the last turn as the TUI's does: `chat_agent.undo` restores its
+  files first, then the turn leaves the history the next request sends; a refusal changes nothing, and repeating
+  it walks further back.
 - **Graph cards say when a parent waits for its sub-agents**: `GraphCard` gains an optional `lifecycle` field
   (the agent's `AgentLifecycleChanged` state, absent from older daemons); the TUI, GUI, and web graph cards say
   `waiting for sub-agents` for a waiting parent, and `koteli-cli agent inspect` prints a `Lifecycle` row.
