@@ -830,6 +830,11 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **Rust targets that use each other's types are no longer split across workers**: the reference scan
+  now resolves `crate::`, `super::`, and `self::` paths in `.rs` targets, so `use crate::parser::{Op}`
+  couples a file to `parser.rs`. Before, a fresh code graph that saw no calls between the targets
+  proved them independent, and a change adding an enum variant across lexer, parser, and evaluator
+  ran as three workers that could not compile without each other (found in a live DeepSeek run).
 - **A split task's sub-tasks share its token budget** (ADR-0013 slice AO3b;
   `koteli_core::execution_plan::split_tokens`): each sub-task used to copy the whole delegation
   budget, so a 200 000-token task split three ways could spend 600 000. The steps now divide it

@@ -219,14 +219,16 @@ missed critical errors, wrong mode selections, verification reliability,
 cost, completion time, communication volume, and how often work is retried
 or replanned.
 
-The first benchmark task set (AO8a) is offline: ten scripted scenarios
+The first benchmark task set (AO8a) is offline: eleven scripted scenarios
 run end to end through the real chat delegation, policy, coordinator,
 runtime, workflow, independent review, completion gate, and re-plan —
 one low-risk file; two independent files; a high-risk change met,
 fixed on retry after a review finding, defective on every attempt, and
-denied by the human; a split rename that breaks a sibling and is
-re-planned; two linked docs, and a Python module and its importer, that
-stay together without asking the gateway; and a directory change that
+denied by the human; a Rust caller that stays with the module its
+`crate::` path names; a split rename that breaks a sibling the scan could
+not see (a path through another crate) and is re-planned; two linked
+docs, and a Python module and its importer, that stay together without
+asking the gateway; and a directory change that
 writes an auth file, reviewed and gated as high-risk. Its scorecard reports outcome,
 mode, verification state,
 retries, re-plans, model calls by role, human questions, quality met,
@@ -277,13 +279,22 @@ not model quality. Run it with
   in a `.js`/`.jsx`/`.mjs`/`.cjs`/`.ts`/`.tsx` file a relative specifier
   (`./`, `../`) in `import`/`export … from`, `require(…)`, or `import(…)`,
   resolved with those extensions and `index` files; package names are
-  ignored. The factory reads each
+  ignored. In a `.rs` file, every `crate::`, `super::`, and `self::` path,
+  in `use` items (nested `{…}` groups too) and in code, couples to the
+  module files it may name: each prefix of the path as `a.rs` or
+  `a/mod.rs`, plus the base module's own file (`lib.rs`/`main.rs` at the
+  crate root, the nearest `src` directory). This catches what the call
+  graph cannot: a file that only uses another target's types
+  (`use crate::parser::{Expr, Op}`). Found in a live run, where a new
+  operator across `lexer.rs`, `parser.rs`, and `eval.rs` was split into
+  three workers that could not compile without each other. The factory reads each
   file target up to 256 KiB; the edges are logged as `references=` and
   named in the report's plan line. They only join targets — finding none
   proves nothing — so the coupling stays incomplete and the gateway is
   still asked, unless the references already put every target in one
-  group. Not covered: type-only dependencies, imports in other languages,
-  and path aliases (`tsconfig` paths, `sys.path`).
+  group. Not covered: Rust paths through other crates of a workspace or
+  `use` renames re-exported elsewhere, imports in other languages, and path
+  aliases (`tsconfig` paths, `sys.path`).
 - **LLM gateway (AO2b)** — when a decision is unresolved and the task has at
   most 12 targets, `ApplicationBehaviorFactory` asks the task's own model one
   question (`crates/application/src/agent/policy_gateway.rs`): which targets
