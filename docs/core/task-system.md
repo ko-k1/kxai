@@ -122,7 +122,8 @@ retry.
 Task/runtime state is in memory. Daemon TCP/HTTP APIs expose immutable task
 summaries and typed task operations. `kotelid` also records each task, so after a
 restart unfinished tasks reappear as `Failed` with an `interrupted` attempt
-and can be retried, and the newest 200 finished tasks reappear with their
+and can be retried, resuming the interrupted worker when its files are
+unchanged, and the newest 200 finished tasks reappear with their
 checks and timing
 ([task records](execution-runtime.md#task-records-and-restart)). Plans and
 the event journal are not restored. Durable TUI chat sessions are a separate
