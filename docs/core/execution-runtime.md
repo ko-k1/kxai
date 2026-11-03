@@ -80,8 +80,9 @@ run left, since nothing can resume those agents, and logs how many.
 ## Task records and restart
 
 With a task store (`Runtime::with_task_store`), the same writer keeps one
-`TaskRecord` per unfinished task: saved when the task is created and each
-time it is dispatched, removed when it completes or fails. The runtime reads
+`TaskRecord` per task: saved when the task is created and each time it is
+dispatched, and saved once more when it completes or fails, then with the
+checks it was judged on and its timing. The runtime reads
 this from its own events (`TaskCreated`, `TaskStarted`, `TaskCompleted`,
 `TaskFailed`), which every path that registers or ends a task publishes. A
 task the runtime cancels because it is shutting down keeps its record: the
@@ -91,13 +92,17 @@ daemon's stop interrupted it.
 `~/.koteli/runtime/<project-hash>/tasks/task-<uuid>.json`
 (`FileTaskRecordStore`, written like snapshots: synced temporary file,
 rename, directory sync). A record holds `record_version` (1), the task as
-last saved, and `saved_at`; `TaskRecord::decode` reads the version first and
-refuses another version, unknown fields, and torn files. Unreadable records
-are logged and left in place.
+last saved, `saved_at`, and for a finished task its `checks` and `timing`;
+`TaskRecord::decode` reads the version first and refuses another version,
+unknown fields, and torn files. Unreadable records are logged and left in
+place.
 
-At start (`Runtime::with_interrupted_tasks`) each leftover task returns to
-the registry as `Failed` with `TaskError::Interrupted`, publishes
-`TaskFailed`, and loses its record. A task that had been dispatched gets one
+At start (`Runtime::with_previous_tasks`) a finished task returns to the
+registry as it ended, with its checks and timing, and publishes nothing. The
+daemon keeps the newest 200 finished records and deletes older ones. Each
+unfinished task returns as `Failed` with `TaskError::Interrupted` and
+publishes `TaskFailed`, which saves it again as finished, so later restarts
+show it the same way. A task that had been dispatched gets one
 attempt whose outcome is `failed (interrupted)`, with no durations, since
 how long it ran is unknown; one still queued gets none. Nothing runs again
 on its own: no chat turn waits for the task anymore, and its human-gated
@@ -156,7 +161,7 @@ durability, which helps none of them:
 | S4 | Workers that may write get `check_change`: the validation's compile check on their edits so far, in the warm slot, five times per attempt ([workflow](workflow.md#worker-change-check)); cargo checks run without credential variables | Current |
 | S5 | Consecutive tool calls declared `Shared` run together, including several delegations in one chat turn; progress routed by call id; tool-call durations ([chat agent](../agents/conversational-agent.md#concurrent-tool-calls)) | Current |
 | S6 | Ordered plan steps, only if S1's numbers show long chains of coupled steps | Future |
-| S7a | Unfinished tasks are recorded; after a restart they return as failed, interrupted, and can be retried; leftover agent snapshots are removed ([task records](#task-records-and-restart)) | Current |
+| S7a | Tasks are recorded; after a restart unfinished ones return as failed, interrupted, and can be retried, and the newest 200 finished ones keep their checks and timing; leftover agent snapshots are removed ([task records](#task-records-and-restart)) | Current |
 | S7b | ADR R3 and R4: persist each worker's conversation and edits per model turn so a retry resumes instead of starting over; only if restarts are seen to cut long tasks short | Future |
 
 Later phases of ADR-0014 (unified input messages and deduplication, async

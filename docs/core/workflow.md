@@ -116,6 +116,9 @@ unfinished build answers "no verdict". Five checks per attempt. Its answer is
 a hint: validation still checks the finished change. The port is
 `koteli_core::validation::ChangeCheck`; `CommandValidationPipeline`
 implements it and reports through `checks_changes()` whether it can answer.
+Each attempt records how many checks its agent ran and how many passed or
+found compile errors; `koteli-cli task status` shows them on the attempt's
+row.
 
 ## Current checks
 
