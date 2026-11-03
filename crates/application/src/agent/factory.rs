@@ -22,6 +22,7 @@ use koteli_core::repository::Repository;
 use koteli_core::runtime::RuntimeHandle;
 use koteli_core::task_policy::{CallEdge, Coupling, ExecutionShape, GatewayAnswer};
 use koteli_core::tool_loop::TokenMeter;
+use koteli_core::validation::ChangeCheck;
 use koteli_protocol::ProviderStatus;
 use koteli_shared::id::AgentId;
 use koteli_shared::task::{Task, ToolPermissions};
@@ -95,6 +96,9 @@ pub struct ApplicationBehaviorFactory {
     runtime: OnceLock<RuntimeHandle>,
     /// The code graph of `repository`'s files, when they are on disk.
     code_graph: Option<CodeGraphService>,
+    /// Compiles a worker's edits on demand, when the project has a warm
+    /// build slot.
+    change_check: Option<Arc<dyn ChangeCheck>>,
     /// Each task's latest compiled plan.
     plans: PlanLog,
     /// What each task's independent reviews spent, charged to its next
@@ -172,6 +176,7 @@ impl ApplicationBehaviorFactory {
             code_behaviors: CodeBehaviorFactory::default(),
             runtime: OnceLock::new(),
             code_graph: None,
+            change_check: None,
             plans: PlanLog::default(),
             spend: TaskSpend::new(reviews.clone()),
             reviews,
@@ -204,6 +209,17 @@ impl ApplicationBehaviorFactory {
     /// graph has never seen, and a map of other files would mislead it.
     pub fn with_code_graph(mut self, code_graph: CodeGraphService) -> Self {
         self.code_graph = Some(code_graph);
+        self
+    }
+
+    /// Give each worker that writes a `check_change` tool backed by
+    /// `checker`, which must build the files `repository` serves.
+    ///
+    /// WHY no shell grant is needed: validation runs the same check on the
+    /// finished change of every task that writes; the tool only runs it
+    /// earlier, on the edits so far.
+    pub fn with_change_check(mut self, checker: Arc<dyn ChangeCheck>) -> Self {
+        self.change_check = Some(checker);
         self
     }
 
@@ -458,8 +474,9 @@ impl ApplicationBehaviorFactory {
         )
     }
 
-    /// The worker's tools: its repository tools, plus the code-graph tools
-    /// when a graph is configured and the task may read.
+    /// The worker's tools: its repository tools, the code-graph tools when a
+    /// graph is configured and the task may read, and `check_change` when a
+    /// checker is configured and the task may write.
     ///
     /// WHY the overlay: the graph answers from the files on disk, and the
     /// worker's own edits live in its private overlay until the task merges;
@@ -480,6 +497,17 @@ impl ApplicationBehaviorFactory {
                 graph.root(),
                 prepared.workspace.clone(),
             ));
+        }
+        if let Some(checker) = self
+            .change_check
+            .as_ref()
+            .filter(|_| task.tool_permissions.write && !task.writable_paths().is_empty())
+        {
+            tools.push(Arc::new(koteli_agents::CheckChange::new(
+                checker.clone(),
+                prepared.workspace.clone(),
+                task.clone(),
+            )));
         }
         tools
     }
@@ -1349,6 +1377,48 @@ fn helper() {}
             !names(without_graph.worker_tools(&task, &prepared))
                 .contains(&"find_symbol".to_string())
         );
+    }
+
+    #[tokio::test]
+    async fn only_writing_workers_get_check_change_and_only_with_a_checker() {
+        struct Never;
+        #[async_trait::async_trait]
+        impl ChangeCheck for Never {
+            async fn check_change(
+                &self,
+                _workspace: &koteli_core::validation::WorkspaceView,
+                _task: &Task,
+            ) -> Result<koteli_core::validation::ValidationResult, koteli_shared::error::SystemError>
+            {
+                unreachable!("offering the tool runs no check")
+            }
+        }
+        let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
+        let checking = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(OfflineBackend),
+            repository.clone(),
+            "offline".into(),
+            "mock".into(),
+            None,
+            None,
+            HashMap::new(),
+        )
+        .with_change_check(Arc::new(Never));
+        let plain = factory(repository.clone(), HashMap::new());
+        let offered = |factory: &ApplicationBehaviorFactory, task: &Task| {
+            let prepared = prepare_code_repository(repository.clone(), task, &authority_of(task));
+            factory
+                .worker_tools(task, &prepared)
+                .iter()
+                .any(|tool| tool.def().name == koteli_agents::CHECK_CHANGE_TOOL)
+        };
+        let writer = task(&["src/lib.rs"]);
+        let mut reader = writer.clone();
+        reader.tool_permissions.write = false;
+
+        assert!(offered(&checking, &writer));
+        assert!(!offered(&checking, &reader));
+        assert!(!offered(&plain, &writer));
     }
 
     #[tokio::test]

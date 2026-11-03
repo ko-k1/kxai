@@ -8,8 +8,8 @@ use async_trait::async_trait;
 use koteli_core::message::WaitClock;
 use koteli_core::repository::{content_hash, is_reserved_repository_path};
 pub use koteli_core::validation::{
-    CheckRun, ValidationPipeline, ValidationReport, ValidationResult, ValidationStatus,
-    WorkspaceView,
+    ChangeCheck, CheckRun, ValidationPipeline, ValidationReport, ValidationResult,
+    ValidationStatus, WorkspaceView,
 };
 use koteli_shared::error::SystemError;
 use koteli_shared::event::ChangeType;
@@ -93,6 +93,8 @@ struct WarmSlot {
     target: PathBuf,
     /// Held for a whole validation; `true` once a build finished here.
     built: tokio::sync::Mutex<bool>,
+    /// How long a change check waits for the lock.
+    check_wait: Duration,
 }
 
 /// Where one validation's commands run.
@@ -108,6 +110,21 @@ struct BuildSite<'a> {
 /// How many more times a timed-out check runs in a warm slot. Each run
 /// resumes the build, since cargo keeps every crate it finished.
 const RESUMES_AFTER_TIMEOUT: u32 = 2;
+
+/// Output lines a failed validation check reports.
+const REPORT_LINES: usize = 8;
+
+/// Diagnostic lines a change check returns: enough for several errors in
+/// cargo's one-line format, bounded so a broken build cannot flood the
+/// agent's context.
+const CHANGE_CHECK_LINES: usize = 40;
+
+/// Longest a change check waits for the slot a validation holds.
+///
+/// WHY bounded and not marked as a wait: the check runs inside the agent's
+/// tool loop, which has no wait clock to mark; an unbounded wait would be
+/// charged to the task's deadline.
+const CHANGE_CHECK_SLOT_WAIT: Duration = Duration::from_secs(30);
 
 impl CommandValidationPipeline {
     pub fn new(repo_path: PathBuf, config: ValidationConfig) -> Self {
@@ -129,8 +146,15 @@ impl CommandValidationPipeline {
             checkout: directory.join("checkout"),
             target: directory.join("target"),
             built: tokio::sync::Mutex::new(false),
+            check_wait: CHANGE_CHECK_SLOT_WAIT,
         });
         self
+    }
+
+    /// Whether [`ChangeCheck`] can answer: it needs cargo and a warm slot,
+    /// since without one every check is a full cold build.
+    pub fn checks_changes(&self) -> bool {
+        self.cargo_available && self.slot.is_some()
     }
 
     fn probe_cargo() -> bool {
@@ -159,11 +183,15 @@ impl CommandValidationPipeline {
     ) -> ValidationResult {
         let mut runs = 1;
         let mut spent = 0;
-        let mut result = self.run_command(site, name, program, args, hard).await;
+        let mut result = self
+            .run_command(site, name, program, args, hard, REPORT_LINES)
+            .await;
         while site.resumable && result.timed_out() && runs <= RESUMES_AFTER_TIMEOUT {
             spent += result.run.map_or(0, |run| run.duration_ms);
             runs += 1;
-            result = self.run_command(site, name, program, args, hard).await;
+            result = self
+                .run_command(site, name, program, args, hard, REPORT_LINES)
+                .await;
         }
         let Some(run) = result.run.filter(|run| run.timed_out) else {
             return result;
@@ -193,6 +221,7 @@ impl CommandValidationPipeline {
         program: &str,
         args: &[&str],
         hard: bool,
+        max_lines: usize,
     ) -> ValidationResult {
         let mut command = Command::new(program);
         command
@@ -202,6 +231,7 @@ impl CommandValidationPipeline {
             .kill_on_drop(true)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        scrub_secrets(&mut command);
         let started = std::time::Instant::now();
         let output = match run_bounded_output(command, site.timeout, MAX_PROCESS_STREAM_BYTES).await
         {
@@ -222,9 +252,9 @@ impl CommandValidationPipeline {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let stdout = String::from_utf8_lossy(&output.stdout);
             let message = if !stderr.trim().is_empty() {
-                stderr.lines().take(8).collect::<Vec<_>>().join("\n")
+                first_lines(&stderr, max_lines)
             } else {
-                stdout.lines().take(8).collect::<Vec<_>>().join("\n")
+                first_lines(&stdout, max_lines)
             };
             ValidationResult::failed(name, hard, message).with_run(run)
         }
@@ -438,6 +468,120 @@ impl ValidationPipeline for CommandValidationPipeline {
             validated_hashes,
         })
     }
+}
+
+#[async_trait]
+impl ChangeCheck for CommandValidationPipeline {
+    /// WHY the content checks first: validation builds before it checks
+    /// source policy and scope; an agent's own check builds nothing the
+    /// commit would refuse anyway.
+    async fn check_change(
+        &self,
+        workspace: &WorkspaceView,
+        task: &Task,
+    ) -> Result<ValidationResult, SystemError> {
+        const NAME: &str = "TypeCheck";
+        for refusal in [
+            self.utf8_validation(workspace),
+            self.source_policy_validation(workspace),
+            self.semantic_validation(task, workspace),
+        ] {
+            if refusal.is_failed() {
+                return Ok(refusal);
+            }
+        }
+        let Some(slot) = self.slot.as_ref().filter(|_| self.cargo_available) else {
+            return Ok(ValidationResult::skipped(
+                NAME,
+                true,
+                "no warm build slot with cargo; validation checks the change when you finish",
+            ));
+        };
+        let materialized = self.materialize(workspace).await?;
+        if !materialized.root().join("Cargo.toml").is_file() {
+            return Ok(ValidationResult::skipped(
+                NAME,
+                true,
+                "no Cargo.toml: not a Rust workspace",
+            ));
+        }
+        let Ok(mut built) = tokio::time::timeout(slot.check_wait, slot.built.lock()).await else {
+            return Ok(ValidationResult::skipped(
+                NAME,
+                true,
+                "the build slot stayed busy; validation checks the change when you finish",
+            ));
+        };
+        mirror_into(materialized.root(), &slot.checkout).await?;
+        touch_last_used(&slot.checkout);
+        // WHY the normal limit even for a first build and no resume: the
+        // agent's deadline pays for this wait, and validation still runs.
+        let site = BuildSite {
+            root: &slot.checkout,
+            target: slot.target.clone(),
+            timeout: self.config.timeout,
+            resumable: false,
+        };
+        let result = self
+            .run_command(
+                &site,
+                NAME,
+                "cargo",
+                &["check", "--quiet", "--message-format=short"],
+                true,
+                CHANGE_CHECK_LINES,
+            )
+            .await;
+        let Some(run) = result.run else {
+            return Ok(result);
+        };
+        if run.timed_out {
+            return Ok(ValidationResult::skipped(
+                NAME,
+                true,
+                format!(
+                    "did not finish within {}s; validation checks the change when you finish",
+                    site.timeout.as_secs()
+                ),
+            )
+            .with_run(run));
+        }
+        // WHY even when it failed: a finished build compiled every
+        // dependency, as for validation's own checks.
+        *built = true;
+        Ok(result)
+    }
+}
+
+/// The first `max` lines of `text`.
+fn first_lines(text: &str, max: usize) -> String {
+    text.lines().take(max).collect::<Vec<_>>().join("\n")
+}
+
+/// Keep credentials out of checks that run code the agent wrote: a build
+/// script can print any variable it reads into the output the agent sees.
+fn scrub_secrets(command: &mut Command) {
+    for (name, _) in std::env::vars_os() {
+        if name.to_str().is_some_and(is_secret_env_name) {
+            command.env_remove(name);
+        }
+    }
+}
+
+/// Whether a variable named `name` likely holds a credential.
+///
+/// WHY cargo's registry tokens are kept: cargo needs them to fetch from a
+/// private registry, and a check without them fails for a reason that has
+/// nothing to do with the change.
+fn is_secret_env_name(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    if name.starts_with("CARGO_REGISTRY_") || name.starts_with("CARGO_REGISTRIES_") {
+        return false;
+    }
+    ["SECRET", "PASSWORD", "TOKEN", "API_KEY", "CREDENTIAL"]
+        .iter()
+        .any(|marker| name.contains(marker))
+        || name.ends_with("_KEY")
 }
 
 /// Make `destination` hold exactly the files of `source`: write the ones
@@ -1348,5 +1492,159 @@ mod tests {
             fs::read(project.path().join("src/lib.rs")).unwrap(),
             b"pub fn value() -> u8 { 3 }\n"
         );
+    }
+
+    fn warm(project: &tempfile::TempDir, slot: &tempfile::TempDir) -> CommandValidationPipeline {
+        CommandValidationPipeline::new(project.path().to_path_buf(), typecheck_only())
+            .with_warm_slot(slot.path())
+    }
+
+    #[tokio::test]
+    async fn a_change_check_reports_the_error_with_its_path() {
+        use koteli_core::validation::ChangeCheck;
+        let (project, slot) = (rust_project(), tempfile::tempdir().unwrap());
+        let pipeline = warm(&project, &slot);
+
+        let result = pipeline
+            .check_change(&change(b"pub fn value() -> u8 { \"x\" }\n"), &task())
+            .await
+            .unwrap();
+
+        assert_eq!(result.status, ValidationStatus::Failed, "{result:?}");
+        let message = result.message.unwrap();
+        assert!(message.contains("src/lib.rs:1:"), "{message}");
+        assert!(message.contains("error"), "{message}");
+        // A build that finished with errors still built every dependency.
+        assert!(*pipeline.slot.as_ref().unwrap().built.lock().await);
+    }
+
+    #[tokio::test]
+    async fn a_passing_change_check_leaves_the_slot_built() {
+        use koteli_core::validation::ChangeCheck;
+        let (project, slot) = (rust_project(), tempfile::tempdir().unwrap());
+        let pipeline = warm(&project, &slot);
+
+        let result = pipeline
+            .check_change(&change(b"pub fn value() -> u8 { 2 }\n"), &task())
+            .await
+            .unwrap();
+
+        assert_eq!(result.status, ValidationStatus::Passed, "{result:?}");
+        assert!(result.run.is_some_and(|run| !run.timed_out));
+        assert!(*pipeline.slot.as_ref().unwrap().built.lock().await);
+        assert_eq!(
+            fs::read(project.path().join("src/lib.rs")).unwrap(),
+            b"pub fn value() -> u8 { 1 }\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_change_check_builds_nothing_the_commit_would_refuse() {
+        use koteli_core::validation::ChangeCheck;
+        let (project, slot) = (rust_project(), tempfile::tempdir().unwrap());
+        let pipeline = warm(&project, &slot);
+        let outside = WorkspaceView::try_new(vec![FileChange {
+            path: "build.rs".into(),
+            old_hash: None,
+            new_content: b"fn main() {}\n".to_vec(),
+            change_type: ChangeType::Create,
+        }])
+        .unwrap();
+
+        for (workspace, check) in [
+            (
+                change(b"pub fn value() -> u8 { unsafe { 2 } }\n"),
+                "SourcePolicy",
+            ),
+            (outside, "Semantic"),
+        ] {
+            let result = pipeline.check_change(&workspace, &task()).await.unwrap();
+            assert_eq!(result.check_name, check);
+            assert!(result.is_failed() && result.run.is_none(), "{result:?}");
+        }
+        assert!(!slot.path().join("checkout").exists());
+    }
+
+    #[tokio::test]
+    async fn a_change_check_gives_no_verdict_while_the_slot_stays_busy() {
+        use koteli_core::validation::ChangeCheck;
+        let (project, slot) = (rust_project(), tempfile::tempdir().unwrap());
+        let mut pipeline = warm(&project, &slot);
+        pipeline.slot.as_mut().unwrap().check_wait = Duration::from_millis(10);
+        let _validating = pipeline.slot.as_ref().unwrap().built.lock().await;
+
+        let result = pipeline
+            .check_change(&change(b"pub fn value() -> u8 { 2 }\n"), &task())
+            .await
+            .unwrap();
+
+        assert_eq!(result.status, ValidationStatus::Skipped, "{result:?}");
+        assert!(result.message.unwrap().contains("busy"));
+    }
+
+    #[tokio::test]
+    async fn a_change_check_skips_without_a_slot_or_a_cargo_project() {
+        use koteli_core::validation::ChangeCheck;
+        let project = rust_project();
+        let cold = CommandValidationPipeline::new(project.path().to_path_buf(), typecheck_only());
+        assert!(!cold.checks_changes());
+        let result = cold
+            .check_change(&change(b"pub fn value() -> u8 { 2 }\n"), &task())
+            .await
+            .unwrap();
+        assert_eq!(result.status, ValidationStatus::Skipped);
+
+        let notes = tempfile::tempdir().unwrap();
+        fs::create_dir(notes.path().join("src")).unwrap();
+        fs::write(
+            notes.path().join("src/lib.rs"),
+            b"pub fn value() -> u8 { 1 }\n",
+        )
+        .unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        let result = warm(&notes, &slot)
+            .check_change(&change(b"pub fn value() -> u8 { 2 }\n"), &task())
+            .await
+            .unwrap();
+        assert_eq!(result.status, ValidationStatus::Skipped);
+        assert!(result.message.unwrap().contains("Cargo.toml"));
+    }
+
+    #[test]
+    fn credentials_are_kept_out_of_check_commands() {
+        for name in [
+            "ANTHROPIC_API_KEY",
+            "openai_api_key",
+            "GITHUB_TOKEN",
+            "AWS_SECRET_ACCESS_KEY",
+            "DB_PASSWORD",
+            "SIGNING_KEY",
+        ] {
+            assert!(super::is_secret_env_name(name), "{name}");
+        }
+        for name in [
+            "PATH",
+            "HOME",
+            "RUSTFLAGS",
+            "CARGO_HOME",
+            "CARGO_REGISTRY_TOKEN",
+            "CARGO_REGISTRIES_CORP_TOKEN",
+        ] {
+            assert!(!super::is_secret_env_name(name), "{name}");
+        }
+
+        let mut command = tokio::process::Command::new("cargo");
+        super::scrub_secrets(&mut command);
+        let removed: Vec<_> = command
+            .as_std()
+            .get_envs()
+            .filter(|(_, value)| value.is_none())
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .collect();
+        let expected: Vec<_> = std::env::vars_os()
+            .filter_map(|(name, _)| name.into_string().ok())
+            .filter(|name| super::is_secret_env_name(name))
+            .collect();
+        assert_eq!(removed.len(), expected.len(), "{removed:?}");
     }
 }

@@ -99,6 +99,12 @@ files to a child through `spawn_subtask` loses write access to them: its
 repository is wrapped in `HandoffRepository`, which denies writes to every
 handed-off file while reads still pass.
 
+Workers have no shell. A writing worker's `check_change` runs only the
+validation's own `cargo check`, with no arguments, after the in-memory
+`SourcePolicy` and `Semantic` checks pass; validation would build the same
+code once the worker finishes. Cargo commands run with credential-like
+environment variables removed ([workflow](workflow.md#worker-change-check)).
+
 The current `ResourcePattern` matcher is a small wildcard matcher, not a
 full glob engine. Snapshot, rollback, and diff are system workflow operations;
 they are not independently path-authorized by `CapabilityEnforcer`. Process

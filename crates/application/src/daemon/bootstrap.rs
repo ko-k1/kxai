@@ -11,7 +11,7 @@ use koteli_core::model::SamplingBackend;
 use koteli_core::repository::Repository;
 use koteli_core::runtime::Runtime;
 use koteli_core::scheduler::Scheduler;
-use koteli_core::validation::ValidationPipeline;
+use koteli_core::validation::{ChangeCheck, ValidationPipeline};
 use koteli_core::workflow::WorkflowDriver;
 use koteli_infrastructure::execution_store::{FileExecutionStore, project_runtime_dir};
 use koteli_infrastructure::model::provider;
@@ -190,6 +190,7 @@ pub async fn bootstrap_daemon_runtime(
             Arc::new(InMemoryRepository::new())
         }
     };
+    let mut change_check: Option<Arc<dyn ChangeCheck>> = None;
     let validation: Arc<dyn ValidationPipeline> = match config.repository_mode {
         super::RepositoryMode::Project => {
             let mut pipeline = CommandValidationPipeline::new(
@@ -218,7 +219,13 @@ pub async fn bootstrap_daemon_runtime(
                 info!(slot = %slot.display(), "validation builds in a warm slot");
                 pipeline = pipeline.with_warm_slot(slot);
             }
-            Arc::new(pipeline)
+            let pipeline = Arc::new(pipeline);
+            // WHY the same pipeline: worker checks and validations take
+            // turns in its one slot, so each reuses the other's build.
+            if pipeline.checks_changes() {
+                change_check = Some(pipeline.clone());
+            }
+            pipeline
         }
         super::RepositoryMode::Memory => Arc::new(BaselineValidationPipeline),
     };
@@ -286,6 +293,7 @@ pub async fn bootstrap_daemon_runtime(
         config,
         profiles,
         task_graph,
+        change_check,
     );
     reviewing.install(behaviors.clone(), behaviors.reviews(), behaviors.disputes());
     let workspaces = WorkspaceService::new(repository);
@@ -416,8 +424,9 @@ fn create_behavior_factory(
     config: &ResolvedDaemonConfig,
     profiles: HashMap<String, AgentProfile>,
     code_graph: Option<CodeGraphService>,
+    change_check: Option<Arc<dyn ChangeCheck>>,
 ) -> Arc<ApplicationBehaviorFactory> {
-    let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+    let mut factory = ApplicationBehaviorFactory::with_profiles_and_context(
         backend,
         repository,
         model_name,
@@ -426,6 +435,9 @@ fn create_behavior_factory(
         config.context_window,
         profiles,
     );
+    if let Some(checker) = change_check {
+        factory = factory.with_change_check(checker);
+    }
     Arc::new(match code_graph {
         Some(code_graph) => factory.with_code_graph(code_graph),
         None => factory,

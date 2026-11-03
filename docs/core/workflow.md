@@ -94,6 +94,29 @@ On this repository a warm `cargo check` after a one-crate change took 3.0 s,
 against about 63 s cold. The validation corpus runs every scenario both cold
 and through one warm slot and requires the same verdicts.
 
+Cargo commands never see the daemon's credentials: variables whose names
+carry `SECRET`, `PASSWORD`, `TOKEN`, `API_KEY`, or `CREDENTIAL`, or end in
+`_KEY`, are removed from their environment, since a build script can print
+what it reads into output an agent sees. Cargo's own registry tokens
+(`CARGO_REGISTRY_*`, `CARGO_REGISTRIES_*`) stay, so private dependencies
+still resolve.
+
+## Worker change check
+
+A worker that may write gets the `check_change` tool when the project has a
+warm slot and cargo (so only under `kotelid`). It takes no arguments: it
+builds the worker's overlay as it stands (`cargo check --quiet
+--message-format=short`) in the same slot validations use, and returns up to
+40 diagnostic lines, so a compile error costs another turn instead of the
+task. `UTF-8`, `SourcePolicy`, and `Semantic` run first, and a change they
+refuse is not built. The tool waits at most 30 s for the slot (the tool loop
+has no wait clock, so a longer wait would be charged to the deadline), uses
+the normal limit even for a first build, and never resumes; a busy slot or an
+unfinished build answers "no verdict". Five checks per attempt. Its answer is
+a hint: validation still checks the finished change. The port is
+`koteli_core::validation::ChangeCheck`; `CommandValidationPipeline`
+implements it and reports through `checks_changes()` whether it can answer.
+
 ## Current checks
 
 | Check | Current behavior | Default hardness |
