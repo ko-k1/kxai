@@ -91,6 +91,8 @@ pub struct LlmUsage {
     pub cached_input_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_write_tokens: Option<u64>,
+    /// Reasoning tokens, apart from `output_tokens`: providers that count
+    /// them inside their output have them subtracted. Billed as output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

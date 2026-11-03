@@ -54,6 +54,7 @@ mod tests {
             ],
             change_checks: None,
             usage: None,
+            cost: None,
         }
     }
 
@@ -86,6 +87,7 @@ mod tests {
         let timing = TaskTiming {
             queued_ms: Some(350),
             attempts: vec![retried_attempt()],
+            ..TaskTiming::default()
         };
         let value = serde_json::to_value(&timing).unwrap();
         assert_eq!(value["queued_ms"], 350);
@@ -134,6 +136,60 @@ mod tests {
             serde_json::from_value(serde_json::json!({"outcome": "committed"})).unwrap();
         assert_eq!(old.usage, None);
         assert_eq!(TaskUsage::default().label(), None);
+    }
+
+    #[test]
+    fn a_cost_reads_in_dollars_with_its_unpriced_tokens_and_price_date() {
+        let cost = TaskCost {
+            micro_usd: 183_049,
+            unpriced_tokens: 1_000,
+        };
+        assert_eq!(cost.label(), "$0.1830 + 1.0k tokens unpriced");
+        assert_eq!(
+            TaskCost {
+                micro_usd: 12_345_678,
+                unpriced_tokens: 0
+            }
+            .label(),
+            "$12.3457"
+        );
+        let attempt = TaskAttempt {
+            outcome: "committed".into(),
+            usage: Some(TaskUsage {
+                model: Some("deepseek-chat".into()),
+                model_calls: 1,
+                input_tokens: 900,
+                output_tokens: 10,
+                ..TaskUsage::default()
+            }),
+            cost: Some(TaskCost {
+                micro_usd: 254,
+                unpriced_tokens: 0,
+            }),
+            ..TaskAttempt::default()
+        };
+        assert_eq!(
+            attempt.line(),
+            "committed; deepseek-chat 1 call: 900 in, 10 out; $0.0003"
+        );
+        let timing = TaskTiming {
+            attempts: vec![attempt],
+            cost: Some(TaskCost {
+                micro_usd: 254,
+                unpriced_tokens: 0,
+            }),
+            prices_as_of: Some("2026-11-03".into()),
+            ..TaskTiming::default()
+        };
+        assert_eq!(
+            timing.cost_label().as_deref(),
+            Some("$0.0003 (prices as of 2026-11-03)")
+        );
+        let value = serde_json::to_value(&timing).unwrap();
+        assert_eq!(value["cost"]["micro_usd"], 254);
+        assert!(value["cost"].get("unpriced_tokens").is_none());
+        assert_eq!(serde_json::from_value::<TaskTiming>(value).unwrap(), timing);
+        assert_eq!(TaskTiming::default().cost_label(), None);
     }
 
     #[test]
@@ -470,6 +526,40 @@ pub struct TaskTiming {
     /// One per dispatch, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attempts: Vec<TaskAttempt>,
+    /// What every attempt cost together; absent when the daemon has no
+    /// prices or is older.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<TaskCost>,
+    /// When the prices `cost` used were taken, as the user configured it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prices_as_of: Option<String>,
+}
+
+/// What usage cost at the daemon's configured prices.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskCost {
+    /// Millionths of a US dollar.
+    #[serde(default)]
+    pub micro_usd: u64,
+    /// Tokens no price covered: a model without a price, and the policy
+    /// gateway's and the review's. Never counted as free.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unpriced_tokens: u64,
+}
+
+impl TaskCost {
+    /// `$0.1830`, then any unpriced tokens.
+    pub fn label(&self) -> String {
+        let tenth_cents = self.micro_usd.saturating_add(50) / 100;
+        let mut label = format!("${}.{:04}", tenth_cents / 10_000, tenth_cents % 10_000);
+        if self.unpriced_tokens > 0 {
+            label.push_str(&format!(
+                " + {} tokens unpriced",
+                tokens_label(self.unpriced_tokens)
+            ));
+        }
+        label
+    }
 }
 
 /// One dispatch of a task: its agent's run, then its workflow.
@@ -502,6 +592,9 @@ pub struct TaskAttempt {
     /// when the daemon is older.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<TaskUsage>,
+    /// What `usage` cost; absent without prices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<TaskCost>,
 }
 
 /// What one attempt spent on models. `input_tokens` includes the cached
@@ -633,6 +726,16 @@ impl TaskTiming {
     pub fn queued_label(&self) -> String {
         self.queued_ms.map_or_else(|| "-".into(), duration_label)
     }
+
+    /// The task's cost for a status row, with the date of its prices;
+    /// `None` without prices.
+    pub fn cost_label(&self) -> Option<String> {
+        let mut label = self.cost?.label();
+        if let Some(as_of) = &self.prices_as_of {
+            label.push_str(&format!(" (prices as of {as_of})"));
+        }
+        Some(label)
+    }
 }
 
 impl TaskAttempt {
@@ -681,7 +784,10 @@ impl TaskAttempt {
             ));
         }
         if let Some(usage) = self.usage.as_ref().and_then(TaskUsage::label) {
-            parts.push(usage);
+            parts.push(match self.cost {
+                Some(cost) => format!("{usage}; {}", cost.label()),
+                None => usage,
+            });
         }
         parts.join("; ")
     }

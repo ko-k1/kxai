@@ -3,6 +3,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 pub use koteli_core::authority::SpawnLimits;
+pub use koteli_core::usage::{ModelPrice, PriceTable};
 pub use koteli_infrastructure::model::image::ImageGenerationConfig;
 use koteli_infrastructure::model::provider;
 pub use koteli_infrastructure::process::{AgentSandboxConfig, AgentShellConfig};
@@ -43,6 +44,18 @@ pub struct ValidationFileConfig {
     pub cold_timeout_secs: Option<u64>,
     /// Delete slots unused this many days at start (default 14; 0 keeps them).
     pub idle_slot_days: Option<u64>,
+}
+
+/// `[prices]`: what models cost, for costing tasks' usage. A project's
+/// section replaces the home one whole.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct PricesFileConfig {
+    /// When the prices were taken, shown beside every cost.
+    pub as_of: Option<String>,
+    /// `[prices.models."<model>"]`: USD per million tokens, by the model
+    /// name `task status` shows.
+    pub models: Option<std::collections::BTreeMap<String, ModelPrice>>,
 }
 
 /// Resolved `[validation]` settings.
@@ -92,6 +105,8 @@ pub struct DaemonFileConfig {
     pub allow_destructive: Option<bool>,
     /// How delegated changes are validated.
     pub validation: Option<ValidationFileConfig>,
+    /// What models cost; without it tasks show tokens only.
+    pub prices: Option<PricesFileConfig>,
 }
 
 impl fmt::Debug for DaemonFileConfig {
@@ -121,6 +136,7 @@ impl fmt::Debug for DaemonFileConfig {
             .field("command_tool", &self.command_tool)
             .field("orchestration", &self.orchestration)
             .field("validation", &self.validation)
+            .field("prices", &self.prices)
             .finish()
     }
 }
@@ -193,6 +209,8 @@ pub struct ResolvedDaemonConfig {
     /// How delegated changes are validated; the warm slot also needs
     /// `execution_home`.
     pub validation: ValidationSettings,
+    /// What models cost; empty when the user priced none.
+    pub prices: PriceTable,
 }
 
 impl fmt::Debug for ResolvedDaemonConfig {
@@ -224,6 +242,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("spawn_limits", &self.spawn_limits)
             .field("execution_home", &self.execution_home)
             .field("validation", &self.validation)
+            .field("prices", &self.prices)
             .finish()
     }
 }
@@ -432,6 +451,7 @@ pub fn resolve_daemon_config(
 
     let spawn_limits = spawn_limits(file.orchestration.unwrap_or_default())?;
     let validation = validation_settings(file.validation.unwrap_or_default())?;
+    let prices = price_table(file.prices.unwrap_or_default())?;
 
     let repository_mode = overrides
         .repository_mode
@@ -478,6 +498,20 @@ pub fn resolve_daemon_config(
         spawn_limits,
         execution_home: None,
         validation,
+        prices,
+    })
+}
+
+fn price_table(config: PricesFileConfig) -> Result<PriceTable, DaemonConfigError> {
+    let models = config.models.unwrap_or_default();
+    if let Some((model, _)) = models.iter().find(|(_, price)| !price.is_valid()) {
+        return Err(DaemonConfigError::Invalid(format!(
+            "prices.models.\"{model}\" needs finite prices of at least zero"
+        )));
+    }
+    Ok(PriceTable {
+        as_of: config.as_of.filter(|as_of| !as_of.trim().is_empty()),
+        models,
     })
 }
 
@@ -675,6 +709,35 @@ mod tests {
         assert!(
             toml::from_str::<DaemonFileConfig>("[image]\nprovider = \"mock\"\nsize = 1").is_err()
         );
+    }
+
+    #[test]
+    fn the_prices_section_prices_models_and_refuses_bad_prices() {
+        let resolve_with = |section: &str| {
+            let file: DaemonFileConfig = toml::from_str(section).map_err(|_| ())?;
+            resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
+                .map_err(|_| ())
+        };
+        assert!(resolve_with("").unwrap().prices.is_empty());
+
+        let prices = resolve_with(
+            "[prices]\nas_of = \"2026-11-03\"\n\
+             [prices.models.\"deepseek-chat\"]\ninput = 0.27\ncached_input = 0.07\noutput = 1.1",
+        )
+        .unwrap()
+        .prices;
+        assert_eq!(prices.as_of.as_deref(), Some("2026-11-03"));
+        let price = prices.models["deepseek-chat"];
+        assert_eq!((price.input, price.output), (0.27, 1.1));
+        assert_eq!((price.cached_input, price.cache_write), (Some(0.07), None));
+
+        assert!(resolve_with("[prices.models.m]\ninput = -1.0\noutput = 1.0").is_err());
+        assert!(
+            resolve_with("[prices.models.m]\ninput = 1.0").is_err(),
+            "output required"
+        );
+        assert!(resolve_with("[prices.models.m]\ninput = 1.0\noutput = 1.0\nextra = 2").is_err());
+        assert!(resolve_with("[prices]\ncurrency = \"EUR\"").is_err());
     }
 
     #[test]

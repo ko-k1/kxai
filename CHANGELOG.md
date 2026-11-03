@@ -41,6 +41,10 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Tasks show what they cost**: a `[prices]` table in `koteli.toml` (USD per million tokens per model, with
+  an `as_of` date) costs each attempt's usage when a task is read; `task.get` carries `cost` per attempt and a
+  total with `prices_as_of`, and `koteli-cli task status` shows a `Cost` row. Tokens no price covers (an
+  unpriced model, the gateway's and review's) are shown as unpriced, never as free. No prices ship with koteli.
 - **Each task attempt records what it spent on models**: the model, model and tool calls, input
   (cached and cache-write included), output and reasoning tokens, the first call's input (the
   harness's fixed payload), and the policy gateway's and the independent review's tokens. A failed
@@ -863,6 +867,9 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **OpenAI-compatible reasoning tokens are no longer counted twice**: `completion_tokens` already includes
+  them, so `LlmUsage.output_tokens` now holds the rest, as for Gemini, and sums that add reasoning to output
+  stop double-counting it.
 - **Streamed turns record the provider's token usage**: OpenAI-compatible streaming requests now ask for
   it (`stream_options.include_usage`), the stream is read past `finish_reason` for the usage chunk that
   follows (at most 3 s more when no `[DONE]` comes), and Groq's `x_groq.usage` is read too. Before,

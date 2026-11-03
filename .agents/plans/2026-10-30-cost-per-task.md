@@ -1,6 +1,6 @@
 # Cost per task measurement — minimal spec
 
-Status: in progress (C1 built; C2 next) — 2026-11-03
+Status: in progress (C1, C2 built; C3 next) — 2026-11-03
 
 Purpose: make it possible to measure what an orchestrated agent task costs
 in koteli itself. Comparisons of coding-agent harnesses keep finding that
@@ -116,3 +116,9 @@ this plan).
   check's `CheckRun`. Not covered: an attempt a daemon stop interrupted
   (its restored timing has no usage), and the policy gateway's tokens when
   behavior creation fails before an agent runs. Next: C2.
+- 2026-11-03: C2 built. `[prices]` in `koteli.toml`, costed when a task is
+  read; cost is integer micro-USD. Found and fixed: the OpenAI-compatible
+  adapter left reasoning inside `output_tokens` while every sum added
+  `reasoning_tokens` again (Gemini reports them apart, per Google's
+  UsageMetadata reference). Gateway and review tokens stay unpriced: their
+  model is not recorded. Next: C3.
