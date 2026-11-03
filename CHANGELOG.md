@@ -41,6 +41,11 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Go, C/C++, and aliased JS/TS imports keep their files in one plan step**: a `.go` target couples to the
+  other `.go` targets of its package directory and to those of a directory its imports end with; a C/C++
+  `#include "…"` couples to the header at that path from the file or ending the include (`<…>` ignored);
+  JS/TS specifiers starting `@/`, `~/`, or `#/` match targets ending in the rest. A false match only costs
+  parallelism.
 - **The policy gateway's and the review's calls are priced**: each attempt records the model and the
   provider-reported tokens of its gateway question and its review (`gateway_call`, `review_call`; the review's
   also on its `CheckRun` as `model_call`), and `[prices]` costs them at that model's price. A call whose
