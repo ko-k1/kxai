@@ -84,7 +84,7 @@
       "get": {
         "operationId": "metrics",
         "summary": "Daemon metrics for a Prometheus scrape",
-        "description": "Uptime, journaled events, event subscribers, tasks by state, the model calls, tool calls, tokens, and (with prices) cost of every task the daemon holds, the model calls and tokens chat turns spent themselves (counters since the daemon started), and the agents of its graph by state. Task totals are gauges: they include finished tasks a previous run recorded, and not a chat turn's own model calls. A scrape sends the token as a bearer credential.",
+        "description": "Uptime, journaled events, event subscribers, tasks by state, the model calls, tool calls, tokens, and (with prices) cost of every task the daemon holds, the model calls and tokens chat turns spent themselves (counters since the daemon started), the agents of its graph by state, and histograms of the tasks' queue waits, agent runs, workflows, and checks. Task totals are gauges: they include finished tasks a previous run recorded, and not a chat turn's own model calls. A scrape sends the token as a bearer credential.",
         "responses": {
           "200": {
             "description": "The metrics in the Prometheus text exposition format 0.0.4.",
