@@ -1,3 +1,4 @@
+use koteli_protocol::TaskSummary;
 use koteli_shared::event::{EventLineTone, event_line_tone};
 use ratatui::{
     Frame,
@@ -14,14 +15,58 @@ use crate::theme::*;
 /// The most check lines the info block shows; the rest are counted.
 const MAX_CHECK_LINES: usize = 8;
 
+/// The most attempt lines the info block shows; earlier ones are counted.
+const MAX_ATTEMPT_LINES: usize = 4;
+
+/// Where the task's time went, as `koteli-cli task status` shows it (S1):
+/// `Queued`, the latest attempts after a count of earlier ones, and `Cost`.
+fn timing_lines(task: &TaskSummary) -> Vec<Line<'static>> {
+    let Some(timing) = &task.timing else {
+        return Vec::new();
+    };
+    let attempts = timing.attempts.len();
+    let hidden = attempts.saturating_sub(MAX_ATTEMPT_LINES);
+    let field =
+        |name: String| Span::styled(format!("{name}: "), Style::default().fg(theme().muted));
+    let mut lines = Vec::new();
+    for (index, (name, value)) in timing.rows().into_iter().enumerate() {
+        // Row 0 is `Queued`, rows 1..=attempts the attempts, then `Cost`.
+        let attempt = (1..=attempts)
+            .contains(&index)
+            .then(|| &timing.attempts[index - 1]);
+        if attempt.is_some() && index <= hidden {
+            if index == 1 {
+                lines.push(Line::from(Span::styled(
+                    format!("… {hidden} earlier attempts"),
+                    Style::default().fg(theme().muted),
+                )));
+            }
+            continue;
+        }
+        let color = match attempt.map(|attempt| attempt.outcome.as_str()) {
+            Some("committed") => theme().success,
+            Some("failed") => theme().error,
+            Some("retried" | "cancelled") => theme().warn,
+            _ => theme().text,
+        };
+        lines.push(Line::from(vec![
+            field(name),
+            Span::styled(value, Style::default().fg(color)),
+        ]));
+    }
+    lines
+}
+
 pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
     let task = match &app.mode {
         Mode::TaskDetail(id) => app.task.list.detail_task(id),
         _ => None,
     };
+    let timing = task.as_ref().map(timing_lines).unwrap_or_default();
     let info_lines = task.as_ref().map_or(1, |task| {
         6 + task.checks.len().min(MAX_CHECK_LINES)
             + usize::from(task.checks.len() > MAX_CHECK_LINES)
+            + timing.len()
     });
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -101,6 +146,7 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
                 Style::default().fg(theme().muted),
             )));
         }
+        info.extend(timing);
 
         let info_block = Block::default()
             .borders(Borders::ALL)
@@ -173,7 +219,7 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
 
 #[cfg(test)]
 mod tests {
-    use koteli_protocol::{TaskCheck, TaskPlan, TaskSummary};
+    use koteli_protocol::{TaskAttempt, TaskCheck, TaskCost, TaskPlan, TaskSummary, TaskTiming};
     use koteli_shared::id::TaskId;
     use ratatui::{Terminal, backend::TestBackend};
 
@@ -240,5 +286,68 @@ mod tests {
             "{text}"
         );
         assert!(text.contains(" Events "), "{text}");
+    }
+
+    #[test]
+    fn the_detail_shows_where_the_time_went_latest_attempts_first_counted() {
+        let mut app = App::new_disconnected();
+        let id = TaskId::new();
+        let attempt = |outcome: &str, failure: Option<&str>, agent_ms: u64| TaskAttempt {
+            outcome: outcome.into(),
+            failure: failure.map(Into::into),
+            agent_ms: Some(agent_ms),
+            ..Default::default()
+        };
+        let mut attempts: Vec<TaskAttempt> = (0..5)
+            .map(|n| attempt("retried", Some("checks"), 1_000 + n * 100))
+            .collect();
+        attempts.push(attempt("committed", None, 2_500));
+        app.task.list.tasks = vec![TaskSummary {
+            id: id.to_string(),
+            description: "expire sessions".into(),
+            kind: "implement".into(),
+            state: "Merged".into(),
+            timing: Some(TaskTiming {
+                queued_ms: Some(1_200),
+                attempts,
+                cost: Some(TaskCost {
+                    micro_usd: 183_000,
+                    unpriced_tokens: 0,
+                }),
+                prices_as_of: Some("2026-11-01".into()),
+            }),
+            ..Default::default()
+        }];
+        app.mode = Mode::TaskDetail(id);
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+
+        let frame = terminal
+            .draw(|f| draw_task_detail(f, f.area(), &app))
+            .unwrap();
+        let text: String = (0..30)
+            .map(|y| {
+                (0..100)
+                    .map(|x| frame.buffer[(x, y)].symbol())
+                    .collect::<String>()
+                    + "\n"
+            })
+            .collect();
+
+        assert!(text.contains("Queued: 1.2s"), "{text}");
+        assert!(text.contains("… 2 earlier attempts"), "{text}");
+        assert!(!text.contains("Attempt 2:"), "{text}");
+        assert!(
+            text.contains("Attempt 3: retried (checks); agent 1.2s"),
+            "{text}"
+        );
+        assert!(text.contains("Attempt 6: committed; agent 2.5s"), "{text}");
+        assert!(
+            text.contains("Cost: $0.1830 (prices as of 2026-11-01)"),
+            "{text}"
+        );
+        assert!(
+            text.contains(" Events "),
+            "the events block still fits: {text}"
+        );
     }
 }
