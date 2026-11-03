@@ -4,6 +4,7 @@ pub mod model;
 pub mod process;
 pub mod project_path;
 pub mod repository;
+pub mod task_record_store;
 pub mod tools;
 pub mod validation;
 pub mod workflow;
