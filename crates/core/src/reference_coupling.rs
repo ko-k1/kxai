@@ -17,9 +17,9 @@ use crate::task_policy::CallEdge;
 /// other mention must be the whole repository path. Directory targets
 /// (`src/x/`) are never matched: a file under one is not that target.
 ///
-/// A Python, JavaScript/TypeScript, Rust, Go, or C/C++ source also couples
-/// to the targets it imports (see [`imports`]), and Go sources to the other
-/// Go targets of their package directory.
+/// A Python, JavaScript/TypeScript, Rust, Go, C/C++, Java/Kotlin, or Ruby
+/// source also couples to the targets it imports (see [`imports`]), and Go
+/// and Java/Kotlin sources to the other targets of their package.
 pub fn references(files: &[(String, String)], targets: &[String]) -> Vec<CallEdge> {
     references_in(files, targets, &[])
 }
@@ -103,6 +103,9 @@ const C_EXTENSIONS: &[&str] = &[
     ".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx", ".ipp", ".inl",
 ];
 
+/// Java and Kotlin sources, which share packages and import each other.
+const JVM_EXTENSIONS: &[&str] = &[".java", ".kt", ".kts"];
+
 /// The files a source's imports may resolve to.
 #[derive(Debug, Default)]
 struct Imports {
@@ -118,6 +121,13 @@ struct Imports {
     /// Go import paths; a `.go` target belongs to one when its directory
     /// ends the path (`example.com/m/internal/p` holds `internal/p/*.go`).
     go_imports: Vec<String>,
+    /// Java/Kotlin packages as directory endings (`a/b`): the source's own
+    /// declared package and those it imports with `.*`, whose classes it
+    /// may use unqualified.
+    jvm_packages: Vec<String>,
+    /// A Java/Kotlin source without a `package` declaration: its directory,
+    /// whose other undeclared sources share the default package.
+    jvm_directory: Option<String>,
 }
 
 impl Imports {
@@ -128,6 +138,22 @@ impl Imports {
                 .iter()
                 .any(|suffix| ends_with_path(target, suffix))
             || self.go_reach(target)
+            || self.jvm_reach(target)
+    }
+
+    fn jvm_reach(&self, target: &str) -> bool {
+        if !JVM_EXTENSIONS.iter().any(|ext| target.ends_with(ext)) {
+            return false;
+        }
+        let directory = target
+            .rsplit_once('/')
+            .map_or("", |(directory, _)| directory);
+        self.jvm_directory.as_deref() == Some(directory)
+            || (!directory.is_empty()
+                && self
+                    .jvm_packages
+                    .iter()
+                    .any(|package| ends_with_path(directory, package)))
     }
 
     fn go_reach(&self, target: &str) -> bool {
@@ -202,6 +228,12 @@ fn imports(source: &str, text: &str, crates: &[RustCrate]) -> Imports {
     } else if source.ends_with(".go") {
         imports.go_package = Some(directory.to_owned());
         imports.go_imports = go_imports(text);
+    } else if JVM_EXTENSIONS.iter().any(|ext| source.ends_with(ext)) {
+        jvm_imports(text, directory, &mut imports);
+    } else if source.ends_with(".rb") {
+        for line in text.lines().map(str::trim) {
+            ruby_line(line, directory, &mut imports);
+        }
     } else if C_EXTENSIONS.iter().any(|ext| source.ends_with(ext)) {
         for included in c_includes(text) {
             if let Some(path) = normalize(&join(directory, included)) {
@@ -260,6 +292,100 @@ fn go_imports(text: &str) -> Vec<String> {
         }
     }
     paths
+}
+
+/// A Java/Kotlin source's package and imports: `package a.b`, `import a.b.C`
+/// (each prefix as a class file ending, `a/b/C.java`, so a nested class or a
+/// static member reaches its file), and `import a.b.*` (the package `a/b`,
+/// and `a/b.java` should `b` be a class). Kotlin's `as X` and `;`-less lines
+/// too.
+///
+/// WHY the source's own package: Java and Kotlin classes use their package's
+/// classes without importing them, so all of one package's targets are one
+/// group, as Go's are.
+fn jvm_imports(text: &str, directory: &str, imports: &mut Imports) {
+    // `a.b.C;` or `a.b.C as D` -> ["a", "b", "C"]; `None` for anything that
+    // is no dotted name.
+    let dotted = |rest: &str| -> Option<Vec<String>> {
+        let name = rest.trim_start().split([';', ' ', '\t']).next()?;
+        let segments: Vec<String> = name.split('.').map(|s| s.replace('`', "")).collect();
+        segments
+            .iter()
+            .all(|segment| {
+                segment == "*"
+                    || (!segment.is_empty()
+                        && segment
+                            .chars()
+                            .all(|c| c.is_alphanumeric() || c == '_' || c == '$'))
+            })
+            .then_some(segments)
+    };
+    let mut declared = false;
+    for line in text.lines().map(str::trim) {
+        if let Some(rest) = line.strip_prefix("package ") {
+            if let Some(package) = dotted(rest).filter(|_| !declared) {
+                declared = true;
+                imports.jvm_packages.push(package.join("/"));
+            }
+        } else if let Some(rest) = line.strip_prefix("import ") {
+            let rest = rest.trim_start();
+            let rest = rest.strip_prefix("static ").unwrap_or(rest);
+            let Some(mut segments) = dotted(rest) else {
+                continue;
+            };
+            if segments.last().is_some_and(|last| last == "*") {
+                segments.pop();
+                imports.jvm_packages.push(segments.join("/"));
+            }
+            for depth in 1..=segments.len() {
+                let class = segments[..depth].join("/");
+                for ext in JVM_EXTENSIONS {
+                    imports.suffixes.push(format!("{class}{ext}"));
+                }
+            }
+        }
+    }
+    if !declared {
+        imports.jvm_directory = Some(directory.to_owned());
+    }
+}
+
+/// A Ruby line's `require_relative "x"` (the file `x.rb` beside the source),
+/// and `require "a/b"` or `load "a/b.rb"` (any target ending in `a/b.rb`:
+/// the load path is unknown).
+fn ruby_line(line: &str, directory: &str, imports: &mut Imports) {
+    for (keyword, relative) in [
+        ("require_relative", true),
+        ("require", false),
+        ("load", false),
+    ] {
+        let Some(rest) = line.strip_prefix(keyword) else {
+            continue;
+        };
+        // WHY the next character: `required = …` is no require.
+        if !rest.starts_with([' ', '(']) {
+            continue;
+        }
+        let rest = rest.trim_start_matches([' ', '(']);
+        let Some(quote) = rest.chars().next().filter(|c| *c == '"' || *c == '\'') else {
+            return;
+        };
+        let Some((path, _)) = rest[1..].split_once(quote) else {
+            return;
+        };
+        let file = match path.ends_with(".rb") {
+            true => path.to_owned(),
+            false => format!("{path}.rb"),
+        };
+        if relative {
+            if let Some(path) = normalize(&join(directory, &file)) {
+                imports.exact.push(path);
+            }
+        } else if let Some(path) = normalize(&file).filter(|path| path != ".rb") {
+            imports.suffixes.push(path);
+        }
+        return;
+    }
 }
 
 /// The quoted paths of a C/C++ source's `#include "…"` lines; `<…>`
@@ -765,6 +891,113 @@ mod tests {
             imported_targets("cmd/tool/main.go", "import \"net/http\"\n", &targets).is_empty(),
             "the standard library's path does not end with internal/http"
         );
+    }
+
+    #[test]
+    fn jvm_sources_couple_to_their_imports_and_their_package() {
+        let targets = [
+            "app/src/main/java/com/acme/parser/Lexer.java",
+            "app/src/main/java/com/acme/parser/Parser.java",
+            "app/src/main/kotlin/com/acme/ast/Node.kt",
+            "app/src/main/java/com/acme/cli/Main.java",
+            "app/src/test/java/com/acme/parser/LexerTest.java",
+            "app/src/main/java/com/acme/parser/README.md",
+        ];
+        let main = "app/src/main/java/com/acme/cli/Main.java";
+        let cases: &[(&str, &[&str])] = &[
+            (
+                "package com.acme.cli;\n\nimport com.acme.ast.Node;\n",
+                &["app/src/main/kotlin/com/acme/ast/Node.kt"],
+            ),
+            (
+                "package com.acme.cli;\nimport static com.acme.parser.Lexer.tokenize;\n",
+                &["app/src/main/java/com/acme/parser/Lexer.java"],
+            ),
+            (
+                "package com.acme.cli\nimport com.acme.ast.Node as AstNode\n",
+                &["app/src/main/kotlin/com/acme/ast/Node.kt"],
+            ),
+            (
+                "package com.acme.cli;\nimport com.acme.parser.*;\n",
+                &[
+                    "app/src/main/java/com/acme/parser/Lexer.java",
+                    "app/src/main/java/com/acme/parser/Parser.java",
+                    "app/src/test/java/com/acme/parser/LexerTest.java",
+                ],
+            ),
+            ("package com.acme.cli;\nimport java.util.List;\n", &[]),
+            ("package com.acme.cli;\nint important = 1;\n", &[]),
+        ];
+        for (text, expected) in cases {
+            let mut found = imported_targets(main, text, &targets);
+            let mut expected: Vec<String> = expected.iter().map(|path| (*path).into()).collect();
+            found.sort();
+            expected.sort();
+            assert_eq!(found, expected, "{text}");
+        }
+        let mut same_package = imported_targets(
+            "app/src/main/java/com/acme/parser/Lexer.java",
+            "package com.acme.parser;\n",
+            &targets,
+        );
+        same_package.sort();
+        assert_eq!(
+            same_package,
+            [
+                "app/src/main/java/com/acme/parser/Parser.java",
+                "app/src/test/java/com/acme/parser/LexerTest.java"
+            ],
+            "a package's classes, tests included, use each other without importing"
+        );
+        assert_eq!(
+            imported_targets(
+                "scripts/a.kts",
+                "println(1)\n",
+                &["scripts/b.kts", "tools/c.kts"]
+            ),
+            ["scripts/b.kts"],
+            "undeclared sources share the default package by directory"
+        );
+    }
+
+    #[test]
+    fn ruby_requires_couple_relative_and_load_path_files() {
+        let targets = [
+            "lib/acme/parser.rb",
+            "lib/acme/lexer.rb",
+            "lib/acme.rb",
+            "test/parser_test.rb",
+        ];
+        let cases: &[(&str, &str, &[&str])] = &[
+            (
+                "lib/acme.rb",
+                "require_relative 'acme/parser'",
+                &["lib/acme/parser.rb"],
+            ),
+            (
+                "lib/acme/parser.rb",
+                "require_relative(\"lexer\")",
+                &["lib/acme/lexer.rb"],
+            ),
+            (
+                "test/parser_test.rb",
+                "require \"acme/parser\"",
+                &["lib/acme/parser.rb"],
+            ),
+            (
+                "test/parser_test.rb",
+                "load 'lib/acme.rb'",
+                &["lib/acme.rb"],
+            ),
+            ("test/parser_test.rb", "require 'json'\nrequired = 1", &[]),
+        ];
+        for (source, text, expected) in cases {
+            assert_eq!(
+                imported_targets(source, text, &targets),
+                *expected,
+                "{text}"
+            );
+        }
     }
 
     #[test]

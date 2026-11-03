@@ -51,6 +51,11 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Java/Kotlin and Ruby imports keep their files in one plan step**: a `.java`/`.kt`/`.kts` target couples to
+  the targets its `import a.b.C` (static and Kotlin `as` imports too) ends at, to those of a package it imports
+  with `.*`, and to the other targets of its own `package` (or, undeclared, its directory); a `.rb` target
+  couples to its `require_relative` file and to any target ending a `require`/`load` path. C# is not covered:
+  its namespaces do not name files.
 - **Rust paths through another workspace crate keep its files in one plan step**: `use koteli_core::a::B` in
   one crate couples to `a.rs` and `lib.rs` of the target crate, named from the `Cargo.toml` beside each `.rs`
   target's `src` (`[lib] name`, else the package name with `_`), so a change across crates is no longer planned
