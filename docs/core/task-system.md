@@ -145,7 +145,10 @@ and decides nothing from it:
   such a task keeps its checkpoint, so a retry resumes it.
 
 `task.list` and `task.get` carry it as an optional `timing` field, and
-`koteli-cli task status` shows a `Queued` row and one row per attempt. An
+`koteli-cli task status` shows a `Queued` row, one row per attempt, and the
+cost when priced (`TaskTiming::rows`); the TUI task detail shows the same
+rows (the latest four attempts, earlier ones counted) and the GUI task
+detail all of them. An
 attempt whose agent was offered `check_change` also says how many checks it
 ran and how many passed or found compile errors (`change_checks`), the data
 that shows whether checking early saves failed tasks. Each attempt also says
