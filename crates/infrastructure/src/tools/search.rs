@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use koteli_core::repository::is_reserved_repository_path;
-use koteli_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_core::tool::{Tool, ToolConcurrency, ToolDef, ToolResult};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -41,6 +41,10 @@ impl SearchFiles {
 
 #[async_trait]
 impl Tool for SearchFiles {
+    fn concurrency(&self) -> ToolConcurrency {
+        ToolConcurrency::Shared
+    }
+
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "search_files".into(),

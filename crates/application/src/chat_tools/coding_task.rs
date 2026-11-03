@@ -51,7 +51,9 @@ pub fn definition() -> ToolDef {
             and its tests run — then committed on its own once validation passes, \
             independently of this turn. The call waits for the task to finish and returns its \
             outcome and the agent's report. Describe the change completely; make small edits \
-            yourself with the file tools. Do not target files you already changed in this turn."
+            yourself with the file tools. Do not target files you already changed in this turn. \
+            Several calls in one response run at the same time; tasks whose targets overlap \
+            wait for each other."
             .into(),
         input_schema: serde_json::json!({
             "type": "object",

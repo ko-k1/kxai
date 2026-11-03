@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use async_trait::async_trait;
-use koteli_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_core::tool::{Tool, ToolConcurrency, ToolDef, ToolResult};
 use reqwest::{Method, Url};
 use serde_json::{Value, json};
 
@@ -88,6 +88,10 @@ impl Default for WebFetch {
 
 #[async_trait]
 impl Tool for WebFetch {
+    fn concurrency(&self) -> ToolConcurrency {
+        ToolConcurrency::Shared
+    }
+
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "web_fetch".into(),

@@ -1,7 +1,7 @@
 //! `web_search`: query a configured search backend and return ranked results.
 
 use async_trait::async_trait;
-use koteli_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_core::tool::{Tool, ToolConcurrency, ToolDef, ToolResult};
 use serde_json::{Value, json};
 
 use super::provider::SearchProvider;
@@ -29,6 +29,10 @@ impl Default for WebSearch {
 
 #[async_trait]
 impl Tool for WebSearch {
+    fn concurrency(&self) -> ToolConcurrency {
+        ToolConcurrency::Shared
+    }
+
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "web_search".into(),

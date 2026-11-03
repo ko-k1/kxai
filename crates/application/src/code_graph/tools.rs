@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use koteli_core::repository::{Repository, WorkspaceRepository};
-use koteli_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_core::tool::{Tool, ToolConcurrency, ToolDef, ToolResult};
 use koteli_semantic::{
     CallNode, Definition, Direction, FileSymbols, IndexView, MAX_CALL_DEPTH, NameOnly, SymbolKind,
     extract_rust,
@@ -235,6 +235,10 @@ struct CallGraph(Arc<TurnGraph>);
 
 #[async_trait]
 impl Tool for FindSymbol {
+    fn concurrency(&self) -> ToolConcurrency {
+        ToolConcurrency::Shared
+    }
+
     fn def(&self) -> ToolDef {
         find_symbol_def()
     }
@@ -294,6 +298,10 @@ impl Tool for FindSymbol {
 
 #[async_trait]
 impl Tool for FindReferences {
+    fn concurrency(&self) -> ToolConcurrency {
+        ToolConcurrency::Shared
+    }
+
     fn def(&self) -> ToolDef {
         find_references_def()
     }
@@ -354,6 +362,10 @@ impl Tool for FindReferences {
 
 #[async_trait]
 impl Tool for CallGraph {
+    fn concurrency(&self) -> ToolConcurrency {
+        ToolConcurrency::Shared
+    }
+
     fn def(&self) -> ToolDef {
         call_graph_def()
     }

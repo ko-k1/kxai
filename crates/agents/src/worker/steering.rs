@@ -306,6 +306,12 @@ impl Steering {
 
     /// Before a tool call: pauses on a due interrupt, and under control waits
     /// for the human to approve or deny the call.
+    /// Whether the worker runs on its own, with no human steering or
+    /// stopping it.
+    pub(super) fn works_alone(&self) -> bool {
+        self.mode == AgentControlMode::Running
+    }
+
     pub(super) async fn before_tool_call(&mut self, call: &ToolCall) -> ToolDecision {
         if let Err(failure) = self.tool_gate().await {
             return ToolDecision::Skip(ToolResult::Error(failure.to_string()));

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use koteli_core::repository::Repository;
-use koteli_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_core::tool::{Tool, ToolConcurrency, ToolDef, ToolResult};
 use koteli_shared::context::truncate_chars;
 use koteli_shared::task::target_includes_path;
 use koteli_shared::text_window::{DEFAULT_LINE_LIMIT, LineWindow, MAX_LINE_LIMIT};
@@ -52,6 +52,10 @@ impl RepositoryReadFile {
 
 #[async_trait]
 impl Tool for RepositoryReadFile {
+    fn concurrency(&self) -> ToolConcurrency {
+        ToolConcurrency::Shared
+    }
+
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "read_file".into(),
@@ -321,6 +325,10 @@ impl RepositorySearchFiles {
 
 #[async_trait]
 impl Tool for RepositorySearchFiles {
+    fn concurrency(&self) -> ToolConcurrency {
+        ToolConcurrency::Shared
+    }
+
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "search_files".into(),
@@ -373,6 +381,10 @@ impl RepositoryGrepCode {
 
 #[async_trait]
 impl Tool for RepositoryGrepCode {
+    fn concurrency(&self) -> ToolConcurrency {
+        ToolConcurrency::Shared
+    }
+
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "grep_code".into(),
@@ -527,6 +539,10 @@ fn parse_finite_f64(cell: &str) -> Option<f64> {
 
 #[async_trait]
 impl Tool for RepositoryDataAnalyze {
+    fn concurrency(&self) -> ToolConcurrency {
+        ToolConcurrency::Shared
+    }
+
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "data_analyze".into(),

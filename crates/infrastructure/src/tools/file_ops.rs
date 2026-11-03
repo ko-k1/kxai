@@ -1,7 +1,7 @@
 //! Capability-aware file-reading tool adapter.
 
 use async_trait::async_trait;
-use koteli_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_core::tool::{Tool, ToolConcurrency, ToolDef, ToolResult};
 use koteli_shared::text_window::{DEFAULT_LINE_LIMIT, LineWindow, MAX_LINE_LIMIT};
 use serde_json::{Value, json};
 
@@ -23,6 +23,10 @@ impl ReadFile {
 
 #[async_trait]
 impl Tool for ReadFile {
+    fn concurrency(&self) -> ToolConcurrency {
+        ToolConcurrency::Shared
+    }
+
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "read_file".into(),
