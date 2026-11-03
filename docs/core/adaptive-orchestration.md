@@ -305,15 +305,19 @@ not model quality. Run it with
   `a/mod.rs`, plus the base module's own file (`lib.rs`/`main.rs` at the
   crate root, the nearest `src` directory). This catches what the call
   graph cannot: a file that only uses another target's types
-  (`use crate::parser::{Expr, Op}`). Found in a live run, where a new
+  (`use crate::parser::{Expr, Op}`). A path through another workspace crate
+  that holds a target (`koteli_core::usage::Cost`) resolves the same way from
+  that crate's `src`: the factory reads the `Cargo.toml` beside each `.rs`
+  target's `src` directory and names the crate by its `[lib] name`, else its
+  package name with `-` spelled `_`. Found in a live run, where a new
   operator across `lexer.rs`, `parser.rs`, and `eval.rs` was split into
   three workers that could not compile without each other. The factory reads each
   file target up to 256 KiB; the edges are logged as `references=` and
   named in the report's plan line. They only join targets — finding none
   proves nothing — so the coupling stays incomplete and the gateway is
   still asked, unless the references already put every target in one
-  group. Not covered: Rust paths through other crates of a workspace or
-  `use` renames re-exported elsewhere, imports in other languages (Java,
+  group. Not covered: `use` renames re-exported elsewhere, crates renamed in
+  a dependent's `Cargo.toml`, imports in other languages (Java,
   C#, Ruby, …), aliases other than `@/`, `~/`, and `#/`, and `sys.path`.
 - **LLM gateway (AO2b)** — when a decision is unresolved and the task has at
   most 12 targets, `ApplicationBehaviorFactory` asks the task's own model one

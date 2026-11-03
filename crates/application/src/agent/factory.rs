@@ -17,7 +17,7 @@ use koteli_core::event::EventBus;
 use koteli_core::execution_plan::{self, ExecutionPlan};
 use koteli_core::message::Mailbox;
 use koteli_core::model::SamplingBackend;
-use koteli_core::reference_coupling;
+use koteli_core::reference_coupling::{self, RustCrate};
 use koteli_core::repository::Repository;
 use koteli_core::runtime::RuntimeHandle;
 use koteli_core::task_policy::{CallEdge, Coupling, ExecutionShape, GatewayAnswer};
@@ -503,7 +503,41 @@ impl ApplicationBehaviorFactory {
                 files.push((target.clone(), text));
             }
         }
-        reference_coupling::references(&files, targets)
+        let crates = self.rust_crates(targets).await;
+        reference_coupling::references_in(&files, targets, &crates)
+    }
+
+    /// The workspace crates `targets` live in, named as code names them, so
+    /// a path through one (`koteli_core::a::B`) couples to its targets.
+    ///
+    /// WHY only the targets' crates: a path into any other crate cannot
+    /// reach a target.
+    async fn rust_crates(&self, targets: &[String]) -> Vec<RustCrate> {
+        let mut sources: Vec<String> = targets
+            .iter()
+            .filter(|target| target.ends_with(".rs"))
+            .filter_map(|target| reference_coupling::rust_crate_src(target))
+            .collect();
+        sources.sort();
+        sources.dedup();
+        let mut crates = Vec::new();
+        for src in sources {
+            let manifest = match src.rsplit_once('/') {
+                Some((root, _)) => format!("{root}/Cargo.toml"),
+                None => "Cargo.toml".to_owned(),
+            };
+            let Ok(bytes) = self.repository.read_file(Path::new(&manifest)).await else {
+                continue;
+            };
+            let Some(name) = String::from_utf8(bytes)
+                .ok()
+                .and_then(|text| crate_name(&text))
+            else {
+                continue;
+            };
+            crates.push(RustCrate { name, src });
+        }
+        crates
     }
 
     /// Ask the task's own model which of its targets must change together;
@@ -656,6 +690,21 @@ impl AgentBehavior for Authorized {
     fn authority(&self) -> Option<&Authority> {
         Some(&self.authority)
     }
+}
+
+/// The name code uses for the crate `manifest` (a `Cargo.toml`) declares:
+/// its `[lib] name`, else its package name with `-` spelled `_`. `None` for
+/// a virtual workspace manifest or one that does not parse.
+fn crate_name(manifest: &str) -> Option<String> {
+    let manifest: toml::Table = toml::from_str(manifest).ok()?;
+    let name = |section: &str| {
+        manifest
+            .get(section)?
+            .get("name")?
+            .as_str()
+            .map(|name| name.replace('-', "_"))
+    };
+    name("lib").or_else(|| name("package"))
 }
 
 /// `task` with the policy gateway's tokens and its earlier reviews' tokens
@@ -1059,6 +1108,74 @@ mod tests {
         assert_eq!(retry.steps[0].writes, ["docs/a.md", "docs/b.md"]);
         assert!(matches!(outcome, GatewayOutcome::NotAsked));
         assert_eq!(gateway.seen.lock().unwrap().len(), asked, "no gateway call");
+    }
+
+    #[tokio::test]
+    async fn rust_paths_through_another_workspace_crate_keep_its_files_in_one_step() {
+        let files = [
+            (
+                "crates/model/Cargo.toml",
+                "[package]\nname = \"demo-model\"\nversion = \"0.1.0\"\n",
+            ),
+            ("crates/model/src/lib.rs", "pub mod shape;\n"),
+            ("crates/model/src/shape.rs", "pub enum Shape { Circle }\n"),
+            (
+                "crates/render/Cargo.toml",
+                "[package]\nname = \"demo-render\"\n\n[lib]\nname = \"render\"\n",
+            ),
+            (
+                "crates/render/src/lib.rs",
+                "use demo_model::shape::Shape;\npub fn draw(_: Shape) {}\n",
+            ),
+            ("crates/cli/Cargo.toml", "[package]\nname = \"demo-cli\"\n"),
+            ("crates/cli/src/lib.rs", "pub fn run() {}\n"),
+            ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+        ];
+        let repository = Arc::new(InMemoryRepository::new());
+        for (path, contents) in files {
+            repository
+                .write_file(Path::new(path), contents.as_bytes())
+                .await
+                .unwrap();
+        }
+        let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(OfflineBackend),
+            repository,
+            "offline".into(),
+            "mock".into(),
+            None,
+            None,
+            HashMap::new(),
+        );
+
+        let task = task(&[
+            "crates/model/src/shape.rs",
+            "crates/render/src/lib.rs",
+            "crates/cli/src/lib.rs",
+        ]);
+        let (plan, _, references) = factory.execution_plan(&task).await;
+
+        let steps: Vec<Vec<&str>> = plan
+            .steps
+            .iter()
+            .map(|step| step.writes.iter().map(String::as_str).collect())
+            .collect();
+        let step_of = |path: &str| steps.iter().position(|step| step.contains(&path));
+        assert_eq!(
+            step_of("crates/render/src/lib.rs"),
+            step_of("crates/model/src/shape.rs"),
+            "{steps:?} {references:?}"
+        );
+        assert_ne!(
+            step_of("crates/cli/src/lib.rs"),
+            step_of("crates/render/src/lib.rs"),
+            "an unrelated crate keeps its own step: {steps:?}"
+        );
+        assert_eq!(crate_name("[workspace]\nmembers = []\n"), None);
+        assert_eq!(
+            crate_name("[package]\nname = \"demo-render\"\n[lib]\nname = \"render\"\n").as_deref(),
+            Some("render")
+        );
     }
 
     #[tokio::test]
