@@ -299,7 +299,18 @@ not model quality. Run it with
   C++ file (`.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hh`, `.hpp`, `.hxx`,
   `.ipp`, `.inl`), each `#include "a/b.h"` couples to the target at that
   path from the file's directory or any target ending in `a/b.h`, since the
-  include directories are unknown; `<…>` includes are ignored. In a `.rs` file, every `crate::`, `super::`, and `self::` path,
+  include directories are unknown; `<…>` includes are ignored. In a Java or
+  Kotlin file (`.java`, `.kt`, `.kts`), each `import a.b.C` (also
+  `import static` and Kotlin's `as X`) couples to any JVM target ending in
+  `a/b/C.java`, `.kt`, or `.kts`, each prefix of the name counting (a
+  nested class or static member reaches its file); `import a.b.*` couples to
+  the JVM targets of a directory ending in `a/b`; and the file's own
+  `package` does too, since a package's classes use each other without
+  importing, so one package's targets are one group, tests included. A file
+  with no `package` shares the default package with the undeclared files of
+  its directory. In a `.rb` file, `require_relative "x"` couples to `x.rb`
+  beside it, and `require`/`load "a/b"` to any target ending in `a/b.rb`,
+  since the load path is unknown. In a `.rs` file, every `crate::`, `super::`, and `self::` path,
   in `use` items (nested `{…}` groups too) and in code, couples to the
   module files it may name: each prefix of the path as `a.rs` or
   `a/mod.rs`, plus the base module's own file (`lib.rs`/`main.rs` at the
@@ -322,8 +333,9 @@ not model quality. Run it with
   proves nothing — so the coupling stays incomplete and the gateway is
   still asked, unless the references already put every target in one
   group. Not covered: `use` renames re-exported elsewhere, a workspace
-  whose root manifest is not the repository's, imports in other languages (Java,
-  C#, Ruby, …), aliases other than `@/`, `~/`, and `#/`, and `sys.path`.
+  whose root manifest is not the repository's, imports in other languages
+  (C#, whose namespaces do not name files; Scala; Swift; …), Rails/Zeitwerk
+  autoloading by constant name, aliases other than `@/`, `~/`, and `#/`, and `sys.path`.
 - **LLM gateway (AO2b)** — when a decision is unresolved and the task has at
   most 12 targets, `ApplicationBehaviorFactory` asks the task's own model one
   question (`crates/application/src/agent/policy_gateway.rs`): which targets

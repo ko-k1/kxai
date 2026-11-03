@@ -1476,6 +1476,85 @@ sys = { package = "demo-sys", path = "../sys" }
     }
 
     #[tokio::test]
+    async fn jvm_packages_and_ruby_requires_keep_their_files_in_one_step() {
+        let files = [
+            (
+                "src/main/java/com/acme/cli/Main.java",
+                "package com.acme.cli;\n\nimport com.acme.ast.Node;\n\nclass Main {}\n",
+            ),
+            (
+                "src/main/kotlin/com/acme/ast/Node.kt",
+                "package com.acme.ast\n\nclass Node\n",
+            ),
+            (
+                "src/main/java/com/acme/parser/Lexer.java",
+                "package com.acme.parser;\n\nclass Lexer {}\n",
+            ),
+            (
+                "src/main/java/com/acme/parser/Parser.java",
+                "package com.acme.parser;\n\nclass Parser { Lexer lexer; }\n",
+            ),
+            (
+                "lib/shop/cart.rb",
+                "require_relative 'price'\nclass Cart; end\n",
+            ),
+            ("lib/shop/price.rb", "class Price; end\n"),
+            ("lib/report.rb", "class Report; end\n"),
+        ];
+        let repository = Arc::new(InMemoryRepository::new());
+        for (path, contents) in files {
+            repository
+                .write_file(Path::new(path), contents.as_bytes())
+                .await
+                .unwrap();
+        }
+        let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(OfflineBackend),
+            repository,
+            "offline".into(),
+            "mock".into(),
+            None,
+            None,
+            HashMap::new(),
+        );
+
+        let task = task(&files.map(|(path, _)| path));
+        let (plan, _, references) = factory.execution_plan(&task).await;
+
+        let steps: Vec<Vec<&str>> = plan
+            .steps
+            .iter()
+            .map(|step| step.writes.iter().map(String::as_str).collect())
+            .collect();
+        let step_of = |path: &str| steps.iter().position(|step| step.contains(&path));
+        assert_eq!(
+            step_of("src/main/java/com/acme/cli/Main.java"),
+            step_of("src/main/kotlin/com/acme/ast/Node.kt"),
+            "{steps:?} {references:?}"
+        );
+        assert_eq!(
+            step_of("src/main/java/com/acme/parser/Lexer.java"),
+            step_of("src/main/java/com/acme/parser/Parser.java"),
+            "{steps:?}"
+        );
+        assert_ne!(
+            step_of("src/main/java/com/acme/parser/Lexer.java"),
+            step_of("src/main/java/com/acme/cli/Main.java"),
+            "a package nothing imports keeps its own step: {steps:?}"
+        );
+        assert_eq!(
+            step_of("lib/shop/cart.rb"),
+            step_of("lib/shop/price.rb"),
+            "{steps:?}"
+        );
+        assert_ne!(
+            step_of("lib/report.rb"),
+            step_of("lib/shop/cart.rb"),
+            "{steps:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn the_gateway_groups_targets_the_code_graph_cannot_couple() {
         use super::super::policy_gateway::tests::{GROUPED, ScriptedBackend};
         use koteli_core::task_policy::PolicyReason;
