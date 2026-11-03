@@ -404,6 +404,7 @@ fn task_attempt(attempt: &AttemptTiming) -> WireAttempt {
                 FailureKind::Budget => "budget",
                 FailureKind::Agent => "agent",
                 FailureKind::Commit => "commit",
+                FailureKind::Interrupted => "interrupted",
                 FailureKind::Internal => "internal",
             }),
         ),

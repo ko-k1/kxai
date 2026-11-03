@@ -139,7 +139,7 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Component | Status | Reality |
 |-----------|--------|---------|
 | Lifecycle model (R1, S2b) | 🟢 Done | `LifecycleState` (in `koteli-shared`) validates ten states; the runtime drives `created`, `ready`, `running`, `waiting`, and the three endings, and publishes `AgentLifecycleChanged`. `suspended` and `resuming` are unused until S7. No client shows the state yet. |
-| Execution snapshots and store (R1, S2b) | 🟡 Partial | `kotelid` saves a snapshot per lifecycle move under `~/.koteli/runtime/<project-hash>/` and removes it when the agent ends; a crash leaves them, the next start logs them, and nothing recovers them yet. |
+| Execution snapshots and store (R1, S2b) | 🟡 Partial | `kotelid` saves a snapshot per lifecycle move under `~/.koteli/runtime/<project-hash>/` and removes it when the agent ends. Nothing resumes from one: the next start removes leftovers. |
 | Per-task timing (S1) | 🟢 Done | The runtime records each task's queue wait and, per attempt, its agent run, human wait, workflow time, every check's duration and timeout, and how it ended; `task.get`/`task.list` carry it and `koteli-cli task status` shows it. The TUI and GUI do not show it yet. In memory only. |
 | Validation corpus (S1) | 🟢 Done | Seven real-cargo scenarios pin `TypeCheck` and `Tests` verdicts, including the ones a stale build would get wrong (`crates/infrastructure/tests/validation_corpus.rs`). |
 | Overlapping writes wait (S2a) | 🟢 Done | A queued task whose writable targets overlap a running task's (outside its own ancestry) waits for it, announced once as `TaskBlocked`. Overlap is by path only. |
@@ -150,7 +150,8 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Worker change check (S4) | 🟢 Done | A writing worker under `kotelid` can run `check_change` (cargo check on its overlay, in the warm slot, five per attempt) before it finishes. Whether it lowers TypeCheck failures and tokens per task is not measured yet: the mock provider never calls it. |
 | Concurrent safe tool calls (S5) | 🟢 Done | Consecutive `Shared` calls (reads, searches, web, delegations) run together, at most 8; others run alone. Workers batch only while unsteered. Delegation progress carries its call id; gate questions are asked one at a time. The CLI's plain renderer prints concurrent progress lines interleaved, without the call. |
 | Ordered plan steps (S6) | ⚪ Design | Coupled targets are merged into one step; steps cannot wait for each other. |
-| Execution slices and restart recovery (S7) | ⚪ Design | Agents are in-memory futures; a daemon restart loses every running task. |
+| Interrupted tasks survive a restart (S7a) | 🟢 Done | `kotelid` records each unfinished task under `~/.koteli/runtime/<project-hash>/tasks/`; the next start lists them as failed, interrupted, and `task retry` runs them again. Finished tasks, checks, and timing are still not kept across restarts. |
+| Execution slices and resume (S7b) | ⚪ Design | Agents are in-memory futures; an interrupted attempt's conversation and edits are lost, so a retry starts over. |
 | Input messages, deduplication, async tool dispatch, mailboxes, distributed runtime | ⚪ Design | Not planned yet. |
 
 ## Workflow Pipeline (aspirational: docs/core/workflow.md)

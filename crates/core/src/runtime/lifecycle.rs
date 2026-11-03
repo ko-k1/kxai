@@ -29,6 +29,9 @@ impl Runtime {
             task_timing: Arc::new(RwLock::new(HashMap::new())),
             agent_lifecycles: HashMap::new(),
             execution_store: None,
+            task_store: None,
+            interrupted: Vec::new(),
+            stopping: false,
             snapshot_writer: None,
             agent_mailboxes: Arc::new(RwLock::new(HashMap::new())),
             task_started_at: HashMap::new(),
@@ -51,6 +54,21 @@ impl Runtime {
         self
     }
 
+    /// Keep a record of each unfinished task in `store`, removed when the
+    /// task ends.
+    pub fn with_task_store(mut self, store: Arc<dyn TaskRecordStore>) -> Self {
+        self.task_store = Some(store);
+        self
+    }
+
+    /// Restore `tasks`, which a previous run left unfinished, as failed with
+    /// [`TaskError::Interrupted`] when the runtime starts. Their records are
+    /// removed then.
+    pub fn with_interrupted_tasks(mut self, tasks: Vec<Task>) -> Self {
+        self.interrupted = tasks;
+        self
+    }
+
     pub fn handle(&self) -> RuntimeHandle {
         RuntimeHandle {
             cmd_tx: self.cmd_tx.clone(),
@@ -64,10 +82,14 @@ impl Runtime {
     pub async fn run(&mut self) {
         info!("koteli runtime starting");
         if self.snapshot_writer.is_none()
-            && let Some(store) = self.execution_store.clone()
+            && (self.execution_store.is_some() || self.task_store.is_some())
         {
-            self.snapshot_writer = Some(agent_lifecycle::SnapshotWriter::start(store));
+            self.snapshot_writer = Some(agent_lifecycle::SnapshotWriter::start(
+                self.execution_store.clone(),
+                self.task_store.clone(),
+            ));
         }
+        self.restore_interrupted().await;
 
         loop {
             tokio::select! {
@@ -220,6 +242,7 @@ impl Runtime {
             .filter(|task| task.state.can_transition_to(TaskState::Cancelled))
             .map(|task| task.id)
             .collect();
+        self.stopping = true;
         for task_id in cancellable {
             if let Err(error) = self.transition_task(task_id, TaskState::Cancelled).await {
                 error!(task = %task_id, "failed to cancel task during shutdown: {error}");

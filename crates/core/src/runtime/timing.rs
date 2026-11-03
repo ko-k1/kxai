@@ -62,6 +62,8 @@ pub enum FailureKind {
     Agent,
     /// The repository refused the commit.
     Commit,
+    /// The daemon stopped while the attempt ran.
+    Interrupted,
     /// Anything else, including broken runtime invariants.
     Internal,
 }
@@ -79,12 +81,32 @@ impl FailureKind {
             SystemError::Task(TaskError::BudgetExceeded { .. }) => Self::Budget,
             SystemError::Agent(_) | SystemError::LLM(_) | SystemError::Capability(_) => Self::Agent,
             SystemError::Repository(_) => Self::Commit,
+            SystemError::Task(TaskError::Interrupted) => Self::Interrupted,
             _ => Self::Internal,
         }
     }
 }
 
 impl TaskTiming {
+    /// The timing of a task a restart found unfinished: one attempt the
+    /// daemon's stop ended, when the task had been dispatched. How long it
+    /// ran is unknown.
+    pub(super) fn interrupted(dispatched: bool) -> Self {
+        Self {
+            queued: None,
+            attempts: dispatched
+                .then(|| AttemptTiming {
+                    agent: None,
+                    human_wait: Duration::ZERO,
+                    workflow: None,
+                    checks: Vec::new(),
+                    outcome: AttemptOutcome::Failed(FailureKind::Interrupted),
+                })
+                .into_iter()
+                .collect(),
+        }
+    }
+
     /// Start an attempt; the first one also records how long the task
     /// waited to be dispatched.
     pub(super) fn begin_attempt(&mut self, queued: Duration) {
@@ -161,6 +183,10 @@ mod tests {
             (
                 SystemError::Task(TaskError::Timeout(Duration::from_secs(1))),
                 FailureKind::Deadline,
+            ),
+            (
+                SystemError::Task(TaskError::Interrupted),
+                FailureKind::Interrupted,
             ),
             (
                 SystemError::Agent(AgentError::SpawnFailed("no model".into())),

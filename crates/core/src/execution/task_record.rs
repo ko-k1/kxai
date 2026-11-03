@@ -1,0 +1,187 @@
+//! Task records: each unfinished task, kept so a daemon restart can report
+//! it instead of losing it (ADR-0014, S7a).
+//!
+//! A record holds the task as submitted plus the state it last reached. It
+//! exists only while the task is unfinished; the runtime removes it when the
+//! task ends.
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use koteli_shared::id::TaskId;
+use koteli_shared::task::Task;
+use serde::{Deserialize, Serialize};
+
+/// The record schema this build writes and the only one it reads.
+pub const TASK_RECORD_VERSION: u32 = 1;
+
+/// One unfinished task as last saved.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskRecord {
+    /// Always [`TASK_RECORD_VERSION`] for records this build writes.
+    pub record_version: u32,
+    pub task: Task,
+    pub saved_at: DateTime<Utc>,
+}
+
+impl TaskRecord {
+    pub fn new(task: Task) -> Self {
+        Self {
+            record_version: TASK_RECORD_VERSION,
+            task,
+            saved_at: Utc::now(),
+        }
+    }
+
+    /// Decode a stored record, refusing any schema but
+    /// [`TASK_RECORD_VERSION`].
+    ///
+    /// WHY the version first: a newer schema may keep a field's name and
+    /// change its meaning.
+    pub fn decode(bytes: &[u8]) -> Result<Self, TaskRecordDecodeError> {
+        #[derive(Deserialize)]
+        struct Version {
+            record_version: u32,
+        }
+        let version: Version = serde_json::from_slice(bytes)
+            .map_err(|error| TaskRecordDecodeError::Malformed(error.to_string()))?;
+        if version.record_version != TASK_RECORD_VERSION {
+            return Err(TaskRecordDecodeError::UnsupportedVersion(
+                version.record_version,
+            ));
+        }
+        serde_json::from_slice(bytes)
+            .map_err(|error| TaskRecordDecodeError::Malformed(error.to_string()))
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, TaskRecordDecodeError> {
+        serde_json::to_vec_pretty(self)
+            .map_err(|error| TaskRecordDecodeError::Malformed(error.to_string()))
+    }
+}
+
+/// A stored record that cannot be used.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TaskRecordDecodeError {
+    #[error("task record version {0} is not supported (expected {TASK_RECORD_VERSION})")]
+    UnsupportedVersion(u32),
+    #[error("task record is malformed: {0}")]
+    Malformed(String),
+}
+
+/// Durable storage for one record per unfinished task.
+///
+/// WHY no revisions, unlike [`super::ExecutionStore`]: one writer task saves
+/// every record in order, and the last save is the truth.
+#[async_trait]
+pub trait TaskRecordStore: Send + Sync {
+    /// Store `record` as its task's latest.
+    async fn save(&self, record: &TaskRecord) -> Result<(), TaskRecordStoreError>;
+
+    /// Every stored record, with unreadable ones reported beside them.
+    async fn list(&self) -> Result<StoredTaskRecords, TaskRecordStoreError>;
+
+    /// Forget the task's record; removing a missing one is not an error.
+    async fn remove(&self, task_id: TaskId) -> Result<(), TaskRecordStoreError>;
+}
+
+/// The result of [`TaskRecordStore::list`].
+#[derive(Debug, Default)]
+pub struct StoredTaskRecords {
+    pub records: Vec<TaskRecord>,
+    /// WHY kept apart: one corrupt file must not hide every other task, nor
+    /// be skipped silently.
+    pub unreadable: Vec<TaskRecordStoreError>,
+}
+
+/// Why a task record operation failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TaskRecordStoreError {
+    #[error("task record {key} cannot be used: {source}")]
+    Unreadable {
+        key: String,
+        source: TaskRecordDecodeError,
+    },
+    #[error("task record {key} holds {found}, not the task it is stored for")]
+    Misplaced { key: String, found: TaskId },
+    #[error("task record store failed while {operation}: {reason}")]
+    Io { operation: String, reason: String },
+}
+
+#[cfg(test)]
+mod tests {
+    use koteli_shared::task::{TaskBudget, TaskState};
+
+    use super::*;
+
+    pub(crate) fn task() -> Task {
+        Task {
+            id: TaskId::new(),
+            description: "fix the parser".into(),
+            kind: "implement".into(),
+            state: TaskState::Running,
+            priority: 100,
+            dependencies: Vec::new(),
+            owner: None,
+            context_refs: Vec::new(),
+            budget: TaskBudget::default(),
+            created_at: Utc::now(),
+            deadline: None,
+            agent_profile: None,
+            tool_permissions: Default::default(),
+            retry_feedback: Vec::new(),
+            brief: Default::default(),
+            session: Some("conversation-1".into()),
+            parent: None,
+        }
+    }
+
+    #[test]
+    fn a_record_round_trips() {
+        let record = TaskRecord::new(task());
+        let decoded = TaskRecord::decode(&record.encode().unwrap()).unwrap();
+        assert_eq!(decoded.task.id, record.task.id);
+        assert_eq!(decoded.task.state, TaskState::Running);
+        assert_eq!(decoded.task.session.as_deref(), Some("conversation-1"));
+    }
+
+    #[test]
+    fn another_version_unknown_fields_and_torn_files_are_refused() {
+        let mut value = serde_json::to_value(TaskRecord::new(task())).unwrap();
+        value["record_version"] = 2.into();
+        assert_eq!(
+            TaskRecord::decode(&serde_json::to_vec(&value).unwrap()).unwrap_err(),
+            TaskRecordDecodeError::UnsupportedVersion(2)
+        );
+
+        value["record_version"] = 1.into();
+        value["resume_hint"] = "later".into();
+        assert!(matches!(
+            TaskRecord::decode(&serde_json::to_vec(&value).unwrap()),
+            Err(TaskRecordDecodeError::Malformed(_))
+        ));
+
+        let bytes = TaskRecord::new(task()).encode().unwrap();
+        assert!(matches!(
+            TaskRecord::decode(&bytes[..bytes.len() / 2]),
+            Err(TaskRecordDecodeError::Malformed(_))
+        ));
+    }
+
+    /// A version 1 record as this build first wrote it. WHY pinned: the
+    /// record embeds `Task`'s serde shape, so a change to `Task` that old
+    /// records no longer decode under must fail here first.
+    const V1_FIXTURE: &str = r#"{"record_version":1,"task":{"id":"00000000-0000-0000-0000-000000000001","description":"fix the parser","kind":"implement","state":"Running","priority":100,"dependencies":[],"owner":null,"context_refs":[],"budget":{"max_tokens":4000,"max_duration_secs":120,"max_retries":3},"created_at":"2026-11-03T00:00:00Z","deadline":null,"agent_profile":null,"tool_permissions":{"write":true,"read":true,"bash":false,"web":true},"session":"conversation-1","brief":{"risk":{"level":"low"}}},"saved_at":"2026-11-03T00:00:05Z"}"#;
+
+    #[test]
+    fn a_version_1_record_still_decodes() {
+        let record = TaskRecord::decode(V1_FIXTURE.as_bytes()).unwrap();
+        assert_eq!(
+            record.task.id.to_string(),
+            "task-00000000-0000-0000-0000-000000000001"
+        );
+        assert_eq!(record.task.state, TaskState::Running);
+        assert_eq!(record.task.session.as_deref(), Some("conversation-1"));
+        assert_eq!(record.saved_at.to_rfc3339(), "2026-11-03T00:00:05+00:00");
+    }
+}

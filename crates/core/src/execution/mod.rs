@@ -1,12 +1,12 @@
 //! Durable execution: the agent lifecycle, execution snapshots, and the store
 //! port that keeps them across restarts (ADR-0014).
 //!
-//! Pure model only. The runtime does not drive it yet; storage adapters live
-//! in `koteli-infrastructure`.
+//! Pure model and ports; storage adapters live in `koteli-infrastructure`.
 
 mod lifecycle;
 mod snapshot;
 mod store;
+mod task_record;
 
 pub use lifecycle::{Lifecycle, LifecycleError, LifecycleState, TransitionCause, check_transition};
 pub use snapshot::{
@@ -14,3 +14,7 @@ pub use snapshot::{
     StateRef,
 };
 pub use store::{ExecutionStore, ExecutionStoreError, StoredSnapshots};
+pub use task_record::{
+    StoredTaskRecords, TASK_RECORD_VERSION, TaskRecord, TaskRecordDecodeError, TaskRecordStore,
+    TaskRecordStoreError,
+};

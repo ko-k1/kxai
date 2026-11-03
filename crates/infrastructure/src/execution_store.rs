@@ -203,21 +203,22 @@ async fn remove_temporary(path: &Path) {
     }
 }
 
-/// Make a rename or removal in `directory` survive a crash.
-#[cfg(unix)]
 async fn sync_directory(directory: &Path) -> Result<(), ExecutionStoreError> {
-    let file = tokio::fs::File::open(directory)
-        .await
-        .map_err(|error| io("opening the store directory", directory, error))?;
-    file.sync_all()
+    sync_dir(directory)
         .await
         .map_err(|error| io("syncing the store directory", directory, error))
+}
+
+/// Make a rename or removal in `directory` survive a crash.
+#[cfg(unix)]
+pub(crate) async fn sync_dir(directory: &Path) -> std::io::Result<()> {
+    tokio::fs::File::open(directory).await?.sync_all().await
 }
 
 /// WHY a no-op: Windows cannot open a directory as a file to sync it, and
 /// NTFS already journals the rename.
 #[cfg(not(unix))]
-async fn sync_directory(_: &Path) -> Result<(), ExecutionStoreError> {
+pub(crate) async fn sync_dir(_: &Path) -> std::io::Result<()> {
     Ok(())
 }
 

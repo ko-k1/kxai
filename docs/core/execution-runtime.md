@@ -12,8 +12,9 @@ reading_order: 14
 Status: **Partial** as of 2026-11-02. The runtime drives each agent's
 lifecycle (`created`, `ready`, `running`, `waiting` on its children, then
 `completed`, `failed`, or `cancelled`), publishes every move, and the daemon
-saves a snapshot per move while the agent runs. Nothing resumes from a
-snapshot yet, so a restart still loses running work. The runtime also
+saves a snapshot per move while the agent runs. Nothing resumes an agent:
+a restart reports each unfinished task as failed, interrupted, and a human
+may retry it (S7a); the interrupted attempt's work is lost. The runtime also
 records where each task's time goes (S1), holds back tasks whose writes
 overlap a running one, and keeps a human's gate answer off the deadline
 (S2a). `suspended` and `resuming` are not used yet.
@@ -73,8 +74,35 @@ runtime owns saves the snapshot after each move and removes it when the
 agent ends, so a slow disk never stalls the runtime. It numbers revisions
 itself, so a failed save is retried at the same revision. `kotelid` sets the
 store to `~/.koteli/runtime/<project-hash>/`; daemons started by tests keep
-snapshots in memory. At start the daemon logs how many snapshots a previous
-run left; they are kept for recovery (S7).
+snapshots in memory. At start the daemon removes the snapshots a previous
+run left, since nothing can resume those agents, and logs how many.
+
+## Task records and restart
+
+With a task store (`Runtime::with_task_store`), the same writer keeps one
+`TaskRecord` per unfinished task: saved when the task is created and each
+time it is dispatched, removed when it completes or fails. The runtime reads
+this from its own events (`TaskCreated`, `TaskStarted`, `TaskCompleted`,
+`TaskFailed`), which every path that registers or ends a task publishes. A
+task the runtime cancels because it is shutting down keeps its record: the
+daemon's stop interrupted it.
+
+`kotelid` keeps them in
+`~/.koteli/runtime/<project-hash>/tasks/task-<uuid>.json`
+(`FileTaskRecordStore`, written like snapshots: synced temporary file,
+rename, directory sync). A record holds `record_version` (1), the task as
+last saved, and `saved_at`; `TaskRecord::decode` reads the version first and
+refuses another version, unknown fields, and torn files. Unreadable records
+are logged and left in place.
+
+At start (`Runtime::with_interrupted_tasks`) each leftover task returns to
+the registry as `Failed` with `TaskError::Interrupted`, publishes
+`TaskFailed`, and loses its record. A task that had been dispatched gets one
+attempt whose outcome is `failed (interrupted)`, with no durations, since
+how long it ran is unknown; one still queued gets none. Nothing runs again
+on its own: no chat turn waits for the task anymore, and its human-gated
+commit would have no one to ask. `task retry` runs it again from the
+beginning. Children of an interrupted coordinator come back the same way.
 
 ## Execution snapshots
 
@@ -128,7 +156,8 @@ durability, which helps none of them:
 | S4 | Workers that may write get `check_change`: the validation's compile check on their edits so far, in the warm slot, five times per attempt ([workflow](workflow.md#worker-change-check)); cargo checks run without credential variables | Current |
 | S5 | Consecutive tool calls declared `Shared` run together, including several delegations in one chat turn; progress routed by call id; tool-call durations ([chat agent](../agents/conversational-agent.md#concurrent-tool-calls)) | Current |
 | S6 | Ordered plan steps, only if S1's numbers show long chains of coupled steps | Future |
-| S7 | R3 and R4: execution slices for the code worker and restart recovery | Future |
+| S7a | Unfinished tasks are recorded; after a restart they return as failed, interrupted, and can be retried; leftover agent snapshots are removed ([task records](#task-records-and-restart)) | Current |
+| S7b | ADR R3 and R4: persist each worker's conversation and edits per model turn so a retry resumes instead of starting over; only if restarts are seen to cut long tasks short | Future |
 
 Later phases of ADR-0014 (unified input messages and deduplication, async
 tool dispatch, agent mailboxes and reports, semantic state references, a

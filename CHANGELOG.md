@@ -14,6 +14,8 @@
   out of `apps/` and `crates/client`.
 
 ### Changed
+- **Leftover agent snapshots are removed at start** instead of kept: nothing can resume those agents,
+  and their tasks return through the task records.
 - **`ToolLoopObserver::on_tool_result` takes the call's duration** as a third argument; implementations
   add it. Calls that ran together report in the order they finished.
 - **A delegation's completion questions wait their turn**: concurrent delegations of one chat turn ask
@@ -37,6 +39,12 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Unfinished tasks survive a daemon restart as interrupted** (S7a): `kotelid` keeps a record of each
+  unfinished task under `~/.koteli/runtime/<project-hash>/tasks/` (new persisted format, task record
+  version 1). At the next start each comes back `Failed` with `TaskError::Interrupted`, a dispatched
+  one with a `failed (interrupted)` attempt, and `task retry` runs it again; nothing re-runs on its
+  own. New `TaskRecord`, `TaskRecordStore`, `FileTaskRecordStore`, `Runtime::with_task_store`,
+  `Runtime::with_interrupted_tasks`, and the `interrupted` failure kind.
 - **Safe tool calls run concurrently** (S5): consecutive calls whose tools declare
   `ToolConcurrency::Shared` (`Tool::concurrency`, default `Exclusive`) run together, at most 8, after
   every call was decided in order; results enter the conversation in the model's order. Reads,

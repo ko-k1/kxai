@@ -79,6 +79,11 @@ pub enum TaskError {
 
     #[error("Task timeout after {0:?}")]
     Timeout(Duration),
+
+    /// The daemon stopped while the task was unfinished; a later start found
+    /// its record. Nothing resumes it: a human may retry it.
+    #[error("Task interrupted: the daemon stopped before it finished; retry it to run it again")]
+    Interrupted,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
