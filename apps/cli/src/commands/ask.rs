@@ -313,6 +313,16 @@ async fn render_turn(
             ChatAgentEvent::ToolError { name, error, .. } if request.stream => {
                 writeln!(err, "✗ {name}: {error}")
             }
+            // WHY shown: a turn waiting out a provider outage can sit for
+            // minutes, and silence reads as a hang.
+            ChatAgentEvent::Retry(status) if request.stream => writeln!(
+                err,
+                "retrying {}/{} in {} · {}",
+                status.attempt,
+                status.max_attempts,
+                super::chat::render::format_retry_delay(status.delay_ms),
+                status.message
+            ),
             ChatAgentEvent::ToolProgress { task_id, text, .. } if request.stream => {
                 writeln!(
                     err,
@@ -533,6 +543,36 @@ mod tests {
             confirmations[0].action,
             ChatConfirmationAction::AllowOnce
         ));
+    }
+
+    #[tokio::test]
+    async fn a_provider_wait_is_shown_on_stderr() {
+        let daemon = ScriptedDaemon::new(vec![
+            ChatAgentEvent::Retry(koteli_protocol::ChatRetryStatus {
+                attempt: 2,
+                max_attempts: 4,
+                delay_ms: 30_000,
+                kind: koteli_shared::error::ProviderErrorKind::RateLimit,
+                message: "model provider unavailable; resuming the turn".into(),
+                reset_partial: true,
+            }),
+            ChatAgentEvent::Token {
+                text: "Done.".into(),
+            },
+            ChatAgentEvent::Done,
+        ]);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+
+        run_ask(&daemon, request(true, true), &mut out, &mut err)
+            .await
+            .unwrap();
+
+        let err = String::from_utf8(err).unwrap();
+        assert!(
+            err.contains("retrying 2/4 in 30s · model provider unavailable; resuming the turn"),
+            "{err}"
+        );
+        assert_eq!(String::from_utf8(out).unwrap(), "Done.\n");
     }
 
     #[tokio::test]
