@@ -6,7 +6,8 @@ use koteli_shared::lifecycle::LifecycleState;
 
 use super::*;
 use crate::execution::{
-    ExecutionSnapshot, ExecutionStore, Lifecycle, TaskRecord, TaskRecordStore, TransitionCause,
+    CheckpointStore, ExecutionSnapshot, ExecutionStore, Lifecycle, TaskRecord, TaskRecordStore,
+    TransitionCause,
 };
 
 /// Snapshots waiting for the writer task; when full, the runtime waits
@@ -24,6 +25,7 @@ pub(super) enum SnapshotCommand {
     Remove(AgentId),
     SaveTask(Box<TaskRecord>),
     RemoveTask(TaskId),
+    RemoveCheckpoint(TaskId),
 }
 
 /// The task that writes snapshots and task records, so a slow disk never
@@ -37,11 +39,12 @@ impl SnapshotWriter {
     pub(super) fn start(
         snapshots: Option<Arc<dyn ExecutionStore>>,
         tasks: Option<Arc<dyn TaskRecordStore>>,
+        checkpoints: Option<Arc<dyn CheckpointStore>>,
     ) -> Self {
         let (tx, rx) = mpsc::channel(SNAPSHOT_CHANNEL_CAPACITY);
         Self {
             tx,
-            task: tokio::spawn(write_snapshots(snapshots, tasks, rx)),
+            task: tokio::spawn(write_snapshots(snapshots, tasks, checkpoints, rx)),
         }
     }
 
@@ -68,10 +71,19 @@ impl SnapshotWriter {
 async fn write_snapshots(
     snapshots: Option<Arc<dyn ExecutionStore>>,
     tasks: Option<Arc<dyn TaskRecordStore>>,
+    checkpoints: Option<Arc<dyn CheckpointStore>>,
     mut rx: mpsc::Receiver<SnapshotCommand>,
 ) {
     let mut saved: HashMap<AgentId, u64> = HashMap::new();
     while let Some(command) = rx.recv().await {
+        if let SnapshotCommand::RemoveCheckpoint(task_id) = command {
+            if let Some(checkpoints) = &checkpoints
+                && let Err(error) = checkpoints.remove(task_id).await
+            {
+                error!(task = %task_id, %error, "worker checkpoint not removed");
+            }
+            continue;
+        }
         match (command, &snapshots, &tasks) {
             (SnapshotCommand::SaveTask(record), _, Some(tasks)) => {
                 if let Err(error) = tasks.save(&record).await {

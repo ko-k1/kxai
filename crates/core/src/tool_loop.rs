@@ -192,6 +192,11 @@ pub trait ToolLoopObserver: Send {
     async fn on_tool_result(&mut self, _call: &ToolCall, _result: &ToolResult, _elapsed: Duration) {
     }
 
+    /// A model turn finished and every one of its tool calls answered:
+    /// `conversation` holds them all, and the loop has spent `tokens`. The
+    /// one point where the turn can be saved and later resumed.
+    async fn after_tool_results(&mut self, _conversation: &Conversation, _tokens: u64) {}
+
     /// Whether consecutive [`ToolConcurrency::Shared`] calls may run
     /// together now. Asked before each call.
     ///
@@ -429,6 +434,9 @@ pub async fn run_tool_loop(
         for message in deferred_user_messages {
             conversation.messages.push(ChatMessage::user(message));
         }
+        observer
+            .after_tool_results(conversation, accumulated_tokens)
+            .await;
 
         let completed_turns = turn + 1;
         if config.max_turns > 0
@@ -1344,6 +1352,9 @@ mod tests {
         concurrent: bool,
         refuse: Option<&'static str>,
         heard: Vec<(String, Duration)>,
+        /// After each completed turn: the role of its last message and the
+        /// tokens spent so far.
+        turns: Vec<(ChatRole, u64)>,
     }
 
     #[async_trait]
@@ -1367,6 +1378,11 @@ mod tests {
             elapsed: Duration,
         ) {
             self.heard.push((call.name.clone(), elapsed));
+        }
+
+        async fn after_tool_results(&mut self, conversation: &Conversation, tokens: u64) {
+            let last = conversation.messages.last().unwrap().role;
+            self.turns.push((last, tokens));
         }
     }
 
@@ -1535,5 +1551,24 @@ mod tests {
         assert!(!flight.started.lock().unwrap().contains(&"b".to_string()));
         let refused = observer.heard.iter().find(|(name, _)| name == "b").unwrap();
         assert_eq!(refused.1, Duration::ZERO);
+    }
+
+    #[tokio::test]
+    async fn a_turn_is_saveable_once_every_tool_call_answered() {
+        let flight = Arc::new(Flight::default());
+        let tools = vec![
+            tool("a", 10, ToolConcurrency::Shared, &flight),
+            tool("b", 10, ToolConcurrency::Exclusive, &flight),
+        ];
+        let mut observer = BatchObserver::default();
+
+        let (results, _) = one_turn(&tools, &["a", "b"], &mut observer).await;
+
+        assert_eq!(results.len(), 2);
+        assert_eq!(
+            observer.turns,
+            [(ChatRole::Tool, 1)],
+            "one completed turn, after both answers, the final reply not counted"
+        );
     }
 }

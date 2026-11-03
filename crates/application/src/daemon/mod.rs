@@ -28,4 +28,4 @@ pub use events::{CursorEvent, EventService, EventServiceError, EventStream, Even
 pub use graph::GraphService;
 pub use provider_health::ProviderHealth;
 pub(crate) use provider_health::{now_rfc3339, record_outcome};
-pub use tasks::{TaskRequest, TaskService, build_task, parse_task_id};
+pub use tasks::{Retried, TaskRequest, TaskService, build_task, parse_task_id};

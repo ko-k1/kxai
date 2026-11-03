@@ -151,7 +151,7 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Concurrent safe tool calls (S5) | 🟢 Done | Consecutive `Shared` calls (reads, searches, web, delegations) run together, at most 8; others run alone. Workers batch only while unsteered. Delegation progress carries its call id; gate questions are asked one at a time; the CLI labels each progress line with its task. |
 | Ordered plan steps (S6) | ⚪ Design | Coupled targets are merged into one step; steps cannot wait for each other. |
 | Tasks survive a restart (S7a) | 🟢 Done | `kotelid` records each task under `~/.koteli/runtime/<project-hash>/tasks/`; the next start lists unfinished ones as failed, interrupted (`task retry` runs them again), and the newest 200 finished ones with their checks and timing. Plans and the event journal are not kept. |
-| Execution slices and resume (S7b) | ⚪ Design | Agents are in-memory futures; an interrupted attempt's conversation and edits are lost, so a retry starts over. |
+| Resume an interrupted worker (S7b) | 🟢 Done | Code workers under `kotelid` checkpoint after each completed turn; `task retry` resumes an interrupted one when its edited files are unchanged, else starts over and says why. Coordinators re-plan; a model or tool call in flight at the stop runs again. Agents are still in-memory futures between turns (no execution slices). |
 | Input messages, deduplication, async tool dispatch, mailboxes, distributed runtime | ⚪ Design | Not planned yet. |
 
 ## Workflow Pipeline (aspirational: docs/core/workflow.md)

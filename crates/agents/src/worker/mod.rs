@@ -99,7 +99,17 @@ impl AgentBehavior for CodeWorkerAgent {
 
         let chat_backend =
             SamplingWorkerBackend::new(self.context.backend.clone(), task.budget.max_tokens);
-        let tracker = ChangeTracker::new(self.context.repository.clone(), &snapshot);
+        let mut tracker = ChangeTracker::new(self.context.repository.clone(), &snapshot);
+        if let Some(resumed) = &self.context.resumed {
+            tracker.restore(&resumed.changes);
+            info!(
+                agent = %agent_id,
+                task = %task.id,
+                turns = resumed.turns,
+                files = resumed.changes.len(),
+                "code worker resumes an interrupted attempt"
+            );
+        }
         let steering = Steering::new(
             agent_id,
             task.id,
@@ -107,8 +117,14 @@ impl AgentBehavior for CodeWorkerAgent {
             mailbox.receiver(),
             mailbox.wait_clock(),
         );
+        let (turns, earlier_tokens) = self
+            .context
+            .resumed
+            .as_ref()
+            .map_or((0, 0), |resumed| (resumed.turns, resumed.tokens_spent));
         let mut observer =
-            WorkerLoopObserver::new(agent_id, task.id, bus.clone(), tracker, steering);
+            WorkerLoopObserver::new(agent_id, task.id, bus.clone(), tracker, steering)
+                .with_checkpoints(self.context.checkpoints.clone(), turns, earlier_tokens);
         let prompts: Vec<String> = conversation
             .messages
             .iter()

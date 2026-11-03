@@ -1,6 +1,6 @@
 # Practical execution: measured waits, warm validation, and pause points
 
-Status: done for now (S1-S5, S7a built; S6 and S7b wait for data) — 2026-11-02. Supersedes the deleted R2 draft.
+Status: done for now (S1-S5, S7a, S7b built; S6 waits for data) — 2026-11-02. Supersedes the deleted R2 draft.
 Builds on ADR-0014 R1 (PR #105, merged). One slice per session; the
 decisions below were all agreed on 2026-11-02.
 
@@ -423,6 +423,25 @@ only if restarts are seen to cut long tasks short.
 Found while building: a graceful stop cancels running tasks, which would
 have removed their records, so a normal restart would still have lost them.
 
+## S7b plan: resume an interrupted worker
+
+Agreed 2026-11-03 ("retry resumes"). Workers checkpoint after each turn
+whose tool calls all answered; `task retry` of an interrupted task resumes
+when every restored file's committed hash still matches, else starts over
+and says why; `--fresh` always starts over. Code workers only.
+
+| Area | Change |
+|---|---|
+| `koteli-core` | `WorkerCheckpoint` v1 and `CheckpointStore`; `after_tool_results` hook; the runtime removes checkpoints on every ending but an interruption, and on a soft-check retry |
+| `koteli-agents` | The worker saves checkpoints; the change tracker restores edits with their original hashes; the input resumes |
+| `koteli-infrastructure` | `FileCheckpointStore` |
+| `koteli-application` | `Resumes` (check at retry, hold for the retry's worker); the factory restores the overlay, handoff, and budget; bootstrap removes stale checkpoints |
+| protocol, client, CLI, kotelid | `RetryTaskParams.fresh`, `TaskRetriedResult.resume`, `task retry --fresh` |
+
+Found while building: the change tracker reads baselines from the overlay,
+so restored edits would have been bound to their own bytes; a soft-check
+retry would have resumed the rejected attempt after a stop.
+
 ## Risks
 
 - A warm slot that disagrees with a cold build would merge broken code: the
@@ -483,3 +502,5 @@ have removed their records, so a normal restart would still have lost them.
   `check_change` use (`task status` shows it); finished tasks keep a record
   with their checks and timing (newest 200) and come back after a restart.
   S7b (resume) is next, on the user's word.
+- 2026-11-03 — S7b built on `feat/resume-interrupted`: worker checkpoints,
+  resume through `task retry` when files are unchanged, `--fresh`, cleanup.

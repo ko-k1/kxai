@@ -6,6 +6,7 @@ mod plan_log;
 mod policy_gateway;
 mod profile_resolver;
 mod repository_scope;
+mod resumes;
 mod reviewer;
 mod spend;
 
@@ -16,6 +17,7 @@ pub use factory::{
 };
 pub use plan_log::{PLAN_LOG_CAPACITY, PlanLog, PlanRecord};
 pub use profile_resolver::ProfileResolutionError;
+pub use resumes::{ResumePlan, Resumes};
 pub use reviewer::{
     REVIEW_WAIT, REVIEWER_PROFILE, ReviewModel, ReviewModels, ReviewSpend, ReviewingPipeline,
 };

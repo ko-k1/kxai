@@ -1,4 +1,5 @@
 pub mod agent_profiles;
+pub mod checkpoint_store;
 pub mod execution_store;
 pub mod model;
 pub mod process;

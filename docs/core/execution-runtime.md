@@ -12,9 +12,10 @@ reading_order: 14
 Status: **Partial** as of 2026-11-02. The runtime drives each agent's
 lifecycle (`created`, `ready`, `running`, `waiting` on its children, then
 `completed`, `failed`, or `cancelled`), publishes every move, and the daemon
-saves a snapshot per move while the agent runs. Nothing resumes an agent:
-a restart reports each unfinished task as failed, interrupted, and a human
-may retry it (S7a); the interrupted attempt's work is lost. The runtime also
+saves a snapshot per move while the agent runs. A restart reports each
+unfinished task as failed, interrupted (S7a); retrying one resumes its code
+worker from its last completed model turn when the files it edited are
+unchanged (S7b). The runtime also
 records where each task's time goes (S1), holds back tasks whose writes
 overlap a running one, and keeps a human's gate answer off the deadline
 (S2a). `suspended` and `resuming` are not used yet.
@@ -106,8 +107,46 @@ show it the same way. A task that had been dispatched gets one
 attempt whose outcome is `failed (interrupted)`, with no durations, since
 how long it ran is unknown; one still queued gets none. Nothing runs again
 on its own: no chat turn waits for the task anymore, and its human-gated
-commit would have no one to ask. `task retry` runs it again from the
-beginning. Children of an interrupted coordinator come back the same way.
+commit would have no one to ask. `task retry` runs it again, resuming it
+when it can ([below](#resuming-an-interrupted-worker)). Children of an
+interrupted coordinator come back the same way.
+
+## Resuming an interrupted worker
+
+Under `kotelid` each code worker saves a `WorkerCheckpoint` after every model
+turn whose tool calls all answered (`ToolLoopObserver::after_tool_results`),
+in `~/.koteli/runtime/<project-hash>/checkpoints/task-<uuid>.json`
+(`FileCheckpointStore`, written like the other files). It holds
+`checkpoint_version` (1), the conversation without its system prompt, the
+files the worker created or modified with the hash each had before (as
+text; a turn with a non-text staged file is not checkpointed), the turns
+and tokens spent, and the files handed to sub-tasks. A model call or tool
+call in flight at the stop is not in it and runs again; worker tools write
+only to the in-memory overlay, so nothing outside ran twice, except that a
+child a `spawn_subtask` started in that turn was interrupted too.
+
+The runtime removes a task's checkpoint when the task ends, unless a daemon
+stop interrupted it (`TaskError::Interrupted`, or shutdown's own
+cancellations), and when an attempt is retried after soft checks, since the
+next attempt starts over with their feedback. At start the daemon removes
+every checkpoint whose task neither is unfinished nor ended interrupted.
+
+`task retry` of an ended task with a checkpoint (`TaskService::retry_task_with`,
+the `fresh` parameter of `retry_task`, `koteli-cli task retry --fresh`):
+
+- reads every restored file's committed bytes; when all still hash as the
+  checkpoint recorded, the retry resumes: its worker's overlay gets the
+  restored files, its handoff ledger the handed-off ones, its budget is what
+  the interrupted attempt left, and its conversation is the checkpoint's
+  plus a note that the daemon restarted and unedited files may have changed;
+- otherwise, or with `fresh`, or when the checkpoint cannot be read, it
+  starts over and drops the checkpoint;
+- answers which it did (`TaskRetriedResult.resume`, e.g. `resuming from turn
+  7 with 3 restored files` or `starting over: src/lib.rs changed since the
+  interruption`).
+
+Only code workers resume: a task that now plans as a coordinator starts
+over, and soft-check retries inside one daemon run stay fresh.
 
 ## Execution snapshots
 
@@ -162,7 +201,7 @@ durability, which helps none of them:
 | S5 | Consecutive tool calls declared `Shared` run together, including several delegations in one chat turn; progress routed by call id; tool-call durations ([chat agent](../agents/conversational-agent.md#concurrent-tool-calls)) | Current |
 | S6 | Ordered plan steps, only if S1's numbers show long chains of coupled steps | Future |
 | S7a | Tasks are recorded; after a restart unfinished ones return as failed, interrupted, and can be retried, and the newest 200 finished ones keep their checks and timing; leftover agent snapshots are removed ([task records](#task-records-and-restart)) | Current |
-| S7b | ADR R3 and R4: persist each worker's conversation and edits per model turn so a retry resumes instead of starting over; only if restarts are seen to cut long tasks short | Future |
+| S7b | Code workers checkpoint their conversation and edits after each completed turn; retrying an interrupted task resumes from it when its files are unchanged (`--fresh` starts over) ([resuming](#resuming-an-interrupted-worker)) | Current |
 
 Later phases of ADR-0014 (unified input messages and deduplication, async
 tool dispatch, agent mailboxes and reports, semantic state references, a

@@ -399,12 +399,13 @@ async fn retry_task(
     state
         .application
         .tasks()
-        .retry_task(task_id)
+        .retry_task_with(task_id, false)
         .await
-        .map(|new_task_id| {
+        .map(|retried| {
             Json(TaskRetriedResult {
                 retried: task_id.to_string(),
-                new_task_id: new_task_id.to_string(),
+                new_task_id: retried.task_id.to_string(),
+                resume: retried.resume,
             })
         })
         .map_err(ApiError::application)

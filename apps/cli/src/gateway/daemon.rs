@@ -144,10 +144,14 @@ impl TaskGateway for DaemonGateway {
             .map_err(map_request_error)
     }
 
-    async fn retry_task(&mut self, task_id: &TaskId) -> CliResult<TaskId> {
+    async fn retry_task(&mut self, task_id: &TaskId, fresh: bool) -> CliResult<super::Retry> {
         self.client
-            .retry_task_as_new(task_id)
+            .retry_task_resuming(task_id, fresh)
             .await
+            .map(|(new_task_id, resume)| super::Retry {
+                new_task_id,
+                resume,
+            })
             .map_err(map_request_error)
     }
 }

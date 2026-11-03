@@ -30,6 +30,7 @@ impl Runtime {
             agent_lifecycles: HashMap::new(),
             execution_store: None,
             task_store: None,
+            checkpoint_store: None,
             previous: Vec::new(),
             stopping: false,
             snapshot_writer: None,
@@ -61,6 +62,13 @@ impl Runtime {
         self
     }
 
+    /// Remove a task's worker checkpoint from `store` when the task ends,
+    /// unless a daemon stop interrupted it.
+    pub fn with_checkpoint_store(mut self, store: Arc<dyn CheckpointStore>) -> Self {
+        self.checkpoint_store = Some(store);
+        self
+    }
+
     /// Restore the task `records` a previous run left when the runtime
     /// starts: finished tasks as they ended, unfinished ones as failed with
     /// [`TaskError::Interrupted`].
@@ -82,11 +90,14 @@ impl Runtime {
     pub async fn run(&mut self) {
         info!("koteli runtime starting");
         if self.snapshot_writer.is_none()
-            && (self.execution_store.is_some() || self.task_store.is_some())
+            && (self.execution_store.is_some()
+                || self.task_store.is_some()
+                || self.checkpoint_store.is_some())
         {
             self.snapshot_writer = Some(agent_lifecycle::SnapshotWriter::start(
                 self.execution_store.clone(),
                 self.task_store.clone(),
+                self.checkpoint_store.clone(),
             ));
         }
         self.restore_previous().await;

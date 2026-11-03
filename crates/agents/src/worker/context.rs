@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use koteli_core::chat::LlmRequestContext;
+use koteli_core::execution::{CheckpointStore, WorkerCheckpoint};
+use koteli_core::handoff::HandoffLedger;
 use koteli_core::model::SamplingBackend;
 use koteli_core::repository::Repository;
 use koteli_core::tool::{ChatMessage, Tool};
@@ -55,6 +57,16 @@ pub struct CodeWorkerInput {
     model: CodeModelContext,
     code_map: Option<String>,
     meter: Option<Arc<TokenMeter>>,
+    checkpoints: Option<Checkpointing>,
+    resume: Option<WorkerCheckpoint>,
+}
+
+/// Where a worker saves its checkpoint after each completed turn.
+#[derive(Clone)]
+pub struct Checkpointing {
+    pub(super) store: Arc<dyn CheckpointStore>,
+    /// The files the worker handed to sub-tasks, saved with each checkpoint.
+    pub(super) handoff: Option<Arc<HandoffLedger>>,
 }
 
 impl CodeWorkerInput {
@@ -73,7 +85,30 @@ impl CodeWorkerInput {
             model,
             code_map: None,
             meter: None,
+            checkpoints: None,
+            resume: None,
         }
+    }
+
+    /// Save a checkpoint in `store` after each completed turn, with the
+    /// files handed off through `handoff`.
+    pub fn with_checkpoints(
+        mut self,
+        store: Arc<dyn CheckpointStore>,
+        handoff: Option<Arc<HandoffLedger>>,
+    ) -> Self {
+        self.checkpoints = Some(Checkpointing { store, handoff });
+        self
+    }
+
+    /// Continue from `checkpoint` instead of starting the task over.
+    ///
+    /// INVARIANT: the caller already staged the checkpoint's files in the
+    /// repository the worker reads, and charged its spent tokens to the
+    /// task's budget.
+    pub fn with_resume(mut self, checkpoint: WorkerCheckpoint) -> Self {
+        self.resume = Some(checkpoint);
+        self
     }
 
     /// Adds a summary of the code around the task's files, such as who calls
@@ -145,6 +180,17 @@ pub struct WorkerContext {
     pub(super) request_context: LlmRequestContext,
     pub(super) loop_config: ToolLoopConfig,
     pub(super) clock: Arc<dyn WorkerClock>,
+    pub(super) checkpoints: Option<Checkpointing>,
+    /// What a resumed worker continues from: its earlier edits, turns, and
+    /// tokens.
+    pub(super) resumed: Option<Resumed>,
+}
+
+/// The parts of a checkpoint a resumed worker carries on with.
+pub(super) struct Resumed {
+    pub(super) changes: Vec<koteli_shared::event::FileChange>,
+    pub(super) turns: u32,
+    pub(super) tokens_spent: u64,
 }
 
 impl WorkerContext {
@@ -163,12 +209,31 @@ impl WorkerContext {
             return Err(CodeWorkerBuildError::ZeroTokenBudget);
         }
 
-        let messages = assemble_context(
-            &input.task,
-            input.repository.as_ref(),
-            input.code_map.as_deref(),
-        )
-        .await?;
+        let (messages, resumed) = match input.resume {
+            Some(checkpoint) => {
+                let mut messages = checkpoint.messages;
+                messages.push(ChatMessage::user(resume_note(checkpoint.files.len())));
+                let resumed = Resumed {
+                    changes: checkpoint
+                        .files
+                        .iter()
+                        .map(|file| file.to_change())
+                        .collect(),
+                    turns: checkpoint.turns,
+                    tokens_spent: checkpoint.tokens_spent,
+                };
+                (messages, Some(resumed))
+            }
+            None => (
+                assemble_context(
+                    &input.task,
+                    input.repository.as_ref(),
+                    input.code_map.as_deref(),
+                )
+                .await?,
+                None,
+            ),
+        };
         let mut loop_config = ToolLoopConfig::new(MAX_TOOL_TURNS)
             .with_max_continuations(MAX_TOOL_TURN_CONTINUATIONS)
             .with_max_total_tokens(input.task.budget.max_tokens);
@@ -191,8 +256,23 @@ impl WorkerContext {
             },
             loop_config,
             clock,
+            checkpoints: input.checkpoints,
+            resumed,
         })
     }
+}
+
+/// What a resumed worker is told before its next turn.
+///
+/// WHY: files it read before the stop may have changed since, and its
+/// restored edits are the only state it can trust.
+fn resume_note(files: usize) -> String {
+    format!(
+        "The daemon restarted while you worked on this task. Your conversation and your \
+         edits so far ({files} file{}) are restored. Files you did not edit may have changed \
+         since you read them: read them again before relying on them. Continue the task.",
+        if files == 1 { "" } else { "s" }
+    )
 }
 
 fn validate_task_shape(task: &Task) -> Result<(), CodeWorkerBuildError> {

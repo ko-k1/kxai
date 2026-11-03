@@ -1,0 +1,247 @@
+//! A file-backed [`CheckpointStore`]: one JSON file per interrupted worker
+//! (ADR-0014, S7b), under `~/.koteli/runtime/<project-hash>/checkpoints/`.
+
+use std::path::{Path, PathBuf};
+
+use async_trait::async_trait;
+use koteli_core::execution::{CheckpointStore, CheckpointStoreError, WorkerCheckpoint};
+use koteli_shared::id::{SnapshotId, TaskId};
+
+use crate::execution_store::{project_runtime_dir, sync_dir};
+
+/// The directory inside a project's runtime directory that holds its
+/// checkpoints.
+pub const CHECKPOINTS_DIR: &str = "checkpoints";
+
+const SUFFIX: &str = ".json";
+
+/// Worker checkpoints stored as files in one directory.
+pub struct FileCheckpointStore {
+    root: PathBuf,
+}
+
+impl FileCheckpointStore {
+    /// A store keeping its files directly in `root`, created on first save.
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    /// The store for `project_root` inside the user's `koteli_home`.
+    pub fn for_project(koteli_home: &Path, project_root: &Path) -> Self {
+        Self::new(project_runtime_dir(koteli_home, project_root).join(CHECKPOINTS_DIR))
+    }
+
+    /// Where this store keeps its files.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn path(&self, task_id: TaskId) -> PathBuf {
+        self.root.join(file_name(task_id))
+    }
+}
+
+#[async_trait]
+impl CheckpointStore for FileCheckpointStore {
+    async fn save(&self, checkpoint: &WorkerCheckpoint) -> Result<(), CheckpointStoreError> {
+        let key = file_name(checkpoint.task_id);
+        let bytes = checkpoint
+            .encode()
+            .map_err(|source| CheckpointStoreError::Unreadable {
+                key: key.clone(),
+                source,
+            })?;
+        tokio::fs::create_dir_all(&self.root)
+            .await
+            .map_err(|error| io("creating the store directory", &self.root, error))?;
+        // INVARIANT: the final name only ever points at a complete, synced
+        // file, so a crash mid-save leaves the previous checkpoint readable.
+        let temporary = self.root.join(format!(".{}.tmp", SnapshotId::new()));
+        if let Err(error) = crate::repository::write_durable(&temporary, &bytes).await {
+            remove_temporary(&temporary).await;
+            return Err(io("writing a checkpoint", &temporary, error));
+        }
+        let path = self.path(checkpoint.task_id);
+        if let Err(error) = tokio::fs::rename(&temporary, &path).await {
+            remove_temporary(&temporary).await;
+            return Err(io("installing a checkpoint", &path, error));
+        }
+        sync_dir(&self.root)
+            .await
+            .map_err(|error| io("syncing the store directory", &self.root, error))
+    }
+
+    async fn load(
+        &self,
+        task_id: TaskId,
+    ) -> Result<Option<WorkerCheckpoint>, CheckpointStoreError> {
+        let key = file_name(task_id);
+        let path = self.path(task_id);
+        let bytes = match tokio::fs::read(&path).await {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(io("reading a checkpoint", &path, error)),
+        };
+        let checkpoint = WorkerCheckpoint::decode(&bytes).map_err(|source| {
+            CheckpointStoreError::Unreadable {
+                key: key.clone(),
+                source,
+            }
+        })?;
+        if checkpoint.task_id != task_id {
+            return Err(CheckpointStoreError::Misplaced {
+                key,
+                found: checkpoint.task_id,
+            });
+        }
+        Ok(Some(checkpoint))
+    }
+
+    async fn task_ids(&self) -> Result<Vec<TaskId>, CheckpointStoreError> {
+        let mut ids = Vec::new();
+        let mut entries = match tokio::fs::read_dir(&self.root).await {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(ids),
+            Err(error) => return Err(io("listing checkpoints", &self.root, error)),
+        };
+        while let Some(entry) = entries
+            .next_entry()
+            .await
+            .map_err(|error| io("listing checkpoints", &self.root, error))?
+        {
+            // WHY: temporaries start with '.' and are never checkpoints.
+            if let Some(task_id) = parse_file_name(&entry.file_name().to_string_lossy()) {
+                ids.push(task_id);
+            }
+        }
+        ids.sort_by_key(|task_id| task_id.0);
+        Ok(ids)
+    }
+
+    async fn remove(&self, task_id: TaskId) -> Result<(), CheckpointStoreError> {
+        let path = self.path(task_id);
+        match tokio::fs::remove_file(&path).await {
+            Ok(()) => sync_dir(&self.root)
+                .await
+                .map_err(|error| io("syncing the store directory", &self.root, error)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(io("removing a checkpoint", &path, error)),
+        }
+    }
+}
+
+fn file_name(task_id: TaskId) -> String {
+    format!("{task_id}{SUFFIX}")
+}
+
+fn parse_file_name(name: &str) -> Option<TaskId> {
+    let stem = name.strip_suffix(SUFFIX)?;
+    if !stem.starts_with("task-") {
+        return None;
+    }
+    let task_id: TaskId = stem.parse().ok()?;
+    // WHY: refuse names that only parse loosely, so one file maps to one id.
+    (file_name(task_id) == name).then_some(task_id)
+}
+
+async fn remove_temporary(path: &Path) {
+    if let Err(error) = tokio::fs::remove_file(path).await
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(path = %path.display(), %error, "could not remove a temporary checkpoint");
+    }
+}
+
+fn io(operation: &str, path: &Path, error: std::io::Error) -> CheckpointStoreError {
+    CheckpointStoreError::Io {
+        operation: format!("{operation} at {}", path.display()),
+        reason: error.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
+    use koteli_core::execution::{CHECKPOINT_VERSION, CheckpointFile};
+    use koteli_core::model::Message;
+
+    use super::*;
+
+    fn checkpoint(task_id: TaskId) -> WorkerCheckpoint {
+        WorkerCheckpoint {
+            checkpoint_version: CHECKPOINT_VERSION,
+            task_id,
+            saved_at: Utc::now(),
+            turns: 2,
+            tokens_spent: 900,
+            messages: vec![Message::user("fix the parser")],
+            files: vec![CheckpointFile {
+                path: "src/lib.rs".into(),
+                old_hash: None,
+                content: "pub fn value() -> u8 { 2 }\n".into(),
+            }],
+            handed_off: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_saved_checkpoint_loads_back_and_is_listed() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FileCheckpointStore::new(directory.path().join("checkpoints"));
+        let saved = checkpoint(TaskId::new());
+        store.save(&saved).await.unwrap();
+        std::fs::write(store.root().join(".partial.tmp"), b"x").unwrap();
+
+        assert_eq!(
+            store.load(saved.task_id).await.unwrap(),
+            Some(saved.clone())
+        );
+        assert_eq!(store.task_ids().await.unwrap(), [saved.task_id]);
+        assert_eq!(store.load(TaskId::new()).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_torn_or_misplaced_checkpoint_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FileCheckpointStore::new(directory.path());
+        let (torn, misplaced) = (TaskId::new(), TaskId::new());
+        std::fs::write(
+            directory.path().join(file_name(torn)),
+            b"{\"checkpoint_version\": 1,",
+        )
+        .unwrap();
+        std::fs::write(
+            directory.path().join(file_name(misplaced)),
+            checkpoint(TaskId::new()).encode().unwrap(),
+        )
+        .unwrap();
+
+        assert!(matches!(
+            store.load(torn).await,
+            Err(CheckpointStoreError::Unreadable { .. })
+        ));
+        assert!(matches!(
+            store.load(misplaced).await,
+            Err(CheckpointStoreError::Misplaced { .. })
+        ));
+        assert_eq!(
+            store.task_ids().await.unwrap().len(),
+            2,
+            "listed even when unreadable"
+        );
+    }
+
+    #[tokio::test]
+    async fn removing_forgets_a_checkpoint_and_tolerates_a_missing_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FileCheckpointStore::for_project(directory.path(), Path::new("/src/project"));
+        let task_id = TaskId::new();
+        store.save(&checkpoint(task_id)).await.unwrap();
+
+        store.remove(task_id).await.unwrap();
+        store.remove(task_id).await.unwrap();
+
+        assert!(store.task_ids().await.unwrap().is_empty());
+        assert!(store.root().ends_with("checkpoints"));
+    }
+}

@@ -59,6 +59,43 @@ impl ChangeTracker {
         }
     }
 
+    /// Stage `changes` restored from a checkpoint, keeping the hashes their
+    /// files had before the interrupted attempt changed them.
+    ///
+    /// WHY: the snapshot a resumed worker starts from already holds the
+    /// restored bytes, so reading the baseline back would bind the change to
+    /// its own content instead of the committed file.
+    pub fn restore(&mut self, changes: &[FileChange]) {
+        for change in changes {
+            let path = PathBuf::from(&change.path);
+            self.baselines.insert(path.clone(), change.old_hash.clone());
+            self.writes.insert(
+                path,
+                PendingWrite {
+                    content: change.new_content.clone(),
+                    old_hash: change.old_hash.clone(),
+                },
+            );
+        }
+    }
+
+    /// The changes staged so far, without ending the tracking.
+    pub fn current_changes(&self) -> Vec<FileChange> {
+        self.writes
+            .iter()
+            .map(|(path, write)| FileChange {
+                path: path.to_string_lossy().replace('\\', "/"),
+                old_hash: write.old_hash.clone(),
+                new_content: write.content.clone(),
+                change_type: if write.old_hash.is_some() {
+                    ChangeType::Modify
+                } else {
+                    ChangeType::Create
+                },
+            })
+            .collect()
+    }
+
     pub async fn file_changes(self) -> Vec<FileChange> {
         self.writes
             .into_iter()

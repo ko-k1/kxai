@@ -39,6 +39,15 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Retrying an interrupted task resumes it** (S7b): under `kotelid` each code worker saves a checkpoint
+  after every completed model turn under `~/.koteli/runtime/<project-hash>/checkpoints/` (new
+  persisted format, worker checkpoint version 1: conversation, staged text files with their original
+  hashes, turns, tokens, handed-off files). `task retry` of an interrupted task resumes the worker from
+  it when the files it edited are unchanged, charging the tokens already spent; otherwise it starts
+  over and says why. `koteli-cli task retry --fresh` (`RetryTaskParams.fresh`) always starts over;
+  `TaskRetriedResult.resume` (optional) carries the note. New `WorkerCheckpoint`, `CheckpointStore`,
+  `FileCheckpointStore`, `ToolLoopObserver::after_tool_results`, `Runtime::with_checkpoint_store`,
+  `Resumes`, `TaskService::retry_task_with`, `DaemonClient::retry_task_resuming`.
 - **Tasks survive a daemon restart** (S7a): `kotelid` keeps a record of each task under
   `~/.koteli/runtime/<project-hash>/tasks/` (new persisted format, task record version 1). At the next
   start each unfinished task comes back `Failed` with `TaskError::Interrupted`, a dispatched one with a
