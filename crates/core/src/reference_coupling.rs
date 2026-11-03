@@ -17,8 +17,9 @@ use crate::task_policy::CallEdge;
 /// other mention must be the whole repository path. Directory targets
 /// (`src/x/`) are never matched: a file under one is not that target.
 ///
-/// A Python, JavaScript/TypeScript, or Rust source also couples to the
-/// targets it imports (see [`imports`]).
+/// A Python, JavaScript/TypeScript, Rust, Go, or C/C++ source also couples
+/// to the targets it imports (see [`imports`]), and Go sources to the other
+/// Go targets of their package directory.
 pub fn references(files: &[(String, String)], targets: &[String]) -> Vec<CallEdge> {
     let mut edges = Vec::new();
     for (source, text) in files {
@@ -67,25 +68,53 @@ fn links(source: &str, text: &str) -> Vec<String> {
 /// Extensions a relative JavaScript/TypeScript specifier may omit.
 const SCRIPT_EXTENSIONS: &[&str] = &[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"];
 
+/// Prefixes tsconfig `paths` and bundlers conventionally map to a source
+/// root (`@/components/x`); what follows is matched as a path ending.
+const SCRIPT_ALIASES: &[&str] = &["@/", "~/", "#/"];
+
+/// C and C++ sources and headers.
+const C_EXTENSIONS: &[&str] = &[
+    ".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx", ".ipp", ".inl",
+];
+
 /// The files a source's imports may resolve to.
 #[derive(Debug, Default)]
 struct Imports {
     /// Repository paths, from relative imports.
     exact: Vec<String>,
-    /// Path endings, from Python absolute imports, whose import roots are
-    /// not known (`src/` layouts, `sys.path`).
+    /// Path endings, from imports whose roots are not known: Python
+    /// absolute imports (`src/` layouts, `sys.path`), C/C++ includes
+    /// (include directories), JavaScript/TypeScript aliases.
     suffixes: Vec<String>,
+    /// Go: the source's own package directory, whose `.go` files share one
+    /// namespace without importing each other.
+    go_package: Option<String>,
+    /// Go import paths; a `.go` target belongs to one when its directory
+    /// ends the path (`example.com/m/internal/p` holds `internal/p/*.go`).
+    go_imports: Vec<String>,
 }
 
 impl Imports {
     fn reach(&self, target: &str) -> bool {
         self.exact.iter().any(|path| path == target)
-            || self.suffixes.iter().any(|suffix| {
-                target == suffix
-                    || target
-                        .strip_suffix(suffix.as_str())
-                        .is_some_and(|head| head.ends_with('/'))
-            })
+            || self
+                .suffixes
+                .iter()
+                .any(|suffix| ends_with_path(target, suffix))
+            || self.go_reach(target)
+    }
+
+    fn go_reach(&self, target: &str) -> bool {
+        let Some(name) = target.strip_suffix(".go") else {
+            return false;
+        };
+        let directory = name.rsplit_once('/').map_or("", |(directory, _)| directory);
+        self.go_package.as_deref() == Some(directory)
+            || (!directory.is_empty()
+                && self
+                    .go_imports
+                    .iter()
+                    .any(|import| ends_with_path(import, directory)))
     }
 
     /// A Python module `base` (a path without extension): its file and its
@@ -117,6 +146,19 @@ fn imports(source: &str, text: &str) -> Imports {
         }
     } else if SCRIPT_EXTENSIONS.iter().any(|ext| source.ends_with(ext)) {
         for specifier in script_specifiers(text) {
+            if let Some(aliased) = SCRIPT_ALIASES
+                .iter()
+                .find_map(|alias| specifier.strip_prefix(alias))
+                .and_then(normalize)
+                .filter(|path| !path.is_empty())
+            {
+                for ext in SCRIPT_EXTENSIONS {
+                    imports.suffixes.push(format!("{aliased}{ext}"));
+                    imports.suffixes.push(format!("{aliased}/index{ext}"));
+                }
+                imports.suffixes.push(aliased);
+                continue;
+            }
             if !(specifier.starts_with("./") || specifier.starts_with("../")) {
                 continue;
             }
@@ -131,8 +173,80 @@ fn imports(source: &str, text: &str) -> Imports {
         }
     } else if source.ends_with(".rs") {
         rust_paths(source, text, &mut imports);
+    } else if source.ends_with(".go") {
+        imports.go_package = Some(directory.to_owned());
+        imports.go_imports = go_imports(text);
+    } else if C_EXTENSIONS.iter().any(|ext| source.ends_with(ext)) {
+        for included in c_includes(text) {
+            if let Some(path) = normalize(&join(directory, included)) {
+                imports.exact.push(path);
+            }
+            if let Some(path) = normalize(included).filter(|path| !path.is_empty()) {
+                imports.suffixes.push(path);
+            }
+        }
     }
     imports
+}
+
+/// Whether `path` is `ending` or ends with `/` and then `ending`.
+fn ends_with_path(path: &str, ending: &str) -> bool {
+    path == ending
+        || path
+            .strip_suffix(ending)
+            .is_some_and(|head| head.ends_with('/'))
+}
+
+/// The paths a Go source imports, from `import "p"`, `import alias "p"`, and
+/// `import ( … )` blocks.
+fn go_imports(text: &str) -> Vec<String> {
+    // Every quoted string: a block may hold several on one line
+    // (`import ("a"; "b")`).
+    let quoted = |line: &str| -> Vec<String> {
+        line.split('"')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_owned)
+            .collect()
+    };
+    let mut paths = Vec::new();
+    let mut in_block = false;
+    for line in text.lines().map(str::trim) {
+        if in_block {
+            if line.starts_with(')') {
+                in_block = false;
+            } else {
+                paths.extend(quoted(line));
+            }
+        } else if let Some(rest) = line.strip_prefix("import") {
+            // WHY the next character: `importer := …` is no import.
+            if !rest.starts_with([' ', '\t', '"', '(']) {
+                continue;
+            }
+            let rest = rest.trim_start();
+            match rest.strip_prefix('(') {
+                Some(block) => {
+                    in_block = !block.contains(')');
+                    paths.extend(quoted(block));
+                }
+                None => paths.extend(quoted(rest)),
+            }
+        }
+    }
+    paths
+}
+
+/// The quoted paths of a C/C++ source's `#include "…"` lines; `<…>`
+/// includes name system or library headers, never a target.
+fn c_includes(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter_map(|line| {
+            let rest = line.trim_start().strip_prefix('#')?.trim_start();
+            let rest = rest.strip_prefix("include")?.trim_start();
+            let rest = rest.strip_prefix('"')?;
+            rest.split_once('"').map(|(path, _)| path)
+        })
+        .collect()
 }
 
 /// The module files a Rust source's `crate::`, `super::`, and `self::`
@@ -524,6 +638,117 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn script_aliases_and_type_only_imports_couple_too() {
+        let targets = [
+            "web/src/components/Button.tsx",
+            "web/src/lib/api/index.ts",
+            "web/src/types.ts",
+            "web/src/app.ts",
+        ];
+        let cases: &[(&str, &[&str])] = &[
+            (
+                "import { Button } from '@/components/Button';",
+                &["web/src/components/Button.tsx"],
+            ),
+            (
+                "import api from \"~/lib/api\";",
+                &["web/src/lib/api/index.ts"],
+            ),
+            (
+                "import { x } from '#/lib/api'",
+                &["web/src/lib/api/index.ts"],
+            ),
+            ("import type { Id } from './types';", &["web/src/types.ts"]),
+            ("import x from '@scope/components/Button';", &[]),
+            ("import x from '@/';", &[]),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(
+                imported_targets("web/src/app.ts", text, &targets),
+                *expected,
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn go_files_couple_within_their_package_and_to_the_packages_they_import() {
+        let targets = [
+            "internal/parser/lexer.go",
+            "internal/parser/parser_test.go",
+            "internal/ast/node.go",
+            "cmd/tool/main.go",
+            "internal/http/client.go",
+            "internal/parser/README.md",
+        ];
+        let cases: &[(&str, &[&str])] = &[
+            (
+                "package main\n\nimport \"example.com/m/internal/ast\"\n",
+                &["internal/ast/node.go"],
+            ),
+            (
+                "package main\n\nimport (\n\t\"fmt\"\n\tp \"example.com/m/internal/parser\"\n)\n",
+                &["internal/parser/lexer.go", "internal/parser/parser_test.go"],
+            ),
+            (
+                "package main\n\nimport (\"strings\"; \"example.com/m/internal/ast\")\n",
+                &["internal/ast/node.go"],
+            ),
+            ("package main\n\nfunc main() { importer := 1 }\n", &[]),
+        ];
+        for (text, expected) in cases {
+            let mut found = imported_targets("cmd/tool/main.go", text, &targets);
+            let mut expected: Vec<String> = expected.iter().map(|path| (*path).into()).collect();
+            found.sort();
+            expected.sort();
+            assert_eq!(found, expected, "{text}");
+        }
+        let mut same_package =
+            imported_targets("internal/parser/lexer.go", "package parser\n", &targets);
+        same_package.sort();
+        assert_eq!(
+            same_package,
+            ["internal/parser/parser_test.go"],
+            "one package's files share its names without importing"
+        );
+        assert!(
+            imported_targets("cmd/tool/main.go", "import \"net/http\"\n", &targets).is_empty(),
+            "the standard library's path does not end with internal/http"
+        );
+    }
+
+    #[test]
+    fn c_quoted_includes_couple_and_system_includes_do_not() {
+        let targets = [
+            "src/net/socket.h",
+            "src/net/socket.c",
+            "include/util/str.hpp",
+            "src/main.cpp",
+        ];
+        let cases: &[(&str, &[&str])] = &[
+            ("#include \"net/socket.h\"\n", &["src/net/socket.h"]),
+            (
+                "#  include \"../include/util/str.hpp\"\n",
+                &["include/util/str.hpp"],
+            ),
+            ("#include \"util/str.hpp\"\n", &["include/util/str.hpp"]),
+            ("#include <util/str.hpp>\n#include <stdio.h>\n", &[]),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(
+                imported_targets("src/main.cpp", text, &targets),
+                *expected,
+                "{text}"
+            );
+        }
+        assert_eq!(
+            imported_targets("src/net/socket.c", "#include \"socket.h\"\n", &targets),
+            ["src/net/socket.h"],
+            "a header next to its source resolves from the source's directory"
+        );
     }
 
     #[test]

@@ -1023,6 +1023,76 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn go_packages_and_c_includes_keep_their_files_in_one_step() {
+        let files = [
+            (
+                "cmd/tool/main.go",
+                "package main\n\nimport \"example.com/m/internal/parser\"\n\nfunc main() { parser.Parse() }\n",
+            ),
+            (
+                "internal/parser/parse.go",
+                "package parser\n\nfunc Parse() { lex() }\n",
+            ),
+            (
+                "internal/parser/lex.go",
+                "package parser\n\nfunc lex() {}\n",
+            ),
+            (
+                "src/net/socket.c",
+                "#include \"socket.h\"\nint open_socket(void) { return 0; }\n",
+            ),
+            ("src/net/socket.h", "int open_socket(void);\n"),
+            ("tools/report.go", "package tools\n\nfunc Report() {}\n"),
+        ];
+        let repository = Arc::new(InMemoryRepository::new());
+        for (path, contents) in files {
+            repository
+                .write_file(Path::new(path), contents.as_bytes())
+                .await
+                .unwrap();
+        }
+        let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(OfflineBackend),
+            repository,
+            "offline".into(),
+            "mock".into(),
+            None,
+            None,
+            HashMap::new(),
+        );
+
+        let task = task(&files.map(|(path, _)| path));
+        let (plan, _, references) = factory.execution_plan(&task).await;
+
+        let steps: Vec<Vec<&str>> = plan
+            .steps
+            .iter()
+            .map(|step| step.writes.iter().map(String::as_str).collect())
+            .collect();
+        let step_of = |path: &str| steps.iter().position(|step| step.contains(&path));
+        assert_eq!(
+            step_of("cmd/tool/main.go"),
+            step_of("internal/parser/parse.go"),
+            "{steps:?} {references:?}"
+        );
+        assert_eq!(
+            step_of("internal/parser/parse.go"),
+            step_of("internal/parser/lex.go"),
+            "{steps:?}"
+        );
+        assert_eq!(
+            step_of("src/net/socket.c"),
+            step_of("src/net/socket.h"),
+            "{steps:?}"
+        );
+        assert_ne!(
+            step_of("tools/report.go"),
+            step_of("cmd/tool/main.go"),
+            "an unrelated package keeps its own step: {steps:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn the_gateway_groups_targets_the_code_graph_cannot_couple() {
         use super::super::policy_gateway::tests::{GROUPED, ScriptedBackend};
         use koteli_core::task_policy::PolicyReason;

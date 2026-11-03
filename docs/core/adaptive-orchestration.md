@@ -278,8 +278,20 @@ not model quality. Run it with
   `a/b.py` or `a/b/__init__.py`, since the import roots are unknown — and
   in a `.js`/`.jsx`/`.mjs`/`.cjs`/`.ts`/`.tsx` file a relative specifier
   (`./`, `../`) in `import`/`export … from`, `require(…)`, or `import(…)`,
-  resolved with those extensions and `index` files; package names are
-  ignored. In a `.rs` file, every `crate::`, `super::`, and `self::` path,
+  resolved with those extensions and `index` files; an alias specifier
+  starting `@/`, `~/`, or `#/` (the usual `tsconfig` `paths` and bundler
+  roots) matches any target ending in what follows, with the same
+  extensions, without reading `tsconfig`; package names (`react`,
+  `@scope/pkg`) are ignored. Type-only imports (`import type … from`)
+  couple like any other. In a `.go` file, the other `.go` targets of its own
+  directory couple (one package shares its names without importing), and
+  each imported path (`import "p"`, aliased, or in `import ( … )` blocks)
+  couples to the `.go` targets of a directory that ends that path
+  (`example.com/m/internal/parser` holds `internal/parser/*.go`). In a C or
+  C++ file (`.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hh`, `.hpp`, `.hxx`,
+  `.ipp`, `.inl`), each `#include "a/b.h"` couples to the target at that
+  path from the file's directory or any target ending in `a/b.h`, since the
+  include directories are unknown; `<…>` includes are ignored. In a `.rs` file, every `crate::`, `super::`, and `self::` path,
   in `use` items (nested `{…}` groups too) and in code, couples to the
   module files it may name: each prefix of the path as `a.rs` or
   `a/mod.rs`, plus the base module's own file (`lib.rs`/`main.rs` at the
@@ -293,8 +305,8 @@ not model quality. Run it with
   proves nothing — so the coupling stays incomplete and the gateway is
   still asked, unless the references already put every target in one
   group. Not covered: Rust paths through other crates of a workspace or
-  `use` renames re-exported elsewhere, imports in other languages, and path
-  aliases (`tsconfig` paths, `sys.path`).
+  `use` renames re-exported elsewhere, imports in other languages (Java,
+  C#, Ruby, …), aliases other than `@/`, `~/`, and `#/`, and `sys.path`.
 - **LLM gateway (AO2b)** — when a decision is unresolved and the task has at
   most 12 targets, `ApplicationBehaviorFactory` asks the task's own model one
   question (`crates/application/src/agent/policy_gateway.rs`): which targets
