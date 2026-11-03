@@ -39,6 +39,12 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **A provider outage no longer costs the attempt's progress**: a worker whose model provider stays
+  unavailable after the HTTP client's retries (rate limited, overloaded, unreachable, timed out, not
+  ready; `LLMError::is_provider_unavailable`) fails with the typed `SystemError::LLM` and the new
+  `provider` failure kind instead of `agent`. Its checkpoint is kept, so `task retry` resumes it from
+  the last completed turn, and the delegation report tells the chat model so. Auth, quota, and
+  invalid-request errors still fail as the agent's.
 - **Retrying an interrupted task resumes it** (S7b): under `kotelid` each code worker saves a checkpoint
   after every completed model turn under `~/.koteli/runtime/<project-hash>/checkpoints/` (new
   persisted format, worker checkpoint version 1: conversation, staged text files with their original

@@ -68,6 +68,9 @@ pub enum FailureKind {
     Commit,
     /// The daemon stopped while the attempt ran.
     Interrupted,
+    /// The model provider was unavailable for now (rate limited,
+    /// overloaded, unreachable), after the client's own retries.
+    Provider,
     /// Anything else, including broken runtime invariants.
     Internal,
 }
@@ -83,6 +86,7 @@ impl FailureKind {
                 Self::Deadline
             }
             SystemError::Task(TaskError::BudgetExceeded { .. }) => Self::Budget,
+            SystemError::LLM(error) if error.is_provider_unavailable() => Self::Provider,
             SystemError::Agent(_) | SystemError::LLM(_) | SystemError::Capability(_) => Self::Agent,
             SystemError::Repository(_) => Self::Commit,
             SystemError::Task(TaskError::Interrupted) => Self::Interrupted,
@@ -193,6 +197,26 @@ mod tests {
             (
                 SystemError::Task(TaskError::Interrupted),
                 FailureKind::Interrupted,
+            ),
+            (
+                SystemError::LLM(koteli_shared::error::LLMError::provider_error(
+                    "inferx",
+                    koteli_shared::error::ProviderErrorKind::RateLimit,
+                    Some(429),
+                    None,
+                    "all replicas at capacity",
+                )),
+                FailureKind::Provider,
+            ),
+            (
+                SystemError::LLM(koteli_shared::error::LLMError::provider_error(
+                    "inferx",
+                    koteli_shared::error::ProviderErrorKind::Auth,
+                    Some(401),
+                    None,
+                    "bad key",
+                )),
+                FailureKind::Agent,
             ),
             (
                 SystemError::Agent(AgentError::SpawnFailed("no model".into())),

@@ -370,6 +370,50 @@ async fn a_failed_task_is_an_error_carrying_its_reason_and_committing_nothing() 
 }
 
 #[tokio::test]
+async fn a_provider_outage_reads_as_resumable_not_as_a_bad_change() {
+    let unavailable = harness(vec![reading(TaskState::Failed)], |task_id| {
+        vec![(
+            Event::TaskFailed(
+                task_id,
+                SystemError::LLM(koteli_shared::error::LLMError::provider_error(
+                    "inferx",
+                    koteli_shared::error::ProviderErrorKind::RateLimit,
+                    Some(429),
+                    None,
+                    "all replicas at capacity",
+                )),
+            ),
+            None,
+        )]
+    });
+
+    let ToolResult::Error(text) = unavailable
+        .tool
+        .call(call_args(json!(["src/lib.rs"])))
+        .await
+    else {
+        panic!("a failed task is an error");
+    };
+    assert!(text.contains("model provider was unavailable"), "{text}");
+    assert!(text.contains("koteli-cli task retry task-"), "{text}");
+
+    // Any other failure says nothing about resuming.
+    let other = harness(vec![reading(TaskState::Failed)], |task_id| {
+        vec![(
+            Event::TaskFailed(
+                task_id,
+                SystemError::Task(TaskError::Timeout(std::time::Duration::from_secs(1))),
+            ),
+            None,
+        )]
+    });
+    let ToolResult::Error(text) = other.tool.call(call_args(json!(["src/lib.rs"]))).await else {
+        panic!("a failed task is an error");
+    };
+    assert!(!text.contains("model provider was unavailable"), "{text}");
+}
+
+#[tokio::test]
 async fn a_failed_split_task_names_the_sub_tasks_that_merged_with_all_their_targets() {
     let (merged, failed) = (TaskId::new(), TaskId::new());
     let coordinator = AgentId::new();
