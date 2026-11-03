@@ -51,6 +51,9 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **`GET /metrics`** on `kotelid`'s loopback HTTP port: uptime, events, tasks by state, the tasks'
+  model calls, tool calls, tokens and cost, and agents by state in the Prometheus text format,
+  behind the daemon's token like the rest of the API.
 - **Chat `/undo` survives a daemon restart**: `kotelid` writes each undo record to
   `~/.koteli/runtime/<project-hash>/undo/` (a new file format, version 1) and loads it at start, within the same
   bounds (20 per conversation, 64 MiB), so a reopened TUI session can still take back a turn's files. The files

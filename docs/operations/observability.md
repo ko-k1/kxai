@@ -59,6 +59,33 @@ IDs, prompt/completion tokens, latency, reasoning text, decision, and
 confidence — enabling post-mortems, training data, cost attribution, and
 quality scoring.
 
+## Metrics endpoint
+
+Current. `kotelid` serves `GET /metrics` on its loopback HTTP port in the
+Prometheus text exposition format 0.0.4. Like the rest of the HTTP API it needs
+the daemon's client token: a scrape sends it as a bearer credential
+(`authorization.credentials_file` pointing at
+`~/.koteli/auth/<tcp-port>.token`; the token changes on every daemon start).
+
+| Metric | Type | What it is |
+|---|---|---|
+| `koteli_uptime_seconds` | gauge | Seconds since the daemon started |
+| `koteli_events_total` | counter | Events journaled: the next event's cursor |
+| `koteli_event_subscribers` | gauge | Open event subscriptions |
+| `koteli_tasks{state}` | gauge | Tasks the daemon holds, one sample per task state |
+| `koteli_task_model_calls` | gauge | Model calls of every task's attempts |
+| `koteli_task_tool_calls` | gauge | Tool calls of every task's attempts |
+| `koteli_task_tokens{kind}` | gauge | Tokens by `input` (cached and cache-write included), `output`, `cached_input`, `cache_write`, `reasoning`, `gateway`, `review` |
+| `koteli_task_cost_usd` | gauge | What the tasks cost at the configured prices; absent without prices |
+| `koteli_task_unpriced_tokens` | gauge | Tokens no price covered; absent without prices |
+| `koteli_agents{state}` | gauge | Agents in the daemon's graph by `thinking`, `tool_calling`, `completed`, `failed` |
+
+Task totals are gauges over the tasks the daemon holds, so they include the
+finished tasks a previous run recorded and may start above zero; a chat
+turn's own model calls are not in them. `koteli_agents` counts the graph's
+at most 256 agents, the oldest dropped first. There are no latency
+histograms or per-model series yet.
+
 ## Metrics Collection (Future)
 
 Per agent: token usage, phased latency, success/failure rate, retry count,

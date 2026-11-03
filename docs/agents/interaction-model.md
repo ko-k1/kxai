@@ -406,6 +406,7 @@ connection; `koteli-client` does this itself, reading the token from
 | GET | `/api/status` | Running/queued tasks, event count, uptime |
 | GET | `/api/events` | SSE event stream |
 | GET | `/api/openapi.json` | This API's OpenAPI 3.1 document |
+| GET | `/metrics` | Daemon metrics in the Prometheus text format ([observability](../operations/observability.md#metrics-endpoint)) |
 | GET | `/healthz` | Liveness probe; `200 ok`, no token needed |
 
 The OpenAPI document's source is
