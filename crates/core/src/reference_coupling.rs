@@ -36,12 +36,157 @@ pub struct RustCrate {
     /// it, when `name` is a rename in that crate's `Cargo.toml`
     /// (`alias = { package = "…" }`); `None` when every source may.
     pub only_in: Option<String>,
+    /// What its root (`lib.rs`) re-exports ([`rust_exports`]).
+    pub exports: Vec<RustExport>,
+}
+
+/// One item a crate root re-exports: `pub use a::B as C;` or `pub use a::*;`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RustExport {
+    /// The name paths through the root use (`C`); `None` for a glob.
+    pub name: Option<String>,
+    /// Where it comes from, in segments from the crate root: `[a, B]`, or
+    /// the glob's module `[a]`.
+    pub path: Vec<String>,
+}
+
+/// The `pub use` items of a crate root's text, `self::` and `crate::`
+/// dropped; `pub(crate) use` and `super::` paths are no exports.
+///
+/// WHY: a crate's public items mostly live in modules its root re-exports
+/// (`pub use task::*`), so `krate::TaskUsage` names `task.rs`, not the root.
+pub fn rust_exports(root: &str) -> Vec<RustExport> {
+    let mut exports = Vec::new();
+    for (at, _) in root.match_indices("pub use ") {
+        let before = root[..at].chars().next_back();
+        if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            continue;
+        }
+        let rest = &root[at + "pub use ".len()..];
+        let item = rest.split(';').next().unwrap_or(rest);
+        let item = item.trim_start().trim_start_matches("::");
+        let item = item
+            .strip_prefix("self::")
+            .or_else(|| item.strip_prefix("crate::"))
+            .unwrap_or(item);
+        if item.starts_with("super::") {
+            continue;
+        }
+        use_leaves(item, &[], &mut exports);
+    }
+    exports
+}
+
+/// The leaves of a `use` tree after `prefix`, with their names: `a::B as C`
+/// is `C` from `[a, B]`, `a::*` a glob of `[a]`, `a::{self}` `a` itself.
+fn use_leaves(text: &str, prefix: &[String], exports: &mut Vec<RustExport>) {
+    let mut path = prefix.to_vec();
+    let mut rest = text.trim_start();
+    loop {
+        if let Some(group) = rest.strip_prefix('{') {
+            for item in split_group(group) {
+                use_leaves(item, &path, exports);
+            }
+            return;
+        }
+        if rest.starts_with('*') {
+            if !path.is_empty() {
+                exports.push(RustExport { name: None, path });
+            }
+            return;
+        }
+        let ident: String = rest
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        if ident.is_empty() {
+            return;
+        }
+        rest = &rest[ident.len()..];
+        if ident != "self" {
+            path.push(ident);
+        }
+        match rest.strip_prefix("::") {
+            Some(next) => rest = next.trim_start(),
+            None => break,
+        }
+    }
+    let alias = rest
+        .trim_start()
+        .strip_prefix("as")
+        .filter(|tail| tail.starts_with(char::is_whitespace))
+        .map(|tail| {
+            tail.trim_start()
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect::<String>()
+        })
+        .filter(|alias| !alias.is_empty() && alias != "_");
+    let name = alias.or_else(|| path.last().cloned());
+    if name.is_some() {
+        exports.push(RustExport { name, path });
+    }
+}
+
+/// Whether `text` declares a public item called `name` at the start of a
+/// line (`pub struct name`, `pub const fn name`, `pub(crate) enum name`).
+fn declares_pub(text: &str, name: &str) -> bool {
+    const KINDS: &[&str] = &[
+        "struct", "enum", "fn", "trait", "type", "const", "static", "mod", "union",
+    ];
+    text.lines().any(|line| {
+        let words: Vec<&str> = line
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .filter(|word| !word.is_empty())
+            .collect();
+        words.first() == Some(&"pub")
+            && words
+                .windows(2)
+                .any(|pair| KINDS.contains(&pair[0]) && pair[1] == name)
+    })
+}
+
+/// What `name`, read through a crate root at `base`, reaches by the root's
+/// `exports`: a named export's module files, or a glob's module file when
+/// that file is among `files` and declares `name`.
+fn reexported(
+    base: &str,
+    name: &str,
+    exports: &[RustExport],
+    files: &[(String, String)],
+    imports: &mut Imports,
+) {
+    for export in exports {
+        match &export.name {
+            Some(exported) if exported == name => {
+                for depth in 1..=export.path.len() {
+                    let module = join(base, &export.path[..depth].join("/"));
+                    imports.exact.push(format!("{module}.rs"));
+                    imports.exact.push(format!("{module}/mod.rs"));
+                }
+            }
+            None => {
+                let module = join(base, &export.path.join("/"));
+                for file in [format!("{module}.rs"), format!("{module}/mod.rs")] {
+                    let declares = files
+                        .iter()
+                        .any(|(path, text)| *path == file && declares_pub(text, name));
+                    if declares {
+                        imports.exact.push(file);
+                    }
+                }
+            }
+            Some(_) => {}
+        }
+    }
 }
 
 /// [`references`], with Rust paths through the workspace `crates` too: in
 /// any `.rs` source, `<name>::a::B` resolves as `crate::a::B` does in that
 /// crate. A renamed crate ([`RustCrate::only_in`]) resolves only in the
-/// sources of the crate that renamed it.
+/// sources of the crate that renamed it. A name the crate root re-exports
+/// ([`RustCrate::exports`]) resolves to where it comes from; a glob's
+/// module counts only when it is among `files` and declares the name.
 pub fn references_in(
     files: &[(String, String)],
     targets: &[String],
@@ -50,7 +195,7 @@ pub fn references_in(
     let mut edges = Vec::new();
     for (source, text) in files {
         let linked = links(source, text);
-        let imported = imports(source, text, crates);
+        let imported = imports(source, text, crates, files);
         for target in targets {
             if target == source || target.ends_with('/') {
                 continue;
@@ -187,7 +332,7 @@ impl Imports {
 ///
 /// WHY a scan, not a parser: an import inside a comment or string couples
 /// too, which costs parallelism, never a broken split.
-fn imports(source: &str, text: &str, crates: &[RustCrate]) -> Imports {
+fn imports(source: &str, text: &str, crates: &[RustCrate], files: &[(String, String)]) -> Imports {
     let mut imports = Imports::default();
     let directory = source
         .rsplit_once('/')
@@ -224,7 +369,7 @@ fn imports(source: &str, text: &str, crates: &[RustCrate]) -> Imports {
             }
         }
     } else if source.ends_with(".rs") {
-        rust_paths(source, text, crates, &mut imports);
+        rust_paths(source, text, crates, files, &mut imports);
     } else if source.ends_with(".go") {
         imports.go_package = Some(directory.to_owned());
         imports.go_imports = go_imports(text);
@@ -410,15 +555,28 @@ fn c_includes(text: &str) -> Vec<&str> {
 /// that could not compile without each other. Every prefix of a path counts
 /// as a module (`crate::a::B` reaches `a.rs` and `a/B.rs`): an item named
 /// like a file couples needlessly, which costs parallelism, never a split.
-fn rust_paths(source: &str, text: &str, crates: &[RustCrate], imports: &mut Imports) {
+fn rust_paths(
+    source: &str,
+    text: &str,
+    crates: &[RustCrate],
+    files: &[(String, String)],
+    imports: &mut Imports,
+) {
     let Some(modules) = RustModules::of(source) else {
         return;
     };
-    // (keyword, base directory, whether the base is a crate root)
-    let mut roots = vec![
-        ("crate::".to_owned(), modules.crate_root.clone(), true),
-        ("self::".to_owned(), modules.children.clone(), false),
-        ("super::".to_owned(), modules.parent.clone(), false),
+    // What this source's own crate root re-exports, for `crate::X` and a
+    // `super::X` or `self::X` that lands on the root.
+    let own_exports: &[RustExport] = crates
+        .iter()
+        .find(|krate| krate.only_in.is_none() && krate.src == modules.crate_root)
+        .map_or(&[], |krate| &krate.exports);
+    // (keyword, base directory, whether the base is a crate root, the
+    // root's exports when it is another crate's)
+    let mut roots: Vec<(String, String, bool, Option<&[RustExport]>)> = vec![
+        ("crate::".to_owned(), modules.crate_root.clone(), true, None),
+        ("self::".to_owned(), modules.children.clone(), false, None),
+        ("super::".to_owned(), modules.parent.clone(), false, None),
     ];
     roots.extend(
         crates
@@ -430,9 +588,16 @@ fn rust_paths(source: &str, text: &str, crates: &[RustCrate], imports: &mut Impo
                     .as_ref()
                     .is_none_or(|user| *user == modules.crate_root)
             })
-            .map(|krate| (format!("{}::", krate.name), krate.src.clone(), true)),
+            .map(|krate| {
+                (
+                    format!("{}::", krate.name),
+                    krate.src.clone(),
+                    true,
+                    Some(krate.exports.as_slice()),
+                )
+            }),
     );
-    for (keyword, base, is_root) in &roots {
+    for (keyword, base, is_root, exports) in &roots {
         let (keyword, base) = (keyword.as_str(), base.as_str());
         for (at, _) in text.match_indices(keyword) {
             // WHY: `my_crate::` and `myself::` are other names.
@@ -457,11 +622,19 @@ fn rust_paths(source: &str, text: &str, crates: &[RustCrate], imports: &mut Impo
                 imports.exact.push(join(&base, "lib.rs"));
                 imports.exact.push(join(&base, "main.rs"));
             }
+            let exports = match exports {
+                Some(exports) => *exports,
+                None if base == modules.crate_root => own_exports,
+                None => &[],
+            };
             for path in rust_use_tree(rest) {
                 for depth in 1..=path.len() {
                     let module = join(&base, &path[..depth].join("/"));
                     imports.exact.push(format!("{module}.rs"));
                     imports.exact.push(format!("{module}/mod.rs"));
+                }
+                if let Some(first) = path.first() {
+                    reexported(&base, first, exports, files, imports);
                 }
             }
         }
@@ -1116,11 +1289,13 @@ mod tests {
                 name: "koteli_core".into(),
                 src: "crates/core/src".into(),
                 only_in: None,
+                exports: Vec::new(),
             },
             RustCrate {
                 name: "koteli_protocol".into(),
                 src: "crates/protocol/src".into(),
                 only_in: None,
+                exports: Vec::new(),
             },
         ];
         let callees = |text: &str| {
@@ -1182,11 +1357,13 @@ mod tests {
                 name: "koteli_core".into(),
                 src: "crates/core/src".into(),
                 only_in: None,
+                exports: Vec::new(),
             },
             RustCrate {
                 name: "core".into(),
                 src: "crates/core/src".into(),
                 only_in: Some("crates/application/src".into()),
+                exports: Vec::new(),
             },
         ];
         let callees = |source: &str, text: &str| {
@@ -1216,6 +1393,95 @@ mod tests {
                 "use koteli_core::usage::PriceTable;"
             ),
             ["crates/core/src/lib.rs", "crates/core/src/usage.rs"]
+        );
+    }
+
+    #[test]
+    fn crate_root_exports_are_named_aliased_and_globbed() {
+        let root = "pub mod task;\nmod hidden;\npub use task::*;\npub use self::status::{Health as State, Probe, self};\npub use crate::error::Error;\npub(crate) use hidden::Secret;\npub use super::Up;\n";
+        let export = |name: Option<&str>, path: &[&str]| RustExport {
+            name: name.map(str::to_owned),
+            path: path.iter().map(|segment| (*segment).to_owned()).collect(),
+        };
+
+        assert_eq!(
+            rust_exports(root),
+            [
+                export(None, &["task"]),
+                export(Some("State"), &["status", "Health"]),
+                export(Some("Probe"), &["status", "Probe"]),
+                export(Some("status"), &["status"]),
+                export(Some("Error"), &["error", "Error"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_path_through_a_crate_root_reaches_what_the_root_re_exports() {
+        let files: Vec<(String, String)> = [
+            (
+                "crates/protocol/src/task.rs",
+                "pub struct TaskUsage;\npub const fn other() {}\n",
+            ),
+            (
+                "crates/protocol/src/agent.rs",
+                "pub struct Agent;\n// TaskUsage is in task.rs\n",
+            ),
+            ("crates/protocol/src/status.rs", "pub enum Health { Up }\n"),
+            (
+                "crates/core/src/lib.rs",
+                "pub mod runtime;\npub use runtime::Runtime;\n",
+            ),
+            ("crates/core/src/runtime.rs", "pub struct Runtime;\n"),
+        ]
+        .iter()
+        .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
+        .collect();
+        let targets: Vec<String> = files.iter().map(|(path, _)| path.clone()).collect();
+        let crates = [
+            RustCrate {
+                name: "koteli_protocol".into(),
+                src: "crates/protocol/src".into(),
+                only_in: None,
+                exports: rust_exports(
+                    "pub mod agent;\npub mod task;\npub use agent::*;\npub use task::*;\npub use status::Health as State;\n",
+                ),
+            },
+            RustCrate {
+                name: "koteli_core".into(),
+                src: "crates/core/src".into(),
+                only_in: None,
+                exports: rust_exports(&files[3].1),
+            },
+        ];
+        let callees = |source: &str, text: &str| {
+            let mut sources = files.clone();
+            sources.retain(|(path, _)| path != source);
+            sources.push((source.to_owned(), text.to_owned()));
+            let mut found: Vec<String> = references_in(&sources, &targets, &crates)
+                .into_iter()
+                .filter(|edge| edge.caller == source)
+                .map(|edge| edge.callee)
+                .collect();
+            found.sort();
+            found
+        };
+        let consumer = "crates/core/src/usage.rs";
+
+        assert_eq!(
+            callees(consumer, "use koteli_protocol::TaskUsage;"),
+            ["crates/protocol/src/task.rs"],
+            "the glob whose module declares the name, not every glob"
+        );
+        assert_eq!(
+            callees(consumer, "let s = koteli_protocol::State::Up;"),
+            ["crates/protocol/src/status.rs"]
+        );
+        assert!(callees(consumer, "use koteli_protocol::Missing;").is_empty());
+        assert_eq!(
+            callees(consumer, "use crate::Runtime;"),
+            ["crates/core/src/lib.rs", "crates/core/src/runtime.rs"],
+            "a crate's own root re-exports resolve for `crate::`"
         );
     }
 

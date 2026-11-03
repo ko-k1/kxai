@@ -325,14 +325,20 @@ not model quality. Run it with
   `[dependencies]`, `[dev-dependencies]`, `[build-dependencies]`, or a
   `[target.<cfg>]` table, or `geo = { workspace = true }` renamed in the
   root manifest's `[workspace.dependencies]`) resolves as `geo::` in that
-  crate's sources only. Found in a live run, where a new
+  crate's sources only. A name the crate root's `src/lib.rs` re-exports
+  resolves to where it comes from, for `krate::X` and `crate::X` alike:
+  `pub use status::Health as State` sends `State` to `status.rs`, and a
+  glob (`pub use task::*`) sends `TaskUsage` to `task.rs` only when that
+  target declares `pub … TaskUsage`, so one name does not join every glob
+  module. Found in a live run, where a new
   operator across `lexer.rs`, `parser.rs`, and `eval.rs` was split into
   three workers that could not compile without each other. The factory reads each
   file target up to 256 KiB; the edges are logged as `references=` and
   named in the report's plan line. They only join targets — finding none
   proves nothing — so the coupling stays incomplete and the gateway is
   still asked, unless the references already put every target in one
-  group. Not covered: `use` renames re-exported elsewhere, a workspace
+  group. Not covered: re-exports below the crate root (`runtime/mod.rs`),
+  chains of re-exports, a glob module that is no target, a workspace
   whose root manifest is not the repository's, imports in other languages
   (C#, whose namespaces do not name files; Scala; Swift; …), Rails/Zeitwerk
   autoloading by constant name, aliases other than `@/`, `~/`, and `#/`, and `sys.path`.

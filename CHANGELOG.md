@@ -64,7 +64,9 @@
   target's `src` (`[lib] name`, else the package name with `_`), so a change across crates is no longer planned
   as workers that cannot compile without each other. A crate renamed in a target crate's `Cargo.toml`
   (`geo = { package = "demo-model" }` in any dependency table, or inherited through the root manifest's
-  `[workspace.dependencies]`) resolves as `geo::` in that crate's sources only.
+  `[workspace.dependencies]`) resolves as `geo::` in that crate's sources only. A name the crate root re-exports
+  (`pub use status::Health as State`, or a glob `pub use task::*` whose target module declares it) resolves to
+  that module, so `use koteli_protocol::TaskUsage` couples to `task.rs` rather than only `lib.rs`.
 - **Go, C/C++, and aliased JS/TS imports keep their files in one plan step**: a `.go` target couples to the
   other `.go` targets of its package directory and to those of a directory its imports end with; a C/C++
   `#include "…"` couples to the header at that path from the file or ending the include (`<…>` ignored);

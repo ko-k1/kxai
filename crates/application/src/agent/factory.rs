@@ -548,10 +548,19 @@ impl ApplicationBehaviorFactory {
             let Some(name) = lib_name(&manifest) else {
                 continue;
             };
+            let exports = match self
+                .repository
+                .read_file(Path::new(&format!("{src}/lib.rs")))
+                .await
+            {
+                Ok(root) => reference_coupling::rust_exports(&String::from_utf8_lossy(&root)),
+                Err(_) => Vec::new(),
+            };
             crates.push(RustCrate {
                 name,
                 src: src.clone(),
                 only_in: None,
+                exports,
             });
             manifests.push((src, manifest));
         }
@@ -564,11 +573,18 @@ impl ApplicationBehaviorFactory {
                 let renamed = manifests
                     .iter()
                     .find(|(_, other)| package_name(other) == Some(package.as_str()));
-                if let Some((src, _)) = renamed {
+                let exports = renamed.and_then(|(src, _)| {
+                    crates
+                        .iter()
+                        .find(|krate| krate.only_in.is_none() && krate.src == *src)
+                        .map(|krate| krate.exports.clone())
+                });
+                if let (Some((src, _)), Some(exports)) = (renamed, exports) {
                     crates.push(RustCrate {
                         name: alias,
                         src: src.clone(),
                         only_in: Some(user.clone()),
+                        exports,
                     });
                 }
             }
@@ -1350,6 +1366,72 @@ mod tests {
             step_of("crates/cli/src/lib.rs"),
             step_of("crates/model/src/shape.rs"),
             "`geo` is no name in the crate that did not rename it: {steps:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_name_a_crate_root_re_exports_couples_to_the_module_declaring_it() {
+        let files = [
+            ("crates/proto/Cargo.toml", "[package]\nname = \"proto\"\n"),
+            (
+                "crates/proto/src/lib.rs",
+                "mod agent;\nmod status;\nmod task;\npub use agent::*;\npub use status::Health as State;\npub use task::*;\n",
+            ),
+            ("crates/proto/src/task.rs", "pub struct TaskUsage;\n"),
+            ("crates/proto/src/agent.rs", "pub struct Agent;\n"),
+            ("crates/proto/src/status.rs", "pub enum Health { Up }\n"),
+            ("crates/app/Cargo.toml", "[package]\nname = \"app\"\n"),
+            (
+                "crates/app/src/lib.rs",
+                "use proto::{State, TaskUsage};\npub fn run(_: TaskUsage, _: State) {}\n",
+            ),
+            ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+        ];
+        let repository = Arc::new(InMemoryRepository::new());
+        for (path, contents) in files {
+            repository
+                .write_file(Path::new(path), contents.as_bytes())
+                .await
+                .unwrap();
+        }
+        let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(OfflineBackend),
+            repository,
+            "offline".into(),
+            "mock".into(),
+            None,
+            None,
+            HashMap::new(),
+        );
+
+        let task = task(&[
+            "crates/proto/src/task.rs",
+            "crates/proto/src/agent.rs",
+            "crates/proto/src/status.rs",
+            "crates/app/src/lib.rs",
+        ]);
+        let (plan, _, references) = factory.execution_plan(&task).await;
+
+        let steps: Vec<Vec<&str>> = plan
+            .steps
+            .iter()
+            .map(|step| step.writes.iter().map(String::as_str).collect())
+            .collect();
+        let step_of = |path: &str| steps.iter().position(|step| step.contains(&path));
+        assert_eq!(
+            step_of("crates/app/src/lib.rs"),
+            step_of("crates/proto/src/task.rs"),
+            "{steps:?} {references:?}"
+        );
+        assert_eq!(
+            step_of("crates/app/src/lib.rs"),
+            step_of("crates/proto/src/status.rs"),
+            "{steps:?}"
+        );
+        assert_ne!(
+            step_of("crates/proto/src/agent.rs"),
+            step_of("crates/app/src/lib.rs"),
+            "a glob module that does not declare the names keeps its own step: {steps:?}"
         );
     }
 
