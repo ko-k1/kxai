@@ -1,6 +1,6 @@
 # Practical execution: measured waits, warm validation, and pause points
 
-Status: in progress (S1-S5 done; S6 only if the data supports it) — 2026-11-02. Supersedes the deleted R2 draft.
+Status: done for now (S1-S5, S7a built; S6 and S7b wait for data) — 2026-11-02. Supersedes the deleted R2 draft.
 Builds on ADR-0014 R1 (PR #105, merged). One slice per session; the
 decisions below were all agreed on 2026-11-02.
 
@@ -404,6 +404,25 @@ that safe; concurrent delegations would have cancelled each other's gate.
 `futures` is not a `koteli-core` dependency, so batches are polled in place
 instead of adding one.
 
+## S7a plan: interrupted tasks survive a restart
+
+Agreed 2026-11-03 ("S7a only"). Found while planning: the task registry is
+in memory too, so agent snapshots alone could never be recovered; the chat
+turn that delegated a task dies with the daemon; and the worker's
+conversation and edits are in memory. Resuming (ADR R3/R4) is S7b, built
+only if restarts are seen to cut long tasks short.
+
+| File | Change |
+|---|---|
+| `crates/core/src/execution/task_record.rs` (new) | `TaskRecord` v1 (version read first, unknown fields refused), `TaskRecordStore` port |
+| `crates/shared/src/error.rs`, `crates/core/src/runtime/timing.rs` | `TaskError::Interrupted`, `FailureKind::Interrupted` (`interrupted` on the wire) |
+| `crates/core/src/runtime/` | The snapshot writer also saves records on `TaskCreated`/`TaskStarted` and removes them on `TaskCompleted`/`TaskFailed`; shutdown's own cancellations keep theirs; `with_task_store`, `with_interrupted_tasks` restores them as failed at start |
+| `crates/infrastructure/src/task_record_store.rs` (new) | `FileTaskRecordStore` under `runtime/<hash>/tasks/` |
+| `crates/application/src/daemon/bootstrap.rs` | Removes leftover agent snapshots, restores records (only with `execution_home`) |
+
+Found while building: a graceful stop cancels running tasks, which would
+have removed their records, so a normal restart would still have lost them.
+
 ## Risks
 
 - A warm slot that disagrees with a cold build would merge broken code: the
@@ -455,3 +474,7 @@ instead of adding one.
   among them; progress by call id; one gate question at a time; tool-call
   durations. Next: S6 only if the timing data shows long coupled chains;
   otherwise S7.
+- 2026-11-03 — S7a built on `feat/durable-tasks` (stacked on S5): task
+  records, interrupted tasks restored as failed and retryable, leftover
+  snapshots removed, shutdown's cancellations keep their records. S6 and
+  S7b wait for real-use data.
