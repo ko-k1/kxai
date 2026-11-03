@@ -606,9 +606,11 @@ not model quality. Run it with
   `ReviewDispute` check quotes both lines, so the change is `PARTIAL` and
   the completion gate asks the delegating human, whose question quotes the
   dispute. Allow merges it, deny or no human discards it, and the gate
-  check records the decision. Not covered: voting among more than two
-  agents, an LLM judge, disputes between sibling sub-tasks, and keeping
-  disputes over a daemon restart.
+  check records the decision. A worker checkpoint keeps the task's dispute
+  state as of its last completed turn, so a worker resumed after a daemon
+  restart is offered `dispute_review` for what is still open and refused a
+  criterion already disputed. Not covered: voting among more than two
+  agents, an LLM judge, and disputes between sibling sub-tasks.
 
 ## Open questions
 

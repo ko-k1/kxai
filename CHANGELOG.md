@@ -51,6 +51,9 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Review disputes survive a daemon restart**: a worker checkpoint keeps the task's dispute state (criteria found
+  unmet, pending disputes, criteria already disputed) in a new optional `disputes` field, and a resumed worker gets it
+  back. Checkpoints stay at version 1; an older koteli refuses a checkpoint carrying the field and starts the task over.
 - **Task latency histograms in `GET /metrics`**: `koteli_task_queue_seconds`, `koteli_task_agent_seconds`,
   `koteli_task_workflow_seconds`, and `koteli_task_check_seconds{check}`, from the timing each task records.
 - **Per-model usage in `GET /metrics`**: `koteli_task_model_calls_by_model{model}` and

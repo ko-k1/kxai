@@ -296,6 +296,10 @@ impl WorkerLoopObserver {
                 .as_ref()
                 .map(|ledger| ledger.handed_off())
                 .unwrap_or_default(),
+            disputes: checkpoints
+                .disputes
+                .as_ref()
+                .and_then(|ledger| ledger.snapshot(self.task_id)),
         };
         if let Err(error) = checkpoints.store.save(&checkpoint).await {
             warn!(task = %self.task_id, %error, "worker checkpoint not saved");

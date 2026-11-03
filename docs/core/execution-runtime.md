@@ -120,7 +120,11 @@ in `~/.koteli/runtime/<project-hash>/checkpoints/task-<uuid>.json`
 `checkpoint_version` (1), the conversation without its system prompt, the
 files the worker created or modified with the hash each had before (as
 text; a turn with a non-text staged file is not checkpointed), the turns
-and tokens spent, and the files handed to sub-tasks. A model call or tool
+and tokens spent, the files handed to sub-tasks, and, once a review found
+criteria unmet, where the task stands in its dispute rounds (`disputes`:
+the criteria found unmet, the disputes waiting for the next review, and the
+criteria already disputed), so a resumed worker may still dispute a finding
+and never one twice. A model call or tool
 call in flight at the stop is not in it and runs again; worker tools write
 only to the in-memory overlay, so nothing outside ran twice, except that a
 child a `spawn_subtask` started in that turn was interrupted too.

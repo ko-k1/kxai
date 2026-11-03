@@ -15,6 +15,7 @@ use std::sync::{Mutex, MutexGuard};
 use koteli_shared::context::truncate_chars;
 use koteli_shared::event::FileChange;
 use koteli_shared::id::TaskId;
+use serde::{Deserialize, Serialize};
 
 use crate::review::{Finding, Verdict, quotes_change};
 use crate::validation::ValidationResult;
@@ -28,7 +29,8 @@ const QUOTE_CHARS: usize = 200;
 const CLAIM_CHARS: usize = 300;
 
 /// The implementer's answer to one unmet finding.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Dispute {
     pub criterion: String,
     /// The changed file the dispute points at.
@@ -48,6 +50,28 @@ pub enum DisputeError {
     NotUnmet(String, String),
     #[error("{0:?} was already disputed in this task; change the code to meet it instead")]
     AlreadyDisputed(String),
+}
+
+/// One task's place in the dispute rounds, as a worker checkpoint keeps it
+/// across a daemon restart.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskDisputeState {
+    /// The criteria the last review found unmet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unmet: Vec<String>,
+    /// Disputes waiting for the next review.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<Dispute>,
+    /// Criteria a review already saw disputed, sorted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disputed: Vec<String>,
+}
+
+impl TaskDisputeState {
+    pub fn is_empty(&self) -> bool {
+        self.unmet.is_empty() && self.pending.is_empty() && self.disputed.is_empty()
+    }
 }
 
 /// The disputes waiting for each task's next review, and what each task's
@@ -130,6 +154,30 @@ impl DisputeLedger {
             claim: truncate_chars(dispute.claim.trim(), CLAIM_CHARS),
         });
         Ok(criterion)
+    }
+
+    /// `task`'s state, for its checkpoint; `None` when there is none.
+    pub fn snapshot(&self, task: TaskId) -> Option<TaskDisputeState> {
+        let state = self.lock();
+        let disputes = state.tasks.get(&task)?;
+        let mut disputed: Vec<String> = disputes.disputed.iter().cloned().collect();
+        disputed.sort();
+        let snapshot = TaskDisputeState {
+            unmet: disputes.unmet.clone(),
+            pending: disputes.pending.clone(),
+            disputed,
+        };
+        (!snapshot.is_empty()).then_some(snapshot)
+    }
+
+    /// Puts back the state a checkpoint of `task` kept, replacing what the
+    /// ledger held for it.
+    pub fn restore(&self, task: TaskId, saved: TaskDisputeState) {
+        let mut state = self.lock();
+        let disputes = self.entry(&mut state, task);
+        disputes.unmet = saved.unmet;
+        disputes.pending = saved.pending;
+        disputes.disputed = saved.disputed.into_iter().collect();
     }
 
     /// Removes and returns `task`'s pending disputes; none of the criteria
@@ -373,6 +421,37 @@ mod tests {
             Err(DisputeError::NothingUnmet),
             "a passing review closes the disputes"
         );
+    }
+
+    #[test]
+    fn a_restored_snapshot_keeps_what_may_still_be_disputed() {
+        let before = DisputeLedger::new(8);
+        let task = TaskId::new();
+        assert_eq!(before.snapshot(task), None);
+        before.record_unmet(task, vec![TTL.into(), COOKIE.into()]);
+        before.submit(task, dispute(TTL, "TTL")).unwrap();
+        before.take(task);
+        before.submit(task, dispute(COOKIE, "COOKIE")).unwrap();
+        let saved = before.snapshot(task).unwrap();
+        assert_eq!(saved.disputed, [TTL]);
+        assert_eq!(saved.pending.len(), 1);
+
+        // A daemon restart: a new ledger, the checkpoint's state put back.
+        let after = DisputeLedger::new(8);
+        after.restore(task, saved.clone());
+        assert_eq!(after.snapshot(task), Some(saved));
+        assert!(after.has_open(task), "COOKIE is still open");
+        assert_eq!(
+            after.submit(task, dispute(TTL, "TTL")),
+            Err(DisputeError::AlreadyDisputed(TTL.to_owned())),
+            "a criterion a review saw disputed stays closed"
+        );
+        assert_eq!(after.take(task)[0].criterion, COOKIE);
+
+        after.record_unmet(task, Vec::new());
+        after.take(task);
+        let closed = after.snapshot(task).unwrap();
+        assert!(closed.unmet.is_empty() && closed.pending.is_empty());
     }
 
     #[test]

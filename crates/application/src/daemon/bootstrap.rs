@@ -833,6 +833,7 @@ mod tests {
                         content: "pub fn changed() {}\n".into(),
                     }],
                     handed_off: Vec::new(),
+                    disputes: None,
                 })
                 .await
                 .unwrap();
