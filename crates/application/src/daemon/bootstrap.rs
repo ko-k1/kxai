@@ -21,6 +21,7 @@ use koteli_infrastructure::process::{AgentShellMode, OciSandboxRunner};
 use koteli_infrastructure::repository::{FilesystemRepository, InMemoryRepository};
 use koteli_infrastructure::task_record_store::FileTaskRecordStore;
 use koteli_infrastructure::tools::{AgentIgnorePolicy, AgentIgnoreRepository};
+use koteli_infrastructure::undo_journal::FileUndoJournal;
 use koteli_infrastructure::usage_log::JsonlUsageLog;
 use koteli_infrastructure::validation::{
     BaselineValidationPipeline, CommandValidationPipeline, ValidationConfig,
@@ -365,6 +366,18 @@ pub async fn bootstrap_daemon_runtime(
         code_graph,
         events.clone(),
     );
+    // WHY only with `execution_home`: records hold earlier file contents;
+    // only the real daemon writes them under the user's home.
+    let chat = match &config.execution_home {
+        Some(home) => chat.with_undo_store(
+            crate::chat_undo::UndoStore::open(FileUndoJournal::for_project(
+                home,
+                &config.project_root,
+            ))
+            .await,
+        ),
+        None => chat,
+    };
     let application = Arc::new(DaemonApplication::new(
         runtime_handle,
         events,

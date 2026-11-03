@@ -7,6 +7,7 @@ pub mod project_path;
 pub mod repository;
 pub mod task_record_store;
 pub mod tools;
+pub mod undo_journal;
 pub mod usage_log;
 pub mod validation;
 pub mod workflow;

@@ -347,13 +347,15 @@ impl TurnTransaction for ReloadingTransaction {
             .await
             .map_err(|error| error.to_string())?;
         self.inner.commit().await?;
-        undo.store.record(
-            &undo.conversation_id,
-            &undo.turn_id,
-            &undo.root,
-            inverse,
-            (undo.delegated)(),
-        );
+        undo.store
+            .record(
+                &undo.conversation_id,
+                &undo.turn_id,
+                &undo.root,
+                inverse,
+                (undo.delegated)(),
+            )
+            .await;
         Ok(())
     }
 
