@@ -114,7 +114,7 @@ pub struct AgentOutput {
 
 /// How one attempt's agent used `check_change` (S4): the data that says
 /// whether checking early saves failed tasks.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangeCheckUse {
     /// Checks that ran (refused calls past the bound not counted).
     pub calls: u32,

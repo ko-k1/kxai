@@ -1,9 +1,9 @@
 //! Task records: each unfinished task, kept so a daemon restart can report
 //! it instead of losing it (ADR-0014, S7a).
 //!
-//! A record holds the task as submitted plus the state it last reached. It
-//! exists only while the task is unfinished; the runtime removes it when the
-//! task ends.
+//! A record holds the task and the state it last reached. While the task is
+//! unfinished that is all; when it ends, the record also keeps the checks it
+//! was judged on and where its time went, so a restart can still show it.
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -11,10 +11,13 @@ use koteli_shared::id::TaskId;
 use koteli_shared::task::Task;
 use serde::{Deserialize, Serialize};
 
+use crate::runtime::TaskTiming;
+use crate::validation::ValidationResult;
+
 /// The record schema this build writes and the only one it reads.
 pub const TASK_RECORD_VERSION: u32 = 1;
 
-/// One unfinished task as last saved.
+/// One task as last saved.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskRecord {
@@ -22,14 +25,32 @@ pub struct TaskRecord {
     pub record_version: u32,
     pub task: Task,
     pub saved_at: DateTime<Utc>,
+    /// The checks of the task's latest validated attempt, once it ended.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<ValidationResult>,
+    /// Where the task's time went, once it ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<TaskTiming>,
 }
 
 impl TaskRecord {
+    /// The record of an unfinished task.
     pub fn new(task: Task) -> Self {
         Self {
             record_version: TASK_RECORD_VERSION,
             task,
             saved_at: Utc::now(),
+            checks: Vec::new(),
+            timing: None,
+        }
+    }
+
+    /// The record of a task that ended, with its evidence.
+    pub fn finished(task: Task, checks: Vec<ValidationResult>, timing: Option<TaskTiming>) -> Self {
+        Self {
+            checks,
+            timing,
+            ..Self::new(task)
         }
     }
 
@@ -69,7 +90,7 @@ pub enum TaskRecordDecodeError {
     Malformed(String),
 }
 
-/// Durable storage for one record per unfinished task.
+/// Durable storage for one record per task.
 ///
 /// WHY no revisions, unlike [`super::ExecutionStore`]: one writer task saves
 /// every record in order, and the last save is the truth.
@@ -183,5 +204,38 @@ mod tests {
         assert_eq!(record.task.state, TaskState::Running);
         assert_eq!(record.task.session.as_deref(), Some("conversation-1"));
         assert_eq!(record.saved_at.to_rfc3339(), "2026-11-03T00:00:05+00:00");
+    }
+
+    #[test]
+    fn a_finished_record_keeps_its_checks_and_timing() {
+        use crate::runtime::{AttemptOutcome, AttemptTiming};
+        use crate::validation::CheckRun;
+        use std::time::Duration;
+
+        let mut task = task();
+        task.state = TaskState::Merged;
+        let checks = vec![
+            ValidationResult::passed("TypeCheck", true).with_run(CheckRun {
+                duration_ms: 3_000,
+                timed_out: false,
+            }),
+        ];
+        let timing = TaskTiming {
+            queued: Some(Duration::from_millis(40)),
+            attempts: vec![AttemptTiming {
+                agent: Some(Duration::from_secs(12)),
+                human_wait: Duration::ZERO,
+                workflow: Some(Duration::from_secs(4)),
+                checks: checks.clone(),
+                outcome: AttemptOutcome::Committed,
+                change_checks: None,
+            }],
+        };
+        let record = TaskRecord::finished(task, checks.clone(), Some(timing.clone()));
+
+        let decoded = TaskRecord::decode(&record.encode().unwrap()).unwrap();
+
+        assert_eq!(decoded.checks, checks);
+        assert_eq!(decoded.timing, Some(timing));
     }
 }

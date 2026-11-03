@@ -11,7 +11,7 @@ use crate::agent::ChangeCheckUse;
 use crate::validation::ValidationResult;
 
 /// One task's queue wait and attempts.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TaskTiming {
     /// From the task's creation to its first dispatch.
     pub queued: Option<Duration>,
@@ -20,7 +20,7 @@ pub struct TaskTiming {
 }
 
 /// One dispatch of a task: its agent's run, then its workflow.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AttemptTiming {
     /// The agent's run, from dispatch to its outcome, human waits included.
     pub agent: Option<Duration>,
@@ -39,7 +39,7 @@ pub struct AttemptTiming {
 }
 
 /// How an attempt ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AttemptOutcome {
     /// The agent or the workflow is still at work.
     Running,
@@ -54,7 +54,7 @@ pub enum AttemptOutcome {
 }
 
 /// What ended a failed attempt, read from the error's type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FailureKind {
     /// Validation failed: a hard check, or soft checks after the last retry.
     Checks,

@@ -295,7 +295,7 @@ pub struct TaskSummary {
     pub risk: Option<String>,
     /// The system's verification state from the task's recorded checks
     /// (ADR-0013, AO6); absent when none were recorded, or the daemon
-    /// restarted since (checks live in memory).
+    /// restarted since and kept no record of the task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification: Option<String>,
     /// The checks the system ran on the task's last attempt, in order.
@@ -306,8 +306,8 @@ pub struct TaskSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<TaskPlan>,
     /// Where the task's time went: its queue wait and each attempt. Absent
-    /// before its first dispatch, or when the daemon restarted since
-    /// (timing lives in memory).
+    /// before its first dispatch, or when the daemon restarted since and
+    /// kept no record of the task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<TaskTiming>,
 }

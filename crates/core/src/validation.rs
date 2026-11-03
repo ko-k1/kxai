@@ -9,14 +9,14 @@ use koteli_shared::task::Task;
 use crate::message::WaitClock;
 use crate::repository::{content_hash, validate_workspace_path};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ValidationStatus {
     Passed,
     Failed,
     Skipped,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ValidationResult {
     pub check_name: String,
     pub status: ValidationStatus,
@@ -29,7 +29,7 @@ pub struct ValidationResult {
 }
 
 /// How long a check took and whether it ran out of time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CheckRun {
     pub duration_ms: u64,
     /// The check was stopped at its time limit: its status says nothing
