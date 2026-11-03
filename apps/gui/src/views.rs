@@ -900,6 +900,25 @@ impl App {
                         })),
                 )
             })
+            // WHY: where the task's time went, as `koteli-cli task status`
+            // shows it (ADR-0014, S1).
+            .when_some(task.timing.as_ref(), |detail, timing| {
+                detail.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .px(px(20.))
+                        .py(px(8.))
+                        .border_b_1()
+                        .border_color(theme::BORDER_SUBTLE)
+                        .text_size(px(12.))
+                        .text_color(theme::TEXT_SECONDARY)
+                        .children(timing.rows().into_iter().map(|(field, value)| {
+                            div().truncate().child(format!("{field}: {value}"))
+                        })),
+                )
+            })
             .child(log)
     }
 

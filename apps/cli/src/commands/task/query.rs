@@ -92,17 +92,12 @@ pub(super) async fn task_status(
             .map(|check| vec![format!("Check {}", check.name), check.line()]),
     );
     if let Some(timing) = &summary.timing {
-        rows.push(vec!["Queued".into(), timing.queued_label()]);
         rows.extend(
             timing
-                .attempts
-                .iter()
-                .enumerate()
-                .map(|(index, attempt)| vec![format!("Attempt {}", index + 1), attempt.line()]),
+                .rows()
+                .into_iter()
+                .map(|(field, value)| vec![field, value]),
         );
-        if let Some(cost) = timing.cost_label() {
-            rows.push(vec!["Cost".into(), cost]);
-        }
     }
     Ok(format::render_table(&["Field", "Value"], &rows))
 }

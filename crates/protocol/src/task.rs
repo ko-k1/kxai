@@ -736,6 +736,23 @@ impl TaskTiming {
         }
         Some(label)
     }
+
+    /// The rows every client shows for the timing, as (field, value):
+    /// `Queued`, one `Attempt n` per attempt in order, then `Cost` when
+    /// priced.
+    pub fn rows(&self) -> Vec<(String, String)> {
+        let mut rows = vec![("Queued".to_owned(), self.queued_label())];
+        rows.extend(
+            self.attempts
+                .iter()
+                .enumerate()
+                .map(|(index, attempt)| (format!("Attempt {}", index + 1), attempt.line())),
+        );
+        if let Some(cost) = self.cost_label() {
+            rows.push(("Cost".to_owned(), cost));
+        }
+        rows
+    }
 }
 
 impl TaskAttempt {
