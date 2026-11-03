@@ -3,9 +3,11 @@
 mod agent;
 mod coding_task;
 mod session;
+mod usage;
 
 pub use coding_task::{ChatApprovals, CodingTaskPipeline};
 pub use session::ChatSessionError;
+pub use usage::ChatUsage;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -204,6 +206,8 @@ pub struct ChatService {
     undo: UndoStore,
     /// Where agent turns announce that they start and end (ADR-0012).
     events: EventService,
+    /// What every agent turn's own provider calls spent.
+    usage: usage::ChatUsageTotals,
 }
 
 /// Why `chat_agent.undo` took nothing back.
@@ -243,6 +247,7 @@ impl ChatService {
             code_graph,
             undo: UndoStore::default(),
             events,
+            usage: usage::ChatUsageTotals::default(),
         }
     }
 
@@ -251,6 +256,12 @@ impl ChatService {
     pub fn with_undo_store(mut self, undo: UndoStore) -> Self {
         self.undo = undo;
         self
+    }
+
+    /// What agent turns' own provider calls spent since this service
+    /// started; delegated tasks' usage is not in it.
+    pub fn usage(&self) -> ChatUsage {
+        self.usage.snapshot()
     }
 
     /// Resolve the configured provider/profile as a core chat backend for
@@ -505,7 +516,8 @@ impl ChatService {
         let prepared =
             agent::PreparedAgentTurn::new(resolved.backend, tools, config, history, input)
                 .with_delegated_work(delegated)
-                .with_progress_sink(progress);
+                .with_progress_sink(progress)
+                .with_usage(self.usage.clone());
 
         self.expire_sessions().await;
         let session = Arc::new(

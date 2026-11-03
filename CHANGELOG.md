@@ -51,6 +51,9 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Chat usage in `GET /metrics`**: `koteli_chat_model_calls_total`, `koteli_chat_estimated_model_calls_total`, and
+  `koteli_chat_tokens_total{kind}` count what chat agent turns spent themselves since the daemon started, apart
+  from the delegated tasks' totals.
 - **`GET /metrics`** on `kotelid`'s loopback HTTP port: uptime, events, tasks by state, the tasks'
   model calls, tool calls, tokens and cost, and agents by state in the Prometheus text format,
   behind the daemon's token like the rest of the API.
