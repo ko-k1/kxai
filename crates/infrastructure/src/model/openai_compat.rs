@@ -549,16 +549,23 @@ impl Usage {
         let total_tokens = self
             .total_tokens
             .or_else(|| Some(self.prompt_tokens?.saturating_add(self.completion_tokens?)));
+        let reasoning_tokens = self
+            .completion_tokens_details
+            .and_then(|details| details.reasoning_tokens);
+        // WHY subtracted: `completion_tokens` includes the reasoning tokens,
+        // while `LlmUsage` keeps them apart (as Gemini reports them), and
+        // every sum adds the two.
+        let output_tokens = self
+            .completion_tokens
+            .map(|completion| completion.saturating_sub(reasoning_tokens.unwrap_or_default()));
         ExactUsage {
             input_tokens: self.prompt_tokens,
-            output_tokens: self.completion_tokens,
+            output_tokens,
             cached_input_tokens: self
                 .prompt_tokens_details
                 .and_then(|details| details.cached_tokens),
             cache_write_tokens: None,
-            reasoning_tokens: self
-                .completion_tokens_details
-                .and_then(|details| details.reasoning_tokens),
+            reasoning_tokens,
             total_tokens,
         }
         .finish()
@@ -839,6 +846,7 @@ mod usage_tests {
         assert_eq!(normalized.input_tokens, Some(100));
         assert_eq!(normalized.cached_input_tokens, Some(75));
         assert_eq!(normalized.reasoning_tokens, Some(5));
+        assert_eq!(normalized.output_tokens, Some(15), "reasoning kept apart");
         assert_eq!(normalized.total_tokens, Some(120));
 
         let partial: Usage = serde_json::from_value(serde_json::json!({
@@ -939,7 +947,7 @@ mod usage_tests {
         let usage = accumulator.usage.take().unwrap().normalized();
         assert_eq!(
             (usage.output_tokens, usage.reasoning_tokens),
-            (Some(40), Some(28))
+            (Some(12), Some(28))
         );
 
         // Groq streams its totals under `x_groq`.
