@@ -53,6 +53,7 @@ mod tests {
                 check("Tests", "failed", Some(120_000), true),
             ],
             change_checks: None,
+            usage: None,
         }
     }
 
@@ -98,6 +99,41 @@ mod tests {
         assert!(attempt["checks"][0].get("timed_out").is_none());
         assert_eq!(attempt["checks"][3]["timed_out"], true);
         assert_eq!(serde_json::from_value::<TaskTiming>(value).unwrap(), timing);
+    }
+
+    #[test]
+    fn an_attempt_names_what_it_spent_and_older_daemons_send_no_usage() {
+        let spent = TaskAttempt {
+            outcome: "committed".into(),
+            usage: Some(TaskUsage {
+                model: Some("deepseek-chat".into()),
+                model_calls: 4,
+                estimated_calls: 1,
+                input_tokens: 9_040,
+                cached_input_tokens: 6_000,
+                output_tokens: 830,
+                first_call_input_tokens: Some(1_900),
+                gateway_tokens: 300,
+                review_tokens: 1_250_000,
+                ..TaskUsage::default()
+            }),
+            ..TaskAttempt::default()
+        };
+        assert_eq!(
+            spent.line(),
+            "committed; deepseek-chat 4 calls: 9.0k in (6.0k cached), 830 out, 1 estimated; \
+             gateway 300; review 1.2M"
+        );
+        let value = serde_json::to_value(&spent).unwrap();
+        assert_eq!(value["usage"]["input_tokens"], 9_040);
+        assert_eq!(value["usage"]["first_call_input_tokens"], 1_900);
+        assert!(value["usage"].get("reasoning_tokens").is_none());
+        assert_eq!(serde_json::from_value::<TaskAttempt>(value).unwrap(), spent);
+
+        let old: TaskAttempt =
+            serde_json::from_value(serde_json::json!({"outcome": "committed"})).unwrap();
+        assert_eq!(old.usage, None);
+        assert_eq!(TaskUsage::default().label(), None);
     }
 
     #[test]
@@ -462,6 +498,82 @@ pub struct TaskAttempt {
     /// the tool, did not finish, or the daemon is older.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change_checks: Option<TaskChangeChecks>,
+    /// What the attempt spent on models; absent before its agent ended, or
+    /// when the daemon is older.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<TaskUsage>,
+}
+
+/// What one attempt spent on models. `input_tokens` includes the cached
+/// and cache-write tokens.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskUsage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub model_calls: u32,
+    /// Calls whose provider reported no usage, so their tokens are estimates.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub estimated_calls: u32,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub tool_calls: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub input_tokens: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub output_tokens: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cached_input_tokens: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cache_write_tokens: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub reasoning_tokens: u64,
+    /// The first call's input: about what the harness sends before any work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_call_input_tokens: Option<u64>,
+    /// What the policy gateway spent planning the attempt.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub gateway_tokens: u64,
+    /// What the independent review of the attempt's change spent.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub review_tokens: u64,
+}
+
+impl TaskUsage {
+    /// How clients show the usage: the agent's calls and tokens, then what
+    /// the gateway and the review spent. `None` when nothing was spent.
+    pub fn label(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        if self.model_calls > 0 {
+            let mut part = format!(
+                "{}{} call{}: {} in",
+                self.model
+                    .as_deref()
+                    .map(|model| format!("{model} "))
+                    .unwrap_or_default(),
+                self.model_calls,
+                if self.model_calls == 1 { "" } else { "s" },
+                tokens_label(self.input_tokens)
+            );
+            if self.cached_input_tokens > 0 {
+                part.push_str(&format!(
+                    " ({} cached)",
+                    tokens_label(self.cached_input_tokens)
+                ));
+            }
+            part.push_str(&format!(", {} out", tokens_label(self.output_tokens)));
+            if self.estimated_calls > 0 {
+                part.push_str(&format!(", {} estimated", self.estimated_calls));
+            }
+            parts.push(part);
+        }
+        if self.gateway_tokens > 0 {
+            parts.push(format!("gateway {}", tokens_label(self.gateway_tokens)));
+        }
+        if self.review_tokens > 0 {
+            parts.push(format!("review {}", tokens_label(self.review_tokens)));
+        }
+        (!parts.is_empty()).then(|| parts.join("; "))
+    }
 }
 
 /// How one attempt's agent compiled its change before finishing.
@@ -491,6 +603,19 @@ pub struct TaskCheckRun {
 
 fn is_zero(value: &u64) -> bool {
     *value == 0
+}
+
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
+/// A token count as clients show it: `830`, `9.0k`, `1.2M`.
+pub fn tokens_label(tokens: u64) -> String {
+    match tokens {
+        0..1_000 => tokens.to_string(),
+        1_000..1_000_000 => format!("{}.{}k", tokens / 1_000, tokens % 1_000 / 100),
+        _ => format!("{}.{}M", tokens / 1_000_000, tokens % 1_000_000 / 100_000),
+    }
 }
 
 /// A duration as clients show it: milliseconds below a second, else
@@ -554,6 +679,9 @@ impl TaskAttempt {
                 "check_change {}: {} passed, {} failed",
                 used.calls, used.passed, used.failed
             ));
+        }
+        if let Some(usage) = self.usage.as_ref().and_then(TaskUsage::label) {
+            parts.push(usage);
         }
         parts.join("; ")
     }

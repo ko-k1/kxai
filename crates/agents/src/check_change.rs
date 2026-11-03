@@ -236,6 +236,7 @@ mod tests {
             .with_run(CheckRun {
                 duration_ms: 1500,
                 timed_out: false,
+                model_tokens: None,
             });
         let (tool, recorder, workspace) = setup(failed).await;
         workspace
@@ -290,6 +291,7 @@ mod tests {
         let failed = ValidationResult::failed("TypeCheck", true, "error").with_run(CheckRun {
             duration_ms: 10,
             timed_out: false,
+            model_tokens: None,
         });
         let (tool, _, workspace) = setup(failed).await;
         assert_eq!(tool.used(), ChangeCheckUse::default());

@@ -8,6 +8,7 @@ use std::time::Duration;
 use koteli_shared::error::{SystemError, TaskError};
 
 use crate::agent::ChangeCheckUse;
+use crate::usage::AttemptUsage;
 use crate::validation::ValidationResult;
 
 /// One task's queue wait and attempts.
@@ -36,6 +37,10 @@ pub struct AttemptTiming {
     /// How the agent used `check_change`; `None` when it was not offered
     /// the tool or did not finish.
     pub change_checks: Option<ChangeCheckUse>,
+    /// What the attempt spent on models; `None` before its agent ended, and
+    /// in records older than usage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<AttemptUsage>,
 }
 
 /// How an attempt ended.
@@ -110,6 +115,7 @@ impl TaskTiming {
                     checks: Vec::new(),
                     outcome: AttemptOutcome::Failed(FailureKind::Interrupted),
                     change_checks: None,
+                    usage: None,
                 })
                 .into_iter()
                 .collect(),
@@ -129,6 +135,7 @@ impl TaskTiming {
             checks: Vec::new(),
             outcome: AttemptOutcome::Running,
             change_checks: None,
+            usage: None,
         });
     }
 
@@ -167,6 +174,25 @@ mod tests {
         assert_eq!(timing.attempts.len(), 2);
         assert_eq!(timing.attempts[0].outcome, AttemptOutcome::Retried);
         assert_eq!(timing.attempts[1].outcome, AttemptOutcome::Running);
+    }
+
+    #[test]
+    fn an_attempt_stored_before_usage_still_reads() {
+        let mut timing = TaskTiming::default();
+        timing.begin_attempt(Duration::ZERO);
+        let mut value = serde_json::to_value(&timing).unwrap();
+        assert!(
+            value["attempts"][0].get("usage").is_none(),
+            "left out when unknown"
+        );
+        value["attempts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("usage");
+
+        let read: TaskTiming = serde_json::from_value(value).unwrap();
+
+        assert_eq!(read.attempts[0].usage, None);
     }
 
     #[test]

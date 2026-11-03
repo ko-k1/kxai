@@ -266,11 +266,13 @@ impl RuntimeOutcome {
     }
 }
 
-/// How long one agent ran, measured by the task that ran it.
-#[derive(Debug, Clone, Copy)]
+/// How long one agent ran and what it spent, measured by the task that ran
+/// it.
+#[derive(Debug, Clone)]
 struct AgentRun {
     elapsed: Duration,
     human_wait: Duration,
+    usage: crate::usage::AttemptUsage,
 }
 
 pub struct Runtime {
@@ -1147,6 +1149,7 @@ mod tests {
         let typecheck = ValidationResult::passed("TypeCheck", true).with_run(CheckRun {
             duration_ms: 63_000,
             timed_out: false,
+            model_tokens: None,
         });
         let workflow = Arc::new(ScriptedWorkflow::with_results(vec![Ok(
             WorkflowResult::Committed {
@@ -1188,6 +1191,7 @@ mod tests {
             ValidationResult::failed("Tests", false, "process timed out").with_run(CheckRun {
                 duration_ms: 120_000,
                 timed_out: true,
+                model_tokens: None,
             });
         let workflow = Arc::new(ScriptedWorkflow::with_results(vec![Ok(
             WorkflowResult::ValidationFailed {
@@ -1218,6 +1222,131 @@ mod tests {
         assert!(attempts[0].checks[0].timed_out());
         assert_eq!(attempts[1].outcome, AttemptOutcome::Committed);
         stop_runtime(&api, handle).await;
+    }
+
+    /// Spends one model call through its mailbox, then completes, or fails
+    /// with `fail`.
+    struct SpendingFactory {
+        fail: Option<SystemError>,
+    }
+
+    #[async_trait]
+    impl BehaviorFactory for SpendingFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            struct Spending(TaskId, AgentId, Option<SystemError>);
+            #[async_trait]
+            impl AgentBehavior for Spending {
+                async fn execute(
+                    &self,
+                    mailbox: &mut Mailbox,
+                    _bus: &EventBus,
+                ) -> Result<AgentOutput, SystemError> {
+                    let usage = koteli_shared::context::LlmUsage {
+                        status: koteli_shared::context::LlmUsageStatus::Exact,
+                        input_tokens: Some(1_800),
+                        output_tokens: Some(40),
+                        cached_input_tokens: Some(1_000),
+                        ..Default::default()
+                    };
+                    mailbox.usage().add_call("test-model", &usage, 2);
+                    mailbox.usage().add_gateway(300);
+                    if let Some(error) = &self.2 {
+                        return Err(error.clone());
+                    }
+                    Ok(AgentOutput {
+                        task_id: self.0,
+                        agent_id: self.1,
+                        changes: Vec::new(),
+                        reasoning: String::new(),
+                        token_usage: 1_840,
+                        latency_ms: 1,
+                        model: "test-model".into(),
+                        snapshot_id: SnapshotId::new(),
+                        change_checks: None,
+                    })
+                }
+            }
+            Ok(Box::new(Spending(task.id, agent_id, self.fail.clone())))
+        }
+    }
+
+    #[tokio::test]
+    async fn each_attempt_keeps_what_it_spent_its_review_included() {
+        let review = ValidationResult::failed("Review", false, "criterion not met")
+            .with_run(CheckRun::new(Duration::from_secs(3), false).with_model_tokens(700));
+        let workflow = Arc::new(ScriptedWorkflow::with_results(vec![Ok(
+            WorkflowResult::ValidationFailed {
+                results: vec![review],
+                is_fatal: false,
+            },
+        )]));
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            workflow,
+            Arc::new(SpendingFactory { fail: None }),
+        );
+        let api = runtime.handle();
+        let mut retried = task();
+        retried.budget.max_retries = 1;
+        let task_id = retried.id;
+        let handle = tokio::spawn(async move { runtime.run().await });
+
+        api.submit_task(retried).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Merged).await;
+        let snapshot = api.snapshot().await.unwrap();
+        stop_runtime(&api, handle).await;
+
+        let attempts = &snapshot.timing(task_id).unwrap().attempts;
+        let first = attempts[0]
+            .usage
+            .as_ref()
+            .expect("the first attempt's usage");
+        assert_eq!(first.model.as_deref(), Some("test-model"));
+        assert_eq!(
+            (first.model_calls, first.tool_calls, first.input_tokens),
+            (1, 2, 1_800)
+        );
+        assert_eq!(first.cached_input_tokens, 1_000);
+        assert_eq!(first.first_call_input_tokens, Some(1_800));
+        assert_eq!((first.gateway_tokens, first.review_tokens), (300, 700));
+        let second = attempts[1]
+            .usage
+            .as_ref()
+            .expect("the second attempt's usage");
+        assert_eq!((second.model_calls, second.review_tokens), (1, 0));
+    }
+
+    #[tokio::test]
+    async fn a_failed_attempt_keeps_what_it_spent() {
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(SpendingFactory {
+                fail: Some(SystemError::Agent(AgentError::SpawnFailed(
+                    "backend think error".into(),
+                ))),
+            }),
+        );
+        let api = runtime.handle();
+        let failing = task();
+        let task_id = failing.id;
+        let handle = tokio::spawn(async move { runtime.run().await });
+
+        api.submit_task(failing).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Failed).await;
+        let snapshot = api.snapshot().await.unwrap();
+        stop_runtime(&api, handle).await;
+
+        let attempt = &snapshot.timing(task_id).unwrap().attempts[0];
+        assert_eq!(attempt.outcome, AttemptOutcome::Failed(FailureKind::Agent));
+        let usage = attempt.usage.as_ref().expect("the failed attempt's usage");
+        assert_eq!((usage.model_calls, usage.input_tokens), (1, 1_800));
     }
 
     #[tokio::test]

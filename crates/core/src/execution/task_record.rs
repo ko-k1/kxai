@@ -218,6 +218,7 @@ mod tests {
             ValidationResult::passed("TypeCheck", true).with_run(CheckRun {
                 duration_ms: 3_000,
                 timed_out: false,
+                model_tokens: None,
             }),
         ];
         let timing = TaskTiming {
@@ -229,6 +230,15 @@ mod tests {
                 checks: checks.clone(),
                 outcome: AttemptOutcome::Committed,
                 change_checks: None,
+                usage: Some(crate::usage::AttemptUsage {
+                    model: Some("deepseek-chat".into()),
+                    model_calls: 4,
+                    input_tokens: 9_000,
+                    cached_input_tokens: 6_000,
+                    first_call_input_tokens: Some(1_900),
+                    review_tokens: 700,
+                    ..Default::default()
+                }),
             }],
         };
         let record = TaskRecord::finished(task, checks.clone(), Some(timing.clone()));

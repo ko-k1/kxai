@@ -253,6 +253,48 @@ async fn worker_returns_text_response() {
 }
 
 #[tokio::test]
+async fn a_worker_adds_each_model_call_to_its_attempt_usage() {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    let agent_id = AgentId::new();
+    let with_input = |mut response: Response, input: u64| {
+        response.usage.input_tokens = Some(input);
+        response.usage.cached_input_tokens = Some(input / 2);
+        response
+    };
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        with_input(
+            response(
+                "",
+                30,
+                vec![tool_call(
+                    "read_file",
+                    serde_json::json!({"path": "src/lib.rs"}),
+                )],
+            ),
+            1_800,
+        ),
+        with_input(response("done", 7, vec![]), 2_000),
+    ]));
+    let agent = CodeBehaviorFactory::default()
+        .create(worker_input(task("src/lib.rs"), agent_id, backend, repo))
+        .await
+        .unwrap();
+    let mut mailbox = Mailbox::new(agent_id);
+
+    agent.execute(&mut mailbox, &EventBus::new()).await.unwrap();
+
+    let usage = mailbox.usage().snapshot();
+    assert_eq!(usage.model.as_deref(), Some("test-model"));
+    assert_eq!((usage.model_calls, usage.tool_calls), (2, 1));
+    assert_eq!(usage.first_call_input_tokens, Some(1_800));
+    assert_eq!(usage.input_tokens, 3_800);
+    assert_eq!(usage.cached_input_tokens, 1_900);
+}
+
+#[tokio::test]
 async fn a_worker_may_not_spend_the_tokens_it_gave_its_sub_tasks() {
     let run = |reserve: u64| async move {
         let repo = Arc::new(TestRepository::new());

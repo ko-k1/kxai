@@ -13,7 +13,7 @@ use koteli_core::validation::{ValidationResult, ValidationStatus};
 use koteli_core::verification::assess;
 use koteli_protocol::{
     TaskAttempt as WireAttempt, TaskChangeChecks as WireChangeChecks, TaskCheckRun as WireCheckRun,
-    TaskTiming as WireTiming,
+    TaskTiming as WireTiming, TaskUsage as WireUsage,
 };
 use koteli_protocol::{TaskCheck, TaskPlan, TaskSummary};
 use koteli_shared::id::TaskId;
@@ -484,6 +484,20 @@ fn task_attempt(attempt: &AttemptTiming) -> WireAttempt {
             passed: used.passed,
             failed: used.failed,
         }),
+        usage: attempt.usage.as_ref().map(|usage| WireUsage {
+            model: usage.model.clone(),
+            model_calls: usage.model_calls,
+            estimated_calls: usage.estimated_calls,
+            tool_calls: usage.tool_calls,
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            cached_input_tokens: usage.cached_input_tokens,
+            cache_write_tokens: usage.cache_write_tokens,
+            reasoning_tokens: usage.reasoning_tokens,
+            first_call_input_tokens: usage.first_call_input_tokens,
+            gateway_tokens: usage.gateway_tokens,
+            review_tokens: usage.review_tokens,
+        }),
     }
 }
 
@@ -781,11 +795,13 @@ mod tests {
                             CheckRun {
                                 duration_ms: 120_000,
                                 timed_out: true,
+                                model_tokens: None,
                             },
                         ),
                     ],
                     outcome: AttemptOutcome::Retried,
                     change_checks: None,
+                    usage: None,
                 },
                 AttemptTiming {
                     agent: Some(Duration::from_secs(2)),
@@ -797,6 +813,15 @@ mod tests {
                         calls: 2,
                         passed: 1,
                         failed: 1,
+                    }),
+                    usage: Some(koteli_core::usage::AttemptUsage {
+                        model: Some("deepseek-chat".into()),
+                        model_calls: 3,
+                        input_tokens: 5_000,
+                        cached_input_tokens: 3_000,
+                        first_call_input_tokens: Some(1_800),
+                        gateway_tokens: 200,
+                        ..Default::default()
                     }),
                 },
             ],
@@ -831,5 +856,18 @@ mod tests {
                 failed: 1
             })
         );
+        assert_eq!(retried.usage, None);
+        let usage = failed.usage.as_ref().expect("the failed attempt's usage");
+        assert_eq!(usage.model.as_deref(), Some("deepseek-chat"));
+        assert_eq!(
+            (
+                usage.model_calls,
+                usage.input_tokens,
+                usage.cached_input_tokens
+            ),
+            (3, 5_000, 3_000)
+        );
+        assert_eq!(usage.first_call_input_tokens, Some(1_800));
+        assert_eq!(usage.gateway_tokens, 200);
     }
 }

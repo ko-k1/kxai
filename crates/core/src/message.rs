@@ -7,6 +7,8 @@ use koteli_shared::message::Message;
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
+use crate::usage::UsageTally;
+
 const MAILBOX_CAPACITY: usize = 64;
 
 pub struct Mailbox {
@@ -14,6 +16,7 @@ pub struct Mailbox {
     tx: mpsc::Sender<Message>,
     rx: Option<mpsc::Receiver<Message>>,
     wait_clock: WaitClock,
+    usage: UsageTally,
 }
 
 impl Mailbox {
@@ -24,12 +27,19 @@ impl Mailbox {
             tx,
             rx: Some(rx),
             wait_clock: WaitClock::default(),
+            usage: UsageTally::default(),
         }
     }
 
     /// The clock an agent stops while it waits for a human.
     pub fn wait_clock(&self) -> WaitClock {
         self.wait_clock.clone()
+    }
+
+    /// The sum the agent adds its model calls to, which the runtime records
+    /// as the attempt's usage.
+    pub fn usage(&self) -> UsageTally {
+        self.usage.clone()
     }
 
     pub fn sender(&self) -> mpsc::Sender<Message> {

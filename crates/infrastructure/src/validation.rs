@@ -199,6 +199,7 @@ impl CommandValidationPipeline {
         let total = CheckRun {
             duration_ms: spent + run.duration_ms,
             timed_out: true,
+            ..run
         };
         let limit = format!(
             "did not finish within {}s ({runs} run{})",

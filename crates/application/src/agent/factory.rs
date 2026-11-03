@@ -358,6 +358,7 @@ impl ApplicationBehaviorFactory {
                 inner: Box::new(coordinator),
                 authority,
                 change_check: None,
+                gateway_tokens: gateway.tokens(),
             }));
         }
 
@@ -428,6 +429,7 @@ impl ApplicationBehaviorFactory {
             inner: Box::new(self.code_behaviors.create(input).await?),
             authority,
             change_check,
+            gateway_tokens: gateway.tokens(),
         }))
     }
 
@@ -625,6 +627,8 @@ struct Authorized {
     authority: Authority,
     /// The attempt's `check_change`, whose use the output reports.
     change_check: Option<Arc<koteli_agents::CheckChange>>,
+    /// What the policy gateway spent planning this attempt.
+    gateway_tokens: u64,
 }
 
 #[async_trait]
@@ -634,6 +638,7 @@ impl AgentBehavior for Authorized {
         mailbox: &mut Mailbox,
         bus: &EventBus,
     ) -> Result<koteli_core::agent::AgentOutput, koteli_shared::error::SystemError> {
+        mailbox.usage().add_gateway(self.gateway_tokens);
         let mut output = self.inner.execute(mailbox, bus).await?;
         output.change_checks = self.change_check.as_ref().map(|tool| tool.used());
         Ok(output)
