@@ -39,6 +39,11 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **A delegation that merged after its tests passed tells the chat model not to re-run them**: the
+  report says the system already built and tested the change, so the chat turn skips a redundant
+  model turn and build. A change merged without a `Tests` run gets no such line.
+- **Chat turns log their timing**: each chat tool call (`chat tool call done`) and model turn
+  (`chat model turn done`) at info level with `elapsed_ms`.
 - **A provider outage no longer costs the attempt's progress**: a worker whose model provider stays
   unavailable after the HTTP client's retries (rate limited, overloaded, unreachable, timed out, not
   ready; `LLMError::is_provider_unavailable`) fails with the typed `SystemError::LLM` and the new

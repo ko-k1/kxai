@@ -358,6 +358,7 @@ impl ConversationalAgent {
             allow_destructive: self.config.allow_destructive,
             starting_token_usage: self.token_usage,
             model_turn_started_at: None,
+            model_turn: None,
             emit_tokens: true,
             content_was_streamed: false,
             streamed_reasoning: String::new(),
@@ -460,6 +461,11 @@ struct ChatLoopObserver {
     allow_destructive: bool,
     starting_token_usage: u64,
     model_turn_started_at: Option<Instant>,
+    /// The current model turn and when it started, for the timing log.
+    ///
+    /// WHY apart from `model_turn_started_at`: that one is taken when the
+    /// turn's thought completes, which may be before the response ends.
+    model_turn: Option<(u32, Instant)>,
     emit_tokens: bool,
     content_was_streamed: bool,
     streamed_reasoning: String,
@@ -486,8 +492,9 @@ impl ChatLoopObserver {
 
 #[async_trait]
 impl ToolLoopObserver for ChatLoopObserver {
-    async fn before_model_turn(&mut self, _turn: u32) -> Result<(), ChatFailure> {
+    async fn before_model_turn(&mut self, turn: u32) -> Result<(), ChatFailure> {
         self.model_turn_started_at = Some(Instant::now());
+        self.model_turn = Some((turn, Instant::now()));
         self.emit_tokens = true;
         self.content_was_streamed = false;
         self.streamed_reasoning.clear();
@@ -496,6 +503,16 @@ impl ToolLoopObserver for ChatLoopObserver {
     }
 
     async fn on_model_response(&mut self, response: &ChatResponse) {
+        // WHY logged: a chat turn's time is otherwise invisible next to the
+        // workers', which log every step.
+        if let Some((turn, started)) = self.model_turn.take() {
+            tracing::info!(
+                turn,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                tool_calls = response.tool_calls.len(),
+                "chat model turn done"
+            );
+        }
         if let Some(telemetry) = &response.telemetry {
             let _ = self
                 .events
@@ -623,8 +640,14 @@ impl ToolLoopObserver for ChatLoopObserver {
         &mut self,
         call: &ToolCall,
         result: &ToolResult,
-        _elapsed: std::time::Duration,
+        elapsed: std::time::Duration,
     ) {
+        tracing::info!(
+            tool = %call.name,
+            ok = matches!(result, ToolResult::Text(_)),
+            elapsed_ms = elapsed.as_millis() as u64,
+            "chat tool call done"
+        );
         match result {
             ToolResult::Text(text) => {
                 let _ = self
@@ -667,6 +690,7 @@ mod tests {
             allow_destructive: false,
             starting_token_usage: 0,
             model_turn_started_at: None,
+            model_turn: None,
             emit_tokens: true,
             content_was_streamed: false,
             streamed_reasoning: String::new(),
