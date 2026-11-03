@@ -3764,6 +3764,7 @@ mod tests {
         let pending_confirmation = |ask_mode| {
             let (response_tx, _response_rx) = tokio::sync::oneshot::channel();
             crate::model::chat::PendingConfirmation {
+                id: "c1".to_string(),
                 details: "rm -rf target".to_string(),
                 name: "run_command".to_string(),
                 response_tx,

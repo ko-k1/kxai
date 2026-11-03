@@ -172,6 +172,7 @@ mod tests {
             ChatAgentEvent::ToolProgress {
                 task_id: TaskId::new(),
                 text: "worker thinking".into(),
+                call_id: None,
             },
             &mut String::new(),
             &mut input,
