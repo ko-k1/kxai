@@ -92,6 +92,9 @@ pub enum PolicyReason {
     ParentPlanStep,
     /// The LLM gateway's grouping completed an unknown coupling.
     GatewayGrouped,
+    /// A retry after the task's change failed validation: its earlier steps
+    /// already merged, so one worker fixes what fails across them.
+    IntegrationRetry,
 }
 
 impl fmt::Display for PolicyReason {
@@ -104,6 +107,7 @@ impl fmt::Display for PolicyReason {
             Self::ModeNotBuilt(mode) => write!(f, "{} is not built yet", mode.as_str()),
             Self::ParentPlanStep => f.write_str("a step of its parent's plan"),
             Self::GatewayGrouped => f.write_str("the LLM gateway grouped the targets"),
+            Self::IntegrationRetry => f.write_str("a retry after its change failed validation"),
         }
     }
 }
@@ -220,6 +224,14 @@ pub fn decide_with_answer(
     // a group that must change together.
     if task.parent.is_some() {
         return single(PolicyReason::ParentPlanStep);
+    }
+    // WHY one worker: the runtime retries a task only when its validated
+    // change failed softly, so a split task's steps have all merged. Running
+    // every step again cost one worker per step on finished work, each seeing
+    // only its own files, while the failure is in how they fit together.
+    // Only the runtime's retry carries feedback; `task retry` starts clean.
+    if !task.retry_feedback.is_empty() {
+        return single(PolicyReason::IntegrationRetry);
     }
     match answered_coupling(coupling, answer) {
         Some(answered) => {
@@ -548,6 +560,28 @@ pub(crate) mod tests {
         assert_eq!(decision.runs_as, ExecutionShape::Worker);
         assert_eq!(decision.reasons, vec![PolicyReason::ParentPlanStep]);
         assert!(decision.unresolved.is_empty());
+    }
+
+    #[test]
+    fn a_retry_after_failed_validation_runs_on_one_worker_without_the_gateway() {
+        let mut split = task(&["src/a.rs", "src/b.rs"]);
+        assert_eq!(
+            decide(&split, &coupled(&[])).runs_as,
+            ExecutionShape::Coordinator,
+            "the first attempt splits"
+        );
+        split.retry_feedback =
+            vec!["Your previous attempt failed validation:\n- Tests: failed".into()];
+
+        let decision = decide(&split, &Coupling::unknown());
+
+        assert_eq!(decision.mode, ExecutionMode::Single);
+        assert_eq!(decision.runs_as, ExecutionShape::Worker);
+        assert_eq!(decision.reasons, vec![PolicyReason::IntegrationRetry]);
+        assert!(decision.unresolved.is_empty(), "nothing for the gateway");
+        let plan = crate::execution_plan::compile(&split, &Coupling::unknown());
+        assert_eq!(plan.steps.len(), 1);
+        assert_eq!(plan.steps[0].writes, ["src/a.rs", "src/b.rs"]);
     }
 
     #[test]

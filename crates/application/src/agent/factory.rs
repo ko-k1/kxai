@@ -1023,6 +1023,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_retry_after_failed_validation_runs_on_one_worker_and_asks_no_gateway() {
+        use super::super::policy_gateway::tests::ScriptedBackend;
+
+        let repository = Arc::new(InMemoryRepository::new());
+        for path in ["docs/a.md", "docs/b.md"] {
+            repository
+                .write_file(Path::new(path), b"independent\n")
+                .await
+                .unwrap();
+        }
+        // An unusable answer leaves the rules' split in place.
+        let gateway = Arc::new(ScriptedBackend::answering("not json"));
+        let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+            gateway.clone(),
+            repository,
+            "offline".into(),
+            "mock".into(),
+            None,
+            None,
+            HashMap::new(),
+        );
+        let mut docs = task(&["docs/a.md", "docs/b.md"]);
+        docs.budget.max_tokens = 64_000;
+        let (first, _, _) = factory.execution_plan(&docs).await;
+        assert_eq!(first.runs_as(), ExecutionShape::Coordinator);
+        let asked = gateway.seen.lock().unwrap().len();
+
+        docs.retry_feedback =
+            vec!["Your previous attempt failed validation:\n- Tests: failed".into()];
+        let (retry, outcome, _) = factory.execution_plan(&docs).await;
+
+        assert_eq!(retry.runs_as(), ExecutionShape::Worker);
+        assert_eq!(retry.steps.len(), 1);
+        assert_eq!(retry.steps[0].writes, ["docs/a.md", "docs/b.md"]);
+        assert!(matches!(outcome, GatewayOutcome::NotAsked));
+        assert_eq!(gateway.seen.lock().unwrap().len(), asked, "no gateway call");
+    }
+
+    #[tokio::test]
     async fn go_packages_and_c_includes_keep_their_files_in_one_step() {
         let files = [
             (

@@ -259,10 +259,18 @@ not model quality. Run it with
   | Rule | Mode | Runs as |
   |---|---|---|
   | A step of its parent's plan (`task.parent` set) | Single | one `CodeWorkerAgent` |
+  | A retry after its change failed validation (`retry_feedback` set) | Single | one `CodeWorkerAgent` with every target |
   | At most one writable target | Single | one `CodeWorkerAgent` |
   | All targets form one group | Single | one `CodeWorkerAgent` |
   | High risk ([AO1](#what-exists-today)) | Full Orchestrated | a worker or `CoordinatorAgent`, plus the independent review (AO7a); specialists wait for AO7 |
   | Otherwise | Small Multi-Agent | `CoordinatorAgent`, one child per group |
+
+  The runtime retries a task only when its validated change failed softly,
+  so a split task's steps have all merged by then. Its retry runs on one
+  worker with every target and the failure as feedback, and asks no gateway:
+  re-running every step had cost one worker per step on finished work, each
+  seeing only its own files, while the failure lies in how they fit
+  together. `task retry` starts a clean task, which is planned afresh.
 
   Coupling comes from the code graph (`CodeGraphService::target_coupling`):
   every confidently matched call edge between definitions in two target
