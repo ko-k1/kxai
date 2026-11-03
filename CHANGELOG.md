@@ -14,6 +14,10 @@
   out of `apps/` and `crates/client`.
 
 ### Changed
+- **A split task's retry runs on one worker**: when the merged steps of a coordinator's task fail validation
+  softly, the runtime's retry no longer re-runs every step as a new worker. The policy runs it on one worker
+  with every target and the failure as feedback (`a retry after its change failed validation`), and asks no
+  gateway: one worker instead of one per step, and the fix sees every file the failure spans.
 - **Provider retry backoff is jittered**: each wait is shortened by up to half at random, so agents
   sharing one endpoint stop retrying it in lockstep. A provider's `Retry-After` is still taken as given.
 - **Leftover agent snapshots are removed at start** instead of kept: nothing can resume those agents,

@@ -866,7 +866,9 @@ mod tests {
                 bash: false,
                 web: true,
             },
-            retry_feedback: vec!["preserve API".into()],
+            // WHY none: a task with retry feedback runs on one worker
+            // (`PolicyReason::IntegrationRetry`), never on a coordinator.
+            retry_feedback: Vec::new(),
             brief: koteli_shared::task::TaskBrief {
                 acceptance_criteria: vec!["both files compile".into()],
                 constraints: vec!["no new dependency".into()],
@@ -1016,7 +1018,6 @@ mod tests {
             assert_eq!(child.budget.max_retries, expected_budget.max_retries);
             assert_eq!(child.agent_profile.as_deref(), Some("build"));
             assert_eq!(child.tool_permissions, expected_permissions);
-            assert_eq!(child.retry_feedback, vec!["preserve API"]);
             // A child keeps its parent's, more conservative, risk.
             assert_eq!(child.brief, expected_brief);
         }
