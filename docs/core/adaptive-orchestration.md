@@ -309,15 +309,20 @@ not model quality. Run it with
   that holds a target (`koteli_core::usage::Cost`) resolves the same way from
   that crate's `src`: the factory reads the `Cargo.toml` beside each `.rs`
   target's `src` directory and names the crate by its `[lib] name`, else its
-  package name with `-` spelled `_`. Found in a live run, where a new
+  package name with `-` spelled `_`. A crate that a target crate renames
+  in its `Cargo.toml` (`geo = { package = "demo-model" }` in
+  `[dependencies]`, `[dev-dependencies]`, `[build-dependencies]`, or a
+  `[target.<cfg>]` table, or `geo = { workspace = true }` renamed in the
+  root manifest's `[workspace.dependencies]`) resolves as `geo::` in that
+  crate's sources only. Found in a live run, where a new
   operator across `lexer.rs`, `parser.rs`, and `eval.rs` was split into
   three workers that could not compile without each other. The factory reads each
   file target up to 256 KiB; the edges are logged as `references=` and
   named in the report's plan line. They only join targets — finding none
   proves nothing — so the coupling stays incomplete and the gateway is
   still asked, unless the references already put every target in one
-  group. Not covered: `use` renames re-exported elsewhere, crates renamed in
-  a dependent's `Cargo.toml`, imports in other languages (Java,
+  group. Not covered: `use` renames re-exported elsewhere, a workspace
+  whose root manifest is not the repository's, imports in other languages (Java,
   C#, Ruby, …), aliases other than `@/`, `~/`, and `#/`, and `sys.path`.
 - **LLM gateway (AO2b)** — when a decision is unresolved and the task has at
   most 12 targets, `ApplicationBehaviorFactory` asks the task's own model one

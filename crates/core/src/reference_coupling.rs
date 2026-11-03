@@ -32,11 +32,16 @@ pub struct RustCrate {
     pub name: String,
     /// Its `src` directory, as a repository path.
     pub src: String,
+    /// The `src` directory of the one crate whose sources use `name` for
+    /// it, when `name` is a rename in that crate's `Cargo.toml`
+    /// (`alias = { package = "…" }`); `None` when every source may.
+    pub only_in: Option<String>,
 }
 
 /// [`references`], with Rust paths through the workspace `crates` too: in
 /// any `.rs` source, `<name>::a::B` resolves as `crate::a::B` does in that
-/// crate.
+/// crate. A renamed crate ([`RustCrate::only_in`]) resolves only in the
+/// sources of the crate that renamed it.
 pub fn references_in(
     files: &[(String, String)],
     targets: &[String],
@@ -293,6 +298,12 @@ fn rust_paths(source: &str, text: &str, crates: &[RustCrate], imports: &mut Impo
         crates
             .iter()
             .filter(|krate| !krate.name.is_empty())
+            .filter(|krate| {
+                krate
+                    .only_in
+                    .as_ref()
+                    .is_none_or(|user| *user == modules.crate_root)
+            })
             .map(|krate| (format!("{}::", krate.name), krate.src.clone(), true)),
     );
     for (keyword, base, is_root) in &roots {
@@ -871,10 +882,12 @@ mod tests {
             RustCrate {
                 name: "koteli_core".into(),
                 src: "crates/core/src".into(),
+                only_in: None,
             },
             RustCrate {
                 name: "koteli_protocol".into(),
                 src: "crates/protocol/src".into(),
+                only_in: None,
             },
         ];
         let callees = |text: &str| {
@@ -916,6 +929,60 @@ mod tests {
             )
             .is_empty(),
             "without the crate list the name is unknown"
+        );
+    }
+
+    #[test]
+    fn a_renamed_crate_resolves_only_in_the_crate_that_renamed_it() {
+        let targets: Vec<String> = [
+            "crates/core/src/lib.rs",
+            "crates/core/src/usage.rs",
+            "crates/application/src/daemon/tasks.rs",
+            "crates/cli/src/main.rs",
+        ]
+        .iter()
+        .map(|target| (*target).into())
+        .collect();
+        // `crates/application` depends on `core = { package = "koteli-core" }`.
+        let crates = [
+            RustCrate {
+                name: "koteli_core".into(),
+                src: "crates/core/src".into(),
+                only_in: None,
+            },
+            RustCrate {
+                name: "core".into(),
+                src: "crates/core/src".into(),
+                only_in: Some("crates/application/src".into()),
+            },
+        ];
+        let callees = |source: &str, text: &str| {
+            let mut found: Vec<String> =
+                references_in(&[(source.into(), text.into())], &targets, &crates)
+                    .into_iter()
+                    .map(|edge| edge.callee)
+                    .collect();
+            found.sort();
+            found
+        };
+
+        assert_eq!(
+            callees(
+                "crates/application/src/daemon/tasks.rs",
+                "use core::usage::PriceTable;"
+            ),
+            ["crates/core/src/lib.rs", "crates/core/src/usage.rs"]
+        );
+        assert!(
+            callees("crates/cli/src/main.rs", "use core::usage::PriceTable;").is_empty(),
+            "elsewhere `core` is the standard library's"
+        );
+        assert_eq!(
+            callees(
+                "crates/cli/src/main.rs",
+                "use koteli_core::usage::PriceTable;"
+            ),
+            ["crates/core/src/lib.rs", "crates/core/src/usage.rs"]
         );
     }
 

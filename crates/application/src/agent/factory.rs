@@ -523,7 +523,10 @@ impl ApplicationBehaviorFactory {
     /// a path through one (`koteli_core::a::B`) couples to its targets.
     ///
     /// WHY only the targets' crates: a path into any other crate cannot
-    /// reach a target.
+    /// reach a target. A target crate that renames another in its
+    /// `Cargo.toml` (`alias = { package = "…" }`, or inherited from the root
+    /// manifest's `[workspace.dependencies]`) names it `alias` in its own
+    /// sources only.
     async fn rust_crates(&self, targets: &[String]) -> Vec<RustCrate> {
         let mut sources: Vec<String> = targets
             .iter()
@@ -533,23 +536,51 @@ impl ApplicationBehaviorFactory {
         sources.sort();
         sources.dedup();
         let mut crates = Vec::new();
+        let mut manifests = Vec::new();
         for src in sources {
             let manifest = match src.rsplit_once('/') {
                 Some((root, _)) => format!("{root}/Cargo.toml"),
                 None => "Cargo.toml".to_owned(),
             };
-            let Ok(bytes) = self.repository.read_file(Path::new(&manifest)).await else {
+            let Some(manifest) = self.read_manifest(&manifest).await else {
                 continue;
             };
-            let Some(name) = String::from_utf8(bytes)
-                .ok()
-                .and_then(|text| crate_name(&text))
-            else {
+            let Some(name) = lib_name(&manifest) else {
                 continue;
             };
-            crates.push(RustCrate { name, src });
+            crates.push(RustCrate {
+                name,
+                src: src.clone(),
+                only_in: None,
+            });
+            manifests.push((src, manifest));
+        }
+        if manifests.is_empty() {
+            return crates;
+        }
+        let workspace = self.read_manifest("Cargo.toml").await;
+        for (user, manifest) in &manifests {
+            for (alias, package) in renamed_dependencies(manifest, workspace.as_ref()) {
+                let renamed = manifests
+                    .iter()
+                    .find(|(_, other)| package_name(other) == Some(package.as_str()));
+                if let Some((src, _)) = renamed {
+                    crates.push(RustCrate {
+                        name: alias,
+                        src: src.clone(),
+                        only_in: Some(user.clone()),
+                    });
+                }
+            }
         }
         crates
+    }
+
+    /// The `Cargo.toml` at `path`, parsed; `None` when it is missing or
+    /// does not parse.
+    async fn read_manifest(&self, path: &str) -> Option<toml::Table> {
+        let bytes = self.repository.read_file(Path::new(path)).await.ok()?;
+        toml::from_str(&String::from_utf8(bytes).ok()?).ok()
     }
 
     /// Ask the task's own model which of its targets must change together;
@@ -707,8 +738,13 @@ impl AgentBehavior for Authorized {
 /// The name code uses for the crate `manifest` (a `Cargo.toml`) declares:
 /// its `[lib] name`, else its package name with `-` spelled `_`. `None` for
 /// a virtual workspace manifest or one that does not parse.
+#[cfg(test)]
 fn crate_name(manifest: &str) -> Option<String> {
-    let manifest: toml::Table = toml::from_str(manifest).ok()?;
+    lib_name(&toml::from_str(manifest).ok()?)
+}
+
+/// [`crate_name`] of a parsed manifest.
+fn lib_name(manifest: &toml::Table) -> Option<String> {
     let name = |section: &str| {
         manifest
             .get(section)?
@@ -717,6 +753,54 @@ fn crate_name(manifest: &str) -> Option<String> {
             .map(|name| name.replace('-', "_"))
     };
     name("lib").or_else(|| name("package"))
+}
+
+/// The `[package] name` of `manifest`, as other manifests' `package = "…"`
+/// spell it.
+fn package_name(manifest: &toml::Table) -> Option<&str> {
+    manifest.get("package")?.get("name")?.as_str()
+}
+
+/// The dependency tables of a manifest, also under `[target.<cfg>]`.
+const DEPENDENCY_SECTIONS: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
+
+/// The dependencies `manifest` renames, as (the name its code uses, the
+/// package): `alias = { package = "x", … }`, or `alias = { workspace = true }`
+/// where `workspace`'s `[workspace.dependencies]` renames `alias`.
+fn renamed_dependencies(
+    manifest: &toml::Table,
+    workspace: Option<&toml::Table>,
+) -> Vec<(String, String)> {
+    let inherited =
+        workspace.and_then(|root| root.get("workspace")?.get("dependencies")?.as_table());
+    fn sections_of(table: &toml::Table) -> Vec<&toml::Table> {
+        DEPENDENCY_SECTIONS
+            .iter()
+            .filter_map(|section| table.get(*section)?.as_table())
+            .collect()
+    }
+    let mut sections = sections_of(manifest);
+    if let Some(platforms) = manifest.get("target").and_then(toml::Value::as_table) {
+        for platform in platforms.values().filter_map(toml::Value::as_table) {
+            sections.extend(sections_of(platform));
+        }
+    }
+    let mut renames = Vec::new();
+    for (key, spec) in sections.into_iter().flatten() {
+        let package = spec.get("package").or_else(|| {
+            spec.get("workspace")?
+                .as_bool()
+                .filter(|inherits| *inherits)?;
+            inherited?.get(key)?.get("package")
+        });
+        if let Some(package) = package.and_then(toml::Value::as_str) {
+            let rename = (key.replace('-', "_"), package.to_owned());
+            if !renames.contains(&rename) {
+                renames.push(rename);
+            }
+        }
+    }
+    renames
 }
 
 /// What a resumed attempt may spend of the `charged` budget, after the
@@ -1201,6 +1285,124 @@ mod tests {
             crate_name("[package]\nname = \"demo-render\"\n[lib]\nname = \"render\"\n").as_deref(),
             Some("render")
         );
+    }
+
+    #[tokio::test]
+    async fn a_crate_renamed_in_a_dependents_manifest_couples_only_there() {
+        let files = [
+            (
+                "crates/model/Cargo.toml",
+                "[package]\nname = \"demo-model\"\nversion = \"0.1.0\"\n",
+            ),
+            ("crates/model/src/lib.rs", "pub mod shape;\n"),
+            ("crates/model/src/shape.rs", "pub enum Shape { Circle }\n"),
+            (
+                "crates/render/Cargo.toml",
+                "[package]\nname = \"demo-render\"\n\n[dependencies]\ngeo = { package = \"demo-model\", path = \"../model\" }\n",
+            ),
+            (
+                "crates/render/src/lib.rs",
+                "use geo::shape::Shape;\npub fn draw(_: Shape) {}\n",
+            ),
+            ("crates/cli/Cargo.toml", "[package]\nname = \"demo-cli\"\n"),
+            (
+                "crates/cli/src/lib.rs",
+                "pub fn run() { geo::shape::x(); }\n",
+            ),
+            ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+        ];
+        let repository = Arc::new(InMemoryRepository::new());
+        for (path, contents) in files {
+            repository
+                .write_file(Path::new(path), contents.as_bytes())
+                .await
+                .unwrap();
+        }
+        let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(OfflineBackend),
+            repository,
+            "offline".into(),
+            "mock".into(),
+            None,
+            None,
+            HashMap::new(),
+        );
+
+        let task = task(&[
+            "crates/model/src/shape.rs",
+            "crates/render/src/lib.rs",
+            "crates/cli/src/lib.rs",
+        ]);
+        let (plan, _, references) = factory.execution_plan(&task).await;
+
+        let steps: Vec<Vec<&str>> = plan
+            .steps
+            .iter()
+            .map(|step| step.writes.iter().map(String::as_str).collect())
+            .collect();
+        let step_of = |path: &str| steps.iter().position(|step| step.contains(&path));
+        assert_eq!(
+            step_of("crates/render/src/lib.rs"),
+            step_of("crates/model/src/shape.rs"),
+            "{steps:?} {references:?}"
+        );
+        assert_ne!(
+            step_of("crates/cli/src/lib.rs"),
+            step_of("crates/model/src/shape.rs"),
+            "`geo` is no name in the crate that did not rename it: {steps:?}"
+        );
+    }
+
+    #[test]
+    fn renamed_dependencies_come_from_every_dependency_table_and_the_workspace() {
+        let workspace: toml::Table = toml::from_str(
+            "[workspace.dependencies]\nshared-model = { package = \"demo-model\", path = \"crates/model\" }\nserde = \"1\"\n",
+        )
+        .unwrap();
+        let manifest: toml::Table = toml::from_str(
+            r#"
+[package]
+name = "demo-render"
+
+[dependencies]
+geo = { package = "demo-model", path = "../model" }
+serde = { workspace = true }
+plain = { path = "../plain" }
+shared-model = { workspace = true }
+
+[dev-dependencies]
+fixtures = { package = "demo-fixtures", path = "../fixtures" }
+
+[build-dependencies.gen]
+package = "demo-gen"
+path = "../gen"
+
+[target.'cfg(unix)'.dependencies]
+sys = { package = "demo-sys", path = "../sys" }
+"#,
+        )
+        .unwrap();
+
+        let mut renames = renamed_dependencies(&manifest, Some(&workspace));
+        renames.sort();
+
+        let expected: Vec<(String, String)> = [
+            ("fixtures", "demo-fixtures"),
+            ("gen", "demo-gen"),
+            ("geo", "demo-model"),
+            ("shared_model", "demo-model"),
+            ("sys", "demo-sys"),
+        ]
+        .iter()
+        .map(|(alias, package)| ((*alias).into(), (*package).into()))
+        .collect();
+        assert_eq!(renames, expected);
+        assert_eq!(
+            renamed_dependencies(&manifest, None).len(),
+            4,
+            "an inherited rename needs the root manifest"
+        );
+        assert_eq!(package_name(&manifest), Some("demo-render"));
     }
 
     #[tokio::test]
