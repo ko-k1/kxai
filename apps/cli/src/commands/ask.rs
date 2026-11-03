@@ -313,8 +313,12 @@ async fn render_turn(
             ChatAgentEvent::ToolError { name, error, .. } if request.stream => {
                 writeln!(err, "✗ {name}: {error}")
             }
-            ChatAgentEvent::ToolProgress { text, .. } if request.stream => {
-                writeln!(err, "  {text}")
+            ChatAgentEvent::ToolProgress { task_id, text, .. } if request.stream => {
+                writeln!(
+                    err,
+                    "  {}",
+                    crate::output::format::progress_line(&task_id, &text)
+                )
             }
             ChatAgentEvent::ConfirmRequest { id, name, .. } => {
                 let action = if request.allow_destructive {

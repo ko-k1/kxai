@@ -22,6 +22,18 @@ impl OutputFormat {
     }
 }
 
+/// A delegation's progress line, labelled with its task.
+///
+/// WHY: delegations of one chat turn may run at once and their lines
+/// interleave; the label is the start of the `Coding task task-…` id each
+/// delegation's report names.
+pub fn progress_line(task_id: &koteli_shared::id::TaskId, text: &str) -> String {
+    let id = task_id.to_string();
+    // "task-" and the first eight hex digits.
+    let short = id.get(..13).unwrap_or(&id);
+    format!("[{short}] {text}")
+}
+
 pub fn render_json(value: &impl Serialize) -> CliResult<String> {
     serde_json::to_string_pretty(value)
         .map(|mut json| {
@@ -131,6 +143,16 @@ mod tests {
         assert_eq!(
             render_json(&serde_json::json!({"state": "ready"})).unwrap(),
             "{\n  \"state\": \"ready\"\n}\n"
+        );
+    }
+
+    #[test]
+    fn progress_names_the_start_of_its_task_id() {
+        let task_id: koteli_shared::id::TaskId =
+            "task-1a2b3c4d-0000-0000-0000-000000000000".parse().unwrap();
+        assert_eq!(
+            progress_line(&task_id, "worker thinking"),
+            "[task-1a2b3c4d] worker thinking"
         );
     }
 }
