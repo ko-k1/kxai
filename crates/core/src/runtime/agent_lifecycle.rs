@@ -5,7 +5,9 @@
 use koteli_shared::lifecycle::LifecycleState;
 
 use super::*;
-use crate::execution::{ExecutionSnapshot, ExecutionStore, Lifecycle, TransitionCause};
+use crate::execution::{
+    ExecutionSnapshot, ExecutionStore, Lifecycle, TaskRecord, TaskRecordStore, TransitionCause,
+};
 
 /// Snapshots waiting for the writer task; when full, the runtime waits
 /// rather than drop a durable write.
@@ -20,20 +22,34 @@ pub(super) struct TrackedAgent {
 pub(super) enum SnapshotCommand {
     Save(Box<ExecutionSnapshot>),
     Remove(AgentId),
+    SaveTask(Box<TaskRecord>),
+    RemoveTask(TaskId),
 }
 
-/// The task that writes snapshots, so a slow disk never stalls the runtime.
+/// The task that writes snapshots and task records, so a slow disk never
+/// stalls the runtime.
 pub(super) struct SnapshotWriter {
     tx: mpsc::Sender<SnapshotCommand>,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl SnapshotWriter {
-    pub(super) fn start(store: Arc<dyn ExecutionStore>) -> Self {
+    pub(super) fn start(
+        snapshots: Option<Arc<dyn ExecutionStore>>,
+        tasks: Option<Arc<dyn TaskRecordStore>>,
+    ) -> Self {
         let (tx, rx) = mpsc::channel(SNAPSHOT_CHANNEL_CAPACITY);
         Self {
             tx,
-            task: tokio::spawn(write_snapshots(store, rx)),
+            task: tokio::spawn(write_snapshots(snapshots, tasks, rx)),
+        }
+    }
+
+    /// Queue `command`, waiting for room rather than dropping a durable
+    /// write.
+    pub(super) async fn send(&self, command: SnapshotCommand) {
+        if self.tx.send(command).await.is_err() {
+            warn!("the snapshot writer stopped before a durable write");
         }
     }
 
@@ -49,11 +65,25 @@ impl SnapshotWriter {
 /// WHY the writer numbers revisions: it alone knows which saves landed, so
 /// a failed save is retried at the same revision instead of desynchronising
 /// the store's revision check.
-async fn write_snapshots(store: Arc<dyn ExecutionStore>, mut rx: mpsc::Receiver<SnapshotCommand>) {
+async fn write_snapshots(
+    snapshots: Option<Arc<dyn ExecutionStore>>,
+    tasks: Option<Arc<dyn TaskRecordStore>>,
+    mut rx: mpsc::Receiver<SnapshotCommand>,
+) {
     let mut saved: HashMap<AgentId, u64> = HashMap::new();
     while let Some(command) = rx.recv().await {
-        match command {
-            SnapshotCommand::Save(mut snapshot) => {
+        match (command, &snapshots, &tasks) {
+            (SnapshotCommand::SaveTask(record), _, Some(tasks)) => {
+                if let Err(error) = tasks.save(&record).await {
+                    error!(task = %record.task.id, %error, "task record not saved");
+                }
+            }
+            (SnapshotCommand::RemoveTask(task_id), _, Some(tasks)) => {
+                if let Err(error) = tasks.remove(task_id).await {
+                    error!(task = %task_id, %error, "task record not removed");
+                }
+            }
+            (SnapshotCommand::Save(mut snapshot), Some(store), _) => {
                 let agent_id = snapshot.agent_id;
                 snapshot.revision = saved.get(&agent_id).map_or(0, |last| last + 1);
                 match store.save(&snapshot).await {
@@ -65,12 +95,14 @@ async fn write_snapshots(store: Arc<dyn ExecutionStore>, mut rx: mpsc::Receiver<
                     }
                 }
             }
-            SnapshotCommand::Remove(agent_id) => {
+            (SnapshotCommand::Remove(agent_id), Some(store), _) => {
                 saved.remove(&agent_id);
                 if let Err(error) = store.remove(agent_id).await {
                     error!(agent = %agent_id, %error, "execution snapshot not removed");
                 }
             }
+            // WHY ignored: the runtime keeps no such store.
+            _ => {}
         }
     }
 }

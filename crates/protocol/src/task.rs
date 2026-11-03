@@ -382,7 +382,7 @@ pub struct TaskAttempt {
     /// `running`, `committed`, `retried`, `failed`, or `cancelled`.
     pub outcome: String,
     /// Why a failed attempt failed: `checks`, `deadline`, `budget`,
-    /// `agent`, `commit`, or `internal`.
+    /// `agent`, `commit`, `interrupted` (the daemon stopped), or `internal`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<String>,
     /// The agent's run, human waits included.

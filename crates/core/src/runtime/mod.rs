@@ -19,7 +19,7 @@ use koteli_shared::lifecycle::LifecycleState;
 use crate::agent::{AgentOutput, BehaviorFactory};
 use crate::authority::{Authority, AuthorityError, Role, SpawnLimits};
 use crate::event::EventBus;
-use crate::execution::ExecutionStore;
+use crate::execution::{ExecutionStore, TaskRecord, TaskRecordStore};
 use crate::message::{Mailbox, WaitClock};
 use crate::scheduler::{Scheduler, SchedulerError};
 use crate::task::TaskStateMachine;
@@ -297,6 +297,13 @@ pub struct Runtime {
     agent_lifecycles: HashMap<AgentId, agent_lifecycle::TrackedAgent>,
     /// Where lifecycle snapshots are saved; none keeps them in memory only.
     execution_store: Option<Arc<dyn ExecutionStore>>,
+    /// Where each unfinished task's record is kept; none keeps nothing.
+    task_store: Option<Arc<dyn TaskRecordStore>>,
+    /// Tasks a previous run left unfinished, restored as interrupted when
+    /// the runtime starts.
+    interrupted: Vec<Task>,
+    /// Set while shutdown cancels the tasks still unfinished.
+    stopping: bool,
     snapshot_writer: Option<agent_lifecycle::SnapshotWriter>,
     agent_mailboxes: Arc<RwLock<HashMap<AgentId, mpsc::Sender<Message>>>>,
     task_started_at: HashMap<TaskId, Instant>,
@@ -324,12 +331,76 @@ impl Runtime {
         agent_id: Option<AgentId>,
         reasoning: Option<String>,
     ) {
+        self.record_task(&event).await;
         if let Err(error) = self
             .event_bus
             .publish(event, agent_id, reasoning, None)
             .await
         {
             error!("failed to publish runtime observation event: {error}");
+        }
+    }
+}
+
+impl Runtime {
+    /// Keep the record of the task `event` concerns: saved when it is
+    /// created or dispatched, removed when it ends.
+    ///
+    /// WHY from the events: every registration publishes `TaskCreated` and
+    /// every ending `TaskCompleted` or `TaskFailed`, so no path that changes
+    /// a task can skip its record.
+    async fn record_task(&self, event: &Event) {
+        let (Some(writer), true) = (&self.snapshot_writer, self.task_store.is_some()) else {
+            return;
+        };
+        let command = match event {
+            Event::TaskCreated(task_id) | Event::TaskStarted(task_id) => {
+                let Some(task) = self.tasks.read().await.get(task_id).cloned() else {
+                    return;
+                };
+                if task.state.is_terminal() {
+                    agent_lifecycle::SnapshotCommand::RemoveTask(*task_id)
+                } else {
+                    agent_lifecycle::SnapshotCommand::SaveTask(Box::new(TaskRecord::new(task)))
+                }
+            }
+            // WHY kept: the daemon's stop interrupted these tasks, and the
+            // next start reports them as such.
+            Event::TaskFailed(_, SystemError::Task(TaskError::Cancelled { .. }))
+                if self.stopping =>
+            {
+                return;
+            }
+            Event::TaskCompleted(task_id, _) | Event::TaskFailed(task_id, _) => {
+                agent_lifecycle::SnapshotCommand::RemoveTask(*task_id)
+            }
+            _ => return,
+        };
+        writer.send(command).await;
+    }
+
+    /// Put each task a previous run left unfinished back in the registry as
+    /// failed, interrupted, so it can be seen and retried; nothing runs it.
+    async fn restore_interrupted(&mut self) {
+        for mut task in std::mem::take(&mut self.interrupted) {
+            let task_id = task.id;
+            if self.tasks.read().await.contains_key(&task_id) {
+                continue;
+            }
+            let dispatched = !matches!(task.state, TaskState::Pending | TaskState::Queued);
+            task.state = TaskState::Failed;
+            self.tasks.write().await.insert(task_id, task);
+            self.task_timing
+                .write()
+                .await
+                .insert(task_id, TaskTiming::interrupted(dispatched));
+            warn!(task = %task_id, dispatched, "a daemon stop interrupted this task; retry it to run it again");
+            self.publish_event(
+                Event::TaskFailed(task_id, SystemError::Task(TaskError::Interrupted)),
+                None,
+                None,
+            )
+            .await;
         }
     }
 }
@@ -1430,6 +1501,148 @@ mod tests {
             lifecycle_moves(&event_bus, task_id, None).await.last(),
             Some(&(LifecycleState::Running, LifecycleState::Cancelled))
         );
+    }
+
+    /// Keeps task records in memory, and every state each save carried.
+    #[derive(Default)]
+    struct RecordingTaskStore {
+        records: StdMutex<HashMap<TaskId, crate::execution::TaskRecord>>,
+        saved_states: StdMutex<Vec<TaskState>>,
+    }
+
+    #[async_trait]
+    impl crate::execution::TaskRecordStore for RecordingTaskStore {
+        async fn save(
+            &self,
+            record: &crate::execution::TaskRecord,
+        ) -> Result<(), crate::execution::TaskRecordStoreError> {
+            self.saved_states.lock().unwrap().push(record.task.state);
+            self.records
+                .lock()
+                .unwrap()
+                .insert(record.task.id, record.clone());
+            Ok(())
+        }
+
+        async fn list(
+            &self,
+        ) -> Result<crate::execution::StoredTaskRecords, crate::execution::TaskRecordStoreError>
+        {
+            Ok(crate::execution::StoredTaskRecords {
+                records: self.records.lock().unwrap().values().cloned().collect(),
+                unreadable: Vec::new(),
+            })
+        }
+
+        async fn remove(
+            &self,
+            task_id: TaskId,
+        ) -> Result<(), crate::execution::TaskRecordStoreError> {
+            self.records.lock().unwrap().remove(&task_id);
+            Ok(())
+        }
+    }
+
+    fn recorded_runtime(
+        factory: Arc<dyn BehaviorFactory>,
+        store: &Arc<RecordingTaskStore>,
+    ) -> (Arc<EventBus>, Runtime) {
+        let event_bus = Arc::new(EventBus::new());
+        let runtime = Runtime::new(
+            event_bus.clone(),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::committed()),
+            factory,
+        )
+        .with_task_store(store.clone());
+        (event_bus, runtime)
+    }
+
+    #[tokio::test]
+    async fn a_finished_task_leaves_no_record() {
+        let store = Arc::new(RecordingTaskStore::default());
+        let (_, mut runtime) = recorded_runtime(Arc::new(ImmediateFactory), &store);
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let task = task();
+        let task_id = task.id;
+
+        api.submit_task(task).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Merged).await;
+        stop_runtime(&api, handle).await;
+
+        assert!(store.records.lock().unwrap().is_empty());
+        assert_eq!(
+            *store.saved_states.lock().unwrap(),
+            [TaskState::Queued, TaskState::Running],
+            "saved when created and when dispatched"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_task_leaves_no_record_but_a_stop_keeps_one() {
+        let store = Arc::new(RecordingTaskStore::default());
+        let (_, mut runtime) = recorded_runtime(Arc::new(WaitingFactory), &store);
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let (cancelled, interrupted) = (task(), task());
+        let (cancelled_id, interrupted_id) = (cancelled.id, interrupted.id);
+
+        api.submit_task(cancelled).await.unwrap();
+        wait_for_state(&api, cancelled_id, TaskState::Running).await;
+        api.cancel_task(cancelled_id).await.unwrap();
+        api.submit_task(interrupted).await.unwrap();
+        wait_for_state(&api, interrupted_id, TaskState::Running).await;
+        stop_runtime(&api, handle).await;
+
+        let records = store.records.lock().unwrap();
+        assert_eq!(records.keys().collect::<Vec<_>>(), [&interrupted_id]);
+        assert_eq!(records[&interrupted_id].task.state, TaskState::Running);
+    }
+
+    #[tokio::test]
+    async fn interrupted_tasks_come_back_failed_and_their_records_go() {
+        let store = Arc::new(RecordingTaskStore::default());
+        let mut dispatched = task();
+        dispatched.state = TaskState::Running;
+        let mut queued = task();
+        queued.state = TaskState::Queued;
+        for task in [&dispatched, &queued] {
+            store
+                .records
+                .lock()
+                .unwrap()
+                .insert(task.id, crate::execution::TaskRecord::new(task.clone()));
+        }
+        let (event_bus, runtime) = recorded_runtime(Arc::new(ImmediateFactory), &store);
+        let mut runtime = runtime.with_interrupted_tasks(vec![dispatched.clone(), queued.clone()]);
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+
+        let snapshot = api.snapshot().await.unwrap();
+        stop_runtime(&api, handle).await;
+
+        for id in [dispatched.id, queued.id] {
+            assert_eq!(snapshot.tasks()[&id].state, TaskState::Failed);
+            assert!(
+                event_bus
+                    .events_for_task(id)
+                    .await
+                    .iter()
+                    .any(|record| matches!(
+                        record.event,
+                        Event::TaskFailed(_, SystemError::Task(TaskError::Interrupted))
+                    ))
+            );
+        }
+        let attempts = &snapshot.timing(dispatched.id).unwrap().attempts;
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(
+            attempts[0].outcome,
+            AttemptOutcome::Failed(FailureKind::Interrupted)
+        );
+        assert!(snapshot.timing(queued.id).unwrap().attempts.is_empty());
+        assert!(store.records.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
