@@ -228,8 +228,10 @@ name `task status` shows and needs `input` and `output` (USD per million
 tokens, finite, at least zero); `cached_input` and `cache_write` default to
 `input`, and reasoning tokens cost `output`. Costs are worked out when a task
 is read, never stored, so a corrected price re-costs every task the daemon
-still knows. A model with no price, and the policy gateway's and review's
-tokens (whose model is not recorded), are shown as unpriced tokens, never as
+still knows. The policy gateway's question and the independent review are
+priced at the model they went to (the task's profile, or the `reviewer`
+profile). Tokens of a model with no price, and of a gateway or review call
+whose provider reported no usage, are shown as unpriced tokens, never as
 free. No prices ship with koteli: copy them from your provider's price page
 and set `as_of` to that date. Like every daemon setting, `[prices]` is read
 from `~/.koteli/koteli.toml` only; a project's file does not change it.

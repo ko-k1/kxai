@@ -254,7 +254,7 @@ async fn run_corpus(root: &tempfile::TempDir, pipeline: &CommandValidationPipeli
             .await
             .unwrap();
         for result in &report.results {
-            let timing = result.run.map_or_else(
+            let timing = result.run.as_ref().map_or_else(
                 || "-".to_owned(),
                 |run| {
                     format!(

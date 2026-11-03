@@ -122,6 +122,7 @@ fn render(result: &ValidationResult) -> String {
     let message = result.message.as_deref().unwrap_or_default();
     let took = result
         .run
+        .as_ref()
         .map(|run| format!(", {:.1} s", run.duration_ms as f64 / 1000.0))
         .unwrap_or_default();
     match result.status {
@@ -237,6 +238,7 @@ mod tests {
                 duration_ms: 1500,
                 timed_out: false,
                 model_tokens: None,
+                model_call: None,
             });
         let (tool, recorder, workspace) = setup(failed).await;
         workspace
@@ -292,6 +294,7 @@ mod tests {
             duration_ms: 10,
             timed_out: false,
             model_tokens: None,
+            model_call: None,
         });
         let (tool, _, workspace) = setup(failed).await;
         assert_eq!(tool.used(), ChangeCheckUse::default());
