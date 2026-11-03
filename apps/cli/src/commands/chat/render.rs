@@ -30,7 +30,7 @@ pub(super) struct ConfirmationAnswer {
 /// Longest tool-argument preview shown inline, in characters.
 const TOOL_ARGS_PREVIEW_CHARS: usize = 200;
 
-pub(super) fn format_retry_delay(delay_ms: u64) -> String {
+pub(crate) fn format_retry_delay(delay_ms: u64) -> String {
     if delay_ms.is_multiple_of(1000) {
         format!("{}s", delay_ms / 1000)
     } else {

@@ -48,6 +48,8 @@
   model call, and the resumed request is an automatic continuation, so an interrupt still stops it.
   `ConversationalAgent::with_provider_cooldowns` sets the waits; `ToolLoopConfig::resumed` marks such a
   run.
+- **`koteli-cli ask` shows provider waits** on stderr (`retrying 2/4 in 30s · …`), as `chat` already did;
+  a turn waiting out an outage no longer sits silent.
 - **A delegation that merged after its tests passed tells the chat model not to re-run them**: the
   report says the system already built and tested the change, so the chat turn skips a redundant
   model turn and build. A change merged without a `Tests` run gets no such line.
