@@ -41,6 +41,10 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Rust paths through another workspace crate keep its files in one plan step**: `use koteli_core::a::B` in
+  one crate couples to `a.rs` and `lib.rs` of the target crate, named from the `Cargo.toml` beside each `.rs`
+  target's `src` (`[lib] name`, else the package name with `_`), so a change across crates is no longer planned
+  as workers that cannot compile without each other.
 - **Go, C/C++, and aliased JS/TS imports keep their files in one plan step**: a `.go` target couples to the
   other `.go` targets of its package directory and to those of a directory its imports end with; a C/C++
   `#include "…"` couples to the header at that path from the file or ending the include (`<…>` ignored);
