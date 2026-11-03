@@ -88,6 +88,7 @@ the daemon's client token: a scrape sends it as a bearer credential
 | `koteli_task_agent_seconds` | histogram | Each finished attempt's agent run, human waits included |
 | `koteli_task_workflow_seconds` | histogram | Each finished attempt's validation, completion gate, and commit |
 | `koteli_task_check_seconds{check}` | histogram | Each validation check run that has a duration (in-memory checks have none); a timed-out check counts its limit |
+| `koteli_chat_turn_seconds{outcome}` | histogram | Each chat agent turn since the daemon started, by `completed`, `failed`, `interrupted`; waits for a human or a delegated task included |
 
 Task totals are gauges over the tasks the daemon holds, so they include the
 finished tasks a previous run recorded and may start above zero. A chat

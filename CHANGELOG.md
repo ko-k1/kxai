@@ -51,6 +51,8 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Chat turn latency in `GET /metrics`**: `koteli_chat_turn_seconds{outcome}` times each chat agent turn by how it
+  ended (`completed`, `failed`, `interrupted`), since the daemon started.
 - **Review disputes survive a daemon restart**: a worker checkpoint keeps the task's dispute state (criteria found
   unmet, pending disputes, criteria already disputed) in a new optional `disputes` field, and a resumed worker gets it
   back. Checkpoints stay at version 1; an older koteli refuses a checkpoint carrying the field and starts the task over.
