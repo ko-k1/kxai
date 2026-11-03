@@ -149,6 +149,7 @@ fn router(state: HttpState) -> Router {
         .route("/api/graph/nodes/{id}", get(graph_node))
         .route("/api/status", get(status_handler))
         .route("/api/events", get(event_stream_handler))
+        .route("/metrics", get(metrics_handler))
         // WHY this order: the last layer runs first, so a foreign origin is
         // refused before any credential is looked at.
         .layer(middleware::from_fn_with_state(
@@ -466,6 +467,31 @@ async fn status_handler(
         .await
         .map(Json)
         .map_err(ApiError::application)
+}
+
+/// The daemon's numbers for a Prometheus scrape; like the API, it needs the
+/// token, which a scrape sends as a bearer credential.
+async fn metrics_handler(State(state): State<HttpState>) -> Result<Response, ApiError> {
+    let application = &state.application;
+    let status = application.status().await.map_err(ApiError::application)?;
+    let tasks = application
+        .tasks()
+        .list_tasks()
+        .await
+        .map_err(ApiError::application)?;
+    let graph = application
+        .graph()
+        .snapshot()
+        .await
+        .map_err(ApiError::application)?;
+    Ok((
+        [(
+            axum::http::header::CONTENT_TYPE,
+            crate::metrics::CONTENT_TYPE,
+        )],
+        crate::metrics::render(&status, &tasks, &graph),
+    )
+        .into_response())
 }
 
 async fn event_stream_handler(
@@ -1342,6 +1368,40 @@ mod tests {
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line).await.unwrap();
         line
+    }
+
+    #[tokio::test]
+    async fn metrics_need_the_token_and_use_the_text_format() {
+        let (_project_root, runtime, application) = test_support::daemon().await;
+        let (shutdown_tx, shutdown) = watch::channel(false);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(serve_http(
+            listener,
+            application,
+            test_support::token(),
+            shutdown,
+        ));
+
+        let scraped = raw_request(address, "GET", "/metrics", &[BEARER]).await;
+        assert!(scraped.starts_with("HTTP/1.1 200"), "{scraped}");
+        assert!(
+            scraped
+                .to_ascii_lowercase()
+                .contains("content-type: text/plain; version=0.0.4; charset=utf-8"),
+            "{scraped}"
+        );
+        assert!(scraped.contains("# TYPE koteli_tasks gauge"), "{scraped}");
+        assert!(
+            scraped.contains("koteli_tasks{state=\"running\"} 0"),
+            "{scraped}"
+        );
+        let anonymous = raw_request(address, "GET", "/metrics", &[]).await;
+        assert!(anonymous.starts_with("HTTP/1.1 401"), "{anonymous}");
+
+        shutdown_tx.send(true).unwrap();
+        server.await.unwrap().unwrap();
+        runtime.shutdown().await.unwrap();
     }
 
     #[tokio::test]

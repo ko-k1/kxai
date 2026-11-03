@@ -80,6 +80,21 @@
         }
       }
     },
+    "/metrics": {
+      "get": {
+        "operationId": "metrics",
+        "summary": "Daemon metrics for a Prometheus scrape",
+        "description": "Uptime, journaled events, event subscribers, tasks by state, the model calls, tool calls, tokens, and (with prices) cost of every task the daemon holds, and the agents of its graph by state. Task totals are gauges: they include finished tasks a previous run recorded, and not a chat turn's own model calls. A scrape sends the token as a bearer credential.",
+        "responses": {
+          "200": {
+            "description": "The metrics in the Prometheus text exposition format 0.0.4.",
+            "content": { "text/plain": { "schema": { "type": "string" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "500": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/api/openapi.json": {
       "get": {
         "operationId": "openapi",
@@ -165,7 +180,7 @@
         "summary": "List task summaries",
         "responses": {
           "200": {
-            "description": "Every task the daemon holds, in memory; a restarted daemon starts empty.",
+            "description": "Every task the daemon holds; a restarted daemon starts with the finished and interrupted tasks the previous run recorded.",
             "content": {
               "application/json": {
                 "schema": { "type": "array", "items": { "$ref": "#/components/schemas/TaskSummary" } }
