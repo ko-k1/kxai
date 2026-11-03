@@ -3,6 +3,7 @@
 //! WHY written by hand: the format is a few lines of text, and every number
 //! comes from the snapshots the JSON API already serves.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use koteli_application::daemon::ChatUsage;
@@ -166,7 +167,100 @@ pub fn render(
             .count();
         out.sample("koteli_agents", Some(("state", label)), count as u64);
     }
+
+    durations(&mut out, tasks);
     out.0
+}
+
+/// Histograms of where the daemon's tasks spent their time, from the timing
+/// each task records; an attempt still running has no agent or workflow
+/// time yet and is left out.
+fn durations(out: &mut Metrics, tasks: &[TaskSummary]) {
+    let mut queue = Histogram::default();
+    let mut agent = Histogram::default();
+    let mut workflow = Histogram::default();
+    let mut checks: BTreeMap<&str, Histogram> = BTreeMap::new();
+    for timing in tasks.iter().filter_map(|task| task.timing.as_ref()) {
+        if let Some(ms) = timing.queued_ms {
+            queue.observe(ms);
+        }
+        for attempt in &timing.attempts {
+            if let Some(ms) = attempt.agent_ms {
+                agent.observe(ms);
+            }
+            if let Some(ms) = attempt.workflow_ms {
+                workflow.observe(ms);
+            }
+            for check in &attempt.checks {
+                if let Some(ms) = check.duration_ms {
+                    checks.entry(&check.name).or_default().observe(ms);
+                }
+            }
+        }
+    }
+    for (name, help, histogram) in [
+        (
+            "koteli_task_queue_seconds",
+            "From a task's creation to its first dispatch.",
+            &queue,
+        ),
+        (
+            "koteli_task_agent_seconds",
+            "A finished attempt's agent run, human waits included.",
+            &agent,
+        ),
+        (
+            "koteli_task_workflow_seconds",
+            "A finished attempt's validation, completion gate, and commit.",
+            &workflow,
+        ),
+    ] {
+        out.family(name, "histogram", help);
+        out.histogram(name, None, histogram);
+    }
+    out.family(
+        "koteli_task_check_seconds",
+        "histogram",
+        "Each validation check run, by check; a timed-out check counts its limit.",
+    );
+    for (check, histogram) in &checks {
+        out.histogram(
+            "koteli_task_check_seconds",
+            Some(("check", check)),
+            histogram,
+        );
+    }
+}
+
+/// Upper bounds of the duration buckets, in milliseconds: 0.1 s to 30 min.
+const BUCKETS_MS: [u64; 11] = [
+    100, 500, 1_000, 5_000, 10_000, 30_000, 60_000, 120_000, 300_000, 600_000, 1_800_000,
+];
+
+#[derive(Default)]
+struct Histogram {
+    /// Observations at or below each of [`BUCKETS_MS`].
+    at_or_below: [u64; BUCKETS_MS.len()],
+    count: u64,
+    sum_ms: u64,
+}
+
+impl Histogram {
+    fn observe(&mut self, ms: u64) {
+        for (bound, below) in BUCKETS_MS.iter().zip(&mut self.at_or_below) {
+            if ms <= *bound {
+                *below += 1;
+            }
+        }
+        self.count += 1;
+        self.sum_ms = self.sum_ms.saturating_add(ms);
+    }
+}
+
+/// `1500` → `1.5`, the seconds the text format expects.
+fn seconds(ms: u64) -> String {
+    let text = format!("{}.{:03}", ms / 1_000, ms % 1_000);
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
 const TOKEN_KINDS: [&str; 7] = [
@@ -202,14 +296,54 @@ impl Metrics {
         let _ = writeln!(self.0, "# HELP {name} {help}\n# TYPE {name} {kind}");
     }
 
-    /// WHY no label escaping: every label value is one of this module's
-    /// constants.
     fn sample(&mut self, name: &str, label: Option<(&str, &str)>, value: u64) {
         let _ = match label {
-            Some((key, label)) => writeln!(self.0, "{name}{{{key}=\"{label}\"}} {value}"),
+            Some((key, label)) => {
+                writeln!(self.0, "{name}{{{key}=\"{}\"}} {value}", escape(label))
+            }
             None => writeln!(self.0, "{name} {value}"),
         };
     }
+
+    fn histogram(&mut self, name: &str, label: Option<(&str, &str)>, histogram: &Histogram) {
+        let labels = label
+            .map(|(key, value)| format!("{key}=\"{}\",", escape(value)))
+            .unwrap_or_default();
+        for (bound, count) in BUCKETS_MS.iter().zip(histogram.at_or_below) {
+            let _ = writeln!(
+                self.0,
+                "{name}_bucket{{{labels}le=\"{}\"}} {count}",
+                seconds(*bound)
+            );
+        }
+        let _ = writeln!(
+            self.0,
+            "{name}_bucket{{{labels}le=\"+Inf\"}} {}",
+            histogram.count
+        );
+        let labels = labels.trim_end_matches(',');
+        let braces = if labels.is_empty() {
+            String::new()
+        } else {
+            format!("{{{labels}}}")
+        };
+        let _ = writeln!(
+            self.0,
+            "{name}_sum{braces} {}\n{name}_count{braces} {}",
+            seconds(histogram.sum_ms),
+            histogram.count
+        );
+    }
+}
+
+/// A label value as the text format quotes it.
+///
+/// WHY: check names can come from the project's configuration.
+fn escape(value: &str) -> String {
+    value
+        .replace('\\', r"\\")
+        .replace('"', "\\\"")
+        .replace('\n', r"\n")
 }
 
 /// `RetryExhausted` → `retry_exhausted`.
@@ -230,7 +364,7 @@ fn snake_case(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use koteli_protocol::{TaskAttempt, TaskCost, TaskTiming, TaskUsage};
+    use koteli_protocol::{TaskAttempt, TaskCheckRun, TaskCost, TaskTiming, TaskUsage};
 
     use super::*;
 
@@ -408,18 +542,133 @@ mod tests {
 
     #[test]
     fn every_family_is_declared_once_before_its_samples() {
-        let text = render(&status(), &[], &graph(&[]), &ChatUsage::default());
-        let mut declared = std::collections::BTreeSet::new();
+        let tasks = [task(
+            "Merged",
+            vec![timed(1_000, 2_000, &[("Lint", 300)])],
+            None,
+        )];
+        let text = render(&status(), &tasks, &graph(&[]), &ChatUsage::default());
+        let mut declared = std::collections::BTreeMap::new();
         for line in text.lines() {
             if let Some(rest) = line.strip_prefix("# TYPE ") {
-                let name = rest.split(' ').next().unwrap();
-                assert!(declared.insert(name.to_owned()), "{name} declared twice");
+                let (name, kind) = rest.split_once(' ').unwrap();
+                assert!(
+                    declared.insert(name.to_owned(), kind.to_owned()).is_none(),
+                    "{name} declared twice"
+                );
             } else if !line.starts_with("# HELP ") {
                 let name = line.split(['{', ' ']).next().unwrap();
-                assert!(declared.contains(name), "{name} has no TYPE before it");
+                let family = ["_bucket", "_sum", "_count"]
+                    .iter()
+                    .find_map(|suffix| {
+                        let base = name.strip_suffix(suffix)?;
+                        (declared.get(base)? == "histogram").then_some(base)
+                    })
+                    .unwrap_or(name);
+                assert!(
+                    declared.contains_key(family),
+                    "{name} has no TYPE before it"
+                );
             }
         }
         assert!(text.ends_with('\n'));
+    }
+
+    /// A finished attempt with its agent and workflow time and its checks.
+    fn timed(agent_ms: u64, workflow_ms: u64, checks: &[(&str, u64)]) -> TaskAttempt {
+        TaskAttempt {
+            outcome: "committed".into(),
+            agent_ms: Some(agent_ms),
+            workflow_ms: Some(workflow_ms),
+            checks: checks
+                .iter()
+                .map(|(name, ms)| TaskCheckRun {
+                    name: (*name).into(),
+                    status: "passed".into(),
+                    duration_ms: Some(*ms),
+                    timed_out: false,
+                })
+                .collect(),
+            ..TaskAttempt::default()
+        }
+    }
+
+    #[test]
+    fn durations_fill_cumulative_buckets() {
+        let mut queued = task(
+            "Merged",
+            vec![
+                timed(400, 2_500, &[("TypeCheck", 50), ("Lint", 7_000)]),
+                timed(90_000, 100, &[("TypeCheck", 1_000)]),
+                TaskAttempt {
+                    outcome: "running".into(),
+                    ..TaskAttempt::default()
+                },
+            ],
+            None,
+        );
+        queued.timing.as_mut().unwrap().queued_ms = Some(1_500);
+        let text = render(&status(), &[queued], &graph(&[]), &ChatUsage::default());
+
+        assert!(
+            text.contains("# TYPE koteli_task_agent_seconds histogram"),
+            "{text}"
+        );
+        for (sample, value) in [
+            (r#"koteli_task_queue_seconds_bucket{le="1"}"#, "0"),
+            (r#"koteli_task_queue_seconds_bucket{le="5"}"#, "1"),
+            ("koteli_task_queue_seconds_sum", "1.5"),
+            (r#"koteli_task_agent_seconds_bucket{le="0.5"}"#, "1"),
+            (r#"koteli_task_agent_seconds_bucket{le="60"}"#, "1"),
+            (r#"koteli_task_agent_seconds_bucket{le="120"}"#, "2"),
+            (r#"koteli_task_agent_seconds_bucket{le="+Inf"}"#, "2"),
+            ("koteli_task_agent_seconds_sum", "90.4"),
+            ("koteli_task_agent_seconds_count", "2"),
+            ("koteli_task_workflow_seconds_count", "2"),
+            (
+                r#"koteli_task_check_seconds_bucket{check="TypeCheck",le="0.1"}"#,
+                "1",
+            ),
+            (
+                r#"koteli_task_check_seconds_bucket{check="TypeCheck",le="1"}"#,
+                "2",
+            ),
+            (r#"koteli_task_check_seconds_count{check="TypeCheck"}"#, "2"),
+            (r#"koteli_task_check_seconds_sum{check="Lint"}"#, "7"),
+            (
+                r#"koteli_task_check_seconds_bucket{check="Lint",le="5"}"#,
+                "0",
+            ),
+            (
+                r#"koteli_task_check_seconds_bucket{check="Lint",le="1800"}"#,
+                "1",
+            ),
+        ] {
+            assert_eq!(line(&text, sample), format!("{sample} {value}"));
+        }
+    }
+
+    #[test]
+    fn label_values_are_escaped() {
+        let tasks = [task(
+            "Merged",
+            vec![timed(1, 1, &[("say \"hi\"\\\n", 1)])],
+            None,
+        )];
+        let text = render(&status(), &tasks, &graph(&[]), &ChatUsage::default());
+        assert!(
+            text.contains(r#"koteli_task_check_seconds_count{check="say \"hi\"\\\n"} 1"#),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn seconds_drop_trailing_zeros() {
+        assert_eq!(seconds(0), "0");
+        assert_eq!(seconds(100), "0.1");
+        assert_eq!(seconds(1_800_000), "1800");
+        assert_eq!(seconds(90_400), "90.4");
+        assert_eq!(seconds(1_234), "1.234");
     }
 
     #[test]
