@@ -361,6 +361,9 @@ impl ApplicationBehaviorFactory {
                 .cloned()
                 .ok_or(ApplicationBehaviorCreationError::RuntimeNotInstalled)?;
             let coordinator = CoordinatorAgent::new(task.clone(), &plan, agent_id, runtime)?;
+            // WHY recorded: a retry of the task is charged what this attempt
+            // and the children it starts spend.
+            self.spend.record_coordinator(task.id, gateway.tokens());
             return Ok(Box::new(Authorized {
                 inner: Box::new(coordinator),
                 authority,
@@ -399,6 +402,9 @@ impl ApplicationBehaviorFactory {
         // WHY recorded: a parent that gave this task its share gets back what
         // the task's attempts leave of it.
         self.spend.record(task.id, meter.clone(), gateway.tokens());
+        if let Some(parent) = task.parent {
+            self.spend.link_child(parent, task.id);
+        }
         // WHY only with a ledger: the repository refuses the parent's writes
         // to what it handed off only when it checks them against one.
         if let (Some(ledger), Some(runtime)) = (&prepared.handoff, self.runtime.get()) {
@@ -1670,6 +1676,30 @@ mod tests {
         })
         .await
         .expect("single-worker coordinator deadlocked");
+
+        // A retry of the parent would be charged what its children spent.
+        let snapshot = runtime_handle.snapshot().await.unwrap();
+        let children: Vec<TaskId> = snapshot
+            .tasks()
+            .values()
+            .filter(|task| task.parent == Some(parent_id))
+            .map(|task| task.id)
+            .collect();
+        assert_eq!(children.len(), 2);
+        let children_used: u64 = children
+            .iter()
+            .map(|child| factory.spend.attempts_used(*child))
+            .sum();
+        let gateway = factory
+            .plans()
+            .take(parent_id)
+            .expect("the parent's plan")
+            .gateway_tokens;
+        assert_eq!(
+            factory.spend.attempts_used(parent_id),
+            gateway + children_used,
+            "the coordinator's own gateway question and its children"
+        );
 
         runtime_handle.shutdown().await.unwrap();
         runtime_task.await.unwrap();
