@@ -164,6 +164,11 @@ impl OpenAiCompatibleBackend {
             temperature: self.temperature,
             tools,
             stream,
+            // WHY: without it a stream carries no usage, and every streamed
+            // turn fell back to an estimate (seen live on inferx).
+            stream_options: stream.then_some(StreamOptions {
+                include_usage: true,
+            }),
         }
     }
 
@@ -194,6 +199,13 @@ struct ChatRequest {
     tools: Option<Vec<OpenAiToolDef>>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream_options: Option<StreamOptions>,
+}
+
+#[derive(Serialize)]
+struct StreamOptions {
+    include_usage: bool,
 }
 
 #[derive(Serialize)]
@@ -304,8 +316,17 @@ struct StreamResponse {
     choices: Vec<StreamChoice>,
     #[serde(default)]
     usage: Option<Usage>,
+    /// Groq streams its totals here instead of in `usage`.
+    #[serde(default)]
+    x_groq: Option<GroqExtension>,
     #[serde(default)]
     error: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct GroqExtension {
+    #[serde(default)]
+    usage: Option<Usage>,
 }
 
 #[derive(Deserialize)]
@@ -407,8 +428,11 @@ impl OpenAiStreamAccumulator {
         if let Some(error) = chunk.error {
             return Err(StreamApplyError::Provider(error));
         }
-        if chunk.usage.is_some() {
-            self.usage = chunk.usage;
+        if let Some(usage) = chunk
+            .usage
+            .or_else(|| chunk.x_groq.and_then(|groq| groq.usage))
+        {
+            self.usage = Some(usage);
         }
         for choice in chunk.choices {
             if let Some(reason) = choice.finish_reason.as_deref() {
@@ -457,7 +481,9 @@ impl OpenAiStreamAccumulator {
                 }
             }
         }
-        Ok(self.terminal)
+        // WHY not stop at `finish_reason`: the usage chunk follows it (see
+        // `TRAILING_EVENT_GRACE`); only `[DONE]` ends the stream here.
+        Ok(false)
     }
 }
 
@@ -648,7 +674,7 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                         )));
                     }
                     let usage = chat_resp.usage.map_or_else(
-                        || estimated_output_usage(&content, &reasoning),
+                        || estimated_output_usage(&content, &reasoning, &tool_calls),
                         Usage::normalized,
                     );
                     Ok(Response {
@@ -725,7 +751,13 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                         !tool_calls.is_empty(),
                     )?;
                     let usage = accumulator.usage.map_or_else(
-                        || estimated_output_usage(&accumulator.content, &accumulator.reasoning),
+                        || {
+                            estimated_output_usage(
+                                &accumulator.content,
+                                &accumulator.reasoning,
+                                &tool_calls,
+                            )
+                        },
                         Usage::normalized,
                     );
                     let provider_state =
@@ -885,13 +917,41 @@ mod usage_tests {
 
         let (tx, _rx) = tokio::sync::mpsc::channel(koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
         let mut accumulator = OpenAiStreamAccumulator::default();
+        // A finish is terminal, but the usage chunk after it is still read.
         assert!(
-            accumulator
+            !accumulator
                 .apply_event(
                     r#"{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}"#,
                     &tx,
                 )
                 .unwrap()
+        );
+        assert!(accumulator.terminal);
+        assert!(
+            !accumulator
+                .apply_event(
+                    r#"{"choices":[],"usage":{"prompt_tokens":41,"completion_tokens":40,"total_tokens":81,"completion_tokens_details":{"reasoning_tokens":28}}}"#,
+                    &tx,
+                )
+                .unwrap()
+        );
+        assert!(accumulator.apply_event("[DONE]", &tx).unwrap());
+        let usage = accumulator.usage.take().unwrap().normalized();
+        assert_eq!(
+            (usage.output_tokens, usage.reasoning_tokens),
+            (Some(40), Some(28))
+        );
+
+        // Groq streams its totals under `x_groq`.
+        let mut groq = OpenAiStreamAccumulator::default();
+        groq.apply_event(
+            r#"{"choices":[],"x_groq":{"usage":{"prompt_tokens":5,"completion_tokens":7}}}"#,
+            &tx,
+        )
+        .unwrap();
+        assert_eq!(
+            groq.usage.take().unwrap().normalized().output_tokens,
+            Some(7)
         );
     }
 
@@ -1286,7 +1346,11 @@ mod usage_tests {
         let body = serde_json::to_value(backend.chat_request(&conversation, true)).unwrap();
 
         assert_eq!(body["stream"], true);
+        assert_eq!(body["stream_options"]["include_usage"], true);
         assert!(body.get("max_tokens").is_none(), "{body}");
+
+        let once = serde_json::to_value(backend.chat_request(&conversation, false)).unwrap();
+        assert!(once.get("stream_options").is_none(), "{once}");
     }
 
     fn zen_backend(address: &std::net::SocketAddr, provider: &str) -> OpenAiCompatibleBackend {

@@ -857,6 +857,13 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **Streamed turns record the provider's token usage**: OpenAI-compatible streaming requests now ask for
+  it (`stream_options.include_usage`), the stream is read past `finish_reason` for the usage chunk that
+  follows (at most 3 s more when no `[DONE]` comes), and Groq's `x_groq.usage` is read too. Before,
+  every streamed turn fell back to an estimate that ignored tool-call arguments, so a turn that only
+  called a tool counted about 1–60 output tokens (seen live on inferx). The fallback now counts them.
+- **Chat turns log their token usage** (`input_tokens`, `output_tokens`, `reasoning_tokens`) next to
+  `elapsed_ms`.
 - **A resumed worker that fails before its first turn keeps its checkpoint**: it saves the restored state
   under its own task before the first model call; before, the handed-over checkpoint was gone, so the
   next retry started over (seen live when a provider outage hit the resumed attempt at once). Its note

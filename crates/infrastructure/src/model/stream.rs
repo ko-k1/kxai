@@ -138,11 +138,20 @@ impl<'a> StreamAttempt<'a> {
     }
 }
 
+/// How long a stream that already reported its terminal event is read for
+/// trailing events.
+///
+/// WHY: OpenAI-compatible providers send the usage chunk after the one with
+/// `finish_reason`, then `[DONE]`; some send neither and keep the
+/// connection open, which must not hold the turn for the idle timeout.
+const TRAILING_EVENT_GRACE: Duration = Duration::from_secs(3);
+
 /// Read `response` to completion, applying every event to `accumulator`.
 ///
 /// Ends successfully only when the accumulator reports a terminal event; a
 /// stream that closes early is a retryable network error described by
-/// `incomplete`.
+/// `incomplete`. After a terminal event it reads on for at most
+/// [`TRAILING_EVENT_GRACE`] between events.
 pub(crate) async fn drive_sse_stream<A: SseAccumulator>(
     response: reqwest::Response,
     attempt: &StreamAttempt<'_>,
@@ -153,29 +162,38 @@ pub(crate) async fn drive_sse_stream<A: SseAccumulator>(
     let mut decoder = SseDecoder::default();
     let mut size = StreamSizeBudget::default();
     let mut stream = response.bytes_stream();
-    let mut apply = |data: &str| -> Result<StreamStep, ClassifiedProviderError> {
+    let mut apply = |data: &str| -> Result<(StreamStep, bool), ClassifiedProviderError> {
         // INVARIANT: every provider's accumulated response is bounded by the
         // same byte budget, charged before the event is parsed.
         size.charge(data.len())
             .map_err(|reason| attempt.invalid_response(reason))?;
-        accumulator
+        let step = accumulator
             .apply(data, stream_tx)
-            .map_err(|error| attempt.apply_error(error))
+            .map_err(|error| attempt.apply_error(error))?;
+        Ok((step, accumulator.is_terminal()))
     };
 
     let mut stopped = false;
+    let mut terminal = false;
     'stream: loop {
-        let next = next_with_idle_timeout(&mut stream, STREAM_IDLE_TIMEOUT)
-            .await
-            .map_err(|_| {
-                attempt.retryable(
+        let wait = if terminal {
+            TRAILING_EVENT_GRACE
+        } else {
+            STREAM_IDLE_TIMEOUT
+        };
+        let next = match next_with_idle_timeout(&mut stream, wait).await {
+            Ok(next) => next,
+            Err(_) if terminal => break,
+            Err(_) => {
+                return Err(attempt.retryable(
                     ProviderErrorKind::Timeout,
                     format!(
                         "{} stream was idle for {STREAM_IDLE_TIMEOUT:?}",
                         attempt.label
                     ),
-                )
-            })?;
+                ));
+            }
+        };
         let Some(chunk) = next else { break };
         let chunk = chunk.map_err(|error| {
             let mut classified = classify_reqwest_error(
@@ -195,7 +213,9 @@ pub(crate) async fn drive_sse_stream<A: SseAccumulator>(
             .push(&chunk)
             .map_err(|error| attempt.invalid_response(error.to_string()))?;
         for data in events {
-            if apply(&data)? == StreamStep::Stop {
+            let (step, now_terminal) = apply(&data)?;
+            terminal = now_terminal;
+            if step == StreamStep::Stop {
                 stopped = true;
                 break 'stream;
             }
@@ -233,9 +253,20 @@ pub(crate) fn provider_response_error(
     .with_provider_context(model, request_id, attempt_count)
 }
 
-/// Usage estimated from generated text when the provider reported none.
-pub(crate) fn estimated_output_usage(content: &str, reasoning: &str) -> LlmUsage {
-    LlmUsage::estimated(0, estimate_tokens(content.len() + reasoning.len()))
+/// Usage estimated from generated output when the provider reported none.
+///
+/// WHY the tool calls: a turn that only calls a tool has no text, and its
+/// arguments (a delegation's whole brief) were counted as nothing.
+pub(crate) fn estimated_output_usage(
+    content: &str,
+    reasoning: &str,
+    tool_calls: &[koteli_core::tool::ToolCall],
+) -> LlmUsage {
+    let calls: usize = tool_calls
+        .iter()
+        .map(|call| call.name.len() + call.args.to_string().len())
+        .sum();
+    LlmUsage::estimated(0, estimate_tokens(content.len() + reasoning.len() + calls))
 }
 
 #[cfg(test)]
@@ -246,7 +277,8 @@ mod tests {
 
     use super::*;
 
-    /// Records each payload; `"END"` is terminal and `"BAD"` a protocol error.
+    /// Records each payload; `"END"` is terminal and stops, `"FIN"` is
+    /// terminal but reads on, and `"BAD"` is a protocol error.
     #[derive(Default)]
     struct Recording {
         seen: Vec<String>,
@@ -267,6 +299,7 @@ mod tests {
                 self.terminal = true;
                 return Ok(StreamStep::Stop);
             }
+            self.terminal |= data == "FIN";
             Ok(StreamStep::Continue)
         }
 
@@ -322,6 +355,61 @@ mod tests {
         assert!(error.retryable, "{error:?}");
         assert!(error.error.to_string().contains("ended early"), "{error:?}");
         assert_eq!(recording.seen, ["a"]);
+    }
+
+    #[tokio::test]
+    async fn events_after_a_terminal_one_are_still_read() {
+        let (recording, result) = drive(&["a", "FIN", "usage"]).await;
+
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(recording.seen, ["a", "FIN", "usage"]);
+    }
+
+    #[tokio::test]
+    async fn a_stream_left_open_after_its_terminal_event_ends_after_the_grace() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0; 4096];
+            let _ = socket.read(&mut request).await;
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\ndata: FIN\n\n",
+                )
+                .await
+                .unwrap();
+            // Neither `[DONE]` nor a close follows.
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        });
+        let response = reqwest::get(format!("http://{address}/")).await.unwrap();
+        let attempt = StreamAttempt::new("test", "Test", "model", 1, &response);
+        let (tx, _rx) = channel(16);
+        let mut recording = Recording::default();
+        let started = std::time::Instant::now();
+
+        let result = drive_sse_stream(response, &attempt, &mut recording, &tx, "ended early").await;
+
+        assert!(result.is_ok(), "{result:?}");
+        assert!(
+            started.elapsed() < TRAILING_EVENT_GRACE * 3,
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn the_fallback_estimate_counts_tool_call_arguments() {
+        let call = koteli_core::tool::ToolCall {
+            id: "call-1".into(),
+            name: "run_coding_task".into(),
+            args: serde_json::json!({"description": "x".repeat(800)}),
+        };
+        let without = estimated_output_usage("", "", &[]);
+        let with = estimated_output_usage("", "", &[call]);
+
+        assert!(with.output_tokens.unwrap() > 150, "{with:?}");
+        assert!(with.output_tokens > without.output_tokens);
     }
 
     #[tokio::test]
