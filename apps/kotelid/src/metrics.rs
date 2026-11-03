@@ -23,7 +23,7 @@ pub fn render(
     status: &DaemonStatusResult,
     tasks: &[TaskSummary],
     graph: &GraphSnapshotResult,
-    chat: &ChatUsage,
+    chat: &BTreeMap<String, ChatUsage>,
 ) -> String {
     let mut out = Metrics::default();
     out.family(
@@ -31,13 +31,13 @@ pub fn render(
         "gauge",
         "Seconds since the daemon started.",
     );
-    out.sample("koteli_uptime_seconds", None, status.uptime_secs);
+    out.sample("koteli_uptime_seconds", &[], status.uptime_secs);
     out.family(
         "koteli_events_total",
         "counter",
         "Events the daemon journaled: the next event's cursor.",
     );
-    out.sample("koteli_events_total", None, status.total_events as u64);
+    out.sample("koteli_events_total", &[], status.total_events as u64);
     out.family(
         "koteli_event_subscribers",
         "gauge",
@@ -45,7 +45,7 @@ pub fn render(
     );
     out.sample(
         "koteli_event_subscribers",
-        None,
+        &[],
         status.subscriber_count as u64,
     );
 
@@ -55,25 +55,22 @@ pub fn render(
         let count = tasks.iter().filter(|task| task.state == name).count();
         out.sample(
             "koteli_tasks",
-            Some(("state", &snake_case(&name))),
+            &[("state", &snake_case(&name))],
             count as u64,
         );
     }
 
     let mut usage = Totals::default();
+    let mut by_model: BTreeMap<&str, Totals> = BTreeMap::new();
     let mut cost = None::<(u64, u64)>;
     for timing in tasks.iter().filter_map(|task| task.timing.as_ref()) {
         for attempt in &timing.attempts {
             if let Some(spent) = &attempt.usage {
-                usage.model_calls += u64::from(spent.model_calls);
-                usage.tool_calls += u64::from(spent.tool_calls);
-                usage.tokens[0] += spent.input_tokens;
-                usage.tokens[1] += spent.output_tokens;
-                usage.tokens[2] += spent.cached_input_tokens;
-                usage.tokens[3] += spent.cache_write_tokens;
-                usage.tokens[4] += spent.reasoning_tokens;
-                usage.tokens[5] += spent.gateway_tokens;
-                usage.tokens[6] += spent.review_tokens;
+                by_model
+                    .entry(spent.model.as_deref().unwrap_or_default())
+                    .or_default()
+                    .add(spent);
+                usage.add(spent);
             }
         }
         if let Some(spent) = timing.cost {
@@ -87,20 +84,46 @@ pub fn render(
         "gauge",
         "Model calls the agents of the daemon's tasks made.",
     );
-    out.sample("koteli_task_model_calls", None, usage.model_calls);
+    out.sample("koteli_task_model_calls", &[], usage.model_calls);
     out.family(
         "koteli_task_tool_calls",
         "gauge",
         "Tool calls the agents of the daemon's tasks made.",
     );
-    out.sample("koteli_task_tool_calls", None, usage.tool_calls);
+    out.sample("koteli_task_tool_calls", &[], usage.tool_calls);
     out.family(
         "koteli_task_tokens",
         "gauge",
         "Tokens the daemon's tasks spent, by kind; input includes cached_input and cache_write.",
     );
     for (kind, tokens) in TOKEN_KINDS.iter().zip(usage.tokens) {
-        out.sample("koteli_task_tokens", Some(("kind", kind)), tokens);
+        out.sample("koteli_task_tokens", &[("kind", kind)], tokens);
+    }
+    out.family(
+        "koteli_task_model_calls_by_model",
+        "gauge",
+        "Model calls the agents of the daemon's tasks made, by the attempt's model.",
+    );
+    for (model, totals) in &by_model {
+        out.sample(
+            "koteli_task_model_calls_by_model",
+            &[("model", model_label(model))],
+            totals.model_calls,
+        );
+    }
+    out.family(
+        "koteli_task_tokens_by_model",
+        "gauge",
+        "Tokens the daemon's tasks spent, by the attempt's model and kind.",
+    );
+    for (model, totals) in &by_model {
+        for (kind, tokens) in TOKEN_KINDS.iter().zip(totals.tokens) {
+            out.sample(
+                "koteli_task_tokens_by_model",
+                &[("model", model_label(model)), ("kind", kind)],
+                tokens,
+            );
+        }
     }
     // WHY only with a cost: without prices, zero dollars would read as free.
     if let Some((micro_usd, unpriced)) = cost {
@@ -120,38 +143,52 @@ pub fn render(
             "gauge",
             "Tokens of the daemon's tasks no configured price covered.",
         );
-        out.sample("koteli_task_unpriced_tokens", None, unpriced);
+        out.sample("koteli_task_unpriced_tokens", &[], unpriced);
     }
 
     out.family(
         "koteli_chat_model_calls_total",
         "counter",
-        "Model calls chat turns made themselves, since the daemon started.",
+        "Model calls chat turns made themselves since the daemon started, by model.",
     );
-    out.sample("koteli_chat_model_calls_total", None, chat.model_calls);
+    for (model, usage) in chat {
+        out.sample(
+            "koteli_chat_model_calls_total",
+            &[("model", model_label(model))],
+            usage.model_calls,
+        );
+    }
     out.family(
         "koteli_chat_estimated_model_calls_total",
         "counter",
-        "Chat model calls whose provider reported no usage, so their tokens are estimates.",
+        "Chat model calls whose provider reported no usage, so their tokens are estimates, by model.",
     );
-    out.sample(
-        "koteli_chat_estimated_model_calls_total",
-        None,
-        chat.estimated_calls,
-    );
+    for (model, usage) in chat {
+        out.sample(
+            "koteli_chat_estimated_model_calls_total",
+            &[("model", model_label(model))],
+            usage.estimated_calls,
+        );
+    }
     out.family(
         "koteli_chat_tokens_total",
         "counter",
-        "Tokens chat turns spent themselves, by kind; input includes cached_input and cache_write.",
+        "Tokens chat turns spent themselves, by model and kind; input includes cached_input and cache_write.",
     );
-    for (kind, tokens) in [
-        ("input", chat.input_tokens),
-        ("output", chat.output_tokens),
-        ("cached_input", chat.cached_input_tokens),
-        ("cache_write", chat.cache_write_tokens),
-        ("reasoning", chat.reasoning_tokens),
-    ] {
-        out.sample("koteli_chat_tokens_total", Some(("kind", kind)), tokens);
+    for (model, usage) in chat {
+        for (kind, tokens) in [
+            ("input", usage.input_tokens),
+            ("output", usage.output_tokens),
+            ("cached_input", usage.cached_input_tokens),
+            ("cache_write", usage.cache_write_tokens),
+            ("reasoning", usage.reasoning_tokens),
+        ] {
+            out.sample(
+                "koteli_chat_tokens_total",
+                &[("model", model_label(model)), ("kind", kind)],
+                tokens,
+            );
+        }
     }
 
     out.family(
@@ -165,7 +202,7 @@ pub fn render(
             .iter()
             .filter(|node| node.state == state)
             .count();
-        out.sample("koteli_agents", Some(("state", label)), count as u64);
+        out.sample("koteli_agents", &[("state", label)], count as u64);
     }
 
     durations(&mut out, tasks);
@@ -288,6 +325,29 @@ struct Totals {
     tokens: [u64; 7],
 }
 
+impl Totals {
+    fn add(&mut self, spent: &koteli_protocol::TaskUsage) {
+        self.model_calls += u64::from(spent.model_calls);
+        self.tool_calls += u64::from(spent.tool_calls);
+        for (total, tokens) in self.tokens.iter_mut().zip([
+            spent.input_tokens,
+            spent.output_tokens,
+            spent.cached_input_tokens,
+            spent.cache_write_tokens,
+            spent.reasoning_tokens,
+            spent.gateway_tokens,
+            spent.review_tokens,
+        ]) {
+            *total += tokens;
+        }
+    }
+}
+
+/// A model as its label shows it; a call recorded without one is `unknown`.
+fn model_label(model: &str) -> &str {
+    if model.is_empty() { "unknown" } else { model }
+}
+
 #[derive(Default)]
 struct Metrics(String);
 
@@ -296,12 +356,15 @@ impl Metrics {
         let _ = writeln!(self.0, "# HELP {name} {help}\n# TYPE {name} {kind}");
     }
 
-    fn sample(&mut self, name: &str, label: Option<(&str, &str)>, value: u64) {
-        let _ = match label {
-            Some((key, label)) => {
-                writeln!(self.0, "{name}{{{key}=\"{}\"}} {value}", escape(label))
-            }
-            None => writeln!(self.0, "{name} {value}"),
+    fn sample(&mut self, name: &str, labels: &[(&str, &str)], value: u64) {
+        let _ = if labels.is_empty() {
+            writeln!(self.0, "{name} {value}")
+        } else {
+            let labels: Vec<String> = labels
+                .iter()
+                .map(|(key, label)| format!("{key}=\"{}\"", escape(label)))
+                .collect();
+            writeln!(self.0, "{name}{{{}}} {value}", labels.join(","))
         };
     }
 
@@ -466,7 +529,7 @@ mod tests {
             &status(),
             &tasks,
             &graph(&[GraphNodeState::Thinking, GraphNodeState::Completed]),
-            &ChatUsage::default(),
+            &BTreeMap::new(),
         );
 
         assert_eq!(
@@ -534,7 +597,7 @@ mod tests {
             &status(),
             &[task("Merged", vec![attempt(1, 1, 1)], None)],
             &graph(&[]),
-            &ChatUsage::default(),
+            &BTreeMap::new(),
         );
         assert!(!text.contains("koteli_task_cost_usd"), "{text}");
         assert!(!text.contains("koteli_task_unpriced_tokens"), "{text}");
@@ -547,7 +610,7 @@ mod tests {
             vec![timed(1_000, 2_000, &[("Lint", 300)])],
             None,
         )];
-        let text = render(&status(), &tasks, &graph(&[]), &ChatUsage::default());
+        let text = render(&status(), &tasks, &graph(&[]), &BTreeMap::new());
         let mut declared = std::collections::BTreeMap::new();
         for line in text.lines() {
             if let Some(rest) = line.strip_prefix("# TYPE ") {
@@ -608,7 +671,7 @@ mod tests {
             None,
         );
         queued.timing.as_mut().unwrap().queued_ms = Some(1_500);
-        let text = render(&status(), &[queued], &graph(&[]), &ChatUsage::default());
+        let text = render(&status(), &[queued], &graph(&[]), &BTreeMap::new());
 
         assert!(
             text.contains("# TYPE koteli_task_agent_seconds histogram"),
@@ -655,7 +718,7 @@ mod tests {
             vec![timed(1, 1, &[("say \"hi\"\\\n", 1)])],
             None,
         )];
-        let text = render(&status(), &tasks, &graph(&[]), &ChatUsage::default());
+        let text = render(&status(), &tasks, &graph(&[]), &BTreeMap::new());
         assert!(
             text.contains(r#"koteli_task_check_seconds_count{check="say \"hi\"\\\n"} 1"#),
             "{text}"
@@ -672,42 +735,99 @@ mod tests {
     }
 
     #[test]
-    fn chat_turns_are_counted_apart_from_tasks() {
-        let chat = ChatUsage {
-            model_calls: 3,
-            estimated_calls: 1,
-            input_tokens: 900,
-            output_tokens: 80,
-            cached_input_tokens: 600,
-            cache_write_tokens: 0,
-            reasoning_tokens: 12,
-        };
+    fn chat_turns_are_counted_apart_from_tasks_by_model() {
+        let chat = BTreeMap::from([
+            (
+                "big".to_owned(),
+                ChatUsage {
+                    model_calls: 3,
+                    estimated_calls: 1,
+                    input_tokens: 900,
+                    output_tokens: 80,
+                    cached_input_tokens: 600,
+                    cache_write_tokens: 0,
+                    reasoning_tokens: 12,
+                },
+            ),
+            (
+                String::new(),
+                ChatUsage {
+                    model_calls: 1,
+                    ..ChatUsage::default()
+                },
+            ),
+        ]);
         let text = render(&status(), &[], &graph(&[]), &chat);
 
         assert!(
             text.contains("# TYPE koteli_chat_tokens_total counter"),
             "{text}"
         );
-        assert_eq!(
-            line(&text, "koteli_chat_model_calls_total"),
-            "koteli_chat_model_calls_total 3"
-        );
-        assert_eq!(
-            line(&text, "koteli_chat_estimated_model_calls_total"),
-            "koteli_chat_estimated_model_calls_total 1"
-        );
-        assert_eq!(
-            line(&text, r#"koteli_chat_tokens_total{kind="input"}"#),
-            r#"koteli_chat_tokens_total{kind="input"} 900"#
-        );
-        assert_eq!(
-            line(&text, r#"koteli_chat_tokens_total{kind="reasoning"}"#),
-            r#"koteli_chat_tokens_total{kind="reasoning"} 12"#
-        );
-        assert_eq!(
-            line(&text, "koteli_task_model_calls"),
-            "koteli_task_model_calls 0"
-        );
+        for (sample, value) in [
+            (r#"koteli_chat_model_calls_total{model="big"}"#, "3"),
+            (r#"koteli_chat_model_calls_total{model="unknown"}"#, "1"),
+            (
+                r#"koteli_chat_estimated_model_calls_total{model="big"}"#,
+                "1",
+            ),
+            (
+                r#"koteli_chat_tokens_total{model="big",kind="input"}"#,
+                "900",
+            ),
+            (
+                r#"koteli_chat_tokens_total{model="big",kind="reasoning"}"#,
+                "12",
+            ),
+            ("koteli_task_model_calls", "0"),
+        ] {
+            assert_eq!(line(&text, sample), format!("{sample} {value}"));
+        }
+    }
+
+    #[test]
+    fn task_usage_is_split_by_the_attempts_model() {
+        let with_model = |model: Option<&str>, calls: u32, input: u64| TaskAttempt {
+            usage: Some(TaskUsage {
+                model: model.map(str::to_owned),
+                model_calls: calls,
+                input_tokens: input,
+                ..TaskUsage::default()
+            }),
+            ..attempt(0, 0, 0)
+        };
+        let tasks = [
+            task(
+                "Merged",
+                vec![
+                    with_model(Some("big"), 2, 100),
+                    with_model(Some("small"), 1, 10),
+                ],
+                None,
+            ),
+            task(
+                "Failed",
+                vec![with_model(Some("big"), 1, 50), with_model(None, 0, 0)],
+                None,
+            ),
+        ];
+        let text = render(&status(), &tasks, &graph(&[]), &BTreeMap::new());
+
+        for (sample, value) in [
+            (r#"koteli_task_model_calls_by_model{model="big"}"#, "3"),
+            (r#"koteli_task_model_calls_by_model{model="small"}"#, "1"),
+            (r#"koteli_task_model_calls_by_model{model="unknown"}"#, "0"),
+            (
+                r#"koteli_task_tokens_by_model{model="big",kind="input"}"#,
+                "150",
+            ),
+            (
+                r#"koteli_task_tokens_by_model{model="small",kind="input"}"#,
+                "10",
+            ),
+            ("koteli_task_model_calls", "4"),
+        ] {
+            assert_eq!(line(&text, sample), format!("{sample} {value}"));
+        }
     }
 
     #[test]

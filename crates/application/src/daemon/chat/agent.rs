@@ -70,8 +70,9 @@ pub(super) struct PreparedAgentTurn {
     /// Where `run_coding_task` streams progress while it waits. Filled with
     /// the turn's event channel in `run_turn`; empty when nothing listens.
     progress: ProgressSink,
-    /// Where the turn's provider calls are counted.
+    /// Where the turn's provider calls are counted, and under which model.
     usage: ChatUsageTotals,
+    model: String,
 }
 
 impl PreparedAgentTurn {
@@ -112,6 +113,7 @@ impl PreparedAgentTurn {
             delegated: DelegatedWork::default(),
             progress: ProgressSink::default(),
             usage: ChatUsageTotals::default(),
+            model: String::new(),
         }
     }
 
@@ -125,9 +127,13 @@ impl PreparedAgentTurn {
         Self { progress, ..self }
     }
 
-    /// Count the turn's provider calls into `usage`.
-    pub(super) fn with_usage(self, usage: ChatUsageTotals) -> Self {
-        Self { usage, ..self }
+    /// Count the turn's provider calls into `usage` under `model`.
+    pub(super) fn with_usage(self, usage: ChatUsageTotals, model: String) -> Self {
+        Self {
+            usage,
+            model,
+            ..self
+        }
     }
 }
 
@@ -147,6 +153,7 @@ pub(super) async fn run_turn(
         delegated,
         progress,
         usage,
+        model,
     } = prepared;
     let (event_tx, mut event_rx) = mpsc::channel(CHAT_STREAM_CHANNEL_CAPACITY);
     // Publish the channel before the turn starts: a delegation tool built for
@@ -159,7 +166,7 @@ pub(super) async fn run_turn(
         async move {
             while let Some(event) = event_rx.recv().await {
                 if let koteli_core::chat::ChatEvent::LlmCallCompleted(telemetry) = &event {
-                    usage.record(&telemetry.usage);
+                    usage.record(&model, &telemetry.usage);
                 }
                 let (wire, response) = chat_agent_event_from_core(event);
                 // Held back and published after the transcript; see below.
@@ -540,14 +547,15 @@ mod tests {
         let usage = ChatUsageTotals::default();
 
         run_turn(
-            turn_with(&root, Arc::new(AnswersWithUsage), true).with_usage(usage.clone()),
+            turn_with(&root, Arc::new(AnswersWithUsage), true)
+                .with_usage(usage.clone(), "stub-model".into()),
             session(),
             Arc::new(Mutex::new(HashMap::new())),
             CONFIRMATION_TIMEOUT,
         )
         .await;
 
-        let counted = usage.snapshot();
+        let counted = usage.snapshot()["stub-model"];
         assert_eq!(
             (
                 counted.model_calls,

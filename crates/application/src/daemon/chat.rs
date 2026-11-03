@@ -259,8 +259,8 @@ impl ChatService {
     }
 
     /// What agent turns' own provider calls spent since this service
-    /// started; delegated tasks' usage is not in it.
-    pub fn usage(&self) -> ChatUsage {
+    /// started, by model; delegated tasks' usage is not in it.
+    pub fn usage(&self) -> std::collections::BTreeMap<String, ChatUsage> {
         self.usage.snapshot()
     }
 
@@ -513,11 +513,12 @@ impl ChatService {
                     .collect(),
             ),
         };
+        let model = resolved.model.clone();
         let prepared =
             agent::PreparedAgentTurn::new(resolved.backend, tools, config, history, input)
                 .with_delegated_work(delegated)
                 .with_progress_sink(progress)
-                .with_usage(self.usage.clone());
+                .with_usage(self.usage.clone(), model);
 
         self.expire_sessions().await;
         let session = Arc::new(
