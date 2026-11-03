@@ -108,6 +108,20 @@ pub struct AgentOutput {
     pub latency_ms: u64,
     pub model: String,
     pub snapshot_id: koteli_shared::id::SnapshotId,
+    /// How the agent used `check_change`, when it was offered the tool.
+    pub change_checks: Option<ChangeCheckUse>,
+}
+
+/// How one attempt's agent used `check_change` (S4): the data that says
+/// whether checking early saves failed tasks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeCheckUse {
+    /// Checks that ran (refused calls past the bound not counted).
+    pub calls: u32,
+    /// Checks that built the project.
+    pub passed: u32,
+    /// Checks that found compile errors.
+    pub failed: u32,
 }
 
 #[async_trait]

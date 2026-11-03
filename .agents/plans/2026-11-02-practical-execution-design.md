@@ -478,3 +478,8 @@ have removed their records, so a normal restart would still have lost them.
   records, interrupted tasks restored as failed and retryable, leftover
   snapshots removed, shutdown's cancellations keep their records. S6 and
   S7b wait for real-use data.
+- 2026-11-03 — Not-done follow-ups on `feat/not-done-followups`: the CLI
+  labels delegation progress with its task; each attempt records its
+  `check_change` use (`task status` shows it); finished tasks keep a record
+  with their checks and timing (newest 200) and come back after a restart.
+  S7b (resume) is next, on the user's word.

@@ -90,8 +90,9 @@ pub(super) async fn render_chat_event(
         ChatAgentEvent::ToolError { error, .. } => {
             println!("\x1b[31m✗ {error}\x1b[0m");
         }
-        ChatAgentEvent::ToolProgress { text, .. } => {
-            println!("  \x1b[2m… {text}\x1b[0m");
+        ChatAgentEvent::ToolProgress { task_id, text, .. } => {
+            let line = crate::output::format::progress_line(&task_id, &text);
+            println!("  \x1b[2m… {line}\x1b[0m");
         }
         ChatAgentEvent::ConfirmRequest { id, details, .. } => {
             print!("\x1b[33m{details} {CONFIRMATION_HINT} \x1b[0m");

@@ -319,6 +319,7 @@ impl ApplicationBehaviorFactory {
             return Ok(Box::new(Authorized {
                 inner: Box::new(coordinator),
                 authority,
+                change_check: None,
             }));
         }
 
@@ -336,6 +337,10 @@ impl ApplicationBehaviorFactory {
             resolved.context_window,
         );
         let mut tools = self.worker_tools(task, &prepared);
+        let change_check = self.change_check_tool(task, &prepared);
+        if let Some(tool) = &change_check {
+            tools.push(tool.clone());
+        }
         // WHY one meter for the loop and the tool: sub-tasks get only what
         // the worker has not spent, and the worker may not spend what they
         // got. With no sub-task nothing is reserved, so the loop's limit is
@@ -373,6 +378,7 @@ impl ApplicationBehaviorFactory {
         Ok(Box::new(Authorized {
             inner: Box::new(self.code_behaviors.create(input).await?),
             authority,
+            change_check,
         }))
     }
 
@@ -474,9 +480,8 @@ impl ApplicationBehaviorFactory {
         )
     }
 
-    /// The worker's tools: its repository tools, the code-graph tools when a
-    /// graph is configured and the task may read, and `check_change` when a
-    /// checker is configured and the task may write.
+    /// The worker's tools: its repository tools, and the code-graph tools
+    /// when a graph is configured and the task may read.
     ///
     /// WHY the overlay: the graph answers from the files on disk, and the
     /// worker's own edits live in its private overlay until the task merges;
@@ -498,18 +503,25 @@ impl ApplicationBehaviorFactory {
                 prepared.workspace.clone(),
             ));
         }
-        if let Some(checker) = self
+        tools
+    }
+
+    /// `check_change` for this attempt, when a checker is configured and the
+    /// task may write.
+    fn change_check_tool(
+        &self,
+        task: &Task,
+        prepared: &PreparedCodeRepository,
+    ) -> Option<Arc<koteli_agents::CheckChange>> {
+        let checker = self
             .change_check
             .as_ref()
-            .filter(|_| task.tool_permissions.write && !task.writable_paths().is_empty())
-        {
-            tools.push(Arc::new(koteli_agents::CheckChange::new(
-                checker.clone(),
-                prepared.workspace.clone(),
-                task.clone(),
-            )));
-        }
-        tools
+            .filter(|_| task.tool_permissions.write && !task.writable_paths().is_empty())?;
+        Some(Arc::new(koteli_agents::CheckChange::new(
+            checker.clone(),
+            prepared.workspace.clone(),
+            task.clone(),
+        )))
     }
 
     /// The code map of `task`'s files, when a graph is configured and the
@@ -536,6 +548,8 @@ impl ApplicationBehaviorFactory {
 struct Authorized {
     inner: Box<dyn AgentBehavior>,
     authority: Authority,
+    /// The attempt's `check_change`, whose use the output reports.
+    change_check: Option<Arc<koteli_agents::CheckChange>>,
 }
 
 #[async_trait]
@@ -545,7 +559,9 @@ impl AgentBehavior for Authorized {
         mailbox: &mut Mailbox,
         bus: &EventBus,
     ) -> Result<koteli_core::agent::AgentOutput, koteli_shared::error::SystemError> {
-        self.inner.execute(mailbox, bus).await
+        let mut output = self.inner.execute(mailbox, bus).await?;
+        output.change_checks = self.change_check.as_ref().map(|tool| tool.used());
+        Ok(output)
     }
 
     fn authority(&self) -> Option<&Authority> {
@@ -1408,9 +1424,11 @@ fn helper() {}
         let offered = |factory: &ApplicationBehaviorFactory, task: &Task| {
             let prepared = prepare_code_repository(repository.clone(), task, &authority_of(task));
             factory
-                .worker_tools(task, &prepared)
-                .iter()
-                .any(|tool| tool.def().name == koteli_agents::CHECK_CHANGE_TOOL)
+                .change_check_tool(task, &prepared)
+                .is_some_and(|tool| {
+                    koteli_core::tool::Tool::def(tool.as_ref()).name
+                        == koteli_agents::CHECK_CHANGE_TOOL
+                })
         };
         let writer = task(&["src/lib.rs"]);
         let mut reader = writer.clone();

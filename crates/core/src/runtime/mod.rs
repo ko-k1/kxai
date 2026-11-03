@@ -299,9 +299,9 @@ pub struct Runtime {
     execution_store: Option<Arc<dyn ExecutionStore>>,
     /// Where each unfinished task's record is kept; none keeps nothing.
     task_store: Option<Arc<dyn TaskRecordStore>>,
-    /// Tasks a previous run left unfinished, restored as interrupted when
-    /// the runtime starts.
-    interrupted: Vec<Task>,
+    /// The task records a previous run left, restored when the runtime
+    /// starts.
+    previous: Vec<TaskRecord>,
     /// Set while shutdown cancels the tasks still unfinished.
     stopping: bool,
     snapshot_writer: Option<agent_lifecycle::SnapshotWriter>,
@@ -344,7 +344,8 @@ impl Runtime {
 
 impl Runtime {
     /// Keep the record of the task `event` concerns: saved when it is
-    /// created or dispatched, removed when it ends.
+    /// created or dispatched, and saved with its checks and timing when it
+    /// ends.
     ///
     /// WHY from the events: every registration publishes `TaskCreated` and
     /// every ending `TaskCompleted` or `TaskFailed`, so no path that changes
@@ -372,19 +373,48 @@ impl Runtime {
                 return;
             }
             Event::TaskCompleted(task_id, _) | Event::TaskFailed(task_id, _) => {
-                agent_lifecycle::SnapshotCommand::RemoveTask(*task_id)
+                let Some(task) = self.tasks.read().await.get(task_id).cloned() else {
+                    return;
+                };
+                let checks = self
+                    .task_checks
+                    .read()
+                    .await
+                    .get(task_id)
+                    .cloned()
+                    .unwrap_or_default();
+                let timing = self.task_timing.read().await.get(task_id).cloned();
+                agent_lifecycle::SnapshotCommand::SaveTask(Box::new(TaskRecord::finished(
+                    task, checks, timing,
+                )))
             }
             _ => return,
         };
         writer.send(command).await;
     }
 
-    /// Put each task a previous run left unfinished back in the registry as
-    /// failed, interrupted, so it can be seen and retried; nothing runs it.
-    async fn restore_interrupted(&mut self) {
-        for mut task in std::mem::take(&mut self.interrupted) {
+    /// Put the tasks a previous run recorded back in the registry: a
+    /// finished one as it ended, with its checks and timing; an unfinished
+    /// one as failed, interrupted, so it can be seen and retried. Nothing
+    /// runs either.
+    async fn restore_previous(&mut self) {
+        for record in std::mem::take(&mut self.previous) {
+            let mut task = record.task;
             let task_id = task.id;
             if self.tasks.read().await.contains_key(&task_id) {
+                continue;
+            }
+            if task.state.is_terminal() {
+                self.tasks.write().await.insert(task_id, task);
+                if !record.checks.is_empty() {
+                    self.task_checks
+                        .write()
+                        .await
+                        .insert(task_id, record.checks);
+                }
+                if let Some(timing) = record.timing {
+                    self.task_timing.write().await.insert(task_id, timing);
+                }
                 continue;
             }
             let dispatched = !matches!(task.state, TaskState::Pending | TaskState::Queued);
@@ -544,6 +574,7 @@ mod tests {
                 latency_ms: 1,
                 model: "test".into(),
                 snapshot_id: SnapshotId::new(),
+                change_checks: None,
             })
         }
     }
@@ -1558,8 +1589,76 @@ mod tests {
         (event_bus, runtime)
     }
 
+    /// Completes at once, reporting that it checked its change twice.
+    struct CheckingFactory;
+
+    #[async_trait]
+    impl BehaviorFactory for CheckingFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            struct Checking(TaskId, AgentId);
+            #[async_trait]
+            impl AgentBehavior for Checking {
+                async fn execute(
+                    &self,
+                    _mailbox: &mut Mailbox,
+                    _bus: &EventBus,
+                ) -> Result<AgentOutput, SystemError> {
+                    Ok(AgentOutput {
+                        task_id: self.0,
+                        agent_id: self.1,
+                        changes: Vec::new(),
+                        reasoning: String::new(),
+                        token_usage: 1,
+                        latency_ms: 1,
+                        model: "test".into(),
+                        snapshot_id: SnapshotId::new(),
+                        change_checks: Some(crate::agent::ChangeCheckUse {
+                            calls: 2,
+                            passed: 1,
+                            failed: 1,
+                        }),
+                    })
+                }
+            }
+            Ok(Box::new(Checking(task.id, agent_id)))
+        }
+    }
+
     #[tokio::test]
-    async fn a_finished_task_leaves_no_record() {
+    async fn an_attempt_keeps_how_its_agent_checked_its_change() {
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(CheckingFactory),
+        );
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let task = task();
+        let task_id = task.id;
+
+        api.submit_task(task).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Merged).await;
+        let snapshot = api.snapshot().await.unwrap();
+        stop_runtime(&api, handle).await;
+
+        let attempt = &snapshot.timing(task_id).unwrap().attempts[0];
+        assert_eq!(
+            attempt.change_checks,
+            Some(crate::agent::ChangeCheckUse {
+                calls: 2,
+                passed: 1,
+                failed: 1
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn a_finished_task_keeps_a_record_with_its_evidence() {
         let store = Arc::new(RecordingTaskStore::default());
         let (_, mut runtime) = recorded_runtime(Arc::new(ImmediateFactory), &store);
         let api = runtime.handle();
@@ -1571,16 +1670,18 @@ mod tests {
         wait_for_state(&api, task_id, TaskState::Merged).await;
         stop_runtime(&api, handle).await;
 
-        assert!(store.records.lock().unwrap().is_empty());
         assert_eq!(
             *store.saved_states.lock().unwrap(),
-            [TaskState::Queued, TaskState::Running],
-            "saved when created and when dispatched"
+            [TaskState::Queued, TaskState::Running, TaskState::Merged],
+            "saved when created, dispatched, and finished"
         );
+        let record = store.records.lock().unwrap()[&task_id].clone();
+        let attempts = record.timing.expect("the finished task's timing").attempts;
+        assert_eq!(attempts[0].outcome, AttemptOutcome::Committed);
     }
 
     #[tokio::test]
-    async fn a_cancelled_task_leaves_no_record_but_a_stop_keeps_one() {
+    async fn a_cancelled_task_is_recorded_cancelled_but_a_stop_leaves_it_unfinished() {
         let store = Arc::new(RecordingTaskStore::default());
         let (_, mut runtime) = recorded_runtime(Arc::new(WaitingFactory), &store);
         let api = runtime.handle();
@@ -1596,26 +1697,40 @@ mod tests {
         stop_runtime(&api, handle).await;
 
         let records = store.records.lock().unwrap();
-        assert_eq!(records.keys().collect::<Vec<_>>(), [&interrupted_id]);
+        assert_eq!(records[&cancelled_id].task.state, TaskState::Cancelled);
         assert_eq!(records[&interrupted_id].task.state, TaskState::Running);
+        assert!(
+            records[&interrupted_id].timing.is_none(),
+            "still unfinished"
+        );
     }
 
     #[tokio::test]
-    async fn interrupted_tasks_come_back_failed_and_their_records_go() {
+    async fn previous_tasks_come_back_finished_as_they_were_and_unfinished_as_interrupted() {
+        use crate::execution::TaskRecord;
         let store = Arc::new(RecordingTaskStore::default());
         let mut dispatched = task();
         dispatched.state = TaskState::Running;
         let mut queued = task();
         queued.state = TaskState::Queued;
-        for task in [&dispatched, &queued] {
-            store
-                .records
-                .lock()
-                .unwrap()
-                .insert(task.id, crate::execution::TaskRecord::new(task.clone()));
-        }
+        let mut merged = task();
+        merged.state = TaskState::Merged;
+        let merged_checks = vec![ValidationResult::passed("TypeCheck", true)];
+        let merged_timing = TaskTiming {
+            queued: Some(Duration::from_millis(5)),
+            attempts: Vec::new(),
+        };
+        let records = vec![
+            TaskRecord::new(dispatched.clone()),
+            TaskRecord::new(queued.clone()),
+            TaskRecord::finished(
+                merged.clone(),
+                merged_checks.clone(),
+                Some(merged_timing.clone()),
+            ),
+        ];
         let (event_bus, runtime) = recorded_runtime(Arc::new(ImmediateFactory), &store);
-        let mut runtime = runtime.with_interrupted_tasks(vec![dispatched.clone(), queued.clone()]);
+        let mut runtime = runtime.with_previous_tasks(records);
         let api = runtime.handle();
         let handle = tokio::spawn(async move { runtime.run().await });
 
@@ -1634,15 +1749,28 @@ mod tests {
                         Event::TaskFailed(_, SystemError::Task(TaskError::Interrupted))
                     ))
             );
+            // Saved again as finished, so the next restart shows it too.
+            let saved = store.records.lock().unwrap()[&id].clone();
+            assert_eq!(saved.task.state, TaskState::Failed);
+            assert!(saved.timing.is_some());
         }
         let attempts = &snapshot.timing(dispatched.id).unwrap().attempts;
-        assert_eq!(attempts.len(), 1);
         assert_eq!(
-            attempts[0].outcome,
-            AttemptOutcome::Failed(FailureKind::Interrupted)
+            attempts
+                .iter()
+                .map(|attempt| attempt.outcome)
+                .collect::<Vec<_>>(),
+            [AttemptOutcome::Failed(FailureKind::Interrupted)]
         );
         assert!(snapshot.timing(queued.id).unwrap().attempts.is_empty());
-        assert!(store.records.lock().unwrap().is_empty());
+
+        assert_eq!(snapshot.tasks()[&merged.id].state, TaskState::Merged);
+        assert_eq!(snapshot.checks(merged.id), &merged_checks[..]);
+        assert_eq!(snapshot.timing(merged.id), Some(&merged_timing));
+        assert!(
+            event_bus.events_for_task(merged.id).await.is_empty(),
+            "a finished task is history, not news"
+        );
     }
 
     #[tokio::test]
@@ -1991,6 +2119,7 @@ mod tests {
                     latency_ms: 1,
                     model: "test".into(),
                     snapshot_id: SnapshotId::new(),
+                    change_checks: None,
                 }),
             }
         }
@@ -2200,6 +2329,7 @@ mod tests {
                 latency_ms: 1,
                 model: "test".into(),
                 snapshot_id: SnapshotId::new(),
+                change_checks: None,
             })
         }
     }

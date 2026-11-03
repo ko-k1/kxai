@@ -52,6 +52,7 @@ mod tests {
                 check("Lint", "failed", Some(20_050), false),
                 check("Tests", "failed", Some(120_000), true),
             ],
+            change_checks: None,
         }
     }
 
@@ -94,6 +95,27 @@ mod tests {
             "failed (deadline); agent 900ms (12.0s waiting for a human)"
         );
         assert_eq!(TaskTiming::default().queued_label(), "-");
+        let checked = TaskAttempt {
+            outcome: "committed".into(),
+            change_checks: Some(TaskChangeChecks {
+                calls: 3,
+                passed: 1,
+                failed: 2,
+            }),
+            ..TaskAttempt::default()
+        };
+        assert_eq!(
+            checked.line(),
+            "committed; check_change 3: 1 passed, 2 failed"
+        );
+        let value = serde_json::to_value(&checked).unwrap();
+        assert_eq!(value["change_checks"]["calls"], 3);
+        assert!(
+            serde_json::to_value(&waited)
+                .unwrap()
+                .get("change_checks")
+                .is_none()
+        );
     }
 
     #[test]
@@ -273,7 +295,7 @@ pub struct TaskSummary {
     pub risk: Option<String>,
     /// The system's verification state from the task's recorded checks
     /// (ADR-0013, AO6); absent when none were recorded, or the daemon
-    /// restarted since (checks live in memory).
+    /// restarted since and kept no record of the task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification: Option<String>,
     /// The checks the system ran on the task's last attempt, in order.
@@ -284,8 +306,8 @@ pub struct TaskSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<TaskPlan>,
     /// Where the task's time went: its queue wait and each attempt. Absent
-    /// before its first dispatch, or when the daemon restarted since
-    /// (timing lives in memory).
+    /// before its first dispatch, or when the daemon restarted since and
+    /// kept no record of the task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<TaskTiming>,
 }
@@ -397,6 +419,21 @@ pub struct TaskAttempt {
     /// The checks the workflow ran, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<TaskCheckRun>,
+    /// How the agent used `check_change`; absent when it was not offered
+    /// the tool, did not finish, or the daemon is older.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_checks: Option<TaskChangeChecks>,
+}
+
+/// How one attempt's agent compiled its change before finishing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskChangeChecks {
+    /// Checks that ran.
+    pub calls: u32,
+    /// Checks that built the project.
+    pub passed: u32,
+    /// Checks that found compile errors.
+    pub failed: u32,
 }
 
 /// One check of an attempt and how it ran.
@@ -472,6 +509,12 @@ impl TaskAttempt {
                 part.push_str(&format!(": {}", checks.join(", ")));
             }
             parts.push(part);
+        }
+        if let Some(used) = self.change_checks.filter(|used| used.calls > 0) {
+            parts.push(format!(
+                "check_change {}: {} passed, {} failed",
+                used.calls, used.passed, used.failed
+            ));
         }
         parts.join("; ")
     }

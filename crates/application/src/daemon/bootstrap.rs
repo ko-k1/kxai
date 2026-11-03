@@ -305,11 +305,11 @@ pub async fn bootstrap_daemon_runtime(
         let store = FileExecutionStore::for_project(home, &config.project_root);
         clear_leftover_snapshots(&store).await;
         let tasks = FileTaskRecordStore::for_project(home, &config.project_root);
-        let interrupted = unfinished_tasks(&tasks).await;
+        let previous = previous_tasks(&tasks, FINISHED_TASKS_KEPT).await;
         runtime = runtime
             .with_execution_store(Arc::new(store))
             .with_task_store(Arc::new(tasks))
-            .with_interrupted_tasks(interrupted);
+            .with_previous_tasks(previous);
     }
     let runtime_handle = runtime.handle();
     behaviors.install_runtime(runtime_handle.clone())?;
@@ -505,32 +505,47 @@ async fn clear_leftover_snapshots(store: &FileExecutionStore) {
     );
 }
 
-/// The tasks a previous run left unfinished. Unreadable records are logged
-/// and left in place for a human to inspect.
-async fn unfinished_tasks(store: &FileTaskRecordStore) -> Vec<koteli_shared::task::Task> {
+/// Finished tasks a project keeps across restarts, newest first.
+///
+/// WHY bounded: every finished task leaves a record with its checks and
+/// timing; a long-lived project would otherwise grow them without end.
+const FINISHED_TASKS_KEPT: usize = 200;
+
+/// The task records a previous run left: every unfinished one, and the
+/// newest `keep` finished ones. Older finished records are deleted;
+/// unreadable ones are logged and left in place for a human to inspect.
+async fn previous_tasks(
+    store: &FileTaskRecordStore,
+    keep: usize,
+) -> Vec<koteli_core::execution::TaskRecord> {
     use koteli_core::execution::TaskRecordStore;
-    match store.list().await {
-        Ok(listing) => {
-            for error in &listing.unreadable {
-                warn!(%error, directory = %store.root().display(), "a task record could not be read");
-            }
-            if !listing.records.is_empty() {
-                warn!(
-                    count = listing.records.len(),
-                    "a previous daemon run stopped with unfinished tasks; they return as interrupted"
-                );
-            }
-            listing
-                .records
-                .into_iter()
-                .map(|record| record.task)
-                .collect()
-        }
+    let listing = match store.list().await {
+        Ok(listing) => listing,
         Err(error) => {
             warn!(%error, "could not list task records");
-            Vec::new()
+            return Vec::new();
+        }
+    };
+    for error in &listing.unreadable {
+        warn!(%error, directory = %store.root().display(), "a task record could not be read");
+    }
+    let (mut finished, unfinished): (Vec<_>, Vec<_>) = listing
+        .records
+        .into_iter()
+        .partition(|record| record.task.state.is_terminal());
+    finished.sort_by_key(|record| std::cmp::Reverse(record.saved_at));
+    for old in finished.split_off(keep.min(finished.len())) {
+        if let Err(error) = store.remove(old.task.id).await {
+            warn!(task = %old.task.id, %error, "could not delete an old task record");
         }
     }
+    if !unfinished.is_empty() {
+        warn!(
+            count = unfinished.len(),
+            "a previous daemon run stopped with unfinished tasks; they return as interrupted"
+        );
+    }
+    unfinished.into_iter().chain(finished).collect()
 }
 
 /// Delete validation slots no project used within `idle`. They are caches
@@ -641,7 +656,66 @@ mod tests {
         assert_eq!(attempts[0].failure.as_deref(), Some("interrupted"));
         assert!(retry.is_ok(), "{retry:?}");
         assert!(snapshots.list().await.unwrap().snapshots.is_empty());
-        let left: Vec<_> = records
+        let kept = records
+            .list()
+            .await
+            .unwrap()
+            .records
+            .into_iter()
+            .find(|record| record.task.id == task.id)
+            .expect("the interrupted task stays on record");
+        assert_eq!(kept.task.state, TaskState::Failed);
+        assert!(kept.timing.is_some(), "with its interrupted attempt");
+
+        // A second restart shows it as it was left: failed, interrupted.
+        let runtime = bootstrap_daemon_runtime(&config).await.unwrap();
+        let again = runtime.application().tasks().get_task(task.id).await;
+        runtime.shutdown().await.unwrap();
+        let again = again.unwrap();
+        assert_eq!(again.state, "Failed");
+        assert_eq!(
+            again.timing.unwrap().attempts[0].failure.as_deref(),
+            Some("interrupted")
+        );
+    }
+
+    #[tokio::test]
+    async fn only_the_newest_finished_records_are_kept() {
+        use koteli_core::execution::{TaskRecord, TaskRecordStore};
+        use koteli_shared::task::TaskState;
+
+        let directory = tempfile::tempdir().unwrap();
+        let store = FileTaskRecordStore::new(directory.path());
+        let record = |state: TaskState, minutes_ago: i64| {
+            let mut task = crate::daemon::build_task(crate::daemon::TaskRequest::new(
+                "work",
+                ["src/lib.rs"],
+                "implement",
+            ))
+            .unwrap();
+            task.state = state;
+            let mut record = TaskRecord::finished(task, Vec::new(), None);
+            record.saved_at = chrono::Utc::now() - chrono::Duration::minutes(minutes_ago);
+            record
+        };
+        let (oldest, newer, newest, running) = (
+            record(TaskState::Merged, 30),
+            record(TaskState::Failed, 20),
+            record(TaskState::Cancelled, 10),
+            record(TaskState::Running, 40),
+        );
+        for record in [&oldest, &newer, &newest, &running] {
+            store.save(record).await.unwrap();
+        }
+
+        let previous: Vec<_> = previous_tasks(&store, 2)
+            .await
+            .into_iter()
+            .map(|record| record.task.id)
+            .collect();
+
+        assert_eq!(previous, [running.task.id, newest.task.id, newer.task.id]);
+        let stored: Vec<_> = store
             .list()
             .await
             .unwrap()
@@ -649,7 +723,11 @@ mod tests {
             .into_iter()
             .map(|record| record.task.id)
             .collect();
-        assert!(!left.contains(&task.id), "the interrupted record is gone");
+        assert!(
+            !stored.contains(&oldest.task.id),
+            "the oldest finished one is deleted"
+        );
+        assert_eq!(stored.len(), 3);
     }
 
     #[tokio::test]

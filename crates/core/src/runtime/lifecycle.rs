@@ -30,7 +30,7 @@ impl Runtime {
             agent_lifecycles: HashMap::new(),
             execution_store: None,
             task_store: None,
-            interrupted: Vec::new(),
+            previous: Vec::new(),
             stopping: false,
             snapshot_writer: None,
             agent_mailboxes: Arc::new(RwLock::new(HashMap::new())),
@@ -54,18 +54,18 @@ impl Runtime {
         self
     }
 
-    /// Keep a record of each unfinished task in `store`, removed when the
-    /// task ends.
+    /// Keep a record of each task in `store`: its state while unfinished,
+    /// and its checks and timing once it ends.
     pub fn with_task_store(mut self, store: Arc<dyn TaskRecordStore>) -> Self {
         self.task_store = Some(store);
         self
     }
 
-    /// Restore `tasks`, which a previous run left unfinished, as failed with
-    /// [`TaskError::Interrupted`] when the runtime starts. Their records are
-    /// removed then.
-    pub fn with_interrupted_tasks(mut self, tasks: Vec<Task>) -> Self {
-        self.interrupted = tasks;
+    /// Restore the task `records` a previous run left when the runtime
+    /// starts: finished tasks as they ended, unfinished ones as failed with
+    /// [`TaskError::Interrupted`].
+    pub fn with_previous_tasks(mut self, records: Vec<TaskRecord>) -> Self {
+        self.previous = records;
         self
     }
 
@@ -89,7 +89,7 @@ impl Runtime {
                 self.task_store.clone(),
             ));
         }
-        self.restore_interrupted().await;
+        self.restore_previous().await;
 
         loop {
             tokio::select! {
