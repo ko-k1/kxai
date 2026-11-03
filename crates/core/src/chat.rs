@@ -187,6 +187,22 @@ impl Conversation {
     }
 }
 
+/// How long a turn waits before resuming after its model call failed with
+/// the provider unavailable, per consecutive failure without progress.
+///
+/// WHY at the turn: the provider client has already retried for about a
+/// minute, and a failed turn rolls back. Once a delegation of the turn has
+/// merged it cannot be retried at all, so its report would be lost. Resuming
+/// keeps the transaction and every completed tool result, and asks the model
+/// again from there (as pi resumes its agent after a retryable error). The
+/// count resets once a model call succeeds, so a long turn is not charged
+/// for an earlier outage.
+pub const PROVIDER_COOLDOWNS: [Duration; 3] = [
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(60),
+];
+
 pub struct ConversationalAgent {
     backend: Arc<dyn ChatBackend>,
     tool_runtime: AgentToolRuntime,
@@ -194,6 +210,7 @@ pub struct ConversationalAgent {
     pub conversation: Conversation,
     pub token_usage: u64,
     failed_turn: Option<FailedTurn>,
+    provider_cooldowns: Vec<Duration>,
 }
 
 #[derive(Debug, Clone)]
@@ -254,7 +271,15 @@ impl ConversationalAgent {
             },
             token_usage: 0,
             failed_turn: None,
+            provider_cooldowns: PROVIDER_COOLDOWNS.to_vec(),
         }
+    }
+
+    /// Wait `cooldowns` instead of [`PROVIDER_COOLDOWNS`]; empty fails a
+    /// turn on the first unavailable-provider error.
+    pub fn with_provider_cooldowns(mut self, cooldowns: Vec<Duration>) -> Self {
+        self.provider_cooldowns = cooldowns;
+        self
     }
 
     pub fn failed_turn(&self) -> Option<&FailedTurn> {
@@ -363,17 +388,65 @@ impl ConversationalAgent {
             content_was_streamed: false,
             streamed_reasoning: String::new(),
             thought_completed: false,
+            run_tokens: 0,
         };
-        let result = run_tool_loop(
-            self.backend.as_ref(),
-            self.tool_runtime.tools(),
-            &mut self.conversation,
-            ToolLoopConfig::new(self.config.max_turns)
+        let mut stalls = 0;
+        let mut resumed = false;
+        let mut spent_before_resume = 0u64;
+        let result = loop {
+            let progress_mark = self.conversation.messages.len();
+            let mut config = ToolLoopConfig::new(self.config.max_turns)
                 .with_max_continuations(self.config.max_turn_continuations)
-                .with_context_warning_percent(self.config.auto_compact_threshold),
-            &mut observer,
-        )
-        .await;
+                .with_context_warning_percent(self.config.auto_compact_threshold);
+            if resumed {
+                config = config.resumed();
+            }
+            let result = run_tool_loop(
+                self.backend.as_ref(),
+                self.tool_runtime.tools(),
+                &mut self.conversation,
+                config,
+                &mut observer,
+            )
+            .await;
+            let failure = match result {
+                Err(failure) if failure.error.is_provider_unavailable() => failure,
+                other => break other,
+            };
+            // WHY progress resets the count: a model call succeeded since
+            // the last outage (pi counts the same way).
+            if self.conversation.messages.len() > progress_mark {
+                stalls = 0;
+            }
+            let Some(&delay) = self.provider_cooldowns.get(stalls) else {
+                break Err(failure);
+            };
+            stalls += 1;
+            tracing::warn!(
+                error = %failure.error,
+                wait_ms = delay.as_millis() as u64,
+                "chat model provider unavailable; resuming the turn after a cooldown"
+            );
+            observer
+                .on_retry(&ChatRetryStatus {
+                    attempt: stalls + 1,
+                    max_attempts: self.provider_cooldowns.len() + 1,
+                    delay_ms: delay.as_millis().try_into().unwrap_or(u64::MAX),
+                    kind: failure.error.provider_kind(),
+                    message: "model provider unavailable; resuming the turn".into(),
+                    reset_partial: true,
+                })
+                .await;
+            // WHY carried: a failed run returns no outcome, so the tokens
+            // its successful model calls spent would otherwise go uncounted.
+            spent_before_resume = spent_before_resume.saturating_add(observer.run_tokens);
+            observer.starting_token_usage = observer
+                .starting_token_usage
+                .saturating_add(observer.run_tokens);
+            observer.run_tokens = 0;
+            tokio::time::sleep(delay).await;
+            resumed = true;
+        };
         self.config.allow_destructive = observer.allow_destructive;
         let outcome = match result {
             Ok(outcome) => outcome,
@@ -429,7 +502,10 @@ impl ConversationalAgent {
             )));
         }
         self.failed_turn = None;
-        self.token_usage = self.token_usage.saturating_add(outcome.token_usage);
+        self.token_usage = self
+            .token_usage
+            .saturating_add(spent_before_resume)
+            .saturating_add(outcome.token_usage);
         let _ = events.send(ChatEvent::Done).await;
         Ok(())
     }
@@ -470,6 +546,8 @@ struct ChatLoopObserver {
     content_was_streamed: bool,
     streamed_reasoning: String,
     thought_completed: bool,
+    /// Tokens the current tool-loop run reported so far.
+    run_tokens: u64,
 }
 
 impl ChatLoopObserver {
@@ -572,6 +650,7 @@ impl ToolLoopObserver for ChatLoopObserver {
     }
 
     async fn on_token_usage(&mut self, total: u64) {
+        self.run_tokens = total;
         let _ = self
             .events
             .send(ChatEvent::TokenUsage(self.starting_token_usage + total))
@@ -695,6 +774,7 @@ mod tests {
             content_was_streamed: false,
             streamed_reasoning: String::new(),
             thought_completed: false,
+            run_tokens: 0,
         };
         let call = ToolCall {
             id: "call-1".into(),
