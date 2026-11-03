@@ -51,6 +51,8 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Task latency histograms in `GET /metrics`**: `koteli_task_queue_seconds`, `koteli_task_agent_seconds`,
+  `koteli_task_workflow_seconds`, and `koteli_task_check_seconds{check}`, from the timing each task records.
 - **Chat usage in `GET /metrics`**: `koteli_chat_model_calls_total`, `koteli_chat_estimated_model_calls_total`, and
   `koteli_chat_tokens_total{kind}` count what chat agent turns spent themselves since the daemon started, apart
   from the delegated tasks' totals.

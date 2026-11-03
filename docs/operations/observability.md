@@ -82,14 +82,20 @@ the daemon's client token: a scrape sends it as a bearer credential
 | `koteli_chat_estimated_model_calls_total` | counter | Those whose provider reported no usage, so their tokens are estimates |
 | `koteli_chat_tokens_total{kind}` | counter | Tokens chat turns spent themselves, by `input` (cached and cache-write included), `output`, `cached_input`, `cache_write`, `reasoning` |
 | `koteli_agents{state}` | gauge | Agents in the daemon's graph by `thinking`, `tool_calling`, `completed`, `failed` |
+| `koteli_task_queue_seconds` | histogram | From a task's creation to its first dispatch |
+| `koteli_task_agent_seconds` | histogram | Each finished attempt's agent run, human waits included |
+| `koteli_task_workflow_seconds` | histogram | Each finished attempt's validation, completion gate, and commit |
+| `koteli_task_check_seconds{check}` | histogram | Each validation check run that has a duration (in-memory checks have none); a timed-out check counts its limit |
 
 Task totals are gauges over the tasks the daemon holds, so they include the
 finished tasks a previous run recorded and may start above zero. A chat
 turn's own provider calls are not in them: the `koteli_chat_*` counters count
 those, from the daemon's start and in memory only, so a delegating turn adds
 to both families without counting a call twice. `koteli_agents` counts the graph's
-at most 256 agents, the oldest dropped first. There are no latency
-histograms or per-model series yet.
+at most 256 agents, the oldest dropped first. There are no
+per-model series yet. The histograms share buckets from 0.1 s to 30 min
+and, like the task totals, cover the tasks the daemon holds; an attempt
+still running is not in them until it ends.
 
 ## Metrics Collection (Future)
 
