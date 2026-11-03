@@ -5,6 +5,7 @@
 //! one frame carries, and a view needs a timeline only for the pane it opens.
 
 use koteli_shared::event::{AgentControlMode, AgentMessageRole, ApprovalState, ChatTurnOutcome};
+use koteli_shared::lifecycle::LifecycleState;
 use serde::{Deserialize, Serialize};
 
 /// Every card and session the daemon's graph holds.
@@ -81,6 +82,11 @@ pub struct GraphCard {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
     pub state: GraphNodeState,
+    /// Its execution lifecycle (ADR-0014) since the client saw its node
+    /// spawn; `waiting` is a parent paused on its sub-agents. Absent from
+    /// older daemons and before the first move.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifecycle: Option<LifecycleState>,
     pub control: AgentControlMode,
     /// Whether it reads steering (workers do, coordinators do not).
     pub steerable: bool,
@@ -171,6 +177,7 @@ mod tests {
             task_id: "task-1".into(),
             session: Some("s1".into()),
             state: GraphNodeState::ToolCalling,
+            lifecycle: Some(LifecycleState::Waiting),
             control: AgentControlMode::Awaiting,
             steerable: true,
             latest_line: None,
@@ -221,6 +228,7 @@ mod tests {
                     "task_id": "task-1",
                     "session": "s1",
                     "state": "tool_calling",
+                    "lifecycle": "waiting",
                     "control": "awaiting",
                     "steerable": true,
                     "pending_approval": "call-1",

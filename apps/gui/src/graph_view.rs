@@ -1073,11 +1073,7 @@ fn node_color(node: &GraphNode) -> Rgba {
 }
 
 fn state_text(node: &GraphNode) -> &'static str {
-    if node.waits_for_human() {
-        "needs you"
-    } else {
-        node.state.label()
-    }
+    node.state_text()
 }
 
 fn control_text(mode: AgentControlMode) -> &'static str {
