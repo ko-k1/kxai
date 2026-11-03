@@ -140,7 +140,9 @@ and decides nothing from it:
   completion gate, the commit), each check with its duration and whether it
   timed out, and how the attempt ended: `committed`, `retried`, `failed`
   (with its kind: `checks`, `deadline`, `budget`, `agent`, `commit`,
-  `interrupted`, or `internal`, from the error's type), or `cancelled`.
+  `interrupted`, `provider`, or `internal`, from the error's type), or
+  `cancelled`. `provider` means the model provider was unavailable for now;
+  such a task keeps its checkpoint, so a retry resumes it.
 
 `task.list` and `task.get` carry it as an optional `timing` field, and
 `koteli-cli task status` shows a `Queued` row and one row per attempt. An

@@ -127,9 +127,16 @@ child a `spawn_subtask` started in that turn was interrupted too.
 
 The runtime removes a task's checkpoint when the task ends, unless a daemon
 stop interrupted it (`TaskError::Interrupted`, or shutdown's own
-cancellations), and when an attempt is retried after soft checks, since the
-next attempt starts over with their feedback. At start the daemon removes
-every checkpoint whose task neither is unfinished nor ended interrupted.
+cancellations) or the model provider was unavailable for now
+(`LLMError::is_provider_unavailable`: rate limited, overloaded,
+unreachable, timed out, or not ready, after the HTTP client's own retries;
+the attempt ends `failed (provider)`), and when an attempt is retried after
+soft checks, since the next attempt starts over with their feedback. A
+worker keeps such a provider error typed (`SystemError::LLM`) instead of
+folding it into an agent failure, and the delegation report tells the chat
+model that retrying resumes the task. At start the daemon removes every
+checkpoint whose task neither is unfinished nor ended interrupted or for an
+unavailable provider.
 
 `task retry` of an ended task with a checkpoint (`TaskService::retry_task_with`,
 the `fresh` parameter of `retry_task`, `koteli-cli task retry --fresh`):
