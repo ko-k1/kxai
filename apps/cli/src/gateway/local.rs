@@ -140,6 +140,17 @@ impl ChatAgentGateway for LocalGateway {
             .map(|_| ())
             .map_err(map_chat_session_error)
     }
+
+    async fn undo_agent_turn(
+        &self,
+        params: koteli_protocol::ChatAgentUndoParams,
+    ) -> CliResult<koteli_protocol::ChatAgentUndoResult> {
+        self.application
+            .chat()
+            .undo_agent_turn(params)
+            .await
+            .map_err(|error| CliError::OperationFailed(error.to_string()))
+    }
 }
 
 /// A turn's own failure is reported through its event stream, so the errors

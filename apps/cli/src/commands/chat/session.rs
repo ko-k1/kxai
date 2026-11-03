@@ -1,5 +1,6 @@
 use koteli_protocol::{
-    ChatAgentConfirmParams, ChatAgentEvent, ChatAgentStartParams, ChatMessage, ChatSessionDelta,
+    ChatAgentConfirmParams, ChatAgentEvent, ChatAgentStartParams, ChatAgentUndoParams, ChatMessage,
+    ChatSessionDelta,
 };
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
@@ -35,6 +36,8 @@ pub(super) async fn run_chat_session(
     // The daemon turn is stateless, so the conversation travels with each
     // request and comes back, tool traffic included, as the turn's transcript.
     let mut history: Vec<ChatMessage> = Vec::new();
+    // The turns `/undo` may take back, newest last.
+    let mut turns: Vec<UndoableTurn> = Vec::new();
 
     // The only reader over stdin: confirmation answers are read through it
     // too, so neither side buffers a line the other needed.
@@ -59,13 +62,21 @@ pub(super) async fn run_chat_session(
             "/exit" | "/quit" => break,
             "/help" => {
                 println!("/exit    Exit chat");
-                println!("/help   Show this message");
+                println!("/undo    Take back the last turn: its file changes, then its messages");
+                println!("/help    Show this message");
+                continue;
+            }
+            "/undo" => {
+                let line =
+                    undo_last_turn(&*gateway, &conversation_id, &mut turns, &mut history).await;
+                println!("{line}");
                 continue;
             }
             _ => {}
         }
 
         let turn = vec![ChatMessage::user(input)];
+        let history_len = history.len();
 
         let started = gateway
             .start_agent_turn(ChatAgentStartParams {
@@ -89,10 +100,58 @@ pub(super) async fn run_chat_session(
         )
         .await?;
         history = outcome.into_history(history.into_iter().chain(turn).collect());
+        turns.push(UndoableTurn {
+            session_id: started.session_id,
+            history_len,
+        });
         println!();
     }
 
     Ok(())
+}
+
+/// A turn `/undo` can take back: its daemon session, and how long the
+/// history was before it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UndoableTurn {
+    session_id: String,
+    history_len: usize,
+}
+
+/// `/undo`: the daemon restores the last turn's files first, and only then
+/// does the turn leave `history`, so a refused undo changes nothing. The
+/// line to print.
+async fn undo_last_turn(
+    gateway: &impl ChatAgentGateway,
+    conversation_id: &str,
+    turns: &mut Vec<UndoableTurn>,
+    history: &mut Vec<ChatMessage>,
+) -> String {
+    let Some(turn) = turns.last() else {
+        return "Nothing to undo.".into();
+    };
+    let params = ChatAgentUndoParams {
+        conversation_id: conversation_id.to_owned(),
+        session_id: turn.session_id.clone(),
+    };
+    let result = match gateway.undo_agent_turn(params).await {
+        Ok(result) => result,
+        Err(error) => return format!("Undo refused ({error}); nothing was undone."),
+    };
+    history.truncate(turn.history_len);
+    turns.pop();
+    let mut line = if result.reverted.is_empty() {
+        "Took back the last turn; it changed no files.".to_owned()
+    } else {
+        format!(
+            "Took back the last turn and restored {}.",
+            result.reverted.join(", ")
+        )
+    };
+    if result.delegated_kept {
+        line.push_str(" The coding task it delegated keeps its merged change.");
+    }
+    line
 }
 
 /// What one daemon turn left behind for the REPL.
@@ -217,6 +276,9 @@ mod tests {
     struct RecordingGateway {
         confirmations: Mutex<Vec<ChatAgentConfirmParams>>,
         delivered: bool,
+        /// The sessions it was asked to undo, in order.
+        undos: Mutex<Vec<String>>,
+        refuse_undo: bool,
     }
 
     impl RecordingGateway {
@@ -224,6 +286,8 @@ mod tests {
             Self {
                 confirmations: Mutex::new(Vec::new()),
                 delivered: true,
+                undos: Mutex::new(Vec::new()),
+                refuse_undo: false,
             }
         }
     }
@@ -263,6 +327,73 @@ mod tests {
         async fn cancel_turn(&self, _conversation_id: &str) -> CliResult<()> {
             Ok(())
         }
+
+        async fn undo_agent_turn(
+            &self,
+            params: ChatAgentUndoParams,
+        ) -> CliResult<koteli_protocol::ChatAgentUndoResult> {
+            if self.refuse_undo {
+                return Err(crate::error::CliError::OperationFailed(
+                    "src/lib.rs changed since the turn".into(),
+                ));
+            }
+            self.undos.lock().unwrap().push(params.session_id.clone());
+            Ok(koteli_protocol::ChatAgentUndoResult {
+                reverted: match params.session_id.as_str() {
+                    "s2" => vec!["src/lib.rs".into()],
+                    _ => Vec::new(),
+                },
+                delegated_kept: params.session_id == "s1",
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn undo_takes_back_one_turn_at_a_time_and_a_refusal_changes_nothing() {
+        let mut gateway = RecordingGateway::new();
+        let mut history = vec![
+            ChatMessage::user("first"),
+            ChatMessage::assistant("one"),
+            ChatMessage::user("second"),
+            ChatMessage::assistant("two"),
+        ];
+        let mut turns = vec![
+            UndoableTurn {
+                session_id: "s1".into(),
+                history_len: 0,
+            },
+            UndoableTurn {
+                session_id: "s2".into(),
+                history_len: 2,
+            },
+        ];
+
+        gateway.refuse_undo = true;
+        let line = undo_last_turn(&gateway, "c", &mut turns, &mut history).await;
+        assert_eq!(
+            line,
+            "Undo refused (src/lib.rs changed since the turn); nothing was undone."
+        );
+        assert_eq!((history.len(), turns.len()), (4, 2));
+
+        gateway.refuse_undo = false;
+        let line = undo_last_turn(&gateway, "c", &mut turns, &mut history).await;
+        assert_eq!(line, "Took back the last turn and restored src/lib.rs.");
+        assert_eq!(
+            history,
+            [ChatMessage::user("first"), ChatMessage::assistant("one")]
+        );
+
+        let line = undo_last_turn(&gateway, "c", &mut turns, &mut history).await;
+        assert_eq!(
+            line,
+            "Took back the last turn; it changed no files. The coding task it delegated keeps its merged change."
+        );
+        assert!(history.is_empty() && turns.is_empty());
+
+        let line = undo_last_turn(&gateway, "c", &mut turns, &mut history).await;
+        assert_eq!(line, "Nothing to undo.");
+        assert_eq!(*gateway.undos.lock().unwrap(), ["s2", "s1"]);
     }
 
     fn delta(cursor: u64, event: ChatAgentEvent) -> ChatSessionDelta {

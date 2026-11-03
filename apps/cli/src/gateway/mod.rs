@@ -3,8 +3,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use koteli_core::chat::ChatBackend;
 use koteli_protocol::{
-    ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams, ChatSessionDelta,
-    ChatSessionStartResult, DaemonStatusResult, GraphNodeDetail, TaskSummary,
+    ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams, ChatAgentUndoParams,
+    ChatAgentUndoResult, ChatSessionDelta, ChatSessionStartResult, DaemonStatusResult,
+    GraphNodeDetail, TaskSummary,
 };
 use koteli_shared::event::EventRecord;
 use koteli_shared::id::{AgentId, TaskId};
@@ -84,6 +85,11 @@ pub trait ChatAgentGateway: Send + Sync {
     /// Cancel the running turn of `conversation_id`; a conversation with no
     /// running turn is left alone.
     async fn cancel_turn(&self, conversation_id: &str) -> CliResult<()>;
+
+    /// Take back the file changes of the conversation's turn `session_id`,
+    /// its newest that left any; refused while a turn runs, or when a file
+    /// changed since.
+    async fn undo_agent_turn(&self, params: ChatAgentUndoParams) -> CliResult<ChatAgentUndoResult>;
 }
 
 /// Reads the tasks a turn delegated.
