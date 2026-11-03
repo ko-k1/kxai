@@ -1,3 +1,4 @@
+mod check_change;
 pub mod coordinator;
 mod repository_tools;
 pub(crate) mod task_shape;
@@ -5,6 +6,7 @@ pub(crate) mod task_shape;
 mod test_support;
 pub mod worker;
 
+pub use check_change::{CHECK_CHANGE_TOOL, CheckChange, MAX_CHECKS_PER_ATTEMPT};
 pub use repository_tools::code_repository_tools;
 pub use worker::{
     ChildSpend, CodeBehaviorFactory, CodeModelContext, CodeWorkerAgent, CodeWorkerBuildError,
