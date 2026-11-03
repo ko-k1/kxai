@@ -205,6 +205,10 @@ pub async fn bootstrap_daemon_runtime(
             // WHY only with `execution_home`: the slot holds a full build
             // (gigabytes for a large workspace); only the real daemon puts
             // one under the user's home.
+            if let (Some(idle), Some(home)) = (config.validation.idle_slot, &config.execution_home)
+            {
+                evict_idle_validation_slots(home.join("runtime"), idle).await;
+            }
             if config.validation.cache
                 && let Some(home) = &config.execution_home
             {
@@ -464,6 +468,24 @@ async fn report_leftover_snapshots(store: &FileExecutionStore) {
             "a previous daemon run left agent snapshots; they are kept for recovery"
         ),
         Err(error) => warn!(%error, "could not list agent snapshots"),
+    }
+}
+
+/// Delete validation slots no project used within `idle`. They are caches
+/// koteli made itself; a deleted one costs its project one cold build.
+async fn evict_idle_validation_slots(runtime_root: std::path::PathBuf, idle: std::time::Duration) {
+    let evicted = tokio::task::spawn_blocking(move || {
+        koteli_infrastructure::validation::evict_idle_slots(&runtime_root, idle)
+    })
+    .await;
+    match evicted {
+        Ok(evicted) if evicted.is_empty() => {}
+        Ok(evicted) => info!(
+            count = evicted.len(),
+            "deleted validation slots unused for {} days",
+            idle.as_secs() / (24 * 60 * 60)
+        ),
+        Err(error) => warn!(%error, "validation slot eviction did not finish"),
     }
 }
 
