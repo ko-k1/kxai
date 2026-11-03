@@ -147,6 +147,7 @@ Scripted and interactive use:
 Task Management (tasks come from agents; `task create` was removed):
   koteli-cli task list | koteli-cli task status <task-id>
   koteli-cli task cancel <task-id> | koteli-cli task retry <task-id> [--fresh]
+  koteli-cli task cost
 
 Agent Management:
   koteli-cli agent list | koteli-cli agent kill <agent-id>

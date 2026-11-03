@@ -304,6 +304,8 @@ pub struct Runtime {
     /// Where workers' checkpoints are kept; the runtime removes a task's
     /// when it ends, unless a daemon stop interrupted it.
     checkpoint_store: Option<Arc<dyn CheckpointStore>>,
+    /// Where each finished task's usage is appended.
+    usage_log: Option<Arc<dyn crate::execution::UsageLog>>,
     /// The task records a previous run left, restored when the runtime
     /// starts.
     previous: Vec<TaskRecord>,
@@ -337,6 +339,7 @@ impl Runtime {
         reasoning: Option<String>,
     ) {
         self.record_task(&event).await;
+        self.log_usage(&event).await;
         self.forget_checkpoint(&event).await;
         if let Err(error) = self
             .event_bus
@@ -397,6 +400,36 @@ impl Runtime {
             _ => return,
         };
         writer.send(command).await;
+    }
+
+    /// Append the usage of the task `event` ended to the usage log.
+    ///
+    /// WHY not when stopping: like its record, a task the daemon's stop
+    /// cancelled is reported as interrupted at the next start, and logged
+    /// then.
+    async fn log_usage(&self, event: &Event) {
+        let (Some(writer), true) = (&self.snapshot_writer, self.usage_log.is_some()) else {
+            return;
+        };
+        let task_id = match event {
+            Event::TaskFailed(_, SystemError::Task(TaskError::Cancelled { .. }))
+                if self.stopping =>
+            {
+                return;
+            }
+            Event::TaskCompleted(task_id, _) | Event::TaskFailed(task_id, _) => *task_id,
+            _ => return,
+        };
+        let Some(task) = self.tasks.read().await.get(&task_id).cloned() else {
+            return;
+        };
+        let timing = self.task_timing.read().await.get(&task_id).cloned();
+        let record = crate::execution::UsageRecord::of(&task, timing.as_ref(), chrono::Utc::now());
+        writer
+            .send(agent_lifecycle::SnapshotCommand::AppendUsage(Box::new(
+                record,
+            )))
+            .await;
     }
 
     /// Remove `task_id`'s worker checkpoint.
@@ -1839,6 +1872,75 @@ mod tests {
         let record = store.records.lock().unwrap()[&task_id].clone();
         let attempts = record.timing.expect("the finished task's timing").attempts;
         assert_eq!(attempts[0].outcome, AttemptOutcome::Committed);
+    }
+
+    /// Keeps appended usage records in memory.
+    #[derive(Default)]
+    struct RecordingUsageLog(StdMutex<Vec<crate::execution::UsageRecord>>);
+
+    #[async_trait]
+    impl crate::execution::UsageLog for RecordingUsageLog {
+        async fn append(
+            &self,
+            record: &crate::execution::UsageRecord,
+        ) -> Result<(), crate::execution::UsageLogError> {
+            self.0.lock().unwrap().push(record.clone());
+            Ok(())
+        }
+
+        async fn read(
+            &self,
+        ) -> Result<crate::execution::LoggedUsage, crate::execution::UsageLogError> {
+            Ok(crate::execution::LoggedUsage {
+                records: self.0.lock().unwrap().clone(),
+                unreadable: 0,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn each_finished_task_logs_its_usage_once_but_a_stop_logs_nothing() {
+        let log = Arc::new(RecordingUsageLog::default());
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(2))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(SpendingFactory { fail: None }),
+        )
+        .with_usage_log(log.clone());
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let merged = task();
+        let merged_id = merged.id;
+
+        api.submit_task(merged).await.unwrap();
+        wait_for_state(&api, merged_id, TaskState::Merged).await;
+        stop_runtime(&api, handle).await;
+
+        let records = log.0.lock().unwrap().clone();
+        assert_eq!(records.len(), 1, "{records:?}");
+        assert_eq!(records[0].task_id, merged_id);
+        assert!(records[0].solved());
+        let usage = records[0].attempts[0].usage.as_ref().unwrap();
+        assert_eq!((usage.model_calls, usage.gateway_tokens), (1, 300));
+
+        let log = Arc::new(RecordingUsageLog::default());
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(WaitingFactory),
+        )
+        .with_usage_log(log.clone());
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let interrupted = task();
+        let interrupted_id = interrupted.id;
+        api.submit_task(interrupted).await.unwrap();
+        wait_for_state(&api, interrupted_id, TaskState::Running).await;
+        stop_runtime(&api, handle).await;
+
+        assert!(log.0.lock().unwrap().is_empty(), "logged at the next start");
     }
 
     #[tokio::test]

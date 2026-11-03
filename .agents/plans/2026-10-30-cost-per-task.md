@@ -1,6 +1,6 @@
 # Cost per task measurement — minimal spec
 
-Status: in progress (C1, C2 built; C3 next) — 2026-11-03
+Status: complete — 2026-11-03 (C1–C3 built; next is the §3 measurement: log a week of real tasks before cutting anything)
 
 Purpose: make it possible to measure what an orchestrated agent task costs
 in koteli itself. Comparisons of coding-agent harnesses keep finding that
@@ -108,6 +108,20 @@ this plan).
 - Wire: `TaskAttempt.usage` (optional); `task status` prints a usage line
   per attempt.
 
+## C3 plan: usage log and `task cost`
+
+- `koteli_core::usage`: `UsageRecord` (versioned: task, parent, session,
+  final state, times, each attempt's outcome and usage), the `UsageLog`
+  trait, and `CostReport`, which rolls each task into its root (parent
+  chain within the log) and computes the metrics at a `PriceTable`.
+- Runtime: on `TaskCompleted`/`TaskFailed` it sends `AppendUsage` to the
+  snapshot writer beside `SaveTask` (same stop exemption).
+- Infrastructure: `JsonlUsageLog` at `runtime/<project-hash>/usage.jsonl`,
+  one line per finished task; reading skips and counts unreadable lines.
+- `koteli-cli task cost`: the project is the running daemon's
+  `project_root`, else the discovered project root; prices come from the
+  same `koteli.toml` levels. Text and JSON output. Reads files only.
+
 ## Progress log
 
 - 2026-11-03: decisions agreed; C1 started.
@@ -122,3 +136,11 @@ this plan).
   `reasoning_tokens` again (Gemini reports them apart, per Google's
   UsageMetadata reference). Gateway and review tokens stay unpriced: their
   model is not recorded. Next: C3.
+- 2026-11-03: C3 built. `usage.jsonl` appended by the runtime's writer on
+  each task end (not on a stop; an interrupted task is logged once at the
+  next start), `koteli-cli task cost` over it. Found: the daemon reads
+  `[prices]` from `~/.koteli/koteli.toml` only, so C2's docs saying a
+  project's file replaces it were wrong; corrected, and `task cost` loads
+  prices the same way. Live-checked the CLI on a scratch HOME with a torn
+  line and hand-checked totals. Open: gateway and review models are not
+  recorded, so their tokens stay unpriced; the log only grows.

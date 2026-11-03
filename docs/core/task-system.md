@@ -158,7 +158,12 @@ measured from ([plan](../../.agents/plans/2026-10-30-cost-per-task.md));
 with a `[prices]` table in `koteli.toml`
 ([configuration](../architecture/configuration.md#kotelitoml)) each attempt
 also carries its `cost` and the task its total with `prices_as_of`, and
-`task status` shows a `Cost` row. `kotelid` keeps a finished task's timing across
+`task status` shows a `Cost` row. `kotelid` also appends each finished
+task's usage to `usage.jsonl`, and `koteli-cli task cost` reports over it:
+root tasks (sub-tasks roll up into the task they were split from) and solved
+ones, total cost, mean and median cost per task with failures included, cost
+and tokens per solved task, unpriced tokens, the cache hit rate, and the
+first call's share of all input. `kotelid` keeps a finished task's timing across
 restarts; other daemons keep it in memory.
 
 ## Verification

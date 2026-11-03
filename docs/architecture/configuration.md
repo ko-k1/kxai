@@ -231,8 +231,14 @@ is read, never stored, so a corrected price re-costs every task the daemon
 still knows. A model with no price, and the policy gateway's and review's
 tokens (whose model is not recorded), are shown as unpriced tokens, never as
 free. No prices ship with koteli: copy them from your provider's price page
-and set `as_of` to that date. A project's `[prices]` replaces the home one as
-a whole.
+and set `as_of` to that date. Like every daemon setting, `[prices]` is read
+from `~/.koteli/koteli.toml` only; a project's file does not change it.
+
+`kotelid` also appends one line per finished task to
+`~/.koteli/runtime/<project-hash>/usage.jsonl`: its parent, session, final
+state, and each attempt's outcome and usage, never money. The file only grows;
+delete it to start measuring afresh. `koteli-cli task cost` reports over it at
+the current prices.
 
 Unknown fields and malformed TOML are startup errors. The daemon no longer
 logs a warning and silently falls back to defaults, because that can run with a

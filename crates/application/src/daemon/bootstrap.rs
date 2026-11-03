@@ -21,6 +21,7 @@ use koteli_infrastructure::process::{AgentShellMode, OciSandboxRunner};
 use koteli_infrastructure::repository::{FilesystemRepository, InMemoryRepository};
 use koteli_infrastructure::task_record_store::FileTaskRecordStore;
 use koteli_infrastructure::tools::{AgentIgnorePolicy, AgentIgnoreRepository};
+use koteli_infrastructure::usage_log::JsonlUsageLog;
 use koteli_infrastructure::validation::{
     BaselineValidationPipeline, CommandValidationPipeline, ValidationConfig,
 };
@@ -327,6 +328,10 @@ pub async fn bootstrap_daemon_runtime(
         runtime = runtime
             .with_execution_store(Arc::new(store))
             .with_task_store(Arc::new(tasks))
+            .with_usage_log(Arc::new(JsonlUsageLog::for_project(
+                home,
+                &config.project_root,
+            )))
             .with_previous_tasks(previous);
     }
     let runtime_handle = runtime.handle();
@@ -733,6 +738,23 @@ mod tests {
             .expect("the interrupted task stays on record");
         assert_eq!(kept.task.state, TaskState::Failed);
         assert!(kept.timing.is_some(), "with its interrupted attempt");
+        let logged = koteli_core::execution::UsageLog::read(&JsonlUsageLog::for_project(
+            home.path(),
+            &config.project_root,
+        ))
+        .await
+        .unwrap();
+        let interrupted: Vec<_> = logged
+            .records
+            .iter()
+            .filter(|record| record.task_id == task.id)
+            .collect();
+        assert_eq!(
+            interrupted.len(),
+            1,
+            "logged once, as it failed: {logged:?}"
+        );
+        assert_eq!(interrupted[0].state, TaskState::Failed);
 
         // A second restart shows it as it was left: failed, interrupted.
         let runtime = bootstrap_daemon_runtime(&config).await.unwrap();

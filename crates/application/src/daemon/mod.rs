@@ -8,6 +8,7 @@ mod events;
 mod graph;
 mod provider_health;
 mod tasks;
+mod usage;
 
 pub use agents::AgentService;
 pub use application::{DaemonApplication, DaemonStatusSettings};
@@ -30,3 +31,4 @@ pub use provider_health::ProviderHealth;
 pub(crate) use provider_health::{now_rfc3339, record_outcome};
 pub(crate) use tasks::clone_for_retry;
 pub use tasks::{Retried, TaskRequest, TaskService, build_task, parse_task_id};
+pub use usage::{UsageSummary, UsageSummaryError, usage_summary};

@@ -41,6 +41,12 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **`koteli-cli task cost` measures cost per task**: `kotelid` appends each finished task's usage to
+  `~/.koteli/runtime/<project-hash>/usage.jsonl` (tokens and outcomes, never money), and `task cost` reports
+  over it at the current `[prices]`: tasks and solved tasks (sub-tasks roll up into their root), total, mean,
+  and median cost per task with failures included, cost and tokens per solved task, unpriced tokens, cache
+  hit rate, and the first call's share of all input. Text or `--output json`; unreadable lines are counted and
+  skipped. It reads files only, so it works while the daemon is down.
 - **Tasks show what they cost**: a `[prices]` table in `koteli.toml` (USD per million tokens per model, with
   an `as_of` date) costs each attempt's usage when a task is read; `task.get` carries `cost` per attempt and a
   total with `prices_as_of`, and `koteli-cli task status` shows a `Cost` row. Tokens no price covers (an
@@ -867,6 +873,8 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **`[prices]` is documented as a `~/.koteli/koteli.toml` setting**: like every daemon setting the daemon
+  reads it from the home file only; the docs had said a project's file could replace it.
 - **OpenAI-compatible reasoning tokens are no longer counted twice**: `completion_tokens` already includes
   them, so `LlmUsage.output_tokens` now holds the rest, as for Gemini, and sums that add reasoning to output
   stop double-counting it.

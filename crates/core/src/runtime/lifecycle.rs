@@ -31,6 +31,7 @@ impl Runtime {
             execution_store: None,
             task_store: None,
             checkpoint_store: None,
+            usage_log: None,
             previous: Vec::new(),
             stopping: false,
             snapshot_writer: None,
@@ -69,6 +70,13 @@ impl Runtime {
         self
     }
 
+    /// Append each finished task's usage to `log`, for measuring cost per
+    /// task over more tasks than the task records keep.
+    pub fn with_usage_log(mut self, log: Arc<dyn crate::execution::UsageLog>) -> Self {
+        self.usage_log = Some(log);
+        self
+    }
+
     /// Restore the task `records` a previous run left when the runtime
     /// starts: finished tasks as they ended, unfinished ones as failed with
     /// [`TaskError::Interrupted`].
@@ -92,12 +100,14 @@ impl Runtime {
         if self.snapshot_writer.is_none()
             && (self.execution_store.is_some()
                 || self.task_store.is_some()
-                || self.checkpoint_store.is_some())
+                || self.checkpoint_store.is_some()
+                || self.usage_log.is_some())
         {
             self.snapshot_writer = Some(agent_lifecycle::SnapshotWriter::start(
                 self.execution_store.clone(),
                 self.task_store.clone(),
                 self.checkpoint_store.clone(),
+                self.usage_log.clone(),
             ));
         }
         self.restore_previous().await;
