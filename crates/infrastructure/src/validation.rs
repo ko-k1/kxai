@@ -100,7 +100,14 @@ struct BuildSite<'a> {
     root: &'a Path,
     target: PathBuf,
     timeout: Duration,
+    /// The target directory outlives the validation, so a build stopped at
+    /// its limit can be resumed.
+    resumable: bool,
 }
+
+/// How many more times a timed-out check runs in a warm slot. Each run
+/// resumes the build, since cargo keeps every crate it finished.
+const RESUMES_AFTER_TIMEOUT: u32 = 2;
 
 impl CommandValidationPipeline {
     pub fn new(repo_path: PathBuf, config: ValidationConfig) -> Self {
@@ -133,6 +140,50 @@ impl CommandValidationPipeline {
             .stderr(std::process::Stdio::null())
             .status()
             .is_ok_and(|status| status.success())
+    }
+
+    /// Run one cargo check, resuming it in a warm slot when it stops at its
+    /// limit.
+    ///
+    /// WHY a timeout is not a failure: it says nothing about the change, and
+    /// a soft failure would re-run the whole agent to meet the same limit. A
+    /// soft check that never finishes is skipped with the reason; a hard one
+    /// still blocks the commit, saying validation could not finish.
+    async fn run_check(
+        &self,
+        site: &BuildSite<'_>,
+        name: &str,
+        program: &str,
+        args: &[&str],
+        hard: bool,
+    ) -> ValidationResult {
+        let mut runs = 1;
+        let mut spent = 0;
+        let mut result = self.run_command(site, name, program, args, hard).await;
+        while site.resumable && result.timed_out() && runs <= RESUMES_AFTER_TIMEOUT {
+            spent += result.run.map_or(0, |run| run.duration_ms);
+            runs += 1;
+            result = self.run_command(site, name, program, args, hard).await;
+        }
+        let Some(run) = result.run.filter(|run| run.timed_out) else {
+            return result;
+        };
+        let total = CheckRun {
+            duration_ms: spent + run.duration_ms,
+            timed_out: true,
+        };
+        let limit = format!(
+            "did not finish within {}s ({runs} run{})",
+            site.timeout.as_secs(),
+            if runs == 1 { "" } else { "s" }
+        );
+        if hard {
+            ValidationResult::failed(name, true, format!("validation could not finish: {limit}"))
+                .with_run(total)
+        } else {
+            ValidationResult::skipped(name, false, format!("{limit}; not a verdict on the change"))
+                .with_run(total)
+        }
     }
 
     async fn run_command(
@@ -289,6 +340,7 @@ impl ValidationPipeline for CommandValidationPipeline {
                 root: materialized.root(),
                 target: materialized.root().join("target"),
                 timeout: self.config.timeout,
+                resumable: false,
             },
             Some(slot) => {
                 let guard = {
@@ -302,10 +354,12 @@ impl ValidationPipeline for CommandValidationPipeline {
                     self.config.cold_timeout
                 };
                 built = Some(guard);
+                touch_last_used(&slot.checkout);
                 BuildSite {
                     root: &slot.checkout,
                     target: slot.target.clone(),
                     timeout,
+                    resumable: true,
                 }
             }
         };
@@ -320,7 +374,7 @@ impl ValidationPipeline for CommandValidationPipeline {
             if !is_rust {
                 ValidationResult::skipped("TypeCheck", false, "no Cargo.toml: not a Rust workspace")
             } else if self.cargo_available {
-                self.run_command(&site, "TypeCheck", "cargo", &["check", "--quiet"], true)
+                self.run_check(&site, "TypeCheck", "cargo", &["check", "--quiet"], true)
                     .await
             } else {
                 self.unavailable_result("TypeCheck", true)
@@ -332,7 +386,7 @@ impl ValidationPipeline for CommandValidationPipeline {
             if !is_rust {
                 ValidationResult::skipped("Lint", false, "no Cargo.toml: not a Rust workspace")
             } else if self.cargo_available {
-                self.run_command(
+                self.run_check(
                     &site,
                     "Lint",
                     "cargo",
@@ -355,7 +409,7 @@ impl ValidationPipeline for CommandValidationPipeline {
             if !is_rust {
                 ValidationResult::skipped("Tests", false, "no Cargo.toml: not a Rust workspace")
             } else if self.cargo_available {
-                self.run_command(&site, "Tests", "cargo", &["test", "--quiet"], false)
+                self.run_check(&site, "Tests", "cargo", &["test", "--quiet"], false)
                     .await
             } else {
                 self.unavailable_result("Tests", false)
@@ -474,6 +528,62 @@ fn remove_unwanted(
         }
     }
     Ok(())
+}
+
+/// The file in a slot whose timestamp says when it was last used.
+const LAST_USED_FILE: &str = "last-used";
+
+/// Mark the slot holding `checkout` as used now.
+fn touch_last_used(checkout: &Path) {
+    let Some(slot) = checkout.parent() else {
+        return;
+    };
+    // WHY only logged: the mark feeds eviction alone; a slot without it is
+    // evicted as idle, which costs a cold build, never a wrong verdict.
+    if let Err(error) = fs::write(slot.join(LAST_USED_FILE), b"") {
+        tracing::warn!(slot = %slot.display(), %error, "could not mark the validation slot used");
+    }
+}
+
+/// Delete the validation slots under `runtime_root` (`~/.koteli/runtime`)
+/// not used for `idle`, and return them. A slot is
+/// `<project-hash>/validation/slot-<n>`; one whose `last-used` mark is
+/// missing counts as idle.
+pub fn evict_idle_slots(runtime_root: &Path, idle: Duration) -> Vec<PathBuf> {
+    let mut evicted = Vec::new();
+    let Ok(projects) = fs::read_dir(runtime_root) else {
+        return evicted;
+    };
+    for project in projects.flatten() {
+        let Ok(slots) = fs::read_dir(project.path().join("validation")) else {
+            continue;
+        };
+        for slot in slots.flatten() {
+            let path = slot.path();
+            if !slot.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let used = fs::metadata(path.join(LAST_USED_FILE))
+                .and_then(|metadata| metadata.modified())
+                .ok();
+            // WHY a mark from the future is recent: a skewed clock must
+            // not delete a slot another daemon may be using.
+            let is_idle = match used {
+                None => true,
+                Some(used) => used.elapsed().is_ok_and(|age| age > idle),
+            };
+            if !is_idle {
+                continue;
+            }
+            match fs::remove_dir_all(&path) {
+                Ok(()) => evicted.push(path),
+                Err(error) => {
+                    tracing::warn!(slot = %path.display(), %error, "could not evict a validation slot");
+                }
+            }
+        }
+    }
+    evicted
 }
 
 /// The content hash of each path `workspace` changes, as `root` holds it.
@@ -1082,6 +1192,138 @@ mod tests {
             left.max(right) > Duration::ZERO,
             "one validation waited for the other: {left:?} {right:?}"
         );
+    }
+
+    fn tests_only(timeout: Duration) -> ValidationConfig {
+        ValidationConfig {
+            run_typecheck: false,
+            run_tests: true,
+            timeout,
+            cold_timeout: timeout,
+            ..typecheck_only()
+        }
+    }
+
+    fn check<'a>(report: &'a super::ValidationReport, name: &str) -> &'a super::ValidationResult {
+        report
+            .results
+            .iter()
+            .find(|result| result.check_name == name)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_soft_check_that_never_finishes_is_skipped_not_failed() {
+        let project = rust_project();
+        let pipeline = CommandValidationPipeline::new(
+            project.path().to_path_buf(),
+            tests_only(Duration::from_millis(1)),
+        );
+
+        let report = pipeline
+            .validate(
+                &change(b"pub fn value() -> u8 { 2 }\n"),
+                &task(),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+
+        let tests = check(&report, "Tests");
+        assert_eq!(tests.status, ValidationStatus::Skipped);
+        assert!(tests.timed_out());
+        assert!(
+            tests
+                .message
+                .as_deref()
+                .unwrap()
+                .contains("not a verdict on the change"),
+            "{tests:?}"
+        );
+        assert!(report.accepted(), "a timeout must not send the agent back");
+    }
+
+    #[tokio::test]
+    async fn a_hard_check_that_never_finishes_fails_saying_validation_could_not_finish() {
+        let project = rust_project();
+        let config = ValidationConfig {
+            timeout: Duration::from_millis(1),
+            ..typecheck_only()
+        };
+        let pipeline = CommandValidationPipeline::new(project.path().to_path_buf(), config);
+
+        let report = pipeline
+            .validate(
+                &change(b"pub fn value() -> u8 { 2 }\n"),
+                &task(),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+
+        let typecheck = check(&report, "TypeCheck");
+        assert_eq!(typecheck.status, ValidationStatus::Failed);
+        assert!(typecheck.timed_out());
+        assert_eq!(
+            typecheck.message.as_deref(),
+            Some("validation could not finish: did not finish within 0s (1 run)")
+        );
+    }
+
+    #[tokio::test]
+    async fn only_a_warm_slot_resumes_a_timed_out_check_and_only_twice() {
+        let project = rust_project();
+        let slot = tempfile::tempdir().unwrap();
+        let pipeline = CommandValidationPipeline::new(
+            project.path().to_path_buf(),
+            tests_only(Duration::from_millis(1)),
+        )
+        .with_warm_slot(slot.path());
+
+        let report = pipeline
+            .validate(
+                &change(b"pub fn value() -> u8 { 2 }\n"),
+                &task(),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+
+        let tests = check(&report, "Tests");
+        assert!(
+            tests.message.as_deref().unwrap().contains("(3 runs)"),
+            "{tests:?}"
+        );
+        assert!(slot.path().join("last-used").is_file());
+    }
+
+    #[test]
+    fn idle_and_unmarked_slots_are_evicted_and_recent_ones_kept() {
+        let runtime = tempfile::tempdir().unwrap();
+        let slot = |name: &str, age: Option<Duration>, future: bool| {
+            let path = runtime.path().join("project").join("validation").join(name);
+            fs::create_dir_all(path.join("target")).unwrap();
+            if let Some(age) = age {
+                let mark = fs::File::create(path.join("last-used")).unwrap();
+                let now = std::time::SystemTime::now();
+                mark.set_modified(if future { now + age } else { now - age })
+                    .unwrap();
+            }
+            path
+        };
+        let day = Duration::from_secs(24 * 60 * 60);
+        let old = slot("slot-0", Some(day * 30), false);
+        let recent = slot("slot-1", Some(day), false);
+        let unmarked = slot("slot-2", None, false);
+        let skewed = slot("slot-3", Some(day * 30), true);
+
+        let mut evicted = super::evict_idle_slots(runtime.path(), day * 14);
+        evicted.sort();
+
+        assert_eq!(evicted, vec![old.clone(), unmarked.clone()]);
+        assert!(!old.exists() && !unmarked.exists());
+        assert!(recent.exists() && skewed.exists());
+        assert!(super::evict_idle_slots(&runtime.path().join("absent"), day).is_empty());
     }
 
     #[tokio::test]

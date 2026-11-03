@@ -41,6 +41,8 @@ pub struct ValidationFileConfig {
     pub cache: Option<bool>,
     /// The limit per check for a warm slot's first build (default 900).
     pub cold_timeout_secs: Option<u64>,
+    /// Delete slots unused this many days at start (default 14; 0 keeps them).
+    pub idle_slot_days: Option<u64>,
 }
 
 /// Resolved `[validation]` settings.
@@ -48,7 +50,13 @@ pub struct ValidationFileConfig {
 pub struct ValidationSettings {
     pub cache: bool,
     pub cold_timeout: std::time::Duration,
+    /// How long a slot may sit unused before the daemon deletes it at
+    /// start; `None` keeps every slot.
+    pub idle_slot: Option<std::time::Duration>,
 }
+
+/// The default `[validation] idle_slot_days`.
+pub const DEFAULT_IDLE_SLOT_DAYS: u64 = 14;
 
 /// The default `[validation] cold_timeout_secs`: a cold build of a large
 /// workspace compiles every dependency (measured 120 s for this one).
@@ -484,9 +492,12 @@ fn validation_settings(
             "validation.cold_timeout_secs must be greater than zero".into(),
         ));
     }
+    let idle_slot_days = config.idle_slot_days.unwrap_or(DEFAULT_IDLE_SLOT_DAYS);
     Ok(ValidationSettings {
         cache: config.cache.unwrap_or(true),
         cold_timeout: std::time::Duration::from_secs(cold_timeout_secs),
+        idle_slot: (idle_slot_days > 0)
+            .then(|| std::time::Duration::from_secs(idle_slot_days.saturating_mul(24 * 60 * 60))),
     })
 }
 
@@ -685,6 +696,16 @@ mod tests {
             .validation;
         assert!(!set.cache);
         assert_eq!(set.cold_timeout, std::time::Duration::from_secs(60));
+        assert_eq!(
+            defaults.idle_slot,
+            Some(std::time::Duration::from_secs(
+                DEFAULT_IDLE_SLOT_DAYS * 24 * 60 * 60
+            ))
+        );
+        let kept = resolve_with("[validation]\nidle_slot_days = 0")
+            .unwrap()
+            .validation;
+        assert_eq!(kept.idle_slot, None);
 
         assert!(resolve_with("[validation]\ncold_timeout_secs = 0").is_err());
         assert!(resolve_with("[validation]\nslots = 2").is_err());

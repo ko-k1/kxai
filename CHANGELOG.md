@@ -14,6 +14,11 @@
   out of `apps/` and `crates/client`.
 
 ### Changed
+- **A check that times out is no longer a verdict on the change** (S3b): in a warm slot it runs again,
+  at most twice more, resuming the build. A soft check that still does not finish is `Skipped` with
+  the timeout as its reason, so the task is not retried with a new model run for it (verification
+  reads `PARTIAL`; a high-risk change goes to the human gate). A hard one stays `Failed`, saying
+  validation could not finish.
 - **`ValidationPipeline::validate` takes the workflow's `WaitClock`**, so a pipeline can keep time
   spent waiting for a shared resource off the task's deadline; implementations add the parameter.
 - **A human answering the completion gate is no longer charged to the task's deadline**: the
@@ -24,6 +29,8 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Idle validation slots are deleted** (S3b): at start the daemon deletes every project's warm slot
+  unused for `[validation] idle_slot_days` (default 14; `0` keeps them).
 - **Warm validation** (ADR-0014 practical order, S3a): `kotelid` validates every delegated change in
   one persistent checkout and build directory per project
   (`~/.koteli/runtime/<project-hash>/validation/slot-0/`) instead of a fresh cold build. The proposal

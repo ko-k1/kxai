@@ -1,6 +1,6 @@
 # Practical execution: measured waits, warm validation, and pause points
 
-Status: in progress (S1, S2a, S2b, S3a done; S3b next) — 2026-11-02. Supersedes the deleted R2 draft.
+Status: in progress (S1-S3 done; S4 next) — 2026-11-02. Supersedes the deleted R2 draft.
 Builds on ADR-0014 R1 (PR #105, merged). One slice per session; the
 decisions below were all agreed on 2026-11-02.
 
@@ -342,10 +342,25 @@ ended), since the lifecycle has no `waiting -> failed` edge.
 The resource queue of the design is, for K = 1, the slot's lock; a general
 queue waits for a second user.
 
-### S3b (next)
+### S3b plan: timeouts are not verdicts, idle slots evicted
 
-A timed-out check becomes `Incomplete`: the same change is re-validated
-without a model run, bounded; idle slots are evicted.
+Kept inside `koteli-infrastructure`, so the runtime's retry rules do not
+change:
+
+- In a warm slot, a cargo check that timed out is run again on the same
+  change, at most twice more: cargo keeps every crate it finished, so each
+  run resumes the build. No model run.
+- A soft check that still does not finish (or times out without a slot) is
+  recorded as `Skipped`, its reason naming the timeout: verification reads
+  `PARTIAL`, a high-risk change goes to the human gate, and no retry re-runs
+  the model. A hard one stays `Failed`, saying validation could not finish.
+- Each validation touches `last-used` in its slot; at start the daemon
+  deletes slots idle longer than `[validation] idle_slot_days` (default 14,
+  0 keeps them).
+
+Tests: a timed-out check resumes and passes; a soft check that never
+finishes is skipped with the timeout in its reason, a hard one fails; an
+idle slot is deleted, a recent one kept, `0` keeps all.
 
 ## Risks
 
@@ -383,3 +398,8 @@ without a model run, bounded; idle slots are evicted.
   `execution_home` with mirroring, a slot lock whose wait is marked, a cold
   limit, `[validation] cache` and `cold_timeout_secs`; the corpus runs warm
   too and keeps every verdict. Next: S3b.
+- 2026-11-03 — S3b built on `feat/incomplete-checks`, inside
+  `koteli-infrastructure`: timed-out checks resume in the warm slot (twice
+  at most); a soft one that never finishes is skipped with the reason, a hard
+  one fails as unfinished; `last-used` marks and `idle_slot_days` eviction at
+  start. The runtime's retry rules are unchanged. Next: S4.
