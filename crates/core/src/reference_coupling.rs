@@ -21,10 +21,31 @@ use crate::task_policy::CallEdge;
 /// to the targets it imports (see [`imports`]), and Go sources to the other
 /// Go targets of their package directory.
 pub fn references(files: &[(String, String)], targets: &[String]) -> Vec<CallEdge> {
+    references_in(files, targets, &[])
+}
+
+/// A workspace crate a Rust path may name: `koteli_core::a::B`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RustCrate {
+    /// The name code uses: `[lib] name`, else the package name with `-`
+    /// spelled `_`.
+    pub name: String,
+    /// Its `src` directory, as a repository path.
+    pub src: String,
+}
+
+/// [`references`], with Rust paths through the workspace `crates` too: in
+/// any `.rs` source, `<name>::a::B` resolves as `crate::a::B` does in that
+/// crate.
+pub fn references_in(
+    files: &[(String, String)],
+    targets: &[String],
+    crates: &[RustCrate],
+) -> Vec<CallEdge> {
     let mut edges = Vec::new();
     for (source, text) in files {
         let linked = links(source, text);
-        let imported = imports(source, text);
+        let imported = imports(source, text, crates);
         for target in targets {
             if target == source || target.ends_with('/') {
                 continue;
@@ -135,7 +156,7 @@ impl Imports {
 ///
 /// WHY a scan, not a parser: an import inside a comment or string couples
 /// too, which costs parallelism, never a broken split.
-fn imports(source: &str, text: &str) -> Imports {
+fn imports(source: &str, text: &str, crates: &[RustCrate]) -> Imports {
     let mut imports = Imports::default();
     let directory = source
         .rsplit_once('/')
@@ -172,7 +193,7 @@ fn imports(source: &str, text: &str) -> Imports {
             }
         }
     } else if source.ends_with(".rs") {
-        rust_paths(source, text, &mut imports);
+        rust_paths(source, text, crates, &mut imports);
     } else if source.ends_with(".go") {
         imports.go_package = Some(directory.to_owned());
         imports.go_imports = go_imports(text);
@@ -258,15 +279,24 @@ fn c_includes(text: &str) -> Vec<&str> {
 /// that could not compile without each other. Every prefix of a path counts
 /// as a module (`crate::a::B` reaches `a.rs` and `a/B.rs`): an item named
 /// like a file couples needlessly, which costs parallelism, never a split.
-fn rust_paths(source: &str, text: &str, imports: &mut Imports) {
+fn rust_paths(source: &str, text: &str, crates: &[RustCrate], imports: &mut Imports) {
     let Some(modules) = RustModules::of(source) else {
         return;
     };
-    for (keyword, base) in [
-        ("crate::", modules.crate_root.as_str()),
-        ("self::", modules.children.as_str()),
-        ("super::", modules.parent.as_str()),
-    ] {
+    // (keyword, base directory, whether the base is a crate root)
+    let mut roots = vec![
+        ("crate::".to_owned(), modules.crate_root.clone(), true),
+        ("self::".to_owned(), modules.children.clone(), false),
+        ("super::".to_owned(), modules.parent.clone(), false),
+    ];
+    roots.extend(
+        crates
+            .iter()
+            .filter(|krate| !krate.name.is_empty())
+            .map(|krate| (format!("{}::", krate.name), krate.src.clone(), true)),
+    );
+    for (keyword, base, is_root) in &roots {
+        let (keyword, base) = (keyword.as_str(), base.as_str());
         for (at, _) in text.match_indices(keyword) {
             // WHY: `my_crate::` and `myself::` are other names.
             let before = text[..at].chars().next_back();
@@ -286,7 +316,7 @@ fn rust_paths(source: &str, text: &str, imports: &mut Imports) {
             // use what that file defines.
             imports.exact.push(format!("{base}.rs"));
             imports.exact.push(join(&base, "mod.rs"));
-            if base == modules.crate_root {
+            if *is_root || base == modules.crate_root {
                 imports.exact.push(join(&base, "lib.rs"));
                 imports.exact.push(join(&base, "main.rs"));
             }
@@ -299,6 +329,12 @@ fn rust_paths(source: &str, text: &str, imports: &mut Imports) {
             }
         }
     }
+}
+
+/// The `src` directory of the crate a Rust source belongs to: the nearest
+/// `src` directory above it. `None` for a path outside any `src`.
+pub fn rust_crate_src(source: &str) -> Option<String> {
+    RustModules::of(source).map(|modules| modules.crate_root)
 }
 
 /// Where a Rust source's paths resolve: the crate root (the nearest `src`
@@ -816,6 +852,70 @@ mod tests {
                 ("src/parser.rs".to_string(), "src/lexer.rs".to_string()),
                 ("src/eval.rs".to_string(), "src/parser.rs".to_string()),
             ]
+        );
+    }
+
+    #[test]
+    fn rust_paths_through_another_workspace_crate_resolve_in_that_crate() {
+        let targets: Vec<String> = [
+            "crates/core/src/lib.rs",
+            "crates/core/src/usage.rs",
+            "crates/core/src/runtime/timing.rs",
+            "crates/application/src/daemon/tasks.rs",
+            "crates/protocol/src/task.rs",
+        ]
+        .iter()
+        .map(|target| (*target).into())
+        .collect();
+        let crates = [
+            RustCrate {
+                name: "koteli_core".into(),
+                src: "crates/core/src".into(),
+            },
+            RustCrate {
+                name: "koteli_protocol".into(),
+                src: "crates/protocol/src".into(),
+            },
+        ];
+        let callees = |text: &str| {
+            let mut found: Vec<String> = references_in(
+                &[("crates/application/src/daemon/tasks.rs".into(), text.into())],
+                &targets,
+                &crates,
+            )
+            .into_iter()
+            .map(|edge| edge.callee)
+            .collect();
+            found.sort();
+            found
+        };
+
+        assert_eq!(
+            callees("use koteli_core::usage::PriceTable;"),
+            ["crates/core/src/lib.rs", "crates/core/src/usage.rs"]
+        );
+        assert_eq!(
+            callees("use koteli_core::runtime::{TaskTiming, timing::X};"),
+            [
+                "crates/core/src/lib.rs",
+                "crates/core/src/runtime/timing.rs"
+            ]
+        );
+        assert!(
+            callees("let a = koteli_protocol::TaskUsage::default();").is_empty(),
+            "a re-exported item reaches only lib.rs, which is no target here"
+        );
+        assert!(callees("use serde::Serialize; use koteli_core_extra::usage::X;").is_empty());
+        assert!(
+            references(
+                &[(
+                    "crates/application/src/daemon/tasks.rs".into(),
+                    "use koteli_core::usage::PriceTable;".into()
+                )],
+                &targets
+            )
+            .is_empty(),
+            "without the crate list the name is unknown"
         );
     }
 
