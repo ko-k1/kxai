@@ -360,8 +360,11 @@ not model quality. Run it with
   attempts, with their gateway questions (`TaskSpend::attempts_used`): the
   budget bounds every attempt together, so a retry runs on what earlier
   attempts left, and a child cannot spend more than its share across its
-  retries. A resumed attempt is charged only the checkpoint's tokens the
-  record does not already hold. Spends that leave nothing refuse the
+  retries. A coordinator attempt is charged its gateway question and what
+  its children spent (linked as each child's attempt is built, the joined
+  step of a re-plan too); a worker's own sub-tasks are already in its
+  meter and count once. A resumed attempt is charged only the checkpoint's
+  tokens the record does not already hold. Spends that leave nothing refuse the
   attempt ("the policy gateway, earlier attempts, and earlier reviews spent
   the task's token budget (G + A + R of B tokens)"); `task retry` starts a
   new task with the whole budget. The delegation report takes the

@@ -18,7 +18,8 @@
   attempts and their gateway questions spent, as earlier reviews already were, so a task with three retries no
   longer spends up to four times its budget, nor a child more than its share. A resumed attempt is charged only
   the checkpoint tokens not already recorded. When nothing is left the attempt is refused (`SpentBudget` now
-  names `earlier`); `task retry` starts a new task with the whole budget.
+  names `earlier`); `task retry` starts a new task with the whole budget. A split task's earlier attempt counts
+  its gateway question and everything its children spent; a worker's own sub-tasks count once, in its meter.
 - **A split task's retry runs on one worker**: when the merged steps of a coordinator's task fail validation
   softly, the runtime's retry no longer re-runs every step as a new worker. The policy runs it on one worker
   with every target and the failure as feedback (`a retry after its change failed validation`), and asks no
