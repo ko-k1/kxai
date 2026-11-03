@@ -265,13 +265,43 @@ fn scenarios() -> Vec<Scenario> {
             },
         },
         Scenario {
-            name: "split rename breaks a sibling, re-planned",
+            name: "a caller stays together with the module its crate path names",
             targets: &["src/a.rs", "src/b.rs"],
             criteria: &[],
             seed: &[
                 (
                     "src/a.rs",
                     "pub fn call() -> u8 {\n    crate::b::old_name()\n}\n",
+                ),
+                ("src/b.rs", "pub fn old_name() -> u8 {\n    1\n}\n"),
+            ],
+            worker: rename,
+            human_allows: true,
+            defect: None,
+            quality: |files| {
+                files["src/a.rs"].contains("crate::b::new_name()")
+                    && files["src/b.rs"].contains("fn new_name")
+            },
+            expect: Expected {
+                merged: true,
+                mode: "single",
+                retries: 0,
+                replans: 0,
+                questions: 0,
+                reviews: 0,
+            },
+        },
+        Scenario {
+            // WHY another crate's path: the reference scan reads only this
+            // crate's `crate::`/`super::`/`self::` paths, so this coupling
+            // stays unseen and the split must recover by re-planning.
+            name: "a split rename breaks a sibling it could not see, re-planned",
+            targets: &["src/a.rs", "src/b.rs"],
+            criteria: &[],
+            seed: &[
+                (
+                    "src/a.rs",
+                    "pub fn call() -> u8 {\n    sibling_crate::b::old_name()\n}\n",
                 ),
                 ("src/b.rs", "pub fn old_name() -> u8 {\n    1\n}\n"),
             ],

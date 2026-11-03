@@ -929,6 +929,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rust_targets_that_use_each_others_types_stay_in_one_step() {
+        // The live failure: a fresh graph sees no calls between these files,
+        // so they were split, and a new operator could not compile in any
+        // one of the three workers.
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("src")).unwrap();
+        let files = [
+            ("src/lexer.rs", "pub enum Token { Plus }\n"),
+            (
+                "src/parser.rs",
+                "use crate::lexer::Token;\npub enum Op { Add }\npub fn parse(_: &[Token]) -> Op { Op::Add }\n",
+            ),
+            (
+                "src/eval.rs",
+                "use crate::parser::{Expr, Op};\npub fn eval(op: Op) -> i64 { match op { Op::Add => 1 } }\n",
+            ),
+            ("src/util.rs", "pub fn count() -> usize { 0 }\n"),
+        ];
+        let repository = Arc::new(InMemoryRepository::new());
+        for (path, contents) in files {
+            std::fs::write(root.path().join(path), contents).unwrap();
+            repository
+                .write_file(Path::new(path), contents.as_bytes())
+                .await
+                .unwrap();
+        }
+        let graph = CodeGraphService::new(root.path().to_path_buf());
+        graph.refresh().await.unwrap();
+        let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(OfflineBackend),
+            repository,
+            "offline".into(),
+            "mock".into(),
+            None,
+            None,
+            HashMap::new(),
+        )
+        .with_code_graph(graph);
+
+        let task = task(&[
+            "src/lexer.rs",
+            "src/parser.rs",
+            "src/eval.rs",
+            "src/util.rs",
+        ]);
+        let (plan, _, references) = factory.execution_plan(&task).await;
+
+        let steps: Vec<Vec<&str>> = plan
+            .steps
+            .iter()
+            .map(|step| step.writes.iter().map(String::as_str).collect())
+            .collect();
+        assert_eq!(
+            steps,
+            vec![
+                vec!["src/eval.rs", "src/lexer.rs", "src/parser.rs"],
+                vec!["src/util.rs"],
+            ],
+            "{references:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn the_gateway_groups_targets_the_code_graph_cannot_couple() {
         use super::super::policy_gateway::tests::{GROUPED, ScriptedBackend};
         use koteli_core::task_policy::PolicyReason;

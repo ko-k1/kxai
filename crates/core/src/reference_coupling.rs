@@ -17,8 +17,8 @@ use crate::task_policy::CallEdge;
 /// other mention must be the whole repository path. Directory targets
 /// (`src/x/`) are never matched: a file under one is not that target.
 ///
-/// A Python or JavaScript/TypeScript source also couples to the targets it
-/// imports (see [`imports`]).
+/// A Python, JavaScript/TypeScript, or Rust source also couples to the
+/// targets it imports (see [`imports`]).
 pub fn references(files: &[(String, String)], targets: &[String]) -> Vec<CallEdge> {
     let mut edges = Vec::new();
     for (source, text) in files {
@@ -100,8 +100,9 @@ impl Imports {
 }
 
 /// What `source`'s imports may reach, by its extension: Python
-/// `import`/`from … import`, and JavaScript/TypeScript relative specifiers
-/// in `import`/`export … from`, `require(…)`, and `import(…)`.
+/// `import`/`from … import`, JavaScript/TypeScript relative specifiers
+/// in `import`/`export … from`, `require(…)`, and `import(…)`, and Rust
+/// `crate::`, `super::`, and `self::` paths (see [`rust_paths`]).
 ///
 /// WHY a scan, not a parser: an import inside a comment or string couples
 /// too, which costs parallelism, never a broken split.
@@ -128,8 +129,174 @@ fn imports(source: &str, text: &str) -> Imports {
                 imports.exact.push(format!("{base}/index{ext}"));
             }
         }
+    } else if source.ends_with(".rs") {
+        rust_paths(source, text, &mut imports);
     }
     imports
+}
+
+/// The module files a Rust source's `crate::`, `super::`, and `self::`
+/// paths may name, in `use` items and in code alike.
+///
+/// WHY: the code graph couples Rust targets only through calls, so a file
+/// that uses another target's types (`use crate::parser::{Expr, Op}`) looked
+/// independent of it, and a change adding a variant was split across workers
+/// that could not compile without each other. Every prefix of a path counts
+/// as a module (`crate::a::B` reaches `a.rs` and `a/B.rs`): an item named
+/// like a file couples needlessly, which costs parallelism, never a split.
+fn rust_paths(source: &str, text: &str, imports: &mut Imports) {
+    let Some(modules) = RustModules::of(source) else {
+        return;
+    };
+    for (keyword, base) in [
+        ("crate::", modules.crate_root.as_str()),
+        ("self::", modules.children.as_str()),
+        ("super::", modules.parent.as_str()),
+    ] {
+        for (at, _) in text.match_indices(keyword) {
+            // WHY: `my_crate::` and `myself::` are other names.
+            let before = text[..at].chars().next_back();
+            if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                continue;
+            }
+            let mut base = base.to_owned();
+            let mut rest = &text[at + keyword.len()..];
+            // WHY: `super::super::` climbs one module per step.
+            while keyword == "super::"
+                && let Some(next) = rest.strip_prefix("super::")
+            {
+                base = parent_directory(&base);
+                rest = next;
+            }
+            // WHY the module's own file too: `super::*` and `crate::item`
+            // use what that file defines.
+            imports.exact.push(format!("{base}.rs"));
+            imports.exact.push(join(&base, "mod.rs"));
+            if base == modules.crate_root {
+                imports.exact.push(join(&base, "lib.rs"));
+                imports.exact.push(join(&base, "main.rs"));
+            }
+            for path in rust_use_tree(rest) {
+                for depth in 1..=path.len() {
+                    let module = join(&base, &path[..depth].join("/"));
+                    imports.exact.push(format!("{module}.rs"));
+                    imports.exact.push(format!("{module}/mod.rs"));
+                }
+            }
+        }
+    }
+}
+
+/// Where a Rust source's paths resolve: the crate root (the nearest `src`
+/// directory above it), its own child modules, and its parent's.
+struct RustModules {
+    crate_root: String,
+    children: String,
+    parent: String,
+}
+
+impl RustModules {
+    fn of(source: &str) -> Option<Self> {
+        let (directory, file) = source.rsplit_once('/').unwrap_or(("", source));
+        let crate_root = if directory == "src" || directory.ends_with("/src") {
+            directory.to_owned()
+        } else {
+            let at = directory
+                .rfind("/src/")
+                .map(|at| at + 4)
+                .or_else(|| directory.starts_with("src/").then_some(3))?;
+            directory[..at].to_owned()
+        };
+        let stem = file.strip_suffix(".rs")?;
+        // WHY: `lib.rs`, `main.rs`, and `mod.rs` hold their children beside
+        // them; any other `a.rs` holds them in `a/`.
+        let owns_directory = matches!(stem, "lib" | "main" | "mod");
+        let children = if owns_directory {
+            directory.to_owned()
+        } else {
+            join(directory, stem)
+        };
+        Some(Self {
+            parent: parent_directory(&children),
+            crate_root,
+            children,
+        })
+    }
+}
+
+/// The paths a `use` tree starting at `text` spells, each as its segments:
+/// `a::b::{C, d::E}` gives `[a, b, C]` and `[a, b, d, E]`.
+fn rust_use_tree(text: &str) -> Vec<Vec<String>> {
+    let mut segments = Vec::new();
+    let mut rest = text;
+    loop {
+        let ident: String = rest
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        if ident.is_empty() {
+            break;
+        }
+        rest = &rest[ident.len()..];
+        segments.push(ident);
+        match rest.strip_prefix("::") {
+            Some(next) => rest = next,
+            None => return vec![segments],
+        }
+    }
+    let Some(group) = rest.strip_prefix('{') else {
+        return if segments.is_empty() {
+            Vec::new()
+        } else {
+            vec![segments]
+        };
+    };
+    let mut paths = Vec::new();
+    for item in split_group(group) {
+        for tail in rust_use_tree(item.trim()) {
+            paths.push(segments.iter().cloned().chain(tail).collect());
+        }
+    }
+    if paths.is_empty() && !segments.is_empty() {
+        paths.push(segments);
+    }
+    paths
+}
+
+/// The comma-separated items of a `{…}` group whose opening brace was
+/// already read, nested groups kept whole.
+fn split_group(group: &str) -> Vec<&str> {
+    let (mut items, mut depth, mut start) = (Vec::new(), 0usize, 0);
+    for (at, c) in group.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 0 => {
+                items.push(&group[start..at]);
+                return items;
+            }
+            '}' => depth -= 1,
+            ',' if depth == 0 => {
+                items.push(&group[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    items
+}
+
+fn parent_directory(directory: &str) -> String {
+    directory
+        .rsplit_once('/')
+        .map_or(String::new(), |(parent, _)| parent.to_owned())
+}
+
+fn join(base: &str, tail: &str) -> String {
+    match (base.is_empty(), tail.is_empty()) {
+        (_, true) => base.to_owned(),
+        (true, false) => tail.to_owned(),
+        (false, false) => format!("{base}/{tail}"),
+    }
 }
 
 fn python_line(line: &str, directory: &str, imports: &mut Imports) {
@@ -387,5 +554,106 @@ mod tests {
             &targets(),
         );
         assert_eq!(edges.len(), 1);
+    }
+
+    fn rust_edges(files: &[(&str, &str)], targets: &[&str]) -> Vec<(String, String)> {
+        let files: Vec<(String, String)> = files
+            .iter()
+            .map(|(path, text)| ((*path).into(), (*text).into()))
+            .collect();
+        let targets: Vec<String> = targets.iter().map(|target| (*target).into()).collect();
+        references(&files, &targets)
+            .into_iter()
+            .map(|edge| (edge.caller, edge.callee))
+            .collect()
+    }
+
+    #[test]
+    fn rust_files_couple_to_the_modules_whose_types_they_use() {
+        // The live case: a new operator needs all three files at once.
+        let edges = rust_edges(
+            &[
+                ("src/lexer.rs", "pub enum Token { Plus }"),
+                (
+                    "src/parser.rs",
+                    "use crate::lexer::Token;\npub enum Op { Add }",
+                ),
+                (
+                    "src/eval.rs",
+                    "use crate::parser::{Expr, Op};\nfn eval() {}",
+                ),
+            ],
+            &["src/lexer.rs", "src/parser.rs", "src/eval.rs"],
+        );
+        assert_eq!(
+            edges,
+            [
+                ("src/parser.rs".to_string(), "src/lexer.rs".to_string()),
+                ("src/eval.rs".to_string(), "src/parser.rs".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn rust_paths_resolve_from_the_crate_root_and_the_files_own_module() {
+        let targets = [
+            "crates/core/src/lib.rs",
+            "crates/core/src/runtime/mod.rs",
+            "crates/core/src/runtime/outcome.rs",
+            "crates/core/src/task.rs",
+            "crates/core/src/execution/store.rs",
+        ];
+        let cases: &[(&str, &str, &[&str])] = &[
+            // `super` from a child file names its siblings.
+            (
+                "crates/core/src/runtime/outcome.rs",
+                "use super::*;",
+                &["crates/core/src/runtime/mod.rs"],
+            ),
+            (
+                "crates/core/src/runtime/outcome.rs",
+                "crate::task::TaskStateMachine::transition(t)",
+                &["crates/core/src/lib.rs", "crates/core/src/task.rs"],
+            ),
+            // Nested groups, and `self` from a `mod.rs`.
+            (
+                "crates/core/src/runtime/mod.rs",
+                "use crate::{execution::{store::ExecutionStore, Other}, task};\nuse self::outcome::X;",
+                &[
+                    "crates/core/src/lib.rs",
+                    "crates/core/src/runtime/outcome.rs",
+                    "crates/core/src/task.rs",
+                    "crates/core/src/execution/store.rs",
+                ],
+            ),
+            // Other crates' names are not this crate.
+            (
+                "crates/core/src/task.rs",
+                "use koteli_crate::runtime::X; let myself::runtime = 1;",
+                &[],
+            ),
+        ];
+        for (source, text, expected) in cases {
+            let mut found: Vec<String> = rust_edges(&[(source, text)], &targets)
+                .into_iter()
+                .map(|(_, callee)| callee)
+                .collect();
+            found.sort();
+            let mut expected: Vec<String> = expected.iter().map(|path| (*path).into()).collect();
+            expected.sort();
+            assert_eq!(found, expected, "{source}: {text}");
+        }
+        assert!(
+            rust_edges(
+                &[(
+                    "crates/core/src/runtime/outcome.rs",
+                    "use super::super::task::X;"
+                )],
+                &targets
+            )
+            .iter()
+            .any(|(_, callee)| callee == "crates/core/src/task.rs"),
+            "super::super climbs to the crate root"
+        );
     }
 }
