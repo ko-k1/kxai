@@ -123,8 +123,14 @@ task's results from its latest validated attempt and serves them as
 
 Each Cargo check records how long its command ran and whether it was stopped
 at its time limit (`ValidationResult::run`, read from the process error's
-type, never its text). A timed-out check is still reported as `Failed`, so it
-feeds retries exactly as before; the record only makes it visible. Checks
+type, never its text). A timeout says nothing about the change, so it is not
+treated as a verdict: in a warm slot the same check runs again, at most twice
+more, each run resuming the build (cargo keeps every crate it finished). A
+soft check that still does not finish is reported `Skipped` with the timeout
+as its reason, so the task is not sent back to its agent for it; the
+verification state reads `PARTIAL`, and a high-risk change goes to the human
+gate. A hard check that does not finish stays `Failed`, its message saying
+validation could not finish. Checks
 computed in memory carry no run. Every check gets a fresh build directory
 inside the copied workspace, so each validation is a cold build: on this
 repository a cold `cargo check` took about 63 s and a cold

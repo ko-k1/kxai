@@ -145,8 +145,8 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Overlapping writes wait (S2a) | 🟢 Done | A queued task whose writable targets overlap a running task's (outside its own ancestry) waits for it, announced once as `TaskBlocked`. Overlap is by path only. |
 | Human gate answer off the deadline (S2a) | 🟢 Done | The workflow runs on a `HumanWaitClock`; the completion gate's question is a human wait. Validation itself is still charged. |
 | Unknown-event tolerance (S2b) | 🟢 Done | The typed client skips an event frame it cannot decode when its envelope is well formed, and counts it. |
-| Warm validation (S3a) | 🟢 Done | `kotelid` validates in one persistent checkout and build directory per project; validations take turns, the wait is off the deadline, and the first build gets a cold limit. One slot per project; slots are never evicted yet. The validation corpus holds warm and cold verdicts equal. |
-| Incomplete checks and slot eviction (S3b) | ⚪ Design | A check that times out counts as failed, so a soft one retries the whole agent run; an idle slot keeps its disk. |
+| Warm validation (S3a) | 🟢 Done | `kotelid` validates in one persistent checkout and build directory per project; validations take turns, the wait is off the deadline, and the first build gets a cold limit. One slot per project. The validation corpus holds warm and cold verdicts equal. |
+| Timeouts are not verdicts, slot eviction (S3b) | 🟢 Done | A timed-out check resumes in the warm slot up to twice; a soft one that never finishes is skipped with the reason, a hard one fails as unfinished; no model run is spent on either. Slots idle longer than `idle_slot_days` are deleted at start. |
 | Worker type-check tool (S4) | ⚪ Design | Workers have no way to compile their change; a compile error ends the task. |
 | Concurrent safe tool calls (S5) | ⚪ Design | Tool calls in one turn run one after another, so two delegations in one chat turn run in sequence. |
 | Ordered plan steps (S6) | ⚪ Design | Coupled targets are merged into one step; steps cannot wait for each other. |

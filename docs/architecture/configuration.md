@@ -160,6 +160,7 @@ auto_compact_threshold = 80
 # [validation]
 # cache = true                # keep a warm build directory per project
 # cold_timeout_secs = 900     # limit per check for that directory's first build
+# idle_slot_days = 14         # delete slots unused this long at start; 0 keeps them
 ```
 
 The accepted top-level fields are exactly:
@@ -207,7 +208,10 @@ and build directory per project, under
 temporary build each time; it can hold several gigabytes for a large
 workspace. `cold_timeout_secs` (default 900, above zero) is the limit per
 check until that directory has finished one build; after that the normal
-120 s limit applies. Daemons started by tests never get a slot.
+120 s limit applies. `idle_slot_days` (default 14) deletes, when the daemon
+starts, every project's slot unused for that many days (`0` keeps them all);
+a deleted slot costs its project one cold build. Daemons started by tests
+never get a slot.
 
 Unknown fields and malformed TOML are startup errors. The daemon no longer
 logs a warning and silently falls back to defaults, because that can run with a
