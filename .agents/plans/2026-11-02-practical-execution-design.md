@@ -1,6 +1,6 @@
 # Practical execution: measured waits, warm validation, and pause points
 
-Status: in progress (S1-S3 done; S4 next) — 2026-11-02. Supersedes the deleted R2 draft.
+Status: in progress (S1-S4 done; S5 next) — 2026-11-02. Supersedes the deleted R2 draft.
 Builds on ADR-0014 R1 (PR #105, merged). One slice per session; the
 decisions below were all agreed on 2026-11-02.
 
@@ -362,6 +362,29 @@ Tests: a timed-out check resumes and passes; a soft check that never
 finishes is skipped with the timeout in its reason, a hard one fails; an
 idle slot is deleted, a recent one kept, `0` keeps all.
 
+## S4 plan: workers check their change
+
+Agreed 2026-11-03 with two refinements of §5:
+
+- Who gets it: every task is built with `bash: false`, delegated ones too,
+  so the grant is a worker that may write, with writable targets, under a
+  daemon with a warm slot and cargo. Validation already runs the same check
+  on every such task's finished change. Without a slot each call would be a
+  cold build, so it is not offered.
+- Validation's cargo inherited the daemon's environment, provider keys
+  included. Credential-like variables are now removed from every cargo
+  check (registry tokens kept).
+- The tool loop has no wait clock, so the slot wait is bounded (30 s) and
+  answered "no verdict" instead of marked.
+
+| File | Change |
+|---|---|
+| `crates/core/src/validation.rs` | `ChangeCheck` port |
+| `crates/infrastructure/src/validation.rs` | `CommandValidationPipeline` implements it (content checks first, bounded slot wait, short-format diagnostics, 40 lines); `checks_changes()`; env scrub |
+| `crates/agents/src/check_change.rs` (new) | `CheckChange` tool over the worker's overlay, five calls per attempt |
+| `crates/application/src/agent/factory.rs` | `with_change_check`; offered to writing workers |
+| `crates/application/src/daemon/bootstrap.rs` | Passes the pipeline when it can answer |
+
 ## Risks
 
 - A warm slot that disagrees with a cold build would merge broken code: the
@@ -403,3 +426,7 @@ idle slot is deleted, a recent one kept, `0` keeps all.
   at most); a soft one that never finishes is skipped with the reason, a hard
   one fails as unfinished; `last-used` marks and `idle_slot_days` eviction at
   start. The runtime's retry rules are unchanged. Next: S4.
+- 2026-11-03 — S4 built on `feat/check-change`: `ChangeCheck` port, the
+  pipeline answers it in the warm slot, the `check_change` worker tool (five
+  per attempt), factory and bootstrap wiring; cargo checks drop credential
+  variables. Savings need a real model to measure. Next: S5.
