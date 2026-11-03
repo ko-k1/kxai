@@ -299,7 +299,7 @@ Current behavior (`apps/kotelid/web/graph.js` for the model and layout,
   on its sub-agents, says `waiting for sub-agents` until it runs again or
   settles. The card carries the lifecycle as an optional `lifecycle` field
   (absent from older daemons); `koteli-cli agent inspect` prints it as
-  `Lifecycle`. The web dashboard does not show it yet. Besides the
+  `Lifecycle`; the web dashboard folds the same event in `graph.js`. Besides the
   `AgentNode*` events, the end of a node's task settles it: `TaskFailed`, or
   `TaskCompleted` with an error, marks it failed even after its output, and
   a successful `TaskCompleted` marks it done. A coordinator gets no output

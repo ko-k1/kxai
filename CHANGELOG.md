@@ -52,7 +52,7 @@
 
 ### Added
 - **Graph cards say when a parent waits for its sub-agents**: `GraphCard` gains an optional `lifecycle` field
-  (the agent's `AgentLifecycleChanged` state, absent from older daemons); the TUI and GUI graph cards say
+  (the agent's `AgentLifecycleChanged` state, absent from older daemons); the TUI, GUI, and web graph cards say
   `waiting for sub-agents` for a waiting parent, and `koteli-cli agent inspect` prints a `Lifecycle` row.
 - **The TUI and GUI task details show where the task's time went**: the `Queued`, per-attempt, and `Cost` rows
   `koteli-cli task status` prints (now shared as `TaskTiming::rows`); the TUI lists the latest four attempts and
