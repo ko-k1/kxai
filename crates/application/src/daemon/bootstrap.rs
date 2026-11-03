@@ -17,6 +17,7 @@ use koteli_infrastructure::execution_store::{FileExecutionStore, project_runtime
 use koteli_infrastructure::model::provider;
 use koteli_infrastructure::process::{AgentShellMode, OciSandboxRunner};
 use koteli_infrastructure::repository::{FilesystemRepository, InMemoryRepository};
+use koteli_infrastructure::task_record_store::FileTaskRecordStore;
 use koteli_infrastructure::tools::{AgentIgnorePolicy, AgentIgnoreRepository};
 use koteli_infrastructure::validation::{
     BaselineValidationPipeline, CommandValidationPipeline, ValidationConfig,
@@ -302,8 +303,13 @@ pub async fn bootstrap_daemon_runtime(
         .with_spawn_limits(config.spawn_limits);
     if let Some(home) = &config.execution_home {
         let store = FileExecutionStore::for_project(home, &config.project_root);
-        report_leftover_snapshots(&store).await;
-        runtime = runtime.with_execution_store(Arc::new(store));
+        clear_leftover_snapshots(&store).await;
+        let tasks = FileTaskRecordStore::for_project(home, &config.project_root);
+        let interrupted = unfinished_tasks(&tasks).await;
+        runtime = runtime
+            .with_execution_store(Arc::new(store))
+            .with_task_store(Arc::new(tasks))
+            .with_interrupted_tasks(interrupted);
     }
     let runtime_handle = runtime.handle();
     behaviors.install_runtime(runtime_handle.clone())?;
@@ -469,17 +475,61 @@ fn task_code_graph(
 /// Say how many agents a previous run left unfinished. They are kept:
 /// recovering them is a later slice (ADR-0014, S7), and nothing here may
 /// throw away the only record of interrupted work.
-async fn report_leftover_snapshots(store: &FileExecutionStore) {
+/// Remove the agent snapshots a previous run left.
+///
+/// WHY removed, not kept: nothing can resume those agents (their
+/// conversations and edits were in memory); their tasks come back from the
+/// task records as interrupted.
+async fn clear_leftover_snapshots(store: &FileExecutionStore) {
     use koteli_core::execution::ExecutionStore;
+    let listing = match store.list().await {
+        Ok(listing) => listing,
+        Err(error) => {
+            warn!(%error, "could not list agent snapshots");
+            return;
+        }
+    };
+    if listing.snapshots.is_empty() && listing.unreadable.is_empty() {
+        return;
+    }
+    for snapshot in &listing.snapshots {
+        if let Err(error) = store.remove(snapshot.agent_id).await {
+            warn!(agent = %snapshot.agent_id, %error, "could not remove an agent snapshot");
+        }
+    }
+    warn!(
+        removed = listing.snapshots.len(),
+        unreadable = listing.unreadable.len(),
+        directory = %store.root().display(),
+        "removed the agent snapshots a previous daemon run left; their tasks return as interrupted"
+    );
+}
+
+/// The tasks a previous run left unfinished. Unreadable records are logged
+/// and left in place for a human to inspect.
+async fn unfinished_tasks(store: &FileTaskRecordStore) -> Vec<koteli_shared::task::Task> {
+    use koteli_core::execution::TaskRecordStore;
     match store.list().await {
-        Ok(listing) if listing.snapshots.is_empty() && listing.unreadable.is_empty() => {}
-        Ok(listing) => warn!(
-            unfinished = listing.snapshots.len(),
-            unreadable = listing.unreadable.len(),
-            directory = %store.root().display(),
-            "a previous daemon run left agent snapshots; they are kept for recovery"
-        ),
-        Err(error) => warn!(%error, "could not list agent snapshots"),
+        Ok(listing) => {
+            for error in &listing.unreadable {
+                warn!(%error, directory = %store.root().display(), "a task record could not be read");
+            }
+            if !listing.records.is_empty() {
+                warn!(
+                    count = listing.records.len(),
+                    "a previous daemon run stopped with unfinished tasks; they return as interrupted"
+                );
+            }
+            listing
+                .records
+                .into_iter()
+                .map(|record| record.task)
+                .collect()
+        }
+        Err(error) => {
+            warn!(%error, "could not list task records");
+            Vec::new()
+        }
     }
 }
 
@@ -540,6 +590,66 @@ mod tests {
         assert!(!serialized.contains("status-must-not-leak-this-secret"));
 
         runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_restart_brings_unfinished_tasks_back_as_interrupted_and_retryable() {
+        use koteli_core::execution::{
+            ExecutionSnapshot, ExecutionStore, LifecycleState, TaskRecord, TaskRecordStore,
+        };
+        use koteli_shared::id::AgentId;
+        use koteli_shared::task::TaskState;
+
+        let (project_root, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut config = resolve_daemon_config(
+            DaemonConfigOverrides::default(),
+            DaemonFileConfig::default(),
+            project_root.path().to_path_buf(),
+        )
+        .unwrap();
+        config.execution_home = Some(home.path().to_path_buf());
+        // What a daemon that stopped mid-task leaves behind.
+        let mut task = crate::daemon::build_task(crate::daemon::TaskRequest::new(
+            "fix the parser",
+            ["src/lib.rs"],
+            "implement",
+        ))
+        .unwrap();
+        task.state = TaskState::Running;
+        let records = FileTaskRecordStore::for_project(home.path(), &config.project_root);
+        records.save(&TaskRecord::new(task.clone())).await.unwrap();
+        let snapshots = FileExecutionStore::for_project(home.path(), &config.project_root);
+        snapshots
+            .save(&ExecutionSnapshot::new(
+                AgentId::new(),
+                task.id,
+                LifecycleState::Running,
+            ))
+            .await
+            .unwrap();
+
+        let runtime = bootstrap_daemon_runtime(&config).await.unwrap();
+        let application = runtime.application();
+        let tasks = application.tasks();
+        let summary = tasks.get_task(task.id).await.unwrap();
+        let retry = tasks.retry_task(task.id).await;
+        runtime.shutdown().await.unwrap();
+
+        assert_eq!(summary.state, "Failed");
+        assert_eq!(summary.description, "fix the parser");
+        let attempts = summary.timing.expect("an interrupted attempt").attempts;
+        assert_eq!(attempts[0].failure.as_deref(), Some("interrupted"));
+        assert!(retry.is_ok(), "{retry:?}");
+        assert!(snapshots.list().await.unwrap().snapshots.is_empty());
+        let left: Vec<_> = records
+            .list()
+            .await
+            .unwrap()
+            .records
+            .into_iter()
+            .map(|record| record.task.id)
+            .collect();
+        assert!(!left.contains(&task.id), "the interrupted record is gone");
     }
 
     #[tokio::test]
