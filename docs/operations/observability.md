@@ -78,11 +78,16 @@ the daemon's client token: a scrape sends it as a bearer credential
 | `koteli_task_tokens{kind}` | gauge | Tokens by `input` (cached and cache-write included), `output`, `cached_input`, `cache_write`, `reasoning`, `gateway`, `review` |
 | `koteli_task_cost_usd` | gauge | What the tasks cost at the configured prices; absent without prices |
 | `koteli_task_unpriced_tokens` | gauge | Tokens no price covered; absent without prices |
+| `koteli_chat_model_calls_total` | counter | Model calls chat agent turns made themselves |
+| `koteli_chat_estimated_model_calls_total` | counter | Those whose provider reported no usage, so their tokens are estimates |
+| `koteli_chat_tokens_total{kind}` | counter | Tokens chat turns spent themselves, by `input` (cached and cache-write included), `output`, `cached_input`, `cache_write`, `reasoning` |
 | `koteli_agents{state}` | gauge | Agents in the daemon's graph by `thinking`, `tool_calling`, `completed`, `failed` |
 
 Task totals are gauges over the tasks the daemon holds, so they include the
-finished tasks a previous run recorded and may start above zero; a chat
-turn's own model calls are not in them. `koteli_agents` counts the graph's
+finished tasks a previous run recorded and may start above zero. A chat
+turn's own provider calls are not in them: the `koteli_chat_*` counters count
+those, from the daemon's start and in memory only, so a delegating turn adds
+to both families without counting a call twice. `koteli_agents` counts the graph's
 at most 256 agents, the oldest dropped first. There are no latency
 histograms or per-model series yet.
 
