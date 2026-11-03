@@ -205,6 +205,21 @@ pub trait ValidationPipeline: Send + Sync {
     ) -> Result<ValidationReport, SystemError>;
 }
 
+/// The validation's blocking compile check, run on demand while an agent
+/// still works, so it can fix an error before it finishes.
+///
+/// The result is a hint, never a verdict: validation checks the finished
+/// change again. `Skipped` means the check gave no answer (busy, unfinished,
+/// nothing to build).
+#[async_trait]
+pub trait ChangeCheck: Send + Sync {
+    async fn check_change(
+        &self,
+        workspace: &WorkspaceView,
+        task: &Task,
+    ) -> Result<ValidationResult, SystemError>;
+}
+
 #[cfg(test)]
 mod tests {
     use koteli_shared::event::{ChangeType, FileChange};
