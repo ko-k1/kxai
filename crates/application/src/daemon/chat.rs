@@ -246,6 +246,13 @@ impl ChatService {
         }
     }
 
+    /// Keep undo records in `undo`, such as one that writes through to a
+    /// journal under the user's koteli home, instead of in memory only.
+    pub fn with_undo_store(mut self, undo: UndoStore) -> Self {
+        self.undo = undo;
+        self
+    }
+
     /// Resolve the configured provider/profile as a core chat backend for
     /// in-process presentation adapters such as the CLI.
     pub async fn backend(
@@ -1077,18 +1084,20 @@ mod tests {
         let application = runtime.application();
         let chat = application.chat();
         std::fs::write(project.path().join("a.txt"), b"after").unwrap();
-        chat.undo.record(
-            "conversation",
-            "earlier-turn",
-            project.path(),
-            vec![koteli_shared::event::FileChange {
-                path: "a.txt".into(),
-                old_hash: Some(koteli_core::repository::content_hash(b"after")),
-                new_content: b"before".to_vec(),
-                change_type: koteli_shared::event::ChangeType::Modify,
-            }],
-            false,
-        );
+        chat.undo
+            .record(
+                "conversation",
+                "earlier-turn",
+                project.path(),
+                vec![koteli_shared::event::FileChange {
+                    path: "a.txt".into(),
+                    old_hash: Some(koteli_core::repository::content_hash(b"after")),
+                    new_content: b"before".to_vec(),
+                    change_type: koteli_shared::event::ChangeType::Modify,
+                }],
+                false,
+            )
+            .await;
         let running = Arc::new(ChatSession::new(
             "running-turn".into(),
             agent_turn_request(&start_params(project.path())),

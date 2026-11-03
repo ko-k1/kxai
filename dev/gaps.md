@@ -281,7 +281,7 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | `koteli task list/status/cancel/retry` | 🟢 Done | Typed gateway operations with validated IDs and text/JSON output. |
 | `koteli config/trace/log/metrics` | 🟢 Done | Strict config plus text/JSON or NDJSON contracts. |
 | `koteli agent list/kill` | 🟢 Done | Typed daemon operations. |
-| `/undo` command | 🟡 Partial | The TUI takes back the last daemon turn (files through `chat_agent.undo`, then the transcript); `koteli-cli chat` has `/undo` too (files, then history); undo records live in daemon memory only. |
+| `/undo` command | 🟡 Partial | The TUI takes back the last daemon turn (files through `chat_agent.undo`, then the transcript); `koteli-cli chat` has `/undo` too (files, then history); undo records survive a daemon restart under `~/.koteli/runtime/<project-hash>/undo/` (not for `koteli-cli chat`, whose in-process daemon has no koteli home and whose conversation id is new per process). |
 | `koteli agent inspect` | 🟢 Done | Prints the agent's card and timeline from the daemon's graph (`graph.node`); `--output json` gives the detail unchanged; an agent the graph does not hold exits 2. |
 
 ## Compaction

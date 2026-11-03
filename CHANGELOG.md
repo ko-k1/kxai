@@ -51,6 +51,10 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Chat `/undo` survives a daemon restart**: `kotelid` writes each undo record to
+  `~/.koteli/runtime/<project-hash>/undo/` (a new file format, version 1) and loads it at start, within the same
+  bounds (20 per conversation, 64 MiB), so a reopened TUI session can still take back a turn's files. The files
+  hold earlier contents of project files, as worker checkpoints do.
 - **`/undo` in `koteli-cli chat`**: takes back the last turn as the TUI's does: `chat_agent.undo` restores its
   files first, then the turn leaves the history the next request sends; a refusal changes nothing, and repeating
   it walks further back.
