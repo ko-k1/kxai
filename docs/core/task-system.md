@@ -120,8 +120,11 @@ retry.
 ## Persistence and visibility
 
 Task/runtime state is in memory. Daemon TCP/HTTP APIs expose immutable task
-summaries and typed task operations, but restarting the daemon does not restore
-the runtime task registry. Durable TUI chat sessions are a separate
+summaries and typed task operations. `kotelid` also records each unfinished
+task, so after a restart those tasks reappear as `Failed` with an
+`interrupted` attempt and can be retried
+([task records](execution-runtime.md#task-records-and-restart)); finished
+tasks, their checks, and their timing are not restored. Durable TUI chat sessions are a separate
 presentation concern.
 
 ## Timing
@@ -134,8 +137,8 @@ and decides nothing from it:
   spent waiting for a human, how long the workflow took (validation, the
   completion gate, the commit), each check with its duration and whether it
   timed out, and how the attempt ended: `committed`, `retried`, `failed`
-  (with its kind: `checks`, `deadline`, `budget`, `agent`, `commit`, or
-  `internal`, from the error's type), or `cancelled`.
+  (with its kind: `checks`, `deadline`, `budget`, `agent`, `commit`,
+  `interrupted`, or `internal`, from the error's type), or `cancelled`.
 
 `task.list` and `task.get` carry it as an optional `timing` field, and
 `koteli-cli task status` shows a `Queued` row and one row per attempt. Like
