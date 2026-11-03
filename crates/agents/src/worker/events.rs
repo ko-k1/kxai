@@ -3,8 +3,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use koteli_core::chat::ChatFailure;
-use koteli_core::chat::ChatResponse;
+use koteli_core::chat::{ChatResponse, Conversation};
 use koteli_core::event::EventBus;
+use koteli_core::execution::{CHECKPOINT_VERSION, CheckpointFile, WorkerCheckpoint};
 use koteli_core::tool::{ToolCall, ToolDef, ToolResult};
 use koteli_core::tool_loop::{ToolDecision, ToolLoopObserver, tool_result_message};
 use koteli_shared::event::{AgentMessageRole, Event};
@@ -12,6 +13,7 @@ use koteli_shared::id::{AgentId, TaskId};
 use tracing::{info, warn};
 
 use super::changes::ChangeTracker;
+use super::context::Checkpointing;
 use super::steering::Steering;
 
 pub struct WorkerLoopObserver {
@@ -20,6 +22,11 @@ pub struct WorkerLoopObserver {
     bus: EventBus,
     change_tracker: ChangeTracker,
     steering: Steering,
+    checkpoints: Option<Checkpointing>,
+    /// Turns completed, earlier attempts' included when resumed.
+    turns: u32,
+    /// Tokens an interrupted attempt spent before this one resumed it.
+    earlier_tokens: u64,
 }
 
 impl WorkerLoopObserver {
@@ -36,7 +43,24 @@ impl WorkerLoopObserver {
             bus,
             change_tracker,
             steering,
+            checkpoints: None,
+            turns: 0,
+            earlier_tokens: 0,
         }
+    }
+
+    /// Save a checkpoint through `checkpoints` after each completed turn,
+    /// counting on from `turns` and `earlier_tokens` of a resumed attempt.
+    pub(super) fn with_checkpoints(
+        mut self,
+        checkpoints: Option<Checkpointing>,
+        turns: u32,
+        earlier_tokens: u64,
+    ) -> Self {
+        self.checkpoints = checkpoints;
+        self.turns = turns;
+        self.earlier_tokens = earlier_tokens;
+        self
     }
 
     pub fn into_change_tracker(self) -> ChangeTracker {
@@ -202,6 +226,38 @@ impl ToolLoopObserver for WorkerLoopObserver {
                 .await;
         }
         self.steering.before_tool_call(call).await
+    }
+
+    async fn after_tool_results(&mut self, conversation: &Conversation, tokens: u64) {
+        self.turns = self.turns.saturating_add(1);
+        let Some(checkpoints) = &self.checkpoints else {
+            return;
+        };
+        let changes = self.change_tracker.current_changes();
+        let files: Option<Vec<_>> = changes.iter().map(CheckpointFile::from_change).collect();
+        // WHY skip rather than save part: a checkpoint missing one edit would
+        // resume a worker that believes it made it.
+        let Some(files) = files else {
+            warn!(task = %self.task_id, "a staged file is not text; this turn is not checkpointed");
+            return;
+        };
+        let checkpoint = WorkerCheckpoint {
+            checkpoint_version: CHECKPOINT_VERSION,
+            task_id: self.task_id,
+            saved_at: chrono::Utc::now(),
+            turns: self.turns,
+            tokens_spent: self.earlier_tokens.saturating_add(tokens),
+            messages: conversation.messages.clone(),
+            files,
+            handed_off: checkpoints
+                .handoff
+                .as_ref()
+                .map(|ledger| ledger.handed_off())
+                .unwrap_or_default(),
+        };
+        if let Err(error) = checkpoints.store.save(&checkpoint).await {
+            warn!(task = %self.task_id, %error, "worker checkpoint not saved");
+        }
     }
 
     async fn take_user_messages(&mut self) -> Vec<String> {

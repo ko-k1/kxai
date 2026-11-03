@@ -1392,3 +1392,168 @@ async fn a_shutdown_while_paused_cancels_the_worker() {
     assert!(error.contains("cancelled"), "{error}");
     assert!(run.backend.inner.conversations.lock().unwrap().is_empty());
 }
+
+/// Keeps worker checkpoints in memory.
+#[derive(Default)]
+struct MemoryCheckpoints(
+    Mutex<std::collections::HashMap<TaskId, koteli_core::execution::WorkerCheckpoint>>,
+);
+
+#[async_trait]
+impl koteli_core::execution::CheckpointStore for MemoryCheckpoints {
+    async fn save(
+        &self,
+        checkpoint: &koteli_core::execution::WorkerCheckpoint,
+    ) -> Result<(), koteli_core::execution::CheckpointStoreError> {
+        self.0
+            .lock()
+            .unwrap()
+            .insert(checkpoint.task_id, checkpoint.clone());
+        Ok(())
+    }
+
+    async fn load(
+        &self,
+        task_id: TaskId,
+    ) -> Result<
+        Option<koteli_core::execution::WorkerCheckpoint>,
+        koteli_core::execution::CheckpointStoreError,
+    > {
+        Ok(self.0.lock().unwrap().get(&task_id).cloned())
+    }
+
+    async fn task_ids(&self) -> Result<Vec<TaskId>, koteli_core::execution::CheckpointStoreError> {
+        Ok(self.0.lock().unwrap().keys().copied().collect())
+    }
+
+    async fn remove(
+        &self,
+        task_id: TaskId,
+    ) -> Result<(), koteli_core::execution::CheckpointStoreError> {
+        self.0.lock().unwrap().remove(&task_id);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn each_completed_turn_saves_a_checkpoint_of_the_conversation_and_edits() {
+    use koteli_core::repository::content_hash;
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response(
+            "",
+            5,
+            vec![tool_call(
+                "write_file",
+                json!({"path": "src/lib.rs", "content": "pub fn new() {}"}),
+            )],
+        ),
+        response("done", 3, vec![]),
+    ]));
+    let store = Arc::new(MemoryCheckpoints::default());
+    let task = task("src/lib.rs");
+    let task_id = task.id;
+    let agent_id = AgentId::new();
+    let agent = CodeBehaviorFactory::default()
+        .create(worker_input(task, agent_id, backend, repo).with_checkpoints(store.clone(), None))
+        .await
+        .unwrap();
+
+    agent
+        .execute(&mut Mailbox::new(agent_id), &EventBus::new())
+        .await
+        .unwrap();
+
+    let checkpoint = store.0.lock().unwrap()[&task_id].clone();
+    assert_eq!(
+        checkpoint.turns, 1,
+        "only the turn with tool calls completes one"
+    );
+    assert_eq!(checkpoint.tokens_spent, 5);
+    assert_eq!(checkpoint.files.len(), 1);
+    assert_eq!(checkpoint.files[0].content, "pub fn new() {}");
+    assert_eq!(
+        checkpoint.files[0].old_hash,
+        Some(content_hash(b"pub fn old() {}"))
+    );
+    assert!(
+        checkpoint
+            .messages
+            .iter()
+            .any(|message| message.tool_call_id.as_deref() == Some("call_write_file")),
+        "the tool's answer is part of the turn"
+    );
+}
+
+#[tokio::test]
+async fn a_resumed_worker_continues_the_conversation_and_keeps_the_restored_edit() {
+    use koteli_core::execution::{CHECKPOINT_VERSION, CheckpointFile, WorkerCheckpoint};
+    use koteli_core::repository::content_hash;
+    use koteli_core::tool::ChatMessage;
+
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    let task = task("src/lib.rs");
+    let checkpoint = WorkerCheckpoint {
+        checkpoint_version: CHECKPOINT_VERSION,
+        task_id: TaskId::new(),
+        saved_at: Utc::now(),
+        turns: 1,
+        tokens_spent: 5,
+        messages: vec![ChatMessage::user("the earlier prompt")],
+        files: vec![CheckpointFile {
+            path: "src/lib.rs".into(),
+            old_hash: Some(content_hash(b"pub fn old() {}")),
+            content: "pub fn new() {}".into(),
+        }],
+        handed_off: Vec::new(),
+    };
+    // What the factory does before the worker is built.
+    let overlay = Arc::new(WorkspaceRepository::new(repo.clone()));
+    overlay
+        .write_file(&PathBuf::from("src/lib.rs"), b"pub fn new() {}")
+        .await
+        .unwrap();
+    let backend = Arc::new(ScriptedBackend::new(vec![response("done", 2, vec![])]));
+    let agent_id = AgentId::new();
+    let repository: Arc<dyn Repository> = overlay;
+    let tools = code_repository_tools(repository.clone(), true, task.writable_paths());
+    let model = CodeModelContext::new(
+        backend.clone(),
+        "test-model".into(),
+        build_code_system_prompt(&task.target_paths()),
+        None,
+    );
+    let agent = CodeBehaviorFactory::default()
+        .create(
+            CodeWorkerInput::new(task, agent_id, repository, tools, model).with_resume(checkpoint),
+        )
+        .await
+        .unwrap();
+
+    let output = agent
+        .execute(&mut Mailbox::new(agent_id), &EventBus::new())
+        .await
+        .unwrap();
+
+    let sent = backend.conversations.lock().unwrap()[0].messages.clone();
+    assert_eq!(sent[0].content, "the earlier prompt");
+    assert!(
+        sent.last().unwrap().content.contains("daemon restarted"),
+        "{:?}",
+        sent.last()
+    );
+    assert_eq!(output.changes.len(), 1);
+    assert_eq!(output.changes[0].new_content, b"pub fn new() {}");
+    assert_eq!(
+        output.changes[0].old_hash,
+        Some(content_hash(b"pub fn old() {}")),
+        "bound to the committed file, not the restored bytes"
+    );
+    assert_eq!(output.changes[0].change_type, ChangeType::Modify);
+}
