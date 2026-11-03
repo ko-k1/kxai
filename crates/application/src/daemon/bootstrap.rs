@@ -533,8 +533,8 @@ async fn clear_leftover_snapshots(store: &FileExecutionStore) {
 }
 
 /// Remove every worker checkpoint no retry can resume: one is kept only
-/// while its task is unfinished (it returns as interrupted now) or ended
-/// interrupted and has not been retried.
+/// while its task is unfinished (it returns as interrupted now), or ended
+/// interrupted or for an unavailable provider and has not been retried.
 async fn clear_stale_checkpoints(
     store: &FileCheckpointStore,
     previous: &[koteli_core::execution::TaskRecord],
@@ -546,7 +546,12 @@ async fn clear_stale_checkpoints(
                 && (!record.task.state.is_terminal()
                     || record.timing.as_ref().is_some_and(|timing| {
                         timing.attempts.last().is_some_and(|attempt| {
-                            attempt.outcome == AttemptOutcome::Failed(FailureKind::Interrupted)
+                            matches!(
+                                attempt.outcome,
+                                AttemptOutcome::Failed(
+                                    FailureKind::Interrupted | FailureKind::Provider
+                                )
+                            )
                         })
                     }))
         })

@@ -315,6 +315,26 @@ impl std::fmt::Display for ProviderErrorDetails {
 }
 
 impl LLMError {
+    /// The provider could not answer for now: rate limited, overloaded,
+    /// unreachable, or too slow. The same request may succeed later, unlike
+    /// an auth, quota, or invalid-request error.
+    pub fn is_provider_unavailable(&self) -> bool {
+        match self {
+            Self::Timeout { .. } | Self::RateLimited { .. } => true,
+            Self::ProviderError(details) => matches!(
+                details.kind,
+                ProviderErrorKind::RateLimit
+                    | ProviderErrorKind::Server
+                    | ProviderErrorKind::Network
+                    | ProviderErrorKind::Timeout
+                    | ProviderErrorKind::NotReady
+            ),
+            Self::TokenLimit { .. }
+            | Self::InvalidResponse { .. }
+            | Self::ContextOverflow { .. } => false,
+        }
+    }
+
     pub fn provider_error(
         provider: impl Into<String>,
         kind: ProviderErrorKind,
@@ -480,5 +500,40 @@ mod tests {
         let encoded = serde_json::to_value(error).unwrap();
         assert_eq!(encoded["ProviderError"]["provider"], "test");
         assert_eq!(encoded["ProviderError"]["status_code"], 500);
+    }
+
+    #[test]
+    fn only_a_provider_that_may_answer_later_is_unavailable() {
+        let provider = |kind| LLMError::provider_error("p", kind, None, None, "x");
+        for kind in [
+            ProviderErrorKind::RateLimit,
+            ProviderErrorKind::Server,
+            ProviderErrorKind::Network,
+            ProviderErrorKind::Timeout,
+            ProviderErrorKind::NotReady,
+        ] {
+            assert!(provider(kind).is_provider_unavailable(), "{kind:?}");
+        }
+        for kind in [
+            ProviderErrorKind::Auth,
+            ProviderErrorKind::Quota,
+            ProviderErrorKind::InvalidRequest,
+            ProviderErrorKind::InvalidResponse,
+        ] {
+            assert!(!provider(kind).is_provider_unavailable(), "{kind:?}");
+        }
+        assert!(
+            LLMError::RateLimited {
+                retry_after: Duration::from_secs(1)
+            }
+            .is_provider_unavailable()
+        );
+        assert!(
+            !LLMError::TokenLimit {
+                requested: 2,
+                max: 1
+            }
+            .is_provider_unavailable()
+        );
     }
 }

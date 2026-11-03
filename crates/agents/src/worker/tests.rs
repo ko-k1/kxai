@@ -773,26 +773,37 @@ async fn worker_proposes_changes_to_each_of_several_writable_targets() {
 
 #[tokio::test]
 async fn provider_failure_is_returned_as_agent_failure() {
-    let repo = Arc::new(TestRepository::new());
-    repo.write_file(&PathBuf::from("src/lib.rs"), b"old")
-        .await
-        .unwrap();
-    let backend = Arc::new(ScriptedBackend::with_results(vec![Err(
-        LLMError::provider_error("test", ProviderErrorKind::Network, None, None, "offline"),
-    )]));
-    let agent_id = AgentId::new();
-    let agent = build_worker(task("src/lib.rs"), agent_id, backend, repo)
-        .await
-        .unwrap();
-    let mut mailbox = Mailbox::new(agent_id);
+    let run = |kind| async move {
+        let repo = Arc::new(TestRepository::new());
+        repo.write_file(&PathBuf::from("src/lib.rs"), b"old")
+            .await
+            .unwrap();
+        let backend = Arc::new(ScriptedBackend::with_results(vec![Err(
+            LLMError::provider_error("test", kind, Some(429), None, "offline"),
+        )]));
+        let agent_id = AgentId::new();
+        let agent = build_worker(task("src/lib.rs"), agent_id, backend, repo)
+            .await
+            .unwrap();
+        agent
+            .execute(&mut Mailbox::new(agent_id), &EventBus::new())
+            .await
+            .unwrap_err()
+    };
 
-    let error = agent
-        .execute(&mut mailbox, &EventBus::new())
-        .await
-        .unwrap_err();
-
-    assert!(error.to_string().contains("backend think error"));
-    assert!(error.to_string().contains("offline"));
+    // A provider that is only unavailable stays a typed model error.
+    let unavailable = run(ProviderErrorKind::RateLimit).await;
+    assert!(
+        matches!(&unavailable, koteli_shared::error::SystemError::LLM(error) if error.is_provider_unavailable()),
+        "{unavailable}"
+    );
+    // One a retry cannot fix is the agent's failure, as before.
+    let refused = run(ProviderErrorKind::Auth).await;
+    assert!(
+        refused.to_string().contains("backend think error"),
+        "{refused}"
+    );
+    assert!(refused.to_string().contains("offline"));
 }
 
 #[tokio::test]

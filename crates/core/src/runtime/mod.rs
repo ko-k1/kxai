@@ -406,11 +406,14 @@ impl Runtime {
         }
     }
 
-    /// Remove the checkpoint of a task that ended, unless a daemon stop
-    /// interrupted it: only an interrupted task is resumed.
+    /// Remove the checkpoint of a task that ended, unless a daemon stop or
+    /// an unavailable provider cut it short: only those are resumed.
     async fn forget_checkpoint(&self, event: &Event) {
         let task_id = match event {
             Event::TaskFailed(_, SystemError::Task(TaskError::Interrupted)) => return,
+            Event::TaskFailed(_, SystemError::LLM(error)) if error.is_provider_unavailable() => {
+                return;
+            }
             Event::TaskFailed(_, SystemError::Task(TaskError::Cancelled { .. }))
                 if self.stopping =>
             {
@@ -1880,6 +1883,78 @@ mod tests {
             "the daemon's stop interrupted it"
         );
         assert!(kept.contains(&interrupted.id), "restored as interrupted");
+    }
+
+    /// Fails at once with `error`.
+    struct FailingFactory(SystemError);
+
+    #[async_trait]
+    impl BehaviorFactory for FailingFactory {
+        async fn create_behavior(
+            &self,
+            _task: &Task,
+            _agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            struct Failing(SystemError);
+            #[async_trait]
+            impl AgentBehavior for Failing {
+                async fn execute(
+                    &self,
+                    _mailbox: &mut Mailbox,
+                    _bus: &EventBus,
+                ) -> Result<AgentOutput, SystemError> {
+                    Err(self.0.clone())
+                }
+            }
+            Ok(Box::new(Failing(self.0.clone())))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_task_the_provider_could_not_serve_keeps_its_checkpoint() {
+        use koteli_shared::error::{LLMError, ProviderErrorKind};
+        for (error, kept, kind) in [
+            (
+                SystemError::LLM(LLMError::provider_error(
+                    "inferx",
+                    ProviderErrorKind::RateLimit,
+                    Some(429),
+                    None,
+                    "all replicas at capacity",
+                )),
+                true,
+                FailureKind::Provider,
+            ),
+            (
+                SystemError::Agent(AgentError::SpawnFailed(
+                    "backend think error: bad key".into(),
+                )),
+                false,
+                FailureKind::Agent,
+            ),
+        ] {
+            let checkpoints = Arc::new(SeededCheckpoints::default());
+            let failing = task();
+            checkpoints.0.lock().unwrap().insert(failing.id);
+            let mut runtime = checkpointed_runtime(Arc::new(FailingFactory(error)), &checkpoints);
+            let api = runtime.handle();
+            let handle = tokio::spawn(async move { runtime.run().await });
+
+            api.submit_task(failing.clone()).await.unwrap();
+            wait_for_state(&api, failing.id, TaskState::Failed).await;
+            let snapshot = api.snapshot().await.unwrap();
+            stop_runtime(&api, handle).await;
+
+            assert_eq!(
+                checkpoints.0.lock().unwrap().contains(&failing.id),
+                kept,
+                "{kind:?}"
+            );
+            assert_eq!(
+                snapshot.timing(failing.id).unwrap().attempts[0].outcome,
+                AttemptOutcome::Failed(kind)
+            );
+        }
     }
 
     #[tokio::test]

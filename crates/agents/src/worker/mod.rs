@@ -150,6 +150,10 @@ impl AgentBehavior for CodeWorkerAgent {
                     actual: requested,
                 })
             }
+            // WHY typed: a provider that is only unavailable for now is no
+            // fault of the attempt; the runtime keeps its checkpoint so a
+            // retry resumes it.
+            error if error.is_provider_unavailable() => SystemError::LLM(error),
             error => SystemError::Agent(AgentError::SpawnFailed(format!(
                 "backend think error: {error}"
             ))),

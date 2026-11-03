@@ -11,6 +11,7 @@ use koteli_core::verification::{Verification, VerificationState, assess};
 
 use crate::agent::PlanRecord;
 use koteli_shared::context::truncate_chars;
+use koteli_shared::error::SystemError;
 use koteli_shared::event::{Event, EventRecord};
 use koteli_shared::id::TaskId;
 use koteli_shared::task::{RiskAssessment, RiskLevel, TaskBrief, TaskState};
@@ -105,6 +106,9 @@ pub(super) struct TaskStory {
     /// delegated task's own report has none.
     reports: Vec<(Option<Vec<String>>, String)>,
     failures: HashMap<TaskId, String>,
+    /// Whether a task here failed because the model provider was
+    /// unavailable for now, so a retry can resume it.
+    provider_unavailable: bool,
     /// What the delegation's state deltas left: evidence and critical lines.
     followed: Followed,
     /// The plan the system compiled for the task, when the factory kept it.
@@ -147,6 +151,9 @@ impl TaskStory {
                     }
                 }
                 Event::TaskFailed(task_id, error) | Event::TaskCompleted(task_id, Err(error)) => {
+                    if let SystemError::LLM(error) = error {
+                        self.provider_unavailable |= error.is_provider_unavailable();
+                    }
                     self.failures.insert(*task_id, error.to_string());
                 }
                 _ => {}
@@ -322,6 +329,15 @@ pub(super) fn render(
             usage.push_str(&format!(" ({})", by.join(", ")));
         }
         sections.push(usage);
+    }
+    if !merged && story.provider_unavailable {
+        // WHY said here: the model only sees a failure, and would otherwise
+        // delegate the work again from nothing.
+        sections.push(format!(
+            "The model provider was unavailable (rate limited or overloaded), not the change. \
+             The attempt's progress is kept: retrying the task (`koteli-cli task retry \
+             {task_id}`) resumes it from its last completed turn once the provider answers."
+        ));
     }
     if let Some(report) = story.report(prefix) {
         sections.push(format!(

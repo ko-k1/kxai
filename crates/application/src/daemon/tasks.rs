@@ -458,6 +458,7 @@ fn task_attempt(attempt: &AttemptTiming) -> WireAttempt {
                 FailureKind::Agent => "agent",
                 FailureKind::Commit => "commit",
                 FailureKind::Interrupted => "interrupted",
+                FailureKind::Provider => "provider",
                 FailureKind::Internal => "internal",
             }),
         ),
