@@ -35,6 +35,10 @@ pub enum Event {
         tool: String,
         args: String,
         result: String,
+        /// How long the call ran; absent from older daemons and for a call
+        /// that never ran.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u64>,
     },
     AgentNodeOutput {
         id: AgentId,
@@ -628,5 +632,22 @@ mod tests {
             .is_err(),
             "an unknown outcome is refused"
         );
+    }
+
+    #[test]
+    fn a_tool_call_recorded_before_durations_still_decodes() {
+        let (id, task_id) = (AgentId::new(), TaskId::new());
+        let old = serde_json::json!({ "AgentNodeToolCall": {
+            "id": id, "task_id": task_id, "tool": "read_file", "args": "{}", "result": "ok"
+        }});
+        let decoded: Event = serde_json::from_value(old.clone()).unwrap();
+        assert!(matches!(
+            decoded,
+            Event::AgentNodeToolCall {
+                duration_ms: None,
+                ..
+            }
+        ));
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), old);
     }
 }

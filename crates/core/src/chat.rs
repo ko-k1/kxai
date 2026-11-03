@@ -112,6 +112,9 @@ pub enum ChatEvent {
     ToolProgress {
         task_id: TaskId,
         text: String,
+        /// The tool call the line belongs to; `None` from a sender that
+        /// does not know it, shown under the latest running call.
+        call_id: Option<String>,
     },
     ConfirmRequest {
         id: String,
@@ -558,6 +561,13 @@ impl ToolLoopObserver for ChatLoopObserver {
             .await;
     }
 
+    /// WHY always: a chat turn's confirmations are per call and decided
+    /// before anything runs, and only shared (read or independent) tools
+    /// are batched.
+    fn allows_concurrent_tools(&self) -> bool {
+        true
+    }
+
     async fn on_tool_call(&mut self, call: &ToolCall) {
         let _ = self
             .events
@@ -609,7 +619,12 @@ impl ToolLoopObserver for ChatLoopObserver {
         }
     }
 
-    async fn on_tool_result(&mut self, call: &ToolCall, result: &ToolResult) {
+    async fn on_tool_result(
+        &mut self,
+        call: &ToolCall,
+        result: &ToolResult,
+        _elapsed: std::time::Duration,
+    ) {
         match result {
             ToolResult::Text(text) => {
                 let _ = self
@@ -665,7 +680,11 @@ mod tests {
         let output = "界".repeat(200);
 
         observer
-            .on_tool_result(&call, &ToolResult::Text(output.clone()))
+            .on_tool_result(
+                &call,
+                &ToolResult::Text(output.clone()),
+                std::time::Duration::ZERO,
+            )
             .await;
 
         assert!(matches!(

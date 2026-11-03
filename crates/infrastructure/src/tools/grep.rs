@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 use globset::{Glob, GlobSet};
-use koteli_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_core::tool::{Tool, ToolConcurrency, ToolDef, ToolResult};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -35,6 +35,10 @@ impl GrepCode {
 
 #[async_trait]
 impl Tool for GrepCode {
+    fn concurrency(&self) -> ToolConcurrency {
+        ToolConcurrency::Shared
+    }
+
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "grep_code".into(),

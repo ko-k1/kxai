@@ -329,14 +329,18 @@ impl Thread {
                     self.push_notice(NoticeTone::Error, format!("{name} failed: {error}"));
                 }
             }
-            ChatAgentEvent::ToolProgress { text, .. } => {
+            ChatAgentEvent::ToolProgress { text, call_id, .. } => {
+                // WHY by id first: delegations of one turn may run at once;
+                // an older daemon sends no id, so the latest running call
+                // takes the line.
                 let running = self.items.iter_mut().rev().find(|item| {
                     matches!(
                         item,
                         TranscriptItem::Tool {
+                            id,
                             state: ToolState::Running,
                             ..
-                        }
+                        } if call_id.as_ref().is_none_or(|call| call == id)
                     )
                 });
                 if let Some(TranscriptItem::Tool { progress, .. }) = running {
@@ -1802,6 +1806,44 @@ mod tests {
     }
 
     #[test]
+    fn progress_goes_to_the_call_it_names() {
+        let mut model = running_thread();
+        for id in ["c1", "c2"] {
+            event(
+                &mut model,
+                ChatAgentEvent::ToolCallMade {
+                    id: id.into(),
+                    name: "delegate".into(),
+                    args: serde_json::json!({}),
+                },
+            );
+        }
+        event(
+            &mut model,
+            ChatAgentEvent::ToolProgress {
+                task_id: TaskId::new(),
+                text: "for the first".into(),
+                call_id: Some("c1".into()),
+            },
+        );
+
+        let progress_of = |id: &str| {
+            thread(&model)
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    TranscriptItem::Tool {
+                        id: tool, progress, ..
+                    } if tool == id => Some(progress.clone()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(progress_of("c1"), ["for the first"]);
+        assert!(progress_of("c2").is_empty());
+    }
+
+    #[test]
     fn tool_output_and_progress_are_bounded() {
         let mut model = running_thread();
         event(
@@ -1818,6 +1860,7 @@ mod tests {
                 ChatAgentEvent::ToolProgress {
                     task_id: TaskId::new(),
                     text: format!("step {index}"),
+                    call_id: None,
                 },
             );
         }

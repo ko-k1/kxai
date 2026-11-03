@@ -162,9 +162,15 @@ pub fn chat_agent_event_from_core(
         ChatEvent::ToolError { id, name, error } => {
             wire::ChatAgentEvent::ToolError { id, name, error }
         }
-        ChatEvent::ToolProgress { task_id, text } => {
-            wire::ChatAgentEvent::ToolProgress { task_id, text }
-        }
+        ChatEvent::ToolProgress {
+            task_id,
+            text,
+            call_id,
+        } => wire::ChatAgentEvent::ToolProgress {
+            task_id,
+            text,
+            call_id,
+        },
         ChatEvent::ConfirmRequest {
             id,
             name,
@@ -238,9 +244,15 @@ pub fn chat_agent_event_to_core(event: wire::ChatAgentEvent) -> ClientAgentStep 
         wire::ChatAgentEvent::ToolError { id, name, error } => {
             ChatEvent::ToolError { id, name, error }
         }
-        wire::ChatAgentEvent::ToolProgress { task_id, text } => {
-            ChatEvent::ToolProgress { task_id, text }
-        }
+        wire::ChatAgentEvent::ToolProgress {
+            task_id,
+            text,
+            call_id,
+        } => ChatEvent::ToolProgress {
+            task_id,
+            text,
+            call_id,
+        },
         wire::ChatAgentEvent::ConfirmRequest { id, name, details } => {
             let (response, answer) = oneshot::channel();
             return ClientAgentStep::Confirm {
@@ -513,6 +525,7 @@ mod tests {
             wire::ChatAgentEvent::ToolProgress {
                 task_id: TaskId::new(),
                 text: "worker thinking".into(),
+                call_id: Some("t1".into()),
             },
             wire::ChatAgentEvent::TokenUsage { tokens: 7 },
             wire::ChatAgentEvent::ContextWarning {

@@ -167,6 +167,7 @@ impl ProgressSink {
     /// Ask the turn's human `details`; `None` when no turn listens or the
     /// question expires unanswered.
     async fn ask(&self, id: String, details: String) -> Option<bool> {
+        let _one_question = self.asking.lock().await;
         let sender = self.sender().await?;
         let (response, answer) = tokio::sync::oneshot::channel();
         let request = ChatEvent::ConfirmRequest {
@@ -206,6 +207,35 @@ mod tests {
             message: None,
             run: None,
         }])
+    }
+
+    #[tokio::test]
+    async fn concurrent_delegations_ask_the_turn_one_question_at_a_time() {
+        let (turn, mut receiver) = listening().await;
+        let first = turn.for_call("a");
+        let second = turn.for_call("b");
+
+        let asking = tokio::spawn(async move {
+            tokio::join!(
+                first.ask("q1".into(), "first".into()),
+                second.ask("q2".into(), "second".into())
+            )
+        });
+        let Some(ChatEvent::ConfirmRequest { response, .. }) = receiver.recv().await else {
+            panic!("a question is asked");
+        };
+        // WHY a pause: had the second question not waited, it would be
+        // queued by now.
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(receiver.try_recv().is_err(), "one question at a time");
+        response.send(ConfirmationAction::AllowOnce).unwrap();
+        let Some(ChatEvent::ConfirmRequest { response, .. }) = receiver.recv().await else {
+            panic!("the second question follows");
+        };
+        response.send(ConfirmationAction::Deny).unwrap();
+
+        let answers = asking.await.unwrap();
+        assert!(matches!(answers, (Some(_), Some(_))), "{answers:?}");
     }
 
     async fn listening() -> (ProgressSink, mpsc::Receiver<ChatEvent>) {

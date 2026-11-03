@@ -151,6 +151,7 @@ pub(super) fn pending_confirmation_for_test(
 ) -> tokio::sync::oneshot::Receiver<ConfirmationAction> {
     let (response_tx, response_rx) = tokio::sync::oneshot::channel();
     app.chat_model_mut().unwrap().pending_confirmation = Some(PendingConfirmation {
+        id: "c1".to_string(),
         details: "rm -rf target".to_string(),
         name: "run_command".to_string(),
         response_tx,

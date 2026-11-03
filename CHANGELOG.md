@@ -14,6 +14,11 @@
   out of `apps/` and `crates/client`.
 
 ### Changed
+- **`ToolLoopObserver::on_tool_result` takes the call's duration** as a third argument; implementations
+  add it. Calls that ran together report in the order they finished.
+- **A delegation's completion questions wait their turn**: concurrent delegations of one chat turn ask
+  the human one question at a time. The TUI keeps a pending question while other calls report
+  progress or finish.
 - **Validation's cargo commands run without credential variables**: names carrying `SECRET`,
   `PASSWORD`, `TOKEN`, `API_KEY`, or `CREDENTIAL`, or ending in `_KEY`, are removed from their
   environment (cargo registry tokens stay), so a build script cannot print them to an agent.
@@ -32,6 +37,17 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Safe tool calls run concurrently** (S5): consecutive calls whose tools declare
+  `ToolConcurrency::Shared` (`Tool::concurrency`, default `Exclusive`) run together, at most 8, after
+  every call was decided in order; results enter the conversation in the model's order. Reads,
+  searches, code-graph queries, web tools, `describe_image`, and `run_coding_task` are shared, so
+  several delegations in one chat turn run at once. `ToolLoopObserver::allows_concurrent_tools`
+  (default `false`) gates it: chat turns allow it, workers only while no human steers them.
+- **`ToolProgress.call_id`** on the chat wire (optional): a delegation's progress names its tool call,
+  and the TUI and GUI attach it there. `Tool::invoke` gives a tool its call. Older daemons omit it and
+  clients fall back to the latest running call.
+- **Tool-call durations**: `AgentNodeToolCall.duration_ms` (optional) on worker tool calls, and a
+  debug log line per call.
 - **Workers can check their change before finishing** (S4): under `kotelid`, a worker that may
   write gets `check_change`, which runs the validation's `cargo check` on its edits so far in the
   warm slot and returns up to 40 diagnostic lines, at most five times per attempt. Changes that

@@ -178,6 +178,32 @@ base unchanged; interrupted transactions persist under
 `.koteli/store/transactions` and fail startup with
 `RepoError::InterruptedTransaction` instead of presenting partial state.
 
+## Concurrent tool calls
+
+Tool calls of one model response are decided one at a time, in the model's
+order (confirmations included), before any of them runs. Consecutive calls
+whose tools declare `ToolConcurrency::Shared` then run together, at most 8:
+file reads, search and grep, code-graph queries, `describe_image`,
+`web_search`, `web_fetch`, and `run_coding_task`. Every other tool (edits,
+writes, shells, commands, image creation, `spawn_subtask`, `check_change`) is
+exclusive: it starts after every earlier call finished, and later calls wait
+for it. Results enter the conversation in the model's order; clients hear
+each one as it finishes. The chat turn always allows this; a worker allows it
+only while it runs on its own, so a human steering or interrupting it still
+sees each call's effect before deciding the next.
+
+Two delegations in one response therefore run at the same time; tasks whose
+targets overlap still wait for each other at dispatch. Each delegation's
+progress lines carry its call id (`ToolProgress.call_id`), so the TUI and GUI
+show them under the right call, and the turn's human is asked one completion
+question at a time. The TUI keeps a pending question while other calls report
+progress or finish; the asked call's own result or the turn's next step
+settles it.
+
+Each call is timed: the tool loop passes the duration to its observer and logs
+it at debug level, and a worker's `AgentNodeToolCall` event carries it as
+`duration_ms`.
+
 ## Events and continuation limits
 
 `ChatEvent` streams tokens and thoughts, retry status, tool calls/results,

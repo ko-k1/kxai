@@ -15,7 +15,7 @@ use base64::Engine as _;
 use koteli_core::model::image::{ImageGenerator, ImageRequest};
 use koteli_core::model::{Conversation, ImageInput, Message, SamplingBackend};
 use koteli_core::repository::{Repository, WorkspaceRepository};
-use koteli_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_core::tool::{Tool, ToolConcurrency, ToolDef, ToolResult};
 use koteli_shared::context::truncate_chars;
 use koteli_shared::task::ToolPermissions;
 use serde_json::{Value, json};
@@ -50,6 +50,10 @@ impl DescribeImage {
 
 #[async_trait]
 impl Tool for DescribeImage {
+    fn concurrency(&self) -> ToolConcurrency {
+        ToolConcurrency::Shared
+    }
+
     fn def(&self) -> ToolDef {
         definition()
     }

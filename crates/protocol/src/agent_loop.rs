@@ -74,7 +74,14 @@ pub enum ChatAgentEvent {
     /// WHY: the serializable twin of `koteli_core::chat::ChatEvent::ToolProgress`.
     /// Display-only like its core counterpart: rendered under the running tool
     /// call, never stored in the conversation history.
-    ToolProgress { task_id: TaskId, text: String },
+    ToolProgress {
+        task_id: TaskId,
+        text: String,
+        /// The tool call the line belongs to, so concurrent delegations each
+        /// show their own progress. Absent from older daemons.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        call_id: Option<String>,
+    },
     /// A destructive call is parked until the client answers with
     /// [`ChatConfirmationAction`] quoting `id`.
     ConfirmRequest {
@@ -296,6 +303,7 @@ mod tests {
             ChatAgentEvent::ToolProgress {
                 task_id: TaskId::new(),
                 text: "thinking".into(),
+                call_id: Some("t1".into()),
             },
             ChatAgentEvent::TokenUsage { tokens: 10 },
             ChatAgentEvent::ContextWarning {
@@ -408,5 +416,21 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "conversation_id": "c", "root": "." }))
                 .unwrap();
         assert!(decoded.history.is_empty() && decoded.retry.is_none());
+    }
+
+    #[test]
+    fn progress_from_an_older_daemon_decodes_without_a_call() {
+        let task_id = TaskId::new();
+        let old = serde_json::json!({
+            "event": "tool_progress",
+            "task_id": task_id,
+            "text": "thinking",
+        });
+        let decoded: ChatAgentEvent = serde_json::from_value(old.clone()).unwrap();
+        assert!(matches!(
+            &decoded,
+            ChatAgentEvent::ToolProgress { call_id: None, .. }
+        ));
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), old);
     }
 }

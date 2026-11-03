@@ -18,6 +18,9 @@ use super::{
 };
 
 pub struct PendingConfirmation {
+    /// The question's id: a destructive call's own id, or a completion
+    /// gate's.
+    pub id: String,
     pub details: String,
     pub name: String,
     pub response_tx: tokio::sync::oneshot::Sender<ConfirmationAction>,
@@ -595,10 +598,21 @@ impl ChatModel {
 
         while let Ok(event) = self.event_rx.try_recv() {
             changed = true;
-            // WHY: a turn is paused while it asks, so any later step means the
-            // question was settled elsewhere — another attached client, or the
-            // daemon's expiry. A prompt left open would answer nobody.
-            if !matches!(event, ChatEvent::ConfirmRequest { .. }) {
+            // WHY: the turn waits while it asks, so a later step of the turn
+            // means the question was settled elsewhere — another attached
+            // client, or the daemon's expiry. A prompt left open would answer
+            // nobody. Delegations running beside the question still report
+            // progress and finish; only the asked call's own result settles
+            // it then.
+            let settles = match &event {
+                ChatEvent::ConfirmRequest { .. } | ChatEvent::ToolProgress { .. } => false,
+                ChatEvent::ToolSuccess { id, .. } | ChatEvent::ToolError { id, .. } => self
+                    .pending_confirmation
+                    .as_ref()
+                    .is_some_and(|pending| pending.id == *id),
+                _ => true,
+            };
+            if settles {
                 self.pending_confirmation = None;
             }
             match event {
@@ -716,14 +730,16 @@ impl ChatModel {
                         });
                     }
                 }
-                ChatEvent::ToolProgress { text, .. } => {
+                ChatEvent::ToolProgress { text, call_id, .. } => {
                     // Attach to the running tool call so progress collapses
                     // with it once the call finishes. Without one — the turn
-                    // ended first — the line is dropped, not orphaned.
+                    // ended first — the line is dropped, not orphaned. By id
+                    // when the daemon sends one: delegations may run at once.
                     if let Some(entry) = self.entries.iter_mut().rev().find(|entry| {
                         matches!(
                             &entry.action,
-                            Some(ToolActionState::Running { .. })
+                            Some(ToolActionState::Running { id, .. })
+                                if call_id.as_ref().is_none_or(|call| call == id)
                         )
                     }) {
                         entry.text.push_str("\n  … ");
@@ -750,12 +766,13 @@ impl ChatModel {
                     "Context at {percent}% ({estimated_tokens} estimated tokens); finish or compact before continuing."
                 )),
                 ChatEvent::ConfirmRequest {
+                    id,
                     name,
                     details,
                     response,
-                    ..
                 } => {
                     self.pending_confirmation = Some(PendingConfirmation {
+                        id,
                         details,
                         name,
                         response_tx: response,
@@ -1374,6 +1391,7 @@ mod tests {
         tx.try_send(ChatEvent::ToolProgress {
             task_id: TaskId::new(),
             text: "worker thinking".into(),
+            call_id: None,
         })
         .unwrap();
         chat.poll_events();
@@ -1402,6 +1420,67 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_delegations_each_get_their_own_progress() {
+        use koteli_shared::id::TaskId;
+
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        chat.event_rx = rx;
+        for id in ["call-a", "call-b"] {
+            tx.try_send(ChatEvent::ToolCallMade {
+                id: id.into(),
+                name: "run_coding_task".into(),
+                args: serde_json::json!({}),
+            })
+            .unwrap();
+        }
+        tx.try_send(ChatEvent::ToolProgress {
+            task_id: TaskId::new(),
+            text: "first task".into(),
+            call_id: Some("call-a".into()),
+        })
+        .unwrap();
+        chat.poll_events();
+
+        assert!(chat.entries[0].text.contains("first task"));
+        assert!(!chat.entries[1].text.contains("first task"));
+    }
+
+    #[test]
+    fn a_question_outlives_what_other_delegations_report() {
+        use koteli_shared::id::TaskId;
+
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        chat.event_rx = rx;
+        let (response, _answer) = tokio::sync::oneshot::channel();
+        tx.try_send(ChatEvent::ConfirmRequest {
+            id: "gate-1".into(),
+            name: "completion_gate".into(),
+            details: "commit?".into(),
+            response,
+        })
+        .unwrap();
+        tx.try_send(ChatEvent::ToolProgress {
+            task_id: TaskId::new(),
+            text: "other task".into(),
+            call_id: Some("call-b".into()),
+        })
+        .unwrap();
+        tx.try_send(ChatEvent::ToolSuccess {
+            id: "call-b".into(),
+            output: "merged".into(),
+        })
+        .unwrap();
+        chat.poll_events();
+        assert!(chat.pending_confirmation.is_some(), "still asking");
+
+        tx.try_send(ChatEvent::Token("next".into())).unwrap();
+        chat.poll_events();
+        assert!(chat.pending_confirmation.is_none(), "the turn moved on");
+    }
+
+    #[test]
     fn orphaned_progress_is_dropped_not_shown() {
         use koteli_shared::id::TaskId;
 
@@ -1412,6 +1491,7 @@ mod tests {
         tx.try_send(ChatEvent::ToolProgress {
             task_id: TaskId::new(),
             text: "nobody runs".into(),
+            call_id: None,
         })
         .unwrap();
         chat.poll_events();

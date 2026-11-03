@@ -300,6 +300,7 @@ mod tests {
     fn pending_confirmation_for_test(details: &str, ask_mode: bool) -> PendingConfirmation {
         let (response_tx, _response_rx) = tokio::sync::oneshot::channel();
         PendingConfirmation {
+            id: "c1".to_string(),
             details: details.to_string(),
             name: "run_command".to_string(),
             response_tx,

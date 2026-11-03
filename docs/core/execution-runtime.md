@@ -126,7 +126,7 @@ durability, which helps none of them:
 | S3a | Warm validation: one persistent checkout and build directory per project under `~/.koteli/runtime/<project-hash>/validation/`, used by one validation at a time with the wait kept off the deadline, and a cold-start limit ([workflow](workflow.md#validation-workspace)) | Current |
 | S3b | A timed-out check resumes in the warm slot and, if it still does not finish, is skipped (soft) or fails as unfinished (hard) instead of re-running the model; idle slots evicted at start | Current |
 | S4 | Workers that may write get `check_change`: the validation's compile check on their edits so far, in the warm slot, five times per attempt ([workflow](workflow.md#worker-change-check)); cargo checks run without credential variables | Current |
-| S5 | Concurrent tool calls for tools declared safe, including several delegations in one chat turn | Future |
+| S5 | Consecutive tool calls declared `Shared` run together, including several delegations in one chat turn; progress routed by call id; tool-call durations ([chat agent](../agents/conversational-agent.md#concurrent-tool-calls)) | Current |
 | S6 | Ordered plan steps, only if S1's numbers show long chains of coupled steps | Future |
 | S7 | R3 and R4: execution slices for the code worker and restart recovery | Future |
 

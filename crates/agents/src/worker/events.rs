@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use koteli_core::chat::ChatFailure;
@@ -133,7 +134,7 @@ impl ToolLoopObserver for WorkerLoopObserver {
         );
     }
 
-    async fn on_tool_result(&mut self, call: &ToolCall, result: &ToolResult) {
+    async fn on_tool_result(&mut self, call: &ToolCall, result: &ToolResult, elapsed: Duration) {
         let result_text = tool_result_message(result);
         let _ = self
             .bus
@@ -144,6 +145,9 @@ impl ToolLoopObserver for WorkerLoopObserver {
                     tool: call.name.clone(),
                     args: serde_json::to_string(&call.args).unwrap_or_default(),
                     result: result_text,
+                    // WHY none for zero: a refused call never ran.
+                    duration_ms: (!elapsed.is_zero())
+                        .then(|| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)),
                 },
                 Some(self.agent_id),
                 None,
@@ -181,6 +185,12 @@ impl ToolLoopObserver for WorkerLoopObserver {
                 );
             }
         }
+    }
+
+    /// WHY only while it works on its own: a human steering the worker
+    /// decides each call after seeing the previous one's effect.
+    fn allows_concurrent_tools(&self) -> bool {
+        self.steering.works_alone()
     }
 
     async fn before_tool_call(&mut self, call: &ToolCall, _def: &ToolDef) -> ToolDecision {
