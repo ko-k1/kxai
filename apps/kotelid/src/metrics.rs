@@ -5,21 +5,24 @@
 
 use std::fmt::Write;
 
+use koteli_application::daemon::ChatUsage;
 use koteli_protocol::{DaemonStatusResult, GraphNodeState, GraphSnapshotResult, TaskSummary};
 use koteli_shared::task::TaskState;
 
 /// The content type of the text exposition format.
 pub const CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 
-/// Every metric, from one status, task list, and graph snapshot.
+/// Every metric, from one status, task list, graph snapshot, and the chat
+/// turns' usage.
 ///
 /// Task totals are gauges over the tasks the daemon holds, finished ones a
 /// previous run recorded included, so they may start above zero; a chat
-/// turn's own model calls are not in them.
+/// turn's own model calls are counted apart, from the daemon's start.
 pub fn render(
     status: &DaemonStatusResult,
     tasks: &[TaskSummary],
     graph: &GraphSnapshotResult,
+    chat: &ChatUsage,
 ) -> String {
     let mut out = Metrics::default();
     out.family(
@@ -117,6 +120,37 @@ pub fn render(
             "Tokens of the daemon's tasks no configured price covered.",
         );
         out.sample("koteli_task_unpriced_tokens", None, unpriced);
+    }
+
+    out.family(
+        "koteli_chat_model_calls_total",
+        "counter",
+        "Model calls chat turns made themselves, since the daemon started.",
+    );
+    out.sample("koteli_chat_model_calls_total", None, chat.model_calls);
+    out.family(
+        "koteli_chat_estimated_model_calls_total",
+        "counter",
+        "Chat model calls whose provider reported no usage, so their tokens are estimates.",
+    );
+    out.sample(
+        "koteli_chat_estimated_model_calls_total",
+        None,
+        chat.estimated_calls,
+    );
+    out.family(
+        "koteli_chat_tokens_total",
+        "counter",
+        "Tokens chat turns spent themselves, by kind; input includes cached_input and cache_write.",
+    );
+    for (kind, tokens) in [
+        ("input", chat.input_tokens),
+        ("output", chat.output_tokens),
+        ("cached_input", chat.cached_input_tokens),
+        ("cache_write", chat.cache_write_tokens),
+        ("reasoning", chat.reasoning_tokens),
+    ] {
+        out.sample("koteli_chat_tokens_total", Some(("kind", kind)), tokens);
     }
 
     out.family(
@@ -298,6 +332,7 @@ mod tests {
             &status(),
             &tasks,
             &graph(&[GraphNodeState::Thinking, GraphNodeState::Completed]),
+            &ChatUsage::default(),
         );
 
         assert_eq!(
@@ -365,6 +400,7 @@ mod tests {
             &status(),
             &[task("Merged", vec![attempt(1, 1, 1)], None)],
             &graph(&[]),
+            &ChatUsage::default(),
         );
         assert!(!text.contains("koteli_task_cost_usd"), "{text}");
         assert!(!text.contains("koteli_task_unpriced_tokens"), "{text}");
@@ -372,7 +408,7 @@ mod tests {
 
     #[test]
     fn every_family_is_declared_once_before_its_samples() {
-        let text = render(&status(), &[], &graph(&[]));
+        let text = render(&status(), &[], &graph(&[]), &ChatUsage::default());
         let mut declared = std::collections::BTreeSet::new();
         for line in text.lines() {
             if let Some(rest) = line.strip_prefix("# TYPE ") {
@@ -384,6 +420,45 @@ mod tests {
             }
         }
         assert!(text.ends_with('\n'));
+    }
+
+    #[test]
+    fn chat_turns_are_counted_apart_from_tasks() {
+        let chat = ChatUsage {
+            model_calls: 3,
+            estimated_calls: 1,
+            input_tokens: 900,
+            output_tokens: 80,
+            cached_input_tokens: 600,
+            cache_write_tokens: 0,
+            reasoning_tokens: 12,
+        };
+        let text = render(&status(), &[], &graph(&[]), &chat);
+
+        assert!(
+            text.contains("# TYPE koteli_chat_tokens_total counter"),
+            "{text}"
+        );
+        assert_eq!(
+            line(&text, "koteli_chat_model_calls_total"),
+            "koteli_chat_model_calls_total 3"
+        );
+        assert_eq!(
+            line(&text, "koteli_chat_estimated_model_calls_total"),
+            "koteli_chat_estimated_model_calls_total 1"
+        );
+        assert_eq!(
+            line(&text, r#"koteli_chat_tokens_total{kind="input"}"#),
+            r#"koteli_chat_tokens_total{kind="input"} 900"#
+        );
+        assert_eq!(
+            line(&text, r#"koteli_chat_tokens_total{kind="reasoning"}"#),
+            r#"koteli_chat_tokens_total{kind="reasoning"} 12"#
+        );
+        assert_eq!(
+            line(&text, "koteli_task_model_calls"),
+            "koteli_task_model_calls 0"
+        );
     }
 
     #[test]

@@ -16,7 +16,8 @@ pub use bootstrap::{
     DaemonBootstrapError, DaemonRuntime, DaemonRuntimeShutdownError, bootstrap_daemon_runtime,
 };
 pub use chat::{
-    AgentWorkspaceSettings, ChatApprovals, ChatService, ChatSessionError, CodingTaskPipeline,
+    AgentWorkspaceSettings, ChatApprovals, ChatService, ChatSessionError, ChatUsage,
+    CodingTaskPipeline,
 };
 pub use config::{
     AgentSandboxConfig, AgentShellConfig, DEFAULT_AUTO_COMPACT_THRESHOLD, DEFAULT_HTTP_PORT,

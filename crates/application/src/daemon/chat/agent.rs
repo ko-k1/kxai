@@ -22,6 +22,7 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 
 use super::coding_task::{DelegatedWork, ProgressSink};
 use super::session::ChatSession;
+use super::usage::ChatUsageTotals;
 use crate::protocol_conversion::{
     chat_agent_event_from_core, chat_failure_from_core, chat_message_from_core,
     confirmation_action_to_core, failed_turn_from_core,
@@ -69,6 +70,8 @@ pub(super) struct PreparedAgentTurn {
     /// Where `run_coding_task` streams progress while it waits. Filled with
     /// the turn's event channel in `run_turn`; empty when nothing listens.
     progress: ProgressSink,
+    /// Where the turn's provider calls are counted.
+    usage: ChatUsageTotals,
 }
 
 impl PreparedAgentTurn {
@@ -108,6 +111,7 @@ impl PreparedAgentTurn {
             input,
             delegated: DelegatedWork::default(),
             progress: ProgressSink::default(),
+            usage: ChatUsageTotals::default(),
         }
     }
 
@@ -119,6 +123,11 @@ impl PreparedAgentTurn {
     /// Stream `run_coding_task` progress into the turn's event channel.
     pub(super) fn with_progress_sink(self, progress: ProgressSink) -> Self {
         Self { progress, ..self }
+    }
+
+    /// Count the turn's provider calls into `usage`.
+    pub(super) fn with_usage(self, usage: ChatUsageTotals) -> Self {
+        Self { usage, ..self }
     }
 }
 
@@ -137,6 +146,7 @@ pub(super) async fn run_turn(
         input,
         delegated,
         progress,
+        usage,
     } = prepared;
     let (event_tx, mut event_rx) = mpsc::channel(CHAT_STREAM_CHANNEL_CAPACITY);
     // Publish the channel before the turn starts: a delegation tool built for
@@ -148,6 +158,9 @@ pub(super) async fn run_turn(
         let pending = pending.clone();
         async move {
             while let Some(event) = event_rx.recv().await {
+                if let koteli_core::chat::ChatEvent::LlmCallCompleted(telemetry) = &event {
+                    usage.record(&telemetry.usage);
+                }
                 let (wire, response) = chat_agent_event_from_core(event);
                 // Held back and published after the transcript; see below.
                 if matches!(wire, ChatAgentEvent::Done) {
@@ -488,6 +501,62 @@ mod tests {
                     .to_owned()
             })
             .collect()
+    }
+
+    /// Answers at once, reporting exact usage.
+    struct AnswersWithUsage;
+
+    #[async_trait]
+    impl ChatBackend for AnswersWithUsage {
+        async fn chat(
+            &self,
+            _messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+        ) -> Result<ChatResponse, ChatFailure> {
+            Ok(ChatResponse {
+                content: "done".into(),
+                tool_calls: Vec::new(),
+                reasoning: String::new(),
+                reasoning_signature: None,
+                provider_state: None,
+                token_usage: 0,
+                telemetry: Some(koteli_shared::context::LlmCallTelemetry {
+                    usage: koteli_shared::context::LlmUsage {
+                        status: koteli_shared::context::LlmUsageStatus::Exact,
+                        input_tokens: Some(40),
+                        output_tokens: Some(4),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_turn_counts_its_provider_calls() {
+        let root = tempfile::tempdir().unwrap();
+        let usage = ChatUsageTotals::default();
+
+        run_turn(
+            turn_with(&root, Arc::new(AnswersWithUsage), true).with_usage(usage.clone()),
+            session(),
+            Arc::new(Mutex::new(HashMap::new())),
+            CONFIRMATION_TIMEOUT,
+        )
+        .await;
+
+        let counted = usage.snapshot();
+        assert_eq!(
+            (
+                counted.model_calls,
+                counted.estimated_calls,
+                counted.input_tokens,
+                counted.output_tokens
+            ),
+            (1, 0, 40, 4)
+        );
     }
 
     #[tokio::test]
