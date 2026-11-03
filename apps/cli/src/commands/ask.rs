@@ -71,14 +71,29 @@ pub(crate) struct AskReport {
 
 impl AskReport {
     /// Delegated tasks that ended Failed, leaving out split children: their
-    /// coordinator folds a child's outcome into its parent.
+    /// coordinator folds a child's outcome into its parent. A failure a later
+    /// task of the turn redid without failing is left out too.
+    ///
+    /// WHY by description: a retry copies its task's description exactly
+    /// (the delegation resumes a provider-failed task that way), and the
+    /// summary names no retry link. The same work done again and finished
+    /// is the turn's outcome, whoever asked for it.
     fn failed_tasks(&self) -> Vec<&TaskSummary> {
-        task_tree(&self.tasks)
+        let top: Vec<&TaskSummary> = task_tree(&self.tasks)
             .into_iter()
-            .filter(|(depth, task)| {
-                *depth == 0 && task.state_category() == TaskStateCategory::Failed
-            })
+            .filter(|(depth, _)| *depth == 0)
             .map(|(_, task)| task)
+            .collect();
+        top.iter()
+            .copied()
+            .filter(|task| task.state_category() == TaskStateCategory::Failed)
+            .filter(|failed| {
+                !top.iter().any(|later| {
+                    later.created_at > failed.created_at
+                        && later.description == failed.description
+                        && later.state_category() != TaskStateCategory::Failed
+                })
+            })
             .collect()
     }
 }
@@ -662,6 +677,41 @@ mod tests {
 
         assert_eq!(report.tasks.len(), 2);
         assert!(outcome(&report).is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_failure_redone_later_without_failing_does_not_fail_the_command() {
+        let attempt = |id, state, at: &str| TaskSummary {
+            description: "fix the divide".into(),
+            created_at: at.into(),
+            ..task(id, state, "0193-session", None)
+        };
+        let mut daemon = ScriptedDaemon::new(delegation());
+        daemon.tasks = vec![
+            attempt(1, "Failed", "2026-10-26T00:00:01Z"),
+            attempt(2, "Merged", "2026-10-26T00:00:02Z"),
+        ];
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let report = run_ask(&daemon, request(true, false), &mut out, &mut err)
+            .await
+            .unwrap();
+        assert!(outcome(&report).is_ok());
+
+        // A failure after the work finished, or of other work, still counts.
+        daemon.tasks = vec![
+            attempt(1, "Merged", "2026-10-26T00:00:01Z"),
+            attempt(2, "Failed", "2026-10-26T00:00:02Z"),
+            task(3, "Failed", "0193-session", None),
+        ];
+        let report = run_ask(&daemon, request(true, false), &mut out, &mut err)
+            .await
+            .unwrap();
+        let failed: Vec<&str> = report
+            .failed_tasks()
+            .iter()
+            .map(|task| task.id.as_str())
+            .collect();
+        assert_eq!(failed.len(), 2, "{failed:?}");
     }
 
     #[tokio::test]

@@ -268,7 +268,8 @@ impl WorkerContext {
 /// restored edits are the only state it can trust.
 fn resume_note(files: usize) -> String {
     format!(
-        "The daemon restarted while you worked on this task. Your conversation and your \
+        "Your work on this task was interrupted (the daemon stopped, or the model provider \
+         was unavailable). Your conversation and your \
          edits so far ({files} file{}) are restored. Files you did not edit may have changed \
          since you read them: read them again before relying on them. Continue the task.",
         if files == 1 { "" } else { "s" }

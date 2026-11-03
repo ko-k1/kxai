@@ -857,6 +857,12 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **A resumed worker that fails before its first turn keeps its checkpoint**: it saves the restored state
+  under its own task before the first model call; before, the handed-over checkpoint was gone, so the
+  next retry started over (seen live when a provider outage hit the resumed attempt at once). Its note
+  now says the work was interrupted rather than that the daemon restarted.
+- **`koteli-cli ask` no longer exits 5 for a failure the turn redid**: a failed task is left out when a
+  later task of the turn with the same description did not fail, as a resumed retry does.
 - **Rust targets that use each other's types are no longer split across workers**: the reference scan
   now resolves `crate::`, `super::`, and `self::` paths in `.rs` targets, so `use crate::parser::{Op}`
   couples a file to `parser.rs`. Before, a fresh code graph that saw no calls between the targets
