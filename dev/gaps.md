@@ -138,7 +138,7 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| Lifecycle model (R1, S2b) | 🟢 Done | `LifecycleState` (in `koteli-shared`) validates ten states; the runtime drives `created`, `ready`, `running`, `waiting`, and the three endings, and publishes `AgentLifecycleChanged`. `suspended` and `resuming` are unused until S7. No client shows the state yet. |
+| Lifecycle model (R1, S2b) | 🟢 Done | `LifecycleState` (in `koteli-shared`) validates ten states; the runtime drives `created`, `ready`, `running`, `waiting`, and the three endings, and publishes `AgentLifecycleChanged`. `suspended` and `resuming` are unused until S7. The TUI and GUI graph cards say `waiting for sub-agents` for a waiting parent, and `koteli-cli agent inspect` prints the lifecycle; the web dashboard does not show it. |
 | Execution snapshots and store (R1, S2b) | 🟡 Partial | `kotelid` saves a snapshot per lifecycle move under `~/.koteli/runtime/<project-hash>/` and removes it when the agent ends. Nothing resumes from one: the next start removes leftovers. |
 | Per-task timing (S1) | 🟢 Done | The runtime records each task's queue wait and, per attempt, its agent run, human wait, workflow time, every check's duration and timeout, and how it ended; `task.get`/`task.list` carry it and `koteli-cli task status` shows it. The TUI and GUI task details show the same rows. In memory only. |
 | Validation corpus (S1) | 🟢 Done | Seven real-cargo scenarios pin `TypeCheck` and `Tests` verdicts, including the ones a stale build would get wrong (`crates/infrastructure/tests/validation_corpus.rs`). |

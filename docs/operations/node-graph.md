@@ -294,7 +294,12 @@ Current behavior (`apps/kotelid/web/graph.js` for the model and layout,
   waiting for a decision shows `Approve` and `Deny` with an optional reason.
   A card whose worker waits for a human says `needs you`. A coordinator
   takes no messages; its pane says to open one of its workers;
-- states are `thinking`, `calling tools`, `done`, and `failed`. Besides the
+- states are `thinking`, `calling tools`, `done`, and `failed`; a node whose
+  agent's lifecycle (`AgentLifecycleChanged`) is `waiting`, a parent paused
+  on its sub-agents, says `waiting for sub-agents` until it runs again or
+  settles. The card carries the lifecycle as an optional `lifecycle` field
+  (absent from older daemons); `koteli-cli agent inspect` prints it as
+  `Lifecycle`. The web dashboard does not show it yet. Besides the
   `AgentNode*` events, the end of a node's task settles it: `TaskFailed`, or
   `TaskCompleted` with an error, marks it failed even after its output, and
   a successful `TaskCompleted` marks it done. A coordinator gets no output
@@ -330,7 +335,7 @@ view):
   growing to the right, a curved wire from a parent's right edge to the
   child's left edge, coloured by the child's state. A card shows the title,
   the node label as a tag, the state (`needs you` when the worker waits for
-  a human), the newest step or output, and the step and tool counts with
+  a human, `waiting for sub-agents` when a parent waits on them), the newest step or output, and the step and tool counts with
   tokens and run time;
 - the root card is the session's chat agent (tag `chat`). For a thread of
   this window it shows the turn (`turn running`, `needs approval`), else its

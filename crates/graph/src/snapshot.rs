@@ -52,6 +52,7 @@ impl AgentGraph {
                 parent_id: card.parent_id.clone(),
                 task_id: card.task_id.clone(),
                 state: local_state(card.state),
+                lifecycle: card.lifecycle,
                 thinking_steps: Vec::new(),
                 tool_calls: Vec::new(),
                 output: None,
@@ -107,6 +108,7 @@ impl AgentGraph {
         };
         let card = &detail.card;
         node.state = local_state(card.state);
+        node.lifecycle = card.lifecycle;
         node.control = card.control;
         node.steerable = card.steerable;
         node.metrics = local_metrics(&card.metrics);
@@ -180,6 +182,7 @@ impl AgentGraph {
             task_id: node.task_id.clone(),
             session: self.session_of(&node.task_id).map(str::to_string),
             state: wire_state(node.state),
+            lifecycle: node.lifecycle,
             control: node.control,
             steerable: node.steerable,
             latest_line: node.latest_line().map(str::to_string),
@@ -295,6 +298,41 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
+
+    #[test]
+    fn a_parent_waiting_on_its_sub_agents_says_so_through_a_snapshot() {
+        use koteli_shared::lifecycle::LifecycleState;
+
+        let mut graph = AgentGraph::new();
+        let (task, agent) = (TaskId::new(), AgentId::new());
+        graph.add_node(agent, None, "coordinate", &format!("task-{task}"));
+        let moved = |from, to| Event::AgentLifecycleChanged {
+            id: agent,
+            task_id: task,
+            from,
+            to,
+        };
+        graph.apply(&moved(LifecycleState::Running, LifecycleState::Waiting));
+
+        let card = &graph.snapshot(3, true).nodes[0];
+        assert_eq!(card.lifecycle, Some(LifecycleState::Waiting));
+        let restored = AgentGraph::from_snapshot(&graph.snapshot(3, true));
+        assert_eq!(
+            restored.nodes[0].state_text(),
+            "waiting for sub-agents",
+            "a client that loads the snapshot shows the wait"
+        );
+
+        graph.apply(&moved(LifecycleState::Waiting, LifecycleState::Running));
+        assert_eq!(graph.nodes[0].state_text(), "thinking");
+        graph.apply(&moved(LifecycleState::Running, LifecycleState::Waiting));
+        graph.apply(&Event::TaskCompleted(task, Ok(())));
+        assert_eq!(
+            graph.nodes[0].state_text(),
+            "done",
+            "a settled node waits for nothing"
+        );
+    }
 
     #[test]
     fn a_snapshot_names_each_cards_session_and_each_sessions_turn() {

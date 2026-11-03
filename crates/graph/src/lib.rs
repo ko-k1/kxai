@@ -15,6 +15,7 @@ use koteli_shared::event::{
     AgentControlMode, AgentMessageRole, ApprovalState, ChatTurnOutcome, Event,
 };
 use koteli_shared::id::{AgentId, TaskId};
+use koteli_shared::lifecycle::LifecycleState;
 use uuid::Uuid;
 
 pub use layout::{TreeSlots, tree_slots};
@@ -288,6 +289,9 @@ pub struct GraphNode {
     pub parent_id: Option<String>,
     pub task_id: String,
     pub state: GraphNodeState,
+    /// Its execution lifecycle, from `AgentLifecycleChanged` after it
+    /// spawned.
+    pub lifecycle: Option<LifecycleState>,
     pub thinking_steps: Vec<String>,
     pub tool_calls: Vec<ToolCallEntry>,
     pub output: Option<String>,
@@ -361,6 +365,23 @@ impl GraphNode {
     /// Whether the agent is stopped until a human answers it.
     pub fn waits_for_human(&self) -> bool {
         !self.is_settled() && self.control.is_waiting()
+    }
+
+    /// Whether the agent is paused until its sub-agents end.
+    pub fn waits_for_sub_agents(&self) -> bool {
+        !self.is_settled() && self.lifecycle == Some(LifecycleState::Waiting)
+    }
+
+    /// Its state for a card: `needs you`, `waiting for sub-agents`, else
+    /// what it is doing.
+    pub fn state_text(&self) -> &'static str {
+        if self.waits_for_human() {
+            "needs you"
+        } else if self.waits_for_sub_agents() {
+            "waiting for sub-agents"
+        } else {
+            self.state.label()
+        }
     }
 
     /// The oldest tool call waiting for a decision; none once the node has
@@ -508,7 +529,8 @@ fn event_agent(event: &Event) -> Option<AgentId> {
         | Event::AgentNodeOutput { id, .. }
         | Event::AgentNodeMessage { id, .. }
         | Event::AgentNodeControl { id, .. }
-        | Event::AgentNodeApproval { id, .. } => Some(*id),
+        | Event::AgentNodeApproval { id, .. }
+        | Event::AgentLifecycleChanged { id, .. } => Some(*id),
         Event::LLMCallCompleted { agent_id, .. } | Event::AIThinkCompleted { agent_id, .. } => {
             Some(*agent_id)
         }
@@ -569,6 +591,11 @@ impl AgentGraph {
                 id, role, content, ..
             } => self.add_message(*id, *role, content),
             Event::AgentNodeControl { id, mode, .. } => self.set_control(*id, *mode),
+            Event::AgentLifecycleChanged { id, to, .. } => {
+                if let Some(node) = self.node_mut(*id) {
+                    node.lifecycle = Some(*to);
+                }
+            }
             Event::AgentNodeApproval {
                 id,
                 call_id,
@@ -695,6 +722,7 @@ impl AgentGraph {
             parent_id: parent_id.map(|p| p.to_string()),
             task_id: task_id.to_string(),
             state: GraphNodeState::Thinking,
+            lifecycle: None,
             thinking_steps: Vec::new(),
             tool_calls: Vec::new(),
             output: None,
