@@ -28,6 +28,9 @@ pub struct ToolLoopConfig {
     /// Where the loop records its spend; its reserve counts against
     /// `max_total_tokens`.
     pub meter: Option<Arc<TokenMeter>>,
+    /// Whether this run resumes an earlier one of the same turn, so even its
+    /// first model call is an automatic continuation.
+    pub resumed: bool,
 }
 
 /// Default for [`ToolLoopConfig::context_warning_percent`].
@@ -45,7 +48,17 @@ impl ToolLoopConfig {
             max_turn_message: "Reached maximum turn limit.".into(),
             context_warning_percent: DEFAULT_CONTEXT_WARNING_PERCENT,
             meter: None,
+            resumed: false,
         }
+    }
+
+    /// Mark the run as resuming the same turn after a failure.
+    ///
+    /// WHY: its first request is no user's; a conversation a client
+    /// interrupted meanwhile must refuse it like any continuation.
+    pub fn resumed(mut self) -> Self {
+        self.resumed = true;
+        self
     }
 
     /// Warn at `percent` of the context window instead of the default.
@@ -257,7 +270,7 @@ pub async fn run_tool_loop(
         // Distinguish the user-initiated first call from automatic agent-loop
         // continuations so daemon-backed backends can reject a continuation
         // when the conversation has been interrupted by any client.
-        conversation.request_context.automatic_continuation = turn > 0;
+        conversation.request_context.automatic_continuation = turn > 0 || config.resumed;
         observer.before_model_turn(turn).await?;
         for message in observer.take_user_messages().await {
             conversation.messages.push(ChatMessage::user(message));

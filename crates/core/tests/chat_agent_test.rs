@@ -945,3 +945,142 @@ async fn provider_failure_rolls_back_transaction() {
     assert_eq!(transaction.commits.load(Ordering::SeqCst), 0);
     assert_eq!(transaction.rollbacks.load(Ordering::SeqCst), 1);
 }
+
+/// Answers from a script: `Ok` responses, or `None` for a 429.
+struct OutageBackend {
+    script: Mutex<std::collections::VecDeque<Option<ChatResponse>>>,
+    /// Whether each request was marked an automatic continuation.
+    continuations: Mutex<Vec<bool>>,
+}
+
+impl OutageBackend {
+    fn new(script: Vec<Option<ChatResponse>>) -> Self {
+        Self {
+            script: Mutex::new(script.into()),
+            continuations: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+fn reply(content: &str, tool_calls: Vec<ToolCall>) -> Option<ChatResponse> {
+    Some(ChatResponse {
+        content: content.into(),
+        reasoning: String::new(),
+        reasoning_signature: None,
+        provider_state: None,
+        tool_calls,
+        token_usage: 5,
+        telemetry: None,
+    })
+}
+
+fn echo_call(id: &str) -> Vec<ToolCall> {
+    vec![ToolCall {
+        id: id.into(),
+        name: "echo".into(),
+        args: json!({"text": "hi"}),
+    }]
+}
+
+#[async_trait]
+impl ChatBackend for OutageBackend {
+    async fn chat(
+        &self,
+        _messages: &[ChatMessage],
+        _system_prompt: Option<&str>,
+        _tools: &[ToolDef],
+    ) -> Result<ChatResponse, ChatFailure> {
+        unreachable!("the tool loop asks with context")
+    }
+
+    async fn chat_with_context(
+        &self,
+        _messages: &[ChatMessage],
+        _system_prompt: Option<&str>,
+        _tools: &[ToolDef],
+        context: &LlmRequestContext,
+    ) -> Result<ChatResponse, ChatFailure> {
+        self.continuations
+            .lock()
+            .unwrap()
+            .push(context.automatic_continuation);
+        match self.script.lock().unwrap().pop_front() {
+            Some(Some(response)) => Ok(response),
+            Some(None) => Err(ChatFailure::from(
+                koteli_shared::error::LLMError::provider_error(
+                    "inferx",
+                    ProviderErrorKind::RateLimit,
+                    Some(429),
+                    None,
+                    "all replicas at capacity",
+                ),
+            )),
+            None => panic!("unexpected backend call"),
+        }
+    }
+}
+
+struct CountingEcho(AtomicUsize);
+
+#[async_trait]
+impl Tool for CountingEcho {
+    fn def(&self) -> ToolDef {
+        EchoTool.def()
+    }
+
+    async fn call(&self, _args: Value) -> ToolResult {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        ToolResult::Text("echo: hi".into())
+    }
+}
+
+#[tokio::test]
+async fn a_provider_outage_resumes_the_turn_without_repeating_its_tools() {
+    let backend = Arc::new(OutageBackend::new(vec![
+        reply("checking", echo_call("call_1")),
+        None,
+        reply("checking again", echo_call("call_2")),
+        None,
+        reply("done", vec![]),
+    ]));
+    let echo = Arc::new(CountingEcho(AtomicUsize::new(0)));
+    let tools: Vec<Arc<dyn Tool>> = vec![echo.clone()];
+    // One cooldown: only a reset after the second call's progress lets the
+    // second outage resume too.
+    let mut agent = ConversationalAgent::new(backend.clone(), tools, ChatConfig::default())
+        .with_provider_cooldowns(vec![std::time::Duration::ZERO]);
+    let (tx, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+
+    agent.process_turn("use a tool".into(), tx).await.unwrap();
+
+    let mut retries = 0;
+    while let Some(event) = rx.recv().await {
+        if matches!(event, ChatEvent::Retry(_)) {
+            retries += 1;
+        }
+    }
+    assert_eq!(retries, 2);
+    assert_eq!(echo.0.load(Ordering::SeqCst), 2, "each tool ran once");
+    assert_eq!(
+        *backend.continuations.lock().unwrap(),
+        [false, true, true, true, true],
+        "a resumed request is a continuation, so an interrupt refuses it"
+    );
+    assert_eq!(agent.token_usage, 15, "the resumed runs' tokens all count");
+    assert!(agent.failed_turn().is_none());
+}
+
+#[tokio::test]
+async fn an_outage_that_outlasts_the_cooldowns_fails_the_turn() {
+    let backend = Arc::new(OutageBackend::new(vec![None, None]));
+    let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(EchoTool)];
+    let mut agent = ConversationalAgent::new(backend.clone(), tools, ChatConfig::default())
+        .with_provider_cooldowns(vec![std::time::Duration::ZERO]);
+    let (tx, _rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+
+    let failure = agent.process_turn("hello".into(), tx).await.unwrap_err();
+
+    assert!(failure.error.is_provider_unavailable(), "{failure:?}");
+    assert_eq!(backend.continuations.lock().unwrap().len(), 2);
+    assert!(agent.failed_turn().is_some());
+}

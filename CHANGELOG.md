@@ -14,6 +14,8 @@
   out of `apps/` and `crates/client`.
 
 ### Changed
+- **Provider retry backoff is jittered**: each wait is shortened by up to half at random, so agents
+  sharing one endpoint stop retrying it in lockstep. A provider's `Retry-After` is still taken as given.
 - **Leftover agent snapshots are removed at start** instead of kept: nothing can resume those agents,
   and their tasks return through the task records.
 - **`ToolLoopObserver::on_tool_result` takes the call's duration** as a third argument; implementations
@@ -39,6 +41,13 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **A chat turn survives a provider outage**: when its model call still fails after the client's own
+  retries with the provider unavailable (rate limited, overloaded, unreachable, timed out, not ready),
+  the turn waits 30 s, 60 s, then 60 s and resumes where it stood instead of rolling back. Completed
+  tool results and merged delegations are kept, not repeated. The count resets after a successful
+  model call, and the resumed request is an automatic continuation, so an interrupt still stops it.
+  `ConversationalAgent::with_provider_cooldowns` sets the waits; `ToolLoopConfig::resumed` marks such a
+  run.
 - **A delegation that merged after its tests passed tells the chat model not to re-run them**: the
   report says the system already built and tested the change, so the chat turn skips a redundant
   model turn and build. A change merged without a `Tests` run gets no such line.

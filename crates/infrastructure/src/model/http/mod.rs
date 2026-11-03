@@ -122,7 +122,7 @@ where
             return Err(classified.error);
         }
 
-        let delay = retry_delay(attempt - 1, classified.retry_after());
+        let delay = retry_delay(attempt - 1, classified.retry_after(), jitter_fraction());
         if slept.saturating_add(delay) > RETRY_SLEEP_BUDGET {
             return Err(classified.error);
         }
@@ -321,9 +321,32 @@ pub fn parse_retry_after(headers: &HeaderMap, now: SystemTime) -> Option<Duratio
     Some(retry_time.duration_since(now).unwrap_or_default())
 }
 
-fn retry_delay(attempt: usize, retry_after: Option<Duration>) -> Duration {
+/// The wait before retry `attempt` (zero-based): the provider's
+/// `Retry-After` as given, else the backoff shortened by up to half by
+/// `jitter` in `[0, 1)`.
+///
+/// WHY jitter: a chat turn and its delegated workers share one endpoint.
+/// Without it they retry an overloaded provider in lockstep (seen live:
+/// three agents at 2, 4, 8 and 16 s), arriving together each time.
+fn retry_delay(attempt: usize, retry_after: Option<Duration>, jitter: f64) -> Duration {
     let backoff = BACKOFFS[attempt.min(BACKOFFS.len() - 1)];
-    retry_after.unwrap_or(backoff)
+    retry_after.unwrap_or_else(|| backoff.mul_f64(1.0 - jitter.clamp(0.0, 1.0) / 2.0))
+}
+
+/// A fraction in `[0, 1)` that differs between concurrent callers.
+///
+/// WHY no RNG crate: this spreads retries, nothing depends on its quality,
+/// and std's randomly seeded hasher is enough.
+fn jitter_fraction() -> f64 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u128(
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos(),
+    );
+    (hasher.finish() >> 11) as f64 / (1u64 << 53) as f64
 }
 
 fn retry_message(kind: ProviderErrorKind) -> &'static str {
@@ -509,14 +532,31 @@ mod tests {
     #[test]
     fn retry_headers_override_default_backoff() {
         assert_eq!(
-            retry_delay(0, Some(Duration::from_secs(2))),
+            retry_delay(0, Some(Duration::from_secs(2)), 0.9),
             Duration::from_secs(2)
         );
         assert_eq!(
-            retry_delay(2, Some(Duration::from_millis(10))),
+            retry_delay(2, Some(Duration::from_millis(10)), 0.9),
             Duration::from_millis(10)
         );
-        assert_eq!(retry_delay(2, None), Duration::from_secs(8));
+        assert_eq!(retry_delay(2, None, 0.0), Duration::from_secs(8));
+        assert_eq!(retry_delay(2, None, 0.5), Duration::from_secs(6));
+    }
+
+    #[test]
+    fn jitter_spreads_backoff_over_its_upper_half() {
+        let fractions: Vec<f64> = (0..64).map(|_| jitter_fraction()).collect();
+        assert!(
+            fractions
+                .iter()
+                .all(|fraction| (0.0..1.0).contains(fraction))
+        );
+        assert!(
+            fractions.windows(2).any(|pair| pair[0] != pair[1]),
+            "concurrent callers must not share one delay"
+        );
+        let shortest = retry_delay(0, None, 0.999_999);
+        assert!(shortest >= Duration::from_secs(1) && shortest < Duration::from_millis(1_001));
     }
 
     #[test]
@@ -741,7 +781,11 @@ mod tests {
         );
         let retry = stream_rx.recv().await.unwrap().retry.unwrap();
         assert_eq!(retry.attempt, 2);
-        assert_eq!(retry.delay_ms, 2_000);
+        assert!(
+            (1_000..=2_000).contains(&retry.delay_ms),
+            "{}",
+            retry.delay_ms
+        );
         assert!(retry.reset_partial);
     }
 

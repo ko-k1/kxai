@@ -218,6 +218,22 @@ structured failure. `max_turns` (default 50) sizes one tool-loop chunk;
 limit. Context capacity tracks separately via the optional model window and
 TUI compaction settings.
 
+### Provider outages
+
+The provider client retries a failed request itself: up to six attempts with
+2–30 s backoff, each wait shortened by up to half at random so a turn and
+its workers do not retry an overloaded endpoint in lockstep, a provider's
+`Retry-After` taken as given, and at most 120 s of waiting in all. When
+the provider still cannot answer (rate limited, overloaded, unreachable,
+timed out, not ready; never auth, quota, or an invalid request), the turn
+resumes instead of failing: it emits a retry status, waits 30 s, then
+60 s, then 60 s, and asks the model again from where it stood. The
+transaction stays open, and completed tool results, merged delegations
+included, are kept, not repeated. The count resets once a model call
+succeeds. The resumed request is an automatic continuation, so an
+interrupt refuses it; in the daemon an interrupt also aborts the wait. Only
+an outage that outlasts the three cooldowns fails the turn.
+
 ## Known limits
 
 - Path checks reduce accidental escape but not a hostile same-user process
