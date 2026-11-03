@@ -10,9 +10,26 @@ pub enum ToolResult {
     Error(String),
 }
 
+/// Whether a tool's calls may run at the same time as other calls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToolConcurrency {
+    /// Runs alone, after every earlier call of the turn finished.
+    #[default]
+    Exclusive,
+    /// Reads or starts independent work: consecutive shared calls may run
+    /// together. A tool may only declare this when two of its calls cannot
+    /// change what the other sees.
+    Shared,
+}
+
 #[async_trait]
 pub trait Tool: Send + Sync {
     fn def(&self) -> ToolDef;
+
+    /// Whether this tool's calls may overlap other shared calls.
+    fn concurrency(&self) -> ToolConcurrency {
+        ToolConcurrency::Exclusive
+    }
 
     /// Return whether this particular invocation needs user confirmation.
     /// Destructive tools default to always requiring confirmation, while tools
@@ -22,6 +39,12 @@ pub trait Tool: Send + Sync {
     }
 
     async fn call(&self, args: Value) -> ToolResult;
+
+    /// Run `call`. The tool loop calls this; a tool that reports progress
+    /// per call overrides it to learn the call's id.
+    async fn invoke(&self, call: &ToolCall) -> ToolResult {
+        self.call(call.args.clone()).await
+    }
 }
 
 /// Transaction boundary associated with one agent turn.

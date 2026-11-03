@@ -190,6 +190,7 @@ mod tests {
                 tool: "read_file".into(),
                 args: "{}".into(),
                 result: "ok".into(),
+                duration_ms: Some(12),
             },
             Event::AgentNodeOutput {
                 id: agent_id,

@@ -1,4 +1,8 @@
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::Poll;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use koteli_shared::context::{
@@ -10,7 +14,7 @@ use koteli_shared::error::LLMError;
 use crate::chat::{
     ChatBackend, ChatFailure, ChatResponse, ChatRetryStatus, ChatStreamDelta, Conversation,
 };
-use crate::tool::{ChatMessage, ChatRole, Tool, ToolCall, ToolDef, ToolResult};
+use crate::tool::{ChatMessage, ChatRole, Tool, ToolCall, ToolConcurrency, ToolDef, ToolResult};
 
 #[derive(Debug, Clone)]
 pub struct ToolLoopConfig {
@@ -181,7 +185,22 @@ pub trait ToolLoopObserver: Send {
         ToolDecision::Execute
     }
 
-    async fn on_tool_result(&mut self, _call: &ToolCall, _result: &ToolResult) {}
+    /// `call` finished with `result` after running for `elapsed` (zero when
+    /// it did not run). Calls that ran together report in the order they
+    /// finished; their results still enter the conversation in the model's
+    /// order.
+    async fn on_tool_result(&mut self, _call: &ToolCall, _result: &ToolResult, _elapsed: Duration) {
+    }
+
+    /// Whether consecutive [`ToolConcurrency::Shared`] calls may run
+    /// together now. Asked before each call.
+    ///
+    /// WHY off by default: an observer that decides calls one at a time
+    /// against live state (a human steering a worker) must see each call's
+    /// effect before deciding the next.
+    fn allows_concurrent_tools(&self) -> bool {
+        false
+    }
 
     async fn on_turn_limit_continue(
         &mut self,
@@ -359,10 +378,44 @@ pub async fn run_tool_loop(
         conversation.messages.push(message);
 
         let mut deferred_user_messages = Vec::new();
+        let mut batch: Vec<(&ToolCall, Arc<dyn Tool>)> = Vec::new();
         for call in &response.tool_calls {
+            let tool = tools.iter().find(|tool| tool.def().name == call.name);
+            let shared = tool.is_some_and(|tool| tool.concurrency() == ToolConcurrency::Shared)
+                && observer.allows_concurrent_tools();
+            // WHY before the call is announced: a call that must run alone
+            // is decided after every earlier call finished, as before.
+            if !shared || batch.len() >= MAX_CONCURRENT_TOOL_CALLS {
+                run_batch(&mut batch, conversation, observer).await;
+            }
             observer.on_tool_call(call).await;
-            let execution = execute_tool_call(tools, call, observer).await;
-            observer.on_tool_result(call, &execution.result).await;
+            let execution = match tool {
+                None => ToolExecution::refused(ToolResult::Error(format!(
+                    "unknown tool: {}",
+                    call.name
+                ))),
+                Some(tool) => match decide_tool_call(tool.as_ref(), call, observer).await {
+                    None if shared => {
+                        batch.push((call, tool.clone()));
+                        continue;
+                    }
+                    None => {
+                        let (result, elapsed) = timed_call(tool.as_ref(), call).await;
+                        ToolExecution {
+                            result,
+                            elapsed,
+                            deferred_user_message: None,
+                        }
+                    }
+                    Some(refused) => refused,
+                },
+            };
+            // WHY: a refused call's result follows the results of the calls
+            // before it.
+            run_batch(&mut batch, conversation, observer).await;
+            observer
+                .on_tool_result(call, &execution.result, execution.elapsed)
+                .await;
             conversation.messages.push(ChatMessage::tool(
                 &call.id,
                 tool_result_message(&execution.result),
@@ -371,6 +424,7 @@ pub async fn run_tool_loop(
                 deferred_user_messages.push(message);
             }
         }
+        run_batch(&mut batch, conversation, observer).await;
 
         for message in deferred_user_messages {
             conversation.messages.push(ChatMessage::user(message));
@@ -469,40 +523,115 @@ fn estimate_conversation_tokens(conversation: &Conversation, tools: &[ToolDef]) 
     estimate_tokens(bytes)
 }
 
+/// Most calls that run together.
+///
+/// WHY: one turn may ask for many reads; each holds a file handle or a
+/// connection while it runs.
+const MAX_CONCURRENT_TOOL_CALLS: usize = 8;
+
 #[derive(Debug, Clone)]
 struct ToolExecution {
     result: ToolResult,
+    elapsed: Duration,
     deferred_user_message: Option<String>,
 }
 
-async fn execute_tool_call(
-    tools: &[Arc<dyn Tool>],
+impl ToolExecution {
+    fn refused(result: ToolResult) -> Self {
+        Self {
+            result,
+            elapsed: Duration::ZERO,
+            deferred_user_message: None,
+        }
+    }
+}
+
+/// The observer's decision on `call`: `None` to run it, or what to answer
+/// instead.
+async fn decide_tool_call(
+    tool: &dyn Tool,
     call: &ToolCall,
     observer: &mut dyn ToolLoopObserver,
-) -> ToolExecution {
-    let Some(tool) = tools.iter().find(|tool| tool.def().name == call.name) else {
-        return ToolExecution {
-            result: ToolResult::Error(format!("unknown tool: {}", call.name)),
-            deferred_user_message: None,
-        };
-    };
-
+) -> Option<ToolExecution> {
     let mut def = tool.def();
     def.is_destructive = tool.requires_confirmation(&call.args);
     match observer.before_tool_call(call, &def).await {
-        ToolDecision::Execute => ToolExecution {
-            result: tool.call(call.args.clone()).await,
-            deferred_user_message: None,
-        },
-        ToolDecision::Skip(result) => ToolExecution {
-            result,
-            deferred_user_message: None,
-        },
-        ToolDecision::AddUserMessage { message, result } => ToolExecution {
-            result,
+        ToolDecision::Execute => None,
+        ToolDecision::Skip(result) => Some(ToolExecution::refused(result)),
+        ToolDecision::AddUserMessage { message, result } => Some(ToolExecution {
             deferred_user_message: Some(message),
-        },
+            ..ToolExecution::refused(result)
+        }),
     }
+}
+
+async fn timed_call(tool: &dyn Tool, call: &ToolCall) -> (ToolResult, Duration) {
+    let started = Instant::now();
+    let result = tool.invoke(call).await;
+    let elapsed = started.elapsed();
+    tracing::debug!(
+        tool = %call.name,
+        elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+        "tool call finished"
+    );
+    (result, elapsed)
+}
+
+type RunningCall<'a> = Pin<Box<dyn Future<Output = (ToolResult, Duration)> + Send + 'a>>;
+
+/// Run the decided calls in `batch` together and empty it. The observer
+/// hears each result as it finishes; the conversation gets them in the
+/// model's order.
+async fn run_batch(
+    batch: &mut Vec<(&ToolCall, Arc<dyn Tool>)>,
+    conversation: &mut Conversation,
+    observer: &mut dyn ToolLoopObserver,
+) {
+    if batch.is_empty() {
+        return;
+    }
+    let calls = std::mem::take(batch);
+    let mut running: Vec<(usize, RunningCall<'_>)> = calls
+        .iter()
+        .enumerate()
+        .map(|(index, (call, tool))| {
+            let future: RunningCall<'_> = Box::pin(timed_call(tool.as_ref(), call));
+            (index, future)
+        })
+        .collect();
+    let mut results: Vec<Option<ToolResult>> = vec![None; calls.len()];
+    while !running.is_empty() {
+        let (index, result, elapsed) = next_finished(&mut running).await;
+        observer
+            .on_tool_result(calls[index].0, &result, elapsed)
+            .await;
+        results[index] = Some(result);
+    }
+    for ((call, _), result) in calls.iter().zip(results) {
+        let result = result.expect("every running call finished");
+        conversation
+            .messages
+            .push(ChatMessage::tool(&call.id, tool_result_message(&result)));
+    }
+}
+
+/// Wait for the first of `running` to finish and take it out.
+///
+/// WHY polled in place, not spawned: the calls borrow the turn's tools and
+/// stop with the turn when it is cancelled.
+async fn next_finished(
+    running: &mut Vec<(usize, RunningCall<'_>)>,
+) -> (usize, ToolResult, Duration) {
+    std::future::poll_fn(|cx| {
+        for position in 0..running.len() {
+            if let Poll::Ready((result, elapsed)) = running[position].1.as_mut().poll(cx) {
+                let (index, _) = running.swap_remove(position);
+                return Poll::Ready((index, result, elapsed));
+            }
+        }
+        Poll::Pending
+    })
+    .await
 }
 
 pub(crate) fn normalize_tool_call_messages(messages: &mut Vec<ChatMessage>) {
@@ -1165,5 +1294,246 @@ mod tests {
 
         assert_eq!(outcome.final_content, "only answer");
         assert_eq!(backend.remaining(), 1);
+    }
+
+    /// Calls in flight now, the most seen at once, and the order they began.
+    #[derive(Default)]
+    struct Flight {
+        now: std::sync::atomic::AtomicUsize,
+        max: std::sync::atomic::AtomicUsize,
+        started: Mutex<Vec<String>>,
+    }
+
+    /// Answers its own name after `delay`.
+    struct SlowTool {
+        name: &'static str,
+        delay: Duration,
+        concurrency: ToolConcurrency,
+        flight: Arc<Flight>,
+    }
+
+    #[async_trait]
+    impl Tool for SlowTool {
+        fn def(&self) -> ToolDef {
+            ToolDef {
+                name: self.name.into(),
+                description: "waits".into(),
+                input_schema: json!({"type": "object"}),
+                is_destructive: false,
+            }
+        }
+
+        fn concurrency(&self) -> ToolConcurrency {
+            self.concurrency
+        }
+
+        async fn call(&self, _args: serde_json::Value) -> ToolResult {
+            use std::sync::atomic::Ordering;
+            let now = self.flight.now.fetch_add(1, Ordering::SeqCst) + 1;
+            self.flight.max.fetch_max(now, Ordering::SeqCst);
+            self.flight.started.lock().unwrap().push(self.name.into());
+            tokio::time::sleep(self.delay).await;
+            self.flight.now.fetch_sub(1, Ordering::SeqCst);
+            ToolResult::Text(self.name.into())
+        }
+    }
+
+    /// Records results as the observer hears them; refuses `refuse`.
+    #[derive(Default)]
+    struct BatchObserver {
+        concurrent: bool,
+        refuse: Option<&'static str>,
+        heard: Vec<(String, Duration)>,
+    }
+
+    #[async_trait]
+    impl ToolLoopObserver for BatchObserver {
+        fn allows_concurrent_tools(&self) -> bool {
+            self.concurrent
+        }
+
+        async fn before_tool_call(&mut self, call: &ToolCall, _def: &ToolDef) -> ToolDecision {
+            if self.refuse == Some(call.name.as_str()) {
+                ToolDecision::Skip(ToolResult::Error("refused".into()))
+            } else {
+                ToolDecision::Execute
+            }
+        }
+
+        async fn on_tool_result(
+            &mut self,
+            call: &ToolCall,
+            _result: &ToolResult,
+            elapsed: Duration,
+        ) {
+            self.heard.push((call.name.clone(), elapsed));
+        }
+    }
+
+    fn named_call(name: &str) -> ToolCall {
+        ToolCall {
+            id: format!("id-{name}"),
+            name: name.into(),
+            args: json!({}),
+        }
+    }
+
+    fn tool(
+        name: &'static str,
+        millis: u64,
+        concurrency: ToolConcurrency,
+        flight: &Arc<Flight>,
+    ) -> Arc<dyn Tool> {
+        Arc::new(SlowTool {
+            name,
+            delay: Duration::from_millis(millis),
+            concurrency,
+            flight: flight.clone(),
+        })
+    }
+
+    /// Run one model turn calling `names`, then a final answer; the tool
+    /// results in the conversation, in order, and the turn's wall time.
+    async fn one_turn(
+        tools: &[Arc<dyn Tool>],
+        names: &[&str],
+        observer: &mut BatchObserver,
+    ) -> (Vec<(String, String)>, Duration) {
+        let backend = ScriptedBackend::new(vec![
+            response("", names.iter().map(|name| named_call(name)).collect()),
+            response("done", vec![]),
+        ]);
+        let mut conversation = Conversation::new(None);
+        conversation.messages.push(ChatMessage::user("go"));
+        let started = Instant::now();
+        run_tool_loop(
+            &backend,
+            tools,
+            &mut conversation,
+            ToolLoopConfig::new(4),
+            observer,
+        )
+        .await
+        .unwrap();
+        let elapsed = started.elapsed();
+        let results = conversation
+            .messages
+            .iter()
+            .filter(|message| message.role == ChatRole::Tool)
+            .map(|message| {
+                (
+                    message.tool_call_id.clone().unwrap_or_default(),
+                    message.content.clone(),
+                )
+            })
+            .collect();
+        (results, elapsed)
+    }
+
+    #[tokio::test]
+    async fn shared_calls_run_together_and_answer_in_the_models_order() {
+        use ToolConcurrency::Shared;
+        let flight = Arc::new(Flight::default());
+        let tools = vec![
+            tool("slow", 300, Shared, &flight),
+            tool("quick", 300, Shared, &flight),
+        ];
+        let mut observer = BatchObserver {
+            concurrent: true,
+            ..Default::default()
+        };
+
+        let (results, wall) = one_turn(&tools, &["slow", "quick"], &mut observer).await;
+
+        assert_eq!(flight.max.load(std::sync::atomic::Ordering::SeqCst), 2);
+        // Two 300 ms calls one after the other take 600 ms.
+        assert!(wall < Duration::from_millis(550), "{wall:?}");
+        let ids: Vec<_> = results.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["id-slow", "id-quick"]);
+        assert!(results[0].1.contains("slow") && results[1].1.contains("quick"));
+        assert!(
+            observer
+                .heard
+                .iter()
+                .all(|(_, elapsed)| *elapsed >= Duration::from_millis(300))
+        );
+    }
+
+    #[tokio::test]
+    async fn an_exclusive_call_runs_alone_between_shared_ones() {
+        use ToolConcurrency::{Exclusive, Shared};
+        let flight = Arc::new(Flight::default());
+        let tools = vec![
+            tool("read_a", 50, Shared, &flight),
+            tool("read_b", 50, Shared, &flight),
+            tool("edit", 50, Exclusive, &flight),
+            tool("read_c", 50, Shared, &flight),
+        ];
+        let mut observer = BatchObserver {
+            concurrent: true,
+            ..Default::default()
+        };
+
+        let (results, _) = one_turn(
+            &tools,
+            &["read_a", "read_b", "edit", "read_c"],
+            &mut observer,
+        )
+        .await;
+
+        let started = flight.started.lock().unwrap().clone();
+        let edit = started.iter().position(|name| name == "edit").unwrap();
+        assert_eq!(
+            edit, 2,
+            "the edit starts after both earlier reads: {started:?}"
+        );
+        assert_eq!(started[3], "read_c");
+        let heard: Vec<_> = observer
+            .heard
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(&heard[2..], ["edit", "read_c"]);
+        let ids: Vec<_> = results.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["id-read_a", "id-read_b", "id-edit", "id-read_c"]);
+    }
+
+    #[tokio::test]
+    async fn an_observer_that_decides_alone_gets_one_call_at_a_time() {
+        let flight = Arc::new(Flight::default());
+        let tools = vec![
+            tool("a", 20, ToolConcurrency::Shared, &flight),
+            tool("b", 20, ToolConcurrency::Shared, &flight),
+        ];
+        let mut observer = BatchObserver::default();
+
+        one_turn(&tools, &["a", "b"], &mut observer).await;
+
+        assert_eq!(flight.max.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_refused_call_answers_after_the_calls_before_it_and_never_runs() {
+        use ToolConcurrency::Shared;
+        let flight = Arc::new(Flight::default());
+        let tools = vec![
+            tool("a", 50, Shared, &flight),
+            tool("b", 10, Shared, &flight),
+            tool("c", 10, Shared, &flight),
+        ];
+        let mut observer = BatchObserver {
+            concurrent: true,
+            refuse: Some("b"),
+            ..Default::default()
+        };
+
+        let (results, _) = one_turn(&tools, &["a", "b", "c"], &mut observer).await;
+
+        let ids: Vec<_> = results.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["id-a", "id-b", "id-c"]);
+        assert!(results[1].1.contains("refused"));
+        assert!(!flight.started.lock().unwrap().contains(&"b".to_string()));
+        let refused = observer.heard.iter().find(|(name, _)| name == "b").unwrap();
+        assert_eq!(refused.1, Duration::ZERO);
     }
 }
