@@ -584,10 +584,17 @@ impl ToolLoopObserver for ChatLoopObserver {
         // WHY logged: a chat turn's time is otherwise invisible next to the
         // workers', which log every step.
         if let Some((turn, started)) = self.model_turn.take() {
+            let usage = response
+                .telemetry
+                .as_ref()
+                .map(|telemetry| &telemetry.usage);
             tracing::info!(
                 turn,
                 elapsed_ms = started.elapsed().as_millis() as u64,
                 tool_calls = response.tool_calls.len(),
+                input_tokens = usage.and_then(|usage| usage.input_tokens),
+                output_tokens = usage.and_then(|usage| usage.output_tokens),
+                reasoning_tokens = usage.and_then(|usage| usage.reasoning_tokens),
                 "chat model turn done"
             );
         }

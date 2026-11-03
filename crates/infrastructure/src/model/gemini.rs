@@ -537,7 +537,9 @@ impl SamplingBackend for GeminiBackend {
                 let usage = api_resp
                     .usage_metadata
                     .map(GeminiUsageMetadata::normalized)
-                    .unwrap_or_else(|| estimated_output_usage(&parts.content, &parts.reasoning));
+                    .unwrap_or_else(|| {
+                        estimated_output_usage(&parts.content, &parts.reasoning, &parts.tool_calls)
+                    });
                 let provider_state = Some(ProviderState {
                     provider: "gemini".into(),
                     data: serde_json::json!({ "parts": parts.raw }),
@@ -605,7 +607,11 @@ impl SamplingBackend for GeminiBackend {
                     let usage = usage
                         .map(GeminiUsageMetadata::normalized)
                         .unwrap_or_else(|| {
-                            estimated_output_usage(&parts.content, &parts.reasoning)
+                            estimated_output_usage(
+                                &parts.content,
+                                &parts.reasoning,
+                                &parts.tool_calls,
+                            )
                         });
                     let provider_state = Some(ProviderState {
                         provider: "gemini".into(),

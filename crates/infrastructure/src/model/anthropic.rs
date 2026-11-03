@@ -651,7 +651,7 @@ impl SamplingBackend for AnthropicBackend {
                 let usage = api_resp
                     .usage
                     .map(AnthropicUsage::normalized)
-                    .unwrap_or_else(|| estimated_output_usage(&content, &reasoning));
+                    .unwrap_or_else(|| estimated_output_usage(&content, &reasoning, &tool_calls));
                 Ok(Response {
                     content,
                     reasoning,
@@ -729,7 +729,11 @@ impl SamplingBackend for AnthropicBackend {
                     {
                         accumulator.usage.normalized()
                     } else {
-                        estimated_output_usage(&accumulator.content, &accumulator.reasoning)
+                        estimated_output_usage(
+                            &accumulator.content,
+                            &accumulator.reasoning,
+                            &tool_calls,
+                        )
                     };
                     let provider_state = Some(ProviderState {
                         provider: "anthropic".into(),
