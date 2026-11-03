@@ -736,6 +736,51 @@ async fn a_task_whose_every_check_passed_is_verified() {
 }
 
 #[tokio::test]
+async fn only_a_merge_whose_tests_ran_says_not_to_re_run_them() {
+    const NO_RERUN: &str = "do not re-run the build or tests";
+    let report = |checks: Vec<ValidationResult>, state| async move {
+        let harness = harness(
+            vec![TaskReading {
+                checks,
+                ..reading(state)
+            }],
+            |_| Vec::new(),
+        );
+        match harness.tool.call(call_args(json!(["src/lib.rs"]))).await {
+            ToolResult::Text(text) | ToolResult::Error(text) => text,
+        }
+    };
+
+    let tested = report(
+        vec![
+            check("TypeCheck", ValidationStatus::Passed, None),
+            check("Tests", ValidationStatus::Passed, None),
+        ],
+        TaskState::Merged,
+    )
+    .await;
+    assert!(tested.contains(NO_RERUN), "{tested}");
+
+    // Merged on content checks alone: the project was never built.
+    let untested = report(
+        vec![
+            check("UTF-8", ValidationStatus::Passed, None),
+            check("Tests", ValidationStatus::Skipped, Some("no Cargo.toml")),
+        ],
+        TaskState::Merged,
+    )
+    .await;
+    assert!(!untested.contains(NO_RERUN), "{untested}");
+
+    let failed = report(
+        vec![check("Tests", ValidationStatus::Failed, Some("boom"))],
+        TaskState::Failed,
+    )
+    .await;
+    assert!(!failed.contains(NO_RERUN), "{failed}");
+}
+
+#[tokio::test]
 async fn a_task_without_recorded_checks_has_no_checks_line() {
     let harness = harness(vec![reading(TaskState::Merged)], |_| Vec::new());
 

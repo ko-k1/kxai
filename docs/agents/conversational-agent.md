@@ -134,7 +134,9 @@ it loses sight of the task, and returns the outcome: the plan the system
 chose (mode, steps, deciding rules, the gateway's answer), sub-task states, failure
 reasons, the checks the system ran on each task (passed, failed, or skipped
 and why), the commits and critical events the runtime journaled, usage, and
-the agent's report labelled as model output. A high-risk change whose checks
+the agent's report labelled as model output. A merge whose checks all passed,
+`Tests` among them, says the project was already built and tested with the
+change, so the chat model does not re-run them to confirm it. A high-risk change whose checks
 reach only `PARTIAL` or `UNVERIFIED` waits before its commit for the turn's
 human: the call raises a `merge_unverified` confirmation naming the risk and
 the skipped or failed checks, and only an allow merges it (`ask --yes`
@@ -203,7 +205,9 @@ settles it.
 
 Each call is timed: the tool loop passes the duration to its observer and logs
 it at debug level, and a worker's `AgentNodeToolCall` event carries it as
-`duration_ms`.
+`duration_ms`. The chat agent logs each of its own tool calls (`chat tool call
+done`) and model turns (`chat model turn done`) at info level with
+`elapsed_ms`, so a turn's time outside its delegations is measurable.
 
 ## Events and continuation limits
 

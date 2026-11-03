@@ -35,6 +35,8 @@ const MAX_CRITICAL_LINES: usize = 5;
 const CHECK_MESSAGE_MAX_CHARS: usize = 160;
 /// Longest quoted message of a contested review finding.
 const DISPUTE_MESSAGE_MAX_CHARS: usize = 600;
+/// The validation pipeline's name for the project's test run.
+const TESTS_CHECK: &str = "Tests";
 const NO_FAILURE_DETAIL: &str = "the runtime retained no failure detail";
 
 /// How a delegated task ended, as far as the runtime can say.
@@ -347,6 +349,19 @@ pub(super) fn render(
         ));
     }
     if merged {
+        if verification.state == VerificationState::Verified
+            && decided(settled, TESTS_CHECK) == Some(ValidationStatus::Passed)
+        {
+            // WHY said: chat models re-ran the build and tests to confirm a
+            // merge the system had just validated, a model turn spent on
+            // nothing. Only when tests ran: a change merged on content
+            // checks alone was never built.
+            sections.push(
+                "The system built the project and ran its tests with this change before \
+                 committing it; do not re-run the build or tests to confirm it."
+                    .into(),
+            );
+        }
         sections.push("\nRead the targets to review the change before building on it.".into());
     }
 
