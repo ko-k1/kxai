@@ -9,11 +9,12 @@ use koteli_core::runtime::{
     AttemptOutcome, AttemptTiming, FailureKind, RuntimeError, RuntimeHandle, TaskTiming,
 };
 use koteli_core::task_risk;
+use koteli_core::usage::PriceTable;
 use koteli_core::validation::{ValidationResult, ValidationStatus};
 use koteli_core::verification::assess;
 use koteli_protocol::{
     TaskAttempt as WireAttempt, TaskChangeChecks as WireChangeChecks, TaskCheckRun as WireCheckRun,
-    TaskTiming as WireTiming, TaskUsage as WireUsage,
+    TaskCost as WireCost, TaskTiming as WireTiming, TaskUsage as WireUsage,
 };
 use koteli_protocol::{TaskCheck, TaskPlan, TaskSummary};
 use koteli_shared::id::TaskId;
@@ -134,6 +135,8 @@ pub struct TaskService {
     plans: PlanLog,
     /// Interrupted workers' checkpoints a retry may resume.
     resumes: Resumes,
+    /// What models cost, for costing each task's usage when it is read.
+    prices: Arc<PriceTable>,
 }
 
 /// A retry's new task, and what it does with an interrupted attempt.
@@ -154,7 +157,17 @@ impl TaskService {
             runtime,
             plans: PlanLog::default(),
             resumes: Resumes::default(),
+            prices: Arc::new(PriceTable::default()),
         }
+    }
+
+    /// Cost each task's usage at `prices`.
+    ///
+    /// WHY when read, never stored: a corrected price re-costs every task
+    /// the daemon still knows.
+    pub fn with_prices(mut self, prices: Arc<PriceTable>) -> Self {
+        self.prices = prices;
+        self
     }
 
     /// Resume interrupted workers from `resumes` when their tasks are
@@ -176,7 +189,10 @@ impl TaskService {
     fn summary(&self, reading: &TaskReading) -> TaskSummary {
         TaskSummary {
             plan: self.plans.get(reading.task.id).map(task_plan),
-            timing: reading.timing.as_ref().map(task_timing),
+            timing: reading
+                .timing
+                .as_ref()
+                .map(|timing| task_timing(timing, &self.prices)),
             ..task_summary(&reading.task, &reading.checks)
         }
     }
@@ -435,15 +451,32 @@ fn status_name(status: ValidationStatus) -> &'static str {
     }
 }
 
-/// Where a task's time went, for clients.
-fn task_timing(timing: &TaskTiming) -> WireTiming {
+/// Where a task's time went, and what it cost at `prices` when it has any,
+/// for clients.
+fn task_timing(timing: &TaskTiming, prices: &PriceTable) -> WireTiming {
+    let attempts: Vec<WireAttempt> = timing
+        .attempts
+        .iter()
+        .map(|attempt| task_attempt(attempt, prices))
+        .collect();
+    let costs: Vec<WireCost> = attempts.iter().filter_map(|attempt| attempt.cost).collect();
+    let cost = (!costs.is_empty()).then(|| {
+        costs
+            .iter()
+            .fold(WireCost::default(), |total, cost| WireCost {
+                micro_usd: total.micro_usd.saturating_add(cost.micro_usd),
+                unpriced_tokens: total.unpriced_tokens.saturating_add(cost.unpriced_tokens),
+            })
+    });
     WireTiming {
         queued_ms: timing.queued.map(millis),
-        attempts: timing.attempts.iter().map(task_attempt).collect(),
+        attempts,
+        prices_as_of: cost.and(prices.as_of.clone()),
+        cost,
     }
 }
 
-fn task_attempt(attempt: &AttemptTiming) -> WireAttempt {
+fn task_attempt(attempt: &AttemptTiming, prices: &PriceTable) -> WireAttempt {
     let (outcome, failure) = match attempt.outcome {
         AttemptOutcome::Running => ("running", None),
         AttemptOutcome::Committed => ("committed", None),
@@ -498,6 +531,17 @@ fn task_attempt(attempt: &AttemptTiming) -> WireAttempt {
             gateway_tokens: usage.gateway_tokens,
             review_tokens: usage.review_tokens,
         }),
+        cost: attempt
+            .usage
+            .as_ref()
+            .filter(|_| !prices.is_empty())
+            .map(|usage| {
+                let cost = prices.cost(usage);
+                WireCost {
+                    micro_usd: cost.micro_usd,
+                    unpriced_tokens: cost.unpriced_tokens,
+                }
+            }),
     }
 }
 
@@ -778,6 +822,71 @@ mod tests {
     }
 
     #[test]
+    fn a_task_is_costed_at_the_configured_prices_when_read() {
+        use std::time::Duration;
+
+        let attempt = |model: &str| AttemptTiming {
+            agent: Some(Duration::from_secs(1)),
+            human_wait: Duration::ZERO,
+            workflow: None,
+            checks: Vec::new(),
+            outcome: AttemptOutcome::Retried,
+            change_checks: None,
+            usage: Some(koteli_core::usage::AttemptUsage {
+                model: Some(model.into()),
+                model_calls: 1,
+                input_tokens: 1_000_000,
+                output_tokens: 10_000,
+                review_tokens: 500,
+                ..Default::default()
+            }),
+        };
+        let timing = TaskTiming {
+            queued: None,
+            attempts: vec![attempt("deepseek-chat"), attempt("unpriced-model")],
+        };
+        let prices = PriceTable {
+            as_of: Some("2026-11-03".into()),
+            models: [(
+                "deepseek-chat".to_owned(),
+                koteli_core::usage::ModelPrice {
+                    input: 0.27,
+                    output: 1.1,
+                    cached_input: None,
+                    cache_write: None,
+                },
+            )]
+            .into(),
+        };
+
+        let wire = task_timing(&timing, &prices);
+
+        let priced = WireCost {
+            micro_usd: 270_000 + 11_000,
+            unpriced_tokens: 500,
+        };
+        assert_eq!(wire.attempts[0].cost, Some(priced));
+        assert_eq!(
+            wire.attempts[1].cost,
+            Some(WireCost {
+                micro_usd: 0,
+                unpriced_tokens: 1_010_500,
+            })
+        );
+        assert_eq!(wire.cost.map(|cost| cost.micro_usd), Some(281_000));
+        assert_eq!(wire.prices_as_of.as_deref(), Some("2026-11-03"));
+
+        let unpriced = task_timing(&timing, &PriceTable::default());
+        assert_eq!((unpriced.cost, unpriced.prices_as_of), (None, None));
+        assert!(
+            unpriced
+                .attempts
+                .iter()
+                .all(|attempt| attempt.cost.is_none())
+        );
+    }
+
+    #[test]
     fn timing_reaches_clients_in_milliseconds_with_named_outcomes() {
         use koteli_core::validation::CheckRun;
         use std::time::Duration;
@@ -827,7 +936,7 @@ mod tests {
             ],
         };
 
-        let wire = task_timing(&timing);
+        let wire = task_timing(&timing, &PriceTable::default());
 
         assert_eq!(wire.queued_ms, Some(350));
         let retried = &wire.attempts[0];

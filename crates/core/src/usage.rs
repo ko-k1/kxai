@@ -96,6 +96,111 @@ impl AttemptUsage {
     }
 }
 
+/// One model's prices in USD per million tokens. Cached and cache-write
+/// input cost the input price unless they have their own.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelPrice {
+    pub input: f64,
+    pub output: f64,
+    #[serde(default)]
+    pub cached_input: Option<f64>,
+    #[serde(default)]
+    pub cache_write: Option<f64>,
+}
+
+impl ModelPrice {
+    /// Whether every price is a finite amount of at least zero.
+    pub fn is_valid(&self) -> bool {
+        [
+            Some(self.input),
+            Some(self.output),
+            self.cached_input,
+            self.cache_write,
+        ]
+        .into_iter()
+        .flatten()
+        .all(|price| price.is_finite() && price >= 0.0)
+    }
+}
+
+/// The prices usage is costed at, as of a date the user states.
+///
+/// WHY from the user's config: vendor prices change, and the daemon must not
+/// claim a price it cannot know (`docs/operations/model-router.md`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PriceTable {
+    /// When the prices were taken, as the user wrote it.
+    pub as_of: Option<String>,
+    /// Prices by model name, as `task status` names the model.
+    pub models: std::collections::BTreeMap<String, ModelPrice>,
+}
+
+/// What some usage cost: the priced part, and the tokens no price covered.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Cost {
+    /// Millionths of a US dollar.
+    pub micro_usd: u64,
+    /// Tokens left out of `micro_usd`: calls to a model the table does not
+    /// price, and the gateway's and review's, whose model is not recorded.
+    pub unpriced_tokens: u64,
+}
+
+impl Cost {
+    /// Both costs together.
+    pub fn plus(self, other: Self) -> Self {
+        Self {
+            micro_usd: self.micro_usd.saturating_add(other.micro_usd),
+            unpriced_tokens: self.unpriced_tokens.saturating_add(other.unpriced_tokens),
+        }
+    }
+}
+
+impl PriceTable {
+    /// Whether no model has a price.
+    pub fn is_empty(&self) -> bool {
+        self.models.is_empty()
+    }
+
+    /// What `usage` cost at these prices.
+    ///
+    /// Reasoning tokens are billed as output: the providers that report them
+    /// apart (Gemini thoughts, OpenAI reasoning) charge the output price.
+    pub fn cost(&self, usage: &AttemptUsage) -> Cost {
+        let side = usage.gateway_tokens.saturating_add(usage.review_tokens);
+        let agent = usage
+            .input_tokens
+            .saturating_add(usage.output_tokens)
+            .saturating_add(usage.reasoning_tokens);
+        let Some(price) = usage
+            .model
+            .as_deref()
+            .and_then(|model| self.models.get(model))
+        else {
+            return Cost {
+                micro_usd: 0,
+                unpriced_tokens: agent.saturating_add(side),
+            };
+        };
+        let cached = usage.cached_input_tokens.min(usage.input_tokens);
+        let written = usage
+            .cache_write_tokens
+            .min(usage.input_tokens.saturating_sub(cached));
+        let fresh = usage.input_tokens - cached - written;
+        // A price per million tokens is a price in millionths of a dollar
+        // per token.
+        let micro = fresh as f64 * price.input
+            + cached as f64 * price.cached_input.unwrap_or(price.input)
+            + written as f64 * price.cache_write.unwrap_or(price.input)
+            + usage.output_tokens.saturating_add(usage.reasoning_tokens) as f64 * price.output;
+        Cost {
+            // Saturates (the `as` cast) only past 18 trillion dollars.
+            micro_usd: micro.round() as u64,
+            unpriced_tokens: side,
+        }
+    }
+}
+
 /// An attempt's usage as it accrues, shared by the agent that spends it and
 /// the runtime that records it.
 ///
@@ -173,6 +278,75 @@ mod tests {
         let tally = UsageTally::default();
         tally.add_gateway(5);
         assert!(!tally.snapshot().is_empty());
+    }
+
+    fn table() -> PriceTable {
+        PriceTable {
+            as_of: Some("2026-11-03".into()),
+            models: [(
+                "deepseek-chat".to_owned(),
+                ModelPrice {
+                    input: 0.27,
+                    output: 1.10,
+                    cached_input: Some(0.07),
+                    cache_write: None,
+                },
+            )]
+            .into(),
+        }
+    }
+
+    #[test]
+    fn cached_input_reasoning_and_unpriced_side_calls_are_costed_apart() {
+        let usage = AttemptUsage {
+            model: Some("deepseek-chat".into()),
+            input_tokens: 1_000_000,
+            cached_input_tokens: 600_000,
+            cache_write_tokens: 100_000,
+            output_tokens: 20_000,
+            reasoning_tokens: 10_000,
+            gateway_tokens: 300,
+            review_tokens: 700,
+            ..AttemptUsage::default()
+        };
+
+        // 300k fresh at 0.27, 600k cached at 0.07, 100k written at the
+        // input price, 30k output and reasoning at 1.10.
+        assert_eq!(
+            table().cost(&usage),
+            Cost {
+                micro_usd: 81_000 + 42_000 + 27_000 + 33_000,
+                unpriced_tokens: 1_000,
+            }
+        );
+    }
+
+    #[test]
+    fn a_model_without_a_price_is_unpriced_not_free() {
+        let usage = AttemptUsage {
+            model: Some("gpt-unknown".into()),
+            input_tokens: 500,
+            output_tokens: 20,
+            gateway_tokens: 5,
+            ..AttemptUsage::default()
+        };
+        assert_eq!(
+            table().cost(&usage),
+            Cost {
+                micro_usd: 0,
+                unpriced_tokens: 525,
+            }
+        );
+        assert!(
+            !ModelPrice {
+                input: -1.0,
+                output: 1.0,
+                cached_input: None,
+                cache_write: None,
+            }
+            .is_valid()
+        );
+        assert!(table().models["deepseek-chat"].is_valid());
     }
 
     #[test]

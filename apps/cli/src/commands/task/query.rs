@@ -100,6 +100,9 @@ pub(super) async fn task_status(
                 .enumerate()
                 .map(|(index, attempt)| vec![format!("Attempt {}", index + 1), attempt.line()]),
         );
+        if let Some(cost) = timing.cost_label() {
+            rows.push(vec!["Cost".into(), cost]);
+        }
     }
     Ok(format::render_table(&["Field", "Value"], &rows))
 }
@@ -266,6 +269,11 @@ mod tests {
                         }],
                         ..TaskAttempt::default()
                     }],
+                    cost: Some(koteli_protocol::TaskCost {
+                        micro_usd: 183_000,
+                        unpriced_tokens: 0,
+                    }),
+                    prices_as_of: Some("2026-11-03".into()),
                 }),
             }],
             cancelled: Vec::new(),
@@ -357,6 +365,10 @@ mod tests {
         assert!(
             row("Attempt 1")
                 .contains("retried; agent 41.2s; workflow 203.4s: Tests 120.0s timed out"),
+            "{status}"
+        );
+        assert!(
+            row("Cost").contains("$0.1830 (prices as of 2026-11-03)"),
             "{status}"
         );
         let status_json = task_status(&mut gateway, &task_id, OutputFormat::Json)

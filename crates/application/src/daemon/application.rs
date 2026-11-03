@@ -24,6 +24,8 @@ pub struct DaemonStatusSettings {
     pub context_window: Option<u64>,
     pub auto_compact: bool,
     pub auto_compact_threshold: u8,
+    /// What models cost; tasks are costed at these when read.
+    pub prices: Arc<koteli_core::usage::PriceTable>,
 }
 
 pub struct DaemonApplication {
@@ -52,7 +54,8 @@ impl DaemonApplication {
     ) -> Self {
         let tasks = TaskService::new(runtime.clone())
             .with_plans(behaviors.plans())
-            .with_resumes(behaviors.resumes());
+            .with_resumes(behaviors.resumes())
+            .with_prices(status.prices.clone());
         Self {
             graph: GraphService::start(events.clone(), tasks.clone()),
             tasks,

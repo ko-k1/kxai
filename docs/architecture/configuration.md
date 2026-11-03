@@ -161,6 +161,15 @@ auto_compact_threshold = 80
 # cache = true                # keep a warm build directory per project
 # cold_timeout_secs = 900     # limit per check for that directory's first build
 # idle_slot_days = 14         # delete slots unused this long at start; 0 keeps them
+
+# What models cost, in USD per million tokens, for task status.
+# [prices]
+# as_of = "2026-11-03"        # when you took the prices; shown beside every cost
+# [prices.models."deepseek-chat"]
+# input = 0.27
+# cached_input = 0.07         # optional; defaults to input
+# cache_write = 0.27          # optional; defaults to input
+# output = 1.10               # also reasoning tokens
 ```
 
 The accepted top-level fields are exactly:
@@ -170,7 +179,7 @@ port, http_port, workers, repository_mode, repo_path,
 llm_provider, llm_api_key, llm_model, llm_base_url,
 llm_temperature, context_window, auto_compact, auto_compact_threshold,
 sandbox, agent_shell, agent_sandbox, image, command_tool, orchestration,
-allow_destructive, validation
+allow_destructive, validation, prices
 ```
 
 `[image]` accepts `provider` (`openai_compat` or `mock`, required),
@@ -212,6 +221,18 @@ check until that directory has finished one build; after that the normal
 starts, every project's slot unused for that many days (`0` keeps them all);
 a deleted slot costs its project one cold build. Daemons started by tests
 never get a slot.
+
+`[prices]` costs each task attempt's recorded model usage in `task status`
+and `task.get`. Each `[prices.models."<model>"]` table is keyed by the model
+name `task status` shows and needs `input` and `output` (USD per million
+tokens, finite, at least zero); `cached_input` and `cache_write` default to
+`input`, and reasoning tokens cost `output`. Costs are worked out when a task
+is read, never stored, so a corrected price re-costs every task the daemon
+still knows. A model with no price, and the policy gateway's and review's
+tokens (whose model is not recorded), are shown as unpriced tokens, never as
+free. No prices ship with koteli: copy them from your provider's price page
+and set `as_of` to that date. A project's `[prices]` replaces the home one as
+a whole.
 
 Unknown fields and malformed TOML are startup errors. The daemon no longer
 logs a warning and silently falls back to defaults, because that can run with a

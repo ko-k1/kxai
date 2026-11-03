@@ -155,7 +155,10 @@ tokens; the first call's input tokens, about what the harness sends before
 any work; and what the policy gateway and the independent review spent. A
 failed attempt keeps its usage too. This is the record cost per task is
 measured from ([plan](../../.agents/plans/2026-10-30-cost-per-task.md));
-prices are not applied yet. `kotelid` keeps a finished task's timing across
+with a `[prices]` table in `koteli.toml`
+([configuration](../architecture/configuration.md#kotelitoml)) each attempt
+also carries its `cost` and the task its total with `prices_as_of`, and
+`task status` shows a `Cost` row. `kotelid` keeps a finished task's timing across
 restarts; other daemons keep it in memory.
 
 ## Verification

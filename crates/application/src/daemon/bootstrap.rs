@@ -367,6 +367,7 @@ pub async fn bootstrap_daemon_runtime(
         behaviors,
         workspaces,
         DaemonStatusSettings {
+            prices: Arc::new(config.prices.clone()),
             project_root: config.project_root.clone(),
             llm_provider: config.llm_provider.clone(),
             llm_model: Some(model_name),
