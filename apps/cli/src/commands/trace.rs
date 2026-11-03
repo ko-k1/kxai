@@ -239,7 +239,11 @@ mod tests {
             unreachable!("trace cancels nothing")
         }
 
-        async fn retry_task(&mut self, _task_id: &TaskId) -> CliResult<TaskId> {
+        async fn retry_task(
+            &mut self,
+            _task_id: &TaskId,
+            _fresh: bool,
+        ) -> CliResult<crate::gateway::Retry> {
             unreachable!("trace retries nothing")
         }
     }

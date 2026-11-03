@@ -122,18 +122,29 @@ pub(super) async fn cancel_task(
 pub(super) async fn retry_task(
     gateway: &mut impl TaskGateway,
     task_id: &TaskId,
+    fresh: bool,
     output: OutputFormat,
 ) -> CliResult<String> {
     // WHY print the new id: a retry is a new task, and only its id lets you
     // follow it with `trace` or `task status`.
-    let new_task_id = gateway.retry_task(task_id).await?;
+    let retry = gateway.retry_task(task_id, fresh).await?;
+    let new_task_id = retry.new_task_id;
     match output {
-        OutputFormat::Text => Ok(format!("Retried task {task_id} as {new_task_id}\n")),
-        OutputFormat::Json => format::render_json(&serde_json::json!({
-            "task_id": task_id.to_string(),
-            "action": "retry_requested",
-            "new_task_id": new_task_id.to_string(),
-        })),
+        OutputFormat::Text => Ok(match &retry.resume {
+            Some(resume) => format!("Retried task {task_id} as {new_task_id}, {resume}\n"),
+            None => format!("Retried task {task_id} as {new_task_id}\n"),
+        }),
+        OutputFormat::Json => {
+            let mut json = serde_json::json!({
+                "task_id": task_id.to_string(),
+                "action": "retry_requested",
+                "new_task_id": new_task_id.to_string(),
+            });
+            if let Some(resume) = retry.resume {
+                json["resume"] = resume.into();
+            }
+            format::render_json(&json)
+        }
     }
 }
 
@@ -174,9 +185,16 @@ mod tests {
             Ok(())
         }
 
-        async fn retry_task(&mut self, task_id: &TaskId) -> CliResult<TaskId> {
+        async fn retry_task(
+            &mut self,
+            task_id: &TaskId,
+            fresh: bool,
+        ) -> CliResult<crate::gateway::Retry> {
             self.retried.push(*task_id);
-            Ok(self.retry_as)
+            Ok(crate::gateway::Retry {
+                new_task_id: self.retry_as,
+                resume: (!fresh).then(|| "resuming from turn 4 with 1 restored file".into()),
+            })
         }
     }
 
@@ -194,7 +212,11 @@ mod tests {
             Err(CliError::internal(anyhow::anyhow!("broken response")))
         }
 
-        async fn retry_task(&mut self, _task_id: &TaskId) -> CliResult<TaskId> {
+        async fn retry_task(
+            &mut self,
+            _task_id: &TaskId,
+            _fresh: bool,
+        ) -> CliResult<crate::gateway::Retry> {
             Err(CliError::internal(anyhow::anyhow!("broken response")))
         }
     }
@@ -297,7 +319,7 @@ mod tests {
         let cancel = cancel_task(&mut gateway, &task_id, OutputFormat::Text)
             .await
             .unwrap();
-        let retry = retry_task(&mut gateway, &task_id, OutputFormat::Text)
+        let retry = retry_task(&mut gateway, &task_id, true, OutputFormat::Text)
             .await
             .unwrap();
 
@@ -357,13 +379,25 @@ mod tests {
         assert_eq!(gateway.cancelled, [task_id]);
         assert_eq!(gateway.retried, [task_id]);
 
-        let json = retry_task(&mut gateway, &task_id, OutputFormat::Json)
+        let json = retry_task(&mut gateway, &task_id, true, OutputFormat::Json)
             .await
             .unwrap();
         let json: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(json["task_id"], task_id.to_string());
         assert_eq!(json["action"], "retry_requested");
         assert_eq!(json["new_task_id"], gateway.retry_as.to_string());
+        assert!(json.get("resume").is_none());
+
+        let resumed = retry_task(&mut gateway, &task_id, false, OutputFormat::Text)
+            .await
+            .unwrap();
+        assert_eq!(
+            resumed,
+            format!(
+                "Retried task {task_id} as {}, resuming from turn 4 with 1 restored file\n",
+                gateway.retry_as
+            )
+        );
     }
 
     #[tokio::test]

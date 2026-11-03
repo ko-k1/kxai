@@ -33,6 +33,10 @@ pub enum TaskAction {
     },
     Retry {
         task_id: String,
+        /// Start over even when an interrupted attempt could resume from
+        /// its last checkpoint.
+        #[arg(long)]
+        fresh: bool,
     },
 }
 
@@ -62,12 +66,12 @@ pub async fn handle_task(command: TaskCommand, output: OutputFormat) -> CliResul
             );
             Ok(())
         }
-        TaskAction::Retry { task_id } => {
+        TaskAction::Retry { task_id, fresh } => {
             let task_id = parse_task_id(&task_id)?;
             let mut gateway = DaemonGateway::connect_current_dir().await?;
             print!(
                 "{}",
-                query::retry_task(&mut gateway, &task_id, output).await?
+                query::retry_task(&mut gateway, &task_id, fresh, output).await?
             );
             Ok(())
         }

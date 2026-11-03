@@ -57,6 +57,30 @@ mod tests {
     }
 
     #[test]
+    fn a_retry_from_an_older_client_or_daemon_still_decodes() {
+        let params: RetryTaskParams =
+            serde_json::from_value(serde_json::json!({"task_id": "task-1"})).unwrap();
+        assert!(!params.fresh);
+        assert_eq!(
+            serde_json::to_value(&params).unwrap(),
+            serde_json::json!({"task_id": "task-1"})
+        );
+        let result: TaskRetriedResult = serde_json::from_value(
+            serde_json::json!({"retried": "task-1", "new_task_id": "task-2"}),
+        )
+        .unwrap();
+        assert_eq!(result.resume, None);
+        let resumed = TaskRetriedResult {
+            resume: Some("resuming from turn 4 with 1 restored file".into()),
+            ..result
+        };
+        assert_eq!(
+            serde_json::to_value(&resumed).unwrap()["resume"],
+            "resuming from turn 4 with 1 restored file"
+        );
+    }
+
+    #[test]
     fn timing_field_names_are_pinned_and_empty_parts_are_left_out() {
         let timing = TaskTiming {
             queued_ms: Some(350),
@@ -269,11 +293,25 @@ pub struct TaskCancelledResult {
     pub cancelled: String,
 }
 
+/// Parameters for a retry. Older clients send only `task_id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetryTaskParams {
+    pub task_id: String,
+    /// Start over even when the interrupted attempt could be resumed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fresh: bool,
+}
+
 /// Result returned after task retry creates a fresh task identity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskRetriedResult {
     pub retried: String,
     pub new_task_id: String,
+    /// What the retry does with an interrupted attempt, for the user:
+    /// resuming it, or why it starts over. Absent when there was nothing to
+    /// resume, or from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<String>,
 }
 
 /// Transport-safe immutable task summary.

@@ -50,7 +50,9 @@ impl DaemonApplication {
         status: DaemonStatusSettings,
         chat: ChatService,
     ) -> Self {
-        let tasks = TaskService::new(runtime.clone()).with_plans(behaviors.plans());
+        let tasks = TaskService::new(runtime.clone())
+            .with_plans(behaviors.plans())
+            .with_resumes(behaviors.resumes());
         Self {
             graph: GraphService::start(events.clone(), tasks.clone()),
             tasks,

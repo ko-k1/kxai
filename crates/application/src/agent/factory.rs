@@ -26,13 +26,14 @@ use koteli_core::validation::ChangeCheck;
 use koteli_protocol::ProviderStatus;
 use koteli_shared::id::AgentId;
 use koteli_shared::task::{Task, ToolPermissions};
-use tracing::info;
+use tracing::{info, warn};
 
 use super::backend_registry::{BackendRegistry, BackendResolutionError};
 use super::plan_log::{PLAN_LOG_CAPACITY, PlanLog, PlanRecord};
 use super::policy_gateway::{self, GATEWAY_WAIT, MAX_TARGETS};
 use super::profile_resolver::{AgentProfileResolver, ProfileResolutionError};
 use super::repository_scope::{PreparedCodeRepository, prepare_code_repository};
+use super::resumes::Resumes;
 use super::reviewer::ReviewSpend;
 use super::spend::TaskSpend;
 use crate::code_graph::CodeGraphService;
@@ -81,6 +82,8 @@ pub enum ApplicationBehaviorCreationError {
         review: u64,
         budget: u64,
     },
+    #[error("the interrupted attempt's checkpoint could not be restored: {0}")]
+    Resume(String),
 }
 
 /// The largest target the reference scan reads; a bigger one is skipped.
@@ -99,6 +102,9 @@ pub struct ApplicationBehaviorFactory {
     /// Compiles a worker's edits on demand, when the project has a warm
     /// build slot.
     change_check: Option<Arc<dyn ChangeCheck>>,
+    /// Interrupted workers' checkpoints: where workers save theirs, and the
+    /// ones retries resume.
+    resumes: Resumes,
     /// Each task's latest compiled plan.
     plans: PlanLog,
     /// What each task's independent reviews spent, charged to its next
@@ -177,6 +183,7 @@ impl ApplicationBehaviorFactory {
             runtime: OnceLock::new(),
             code_graph: None,
             change_check: None,
+            resumes: Resumes::default(),
             plans: PlanLog::default(),
             spend: TaskSpend::new(reviews.clone()),
             reviews,
@@ -221,6 +228,19 @@ impl ApplicationBehaviorFactory {
     pub fn with_change_check(mut self, checker: Arc<dyn ChangeCheck>) -> Self {
         self.change_check = Some(checker);
         self
+    }
+
+    /// Save each worker's checkpoint after every completed turn in
+    /// `resumes`' store, and resume the workers of retries it prepared.
+    pub fn with_resumes(mut self, resumes: Resumes) -> Self {
+        self.resumes = resumes;
+        self
+    }
+
+    /// The checkpoints retries resume, for the task service that prepares
+    /// them.
+    pub fn resumes(&self) -> Resumes {
+        self.resumes.clone()
     }
 
     /// Install the runtime used to submit coordinator child tasks.
@@ -304,7 +324,25 @@ impl ApplicationBehaviorFactory {
         if review_tokens > 0 {
             info!(task = %task.id, review_tokens, "charging earlier reviews to the attempt");
         }
-        let charged = charged(task, gateway.tokens(), review_tokens)?;
+        let mut charged = charged(task, gateway.tokens(), review_tokens)?;
+        // WHY taken here, before the shape is known: a checkpoint resumes
+        // one attempt only, and a task that now runs as a coordinator has no
+        // worker to resume.
+        let mut resume = self.resumes.take(task.id);
+        if let Some(checkpoint) = &resume {
+            let remaining = charged
+                .budget
+                .max_tokens
+                .saturating_sub(checkpoint.tokens_spent);
+            if remaining == 0 {
+                warn!(task = %task.id, spent = checkpoint.tokens_spent, "the interrupted attempt spent the budget; starting over");
+                resume = None;
+            } else {
+                // WHY: the resumed attempt continues the interrupted one, so
+                // it gets what that attempt left.
+                charged.budget.max_tokens = remaining;
+            }
+        }
         let task = &charged;
         // WHY the factory: it is the system policy's composition root, so
         // the grants come from the plan, never from the agent itself.
@@ -327,6 +365,9 @@ impl ApplicationBehaviorFactory {
             .resolve_chat_backend(task.agent_profile.as_deref())
             .await?;
         let prepared = prepare_code_repository(self.repository.clone(), task, &authority);
+        if let Some(checkpoint) = &resume {
+            restore_into(&prepared, checkpoint).await?;
+        }
         let system_prompt = resolved
             .prompt
             .unwrap_or_else(|| build_code_system_prompt(&task.target_paths()));
@@ -369,8 +410,16 @@ impl ApplicationBehaviorFactory {
                 self.disputes.clone(),
             )));
         }
-        let input = CodeWorkerInput::new(task.clone(), agent_id, prepared.repository, tools, model)
-            .with_meter(meter);
+        let mut input =
+            CodeWorkerInput::new(task.clone(), agent_id, prepared.repository, tools, model)
+                .with_meter(meter);
+        if let Some(store) = self.resumes.store() {
+            input = input.with_checkpoints(store, prepared.handoff.clone());
+        }
+        if let Some(checkpoint) = resume {
+            info!(task = %task.id, turns = checkpoint.turns, files = checkpoint.files.len(), "resuming an interrupted worker");
+            input = input.with_resume(checkpoint);
+        }
         let input = match self.code_map(task).await {
             Some(code_map) => input.with_code_map(code_map),
             None => input,
@@ -541,6 +590,32 @@ impl ApplicationBehaviorFactory {
             .collect();
         graph.code_map(&targets).await
     }
+}
+
+/// Stage a checkpoint's edits in the worker's overlay and hand off again
+/// what the interrupted attempt handed to sub-tasks.
+///
+/// WHY the overlay beneath the capability checks: these are the attempt's
+/// own earlier writes; validation checks their scope again.
+async fn restore_into(
+    prepared: &PreparedCodeRepository,
+    checkpoint: &koteli_core::execution::WorkerCheckpoint,
+) -> Result<(), ApplicationBehaviorCreationError> {
+    for file in &checkpoint.files {
+        prepared
+            .workspace
+            .write_file(std::path::Path::new(&file.path), file.content.as_bytes())
+            .await
+            .map_err(|error| ApplicationBehaviorCreationError::Resume(error.to_string()))?;
+    }
+    if let Some(ledger) = &prepared.handoff
+        && !checkpoint.handed_off.is_empty()
+    {
+        ledger
+            .hand_off(&checkpoint.handed_off)
+            .map_err(|error| ApplicationBehaviorCreationError::Resume(error.to_string()))?;
+    }
+    Ok(())
 }
 
 /// A behavior with the authority the factory compiled for it, which the

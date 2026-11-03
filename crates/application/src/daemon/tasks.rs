@@ -24,7 +24,7 @@ use koteli_shared::task::{
 use tracing::info;
 
 use super::DaemonApplicationError;
-use crate::agent::{PlanLog, PlanRecord};
+use crate::agent::{PlanLog, PlanRecord, ResumePlan, Resumes};
 
 /// A task an agent asks for: what delegation validates into a [`Task`].
 /// Only agents create tasks (ADR-0012), so no transport accepts one.
@@ -132,6 +132,16 @@ pub struct TaskService {
     runtime: Arc<dyn RuntimeTaskApi>,
     /// The plans the behavior factory compiled for each task.
     plans: PlanLog,
+    /// Interrupted workers' checkpoints a retry may resume.
+    resumes: Resumes,
+}
+
+/// A retry's new task, and what it does with an interrupted attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Retried {
+    pub task_id: TaskId,
+    /// For the user: resuming, or why it starts over.
+    pub resume: Option<String>,
 }
 
 impl TaskService {
@@ -143,7 +153,15 @@ impl TaskService {
         Self {
             runtime,
             plans: PlanLog::default(),
+            resumes: Resumes::default(),
         }
+    }
+
+    /// Resume interrupted workers from `resumes` when their tasks are
+    /// retried.
+    pub fn with_resumes(mut self, resumes: Resumes) -> Self {
+        self.resumes = resumes;
+        self
     }
 
     /// Show each task's plan from `plans`, which the behavior factory
@@ -211,6 +229,18 @@ impl TaskService {
     }
 
     pub async fn retry_task(&self, task_id: TaskId) -> Result<TaskId, DaemonApplicationError> {
+        self.retry_task_with(task_id, false)
+            .await
+            .map(|retried| retried.task_id)
+    }
+
+    /// Run `task_id` again as a new task. An interrupted worker resumes from
+    /// its checkpoint when the files it edited are unchanged, unless `fresh`.
+    pub async fn retry_task_with(
+        &self,
+        task_id: TaskId,
+        fresh: bool,
+    ) -> Result<Retried, DaemonApplicationError> {
         let original = self
             .runtime
             .tasks()
@@ -219,13 +249,35 @@ impl TaskService {
             .into_iter()
             .find(|task| task.id == task_id)
             .ok_or_else(|| DaemonApplicationError::NotFound(format!("task {task_id} not found")))?;
+        // WHY only an ended task: a running worker keeps saving its
+        // checkpoint, and a retry beside it must not take it away.
+        let ended = original.state.is_terminal();
         let retry = clone_for_retry(original);
         let retry_id = retry.id;
-        info!("daemon application retrying task {task_id} as {retry_id}");
-        self.runtime
-            .submit_task(retry)
-            .await
-            .map_err(|error| map_runtime_error("retry task", error))
+        let plan = if ended {
+            self.resumes.prepare(task_id, retry_id, fresh).await
+        } else {
+            ResumePlan::None
+        };
+        info!(
+            resume = ?plan,
+            "daemon application retrying task {task_id} as {retry_id}"
+        );
+        match self.runtime.submit_task(retry).await {
+            Ok(new_task_id) => {
+                if matches!(plan, ResumePlan::Resume { .. }) {
+                    self.resumes.submitted(task_id).await;
+                }
+                Ok(Retried {
+                    task_id: new_task_id,
+                    resume: plan.note(),
+                })
+            }
+            Err(error) => {
+                self.resumes.abandoned(retry_id);
+                Err(map_runtime_error("retry task", error))
+            }
+        }
     }
 }
 

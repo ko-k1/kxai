@@ -12,9 +12,10 @@ use koteli_protocol::{
     ChatSessionIdParams, ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult,
     ChatSessionStartResult, ChatStreamDelta, ClientToken, DaemonEndpoint, DaemonStatusResult,
     GraphNodeDetail, GraphNodeParams, GraphSnapshotResult, ProtocolErrorCode, RequestEnvelope,
-    RpcMethod, SubscribeFilter, SubscribeParams, SubscribeResult, TaskCancelledResult,
-    TaskIdParams, TaskRetriedResult, TaskSummary, WorkspaceCallParams, WorkspaceCallResult,
-    WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams, WorkspaceOpenResult,
+    RetryTaskParams, RpcMethod, SubscribeFilter, SubscribeParams, SubscribeResult,
+    TaskCancelledResult, TaskIdParams, TaskRetriedResult, TaskSummary, WorkspaceCallParams,
+    WorkspaceCallResult, WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams,
+    WorkspaceOpenResult,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::AgentSteer;
@@ -182,21 +183,37 @@ impl DaemonClient {
     /// Retries a terminal task and returns the id of the new task that runs
     /// it again; the old task stays as it ended.
     pub async fn retry_task_as_new(&mut self, task_id: &TaskId) -> Result<TaskId, ClientError> {
+        self.retry_task_resuming(task_id, false)
+            .await
+            .map(|(new_task_id, _)| new_task_id)
+    }
+
+    /// Retries a terminal task; an interrupted one resumes from its last
+    /// checkpoint unless `fresh`. Returns the new task's id and, when there
+    /// was an interrupted attempt, what the retry does with it.
+    pub async fn retry_task_resuming(
+        &mut self,
+        task_id: &TaskId,
+        fresh: bool,
+    ) -> Result<(TaskId, Option<String>), ClientError> {
         let result: TaskRetriedResult = self
             .call(
                 RpcMethod::RetryTask,
-                TaskIdParams {
+                RetryTaskParams {
                     task_id: task_id.to_string(),
+                    fresh,
                 },
             )
             .await?;
-        result.new_task_id.parse().map_err(|error| {
+        let resume = result.resume;
+        let new_task_id: TaskId = result.new_task_id.parse().map_err(|error| -> ClientError {
             ProtocolViolation::InvalidResult {
                 method: RpcMethod::RetryTask.to_string(),
                 message: format!("new_task_id {:?}: {error}", result.new_task_id),
             }
             .into()
-        })
+        })?;
+        Ok((new_task_id, resume))
     }
 
     pub async fn workspace_open(

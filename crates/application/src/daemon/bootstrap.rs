@@ -7,12 +7,14 @@ use std::time::Duration;
 
 use koteli_core::agent::AgentProfile;
 use koteli_core::event::EventBus;
+use koteli_core::execution::CheckpointStore;
 use koteli_core::model::SamplingBackend;
 use koteli_core::repository::Repository;
 use koteli_core::runtime::Runtime;
 use koteli_core::scheduler::Scheduler;
 use koteli_core::validation::{ChangeCheck, ValidationPipeline};
 use koteli_core::workflow::WorkflowDriver;
+use koteli_infrastructure::checkpoint_store::FileCheckpointStore;
 use koteli_infrastructure::execution_store::{FileExecutionStore, project_runtime_dir};
 use koteli_infrastructure::model::provider;
 use koteli_infrastructure::process::{AgentShellMode, OciSandboxRunner};
@@ -30,7 +32,7 @@ use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
 use crate::ApplicationBehaviorFactory;
-use crate::agent::{ReviewingPipeline, RuntimeInstallError};
+use crate::agent::{Resumes, ReviewingPipeline, RuntimeInstallError};
 use crate::code_graph::CodeGraphService;
 use crate::workspace::WorkspaceService;
 
@@ -287,6 +289,15 @@ pub async fn bootstrap_daemon_runtime(
                 .filter(|graph| !graph.is_same(&code_graph)),
         )
         .collect();
+    // WHY only with `execution_home`: checkpoints hold whole conversations;
+    // only the real daemon writes them under the user's home.
+    let checkpoints = config
+        .execution_home
+        .as_ref()
+        .map(|home| Arc::new(FileCheckpointStore::for_project(home, &config.project_root)));
+    let resumes = checkpoints.clone().map_or_else(Resumes::default, |store| {
+        Resumes::new(store as Arc<dyn CheckpointStore>, repository.clone())
+    });
     let behaviors = create_behavior_factory(
         backend,
         repository.clone(),
@@ -294,7 +305,10 @@ pub async fn bootstrap_daemon_runtime(
         config,
         profiles,
         task_graph,
-        change_check,
+        WorkerServices {
+            change_check,
+            resumes,
+        },
     );
     reviewing.install(behaviors.clone(), behaviors.reviews(), behaviors.disputes());
     let workspaces = WorkspaceService::new(repository);
@@ -306,6 +320,10 @@ pub async fn bootstrap_daemon_runtime(
         clear_leftover_snapshots(&store).await;
         let tasks = FileTaskRecordStore::for_project(home, &config.project_root);
         let previous = previous_tasks(&tasks, FINISHED_TASKS_KEPT).await;
+        if let Some(checkpoints) = &checkpoints {
+            clear_stale_checkpoints(checkpoints.as_ref(), &previous).await;
+            runtime = runtime.with_checkpoint_store(checkpoints.clone());
+        }
         runtime = runtime
             .with_execution_store(Arc::new(store))
             .with_task_store(Arc::new(tasks))
@@ -423,6 +441,14 @@ async fn create_default_backend(
     }
 }
 
+/// What code workers get beyond their model and repository.
+struct WorkerServices {
+    /// Compiles their edits on demand, when a warm slot exists.
+    change_check: Option<Arc<dyn ChangeCheck>>,
+    /// Their checkpoints, and the ones retries resume.
+    resumes: Resumes,
+}
+
 fn create_behavior_factory(
     backend: Arc<dyn SamplingBackend>,
     repository: Arc<dyn Repository>,
@@ -430,7 +456,7 @@ fn create_behavior_factory(
     config: &ResolvedDaemonConfig,
     profiles: HashMap<String, AgentProfile>,
     code_graph: Option<CodeGraphService>,
-    change_check: Option<Arc<dyn ChangeCheck>>,
+    workers: WorkerServices,
 ) -> Arc<ApplicationBehaviorFactory> {
     let mut factory = ApplicationBehaviorFactory::with_profiles_and_context(
         backend,
@@ -440,8 +466,9 @@ fn create_behavior_factory(
         config.llm_api_key.clone(),
         config.context_window,
         profiles,
-    );
-    if let Some(checker) = change_check {
+    )
+    .with_resumes(workers.resumes);
+    if let Some(checker) = workers.change_check {
         factory = factory.with_change_check(checker);
     }
     Arc::new(match code_graph {
@@ -503,6 +530,39 @@ async fn clear_leftover_snapshots(store: &FileExecutionStore) {
         directory = %store.root().display(),
         "removed the agent snapshots a previous daemon run left; their tasks return as interrupted"
     );
+}
+
+/// Remove every worker checkpoint no retry can resume: one is kept only
+/// while its task is unfinished (it returns as interrupted now) or ended
+/// interrupted and has not been retried.
+async fn clear_stale_checkpoints(
+    store: &FileCheckpointStore,
+    previous: &[koteli_core::execution::TaskRecord],
+) {
+    use koteli_core::runtime::{AttemptOutcome, FailureKind};
+    let resumable = |task_id| {
+        previous.iter().any(|record| {
+            record.task.id == task_id
+                && (!record.task.state.is_terminal()
+                    || record.timing.as_ref().is_some_and(|timing| {
+                        timing.attempts.last().is_some_and(|attempt| {
+                            attempt.outcome == AttemptOutcome::Failed(FailureKind::Interrupted)
+                        })
+                    }))
+        })
+    };
+    let ids = match store.task_ids().await {
+        Ok(ids) => ids,
+        Err(error) => {
+            warn!(%error, "could not list worker checkpoints");
+            return;
+        }
+    };
+    for task_id in ids.into_iter().filter(|task_id| !resumable(*task_id)) {
+        if let Err(error) = store.remove(task_id).await {
+            warn!(task = %task_id, %error, "could not remove a stale worker checkpoint");
+        }
+    }
 }
 
 /// Finished tasks a project keeps across restarts, newest first.
@@ -676,6 +736,111 @@ mod tests {
         assert_eq!(
             again.timing.unwrap().attempts[0].failure.as_deref(),
             Some("interrupted")
+        );
+    }
+
+    #[tokio::test]
+    async fn retrying_an_interrupted_task_resumes_it_unless_its_files_moved_on() {
+        use koteli_core::execution::{
+            CHECKPOINT_VERSION, CheckpointFile, CheckpointStore, TaskRecord, TaskRecordStore,
+            WorkerCheckpoint,
+        };
+        use koteli_core::repository::content_hash;
+        use koteli_shared::task::TaskState;
+
+        let (project_root, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::create_dir_all(project_root.path().join("src")).unwrap();
+        std::fs::write(project_root.path().join("src/lib.rs"), b"pub fn old() {}\n").unwrap();
+        std::fs::write(
+            project_root.path().join("src/other.rs"),
+            b"pub fn other() {}\n",
+        )
+        .unwrap();
+        let mut config = resolve_daemon_config(
+            DaemonConfigOverrides::default(),
+            DaemonFileConfig::default(),
+            project_root.path().to_path_buf(),
+        )
+        .unwrap();
+        config.execution_home = Some(home.path().to_path_buf());
+        let records = FileTaskRecordStore::for_project(home.path(), &config.project_root);
+        let checkpoints = FileCheckpointStore::for_project(home.path(), &config.project_root);
+        // Two tasks a stopped daemon left mid-attempt, each with a checkpoint.
+        let mut interrupted = Vec::new();
+        for path in ["src/lib.rs", "src/other.rs"] {
+            let mut task = crate::daemon::build_task(crate::daemon::TaskRequest::new(
+                "change it",
+                [path],
+                "implement",
+            ))
+            .unwrap();
+            task.state = TaskState::Running;
+            records.save(&TaskRecord::new(task.clone())).await.unwrap();
+            let original = std::fs::read(project_root.path().join(path)).unwrap();
+            checkpoints
+                .save(&WorkerCheckpoint {
+                    checkpoint_version: CHECKPOINT_VERSION,
+                    task_id: task.id,
+                    saved_at: chrono::Utc::now(),
+                    turns: 1,
+                    tokens_spent: 10,
+                    messages: vec![koteli_core::model::Message::user("change it")],
+                    files: vec![CheckpointFile {
+                        path: path.into(),
+                        old_hash: Some(content_hash(&original)),
+                        content: "pub fn changed() {}\n".into(),
+                    }],
+                    handed_off: Vec::new(),
+                })
+                .await
+                .unwrap();
+            interrupted.push(task.id);
+        }
+        // Someone commits to the second task's file after the stop.
+        std::fs::write(
+            project_root.path().join("src/other.rs"),
+            b"pub fn moved() {}\n",
+        )
+        .unwrap();
+        // A checkpoint whose task left no record cannot be resumed.
+        let orphan = koteli_shared::id::TaskId::new();
+        checkpoints
+            .save(&WorkerCheckpoint {
+                task_id: orphan,
+                ..checkpoints.load(interrupted[0]).await.unwrap().unwrap()
+            })
+            .await
+            .unwrap();
+
+        let runtime = bootstrap_daemon_runtime(&config).await.unwrap();
+        let application = runtime.application();
+        let tasks = application.tasks();
+        let still_there = checkpoints.task_ids().await.unwrap();
+        let resumed = tasks.retry_task_with(interrupted[0], false).await;
+        let restarted = tasks.retry_task_with(interrupted[1], false).await;
+        runtime.shutdown().await.unwrap();
+
+        assert_eq!(
+            still_there.len(),
+            2,
+            "interrupted tasks keep their checkpoints"
+        );
+        assert!(
+            !still_there.contains(&orphan),
+            "the orphan was removed at start"
+        );
+        assert_eq!(
+            resumed.unwrap().resume.as_deref(),
+            Some("resuming from turn 1 with 1 restored file")
+        );
+        assert_eq!(
+            restarted.unwrap().resume.as_deref(),
+            Some("starting over: src/other.rs changed since the interruption")
+        );
+        let left = checkpoints.task_ids().await.unwrap();
+        assert!(
+            !left.contains(&interrupted[0]) && !left.contains(&interrupted[1]),
+            "both originals' checkpoints are used up: {left:?}"
         );
     }
 

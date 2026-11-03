@@ -22,7 +22,16 @@ pub trait TaskGateway: Send {
     async fn list_tasks(&mut self) -> CliResult<Vec<TaskSummary>>;
     async fn get_task(&mut self, task_id: &TaskId) -> CliResult<TaskSummary>;
     async fn cancel_task(&mut self, task_id: &TaskId) -> CliResult<()>;
-    async fn retry_task(&mut self, task_id: &TaskId) -> CliResult<TaskId>;
+    /// Retry `task_id`; an interrupted one resumes unless `fresh`.
+    async fn retry_task(&mut self, task_id: &TaskId, fresh: bool) -> CliResult<Retry>;
+}
+
+/// A retry's new task, and what it does with an interrupted attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Retry {
+    pub new_task_id: TaskId,
+    /// For the user: resuming, or why it starts over.
+    pub resume: Option<String>,
 }
 
 #[async_trait]

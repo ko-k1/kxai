@@ -3,8 +3,8 @@
 use koteli_application::daemon::{DaemonApplication, DaemonApplicationError, parse_task_id};
 use koteli_protocol::{
     AgentIdParams, AgentKilledResult, AgentSteerParams, AuthenticateResult, GraphNodeParams,
-    RequestEnvelope, ResponseEnvelope, RpcMethod, TaskCancelledResult, TaskIdParams,
-    TaskRetriedResult,
+    RequestEnvelope, ResponseEnvelope, RetryTaskParams, RpcMethod, TaskCancelledResult,
+    TaskIdParams, TaskRetriedResult,
 };
 use koteli_shared::id::{AgentId, TaskId};
 
@@ -112,12 +112,16 @@ async fn retry_task(request: &RequestEnvelope, state: &DaemonApplication) -> Res
         Ok(task_id) => task_id,
         Err(reply) => return *reply,
     };
-    match state.tasks().retry_task(task_id).await {
-        Ok(new_task_id) => serialized_response(
+    // WHY lenient: older clients send only `task_id`, which `task_id`
+    // already checked.
+    let fresh = parse_params::<RetryTaskParams>(request).is_ok_and(|params| params.fresh);
+    match state.tasks().retry_task_with(task_id, fresh).await {
+        Ok(retried) => serialized_response(
             request.id,
             TaskRetriedResult {
                 retried: task_id.to_string(),
-                new_task_id: new_task_id.to_string(),
+                new_task_id: retried.task_id.to_string(),
+                resume: retried.resume,
             },
         ),
         Err(error) => service_error_response(request.id, error),
