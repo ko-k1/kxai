@@ -148,8 +148,15 @@ and decides nothing from it:
 `koteli-cli task status` shows a `Queued` row and one row per attempt. An
 attempt whose agent was offered `check_change` also says how many checks it
 ran and how many passed or found compile errors (`change_checks`), the data
-that shows whether checking early saves failed tasks. `kotelid` keeps a
-finished task's timing across restarts; other daemons keep it in memory.
+that shows whether checking early saves failed tasks. Each attempt also says
+what it spent on models (`usage`): the agent's model, calls, and tool calls;
+input tokens (cached and cache-write tokens included), output and reasoning
+tokens; the first call's input tokens, about what the harness sends before
+any work; and what the policy gateway and the independent review spent. A
+failed attempt keeps its usage too. This is the record cost per task is
+measured from ([plan](../../.agents/plans/2026-10-30-cost-per-task.md));
+prices are not applied yet. `kotelid` keeps a finished task's timing across
+restarts; other daemons keep it in memory.
 
 ## Verification
 
@@ -160,7 +167,8 @@ Current coverage includes:
 - dependency release/failure and generated DAG/property tests;
 - runtime lag, timeout, deadline, cancellation, and shutdown tests;
 - per-attempt timing for committed, retried, failed, cancelled, and
-  timed-out attempts;
+  timed-out attempts, and per-attempt model usage, a failed attempt's and a
+  review's included;
 - capability-scoped repository and worker-context tests;
 - daemon/client task-operation compatibility tests.
 

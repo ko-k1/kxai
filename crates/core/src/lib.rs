@@ -22,6 +22,7 @@ pub mod task_policy;
 pub mod task_risk;
 pub mod tool;
 pub mod tool_loop;
+pub mod usage;
 pub mod validation;
 pub mod verification;
 pub mod workflow;

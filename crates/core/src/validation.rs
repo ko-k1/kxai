@@ -35,6 +35,10 @@ pub struct CheckRun {
     /// The check was stopped at its time limit: its status says nothing
     /// about the change itself.
     pub timed_out: bool,
+    /// The tokens the check spent asking a model, as an independent review
+    /// does; `None` for checks that ask none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_tokens: Option<u64>,
 }
 
 impl CheckRun {
@@ -44,7 +48,14 @@ impl CheckRun {
             // Saturates only past half a billion years.
             duration_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
             timed_out,
+            model_tokens: None,
         }
+    }
+
+    /// This run, having spent `tokens` asking a model.
+    pub fn with_model_tokens(mut self, tokens: u64) -> Self {
+        self.model_tokens = Some(tokens);
+        self
     }
 }
 

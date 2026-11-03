@@ -41,6 +41,12 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Each task attempt records what it spent on models**: the model, model and tool calls, input
+  (cached and cache-write included), output and reasoning tokens, the first call's input (the
+  harness's fixed payload), and the policy gateway's and the independent review's tokens. A failed
+  attempt keeps its usage too. Task records, `task.list`/`task.get` (an optional `usage` per attempt),
+  and `koteli-cli task status` carry it; older records and daemons simply have none. A check that asks
+  a model records its tokens on its `CheckRun` (`model_tokens`).
 - **A delegation resumes a task a provider outage failed**: `run_coding_task` waits 30 s, 60 s, then 60 s
   and resubmits the task as a retry from its checkpoint, instead of handing the failure to the chat model,
   which cannot run `task retry` and delegated the work again from nothing. Only a task that did not split,

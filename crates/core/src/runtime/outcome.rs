@@ -87,7 +87,8 @@ impl Runtime {
         self.dispatch_pending().await;
     }
 
-    /// Record how long the agent of `task_id`'s running attempt ran.
+    /// Record how long the agent of `task_id`'s running attempt ran and what
+    /// it spent.
     async fn record_agent_run(&self, task_id: TaskId, run: AgentRun) {
         if let Some(attempt) = self
             .task_timing
@@ -98,6 +99,7 @@ impl Runtime {
         {
             attempt.agent = Some(run.elapsed);
             attempt.human_wait = run.human_wait;
+            attempt.usage = Some(run.usage);
         }
     }
 
@@ -130,6 +132,16 @@ impl Runtime {
             .and_then(TaskTiming::running)
         {
             attempt.workflow = Some(elapsed);
+            let review_tokens = checks
+                .iter()
+                .filter_map(|check| check.run.and_then(|run| run.model_tokens))
+                .fold(0u64, u64::saturating_add);
+            if review_tokens > 0 {
+                attempt
+                    .usage
+                    .get_or_insert_with(Default::default)
+                    .review_tokens = review_tokens;
+            }
             attempt.checks = checks;
         }
     }

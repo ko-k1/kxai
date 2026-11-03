@@ -18,7 +18,8 @@ use koteli_core::model::{Conversation, Message, SamplingBackend};
 use koteli_core::repository::Repository;
 use koteli_core::review::{self, Verdict};
 use koteli_core::validation::{
-    ValidationPipeline, ValidationReport, ValidationResult, ValidationStatus, WorkspaceView,
+    CheckRun, ValidationPipeline, ValidationReport, ValidationResult, ValidationStatus,
+    WorkspaceView,
 };
 use koteli_shared::context::truncate_chars;
 use koteli_shared::error::SystemError;
@@ -216,16 +217,20 @@ impl ReviewingPipeline {
         };
         let (disputes, notes) =
             dispute::ground(installed.disputes.take(task.id), workspace.changes());
+        let started = std::time::Instant::now();
         let (answer, tokens) = self
             .ask(workspace, task, model.backend.as_ref(), &disputes)
             .await;
         installed.spend.add(task.id, tokens);
+        // WHY on the check: the runtime records the attempt's usage from the
+        // checks it ran, so the last attempt's review is counted too.
+        let run = CheckRun::new(started.elapsed(), false).with_model_tokens(tokens);
         let findings = match answer.and_then(|answer| {
             review::parse(&answer, &checks_for(task))
                 .map_err(|error| review::skipped(format!("the reviewer's {error}")))
         }) {
             Ok(findings) => review::ground(findings, workspace.changes()),
-            Err(skipped) => return (with_notes(skipped, &notes), None),
+            Err(skipped) => return (with_notes(skipped, &notes).with_run(run), None),
         };
         let (findings, contests) = dispute::contest(findings, &disputes);
         installed.disputes.record_unmet(
@@ -243,7 +248,7 @@ impl ReviewingPipeline {
             let message = result.message.take().unwrap_or_default();
             result.message = Some(format!("{message}; reviewed by {}", model.label));
         }
-        (result, dispute::check(&contests))
+        (result.with_run(run), dispute::check(&contests))
     }
 
     /// The reviewer's answer, or the skipped check when it gave none, and
@@ -638,10 +643,15 @@ mod tests {
             model.tokens = 1_500;
             let (pipeline, _, spend) = spending(model);
 
-            pipeline
+            let first = pipeline
                 .validate(&changed, &session_task, &WaitClock::default())
                 .await
                 .unwrap();
+            assert_eq!(
+                review_of(&first).and_then(|review| review.run?.model_tokens),
+                Some(1_500),
+                "the check carries what it spent: {answer}"
+            );
             pipeline
                 .validate(&changed, &session_task, &WaitClock::default())
                 .await

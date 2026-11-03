@@ -1,5 +1,7 @@
 # Cost per task measurement — minimal spec
 
+Status: in progress (C1 built; C2 next) — 2026-11-03
+
 Purpose: make it possible to measure what an orchestrated agent task costs
 in koteli itself. Comparisons of coding-agent harnesses keep finding that
 harness differences show up in cost per task before they show up in pass
@@ -68,3 +70,49 @@ They set the order of magnitude only. Decisions for koteli use its own logs.
 Wanted before v1 release work begins, so cost regressions are visible from
 the first release onward. Tracked as a known issue (see the issue linking
 this plan).
+
+## Decisions (agreed 2026-11-03)
+
+1. Log location: finished tasks keep their usage in their task record
+   (`task status`), and each finished task also appends one JSONL line to
+   `~/.koteli/runtime/<project-hash>/usage.jsonl`, so aggregation is not
+   capped at the 200 kept records.
+2. Sub-tasks: each task records its own usage; aggregates count root tasks
+   with their descendants' usage added, so solved-task metrics count each
+   delegation once.
+3. Prices: a user-config `[prices]` table (per-million rates per model and
+   an `as_of` date). Cost is computed when read, never stored; a model with
+   no price reads "unpriced", never $0. No vendor prices in code
+   (`docs/operations/model-router.md`).
+
+## Slices (one PR each)
+
+| Slice | Builds | Verified by |
+|---|---|---|
+| C1 | Per-attempt usage: model, calls, tool calls, input/output/cached/cache-write/reasoning tokens, first call's input tokens, gateway and review tokens; kept in task records, on the wire, in `task status` | core, application, protocol, cli tests |
+| C2 | `[prices]` config and cost per attempt and task in `task status` | config and format tests |
+| C3 | `usage.jsonl` per finished task and `koteli-cli task cost` (mean/median cost per task, cost and tokens per solved task, cache hit rate, fixed-payload share) | store and aggregate tests |
+
+## C1 plan: record usage per attempt
+
+- `koteli_core::usage`: `AttemptUsage` (serde) and `UsageTally`, a shared
+  per-attempt sum the `Mailbox` carries like its `WaitClock`, so the runtime
+  reads it on a failed attempt too.
+- Worker: its loop observer adds each response's provider usage and tool
+  calls; a call without provider usage counts as estimated.
+- `Authorized` (application factory) adds the attempt's gateway tokens.
+- Review: the `Review` check's `CheckRun` carries the tokens it spent, so the
+  last attempt's review is counted where it ran.
+- `AttemptTiming.usage: Option<AttemptUsage>` — optional, so v1 records
+  without it still read and older builds ignore it (no version bump).
+- Wire: `TaskAttempt.usage` (optional); `task status` prints a usage line
+  per attempt.
+
+## Progress log
+
+- 2026-11-03: decisions agreed; C1 started.
+- 2026-11-03: C1 built. Usage reaches the runtime through the mailbox
+  tally, so failed attempts keep theirs; review tokens ride on the Review
+  check's `CheckRun`. Not covered: an attempt a daemon stop interrupted
+  (its restored timing has no usage), and the policy gateway's tokens when
+  behavior creation fails before an agent runs. Next: C2.

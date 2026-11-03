@@ -8,6 +8,7 @@ use koteli_core::event::EventBus;
 use koteli_core::execution::{CHECKPOINT_VERSION, CheckpointFile, WorkerCheckpoint};
 use koteli_core::tool::{ToolCall, ToolDef, ToolResult};
 use koteli_core::tool_loop::{ToolDecision, ToolLoopObserver, tool_result_message};
+use koteli_core::usage::UsageTally;
 use koteli_shared::event::{AgentMessageRole, Event};
 use koteli_shared::id::{AgentId, TaskId};
 use tracing::{info, warn};
@@ -27,6 +28,8 @@ pub struct WorkerLoopObserver {
     turns: u32,
     /// Tokens an interrupted attempt spent before this one resumed it.
     earlier_tokens: u64,
+    /// The attempt's usage the runtime records, and the model it goes to.
+    usage: Option<(UsageTally, String)>,
 }
 
 impl WorkerLoopObserver {
@@ -46,7 +49,14 @@ impl WorkerLoopObserver {
             checkpoints: None,
             turns: 0,
             earlier_tokens: 0,
+            usage: None,
         }
+    }
+
+    /// Add each model call, as a call to `model`, to `usage`.
+    pub(super) fn with_usage(mut self, usage: UsageTally, model: String) -> Self {
+        self.usage = Some((usage, model));
+        self
     }
 
     /// Save a checkpoint through `checkpoints` after each completed turn,
@@ -92,6 +102,14 @@ impl ToolLoopObserver for WorkerLoopObserver {
     }
 
     async fn on_model_response(&mut self, response: &ChatResponse) {
+        if let Some((tally, model)) = &self.usage {
+            let usage = response
+                .telemetry
+                .as_ref()
+                .map(|telemetry| telemetry.usage.clone())
+                .unwrap_or_default();
+            tally.add_call(model, &usage, response.tool_calls.len());
+        }
         if let Some(telemetry) = &response.telemetry {
             let _ = self
                 .bus
