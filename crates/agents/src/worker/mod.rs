@@ -199,6 +199,7 @@ impl AgentBehavior for CodeWorkerAgent {
             latency_ms,
             model: self.context.model_name.clone(),
             snapshot_id: snapshot.id,
+            change_checks: None,
         })
     }
 }

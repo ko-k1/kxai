@@ -544,6 +544,7 @@ mod tests {
                 latency_ms: 1,
                 model: "test".into(),
                 snapshot_id: SnapshotId::new(),
+                change_checks: None,
             })
         }
     }
@@ -1558,6 +1559,74 @@ mod tests {
         (event_bus, runtime)
     }
 
+    /// Completes at once, reporting that it checked its change twice.
+    struct CheckingFactory;
+
+    #[async_trait]
+    impl BehaviorFactory for CheckingFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            struct Checking(TaskId, AgentId);
+            #[async_trait]
+            impl AgentBehavior for Checking {
+                async fn execute(
+                    &self,
+                    _mailbox: &mut Mailbox,
+                    _bus: &EventBus,
+                ) -> Result<AgentOutput, SystemError> {
+                    Ok(AgentOutput {
+                        task_id: self.0,
+                        agent_id: self.1,
+                        changes: Vec::new(),
+                        reasoning: String::new(),
+                        token_usage: 1,
+                        latency_ms: 1,
+                        model: "test".into(),
+                        snapshot_id: SnapshotId::new(),
+                        change_checks: Some(crate::agent::ChangeCheckUse {
+                            calls: 2,
+                            passed: 1,
+                            failed: 1,
+                        }),
+                    })
+                }
+            }
+            Ok(Box::new(Checking(task.id, agent_id)))
+        }
+    }
+
+    #[tokio::test]
+    async fn an_attempt_keeps_how_its_agent_checked_its_change() {
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(CheckingFactory),
+        );
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let task = task();
+        let task_id = task.id;
+
+        api.submit_task(task).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Merged).await;
+        let snapshot = api.snapshot().await.unwrap();
+        stop_runtime(&api, handle).await;
+
+        let attempt = &snapshot.timing(task_id).unwrap().attempts[0];
+        assert_eq!(
+            attempt.change_checks,
+            Some(crate::agent::ChangeCheckUse {
+                calls: 2,
+                passed: 1,
+                failed: 1
+            })
+        );
+    }
+
     #[tokio::test]
     async fn a_finished_task_leaves_no_record() {
         let store = Arc::new(RecordingTaskStore::default());
@@ -1991,6 +2060,7 @@ mod tests {
                     latency_ms: 1,
                     model: "test".into(),
                     snapshot_id: SnapshotId::new(),
+                    change_checks: None,
                 }),
             }
         }
@@ -2200,6 +2270,7 @@ mod tests {
                 latency_ms: 1,
                 model: "test".into(),
                 snapshot_id: SnapshotId::new(),
+                change_checks: None,
             })
         }
     }

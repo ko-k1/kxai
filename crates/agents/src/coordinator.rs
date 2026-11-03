@@ -385,6 +385,7 @@ impl CoordinatorAgent {
             latency_ms: 0,
             model: String::new(),
             snapshot_id: koteli_shared::id::SnapshotId::new(),
+            change_checks: None,
         })
     }
 }

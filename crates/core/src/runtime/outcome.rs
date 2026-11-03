@@ -1,6 +1,7 @@
 //! Agent outcome handling: completion, commit, failure and invariant breaches.
 
 use super::*;
+use crate::agent::ChangeCheckUse;
 use crate::verification::assess;
 
 impl Runtime {
@@ -9,6 +10,8 @@ impl Runtime {
         let result = match outcome {
             RuntimeOutcome::AgentCompleted { output, run } => {
                 self.record_agent_run(output.task_id, run).await;
+                self.record_change_checks(output.task_id, output.change_checks)
+                    .await;
                 self.finish_agent(output.agent_id, LifecycleState::Completed)
                     .await;
                 self.handle_agent_completed(output).await
@@ -95,6 +98,19 @@ impl Runtime {
         {
             attempt.agent = Some(run.elapsed);
             attempt.human_wait = run.human_wait;
+        }
+    }
+
+    /// Record how `task_id`'s running attempt used `check_change`.
+    async fn record_change_checks(&self, task_id: TaskId, used: Option<ChangeCheckUse>) {
+        if let Some(attempt) = self
+            .task_timing
+            .write()
+            .await
+            .get_mut(&task_id)
+            .and_then(TaskTiming::running)
+        {
+            attempt.change_checks = used;
         }
     }
 

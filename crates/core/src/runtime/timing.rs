@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use koteli_shared::error::{SystemError, TaskError};
 
+use crate::agent::ChangeCheckUse;
 use crate::validation::ValidationResult;
 
 /// One task's queue wait and attempts.
@@ -32,6 +33,9 @@ pub struct AttemptTiming {
     pub checks: Vec<ValidationResult>,
     /// How the attempt ended, or `Running` while it has not.
     pub outcome: AttemptOutcome,
+    /// How the agent used `check_change`; `None` when it was not offered
+    /// the tool or did not finish.
+    pub change_checks: Option<ChangeCheckUse>,
 }
 
 /// How an attempt ended.
@@ -101,6 +105,7 @@ impl TaskTiming {
                     workflow: None,
                     checks: Vec::new(),
                     outcome: AttemptOutcome::Failed(FailureKind::Interrupted),
+                    change_checks: None,
                 })
                 .into_iter()
                 .collect(),
@@ -119,6 +124,7 @@ impl TaskTiming {
             workflow: None,
             checks: Vec::new(),
             outcome: AttemptOutcome::Running,
+            change_checks: None,
         });
     }
 

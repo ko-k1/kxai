@@ -12,7 +12,8 @@ use koteli_core::task_risk;
 use koteli_core::validation::{ValidationResult, ValidationStatus};
 use koteli_core::verification::assess;
 use koteli_protocol::{
-    TaskAttempt as WireAttempt, TaskCheckRun as WireCheckRun, TaskTiming as WireTiming,
+    TaskAttempt as WireAttempt, TaskChangeChecks as WireChangeChecks, TaskCheckRun as WireCheckRun,
+    TaskTiming as WireTiming,
 };
 use koteli_protocol::{TaskCheck, TaskPlan, TaskSummary};
 use koteli_shared::id::TaskId;
@@ -425,6 +426,11 @@ fn task_attempt(attempt: &AttemptTiming) -> WireAttempt {
                 timed_out: check.timed_out(),
             })
             .collect(),
+        change_checks: attempt.change_checks.map(|used| WireChangeChecks {
+            calls: used.calls,
+            passed: used.passed,
+            failed: used.failed,
+        }),
     }
 }
 
@@ -726,6 +732,7 @@ mod tests {
                         ),
                     ],
                     outcome: AttemptOutcome::Retried,
+                    change_checks: None,
                 },
                 AttemptTiming {
                     agent: Some(Duration::from_secs(2)),
@@ -733,6 +740,11 @@ mod tests {
                     workflow: None,
                     checks: Vec::new(),
                     outcome: AttemptOutcome::Failed(FailureKind::Deadline),
+                    change_checks: Some(koteli_core::agent::ChangeCheckUse {
+                        calls: 2,
+                        passed: 1,
+                        failed: 1,
+                    }),
                 },
             ],
         };
@@ -757,5 +769,14 @@ mod tests {
         assert_eq!(failed.outcome, "failed");
         assert_eq!(failed.failure.as_deref(), Some("deadline"));
         assert_eq!(failed.human_wait_ms, 1_000);
+        assert_eq!(retried.change_checks, None);
+        assert_eq!(
+            failed.change_checks,
+            Some(WireChangeChecks {
+                calls: 2,
+                passed: 1,
+                failed: 1
+            })
+        );
     }
 }

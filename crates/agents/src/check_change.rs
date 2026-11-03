@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
+use koteli_core::agent::ChangeCheckUse;
 use koteli_core::repository::WorkspaceRepository;
 use koteli_core::tool::{Tool, ToolDef, ToolResult};
 use koteli_core::validation::{ChangeCheck, ValidationResult, ValidationStatus, WorkspaceView};
@@ -29,6 +30,7 @@ pub struct CheckChange {
     workspace: Arc<WorkspaceRepository>,
     task: Task,
     calls: AtomicUsize,
+    used: std::sync::Mutex<ChangeCheckUse>,
 }
 
 impl CheckChange {
@@ -43,6 +45,30 @@ impl CheckChange {
             workspace,
             task,
             calls: AtomicUsize::new(0),
+            used: std::sync::Mutex::new(ChangeCheckUse::default()),
+        }
+    }
+
+    /// How this attempt used the tool so far.
+    pub fn used(&self) -> ChangeCheckUse {
+        *self
+            .used
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn count(&self, result: &ValidationResult) {
+        let mut used = self
+            .used
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        used.calls += 1;
+        match result.status {
+            ValidationStatus::Passed => used.passed += 1,
+            // WHY only with a run: a refusal built nothing, so it found no
+            // compile error.
+            ValidationStatus::Failed if result.run.is_some() => used.failed += 1,
+            _ => {}
         }
     }
 }
@@ -83,7 +109,10 @@ impl Tool for CheckChange {
             Err(error) => return ToolResult::Error(format!("check_change error: {error}")),
         };
         match self.checker.check_change(&workspace, &self.task).await {
-            Ok(result) => ToolResult::Text(render(&result)),
+            Ok(result) => {
+                self.count(&result);
+                ToolResult::Text(render(&result))
+            }
             Err(error) => ToolResult::Error(format!("check_change error: {error}")),
         }
     }
@@ -254,6 +283,32 @@ mod tests {
 
         assert!(matches!(tool.call(json!({})).await, ToolResult::Error(_)));
         assert_eq!(recorder.seen.lock().unwrap().len(), MAX_CHECKS_PER_ATTEMPT);
+    }
+
+    #[tokio::test]
+    async fn each_check_is_counted_by_what_it_found() {
+        let failed = ValidationResult::failed("TypeCheck", true, "error").with_run(CheckRun {
+            duration_ms: 10,
+            timed_out: false,
+        });
+        let (tool, _, workspace) = setup(failed).await;
+        assert_eq!(tool.used(), ChangeCheckUse::default());
+        workspace
+            .write_file(Path::new("src/lib.rs"), b"new")
+            .await
+            .unwrap();
+
+        text(tool.call(json!({})).await);
+        text(tool.call(json!({})).await);
+
+        assert_eq!(
+            tool.used(),
+            ChangeCheckUse {
+                calls: 2,
+                passed: 0,
+                failed: 2
+            }
+        );
     }
 
     #[test]
