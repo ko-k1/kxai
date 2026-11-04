@@ -13,6 +13,7 @@ mod stream;
 mod usage;
 
 pub use self::chat::SamplingChatBackend;
+pub use self::http::RetryPolicy;
 pub use self::offline::OfflineBackend;
 pub use koteli_core::model::{
     Conversation, ImageInput, Message, MessageRole, Response, SamplingBackend,

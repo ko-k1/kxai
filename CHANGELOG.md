@@ -18,6 +18,10 @@
   out of `apps/` and `crates/client`.
 
 ### Changed
+- **A provider with a fallback gives up quickly**: in a fallback chain, every profile but the last
+  retries a failed call once, within 5 s and without waiting out a longer `Retry-After`, so a dead
+  provider costs about 2 s before the fallback answers instead of up to 2 minutes (seen live: 41 s
+  down to 2 s). The chain's last profile and profiles without a fallback keep the full retries.
 - **A fallback profile also takes over a partly streamed answer**: the stream announces each fallback
   as a retry notice, with `reset_partial` when part of the failed answer already streamed, so chat
   clients discard that part before the fallback's answer arrives. Before, a call that had streamed

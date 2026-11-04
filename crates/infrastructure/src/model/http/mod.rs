@@ -53,6 +53,25 @@ impl ResponseBodyBudget {
     }
 }
 
+/// How many attempts a provider call gets, and how long its retries may
+/// sleep in all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RetryPolicy {
+    /// Attempts, the first included; held to `1..=MAX_ATTEMPTS`.
+    pub max_attempts: usize,
+    /// Past this, a retry that would sleep longer gives up instead.
+    pub sleep_budget: Duration,
+}
+
+impl Default for RetryPolicy {
+    fn default() -> Self {
+        Self {
+            max_attempts: MAX_ATTEMPTS,
+            sleep_budget: RETRY_SLEEP_BUDGET,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct AttemptMetadata {
     pub count: usize,
@@ -61,6 +80,7 @@ pub struct AttemptMetadata {
 pub async fn run_with_retries<T, F, Fut>(
     provider: &str,
     model: &str,
+    retries: RetryPolicy,
     stream_tx: Option<&Sender<ChatStreamDelta>>,
     operation: F,
 ) -> Result<T, LLMError>
@@ -68,12 +88,21 @@ where
     F: FnMut(usize, Sender<ChatStreamDelta>) -> Fut,
     Fut: Future<Output = Result<T, ClassifiedProviderError>>,
 {
-    run_with_retries_and_sleep(provider, model, stream_tx, operation, tokio::time::sleep).await
+    run_with_retries_and_sleep(
+        provider,
+        model,
+        retries,
+        stream_tx,
+        operation,
+        tokio::time::sleep,
+    )
+    .await
 }
 
 async fn run_with_retries_and_sleep<T, F, Fut, S, Sleep>(
     provider: &str,
     model: &str,
+    retries: RetryPolicy,
     stream_tx: Option<&Sender<ChatStreamDelta>>,
     mut operation: F,
     mut sleep: S,
@@ -84,8 +113,9 @@ where
     S: FnMut(Duration) -> Sleep,
     Sleep: Future<Output = ()>,
 {
+    let max_attempts = retries.max_attempts.clamp(1, MAX_ATTEMPTS);
     let mut slept = Duration::ZERO;
-    for attempt in 1..=MAX_ATTEMPTS {
+    for attempt in 1..=max_attempts {
         let (attempt_tx, mut attempt_rx) = channel(koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
         let request = operation(attempt, attempt_tx);
         tokio::pin!(request);
@@ -118,18 +148,18 @@ where
         classified.error = classified
             .error
             .with_provider_context(model, request_id, attempt);
-        if !classified.retryable || attempt == MAX_ATTEMPTS {
+        if !classified.retryable || attempt == max_attempts {
             return Err(classified.error);
         }
 
         let delay = retry_delay(attempt - 1, classified.retry_after(), jitter_fraction());
-        if slept.saturating_add(delay) > RETRY_SLEEP_BUDGET {
+        if slept.saturating_add(delay) > retries.sleep_budget {
             return Err(classified.error);
         }
         slept += delay;
         let status = ChatRetryStatus {
             attempt: attempt + 1,
-            max_attempts: MAX_ATTEMPTS,
+            max_attempts,
             delay_ms: delay.as_millis().try_into().unwrap_or(u64::MAX),
             kind: classified.error.provider_kind(),
             message: retry_message(classified.error.provider_kind()).into(),
@@ -609,6 +639,7 @@ mod tests {
         let error = run_with_retries::<(), _, _>(
             "openai",
             "test-model",
+            RetryPolicy::default(),
             None,
             move |attempt, _attempt_tx| {
                 operation_attempts.fetch_add(1, Ordering::SeqCst);
@@ -683,28 +714,34 @@ mod tests {
         let client = reqwest::Client::new();
         let url = format!("http://{address}/test");
 
-        let body = run_with_retries("test", "model", None, |attempt, _attempt_tx| {
-            let client = &client;
-            let url = &url;
-            async move {
-                let response = send_once(
-                    "test",
-                    "model",
-                    Duration::from_secs(1),
-                    attempt,
-                    client.get(url),
-                )
-                .await?;
-                read_response_body_with_idle_timeout(
-                    response,
-                    "test",
-                    "model",
-                    Duration::from_secs(1),
-                )
-                .await
-                .map_err(classify_llm_error)
-            }
-        })
+        let body = run_with_retries(
+            "test",
+            "model",
+            RetryPolicy::default(),
+            None,
+            |attempt, _attempt_tx| {
+                let client = &client;
+                let url = &url;
+                async move {
+                    let response = send_once(
+                        "test",
+                        "model",
+                        Duration::from_secs(1),
+                        attempt,
+                        client.get(url),
+                    )
+                    .await?;
+                    read_response_body_with_idle_timeout(
+                        response,
+                        "test",
+                        "model",
+                        Duration::from_secs(1),
+                    )
+                    .await
+                    .map_err(classify_llm_error)
+                }
+            },
+        )
         .await
         .unwrap();
 
@@ -713,11 +750,84 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_short_policy_stops_after_its_attempts_and_its_sleep_budget() {
+        let short = RetryPolicy {
+            max_attempts: 2,
+            sleep_budget: Duration::from_secs(5),
+        };
+        let failing = |retry_after: Option<u64>, attempts: Arc<AtomicUsize>| {
+            move |_attempt, _attempt_tx| {
+                attempts.fetch_add(1, Ordering::SeqCst);
+                let mut headers = HeaderMap::new();
+                if let Some(seconds) = retry_after {
+                    headers.insert("retry-after", seconds.to_string().parse().unwrap());
+                }
+                async move {
+                    Err::<(), _>(classify_http_error(
+                        "test",
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        &headers,
+                        "down",
+                    ))
+                }
+            }
+        };
+
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let error = run_with_retries(
+            "test",
+            "model",
+            short,
+            None,
+            failing(None, attempts.clone()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(error.attempt_count(), 2);
+
+        let attempts = Arc::new(AtomicUsize::new(0));
+        run_with_retries(
+            "test",
+            "model",
+            short,
+            None,
+            failing(Some(30), attempts.clone()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            attempts.load(Ordering::SeqCst),
+            1,
+            "a Retry-After past the budget is not waited out"
+        );
+
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let none = RetryPolicy {
+            max_attempts: 0,
+            sleep_budget: Duration::ZERO,
+        };
+        run_with_retries("test", "model", none, None, failing(None, attempts.clone()))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            attempts.load(Ordering::SeqCst),
+            1,
+            "every call is tried once"
+        );
+        assert_eq!(RetryPolicy::default().max_attempts, MAX_ATTEMPTS);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn cumulative_retry_after_budget_stops_before_oversleeping() {
         let attempts = Arc::new(AtomicUsize::new(0));
         let operation_attempts = attempts.clone();
-        let error =
-            run_with_retries::<(), _, _>("test", "model", None, move |attempt, _attempt_tx| {
+        let error = run_with_retries::<(), _, _>(
+            "test",
+            "model",
+            RetryPolicy::default(),
+            None,
+            move |attempt, _attempt_tx| {
                 operation_attempts.fetch_add(1, Ordering::SeqCst);
                 async move {
                     let retry_after = if attempt == 1 {
@@ -735,9 +845,10 @@ mod tests {
                         ),
                     ))
                 }
-            })
-            .await
-            .unwrap_err();
+            },
+        )
+        .await
+        .unwrap_err();
 
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
         assert_eq!(error.attempt_count(), 2);
@@ -751,6 +862,7 @@ mod tests {
         let result = run_with_retries(
             "test",
             "model",
+            RetryPolicy::default(),
             Some(&stream_tx),
             |attempt, attempt_tx| async move {
                 if attempt == 1 {
@@ -825,9 +937,19 @@ mod tests {
         url: &str,
         timeout: Duration,
     ) -> Result<Response, LLMError> {
+        run_http_with_policy(client, url, timeout, RetryPolicy::default()).await
+    }
+
+    async fn run_http_with_policy(
+        client: &reqwest::Client,
+        url: &str,
+        timeout: Duration,
+        retries: RetryPolicy,
+    ) -> Result<Response, LLMError> {
         run_with_retries_and_sleep(
             "openai",
             "test-model",
+            retries,
             None,
             |attempt, _attempt_tx| async move {
                 send_once("openai", "test-model", timeout, attempt, client.post(url)).await

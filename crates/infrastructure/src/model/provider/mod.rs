@@ -5,7 +5,7 @@ mod factory;
 mod presets;
 
 pub use credentials::{provider_env_var_names, resolve_api_key, resolve_api_key_reference};
-pub use factory::create_backend;
+pub use factory::{create_backend, create_backend_with_retries};
 pub use presets::{
     PROVIDER_PRESETS, ProviderDefaults, provider_default_base_url, provider_default_model,
     provider_defaults, provider_needs_api_key,
