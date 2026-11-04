@@ -18,6 +18,12 @@
   out of `apps/` and `crates/client`.
 
 ### Changed
+- **A task's change commits only while the files it read still hold what it read**: a worker's
+  overlay reports the files it read and left unchanged with their hashes, and the workflow checks
+  them before validation and again right before the commit. A file that moved on or is gone fails a
+  hard, non-fatal `reads_unchanged` check, so the task is retried within its retries and the next
+  attempt is told which files to read again; before, the change committed from the older versions.
+  `WorkflowDriver::complete_task` takes a `Proposed` (changes and reads) in place of the changes.
 - **A provider with a fallback gives up quickly**: in a fallback chain, every profile but the last
   retries a failed call once, within 5 s and without waiting out a longer `Retry-After`, so a dead
   provider costs about 2 s before the fallback answers instead of up to 2 minutes (seen live: 41 s

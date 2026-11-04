@@ -5,7 +5,26 @@ use koteli_shared::id::{AgentId, CommitId, SnapshotId};
 use koteli_shared::task::{RiskAssessment, Task};
 
 use crate::message::WaitClock;
+use crate::repository::FileRead;
 use crate::validation::ValidationResult;
+
+/// What an attempt asks to commit: the changes it staged, and the files it
+/// read without changing them, which must still hold what it read.
+#[derive(Debug, Clone, Default)]
+pub struct Proposed {
+    pub changes: Vec<FileChange>,
+    pub reads: Vec<FileRead>,
+}
+
+/// `changes` from an attempt that read nothing it did not change.
+impl From<Vec<FileChange>> for Proposed {
+    fn from(changes: Vec<FileChange>) -> Self {
+        Self {
+            changes,
+            reads: Vec::new(),
+        }
+    }
+}
 
 /// `WorkflowResult` describes the outcome of completing a workflow task.
 ///
@@ -41,15 +60,16 @@ pub enum WorkflowResult {
 
 #[async_trait]
 pub trait WorkflowDriver: Send + Sync {
-    /// Validate and commit `changes`. Time the driver spends waiting for a
-    /// human (the completion gate) is marked on `waits`, which keeps it off
-    /// the task's deadline.
+    /// Validate and commit `proposed`'s changes, unless a file it read has
+    /// changed since. Time the driver spends waiting for a human (the
+    /// completion gate) is marked on `waits`, which keeps it off the task's
+    /// deadline.
     async fn complete_task(
         &self,
         task: &Task,
         agent_id: AgentId,
         based_on_snapshot: SnapshotId,
-        changes: Vec<FileChange>,
+        proposed: Proposed,
         reasoning: String,
         waits: &WaitClock,
     ) -> Result<WorkflowResult, SystemError>;

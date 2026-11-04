@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use koteli_core::repository::{Repository, WorkspaceRepository, WorkspaceTurnTransaction};
+use koteli_core::repository::{
+    Repository, WorkspaceRepository, WorkspaceTurnTransaction, content_hash,
+};
 use koteli_core::tool::TurnTransaction;
 use koteli_infrastructure::repository::FilesystemRepository;
 use koteli_shared::id::{AgentId, TaskId};
@@ -342,5 +344,60 @@ async fn a_write_without_a_read_is_based_on_the_file_at_the_write() {
     assert_eq!(
         std::fs::read(root.path().join("a.txt")).unwrap(),
         b"blind write"
+    );
+}
+
+#[tokio::test]
+async fn unstaged_reads_are_the_files_read_and_left_unchanged_at_their_last_read() {
+    let root = tempfile::tempdir().unwrap();
+    for name in [
+        "read.txt",
+        "reread.txt",
+        "written.txt",
+        "deleted.txt",
+        "copied.txt",
+    ] {
+        std::fs::write(root.path().join(name), name.as_bytes()).unwrap();
+    }
+    let (_base, workspace, _transaction) = workspace(root.path());
+
+    workspace.read_file(Path::new("read.txt")).await.unwrap();
+    workspace.read_file(Path::new("reread.txt")).await.unwrap();
+    std::fs::write(root.path().join("reread.txt"), b"newer").unwrap();
+    workspace.read_file(Path::new("reread.txt")).await.unwrap();
+    workspace.read_file(Path::new("written.txt")).await.unwrap();
+    workspace
+        .write_file(Path::new("written.txt"), b"edit")
+        .await
+        .unwrap();
+    workspace.read_file(Path::new("deleted.txt")).await.unwrap();
+    workspace
+        .delete_file(Path::new("deleted.txt"))
+        .await
+        .unwrap();
+    // Not shown to the model, and not there to read.
+    workspace
+        .read_unrecorded(Path::new("copied.txt"))
+        .await
+        .unwrap();
+    assert!(
+        workspace
+            .delete_file(Path::new("missing.txt"))
+            .await
+            .is_err()
+    );
+
+    let reads: Vec<_> = workspace
+        .unstaged_reads()
+        .unwrap()
+        .into_iter()
+        .map(|read| (read.path, read.hash))
+        .collect();
+    assert_eq!(
+        reads,
+        [
+            ("read.txt".to_owned(), content_hash(b"read.txt")),
+            ("reread.txt".to_owned(), content_hash(b"newer")),
+        ]
     );
 }

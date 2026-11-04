@@ -9,7 +9,7 @@ last_updated: 2026-09-29
 
 # Worker Agent
 
-Status: **Current file-scoped worker/coordinator behavior** as of 2026-10-28.
+Status: **Current file-scoped worker/coordinator behavior** as of 2026-11-05.
 
 ## Current Implementation
 
@@ -76,7 +76,10 @@ concrete adapters stay outside `koteli-agents`.
 - Worker write isolation is real, but stable snapshot reads are still partial:
   reads not already in the overlay fall through to the live base repository.
   Original content hashes prevent a later commit from silently overwriting a
-  concurrently modified target.
+  concurrently modified target, and the files a worker read and left
+  unchanged must still hold what it read when its change commits; otherwise
+  the attempt fails a retryable `reads_unchanged` check
+  ([consistency model](../core/consistency-model.md#current-behavior)).
 
 ## Coordinator behavior
 

@@ -10,7 +10,7 @@ reading_order: 5
 # Consistency model
 
 Status: **Current file-level behavior with Future semantic design** as of
-2026-11-04.
+2026-11-05.
 
 ## Current behavior
 
@@ -35,7 +35,18 @@ hashes. A worker returns proposed file changes, which are checked against:
 - the task's writable path/capability scope;
 - the original content hash;
 - the current base content;
-- the exact materialized workspace used for validation.
+- the exact materialized workspace used for validation;
+- the files the worker read and did not change, which must still hold the
+  version it last read.
+
+A task worker's change is checked against what it read, not only what it
+wrote: the overlay records the hash of each file read from the base, and the
+workflow compares the files the worker left unchanged with them before
+validation and again right before the commit, the second time under a lock
+every commit through the workflow holds. When one changed or is gone, the
+attempt fails a hard `reads_unchanged` check that is not fatal, so the task
+is retried within its retries; the next attempt is told which files to read
+again. Chat turns keep committing on the files they wrote.
 
 Validation runs against the proposed overlay, not an unrelated base checkout.
 A successful proposal is committed through the repository transaction path.
@@ -59,7 +70,12 @@ handled errors, not a durable cross-process transaction log.
 
 ## Current limits
 
-- fallback reads are not a stable MVCC snapshot;
+- fallback reads are not a stable MVCC snapshot: a task worker's stale reads
+  are detected at its commit and retried, not prevented;
+- a resumed worker's reads from before the restart are not checked, nor are
+  files read only by a command in its private copy;
+- a chat turn's commit, or an edit outside the daemon, can land between the
+  last read check and a task's commit;
 - a chat turn's change is checked against the last version the turn read, not
   the version its model reasoned from: a later read moves that version
   forward;

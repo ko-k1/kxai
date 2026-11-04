@@ -6,18 +6,18 @@ use koteli_core::completion_gate::{
     CompletionGate, GATE_CHECK, GateDecision, RefuseAll, needs_approval,
 };
 use koteli_core::message::WaitClock;
-use koteli_core::repository::{Repository, enforce_task_scope};
+use koteli_core::repository::{FileRead, Repository, content_hash, enforce_task_scope};
 use koteli_core::task_risk::assess_changes;
 use koteli_core::validation::{
     CheckRun, ValidationPipeline, ValidationResult, ValidationStatus, WorkspaceView,
 };
 use koteli_core::verification::assess;
-pub use koteli_core::workflow::{WorkflowDriver, WorkflowResult};
-use koteli_shared::error::SystemError;
+pub use koteli_core::workflow::{Proposed, WorkflowDriver, WorkflowResult};
+use koteli_shared::error::{RepoError, SystemError};
 use koteli_shared::event::{ChangeProposal, FileChange};
 use koteli_shared::id::{AgentId, ProposalId, SnapshotId};
 use koteli_shared::task::Task;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 use crate::repository::CapabilityEnforcer;
 
@@ -29,6 +29,11 @@ pub struct TransactionalWorkflowDriver {
     /// `true` once [`WorkflowDriver::quiesce`] closed the gate. Each commit
     /// holds a read guard for its whole duration; quiesce takes the write lock.
     commit_gate: Arc<RwLock<bool>>,
+    /// Held from the last check of a change's reads until its commit ends.
+    ///
+    /// WHY: another commit through this driver landing in between could
+    /// change a file the change was checked to have read unchanged.
+    commit_lock: Arc<Mutex<()>>,
     /// Asked before a high-risk change below `VERIFIED` commits.
     completion: Arc<dyn CompletionGate>,
 }
@@ -40,6 +45,7 @@ impl TransactionalWorkflowDriver {
             validation,
             capabilities: vec![],
             commit_gate: Arc::new(RwLock::new(false)),
+            commit_lock: Arc::new(Mutex::new(())),
             completion: Arc::new(RefuseAll),
         }
     }
@@ -54,6 +60,7 @@ impl TransactionalWorkflowDriver {
             validation,
             capabilities,
             commit_gate: Arc::new(RwLock::new(false)),
+            commit_lock: Arc::new(Mutex::new(())),
             completion: Arc::new(RefuseAll),
         }
     }
@@ -111,15 +118,28 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         task: &Task,
         agent_id: AgentId,
         based_on_snapshot: SnapshotId,
-        changes: Vec<FileChange>,
+        proposed: Proposed,
         reasoning: String,
         waits: &WaitClock,
     ) -> Result<WorkflowResult, SystemError> {
+        let Proposed { changes, reads } = proposed;
         let workspace = WorkspaceView::try_new(changes).map_err(SystemError::Repository)?;
         enforce_task_scope(task, workspace.changes(), agent_id).map_err(SystemError::Repository)?;
         let reassessed = with_changed_risk(task, workspace.changes());
         let raised_risk = reassessed.as_ref().map(|task| task.brief.risk.clone());
         let task = reassessed.as_ref().unwrap_or(task);
+        // WHY before validation too: a change made from a file that moved on
+        // is retried either way, so it need not hold the build slot first.
+        let stale = stale_reads(self.repo.as_ref(), &reads)
+            .await
+            .map_err(SystemError::Repository)?;
+        if !stale.is_empty() {
+            return Ok(WorkflowResult::ValidationFailed {
+                results: vec![stale_reads_result(&stale)],
+                is_fatal: false,
+                raised_risk,
+            });
+        }
         let report = self.validation.validate(&workspace, task, waits).await?;
         if !report.hashes_match(&workspace) {
             return Err(SystemError::Internal(
@@ -201,6 +221,8 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
             ));
         }
         let repo = self.repo_for_agent(agent_id);
+        let base = self.repo.clone();
+        let commit_lock = self.commit_lock.clone();
         // WHY: a repository commit moves originals to backups before installing
         // the new bytes. Aborting the caller between those steps would leave
         // files missing and an interrupted transaction that blocks the next
@@ -208,16 +230,35 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         // finishes; `quiesce` waits for that guard.
         let commit = tokio::spawn(async move {
             let _gate = gate;
+            let _serial = commit_lock.lock().await;
+            let stale = stale_reads(base.as_ref(), &reads)
+                .await
+                .map_err(SystemError::Repository)?;
+            if !stale.is_empty() {
+                return Ok(Err(stale));
+            }
             repo.propose_change(proposal)
                 .await
                 .map_err(SystemError::Repository)?;
             repo.commit(proposal_id)
                 .await
+                .map(Ok)
                 .map_err(SystemError::Repository)
         });
-        let commit_id = commit
+        let commit_id = match commit
             .await
-            .map_err(|error| SystemError::Internal(format!("commit task failed: {error}")))??;
+            .map_err(|error| SystemError::Internal(format!("commit task failed: {error}")))??
+        {
+            Ok(commit_id) => commit_id,
+            Err(stale) => {
+                checks.push(stale_reads_result(&stale));
+                return Ok(WorkflowResult::ValidationFailed {
+                    results: checks,
+                    is_fatal: false,
+                    raised_risk,
+                });
+            }
+        };
 
         Ok(WorkflowResult::Committed {
             commit: commit_id,
@@ -234,6 +275,50 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
                 "in-flight commit did not finish within {COMMIT_DRAIN_TIMEOUT:?} of shutdown"
             ),
         }
+    }
+}
+
+/// The name of the check that a change's reads still hold what it read.
+pub const READS_CHECK: &str = "reads_unchanged";
+
+/// At most this many stale paths are named in the check's message.
+const STALE_PATHS_SHOWN: usize = 10;
+
+/// The paths of `reads` whose file in `repo` no longer holds the version
+/// read: changed, or gone.
+async fn stale_reads(repo: &dyn Repository, reads: &[FileRead]) -> Result<Vec<String>, RepoError> {
+    let mut stale = Vec::new();
+    for read in reads {
+        match repo.read_file(std::path::Path::new(&read.path)).await {
+            Ok(content) if content_hash(&content) == read.hash => {}
+            Ok(_) | Err(RepoError::FileNotFound(_)) => stale.push(read.path.clone()),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(stale)
+}
+
+/// The failed check for `stale` paths: a hard failure the runtime retries,
+/// since a fresh attempt reads the files again.
+fn stale_reads_result(stale: &[String]) -> ValidationResult {
+    let mut named = stale
+        .iter()
+        .take(STALE_PATHS_SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if stale.len() > STALE_PATHS_SHOWN {
+        named.push_str(&format!(" and {} more", stale.len() - STALE_PATHS_SHOWN));
+    }
+    ValidationResult {
+        check_name: READS_CHECK.into(),
+        status: ValidationStatus::Failed,
+        is_hard: true,
+        message: Some(format!(
+            "files this attempt read changed before its change could commit: {named}. \
+             The change was made from their older versions; read them again."
+        )),
+        run: None,
     }
 }
 
@@ -435,7 +520,8 @@ mod tests {
                     old_hash: Some(content_hash(b"before")),
                     new_content: b"content".to_vec(),
                     change_type: ChangeType::Modify,
-                }],
+                }]
+                .into(),
                 "reason".into(),
                 &WaitClock::default(),
             )
@@ -506,7 +592,7 @@ mod tests {
                 task,
                 AgentId::new(),
                 SnapshotId::new(),
-                modify_lib(b"before", b"after"),
+                modify_lib(b"before", b"after").into(),
                 "reason".into(),
                 &WaitClock::default(),
             )
@@ -595,7 +681,7 @@ mod tests {
                 &high_risk(),
                 AgentId::new(),
                 SnapshotId::new(),
-                modify_lib(b"before", b"after"),
+                modify_lib(b"before", b"after").into(),
                 "reason".into(),
                 &waits,
             )
@@ -704,7 +790,7 @@ mod tests {
                 &broad(),
                 AgentId::new(),
                 SnapshotId::new(),
-                changes,
+                changes.into(),
                 "reason".into(),
                 &WaitClock::default(),
             )
@@ -789,7 +875,8 @@ mod tests {
                     old_hash: Some(content_hash(b"original")),
                     new_content: b"changed".to_vec(),
                     change_type: ChangeType::Modify,
-                }],
+                }]
+                .into(),
                 "reason".into(),
                 &WaitClock::default(),
             )
@@ -821,7 +908,8 @@ mod tests {
                     old_hash: Some(content_hash(b"pub fn value() -> u8 { 1 }\n")),
                     new_content: validated_content.to_vec(),
                     change_type: ChangeType::Modify,
-                }],
+                }]
+                .into(),
                 "validated overlay".into(),
                 &WaitClock::default(),
             )
@@ -852,7 +940,8 @@ mod tests {
                     old_hash: Some(content_hash(b"pub fn value() -> u8 { 1 }\n")),
                     new_content: b"pub fn value( {\n".to_vec(),
                     change_type: ChangeType::Modify,
-                }],
+                }]
+                .into(),
                 "broken overlay".into(),
                 &WaitClock::default(),
             )
@@ -884,7 +973,7 @@ mod tests {
                         &task(),
                         AgentId::new(),
                         SnapshotId::new(),
-                        modify_lib(b"before", b"after"),
+                        modify_lib(b"before", b"after").into(),
                         "reason".into(),
                         &WaitClock::default(),
                     )
@@ -928,13 +1017,178 @@ mod tests {
                 &task(),
                 AgentId::new(),
                 SnapshotId::new(),
-                modify_lib(b"before", b"after"),
+                modify_lib(b"before", b"after").into(),
                 "reason".into(),
                 &WaitClock::default(),
             )
             .await;
 
         assert!(matches!(result, Err(SystemError::Internal(_))));
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            b"before"
+        );
+    }
+
+    /// Validates as [`BaselineValidationPipeline`] does, counting its runs,
+    /// and on each run writes `during` into `repo` as another commit would.
+    struct ConcurrentWriteValidation {
+        repo: Arc<InMemoryRepository>,
+        during: Option<(&'static str, &'static [u8])>,
+        runs: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl ValidationPipeline for ConcurrentWriteValidation {
+        async fn validate(
+            &self,
+            workspace: &WorkspaceView,
+            task: &Task,
+            waits: &WaitClock,
+        ) -> Result<ValidationReport, SystemError> {
+            self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if let Some((path, content)) = self.during {
+                self.repo
+                    .write_file(Path::new(path), content)
+                    .await
+                    .unwrap();
+            }
+            BaselineValidationPipeline
+                .validate(workspace, task, waits)
+                .await
+        }
+    }
+
+    /// A repository holding `src/lib.rs` and `src/api.rs`, and a driver over
+    /// it whose validation writes `during`.
+    async fn reads_fixture(
+        during: Option<(&'static str, &'static [u8])>,
+    ) -> (
+        Arc<InMemoryRepository>,
+        Arc<ConcurrentWriteValidation>,
+        TransactionalWorkflowDriver,
+    ) {
+        let repo = Arc::new(InMemoryRepository::new());
+        repo.write_file(Path::new("src/lib.rs"), b"before")
+            .await
+            .unwrap();
+        repo.write_file(Path::new("src/api.rs"), b"api v1")
+            .await
+            .unwrap();
+        let validation = Arc::new(ConcurrentWriteValidation {
+            repo: repo.clone(),
+            during,
+            runs: Default::default(),
+        });
+        let driver = TransactionalWorkflowDriver::new(repo.clone(), validation.clone());
+        (repo, validation, driver)
+    }
+
+    fn reading(paths: &[(&str, &[u8])]) -> super::Proposed {
+        super::Proposed {
+            changes: modify_lib(b"before", b"after"),
+            reads: paths
+                .iter()
+                .map(|(path, content)| koteli_core::repository::FileRead {
+                    path: (*path).to_owned(),
+                    hash: content_hash(content),
+                })
+                .collect(),
+        }
+    }
+
+    async fn propose(
+        driver: &TransactionalWorkflowDriver,
+        proposed: super::Proposed,
+    ) -> WorkflowResult {
+        driver
+            .complete_task(
+                &task(),
+                AgentId::new(),
+                SnapshotId::new(),
+                proposed,
+                "reason".into(),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap()
+    }
+
+    /// The failed checks of `result`, by name, with whether it is fatal.
+    fn failed(result: &WorkflowResult) -> (Vec<(String, Option<String>)>, bool) {
+        match result {
+            WorkflowResult::ValidationFailed {
+                results, is_fatal, ..
+            } => (
+                results
+                    .iter()
+                    .filter(|result| result.is_failed())
+                    .map(|result| (result.check_name.clone(), result.message.clone()))
+                    .collect(),
+                *is_fatal,
+            ),
+            WorkflowResult::Committed { .. } => panic!("committed: {result:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_change_whose_reads_still_hold_commits() {
+        let (repo, _, driver) = reads_fixture(None).await;
+
+        let result = propose(&driver, reading(&[("src/api.rs", b"api v1")])).await;
+
+        assert!(
+            matches!(result, WorkflowResult::Committed { .. }),
+            "{result:?}"
+        );
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            b"after"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_change_made_from_files_that_moved_on_is_retried_unvalidated() {
+        let (repo, validation, driver) = reads_fixture(None).await;
+        repo.write_file(Path::new("src/api.rs"), b"api v2")
+            .await
+            .unwrap();
+
+        let result = propose(
+            &driver,
+            reading(&[("src/api.rs", b"api v1"), ("src/gone.rs", b"was here")]),
+        )
+        .await;
+
+        let (failed, is_fatal) = failed(&result);
+        assert!(!is_fatal, "a fresh attempt reads the files again");
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].0, super::READS_CHECK);
+        let message = failed[0].1.as_deref().unwrap();
+        assert!(message.contains("src/api.rs, src/gone.rs"), "{message}");
+        assert_eq!(validation.runs.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            b"before"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_read_file_changed_during_validation_stops_the_commit() {
+        let (repo, validation, driver) = reads_fixture(Some(("src/api.rs", b"api v2"))).await;
+
+        let result = propose(&driver, reading(&[("src/api.rs", b"api v1")])).await;
+
+        let (failed, is_fatal) = failed(&result);
+        assert!(!is_fatal);
+        assert_eq!(
+            failed
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>(),
+            [super::READS_CHECK]
+        );
+        assert_eq!(validation.runs.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(
             repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
             b"before"
