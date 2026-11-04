@@ -183,7 +183,7 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| File-level snapshot isolation | 🟡 Partial | Workers have private write overlays and original-content hashes, but uncached reads still fall through to the live base repository; stable snapshot reads/rebase are not implemented. A chat turn's change is checked against the version of the file the turn last read, so a rewrite from a stale read conflicts instead of erasing a newer edit. |
+| File-level snapshot isolation | 🟡 Partial | Workers have private write overlays and original-content hashes, but uncached reads still fall through to the live base repository; a task worker's commit fails a retryable `reads_unchanged` check when a file it read and left unchanged moved on, so stale reads are detected, not prevented; stable snapshot reads/rebase are not implemented. A chat turn's change is checked against the version of the file the turn last read, so a rewrite from a stale read conflicts instead of erasing a newer edit. |
 | Semantic locking | ⚪ Design | Not implemented — depends on semantic index. |
 | MVCC semantics with rebase | ⚪ Design | Snapshots are flat copies; no rebase. |
 | 5-level conflict detection | ⚪ Design | No conflict detection beyond basic file-level checks. |

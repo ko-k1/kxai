@@ -452,6 +452,7 @@ impl ApplicationBehaviorFactory {
                 inner: Box::new(coordinator),
                 authority,
                 change_check: None,
+                workspace: None,
                 gateway_tokens: gateway.tokens(),
                 gateway_call: gateway.call(),
             }));
@@ -512,6 +513,7 @@ impl ApplicationBehaviorFactory {
                 self.disputes.clone(),
             )));
         }
+        let workspace = prepared.workspace.clone();
         let mut input =
             CodeWorkerInput::new(task.clone(), agent_id, prepared.repository, tools, model)
                 .with_meter(meter);
@@ -534,6 +536,7 @@ impl ApplicationBehaviorFactory {
             inner: Box::new(self.code_behaviors.create(input).await?),
             authority,
             change_check,
+            workspace: Some(workspace),
             gateway_tokens: gateway.tokens(),
             gateway_call: gateway.call(),
         }))
@@ -814,6 +817,8 @@ struct Authorized {
     authority: Authority,
     /// The attempt's `check_change`, whose use the output reports.
     change_check: Option<Arc<koteli_agents::CheckChange>>,
+    /// The worker's private overlay, whose reads the output reports.
+    workspace: Option<Arc<koteli_core::repository::WorkspaceRepository>>,
     /// What the policy gateway spent planning this attempt.
     gateway_tokens: u64,
     gateway_call: Option<ModelCall>,
@@ -831,6 +836,11 @@ impl AgentBehavior for Authorized {
             .add_gateway(self.gateway_tokens, self.gateway_call.clone());
         let mut output = self.inner.execute(mailbox, bus).await?;
         output.change_checks = self.change_check.as_ref().map(|tool| tool.used());
+        if let Some(workspace) = &self.workspace {
+            output.reads = workspace
+                .unstaged_reads()
+                .map_err(koteli_shared::error::SystemError::Repository)?;
+        }
         Ok(output)
     }
 
@@ -2408,6 +2418,46 @@ fn helper() {}
         assert!(
             !names(without_graph.worker_tools(&task, &prepared))
                 .contains(&"find_symbol".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_worker_reports_the_files_it_read_and_left_unchanged() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("src")).unwrap();
+        std::fs::write(root.path().join("src/lib.rs"), "pub fn run() {}\n").unwrap();
+        std::fs::write(root.path().join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+        let repository: Arc<dyn Repository> = Arc::new(
+            koteli_infrastructure::repository::WorkingTreeRepository::new(
+                root.path().to_path_buf(),
+            ),
+        );
+        let factory = factory(repository, HashMap::new());
+        let task = task(&["src/lib.rs"]);
+        let agent_id = AgentId::new();
+        let behavior = factory
+            .create_application_behavior(&task, agent_id)
+            .await
+            .unwrap();
+        let mut mailbox = koteli_core::message::Mailbox::new(agent_id);
+
+        let output = behavior
+            .execute(&mut mailbox, &koteli_core::event::EventBus::new())
+            .await
+            .unwrap();
+
+        // The offline model writes nothing, so its context is all it read.
+        assert!(output.changes.is_empty());
+        let read = |path: &str, content: &[u8]| koteli_core::repository::FileRead {
+            path: path.to_owned(),
+            hash: koteli_core::repository::content_hash(content),
+        };
+        assert_eq!(
+            output.reads,
+            [
+                read("Cargo.toml", b"[package]\nname = \"x\"\n"),
+                read("src/lib.rs", b"pub fn run() {}\n"),
+            ]
         );
     }
 

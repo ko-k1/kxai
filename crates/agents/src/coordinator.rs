@@ -386,6 +386,7 @@ impl CoordinatorAgent {
             model: String::new(),
             snapshot_id: koteli_shared::id::SnapshotId::new(),
             change_checks: None,
+            reads: Vec::new(),
         })
     }
 }

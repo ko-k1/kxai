@@ -224,6 +224,7 @@ impl AgentBehavior for CodeWorkerAgent {
             model: self.context.model_name.clone(),
             snapshot_id: snapshot.id,
             change_checks: None,
+            reads: Vec::new(),
         })
     }
 }

@@ -286,6 +286,32 @@ impl WorkspaceRepository {
         Ok(paths)
     }
 
+    /// The files this overlay read from the base and has not written or
+    /// deleted, each with the hash of the version it last read, by path.
+    ///
+    /// WHY: what an agent read shaped the change it staged, so a commit is
+    /// sound only while those files still hold what it read; see
+    /// [`FileRead`].
+    pub fn unstaged_reads(&self) -> Result<Vec<FileRead>, RepoError> {
+        let staged: HashSet<PathBuf> = self.staged_paths()?.into_iter().collect();
+        let originals = self
+            .originals
+            .read()
+            .map_err(workspace_lock("read originals"))?;
+        let mut reads: Vec<FileRead> = originals
+            .iter()
+            .filter(|(path, _)| !staged.contains(*path))
+            .filter_map(|(path, hash)| {
+                Some(FileRead {
+                    path: path.to_string_lossy().replace('\\', "/"),
+                    hash: hash.clone()?,
+                })
+            })
+            .collect();
+        reads.sort_by(|left, right| left.path.cmp(&right.path));
+        Ok(reads)
+    }
+
     pub fn clear_pending(&self) -> Result<(), RepoError> {
         self.files
             .write()
@@ -301,6 +327,19 @@ impl WorkspaceRepository {
             .clear();
         Ok(())
     }
+}
+
+/// A repository file an agent read and did not change, with the hash of the
+/// version it read. A commit checks that the file still holds it.
+///
+/// WHY: the hash on a [`FileChange`] covers only the files a change writes;
+/// a change made from an older version of a file it only read would commit
+/// unnoticed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileRead {
+    /// Repository-relative, `/`-separated.
+    pub path: String,
+    pub hash: String,
 }
 
 fn workspace_lock<T>(

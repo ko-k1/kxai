@@ -551,7 +551,6 @@ mod tests {
 
     use async_trait::async_trait;
     use chrono::Utc;
-    use koteli_shared::event::FileChange;
     use koteli_shared::id::SnapshotId;
     use koteli_shared::task::{TaskBudget, ToolPermissions};
 
@@ -678,6 +677,7 @@ mod tests {
                 model: "test".into(),
                 snapshot_id: SnapshotId::new(),
                 change_checks: None,
+                reads: Vec::new(),
             })
         }
     }
@@ -705,6 +705,8 @@ mod tests {
         /// The risk each completed attempt was handed at.
         risks: StdMutex<Vec<koteli_shared::task::RiskLevel>>,
         results: StdMutex<VecDeque<Result<WorkflowResult, SystemError>>>,
+        /// The reads each completed attempt was proposed with.
+        reads: StdMutex<Vec<Vec<crate::repository::FileRead>>>,
     }
 
     impl ScriptedWorkflow {
@@ -718,6 +720,7 @@ mod tests {
                 task_order: StdMutex::new(Vec::new()),
                 risks: StdMutex::new(Vec::new()),
                 results: StdMutex::new(results.into()),
+                reads: StdMutex::new(Vec::new()),
             }
         }
     }
@@ -729,11 +732,12 @@ mod tests {
             task: &Task,
             _agent_id: AgentId,
             _based_on_snapshot: SnapshotId,
-            _changes: Vec<FileChange>,
+            proposed: crate::workflow::Proposed,
             _reasoning: String,
             _waits: &WaitClock,
         ) -> Result<WorkflowResult, SystemError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
+            self.reads.lock().unwrap().push(proposed.reads);
             self.task_order.lock().unwrap().push(task.id);
             self.risks.lock().unwrap().push(task.brief.risk.level);
             self.results.lock().unwrap().pop_front().unwrap_or_else(|| {
@@ -766,7 +770,7 @@ mod tests {
             _task: &Task,
             _agent_id: AgentId,
             _based_on_snapshot: SnapshotId,
-            _changes: Vec<FileChange>,
+            _proposed: crate::workflow::Proposed,
             _reasoning: String,
             _waits: &WaitClock,
         ) -> Result<WorkflowResult, SystemError> {
@@ -1171,7 +1175,7 @@ mod tests {
             _task: &Task,
             _agent_id: AgentId,
             _based_on_snapshot: SnapshotId,
-            _changes: Vec<FileChange>,
+            _proposed: crate::workflow::Proposed,
             _reasoning: String,
             waits: &WaitClock,
         ) -> Result<WorkflowResult, SystemError> {
@@ -1340,6 +1344,7 @@ mod tests {
                         model: "test-model".into(),
                         snapshot_id: SnapshotId::new(),
                         change_checks: None,
+                        reads: Vec::new(),
                     })
                 }
             }
@@ -1887,8 +1892,16 @@ mod tests {
         (event_bus, runtime)
     }
 
-    /// Completes at once, reporting that it checked its change twice.
+    /// Completes at once, reporting that it checked its change twice and
+    /// read [`checked_read`].
     struct CheckingFactory;
+
+    fn checked_read() -> crate::repository::FileRead {
+        crate::repository::FileRead {
+            path: "src/lib.rs".into(),
+            hash: "read".into(),
+        }
+    }
 
     #[async_trait]
     impl BehaviorFactory for CheckingFactory {
@@ -1919,6 +1932,7 @@ mod tests {
                             passed: 1,
                             failed: 1,
                         }),
+                        reads: vec![checked_read()],
                     })
                 }
             }
@@ -1953,6 +1967,27 @@ mod tests {
                 failed: 1
             })
         );
+    }
+
+    #[tokio::test]
+    async fn the_workflow_gets_the_files_an_attempt_read() {
+        let workflow = Arc::new(ScriptedWorkflow::committed());
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            workflow.clone(),
+            Arc::new(CheckingFactory),
+        );
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let task = task();
+        let task_id = task.id;
+
+        api.submit_task(task).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Merged).await;
+        stop_runtime(&api, handle).await;
+
+        assert_eq!(*workflow.reads.lock().unwrap(), [vec![checked_read()]]);
     }
 
     #[tokio::test]
@@ -2751,6 +2786,7 @@ mod tests {
                     model: "test".into(),
                     snapshot_id: SnapshotId::new(),
                     change_checks: None,
+                    reads: Vec::new(),
                 }),
             }
         }
@@ -2810,7 +2846,7 @@ mod tests {
             task: &Task,
             _agent_id: AgentId,
             _based_on_snapshot: SnapshotId,
-            _changes: Vec<FileChange>,
+            _proposed: crate::workflow::Proposed,
             _reasoning: String,
             _waits: &WaitClock,
         ) -> Result<WorkflowResult, SystemError> {
@@ -2962,6 +2998,7 @@ mod tests {
                 model: "test".into(),
                 snapshot_id: SnapshotId::new(),
                 change_checks: None,
+                reads: Vec::new(),
             })
         }
     }

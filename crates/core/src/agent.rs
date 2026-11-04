@@ -121,6 +121,9 @@ pub struct AgentOutput {
     pub snapshot_id: koteli_shared::id::SnapshotId,
     /// How the agent used `check_change`, when it was offered the tool.
     pub change_checks: Option<ChangeCheckUse>,
+    /// The files the agent read and did not change, which its commit
+    /// requires unchanged.
+    pub reads: Vec<crate::repository::FileRead>,
 }
 
 /// How one attempt's agent used `check_change` (S4): the data that says

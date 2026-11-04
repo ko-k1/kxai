@@ -268,7 +268,10 @@ impl Runtime {
                 &task,
                 agent_id,
                 output.snapshot_id,
-                output.changes,
+                crate::workflow::Proposed {
+                    changes: output.changes,
+                    reads: output.reads,
+                },
                 output.reasoning,
                 &waits,
             );
