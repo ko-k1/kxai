@@ -48,6 +48,12 @@ deleted ones dropped, and files that failed are retried only once they
 change. Listing and parsing run on blocking threads. Shutdown stops a running
 parse between files, and a refresh cut short writes nothing.
 
+Each refresh also names the project's library crates: for every listed
+`src/lib.rs`, the sibling `Cargo.toml` gives the name code uses for it
+(`[lib] name`, else the package name with `-` spelled `_`). A name two crates
+share, a missing manifest, or one that does not parse names nothing. The
+names are read again on every refresh and are not stored.
+
 ## Chat tools
 
 Daemon chat turns granted `read` and rooted inside the project get three
@@ -83,6 +89,9 @@ A qualifier that is an imported alias (`use a::Node as N; N::new()`) is read
 as the name it imports. A function's own `use` comes before its module's. An
 import whose path names only `crate`, `self`, or `super` before the item
 names no module the index can tell apart, so the call is matched by name.
+A crate name (`use koteli_core::run`, `koteli_core::run()`, or
+`find_symbol koteli_core::run`) names the top level of that crate's
+`src/lib.rs`, not an inline `mod` in it.
 
 When the module an import names holds no function of the name, the index
 follows that module's re-exports: a `pub use` (any visibility but private) of
@@ -138,8 +147,9 @@ about as large as the Rust source it indexes (5.7 MB for 5.9 MB here).
 
 - Rust only.
 - No name resolution: items a macro generates, trait dispatch through
-  generics or `dyn`, a crate name in a path (`use other_crate::run` cannot
-  reach the crate's files, which the index does not map to crate names), a
+  generics or `dyn`, a dependency renamed in a `Cargo.toml`
+  (`alias = { package = "…" }`), a crate whose `[lib] path` is not
+  `src/lib.rs`, the `crate::` keyword before a root item, a
   module re-export found only by the file's directory (it may also reach a
   sibling submodule's re-exports), a `use` scoped to one block of a
   function (it is taken to cover the whole function), and calls through a field

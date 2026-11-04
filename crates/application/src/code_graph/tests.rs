@@ -126,6 +126,90 @@ async fn a_refresh_follows_additions_changes_and_deletions() {
 }
 
 #[tokio::test]
+async fn a_refresh_names_each_library_crate_from_its_manifest() {
+    let root = tempfile::tempdir().unwrap();
+    let at = root.path();
+    write(at, "Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
+    write(
+        at,
+        "crates/core/Cargo.toml",
+        "[package]\nname = \"koteli-core\"\n",
+    );
+    write(
+        at,
+        "crates/core/src/lib.rs",
+        "pub mod repo;\npub use repo::fetch;\n",
+    );
+    write(at, "crates/core/src/repo.rs", "pub fn fetch() {}\n");
+    write(
+        at,
+        "crates/other/Cargo.toml",
+        "[package]\nname = \"other\"\n[lib]\nname = \"renamed_other\"\n",
+    );
+    write(at, "crates/other/src/lib.rs", "pub fn fetch() {}\n");
+    // Two crates of one name: neither is named.
+    write(at, "dup/a/Cargo.toml", "[package]\nname = \"twin\"\n");
+    write(at, "dup/a/src/lib.rs", "pub fn twin() {}\n");
+    write(at, "dup/b/Cargo.toml", "[package]\nname = \"twin\"\n");
+    write(at, "dup/b/src/lib.rs", "pub fn twin() {}\n");
+    // No manifest beside it, and a manifest that does not parse.
+    write(at, "loose/src/lib.rs", "pub fn loose() {}\n");
+    write(at, "broken/Cargo.toml", "[package\n");
+    write(at, "broken/src/lib.rs", "pub fn broken() {}\n");
+    write(
+        at,
+        "crates/app/src/main.rs",
+        "use koteli_core::fetch;\nfn go() { fetch(); }\n",
+    );
+    let service = CodeGraphService::new(at.to_path_buf());
+    service.refresh().await.unwrap();
+
+    {
+        let index = service.read().await;
+        assert_eq!(
+            index.crates(),
+            &BTreeMap::from([
+                (
+                    "koteli_core".to_owned(),
+                    "crates/core/src/lib.rs".to_owned()
+                ),
+                (
+                    "renamed_other".to_owned(),
+                    "crates/other/src/lib.rs".to_owned()
+                ),
+            ])
+        );
+        let (overlay, hidden) = (BTreeMap::new(), HashSet::new());
+        let view = index.view(&overlay, &hidden);
+        let go = view.find_symbol("go", None)[0];
+        let callees = view.call_graph(go, koteli_semantic::Direction::Callees, 1, 10);
+        let reached: Vec<_> = callees
+            .nodes
+            .iter()
+            .map(|node| {
+                (
+                    node.symbol.file,
+                    node.provenance.describe(),
+                    node.candidates,
+                )
+            })
+            .collect();
+        assert_eq!(reached, [("crates/core/src/repo.rs", "import", 1)]);
+    }
+
+    // A renamed package is picked up by the next refresh, though no `.rs`
+    // file changed.
+    write(
+        at,
+        "crates/core/Cargo.toml",
+        "[package]\nname = \"core-two\"\n",
+    );
+    service.refresh().await.unwrap();
+    assert!(service.read().await.crates().contains_key("core_two"));
+    assert!(!service.read().await.crates().contains_key("koteli_core"));
+}
+
+#[tokio::test]
 async fn files_that_cannot_be_indexed_are_counted_until_they_change() {
     let root = project();
     let oversized = usize::try_from(MAX_FILE_BYTES).unwrap() + 1;

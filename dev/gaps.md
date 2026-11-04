@@ -62,7 +62,7 @@ and is no longer tracked.
 | `koteli-semantic` crate | ✅ Current | Pure syntactic code graph; `koteli-application`'s code-graph service is its one consumer (ADR-0007). |
 | AST Parser (tree-sitter) | ✅ Current | `tree-sitter` 0.27 with `tree-sitter-rust` 0.24; Rust only; size-, time-, and file-count-bounded. |
 | Symbol Table | ✅ Current | Built from parsed definitions; answers `find_symbol`. |
-| Dependency Graph | 🟡 Partial | Each file's `use` imports are extracted with their scope and resolve plain calls (`import` edges) and aliased qualifiers, following globs and up to four `pub use` re-exports; there is no queryable module or crate graph, and a crate name in a path reaches no files. |
+| Dependency Graph | 🟡 Partial | Each file's `use` imports are extracted with their scope and resolve plain calls (`import` edges) and aliased qualifiers, following globs and up to four `pub use` re-exports; a workspace crate's name (from its `Cargo.toml`) reaches its `src/lib.rs`. There is no queryable module or crate graph, and renamed dependencies are not followed. |
 | Call Graph | 🟡 Partial | Syntactic edges tagged with provenance; plain calls follow `use` imports, globs, and re-exports; method calls on other values match by name only; no type resolution. |
 | Ownership Graph | ⚪ Design | Not indexed; the old in-memory stub was removed. |
 | Impact Analysis Engine | ⚪ Design | Not implemented. |
