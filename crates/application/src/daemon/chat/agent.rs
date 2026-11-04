@@ -164,6 +164,10 @@ pub(super) async fn run_turn(
         let session = session.clone();
         let pending = pending.clone();
         async move {
+            // WHY announced on the bus: the confirmation itself reaches only
+            // the clients attached to this turn, while every client's root
+            // card should say the session waits for a human (ADR-0012).
+            let mut awaiting = false;
             while let Some(event) = event_rx.recv().await {
                 if let koteli_core::chat::ChatEvent::LlmCallCompleted(telemetry) = &event {
                     usage.record(&model, &telemetry.usage);
@@ -181,6 +185,21 @@ pub(super) async fn run_turn(
                     let key = (session.id.clone(), id.clone());
                     pending.lock().await.insert(key.clone(), response);
                     expire_confirmation(pending.clone(), key, confirmation_timeout);
+                }
+                match &wire {
+                    ChatAgentEvent::ConfirmRequest { name, .. } => {
+                        session.announce_awaiting(Some(name.clone())).await;
+                        awaiting = true;
+                    }
+                    // The parked call ran, was denied, or expired: its
+                    // result is the turn's next tool outcome.
+                    ChatAgentEvent::ToolSuccess { .. } | ChatAgentEvent::ToolError { .. }
+                        if awaiting =>
+                    {
+                        session.announce_awaiting(None).await;
+                        awaiting = false;
+                    }
+                    _ => {}
                 }
                 session.publish_event(wire).await;
             }
@@ -805,6 +824,63 @@ mod tests {
             "an unanswered confirmation must not write"
         );
         assert!(pending.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_parked_confirmation_is_announced_on_the_bus_until_its_call_settles() {
+        use koteli_shared::event::Event;
+
+        let root = tempfile::tempdir().unwrap();
+        let bus = Arc::new(koteli_core::event::EventBus::new());
+        let session = Arc::new(
+            ChatSession::new(
+                "session-1".into(),
+                ChatCompletionParams {
+                    profile_name: None,
+                    messages: Vec::new(),
+                    system_prompt: None,
+                    tools: Vec::new(),
+                    request_context: LlmRequestContext::default(),
+                },
+            )
+            .announcing(super::super::session::TurnAnnouncer {
+                events: crate::daemon::EventService::new(bus.clone()),
+                session: "conversation".into(),
+                turn_times: super::super::usage::ChatTurnTimes::default(),
+            }),
+        );
+
+        // Nobody answers: the wait is announced, then cleared by the denial.
+        run_turn(
+            turn(&root, false),
+            session.clone(),
+            Arc::new(Mutex::new(HashMap::new())),
+            Duration::from_millis(50),
+        )
+        .await;
+
+        let waits: Vec<_> = bus
+            .replay(koteli_core::event::EventCursor::START)
+            .await
+            .unwrap()
+            .records
+            .into_iter()
+            .filter_map(|record| match record.event {
+                Event::ChatTurnAwaiting {
+                    session,
+                    turn_id,
+                    tool,
+                } => {
+                    assert_eq!(
+                        (session.as_str(), turn_id.as_str()),
+                        ("conversation", "session-1")
+                    );
+                    Some(tool)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(waits, [Some("write_file".to_string()), None]);
     }
 
     #[tokio::test]

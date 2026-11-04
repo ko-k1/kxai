@@ -63,6 +63,11 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Every client sees a chat turn waiting for an approval**: the daemon publishes
+  `ChatTurnAwaiting { session, turn_id, tool? }` when a chat turn parks a tool call for a human
+  and again, without `tool`, when the call ran, was denied, or expired. The TUI, GUI, and web root
+  cards say `waiting for approval`, and `graph.snapshot` sessions carry `awaiting_approval` (the
+  tool's name). Only the client running the chat answers it.
 - **Steering from the CLI**: `koteli-cli agent steer <agent-id>` with `ask "<text>"`, `interrupt`,
   `take-control`, `release`, `approve <call-id>`, or `deny <call-id> [--reason "<text>"]` sends the
   action through `agent.steer`, prints what it sent (JSON: the `agent.steer` result), and exits

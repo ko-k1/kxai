@@ -96,6 +96,10 @@ impl AgentGraph {
                     SessionTurns {
                         running: session.running_turn.clone(),
                         last: session.last_turn,
+                        awaiting: session
+                            .running_turn
+                            .as_ref()
+                            .and(session.awaiting_approval.clone()),
                     },
                 ));
             }
@@ -225,6 +229,7 @@ impl AgentGraph {
                     open_tasks: root.open_tasks,
                     running_turn: turns.and_then(|turns| turns.running.clone()),
                     last_turn: root.last_turn,
+                    awaiting_approval: root.awaiting_approval.clone(),
                 }
             })
             .collect()

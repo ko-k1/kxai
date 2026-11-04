@@ -546,7 +546,8 @@
           "tasks": { "type": "integer" },
           "open_tasks": { "type": "integer" },
           "running_turn": { "type": "string", "description": "The chat turn that started and has not ended." },
-          "last_turn": { "type": "string", "enum": ["completed", "failed", "interrupted"] }
+          "last_turn": { "type": "string", "enum": ["completed", "failed", "interrupted"] },
+          "awaiting_approval": { "type": "string", "description": "The tool whose call the running turn waits for a human to approve." }
         }
       },
       "GraphCard": {

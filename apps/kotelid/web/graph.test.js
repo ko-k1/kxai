@@ -274,6 +274,35 @@ describe('sessions', () => {
     expect(stateOf(graph, [], SESSION)).toBe('idle');
   });
 
+  test('a root waiting for an approval says so until it is answered or ends, as SessionRoot::state does', () => {
+    const graph = createGraph();
+    const awaiting = (turn, tool) =>
+      applyEvent(graph, 'ChatTurnAwaiting', tool === undefined
+        ? { session: SESSION, turn_id: turn }
+        : { session: SESSION, turn_id: turn, tool });
+    const root = tasks => KoteliGraph.sessions(tasks, graph).find(entry => entry.session === SESSION);
+    started(graph, SESSION, 't1');
+
+    expect(awaiting('t1', 'write_file')).toBe(true);
+    expect(awaiting('t1', 'write_file')).toBe(false);
+    expect(root([])).toMatchObject({ state: 'waiting for approval', awaitingApproval: 'write_file' });
+    // Open work does not outrank a human being asked.
+    expect(root([summary(TASK_A, SESSION)]).state).toBe('waiting for approval');
+
+    expect(awaiting('t1')).toBe(true);
+    expect(stateOf(graph, [], SESSION)).toBe('turn running');
+
+    awaiting('t1', 'bash');
+    ended(graph, SESSION, 't1', 'interrupted');
+    expect(root([]).awaitingApproval).toBe(null);
+
+    // A wait of an older turn does not mark a newer one.
+    started(graph, SESSION, 't2');
+    expect(awaiting('t1', 'bash')).toBe(false);
+    expect(stateOf(graph, [], SESSION)).toBe('turn running');
+    expect(applyEvent(graph, 'ChatTurnAwaiting', { session: SESSION, turn_id: 't2', tool: 7 })).toBe(false);
+  });
+
   test('an old turn\'s end leaves a newer turn running', () => {
     const graph = createGraph();
     started(graph, SESSION, 'new');
@@ -635,7 +664,7 @@ describe("the daemon's graph", () => {
   };
   const snapshot = {
     next_cursor: 10, complete: true,
-    sessions: [{ session: 's1', title: 'fix', tasks: 1, open_tasks: 1, running_turn: 't1' }],
+    sessions: [{ session: 's1', title: 'fix', tasks: 1, open_tasks: 1, running_turn: 't1', awaiting_approval: 'write_file' }],
     nodes: [card],
   };
   const thought = step => ({ id: WORKER, task_id: TASK_A, step });
@@ -673,7 +702,7 @@ describe("the daemon's graph", () => {
     expect([stepCount(node), toolCount(node)]).toEqual([2, 1]);
     expect(node.metrics).toEqual({ modelCalls: 2, tokens: 1200, estimated: false, model: 'fake', runMs: 600 });
     expect(steerActions(node).pending.map(entry => entry.callId)).toEqual(['c1']);
-    expect(graph.turns).toEqual([{ session: 's1', running: 't1', last: null }]);
+    expect(graph.turns).toEqual([{ session: 's1', running: 't1', last: null, awaiting: 'write_file' }]);
     // An answered approval no longer waits.
     applyEventAt(graph, 'AgentNodeApproval', { id: WORKER, call_id: 'c1', tool: 'bash', args: 'ls', state: 'approved' }, 10);
     expect(steerActions(node).pending).toEqual([]);

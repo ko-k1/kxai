@@ -66,6 +66,7 @@ each client still folds them into its own representation. The event types are:
 | `AgentNodeControl` | `id`, `task_id`, `mode` | `CodeWorkerAgent` | Steering mode changed ([steering](../agents/interaction-model.md#steering-a-worker)) |
 | `AgentNodeApproval` | `id`, `task_id`, `call_id`, `tool`, `args`, `state` | `CodeWorkerAgent` | A controlled worker's tool call is `pending`, `approved`, or `denied` |
 | `ChatTurnStarted` | `session`, `turn_id` | Daemon `ChatService` | A daemon agent turn of chat session `session` (the conversation id) started; `turn_id` is its chat session id. Ids only, no chat content |
+| `ChatTurnAwaiting` | `session`, `turn_id`, `tool?` | Daemon `ChatSession` | That turn parked a tool call for a human to approve (`tool`: its name, never its arguments), or, without `tool`, the call ran, was denied, or expired. The turn's end clears it too |
 | `ChatTurnEnded` | `session`, `turn_id`, `outcome` | Daemon `ChatSession` | That turn ended, exactly once, `completed`, `failed`, or `interrupted` |
 
 The two `ChatTurn*` events carry no task or agent id, so task- and
@@ -186,9 +187,12 @@ session's first delegated task, or `Chat session` before it has one.
 Clients also learn sessions from the `ChatTurn*` events, so a chat is listed
 from its first turn, after the sessions that have tasks. Every client gives a
 root the same state (`SessionRoot::state` in `crates/graph`, `rootState` in
-`graph.js`): `turn running` while a turn runs, else `working` while any of
-its tasks is open, else `turn failed` or `interrupted` when its last turn
-ended so, else `idle`. A client that runs the chat itself shows its own turn
+`graph.js`): `waiting for approval` while its running turn waits for a human
+to approve a tool call (the snapshot's `awaiting_approval` names the tool),
+else `turn running` while a turn runs, else `working` while any of its tasks
+is open, else `turn failed` or `interrupted` when its last turn ended so,
+else `idle`. Only the client running the chat can answer the approval; the
+others show that it waits. A client that runs the chat itself shows its own turn
 as running a moment before the start event arrives. Each client remembers
 the turns of at most 256 sessions.
 
