@@ -25,6 +25,9 @@ pub trait Repository: Send + Sync {
 
 /// A per-worker write overlay. Reads fall through to the shared repository,
 /// while writes remain private until the workflow validates and commits them.
+/// Each staged change is based on the version of its file the overlay last
+/// read from the base, or, for a file never read, the version at its first
+/// write; [`Self::pending_changes`] carries that version's hash.
 pub struct WorkspaceRepository {
     base: Arc<dyn Repository>,
     files: RwLock<HashMap<PathBuf, Vec<u8>>>,
@@ -64,6 +67,36 @@ impl WorkspaceRepository {
         Ok(())
     }
 
+    /// Record the base version a read returned as the one this overlay's
+    /// change to `path` is based on, unless the path is already staged.
+    ///
+    /// WHY: the original is what the commit expects on disk. Taken at the
+    /// first write, it would be whatever the file held then, so an edit made
+    /// between a read and a write that rewrites the file from that read would
+    /// be overwritten without a conflict. The latest read wins: a turn that
+    /// reads again after another writer committed edits the newer version.
+    /// The staged check covers a write that landed while the base read was in
+    /// flight; a read of an already staged path never reaches the base.
+    fn remember_read(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
+        let staged = self
+            .files
+            .read()
+            .map_err(workspace_lock("read staged files"))?
+            .contains_key(path)
+            || self
+                .tombstones
+                .read()
+                .map_err(workspace_lock("read staged tombstones"))?
+                .contains(path);
+        if !staged {
+            self.originals
+                .write()
+                .map_err(workspace_lock("read original write"))?
+                .insert(path.to_path_buf(), Some(content_hash(content)));
+        }
+        Ok(())
+    }
+
     /// Stage deletion of a repository-relative file.
     pub async fn delete_file(&self, path: &Path) -> Result<(), RepoError> {
         let path = validate_workspace_path(path)?;
@@ -88,8 +121,8 @@ impl WorkspaceRepository {
         Ok(())
     }
 
-    /// Return staged create, modify, and delete operations with optimistic
-    /// hashes captured when each path was first changed.
+    /// Return staged create, modify, and delete operations with the
+    /// optimistic hash of the base version each change is based on.
     pub fn pending_changes(&self) -> Result<Vec<FileChange>, RepoError> {
         let files = self.files.read().map_err(workspace_lock("pending files"))?;
         let tombstones = self
@@ -357,7 +390,9 @@ impl Repository for WorkspaceRepository {
         {
             return Ok(content);
         }
-        self.base.read_file(&path).await
+        let content = self.base.read_file(&path).await?;
+        self.remember_read(&path, &content)?;
+        Ok(content)
     }
 
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {

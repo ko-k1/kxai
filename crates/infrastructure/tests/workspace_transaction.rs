@@ -275,3 +275,72 @@ async fn the_inverse_refuses_a_base_that_changed_under_the_overlay() {
     std::fs::write(root.path().join("a.txt"), b"someone else").unwrap();
     assert!(workspace.inverse_of_pending().await.is_err());
 }
+
+#[tokio::test]
+async fn a_rewrite_from_a_stale_read_conflicts_instead_of_erasing_the_newer_edit() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("a.txt"), b"seen").unwrap();
+    let (_base, workspace, transaction) = workspace(root.path());
+    transaction.begin().await.unwrap();
+    assert_eq!(
+        workspace.read_file(Path::new("a.txt")).await.unwrap(),
+        b"seen"
+    );
+    std::fs::write(root.path().join("a.txt"), b"edited by hand").unwrap();
+    workspace
+        .write_file(Path::new("a.txt"), b"rewritten from what the turn saw")
+        .await
+        .unwrap();
+
+    let error = transaction.commit().await.unwrap_err();
+    assert!(error.contains("a.txt"), "{error}");
+    assert_eq!(
+        std::fs::read(root.path().join("a.txt")).unwrap(),
+        b"edited by hand"
+    );
+}
+
+#[tokio::test]
+async fn a_turn_that_reads_again_edits_the_newer_version() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("a.txt"), b"seen").unwrap();
+    let (_base, workspace, transaction) = workspace(root.path());
+    transaction.begin().await.unwrap();
+    workspace.read_file(Path::new("a.txt")).await.unwrap();
+    std::fs::write(root.path().join("a.txt"), b"committed by a delegated task").unwrap();
+    assert_eq!(
+        workspace.read_file(Path::new("a.txt")).await.unwrap(),
+        b"committed by a delegated task"
+    );
+    workspace
+        .write_file(Path::new("a.txt"), b"edited after reading again")
+        .await
+        .unwrap();
+    // A read of the staged path returns the overlay and keeps the original.
+    workspace.read_file(Path::new("a.txt")).await.unwrap();
+
+    transaction.commit().await.unwrap();
+    assert_eq!(
+        std::fs::read(root.path().join("a.txt")).unwrap(),
+        b"edited after reading again"
+    );
+}
+
+#[tokio::test]
+async fn a_write_without_a_read_is_based_on_the_file_at_the_write() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("a.txt"), b"before").unwrap();
+    let (_base, workspace, transaction) = workspace(root.path());
+    transaction.begin().await.unwrap();
+    std::fs::write(root.path().join("a.txt"), b"edited before the write").unwrap();
+    workspace
+        .write_file(Path::new("a.txt"), b"blind write")
+        .await
+        .unwrap();
+
+    transaction.commit().await.unwrap();
+    assert_eq!(
+        std::fs::read(root.path().join("a.txt")).unwrap(),
+        b"blind write"
+    );
+}

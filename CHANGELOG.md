@@ -990,6 +990,10 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **A chat turn no longer erases an edit made after it read the file**: a workspace overlay now bases
+  each change on the version of the file it last read from the base, not the version at its first
+  write, so rewriting a file from a stale read is refused as a merge conflict and the newer content
+  stays. A turn that reads the file again first edits the newer version as before.
 - **`[prices]` is documented as a `~/.koteli/koteli.toml` setting**: like every daemon setting the daemon
   reads it from the home file only; the docs had said a project's file could replace it.
 - **OpenAI-compatible reasoning tokens are no longer counted twice**: `completion_tokens` already includes
