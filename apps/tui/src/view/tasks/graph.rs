@@ -172,7 +172,7 @@ fn root_state(root: &SessionRoot, chats: &LocalChats) -> (&'static str, Color) {
     let color = match state {
         RootState::TurnRunning | RootState::Working => theme().accent,
         RootState::TurnFailed => theme().error,
-        RootState::Interrupted => theme().warn,
+        RootState::AwaitingApproval | RootState::Interrupted => theme().warn,
         RootState::Idle => theme().muted,
     };
     (state.label(), color)

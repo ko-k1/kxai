@@ -41,7 +41,8 @@
   const ACTIVE_TASK_STATES = ['Pending', 'Queued', 'Running', 'Retry', 'Suspended'];
 
   // `turns`: what the `ChatTurn*` events said about each session, in the
-  // order first seen: `{ session, running, last }`.
+  // order first seen: `{ session, running, last, awaiting }` (`awaiting`:
+  // the tool whose call the running turn waits for a human to approve).
   function createGraph() {
     return { nodes: [], turns: [] };
   }
@@ -50,15 +51,16 @@
     let entry = graph.turns.find(turns => turns.session === session);
     if (!entry) {
       if (graph.turns.length === MAX_SESSION_TURNS) graph.turns.shift();
-      entry = { session, running: null, last: null };
+      entry = { session, running: null, last: null, awaiting: null };
       graph.turns.push(entry);
     }
     return entry;
   }
 
-  // A session's chat turn started or ended. An end for an older turn leaves
-  // a newer one running; a replay that starts mid-turn still records how
-  // the turn ended.
+  // A session's chat turn started, waits for an approval (or no longer
+  // does), or ended. An end for an older turn leaves a newer one running,
+  // and an older turn's wait does not mark it; a replay that starts
+  // mid-turn still records how the turn ended. Mirrors `AgentGraph::apply`.
   function applyTurn(graph, eventName, payload) {
     if (!payload || typeof payload !== 'object') return false;
     if (!isText(payload.session) || payload.session === '' || !isText(payload.turn_id)) return false;
@@ -66,12 +68,23 @@
       const turns = sessionTurns(graph, payload.session);
       if (turns.running === payload.turn_id) return false;
       turns.running = payload.turn_id;
+      turns.awaiting = null;
+      return true;
+    }
+    if (eventName === 'ChatTurnAwaiting') {
+      const tool = payload.tool === undefined || payload.tool === null ? null : payload.tool;
+      if (tool !== null && !isText(tool)) return false;
+      const turns = sessionTurns(graph, payload.session);
+      if (turns.running !== null && turns.running !== payload.turn_id) return false;
+      if (turns.awaiting === tool) return false;
+      turns.awaiting = tool;
       return true;
     }
     if (!TURN_OUTCOMES.includes(payload.outcome)) return false;
     const turns = sessionTurns(graph, payload.session);
     if (turns.running === payload.turn_id) turns.running = null;
     turns.last = payload.outcome;
+    turns.awaiting = null;
     return true;
   }
 
@@ -183,7 +196,8 @@
     if (eventName === 'LLMCallCompleted' || eventName === 'AIThinkCompleted') {
       return applyMetrics(graph, eventName, payload);
     }
-    if (eventName === 'ChatTurnStarted' || eventName === 'ChatTurnEnded') {
+    if (eventName === 'ChatTurnStarted' || eventName === 'ChatTurnAwaiting'
+        || eventName === 'ChatTurnEnded') {
       return applyTurn(graph, eventName, payload);
     }
     if (eventName === 'TaskFailed') return settleTask(graph, payload, true);
@@ -316,14 +330,18 @@
       active: false,
       turnRunning: false,
       lastTurn: null,
+      awaitingApproval: null,
       state: 'idle',
     };
   }
 
-  // What a session's chat agent is doing: a running turn first, then open
-  // work, then how its last turn ended. Mirrors `SessionRoot::state` in
-  // crates/graph.
+  // What a session's chat agent is doing: a wait for an approval first,
+  // then a running turn, then open work, then how its last turn ended.
+  // Mirrors `SessionRoot::state` in crates/graph.
   function rootState(root) {
+    if (root.awaitingApproval !== null && root.awaitingApproval !== undefined) {
+      return 'waiting for approval';
+    }
     if (root.turnRunning) return 'turn running';
     if (root.active) return 'working';
     if (root.lastTurn === 'failed') return 'turn failed';
@@ -363,6 +381,7 @@
       }
       entry.turnRunning = turns.running !== null;
       entry.lastTurn = turns.last;
+      entry.awaitingApproval = turns.awaiting === undefined ? null : turns.awaiting;
     }
     for (const entry of list) entry.state = rootState(entry);
     return list;
@@ -766,6 +785,8 @@
         session: session.session,
         running: isText(session.running_turn) ? session.running_turn : null,
         last: TURN_OUTCOMES.includes(session.last_turn) ? session.last_turn : null,
+        awaiting: isText(session.running_turn) && isText(session.awaiting_approval)
+          ? session.awaiting_approval : null,
       }));
   }
 

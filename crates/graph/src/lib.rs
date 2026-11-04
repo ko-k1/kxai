@@ -73,12 +73,16 @@ pub struct SessionRoot {
     pub turn_running: bool,
     /// How its latest finished turn ended.
     pub last_turn: Option<ChatTurnOutcome>,
+    /// The tool whose call its running turn waits for a human to approve.
+    pub awaiting_approval: Option<String>,
     first_created_at: Option<String>,
 }
 
 /// What a session's chat agent is doing, as its root card says it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RootState {
+    /// Its running turn waits for a human to approve a tool call.
+    AwaitingApproval,
     TurnRunning,
     /// No turn runs, but work it delegated is still open.
     Working,
@@ -90,6 +94,7 @@ pub enum RootState {
 impl RootState {
     pub fn label(self) -> &'static str {
         match self {
+            Self::AwaitingApproval => "waiting for approval",
             Self::TurnRunning => "turn running",
             Self::Working => "working",
             Self::TurnFailed => "turn failed",
@@ -100,7 +105,10 @@ impl RootState {
 
     /// Whether the session is doing something right now.
     pub fn is_busy(self) -> bool {
-        matches!(self, Self::TurnRunning | Self::Working)
+        matches!(
+            self,
+            Self::AwaitingApproval | Self::TurnRunning | Self::Working
+        )
     }
 }
 
@@ -114,10 +122,13 @@ impl SessionRoot {
         }
     }
 
-    /// A running turn first, then open work, then how the last turn ended.
-    /// Mirrored by `rootState` in the web dashboard's `graph.js`.
+    /// A wait for an approval first, then a running turn, then open work,
+    /// then how the last turn ended. Mirrored by `rootState` in the web
+    /// dashboard's `graph.js`.
     pub fn state(&self) -> RootState {
-        if self.turn_running {
+        if self.awaiting_approval.is_some() {
+            RootState::AwaitingApproval
+        } else if self.turn_running {
             RootState::TurnRunning
         } else if self.open_tasks > 0 {
             RootState::Working
@@ -137,6 +148,8 @@ struct SessionTurns {
     /// The turn that started and has not ended.
     running: Option<String>,
     last: Option<ChatTurnOutcome>,
+    /// The tool the running turn waits to have approved.
+    awaiting: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -620,8 +633,27 @@ impl AgentGraph {
             Event::TaskCompleted(task_id, result) => self.settle_task(*task_id, result.is_err()),
             Event::TaskFailed(task_id, _) => self.settle_task(*task_id, true),
             Event::ChatTurnStarted { session, turn_id } => {
-                self.session_turns(session).running = Some(turn_id.clone());
+                let turns = self.session_turns(session);
+                turns.running = Some(turn_id.clone());
+                turns.awaiting = None;
                 self.merge_sessions();
+            }
+            Event::ChatTurnAwaiting {
+                session,
+                turn_id,
+                tool,
+            } => {
+                let turns = self.session_turns(session);
+                // WHY: a wait of an older turn must not mark a newer one; a
+                // replay that starts mid-turn has no running turn yet.
+                if turns
+                    .running
+                    .as_deref()
+                    .is_none_or(|running| running == turn_id)
+                {
+                    turns.awaiting = tool.clone();
+                    self.merge_sessions();
+                }
             }
             Event::ChatTurnEnded {
                 session,
@@ -635,6 +667,7 @@ impl AgentGraph {
                 if turns.running.as_deref() == Some(turn_id.as_str()) {
                     turns.running = None;
                 }
+                turns.awaiting = None;
                 turns.last = Some(*outcome);
                 self.merge_sessions();
             }
@@ -679,6 +712,7 @@ impl AgentGraph {
             };
             sessions[at].turn_running = turns.running.is_some();
             sessions[at].last_turn = turns.last;
+            sessions[at].awaiting_approval = turns.awaiting.clone();
         }
         self.sessions = sessions;
     }
@@ -1138,6 +1172,7 @@ mod tests {
                 open_tasks: 2,
                 turn_running: false,
                 last_turn: None,
+                awaiting_approval: None,
                 first_created_at: Some("2026-10-24T00:00:00Z".into()),
             }
         );
@@ -1156,6 +1191,55 @@ mod tests {
             turn_id: turn.into(),
             outcome,
         }
+    }
+
+    fn awaiting(session: &str, turn: &str, tool: Option<&str>) -> Event {
+        Event::ChatTurnAwaiting {
+            session: session.into(),
+            turn_id: turn.into(),
+            tool: tool.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_root_waiting_for_an_approval_says_so_until_it_is_answered_or_ends() {
+        let session = Uuid::now_v7().to_string();
+        let root = session_root_id(&session);
+        let mut graph = AgentGraph::new();
+        graph.apply(&started(&session, "t1"));
+
+        graph.apply(&awaiting(&session, "t1", Some("write_file")));
+        assert_eq!(root_state(&graph, &session), RootState::AwaitingApproval);
+        assert_eq!(
+            graph.root(&root).unwrap().awaiting_approval.as_deref(),
+            Some("write_file")
+        );
+        assert!(RootState::AwaitingApproval.is_busy());
+
+        // Open work does not outrank a human being asked.
+        let open = summary(TaskId::new(), Some(session.parse().unwrap()), None);
+        graph.set_tasks(std::slice::from_ref(&open));
+        assert_eq!(root_state(&graph, &session), RootState::AwaitingApproval);
+
+        graph.apply(&awaiting(&session, "t1", None));
+        assert_eq!(root_state(&graph, &session), RootState::TurnRunning);
+
+        graph.apply(&awaiting(&session, "t1", Some("bash")));
+        graph.apply(&ended(&session, "t1", ChatTurnOutcome::Interrupted));
+        assert_eq!(graph.root(&root).unwrap().awaiting_approval, None);
+
+        // A wait of an older turn does not mark a newer one.
+        graph.apply(&started(&session, "t2"));
+        graph.apply(&awaiting(&session, "t1", Some("bash")));
+        assert_eq!(root_state(&graph, &session), RootState::TurnRunning);
+
+        // A snapshot carries the wait to a client that connects during it.
+        graph.apply(&awaiting(&session, "t2", Some("write_file")));
+        let restored = AgentGraph::from_snapshot(&graph.snapshot(7, true));
+        assert_eq!(
+            restored.root(&root).unwrap().awaiting_approval.as_deref(),
+            Some("write_file")
+        );
     }
 
     fn root_state(graph: &AgentGraph, session: &str) -> RootState {

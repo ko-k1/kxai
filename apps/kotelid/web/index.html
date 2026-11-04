@@ -520,6 +520,7 @@ function rootStateClass(state) {
     case 'turn running':
     case 'working': return 'working';
     case 'turn failed': return 'failed';
+    case 'waiting for approval':
     case 'interrupted': return 'interrupted';
     default: return 'idle';
   }
@@ -952,7 +953,8 @@ function fillRootCard(card, root) {
     + (root.id === selectedNodeId ? ' selected' : '')
     + (collapsed ? ' collapsed' : '')
     + (gesture && gesture.kind === 'card' && gesture.id === root.id && gesture.moved ? ' dragging' : '');
-  card.setAttribute('aria-label', `${title}, chat session, ${state}`);
+  const waitingFor = root.awaitingApproval ? `: ${root.awaitingApproval}` : '';
+  card.setAttribute('aria-label', `${title}, chat session, ${state}${waitingFor}`);
   card.title = title;
   const collapse = card.querySelector('.card-collapse');
   collapse.setAttribute('aria-label', collapsed ? 'Expand' : 'Collapse');
@@ -1849,7 +1851,8 @@ function handleEvent(ev, cursor) {
   if (KoteliGraph.applyEventAt(agentGraph, eventName, payload, cursor)) {
     scheduleGraphRender();
     // A turn changes its session's root, which the sidebar lists too.
-    if (eventName === 'ChatTurnStarted' || eventName === 'ChatTurnEnded') renderSessions();
+    if (eventName === 'ChatTurnStarted' || eventName === 'ChatTurnAwaiting'
+        || eventName === 'ChatTurnEnded') renderSessions();
   }
   // Track thinking state
   let taskId = extractTaskId(ev);

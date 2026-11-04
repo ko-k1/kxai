@@ -240,6 +240,22 @@ impl ChatSession {
         self.finish_as(terminal, outcome).await
     }
 
+    /// Announce that the turn waits for a human to approve a call of
+    /// `tool`, or no longer does (`None`). Only agent turns announce.
+    pub(super) async fn announce_awaiting(&self, tool: Option<String>) {
+        let Some(announcer) = &self.announcer else {
+            return;
+        };
+        let awaiting = Event::ChatTurnAwaiting {
+            session: announcer.session.clone(),
+            turn_id: self.id.clone(),
+            tool,
+        };
+        if let Err(error) = announcer.events.publish(awaiting).await {
+            warn!(turn = %self.id, %error, "could not announce the chat turn's approval wait");
+        }
+    }
+
     async fn finish_as(&self, terminal: SessionTerminal, outcome: ChatTurnOutcome) -> bool {
         let status = if terminal.is_ok() {
             STATUS_COMPLETED

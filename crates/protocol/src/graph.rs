@@ -40,6 +40,10 @@ pub struct GraphSession {
     /// How its latest finished turn ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_turn: Option<ChatTurnOutcome>,
+    /// The tool whose call the running turn waits for a human to approve.
+    /// Absent from older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub awaiting_approval: Option<String>,
 }
 
 /// What an agent is doing.
@@ -204,6 +208,7 @@ mod tests {
                 open_tasks: 1,
                 running_turn: Some("t1".into()),
                 last_turn: Some(ChatTurnOutcome::Interrupted),
+                awaiting_approval: Some("write_file".into()),
             }],
             nodes: vec![card()],
         };
@@ -219,7 +224,8 @@ mod tests {
                     "tasks": 1,
                     "open_tasks": 1,
                     "running_turn": "t1",
-                    "last_turn": "interrupted"
+                    "last_turn": "interrupted",
+                    "awaiting_approval": "write_file"
                 }],
                 "nodes": [{
                     "id": "a1",

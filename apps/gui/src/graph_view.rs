@@ -437,7 +437,7 @@ impl App {
                 let color = match state {
                     RootState::TurnRunning | RootState::Working => theme::ACCENT_BLUE,
                     RootState::TurnFailed => theme::ACCENT_RED,
-                    RootState::Interrupted => theme::ACCENT_ORANGE,
+                    RootState::AwaitingApproval | RootState::Interrupted => theme::ACCENT_ORANGE,
                     RootState::Idle => theme::TEXT_MUTED,
                 };
                 (state.label(), color)

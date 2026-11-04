@@ -106,6 +106,7 @@ impl DaemonHandle {
                 | Event::AgentNodeControl { .. }
                 | Event::AgentNodeApproval { .. }
                 | Event::ChatTurnStarted { .. }
+                | Event::ChatTurnAwaiting { .. }
                 | Event::ChatTurnEnded { .. } => {}
                 _ => {
                     let s = frame

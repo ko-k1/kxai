@@ -87,6 +87,15 @@ pub enum Event {
         /// The daemon chat session that runs the turn.
         turn_id: String,
     },
+    /// That turn waits for a human to approve a call of `tool`, or, with no
+    /// `tool`, no longer does. Carries the tool's name only, never its
+    /// arguments; the turn's end clears it too.
+    ChatTurnAwaiting {
+        session: String,
+        turn_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<String>,
+    },
     /// That turn ended; published once per started turn.
     ChatTurnEnded {
         session: String,
@@ -241,6 +250,16 @@ impl Event {
             Event::ChatTurnStarted { session, .. } => {
                 format!("💬 Chat session {session}: turn started")
             }
+            Event::ChatTurnAwaiting {
+                session,
+                tool: Some(tool),
+                ..
+            } => format!("💬 Chat session {session}: waiting for approval of {tool}"),
+            Event::ChatTurnAwaiting {
+                session,
+                tool: None,
+                ..
+            } => format!("💬 Chat session {session}: approval answered"),
             Event::ChatTurnEnded {
                 session, outcome, ..
             } => format!("💬 Chat session {session}: turn {}", outcome.as_str()),
@@ -631,6 +650,28 @@ mod tests {
             }}))
             .is_err(),
             "an unknown outcome is refused"
+        );
+
+        let awaiting = Event::ChatTurnAwaiting {
+            session: "conv".into(),
+            turn_id: "turn".into(),
+            tool: Some("write_file".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(&awaiting).unwrap(),
+            serde_json::json!({"ChatTurnAwaiting": {
+                "session": "conv", "turn_id": "turn", "tool": "write_file"
+            }})
+        );
+        assert_eq!((awaiting.task_id(), awaiting.agent_id()), (None, None));
+        let answered = Event::ChatTurnAwaiting {
+            session: "conv".into(),
+            turn_id: "turn".into(),
+            tool: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&answered).unwrap(),
+            serde_json::json!({"ChatTurnAwaiting": {"session": "conv", "turn_id": "turn"}})
         );
     }
 
