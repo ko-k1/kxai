@@ -167,7 +167,7 @@ async fn changed_since(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use chrono::Utc;
     use koteli_core::execution::{CHECKPOINT_VERSION, CheckpointFile, CheckpointStoreError};
     use koteli_core::model::Message;
@@ -176,7 +176,7 @@ mod tests {
     use super::*;
 
     #[derive(Default)]
-    struct MemoryStore(Mutex<HashMap<TaskId, WorkerCheckpoint>>);
+    pub(crate) struct MemoryStore(Mutex<HashMap<TaskId, WorkerCheckpoint>>);
 
     #[async_trait::async_trait]
     impl CheckpointStore for MemoryStore {
