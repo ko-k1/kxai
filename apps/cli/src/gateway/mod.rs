@@ -3,12 +3,13 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use koteli_core::chat::ChatBackend;
 use koteli_protocol::{
-    ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams, ChatAgentUndoParams,
-    ChatAgentUndoResult, ChatSessionDelta, ChatSessionStartResult, DaemonStatusResult,
-    GraphNodeDetail, TaskSummary,
+    AgentSteeredResult, ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams,
+    ChatAgentUndoParams, ChatAgentUndoResult, ChatSessionDelta, ChatSessionStartResult,
+    DaemonStatusResult, GraphNodeDetail, TaskSummary,
 };
 use koteli_shared::event::EventRecord;
 use koteli_shared::id::{AgentId, TaskId};
+use koteli_shared::message::AgentSteer;
 
 use crate::error::CliResult;
 
@@ -41,6 +42,13 @@ pub trait AgentGateway: Send {
     async fn kill_agent(&mut self, agent_id: &AgentId) -> CliResult<()>;
     /// The agent's card and timeline as the daemon's graph holds them.
     async fn inspect_agent(&mut self, agent_id: &AgentId) -> CliResult<GraphNodeDetail>;
+    /// Hand a steering action to a running worker; it acts at its next
+    /// boundary.
+    async fn steer_agent(
+        &mut self,
+        agent_id: &AgentId,
+        steer: AgentSteer,
+    ) -> CliResult<AgentSteeredResult>;
 }
 
 #[async_trait]

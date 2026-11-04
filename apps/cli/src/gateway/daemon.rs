@@ -3,10 +3,10 @@ use std::path::Path;
 use async_trait::async_trait;
 use koteli_client::{ClientError, DaemonClient, SubscriptionCheckpoint};
 use koteli_protocol::{
-    ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams, ChatAgentUndoParams,
-    ChatAgentUndoResult, ChatSessionDelta, ChatSessionStartResult, DaemonEndpoint,
-    DaemonStatusResult, EventGapReason, GraphNodeDetail, ProtocolErrorCode, SubscribeFilter,
-    TaskSummary,
+    AgentSteeredResult, ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams,
+    ChatAgentUndoParams, ChatAgentUndoResult, ChatSessionDelta, ChatSessionStartResult,
+    DaemonEndpoint, DaemonStatusResult, EventGapReason, GraphNodeDetail, ProtocolErrorCode,
+    SubscribeFilter, TaskSummary,
 };
 use koteli_shared::id::{AgentId, TaskId};
 
@@ -182,6 +182,17 @@ impl AgentGateway for DaemonGateway {
     async fn inspect_agent(&mut self, agent_id: &AgentId) -> CliResult<GraphNodeDetail> {
         self.client
             .graph_node(agent_id, None)
+            .await
+            .map_err(map_request_error)
+    }
+
+    async fn steer_agent(
+        &mut self,
+        agent_id: &AgentId,
+        steer: koteli_shared::message::AgentSteer,
+    ) -> CliResult<AgentSteeredResult> {
+        self.client
+            .steer_agent(agent_id, steer)
             .await
             .map_err(map_request_error)
     }

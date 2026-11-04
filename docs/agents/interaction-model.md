@@ -152,6 +152,8 @@ Task Management (tasks come from agents; `task create` was removed):
 Agent Management:
   koteli-cli agent list | koteli-cli agent kill <agent-id>
   koteli-cli agent inspect <agent-id>  # card and timeline from graph.node; JSON is the detail
+  koteli-cli agent steer <agent-id> ask "<text>" | interrupt | take-control | release
+  koteli-cli agent steer <agent-id> approve <call-id> | deny <call-id> [--reason "<text>"]
 
 Interactive:
   koteli-cli chat [--provider <name>] [--allow-destructive]
@@ -443,7 +445,17 @@ The worker publishes `AgentNodeMessage` (`role`: `task`, `assistant`,
 `controlled`, `awaiting`), and `AgentNodeApproval` (`state`: `pending`,
 `approved`, `denied`). Time spent waiting for a human does not count against
 the task deadline; one wait ends the worker after 30 minutes. A coordinator
-does not read steering actions.
+does not read steering actions: the call succeeds and nothing happens, so
+check a card's `steerable` (`koteli-cli agent inspect`) first.
+
+`koteli-cli agent steer <agent-id> <action>` sends one action from a
+terminal: `ask "<text>"`, `interrupt`, `take-control`, `release`,
+`approve <call-id>`, or `deny <call-id> [--reason "<text>"]`. It prints
+what it sent and the agent's task (`--output json`: the `agent.steer`
+result) and exits non-zero when the agent is not running. The call ids of
+calls waiting for a decision are in `agent inspect`'s timeline
+(`[approval pending] <tool> … (<call-id>)`); what the worker does next shows
+there too.
 
 ---
 

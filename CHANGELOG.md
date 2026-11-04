@@ -63,6 +63,10 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Steering from the CLI**: `koteli-cli agent steer <agent-id>` with `ask "<text>"`, `interrupt`,
+  `take-control`, `release`, `approve <call-id>`, or `deny <call-id> [--reason "<text>"]` sends the
+  action through `agent.steer`, prints what it sent (JSON: the `agent.steer` result), and exits
+  non-zero when the agent is not running.
 - **Model escalation on retry**: a profile in `agents.toml` may name `escalate = "<profile>"`. After
   an attempt on its model is rejected (failed checks or review), the retry runs on that
   profile's provider, model, and context window with the task's own prompt and tools; each rejected
