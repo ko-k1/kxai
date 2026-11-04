@@ -55,6 +55,10 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **The agent graph survives a daemon restart**: `kotelid` stores its graph at shutdown in
+  `~/.koteli/runtime/<project-hash>/agent-graph.json` and starts the next run from it, so every
+  client still sees the earlier agents' cards, timelines, and metrics. Agents still running at the
+  stop come back failed; a stale or damaged file is ignored.
 - **Interrupted tasks keep their evidence**: a daemon stop saves each unfinished task's checks and
   timing so far, so after a restart an interrupted task shows its earlier attempts and their checks,
   and its usage log entry counts the attempts that ended.

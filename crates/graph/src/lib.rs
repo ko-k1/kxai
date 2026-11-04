@@ -19,6 +19,7 @@ use koteli_shared::lifecycle::LifecycleState;
 use uuid::Uuid;
 
 pub use layout::{TreeSlots, tree_slots};
+pub use snapshot::MAX_STORED_TIMELINE_BYTES;
 
 pub const MAX_GRAPH_NODES: usize = 256;
 pub const MAX_NODE_THINKING_STEPS: usize = 100;

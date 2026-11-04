@@ -1,6 +1,7 @@
 //! Application composition for providers, agents, tools, and use cases.
 
 pub mod agent;
+mod atomic_file;
 pub mod chat_tools;
 pub mod chat_undo;
 mod code_graph;
