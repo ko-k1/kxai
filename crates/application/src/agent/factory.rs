@@ -291,14 +291,54 @@ impl ApplicationBehaviorFactory {
         })
     }
 
-    /// The model a task's own calls run on: the profile named for its risk
-    /// ([`risk_profile`]) when one is declared, else the task's profile.
-    /// The prompt and tools stay the task profile's; the context window
-    /// follows the model.
+    /// The profile whose model a task's own calls run on when it is not the
+    /// task's own: start at the profile named for its risk
+    /// ([`risk_profile`]) when one is declared, else at the task's profile,
+    /// then follow `escalate` one link per rejected attempt (one
+    /// `retry_feedback` entry each), stopping at the end of the chain or
+    /// where it would loop.
+    pub(crate) fn model_profile<'a>(&'a self, task: &'a Task) -> Option<&'a str> {
+        let profiles = self.profiles();
+        let routed = risk_profile(task.brief.risk.level);
+        let start = match profiles.get_key_value(routed) {
+            Some((name, _)) => name.as_str(),
+            None => task.agent_profile.as_deref()?,
+        };
+        let mut chain = vec![start];
+        for _ in 0..task.retry_feedback.len() {
+            let current = chain[chain.len() - 1];
+            let Some(next) = profiles
+                .get(current)
+                .and_then(|profile| profile.escalate.as_deref())
+            else {
+                break;
+            };
+            if chain.contains(&next) {
+                warn!(
+                    task = %task.id,
+                    profile = current,
+                    escalate = next,
+                    "escalation stops: the chain loops"
+                );
+                break;
+            }
+            chain.push(next);
+        }
+        let last = chain[chain.len() - 1];
+        (Some(last) != task.agent_profile.as_deref()).then_some(last)
+    }
+
+    /// The model a task's own calls run on: its [`model_profile`]'s
+    /// provider and model when it has one, else its profile's. The prompt
+    /// and tools stay the task profile's; the context window follows the
+    /// model.
     ///
-    /// WHY no fallback to the task profile's model when the risk profile
-    /// cannot be built: a high-risk change quietly made on the model the
-    /// routing was meant to avoid is the outcome it exists to prevent.
+    /// WHY no fallback to the task profile's model when that profile cannot
+    /// be built: a high-risk change, or a retry meant for a stronger model,
+    /// quietly made on the model it was routed away from is the outcome the
+    /// routing exists to prevent.
+    ///
+    /// [`model_profile`]: Self::model_profile
     pub(crate) async fn resolve_task_backend(
         &self,
         task: &Task,
@@ -306,18 +346,18 @@ impl ApplicationBehaviorFactory {
         let mut resolved = self
             .resolve_chat_backend(task.agent_profile.as_deref())
             .await?;
-        let routed = risk_profile(task.brief.risk.level);
-        if !self.profiles().contains_key(routed) {
+        let Some(routed) = self.model_profile(task) else {
             return Ok(resolved);
-        }
+        };
         let profile = self.profiles.resolve(Some(routed))?;
         let backend = self.backends.resolve(profile.name, profile.profile).await?;
         info!(
             task = %task.id,
             risk = task.brief.risk.level.as_str(),
+            rejected_attempts = task.retry_feedback.len(),
             profile = routed,
             model = %backend.model,
-            "task model routed by risk"
+            "task model routed"
         );
         resolved.backend = backend.backend;
         resolved.model = backend.model;
@@ -2493,6 +2533,7 @@ fn helper() {}
             prompt: prompt.into(),
             tool_permissions: ToolPermissions::default(),
             fallback: Vec::new(),
+            escalate: None,
         }
     }
 
@@ -2538,6 +2579,66 @@ fn helper() {}
             "no low-risk profile: the task's own"
         );
         assert_eq!(own.context_window, Some(32_000));
+    }
+
+    #[tokio::test]
+    async fn each_rejected_attempt_escalates_one_profile_along_the_chain() {
+        let escalating = |name: &str, to: Option<&str>| {
+            let mut profile = openai_profile(name, &format!("{name} prompt"), None);
+            profile.escalate = to.map(str::to_owned);
+            (name.to_owned(), profile)
+        };
+        let factory = factory(
+            Arc::new(InMemoryRepository::new()),
+            HashMap::from([
+                escalating("build", Some("strong")),
+                escalating("strong", Some("strongest")),
+                escalating("strongest", Some("build")),
+            ]),
+        );
+        let mut task = assessed(&["src/lib.rs"], "build");
+
+        let mut models = Vec::new();
+        for _ in 0..4 {
+            let resolved = factory.resolve_task_backend(&task).await.unwrap();
+            assert_eq!(resolved.prompt.as_deref(), Some("build prompt"));
+            models.push(resolved.model);
+            task.retry_feedback.push("failed validation".into());
+        }
+
+        assert_eq!(
+            models,
+            [
+                "build-model",
+                "strong-model",
+                "strongest-model",
+                "strongest-model"
+            ],
+            "one link per rejected attempt; the loop back to build stops the chain"
+        );
+    }
+
+    #[tokio::test]
+    async fn escalation_starts_at_the_risk_profile() {
+        let mut high = openai_profile("high-risk", "", None);
+        high.escalate = Some("strongest".into());
+        let factory = factory(
+            Arc::new(InMemoryRepository::new()),
+            HashMap::from([
+                ("build".into(), openai_profile("build", "", None)),
+                ("high-risk".into(), high),
+                ("strongest".into(), openai_profile("strongest", "", None)),
+            ]),
+        );
+        let mut task = assessed(&["src/auth/session.rs"], "build");
+        assert_eq!(factory.model_profile(&task), Some("high-risk"));
+
+        task.retry_feedback.push("failed validation".into());
+        assert_eq!(factory.model_profile(&task), Some("strongest"));
+        assert_eq!(
+            factory.resolve_task_backend(&task).await.unwrap().model,
+            "strongest-model"
+        );
     }
 
     #[tokio::test]

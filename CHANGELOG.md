@@ -63,6 +63,11 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Model escalation on retry**: a profile in `agents.toml` may name `escalate = "<profile>"`. After
+  an attempt on its model is rejected (failed checks or review), the retry runs on that
+  profile's provider, model, and context window with the task's own prompt and tools; each rejected
+  attempt follows one more link, starting from the task's risk profile when one is declared. Unknown
+  names and self-references are dropped with a warning; a looping chain stops.
 - **A retry keeps the risk its rejected change raised**: when a change's written files raised its
   task's risk (a `src/` task that wrote `src/auth/session.rs`) and the change was rejected, the
   task keeps the raised risk, so the retry is reviewed, gated, and routed to a model at it and

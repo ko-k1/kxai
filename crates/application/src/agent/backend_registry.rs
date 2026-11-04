@@ -898,6 +898,7 @@ mod tests {
             prompt: String::new(),
             tool_permissions: ToolPermissions::default(),
             fallback: Vec::new(),
+            escalate: None,
         }
     }
 

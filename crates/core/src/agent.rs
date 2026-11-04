@@ -34,6 +34,10 @@ pub struct AgentProfile {
     /// are not followed.
     #[serde(default)]
     pub fallback: Vec<String>,
+    /// The profile whose model a task retries on after this profile's model
+    /// had an attempt rejected; followed one link per rejected attempt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalate: Option<String>,
 }
 
 impl std::fmt::Debug for AgentProfile {
@@ -51,6 +55,7 @@ impl std::fmt::Debug for AgentProfile {
             .field("prompt", &self.prompt)
             .field("tool_permissions", &self.tool_permissions)
             .field("fallback", &self.fallback)
+            .field("escalate", &self.escalate)
             .finish()
     }
 }
@@ -234,6 +239,7 @@ mod tests {
             prompt: "review carefully".into(),
             tool_permissions: ToolPermissions::default(),
             fallback: Vec::new(),
+            escalate: None,
         };
 
         let formatted = format!("{profile:?}");

@@ -321,6 +321,17 @@ that risk's profile. The model that ran is in the task's usage (`task
 status`, `task cost`, the metrics by model), and a review on a routed model
 is reported as `reviewed by profile high-risk (<model>)`.
 
+A profile may name `escalate = "<profile>"`: after an attempt on its model
+was rejected (failed checks or review), the task's retry runs on the
+named profile's provider, model, and context window, again with the task
+profile's prompt and tools. Each rejected attempt follows one more link, from
+the profile the task started on (its risk profile when declared, else its
+own); the last profile in the chain keeps the remaining retries, and a chain
+that loops stops before it would repeat a profile. A name that no profile
+declares, or the profile's own, is dropped with a warning. A `task retry`
+starts a new task from the start of the chain. The daemon logs `task model
+routed` with the profile and the number of rejected attempts.
+
 ### `tui.toml`
 
 `~/.koteli/tui.toml` holds the TUI's own settings, edited from

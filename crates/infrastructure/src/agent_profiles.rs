@@ -27,6 +27,7 @@ struct RawAgentEntry {
     prompt: Option<RawPrompt>,
     tools: Option<RawToolPermissions>,
     fallback: Option<Vec<String>>,
+    escalate: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -247,6 +248,7 @@ fn load_agent_profiles_in(koteli_dir: &Path) -> HashMap<String, AgentProfile> {
                 prompt,
                 tool_permissions,
                 fallback: entry.fallback.clone().unwrap_or_default(),
+                escalate: entry.escalate.clone(),
             },
         );
     }
@@ -254,6 +256,10 @@ fn load_agent_profiles_in(koteli_dir: &Path) -> HashMap<String, AgentProfile> {
     let names: std::collections::HashSet<String> = profiles.keys().cloned().collect();
     for (name, profile) in &mut profiles {
         profile.fallback = known_fallbacks(name, &profile.fallback, &names);
+        profile.escalate = profile
+            .escalate
+            .take()
+            .filter(|escalate| known_escalation(name, escalate, &names));
     }
     profiles
 }
@@ -279,6 +285,19 @@ fn known_fallbacks(
             continue;
         }
         known.push(candidate.clone());
+    }
+    known
+}
+
+/// Whether `escalate` names another declared profile; warns when not.
+fn known_escalation(name: &str, escalate: &str, names: &std::collections::HashSet<String>) -> bool {
+    let known = escalate != name && names.contains(escalate);
+    if !known {
+        tracing::warn!(
+            profile = name,
+            escalate,
+            "agent profile escalate ignored: it must name another declared profile"
+        );
     }
     known
 }
@@ -455,6 +474,9 @@ description = "Build and implement features"
 # Profiles that answer, in order, when this one's provider is rate-limited,
 # out of quota, or down:
 # fallback = ["planner"]
+# Profile whose model retries a task after this one's attempt was rejected
+# (failed checks or review); followed one profile per rejected attempt:
+# escalate = "planner"
 prompt = { inline = "You are a coding agent that implements features, fixes bugs, and writes tests. You have full read and write access to the codebase. Always explain your plan before making changes." }
 tools = { write = true, read = true, bash = true, web = true }
 
@@ -577,6 +599,34 @@ fallback = ["backup", "missing", "build", "backup", "spare"]
         let profiles = load_agent_profiles_in(&root.path().join(".koteli"));
         assert_eq!(profiles["build"].fallback, ["backup", "spare"]);
         assert!(profiles["backup"].fallback.is_empty());
+    }
+
+    #[test]
+    fn escalate_keeps_only_another_declared_profile() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join(".koteli")).unwrap();
+        std::fs::write(
+            root.path().join(".koteli/agents.toml"),
+            r#"
+[default]
+provider = "mock"
+
+[agent.build]
+escalate = "strong"
+
+[agent.strong]
+escalate = "strong"
+
+[agent.typo]
+escalate = "missing"
+"#,
+        )
+        .unwrap();
+
+        let profiles = load_agent_profiles_in(&root.path().join(".koteli"));
+        assert_eq!(profiles["build"].escalate.as_deref(), Some("strong"));
+        assert_eq!(profiles["strong"].escalate, None, "not itself");
+        assert_eq!(profiles["typo"].escalate, None, "not an undeclared name");
     }
 
     #[test]
