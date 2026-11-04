@@ -63,6 +63,11 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **A retry keeps the risk its rejected change raised**: when a change's written files raised its
+  task's risk (a `src/` task that wrote `src/auth/session.rs`) and the change was rejected, the
+  task keeps the raised risk, so the retry is reviewed, gated, and routed to a model at it and
+  `task status` shows it. A stored risk never drops. A review on a routed model now reads
+  `reviewed by profile high-risk (<model>)` instead of naming the implementer's model.
 - **Model routing by task risk**: optional `low-risk`, `elevated-risk`, and `high-risk` profiles in
   `agents.toml` run delegated tasks of that assessed risk (worker, coupling question, and a review
   without a `reviewer` profile) on their provider, model, and context window; the prompt and tools

@@ -83,10 +83,17 @@ impl ReviewModels for ApplicationBehaviorFactory {
                 })
                 .map_err(|error| format!("the {REVIEWER_PROFILE} profile failed: {error}"));
         }
+        // WHY named apart: the review judges the change at the risk its files
+        // raised, which may route to another profile than the implementer's.
+        let routed = super::factory::risk_profile(task.brief.risk.level);
+        let routed = self.profiles().contains_key(routed).then_some(routed);
         self.resolve_task_backend(task)
             .await
             .map(|resolved| ReviewModel {
-                label: format!("the implementer's model ({})", resolved.model),
+                label: match routed {
+                    Some(profile) => format!("profile {profile} ({})", resolved.model),
+                    None => format!("the implementer's model ({})", resolved.model),
+                },
                 model: resolved.model,
                 backend: resolved.backend,
             })
@@ -499,8 +506,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            routed.label, "the implementer's model (high-risk-model)",
-            "the implementer ran on the high-risk profile's model"
+            routed.label, "profile high-risk (high-risk-model)",
+            "the review names the profile its risk routed it to"
         );
     }
 

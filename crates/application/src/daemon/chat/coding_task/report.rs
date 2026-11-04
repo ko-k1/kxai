@@ -238,7 +238,7 @@ pub(super) fn render(
     let mut sections = vec![headline, format!("Targets: {}", targets.join(", "))];
     // WHY from the checks: only a high-risk change is reviewed or gated, so
     // either one under a lower declared risk means its written files raised
-    // it (the workflow re-assesses them; the stored brief keeps the targets').
+    // it (the workflow re-assesses them; `brief` is the one delegated).
     let raised = risk.level < RiskLevel::High
         && (gate_of(settled).is_some() || decided(settled, REVIEW_CHECK).is_some());
     if risk.level > RiskLevel::Low || raised {

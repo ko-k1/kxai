@@ -3,6 +3,7 @@
 use super::*;
 use crate::agent::ChangeCheckUse;
 use crate::verification::assess;
+use koteli_shared::task::RiskAssessment;
 
 impl Runtime {
     pub(super) async fn handle_outcome(&mut self, outcome: RuntimeOutcome) {
@@ -50,7 +51,14 @@ impl Runtime {
                         self.record_checks(task_id, checks).await;
                         self.handle_committed(task_id, agent_id, commit).await
                     }
-                    Ok(WorkflowResult::ValidationFailed { results, is_fatal }) => {
+                    Ok(WorkflowResult::ValidationFailed {
+                        results,
+                        is_fatal,
+                        raised_risk,
+                    }) => {
+                        if let Some(risk) = raised_risk {
+                            self.raise_risk(task_id, risk).await;
+                        }
                         let reasons = results
                             .iter()
                             .filter(|result| result.is_failed())
@@ -150,6 +158,29 @@ impl Runtime {
         if let Some(timing) = self.task_timing.write().await.get_mut(&task_id) {
             timing.end(outcome);
         }
+    }
+
+    /// Keep `risk`, which the files a rejected change wrote raised, as
+    /// `task_id`'s risk, so its next attempt (model routing, review, gate)
+    /// and its status go by it. A risk never drops.
+    ///
+    /// WHY: the change showed where the task reaches; a retry routed by the
+    /// narrower declared risk would redo it on the model meant for less.
+    async fn raise_risk(&self, task_id: TaskId, risk: RiskAssessment) {
+        let mut tasks = self.tasks.write().await;
+        let Some(task) = tasks.get_mut(&task_id) else {
+            return;
+        };
+        if risk.level < task.brief.risk.level || risk == task.brief.risk {
+            return;
+        }
+        info!(
+            task = %task_id,
+            from = task.brief.risk.level.as_str(),
+            to = risk.level.as_str(),
+            "task risk raised by its rejected change"
+        );
+        task.brief.risk = risk;
     }
 
     /// Keep `checks` as `task_id`'s evidence and log the verification state
