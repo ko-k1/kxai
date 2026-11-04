@@ -106,7 +106,11 @@ optional hardened mode.
 | Config file | Optional for offline defaults; `.koteli/koteli.toml` and `.koteli/agents.toml` for provider/profile settings |
 | Platform support | Core/CLI/TUI are cross-platform; the GUI runs on Windows and on Linux (Wayland or X11); on Linux, `nix develop` (or direnv) provides its system libraries |
 
-All tests use `tempfile::TempDir` or in-memory stores. No daemon, no database, no network — `cargo test` is fully isolated.
+`cargo test` needs no credentials, external service, or running daemon: tests
+own their temporary stores, homes, and loopback fixtures
+([test isolation](docs/operations/self-contained.md#test-isolation)), and the
+ignored ConPTY acceptance suite starts its own isolated daemon
+([testing strategy](docs/quality/testing-strategy.md#continuous-integration)).
 
 ## For AI Agents
 

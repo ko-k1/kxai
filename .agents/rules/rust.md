@@ -33,12 +33,12 @@ Only what a competent contributor gets wrong — `cargo fmt` and Clippy own styl
 
 ## Tests
 
-Suite catalog and CI layers: [testing strategy](../../docs/quality/testing-strategy.md).
+Suite catalog, CI layers, and what each kind of check proves: [testing strategy](../../docs/quality/testing-strategy.md).
 
-- Tests run offline and isolated: the `mock` provider (`OfflineBackend`) and `tempfile::TempDir` or in-memory stores — no real LLM keys, hardcoded ports or paths, daemon, database, or network.
-- Every behavior change gets a direct success and a direct failure assertion. State transitions, project paths, protocol compat, and persisted-schema migrations get exhaustive/table-driven coverage. No vanity coverage percentage.
+- Tests are hermetic and own everything they touch: `tempfile::TempDir` or in-memory stores, the `mock` provider (`OfflineBackend`) or a local fixture server, and any listener or process they start, on an OS-assigned port. Never real LLM keys, external services, hardcoded ports or paths, or the user's daemon or `~/.koteli` — give any process you spawn that could reach them its own `HOME` and `USERPROFILE`.
+- Every behavior change gets a direct success and a direct failure assertion, each seen failing once without the change (test first, or against a deliberately broken implementation) so it cannot pass vacuously. State transitions, project paths, protocol compat, and persisted-schema migrations get exhaustive/table-driven coverage. No vanity coverage percentage.
 - No deterministic assertions on LLM output quality, generation patterns, or external latency.
-- Order of work: regression test with a test-only fake or local fixture → deterministic implementation that passes with no remote provider → only then a real provider. Fakes are named for their behavior.
+- Order of work: regression test with a test-only fake or local fixture → deterministic implementation that passes with no remote provider → only then a real provider. Fakes are named for their behavior and replace only what the test does not claim to verify.
 - TUI: reducer tests dispatch `Action -> state + Effect` without a terminal or daemon; view tests render into ratatui test buffers. Bounded chat tests produce and receive concurrently (never fill a full turn before receiving).
-- CLI: assert the exit category and parseable stdout through the fake gateway or real-binary smoke tests — never a running daemon.
+- CLI: assert the exit category and parseable stdout through the fake gateway or real-binary smoke tests.
 - NEVER run `terminal_acceptance` as a routine test. Reason: it is a Windows-only real-daemon ConPTY suite that costs minutes per run; when it is needed, use [run-terminal-acceptance](../skills/run-terminal-acceptance/SKILL.md).

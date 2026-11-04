@@ -1,6 +1,6 @@
 # Runtime
 
-Facts for running and observing the real system. The procedure that uses them: [debug-issue](../skills/debug-issue/SKILL.md).
+Facts for running and observing the real system. The procedures that use them: [debug-issue](../skills/debug-issue/SKILL.md) and [verify-change](../skills/verify-change/SKILL.md).
 
 ## Ports and discovery
 

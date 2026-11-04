@@ -8,7 +8,7 @@ description: Reviews a koteli diff or pull request. Use when asked to review cod
 1. Read the whole diff (`git diff`, or the pull request) and the rules for the touched paths.
 2. Look only for what CI cannot catch:
    - boundary drift the boundary script misses — logic in thin `kotelid` controllers, I/O in pure layers outside the checked TUI and GUI modules ([architecture](../../rules/architecture.md));
-   - a behavior change without a direct success and failure test ([tests](../../rules/rust.md#tests));
+   - a behavior change without direct success and failure checks where it happens ([tests](../../rules/rust.md#tests)), or a verification claim wider than the checks that ran;
    - unbounded channels outside the TUI and GUI (CI checks only those), and silently discarded or defaulted errors ([rust](../../rules/rust.md));
    - `Mock*` types in production code outside `crates/infrastructure` (CI checks only there), secrets, or personal data;
    - a wire, persisted, or public API break without its migration ([compatibility](../../rules/compatibility.md));

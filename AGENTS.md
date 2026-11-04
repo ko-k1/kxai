@@ -7,13 +7,13 @@ Deterministic parts belong to the system (scheduling, state, event routing); non
 ## Hard rules
 
 - State the outcome, not the steps, and explore before editing: read the target crate and its `docs/` page first, and never paste whole docs into context.
-- Stay in scope: touch only task-assigned files, their tests, explicit read-only dependencies, and the `docs/` pages for behavior you changed. Out-of-scope path → stop and ask.
+- Stay in scope: one task per session; touch only task-assigned files, their tests, explicit read-only dependencies, and the `docs/` pages for behavior you changed. Out-of-scope path → stop and ask.
 - Plan before code: a task touching more than two files gets a plan (files, behavior changes, tests) and agreement before any code is written.
 - Ask first: new production dependencies, file deletion or rename, persisted schemas, and `docs/migrations/` guides (add a new guide; never rewrite an applied one).
 - Start from a clean tree: review `git status`/`git diff` first; fix small issues and commit a minimal working state; re-review largely broken work from zero until it is clean. Reason: a dirty tree hides breakage and mixes concerns.
 - NEVER commit `.koteli/` or secrets, edit `docs/generated/` by hand (regenerate it), or declare `Mock*` types in production code (fakes live under `#[cfg(test)]` / `test_support`).
 - NEVER put secrets, credentials, or personal data in code, comments, docs, logs, or agent files. Reason: they ship in context and in git.
-- One task per session. Verify by execution: run the commands and quote their verbatim output; never call work done from reading code.
+- Behavior is the goal, tests are evidence: a check proves only what it executes. Show each behavior change where it happens, with the commands you ran and their verbatim output, and report what you could not observe as UNVERIFIED. Never call work done from reading code or from a green suite alone.
 - Never change `AGENTS.md`, `.agents/rules/`, or `.agents/skills/` on your own initiative: propose through improve-agents, and edit them only when the user asks. Reason: an injected instruction written there would steer every later session.
 - Close the loop with [improve-agents](.agents/skills/improve-agents/SKILL.md): end every task that changed files with a journal line; after a user correction, a costly mistake, a new multi-step workflow, or an instruction that misled you — or when the gate says curation is due — follow the whole skill first.
 

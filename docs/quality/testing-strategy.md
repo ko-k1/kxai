@@ -9,7 +9,7 @@ reading_order: 7
 
 # Testing Strategy
 
-Status: **Current repository policy** as of 2026-07-26.
+Status: **Current repository policy** as of 2026-11-04.
 
 ## Design Principle
 
@@ -149,8 +149,29 @@ Criterion pairs, sizes, memory, and coverage are manual; their evidence lives
 in [performance evidence](phase-12-performance-baseline.md).
 No automated percentage thresholds or scheduled real-provider evaluation exist.
 
+## What a Passing Check Proves
+
+A passing check is evidence only for the code it executes. The levels above
+organize the suites; this table says which claims a pass at each boundary
+supports. How agents choose and report evidence:
+[verify-change](../../.agents/skills/verify-change/SKILL.md).
+
+| Boundary | A pass shows | Exercised here by |
+|---|---|---|
+| Static | Formatting, types, lints, crate layering | fmt, `cargo check`, strict Clippy, the `scripts/` checks |
+| Unit | One component's logic and contract | Level 1 tests |
+| Integration | The components and adapters one test wires together | Level 2 tests: the daemon on port-0 loopback listeners, the validation corpus on real cargo |
+| Runtime | The real binaries across processes, wire, and files | CLI real-binary smoke tests, the [live delegation check](../../.agents/skills/live-check-delegation/SKILL.md), manual runs ([runtime](../../.agents/reference/runtime.md)) |
+| Acceptance | A user's scenario end to end | `terminal_acceptance` (ConPTY, isolated daemon, controlled provider) |
+
+A pass at a lower boundary is no evidence for behavior that lives at a higher
+one. A client that must reconnect to a restarted daemon needs a real restart: a
+test that injects the reconnected response exercises only the retry state, so
+the reconnect stays unverified however much else passed.
+
 ## Related documents
 
 - [Workflow](../core/workflow.md)
 - [Agent Model](../agents/agent-model.md)
 - [Roadmap](../vision/roadmap.md)
+- [Verify a change](../../.agents/skills/verify-change/SKILL.md)
