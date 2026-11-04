@@ -37,6 +37,9 @@ pub struct FileStamp {
 #[derive(Debug, Default)]
 pub struct CodeIndex {
     files: BTreeMap<String, IndexedFile>,
+    /// Crate names as code spells them (`koteli_core`), each with the path
+    /// of its root file (`crates/core/src/lib.rs`).
+    crates: BTreeMap<String, String>,
 }
 
 #[derive(Debug)]
@@ -84,6 +87,20 @@ impl CodeIndex {
         self.files.remove(path).is_some()
     }
 
+    /// Name the crates paths may start with: each crate name as code spells
+    /// it, with the path of its root file. A path through a crate name then
+    /// reaches that root's top-level items and what it re-exports.
+    ///
+    /// WHY told, not found: syntax alone cannot tell which files make a
+    /// crate or what it is called; that is in the manifests.
+    pub fn set_crates(&mut self, crates: BTreeMap<String, String>) {
+        self.crates = crates;
+    }
+
+    pub fn crates(&self) -> &BTreeMap<String, String> {
+        &self.crates
+    }
+
     /// The index as one reader sees it: `overlay` files replace or add to
     /// the indexed ones, and `hidden` paths are left out.
     ///
@@ -122,6 +139,7 @@ impl CodeIndex {
             files,
             table,
             exports,
+            crates: &self.crates,
         }
     }
 }
@@ -133,6 +151,8 @@ pub struct IndexView<'a> {
     /// Re-exports (`pub use`) by the name they export, `*` for globs, with
     /// the file declaring each.
     exports: HashMap<&'a str, Vec<(&'a str, &'a Import)>>,
+    /// See [`CodeIndex::set_crates`].
+    crates: &'a BTreeMap<String, String>,
 }
 
 /// One call site naming a queried name.
@@ -298,7 +318,7 @@ impl<'a> IndexView<'a> {
             .iter()
             .copied()
             .filter(|definition| {
-                qualifier.is_none_or(|qualifier| qualified_by(definition, qualifier))
+                qualifier.is_none_or(|qualifier| qualified_by(definition, qualifier, self.crates))
             })
             .filter(|definition| kind.is_none_or(|kind| definition.symbol.kind == kind))
             .collect();
@@ -523,7 +543,7 @@ impl<'a> IndexView<'a> {
                     .collect();
                 let targets = if owned.is_empty() {
                     of_kind(SymbolKind::Function)
-                        .filter(|definition| names_module(definition, qualifier))
+                        .filter(|definition| names_module(definition, qualifier, self.crates))
                         .collect()
                 } else {
                     owned
@@ -583,7 +603,7 @@ impl<'a> IndexView<'a> {
                 }
                 for definition in self.table.lookup(item).iter().copied() {
                     if definition.symbol.kind == SymbolKind::Function
-                        && names_module(&definition, module)
+                        && names_module(&definition, module, self.crates)
                         && !found.iter().any(|known| known.key() == definition.key())
                     {
                         found.push(definition);
@@ -594,7 +614,7 @@ impl<'a> IndexView<'a> {
                     .filter_map(|name| self.exports.get(name))
                     .flatten();
                 for (file, import) in exports {
-                    if !path_names_module(file, &import.module_path, module) {
+                    if !path_names_module(file, &import.module_path, module, self.crates) {
                         continue;
                     }
                     match (import.glob, import.path.as_slice()) {
@@ -779,24 +799,45 @@ impl<'a> NameOnlyTally<'a> {
 ///
 /// WHY: a free function has no owner, so two of the same name in different
 /// files could otherwise never be told apart in a query.
-fn qualified_by(definition: &Definition<'_>, qualifier: &str) -> bool {
+fn qualified_by(
+    definition: &Definition<'_>,
+    qualifier: &str,
+    crates: &BTreeMap<String, String>,
+) -> bool {
     match definition.symbol.owner.as_deref() {
         Some(owner) => owner == qualifier,
-        None => names_module(definition, qualifier),
+        None => names_module(definition, qualifier, crates),
     }
 }
 
 /// Whether `qualifier` can name the module a free function lives in: a path
-/// keyword, an inline `mod`, or a directory or file stem on the file's path.
-fn names_module(definition: &Definition<'_>, qualifier: &str) -> bool {
+/// keyword, a crate whose root holds it, an inline `mod`, or a directory or
+/// file stem on the file's path.
+fn names_module(
+    definition: &Definition<'_>,
+    qualifier: &str,
+    crates: &BTreeMap<String, String>,
+) -> bool {
     matches!(qualifier, "crate" | "self" | "super")
-        || path_names_module(definition.file, &definition.symbol.module_path, qualifier)
+        || path_names_module(
+            definition.file,
+            &definition.symbol.module_path,
+            qualifier,
+            crates,
+        )
 }
 
-/// Whether `qualifier` is an inline `mod` around a declaration
-/// (`module_path`), or a directory or file stem on its file's path.
-fn path_names_module(file: &str, module_path: &[String], qualifier: &str) -> bool {
-    module_path.iter().any(|module| module == qualifier)
+/// Whether `qualifier` is the crate whose root file declares something at
+/// its top level, an inline `mod` around the declaration (`module_path`),
+/// or a directory or file stem on its file's path.
+fn path_names_module(
+    file: &str,
+    module_path: &[String],
+    qualifier: &str,
+    crates: &BTreeMap<String, String>,
+) -> bool {
+    (module_path.is_empty() && crates.get(qualifier).is_some_and(|root| root == file))
+        || module_path.iter().any(|module| module == qualifier)
         || Path::new(file)
             .components()
             .filter_map(|component| match component {

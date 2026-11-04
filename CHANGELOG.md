@@ -63,6 +63,10 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **The code graph knows the project's crate names**: each refresh reads the `Cargo.toml` beside every
+  `src/lib.rs` for the name code uses for that crate, so `use koteli_core::run`, `koteli_core::run()`,
+  and `find_symbol koteli_core::run` reach that crate's root and follow its `pub use` re-exports
+  instead of matching every `run` by name. The names are not stored, so the stored index is unchanged.
 - **The code graph follows globs and `pub use` re-exports**: a plain call brought in by a glob
   (`use a::*`) reaches the functions of its name in that module, and an import whose module only
   re-exports the name (`pub use`, renamed with `as` or not, or a public glob) follows the

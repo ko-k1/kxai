@@ -11,6 +11,7 @@ mod reviewer;
 mod spend;
 
 pub use backend_registry::BackendResolutionError;
+pub(crate) use factory::lib_name;
 pub use factory::{
     ApplicationBehaviorCreationError, ApplicationBehaviorFactory, ChatBackendResolutionError,
     ResolvedChatBackend, RuntimeInstallError,

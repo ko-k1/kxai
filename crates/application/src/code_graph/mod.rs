@@ -12,7 +12,7 @@ mod tools;
 
 pub(crate) use tools::{definitions, turn_tools};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -239,10 +239,13 @@ impl CodeGraphService {
             return Err(CodeGraphError::Closed);
         }
         let root = self.inner.root.clone();
-        let listing = tokio::task::spawn_blocking(move || {
+        let (listing, crates) = tokio::task::spawn_blocking(move || {
             let policy = AgentIgnorePolicy::load(&root)
                 .map_err(|error| CodeGraphError::Policy(error.to_string()))?;
-            source_files(&root, &policy, "rs", MAX_FILES).map_err(CodeGraphError::Listing)
+            let listing =
+                source_files(&root, &policy, "rs", MAX_FILES).map_err(CodeGraphError::Listing)?;
+            let crates = crate_roots(&root, &listing.files);
+            Ok::<_, CodeGraphError>((listing, crates))
         })
         .await
         .map_err(|error| CodeGraphError::Worker(error.to_string()))??;
@@ -293,6 +296,9 @@ impl CodeGraphService {
         }
 
         let mut index = self.inner.index.write().await;
+        // WHY not dirty: crate names are read from the manifests again on
+        // every refresh, and the stored index does not keep them.
+        index.set_crates(crates);
         if !removed.is_empty() || !extracted.is_empty() {
             self.inner.dirty.store(true, Ordering::Release);
         }
@@ -329,6 +335,42 @@ fn stamp_of(file: &SourceFile) -> FileStamp {
         len: file.len,
         modified: file.modified_nanos,
     }
+}
+
+/// The crates whose `src/lib.rs` is listed, each by the name code uses for
+/// it (`[lib] name`, else the package name with `-` spelled `_`) and with
+/// that root's path. A name two crates share is left out.
+///
+/// WHY only libraries: another crate reaches a crate by name only through
+/// its library. WHY the sibling manifest only: a `[lib] path` elsewhere is
+/// rare, and reading every manifest would cost each refresh a second walk.
+fn crate_roots(root: &Path, files: &[SourceFile]) -> BTreeMap<String, String> {
+    let mut crates = BTreeMap::new();
+    let mut shared = HashSet::new();
+    for file in files {
+        let Some(directory) = file.path.strip_suffix("src/lib.rs") else {
+            continue;
+        };
+        if !(directory.is_empty() || directory.ends_with('/')) {
+            continue;
+        }
+        let manifest = root.join(format!("{directory}Cargo.toml"));
+        if std::fs::metadata(&manifest).map_or(true, |meta| meta.len() > MAX_FILE_BYTES) {
+            continue;
+        }
+        let Some(name) = std::fs::read_to_string(&manifest)
+            .ok()
+            .and_then(|text| toml::from_str::<toml::Table>(&text).ok())
+            .and_then(|manifest| crate::agent::lib_name(&manifest))
+        else {
+            continue;
+        };
+        if crates.insert(name.clone(), file.path.clone()).is_some() {
+            shared.insert(name);
+        }
+    }
+    crates.retain(|name, _| !shared.contains(name));
+    crates
 }
 
 /// Extract one listed file, or `None` when it cannot be indexed.

@@ -813,3 +813,117 @@ fn a_chain_longer_than_the_hop_limit_is_matched_by_name() {
         "{found:?}"
     );
 }
+
+fn crates_fixture(named: bool) -> CodeIndex {
+    let mut index = index_of(&[
+        (
+            "crates/core/src/lib.rs",
+            "pub mod repository;\npub fn top() {}\npub use repository::fetch;\npub use repository::store as save;\nmod inner {\n    pub fn top() {}\n}\n",
+        ),
+        (
+            "crates/core/src/repository.rs",
+            "pub fn fetch() {}\npub fn store() {}\n",
+        ),
+        (
+            "crates/other/src/lib.rs",
+            "pub fn top() {}\npub fn fetch() {}\npub fn save() {}\n",
+        ),
+        (
+            "crates/app/src/main.rs",
+            "use koteli_core::{fetch, save, top};\nfn imported() { top(); fetch(); save(); }\nfn qualified() { koteli_core::top(); }\n",
+        ),
+        (
+            "crates/app/src/extra.rs",
+            "use mystery::fetch;\nfn unknown() { fetch(); }\n",
+        ),
+    ]);
+    if named {
+        index.set_crates(BTreeMap::from([
+            ("koteli_core".into(), "crates/core/src/lib.rs".into()),
+            ("koteli_other".into(), "crates/other/src/lib.rs".into()),
+        ]));
+    }
+    index
+}
+
+#[test]
+fn a_crate_name_reaches_its_root_and_what_the_root_re_exports() {
+    let index = crates_fixture(true);
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+
+    assert_eq!(
+        callees(&view, "imported", "crates/app/src/main.rs"),
+        [
+            ("top @ crates/core/src/lib.rs".into(), "import", 1, 1),
+            (
+                "fetch @ crates/core/src/repository.rs".into(),
+                "import",
+                1,
+                1
+            ),
+            (
+                "store @ crates/core/src/repository.rs".into(),
+                "import",
+                1,
+                1
+            ),
+        ],
+        "only the root's own top level, not an inline `mod` in it or another crate"
+    );
+    assert_eq!(
+        callees(&view, "qualified", "crates/app/src/main.rs"),
+        [("top @ crates/core/src/lib.rs".into(), "qualified", 1, 1)]
+    );
+    let found: Vec<_> = view
+        .find_symbol("koteli_core::top", None)
+        .iter()
+        .map(|definition| definition.file)
+        .collect();
+    assert_eq!(found, ["crates/core/src/lib.rs"]);
+    assert_eq!(
+        callees(&view, "unknown", "crates/app/src/extra.rs"),
+        [
+            (
+                "fetch @ crates/core/src/repository.rs".into(),
+                "by name",
+                2,
+                1
+            ),
+            ("fetch @ crates/other/src/lib.rs".into(), "by name", 2, 1),
+        ],
+        "a crate the index was not told of is matched by name"
+    );
+
+    let store = only(&view, "store", "crates/core/src/repository.rs");
+    assert_eq!(
+        level(&view.call_graph(store, Direction::Callers, 1, 50).nodes),
+        [("imported @ crates/app/src/main.rs".into(), "import", 1, 1)],
+        "a call through the root's renamed re-export is a caller"
+    );
+}
+
+#[test]
+fn without_crate_names_a_path_through_a_crate_is_matched_by_name() {
+    let index = crates_fixture(false);
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+
+    assert_eq!(
+        callees(&view, "imported", "crates/app/src/main.rs"),
+        [
+            // The second is `inner::top`.
+            ("top @ crates/core/src/lib.rs".into(), "by name", 3, 1),
+            ("top @ crates/core/src/lib.rs".into(), "by name", 3, 1),
+            ("top @ crates/other/src/lib.rs".into(), "by name", 3, 1),
+            (
+                "fetch @ crates/core/src/repository.rs".into(),
+                "by name",
+                2,
+                1
+            ),
+            ("fetch @ crates/other/src/lib.rs".into(), "by name", 2, 1),
+            ("save @ crates/other/src/lib.rs".into(), "by name", 1, 1),
+        ]
+    );
+}

@@ -847,8 +847,9 @@ fn crate_name(manifest: &str) -> Option<String> {
     lib_name(&toml::from_str(manifest).ok()?)
 }
 
-/// [`crate_name`] of a parsed manifest.
-fn lib_name(manifest: &toml::Table) -> Option<String> {
+/// The name code uses for the crate of a parsed manifest: `[lib] name`, else
+/// the package name with `-` spelled `_`.
+pub(crate) fn lib_name(manifest: &toml::Table) -> Option<String> {
     let name = |section: &str| {
         manifest
             .get(section)?
