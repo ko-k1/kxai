@@ -113,7 +113,7 @@ task is a unit of work inside a session; only agents create tasks. Planned in
 | Migration guide for the removal | 🟢 Done | `docs/migrations/2026-10-session-owned-tasks.md` (S3). |
 | Asking for work without a terminal | 🟢 Done | `koteli-cli ask "<prompt>"` runs one turn in the daemon's chat, in a new session, and exits when it ends; `--yes` allows delegation. |
 | Reporting an asked turn's tasks | 🟢 Done | `ask` lists the tasks its turn delegated and exits 5 when one failed. Cancelling the turn (`ask --timeout`, Ctrl+C, a TUI interrupt) cancels the task it was waiting on. |
-| Removed-path guidance | 🟡 Partial | The guidance errors are meant to last one migration release; nothing yet marks when to drop them. |
+| Removed-path guidance | 🟢 Done | The guidance errors last one migration release: a version-pinned test in `koteli-protocol` fails at the release that ships them until it is recorded, and at the next bump lists the code to remove ([migration guide](../docs/migrations/2026-10-session-owned-tasks.md#what-was-removed-and-what-old-callers-see)). |
 
 ## Adaptive Orchestration (ADR-0013)
 

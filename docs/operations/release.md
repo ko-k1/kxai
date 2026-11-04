@@ -41,6 +41,10 @@ what is not automated, so nobody has to reverse-engineer the workflows.
    including the Windows-only checks CI does not run (GUI build,
    `terminal_acceptance` when terminal or daemon wiring changed).
 2. Bump `[workspace.package].version`, rename the changelog section, commit.
+   A bump can fail a test that tracks a compatibility bridge's migration
+   release, such as `removed_path_guidance_lasts_one_migration_release`:
+   its message says whether to record this release as the migration release
+   or to remove the bridge now. Run the gate again after the bump.
 3. Tag `v<version>` on that commit and push the tag.
 4. Download the two tarballs from the workflow run.
 

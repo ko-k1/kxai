@@ -38,6 +38,12 @@ tracks this.
 For this release each removed path answers with guidance that names the
 alternative; after it, the paths answer like anything else unknown.
 
+The test `removed_path_guidance_lasts_one_migration_release` in
+`crates/protocol/src/method.rs` holds that schedule: cutting the release
+that ships the removal fails it until its `MIGRATION_RELEASE` names that
+version, and the version bump after that fails it again, listing the guidance
+code to remove.
+
 | Removed | Old callers now get |
 |---|---|
 | TCP RPC `submit_task` | Error code `method_not_found`, message `submit_task was removed: tasks are created by agents: …` (no task is created) |

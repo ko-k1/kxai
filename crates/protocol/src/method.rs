@@ -215,4 +215,37 @@ mod tests {
         );
         assert!(super::removed_method_guidance("list_tasks").is_none());
     }
+
+    /// The workspace version while human task creation was removed, before
+    /// any release shipped the removal.
+    const REMOVED_AFTER: &str = "0.1.0";
+
+    /// The release that ships the removal and its guidance: set to the new
+    /// version when that release is cut, as this file's test then says.
+    const MIGRATION_RELEASE: Option<&str> = None;
+
+    /// WHY a test: the guidance must last exactly one migration release
+    /// (`.agents/rules/compatibility.md`), and the next version number is not
+    /// known until a release is cut. The release runbook runs the full gate
+    /// first, so each version bump stops here until it is acknowledged.
+    #[test]
+    fn removed_path_guidance_lasts_one_migration_release() {
+        let version = env!("CARGO_PKG_VERSION");
+        match MIGRATION_RELEASE {
+            None => assert_eq!(
+                version, REMOVED_AFTER,
+                "this release ships the removal of human task creation: set MIGRATION_RELEASE \
+                 in crates/protocol/src/method.rs to {version:?}"
+            ),
+            Some(release) => assert_eq!(
+                version, release,
+                "the migration release {release} is out: remove the guidance for removed task \
+                 creation (`removed_method_guidance` and `TASKS_COME_FROM_AGENTS` here, \
+                 `task_creation_removed` in apps/kotelid/src/http.rs, the removed-method \
+                 answer in apps/kotelid/src/handler/response.rs, `task create` in \
+                 apps/cli/src/commands/task/, their tests), then this test; see \
+                 docs/migrations/2026-10-session-owned-tasks.md"
+            ),
+        }
+    }
 }

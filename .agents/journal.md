@@ -173,3 +173,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-04 | task | Added a factory test that a resumed worker gets back its checkpoint's dispute state; mutation-checked; gate green | used: verify-change | helped: - | misled: - | changed: -
 - 2026-11-04 | task | Persisted the code graph index (versioned JSON, rebuilt when stale); warm-up 1186 ms -> 48 ms on this repo; gate green | used: plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-04 | task | Daemon stop saves unfinished tasks' checks and timing; restart restores them with the running attempt interrupted; gate green | used: plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-11-04 | task | Added a version-pinned test that expires the removed task-creation guidance after one migration release; simulated 0.2.0/0.3.0 bumps; gate green | used: plan-change, verify-change | helped: - | misled: - | changed: -
