@@ -131,10 +131,19 @@ fn root_of(record: &UsageRecord, by_id: &HashMap<TaskId, &UsageRecord>) -> TaskI
     root.task_id
 }
 
+/// Count `usage`'s calls under the model that answered them: a fallback's
+/// under its own, the rest under the attempt's.
 fn count_model(models: &mut BTreeMap<String, u64>, usage: &AttemptUsage) {
-    if usage.model_calls > 0 {
+    let mut own = usage.model_calls;
+    for fallback in &usage.fallback_calls {
+        own = own.saturating_sub(fallback.calls);
+        if fallback.calls > 0 {
+            *models.entry(fallback.spent.model.clone()).or_default() += u64::from(fallback.calls);
+        }
+    }
+    if own > 0 {
         let model = usage.model.clone().unwrap_or_else(|| "unknown".into());
-        *models.entry(model).or_default() += u64::from(usage.model_calls);
+        *models.entry(model).or_default() += u64::from(own);
     }
 }
 
@@ -154,7 +163,7 @@ mod tests {
     use super::*;
     use crate::execution::{USAGE_RECORD_VERSION, UsageAttempt};
     use crate::runtime::{AttemptOutcome, FailureKind};
-    use crate::usage::ModelPrice;
+    use crate::usage::{FallbackCalls, ModelCall, ModelPrice};
 
     fn record(state: TaskState, parent: Option<TaskId>, input: u64, cached: u64) -> UsageRecord {
         UsageRecord {
@@ -240,6 +249,29 @@ mod tests {
         let empty = CostReport::of(&[], &prices());
         assert_eq!((empty.tasks, empty.cost), (0, None));
         assert_eq!(empty.cache_hit_rate, None);
+    }
+
+    #[test]
+    fn calls_a_fallback_answered_count_under_its_model() {
+        let mut task = record(TaskState::Merged, None, 1_000, 0);
+        let usage = task.attempts[0].usage.as_mut().unwrap();
+        usage.model_calls = 5;
+        usage.fallback_calls = vec![FallbackCalls {
+            calls: 3,
+            spent: ModelCall {
+                model: "backup".into(),
+                input_tokens: 600,
+                ..ModelCall::default()
+            },
+        }];
+
+        let report = CostReport::of(&[task], &prices());
+
+        assert_eq!(report.models["m"], 2);
+        assert_eq!(report.models["backup"], 3);
+        // 400 input at `m`'s price; `backup` has none.
+        assert_eq!(report.cost.unwrap().total_micro_usd, 400);
+        assert_eq!(report.unpriced_tokens, 100 + 600);
     }
 
     #[test]

@@ -54,6 +54,20 @@ pub struct AttemptUsage {
     /// `review_tokens`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_call: Option<ModelCall>,
+    /// The agent's calls that a fallback profile's model answered, one entry
+    /// per model. Their tokens are in the totals above too; they are priced
+    /// at their own model, not at `model`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallback_calls: Vec<FallbackCalls>,
+}
+
+/// The agent's calls one fallback model answered, and what they spent.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FallbackCalls {
+    #[serde(default)]
+    pub calls: u32,
+    #[serde(flatten)]
+    pub spent: ModelCall,
 }
 
 /// One model call the system made for an attempt, not its agent: the policy
@@ -80,23 +94,76 @@ impl ModelCall {
     ///
     /// WHY not an estimate: a missing count would be priced as nothing
     /// spent; the call's tokens stay unpriced instead.
+    ///
+    /// A call a fallback profile answered is the call to that profile's
+    /// model.
     pub fn reported(model: &str, usage: &LlmUsage) -> Option<Self> {
-        (usage.status == LlmUsageStatus::Exact && !model.is_empty()).then(|| Self {
-            model: model.to_owned(),
-            input_tokens: usage.input_tokens.unwrap_or_default(),
-            output_tokens: usage.output_tokens.unwrap_or_default(),
-            cached_input_tokens: usage.cached_input_tokens.unwrap_or_default(),
-            cache_write_tokens: usage.cache_write_tokens.unwrap_or_default(),
-            reasoning_tokens: usage.reasoning_tokens.unwrap_or_default(),
+        let model = usage.fallback_model.as_deref().unwrap_or(model);
+        (usage.status == LlmUsageStatus::Exact && !model.is_empty()).then(|| {
+            let mut call = Self {
+                model: model.to_owned(),
+                ..Self::default()
+            };
+            call.add(usage);
+            call
         })
+    }
+
+    /// Both calls' tokens, under this call's model.
+    fn plus(mut self, other: &ModelCall) -> Self {
+        self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
+        self.cached_input_tokens = self
+            .cached_input_tokens
+            .saturating_add(other.cached_input_tokens);
+        self.cache_write_tokens = self
+            .cache_write_tokens
+            .saturating_add(other.cache_write_tokens);
+        self.reasoning_tokens = self.reasoning_tokens.saturating_add(other.reasoning_tokens);
+        self
+    }
+
+    /// Add `usage`'s tokens to this call's.
+    fn add(&mut self, usage: &LlmUsage) {
+        let add = |total: &mut u64, tokens: Option<u64>| {
+            *total = total.saturating_add(tokens.unwrap_or_default());
+        };
+        add(&mut self.input_tokens, usage.input_tokens);
+        add(&mut self.output_tokens, usage.output_tokens);
+        add(&mut self.cached_input_tokens, usage.cached_input_tokens);
+        add(&mut self.cache_write_tokens, usage.cache_write_tokens);
+        add(&mut self.reasoning_tokens, usage.reasoning_tokens);
     }
 }
 
 impl AttemptUsage {
-    /// Add one model call that went to `model`.
+    /// Add one model call that went to `model`, or to the fallback model
+    /// `usage` names.
     pub fn add_call(&mut self, model: &str, usage: &LlmUsage, tool_calls: usize) {
         if self.model.is_none() && !model.is_empty() {
             self.model = Some(model.to_owned());
+        }
+        if let Some(fallback) = usage.fallback_model.as_deref() {
+            let index = match self
+                .fallback_calls
+                .iter()
+                .position(|calls| calls.spent.model == fallback)
+            {
+                Some(index) => index,
+                None => {
+                    self.fallback_calls.push(FallbackCalls {
+                        calls: 0,
+                        spent: ModelCall {
+                            model: fallback.to_owned(),
+                            ..ModelCall::default()
+                        },
+                    });
+                    self.fallback_calls.len() - 1
+                }
+            };
+            let calls = &mut self.fallback_calls[index];
+            calls.calls = calls.calls.saturating_add(1);
+            calls.spent.add(usage);
         }
         let input = usage.input_tokens.unwrap_or_default();
         if self.model_calls == 0 {
@@ -212,33 +279,57 @@ impl PriceTable {
     /// Reasoning tokens are billed as output: the providers that report them
     /// apart (Gemini thoughts, OpenAI reasoning) charge the output price.
     pub fn cost(&self, usage: &AttemptUsage) -> Cost {
+        let answered_by_fallback = usage
+            .fallback_calls
+            .iter()
+            .fold(ModelCall::default(), |sum, calls| sum.plus(&calls.spent));
         let agent = self.call_cost(
             usage.model.as_deref(),
-            usage.input_tokens,
-            usage.cached_input_tokens,
-            usage.cache_write_tokens,
-            usage.output_tokens.saturating_add(usage.reasoning_tokens),
+            usage
+                .input_tokens
+                .saturating_sub(answered_by_fallback.input_tokens),
+            usage
+                .cached_input_tokens
+                .saturating_sub(answered_by_fallback.cached_input_tokens),
+            usage
+                .cache_write_tokens
+                .saturating_sub(answered_by_fallback.cache_write_tokens),
+            usage
+                .output_tokens
+                .saturating_add(usage.reasoning_tokens)
+                .saturating_sub(
+                    answered_by_fallback
+                        .output_tokens
+                        .saturating_add(answered_by_fallback.reasoning_tokens),
+                ),
         );
+        let fallback = usage.fallback_calls.iter().fold(agent, |total, calls| {
+            total.plus(self.model_call_cost(&calls.spent))
+        });
         [
             (usage.gateway_tokens, &usage.gateway_call),
             (usage.review_tokens, &usage.review_call),
         ]
         .into_iter()
-        .fold(agent, |total, (tokens, call)| {
+        .fold(fallback, |total, (tokens, call)| {
             total.plus(match call {
-                Some(call) => self.call_cost(
-                    Some(&call.model),
-                    call.input_tokens,
-                    call.cached_input_tokens,
-                    call.cache_write_tokens,
-                    call.output_tokens.saturating_add(call.reasoning_tokens),
-                ),
+                Some(call) => self.model_call_cost(call),
                 None => Cost {
                     micro_usd: 0,
                     unpriced_tokens: tokens,
                 },
             })
         })
+    }
+
+    fn model_call_cost(&self, call: &ModelCall) -> Cost {
+        self.call_cost(
+            Some(&call.model),
+            call.input_tokens,
+            call.cached_input_tokens,
+            call.cache_write_tokens,
+            call.output_tokens.saturating_add(call.reasoning_tokens),
+        )
     }
 
     /// What calls to `model` cost, or their tokens unpriced when the table
@@ -430,6 +521,71 @@ mod tests {
                 micro_usd: 270 + 540 + 110,
                 unpriced_tokens: 900,
             }
+        );
+    }
+
+    #[test]
+    fn calls_a_fallback_answered_are_priced_at_the_fallback_model() {
+        let mut prices = table();
+        prices.models.insert(
+            "backup-model".into(),
+            ModelPrice {
+                input: 1.0,
+                output: 2.0,
+                cached_input: None,
+                cache_write: None,
+            },
+        );
+        let fallback = |input, output| LlmUsage {
+            fallback_model: Some("backup-model".into()),
+            ..exact(input, output, 0)
+        };
+        let tally = UsageTally::default();
+        tally.add_call("deepseek-chat", &exact(1_000, 100, 0), 0);
+        tally.add_call("deepseek-chat", &fallback(2_000, 200), 1);
+        tally.add_call("deepseek-chat", &fallback(3_000, 300), 0);
+
+        let usage = tally.snapshot();
+        assert_eq!(usage.model.as_deref(), Some("deepseek-chat"));
+        assert_eq!(usage.model_calls, 3, "every call counts in the totals");
+        assert_eq!(usage.input_tokens, 6_000);
+        assert_eq!(
+            usage.fallback_calls,
+            vec![FallbackCalls {
+                calls: 2,
+                spent: ModelCall {
+                    model: "backup-model".into(),
+                    input_tokens: 5_000,
+                    output_tokens: 500,
+                    ..ModelCall::default()
+                },
+            }]
+        );
+        let stored = serde_json::to_value(&usage).unwrap();
+        assert_eq!(
+            stored["fallback_calls"],
+            serde_json::json!([{"calls": 2, "model": "backup-model", "input_tokens": 5_000,
+                "output_tokens": 500, "cached_input_tokens": 0, "cache_write_tokens": 0,
+                "reasoning_tokens": 0}]),
+            "the stored usage record's shape"
+        );
+        assert_eq!(
+            serde_json::from_value::<AttemptUsage>(stored).unwrap(),
+            usage
+        );
+        // Own model: 1_000 × 0.27 + 100 × 1.10; fallback: 5_000 × 1.0 +
+        // 500 × 2.0.
+        assert_eq!(
+            prices.cost(&usage),
+            Cost {
+                micro_usd: 270 + 110 + 5_000 + 1_000,
+                unpriced_tokens: 0,
+            }
+        );
+        assert_eq!(
+            ModelCall::reported("deepseek-chat", &fallback(10, 1)).map(|call| call.model),
+            Some("backup-model".into()),
+            "a side call a fallback answered is that model's call"
         );
     }
 

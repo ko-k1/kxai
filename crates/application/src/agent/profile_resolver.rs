@@ -83,6 +83,7 @@ mod tests {
             context_window: None,
             prompt: String::new(),
             tool_permissions: ToolPermissions::default(),
+            fallback: Vec::new(),
         }
     }
 

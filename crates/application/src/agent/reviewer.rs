@@ -461,6 +461,7 @@ mod tests {
                     context_window: None,
                     prompt: String::new(),
                     tool_permissions: koteli_shared::task::ToolPermissions::default(),
+                    fallback: Vec::new(),
                 };
                 ((*name).to_owned(), profile)
             })
