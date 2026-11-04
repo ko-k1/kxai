@@ -265,6 +265,7 @@ impl Runtime {
             .collect();
         self.stopping = true;
         for task_id in cancellable {
+            self.record_interrupted(task_id).await;
             if let Err(error) = self.transition_task(task_id, TaskState::Cancelled).await {
                 error!(task = %task_id, "failed to cancel task during shutdown: {error}");
                 continue;

@@ -51,6 +51,9 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Interrupted tasks keep their evidence**: a daemon stop saves each unfinished task's checks and
+  timing so far, so after a restart an interrupted task shows its earlier attempts and their checks,
+  and its usage log entry counts the attempts that ended.
 - **Stored code graph index**: `kotelid` keeps each code graph's index in
   `~/.koteli/runtime/<project-hash>/code-graph.json` and starts from it, so a restart parses only
   the files that changed (this repository: about 50 ms instead of 1.2 s). The file carries a layout
