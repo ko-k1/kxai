@@ -66,7 +66,7 @@ and is no longer tracked.
 | Call Graph | 🟡 Partial | Syntactic edges tagged with provenance; method calls on other values match by name only; no type resolution. |
 | Ownership Graph | ⚪ Design | Not indexed; the old in-memory stub was removed. |
 | Impact Analysis Engine | ⚪ Design | Not implemented. |
-| Semantic Index Cache | 🟡 Partial | In-memory, built in the background at daemon start and refreshed by file stamp; nothing is persisted. |
+| Semantic Index Cache | 🟢 Done | Built in the background at daemon start and refreshed by file stamp; kept between runs in `~/.koteli/runtime/<project-hash>/code-graph.json` (versioned, rebuilt when stale), so a restart parses only changed files ([semantic indexing](../docs/operations/semantic-indexing.md#stored-index)). |
 
 ## Model Router (aspirational: docs/operations/model-router.md)
 
