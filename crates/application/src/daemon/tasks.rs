@@ -14,7 +14,8 @@ use koteli_core::validation::{ValidationResult, ValidationStatus};
 use koteli_core::verification::assess;
 use koteli_protocol::{
     TaskAttempt as WireAttempt, TaskChangeChecks as WireChangeChecks, TaskCheckRun as WireCheckRun,
-    TaskCost as WireCost, TaskTiming as WireTiming, TaskUsage as WireUsage,
+    TaskCost as WireCost, TaskFallbackCalls as WireFallbackCalls, TaskTiming as WireTiming,
+    TaskUsage as WireUsage,
 };
 use koteli_protocol::{TaskCheck, TaskPlan, TaskSummary};
 use koteli_shared::id::TaskId;
@@ -530,6 +531,19 @@ fn task_attempt(attempt: &AttemptTiming, prices: &PriceTable) -> WireAttempt {
             first_call_input_tokens: usage.first_call_input_tokens,
             gateway_tokens: usage.gateway_tokens,
             review_tokens: usage.review_tokens,
+            fallback_calls: usage
+                .fallback_calls
+                .iter()
+                .map(|fallback| WireFallbackCalls {
+                    model: fallback.spent.model.clone(),
+                    calls: fallback.calls,
+                    input_tokens: fallback.spent.input_tokens,
+                    output_tokens: fallback.spent.output_tokens,
+                    cached_input_tokens: fallback.spent.cached_input_tokens,
+                    cache_write_tokens: fallback.spent.cache_write_tokens,
+                    reasoning_tokens: fallback.spent.reasoning_tokens,
+                })
+                .collect(),
         }),
         cost: attempt
             .usage
@@ -931,6 +945,15 @@ mod tests {
                         cached_input_tokens: 3_000,
                         first_call_input_tokens: Some(1_800),
                         gateway_tokens: 200,
+                        fallback_calls: vec![koteli_core::usage::FallbackCalls {
+                            calls: 2,
+                            spent: koteli_core::usage::ModelCall {
+                                model: "backup".into(),
+                                input_tokens: 1_200,
+                                reasoning_tokens: 30,
+                                ..Default::default()
+                            },
+                        }],
                         ..Default::default()
                     }),
                 },
@@ -979,5 +1002,15 @@ mod tests {
         );
         assert_eq!(usage.first_call_input_tokens, Some(1_800));
         assert_eq!(usage.gateway_tokens, 200);
+        assert_eq!(
+            usage.fallback_calls,
+            vec![WireFallbackCalls {
+                model: "backup".into(),
+                calls: 2,
+                input_tokens: 1_200,
+                reasoning_tokens: 30,
+                ..WireFallbackCalls::default()
+            }]
+        );
     }
 }

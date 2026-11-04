@@ -288,9 +288,9 @@ named profiles' provider, model, and credentials are used, never their own
 `fallback`. A name that no profile declares, the profile's own, or a repeat is
 dropped with a warning, and a fallback whose backend cannot be built is left
 out of the chain. A call a fallback answered is priced and counted under the
-fallback's model in the task's usage and `task cost`, and under its model in
-the chat totals of `GET /metrics`; the task series by model still count it
-under the attempt's model.
+fallback's model: in the task's usage (`task status` shows e.g. `3 by
+backup-model`), in `task cost`, and in the task and chat series by model of
+`GET /metrics`.
 
 Two optional profile names have a system role, and both are commented out in
 the seeded `agents.toml`: `compactor` summarizes chat history for

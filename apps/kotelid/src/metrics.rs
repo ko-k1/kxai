@@ -67,10 +67,20 @@ pub fn render(
     for timing in tasks.iter().filter_map(|task| task.timing.as_ref()) {
         for attempt in &timing.attempts {
             if let Some(spent) = &attempt.usage {
+                let mut own = Totals::default();
+                own.add(spent);
+                for fallback in &spent.fallback_calls {
+                    let answered = Totals::of_fallback(fallback);
+                    own.take(&answered);
+                    by_model
+                        .entry(fallback.model.as_str())
+                        .or_default()
+                        .merge(&answered);
+                }
                 by_model
                     .entry(spent.model.as_deref().unwrap_or_default())
                     .or_default()
-                    .add(spent);
+                    .merge(&own);
                 usage.add(spent);
             }
         }
@@ -103,7 +113,7 @@ pub fn render(
     out.family(
         "koteli_task_model_calls_by_model",
         "gauge",
-        "Model calls the agents of the daemon's tasks made, by the attempt's model.",
+        "Model calls the agents of the daemon's tasks made, by the model that answered.",
     );
     for (model, totals) in &by_model {
         out.sample(
@@ -115,7 +125,7 @@ pub fn render(
     out.family(
         "koteli_task_tokens_by_model",
         "gauge",
-        "Tokens the daemon's tasks spent, by the attempt's model and kind.",
+        "Tokens the daemon's tasks spent, by the model that answered and kind; gateway and review under the attempt's model.",
     );
     for (model, totals) in &by_model {
         for (kind, tokens) in TOKEN_KINDS.iter().zip(totals.tokens) {
@@ -314,6 +324,40 @@ struct Totals {
 }
 
 impl Totals {
+    /// What the calls `fallback` names spent, in [`TOKEN_KINDS`] order.
+    fn of_fallback(fallback: &koteli_protocol::TaskFallbackCalls) -> Self {
+        Self {
+            model_calls: u64::from(fallback.calls),
+            tool_calls: 0,
+            tokens: [
+                fallback.input_tokens,
+                fallback.output_tokens,
+                fallback.cached_input_tokens,
+                fallback.cache_write_tokens,
+                fallback.reasoning_tokens,
+                0,
+                0,
+            ],
+        }
+    }
+
+    fn merge(&mut self, other: &Self) {
+        self.model_calls += other.model_calls;
+        self.tool_calls += other.tool_calls;
+        for (total, tokens) in self.tokens.iter_mut().zip(other.tokens) {
+            *total += tokens;
+        }
+    }
+
+    /// Leave out what `part` counts, which these totals include.
+    fn take(&mut self, part: &Self) {
+        self.model_calls = self.model_calls.saturating_sub(part.model_calls);
+        self.tool_calls = self.tool_calls.saturating_sub(part.tool_calls);
+        for (total, tokens) in self.tokens.iter_mut().zip(part.tokens) {
+            *total = total.saturating_sub(tokens);
+        }
+    }
+
     fn add(&mut self, spent: &koteli_protocol::TaskUsage) {
         self.model_calls += u64::from(spent.model_calls);
         self.tool_calls += u64::from(spent.tool_calls);
@@ -875,6 +919,60 @@ mod tests {
                 "10",
             ),
             ("koteli_task_model_calls", "4"),
+        ] {
+            assert_eq!(line(&text, sample), format!("{sample} {value}"));
+        }
+    }
+
+    #[test]
+    fn calls_a_fallback_answered_count_under_its_model() {
+        let spent = TaskAttempt {
+            usage: Some(TaskUsage {
+                model: Some("big".into()),
+                model_calls: 5,
+                input_tokens: 1_000,
+                output_tokens: 100,
+                review_tokens: 7,
+                fallback_calls: vec![koteli_protocol::TaskFallbackCalls {
+                    model: "backup".into(),
+                    calls: 3,
+                    input_tokens: 600,
+                    output_tokens: 40,
+                    ..koteli_protocol::TaskFallbackCalls::default()
+                }],
+                ..TaskUsage::default()
+            }),
+            ..attempt(0, 0, 0)
+        };
+        let text = render(
+            &status(),
+            &[task("Merged", vec![spent], None)],
+            &graph(&[]),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        );
+
+        for (sample, value) in [
+            (r#"koteli_task_model_calls_by_model{model="big"}"#, "2"),
+            (r#"koteli_task_model_calls_by_model{model="backup"}"#, "3"),
+            (
+                r#"koteli_task_tokens_by_model{model="big",kind="input"}"#,
+                "400",
+            ),
+            (
+                r#"koteli_task_tokens_by_model{model="backup",kind="output"}"#,
+                "40",
+            ),
+            (
+                r#"koteli_task_tokens_by_model{model="big",kind="review"}"#,
+                "7",
+            ),
+            (
+                r#"koteli_task_tokens_by_model{model="backup",kind="review"}"#,
+                "0",
+            ),
+            ("koteli_task_model_calls", "5"),
+            (r#"koteli_task_tokens{kind="input"}"#, "1000"),
         ] {
             assert_eq!(line(&text, sample), format!("{sample} {value}"));
         }
