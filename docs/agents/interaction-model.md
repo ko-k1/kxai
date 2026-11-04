@@ -198,17 +198,12 @@ emit NDJSON. Interactive `chat`/`start` reject JSON. Exits: `0` success,
 `1` internal, `2` invalid input, `3` unavailable, `4` unsupported,
 `5` operation failed.
 
-Tasks run self-contained by default (`LocalGateway` owns runtime and
-shutdown, no daemon needed) or daemon-backed with `--connect`
-(`DaemonGateway` submits and streams events). Both share one
-subscribe-before-submit, wait, filter, timeout, and render use case;
-runtime/provider flags are rejected with `--connect` and belong to `kotelid`
-startup.
-
-If the daemon's event stream is lost while `--connect` waits, the CLI reopens
-it from the next undelivered event, up to three times. When the daemon cannot
-be reached again it exits `3`, naming the task and `koteli-cli task status <id>`;
-a restarted daemon no longer knows the task, since it keeps tasks in memory.
+The task commands (`task list`, `status`, `cancel`, `retry`) talk to the
+daemon serving the current directory (`DaemonGateway`) and exit `3` when none
+answers; `task cost` reads the project's usage log and needs no daemon. A
+daemon restart keeps its tasks: the next start lists an unfinished one as
+failed, interrupted, and `task retry` runs it again
+([task records](../core/execution-runtime.md#task-records-and-restart)).
 
 Chat runs a tool-capable REPL (`koteli-cli chat [--provider <name>]
 [--allow-destructive]`); see
