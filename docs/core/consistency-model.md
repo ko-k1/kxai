@@ -24,8 +24,10 @@ never read is based on the version at its first write. The commit refuses a
 change whose file no longer holds that version, so a turn that rewrites a file
 from a stale read gets a merge conflict instead of erasing the newer edit. A
 turn that reads the file again, for example after a task it delegated
-committed to it, edits the newer version. The `bash` tool copies every file
-through the overlay before each command, so it counts as reading all of them.
+committed to it, edits the newer version. The `bash` tool and command tools
+run in a private copy of the workspace: taking the copy records nothing, and
+a file the command changed or deleted is based on the bytes the command was
+given, so its change commits unless the file moved on after the copy.
 
 Before execution, the workflow captures the task-scoped base content and
 hashes. A worker returns proposed file changes, which are checked against:
@@ -59,8 +61,8 @@ handled errors, not a durable cross-process transaction log.
 
 - fallback reads are not a stable MVCC snapshot;
 - a chat turn's change is checked against the last version the turn read, not
-  the version its model reasoned from: a later read, including a `bash` call's
-  copy, moves that version forward;
+  the version its model reasoned from: a later read moves that version
+  forward;
 - there is no automatic rebase;
 - there are no semantic, symbol, interface, or ownership locks;
 - no cross-process/distributed transaction coordinator exists;

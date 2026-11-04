@@ -157,7 +157,7 @@ impl WorkspaceExecutor {
             }
             let content = self
                 .workspace
-                .read_file(&path)
+                .read_unrecorded(&path)
                 .await
                 .map_err(|error| error.to_string())?;
             let target = root.join(&path);
@@ -193,20 +193,24 @@ impl WorkspaceExecutor {
 
         let paths: BTreeSet<_> = baseline.keys().chain(current.keys()).cloned().collect();
         for path in paths {
-            match (baseline.get(&path), current.get(&path)) {
-                (Some(before), Some(after)) if before == after => {}
-                (_, Some(after)) => self
-                    .workspace
-                    .write_file(&path, after)
-                    .await
-                    .map_err(|error| error.to_string())?,
-                (Some(_), None) => self
-                    .workspace
-                    .delete_file(&path)
-                    .await
-                    .map_err(|error| error.to_string())?,
-                (None, None) => {}
+            let before = baseline.get(&path);
+            let after = current.get(&path);
+            if before == after {
+                continue;
             }
+            // WHY: the command changed the copy it was given, so its change is
+            // based on those bytes; the commit then refuses it only if the
+            // file moved on after the copy was taken.
+            if let Some(before) = before {
+                self.workspace
+                    .base_on(&path, before)
+                    .map_err(|error| error.to_string())?;
+            }
+            match after {
+                Some(after) => self.workspace.write_file(&path, after).await,
+                None => self.workspace.delete_file(&path).await,
+            }
+            .map_err(|error| error.to_string())?;
         }
         Ok(())
     }
@@ -409,6 +413,86 @@ mod tests {
             !root.path().join("copy.txt").exists(),
             "the project is untouched"
         );
+    }
+
+    /// A turn transaction over `workspace`, already begun.
+    async fn turn(
+        workspace: &Arc<WorkspaceRepository>,
+    ) -> koteli_core::repository::WorkspaceTurnTransaction {
+        use koteli_core::tool::TurnTransaction;
+        let transaction = koteli_core::repository::WorkspaceTurnTransaction::new(
+            workspace.clone(),
+            koteli_shared::id::TaskId::new(),
+            koteli_shared::id::AgentId::new(),
+        );
+        transaction.begin().await.unwrap();
+        transaction
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_does_not_move_the_version_a_later_rewrite_is_checked_against() {
+        use koteli_core::tool::TurnTransaction;
+        let (root, workspace, bash) = host_bash();
+        let transaction = turn(&workspace).await;
+        workspace.read_file(Path::new("seed.txt")).await.unwrap();
+        std::fs::write(root.path().join("seed.txt"), "edited by hand\n").unwrap();
+
+        let result = bash.call(json!({ "command": "true" })).await;
+        assert!(matches!(result, ToolResult::Text(_)), "{result:?}");
+        workspace
+            .write_file(Path::new("seed.txt"), b"rewritten from the first read\n")
+            .await
+            .unwrap();
+
+        let error = transaction.commit().await.unwrap_err();
+        assert!(error.contains("seed.txt"), "{error}");
+        assert_eq!(
+            std::fs::read(root.path().join("seed.txt")).unwrap(),
+            b"edited by hand\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_edits_the_version_it_was_given() {
+        use koteli_core::tool::TurnTransaction;
+        let (root, workspace, bash) = host_bash();
+        let transaction = turn(&workspace).await;
+        workspace.read_file(Path::new("seed.txt")).await.unwrap();
+        std::fs::write(root.path().join("seed.txt"), "edited by hand\n").unwrap();
+
+        let result = bash
+            .call(json!({ "command": "echo appended >> seed.txt" }))
+            .await;
+        assert!(matches!(result, ToolResult::Text(_)), "{result:?}");
+
+        transaction.commit().await.unwrap();
+        assert_eq!(
+            std::fs::read(root.path().join("seed.txt")).unwrap(),
+            b"edited by hand\nappended\n",
+            "the command built on the edit it was given, so nothing is lost"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_edit_made_while_the_command_runs_conflicts() {
+        use koteli_core::tool::TurnTransaction;
+        let (root, workspace, bash) = host_bash();
+        let transaction = turn(&workspace).await;
+        let project = root.path().join("seed.txt");
+
+        let command = format!(
+            "echo outside >> '{}'; echo inside >> seed.txt",
+            project.display()
+        );
+        let result = bash.call(json!({ "command": command })).await;
+        assert!(matches!(result, ToolResult::Text(_)), "{result:?}");
+
+        let error = transaction.commit().await.unwrap_err();
+        assert!(error.contains("seed.txt"), "{error}");
+        assert_eq!(std::fs::read(&project).unwrap(), b"seed\noutside\n");
     }
 
     #[test]
