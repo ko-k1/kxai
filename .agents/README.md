@@ -18,12 +18,13 @@ The tool-neutral home for what coding agents need to work on koteli. [`AGENTS.md
 │   └── git.md                    commits, branches, pull requests, changelog entries
 ├── skills/                       procedures, one Agent Skill per directory
 │   ├── plan-change/              plan from assets/plan.md, agreement before code
-│   ├── verify-change/            focused checks, full gate (scripts/gate.py), Definition of Done
+│   ├── verify-change/            behavior evidence, focused checks, full gate (scripts/gate.py), Definition of Done
 │   ├── debug-issue/              reproduce, regression test, root-cause fix, re-check
 │   ├── refactor-safely/          behavior-preserving restructuring
 │   ├── review-change/            verified findings CI cannot catch
 │   ├── update-docs/              docs changes per the document manifest
 │   ├── run-terminal-acceptance/  Windows ConPTY suite, only for terminal/daemon wiring
+│   ├── live-check-delegation/    one delegated task through a scratch daemon and a stub model
 │   └── improve-agents/           the self-improvement loop: journal, lessons, skills, curation (scripts/loop.py)
 ├── reference/                    facts to look up; no rules
 │   ├── commands.md               build, test, gate, and run commands

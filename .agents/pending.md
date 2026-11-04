@@ -28,4 +28,5 @@ Instruction changes agents proposed through [improve-agents](skills/improve-agen
 - L17: Quote loop.py propose text in single quotes: backticks and $! inside double quotes expand in the shell first, so the stored proposal loses its code and a backtick can run the command it wraps.
 - L18: In TUI rendering, dim a block with Modifier::DIM; replacing span foregrounds with theme().muted strips its syntax and markdown colours.
 - L19: Leave an already-muted thought rail at its default colour; adding Modifier::DIM to it makes the rail disappear.
+- P15: .agents/skills/improve-agents/scripts/loop.py: when approve clears a P proposal, also record under changed the loop name of the file it names (live-check-delegation, rules/rust, ...), so that item counts restart; P9 and P11 revised live-check-delegation, yet status still counts the 3 misled marks they fixed and suggests a revision
 <!-- pending:end -->

@@ -933,6 +933,7 @@ concepts:
   - Compatibility, persistence, and boundary suites
   - Change-based coverage policy
   - Current CI and refactor verification gates
+  - What a passing check proves at each boundary
 depends_on: [core/workflow.md, agents/agent-model.md]
 referenced_by: [vision/roadmap.md]
 contains_decisions: false

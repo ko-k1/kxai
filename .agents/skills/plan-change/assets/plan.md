@@ -23,12 +23,13 @@ Status: {draft | agreed | in progress | complete} — {YYYY-MM-DD}
 
 ## Tests
 
-- Success: {direct assertion}
-- Failure: {direct assertion}
+| Behavior (observable outcome) | Boundary | Success / failure check |
+|---|---|---|
+| {what a caller, user, or file sees} | {unit, integration, runtime, or acceptance} | {test or command} / {test or command} |
 
 ## Verification
 
-{Focused commands, the full gate, and manual checks on the real binaries.}
+{Focused commands, the full gate, and the runtime or acceptance checks the table needs; what cannot be checked where it happens, and why.}
 
 ## Risks and rollback
 

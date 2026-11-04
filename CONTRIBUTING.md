@@ -60,13 +60,18 @@ boundaries, generated dependency graph, Markdown links, agent files, script
 tests). A Markdown-only change needs only `python scripts/check_markdown_links.py`.
 Fix lints instead of adding `#[allow]`.
 
+The gate proves only what its checks execute, so also show each behavior change
+where it happens — by running the binaries when the behavior lives there
+([what a passing check proves](docs/quality/testing-strategy.md#what-a-passing-check-proves)).
+
 CI runs the same steps on Linux without `koteli-gui`; the GUI is checked
 locally.
 
 ## Pull requests
 
-Open a pull request into `master` that says what changed and shows the gate
-result. Keep it to one task.
+Open a pull request into `master` that says what changed, shows the gate result
+and how each behavior change was observed, and names anything left unverified.
+Keep it to one task.
 
 ## Never commit
 
