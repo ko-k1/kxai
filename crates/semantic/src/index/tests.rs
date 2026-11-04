@@ -619,3 +619,197 @@ fn callers_are_found_through_an_import_alias() {
         "`scoped` imports alpha's `helper`, so it does not call beta's"
     );
 }
+
+fn reexports_fixture() -> CodeIndex {
+    index_of(&[
+        ("src/engine.rs", "pub fn run() {}\npub fn stop() {}\n"),
+        ("src/other.rs", "pub fn run() {}\npub fn stop() {}\n"),
+        (
+            "src/api.rs",
+            "pub use crate::engine::run;\npub use crate::engine::stop as halt;\nuse crate::other::stop;\n",
+        ),
+        ("src/outer.rs", "pub use crate::api::run as launch;\n"),
+        ("src/prelude.rs", "pub use crate::other::*;\n"),
+        (
+            "src/app.rs",
+            r#"use crate::api::{halt, run, stop};
+use crate::outer::launch;
+fn reexported() { run(); }
+fn renamed() { halt(); }
+fn chained() { launch(); }
+fn private() { stop(); }
+fn prelude() { use crate::prelude::stop; stop(); }
+"#,
+        ),
+        (
+            "src/globber.rs",
+            "use crate::engine::*;\nfn globbed() { run(); }\nmod inner {\n    fn not_in_scope() { run(); }\n}\n",
+        ),
+        (
+            "src/shadow.rs",
+            "use crate::engine::*;\nfn run() {}\nfn shadowed() { run(); }\n",
+        ),
+    ])
+}
+
+/// The callees of the one function `query` names in `file`.
+fn callees(
+    view: &IndexView<'_>,
+    query: &str,
+    file: &str,
+) -> Vec<(String, &'static str, usize, usize)> {
+    level(
+        &view
+            .call_graph(only(view, query, file), Direction::Callees, 1, 50)
+            .nodes,
+    )
+}
+
+#[test]
+fn an_import_follows_pub_use_re_exports_to_the_definition() {
+    let index = reexports_fixture();
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+
+    assert_eq!(
+        callees(&view, "reexported", "src/app.rs"),
+        [("run @ src/engine.rs".into(), "import", 1, 1)],
+        "`api` defines no `run`; its `pub use` names engine's"
+    );
+    assert_eq!(
+        callees(&view, "renamed", "src/app.rs"),
+        [("stop @ src/engine.rs".into(), "import", 1, 1)],
+        "`halt` is engine's `stop` under another name"
+    );
+    assert_eq!(
+        callees(&view, "chained", "src/app.rs"),
+        [("run @ src/engine.rs".into(), "import", 1, 1)],
+        "`outer::launch` re-exports `api::run`, which re-exports engine's"
+    );
+    assert_eq!(
+        callees(&view, "prelude", "src/app.rs"),
+        [("stop @ src/other.rs".into(), "import", 1, 1)],
+        "a glob re-export brings every name of its module"
+    );
+    assert_eq!(
+        callees(&view, "private", "src/app.rs"),
+        [
+            ("stop @ src/engine.rs".into(), "by name", 2, 1),
+            ("stop @ src/other.rs".into(), "by name", 2, 1),
+        ],
+        "a private `use` re-exports nothing, so the call is matched by name"
+    );
+}
+
+#[test]
+fn a_glob_import_reaches_the_module_it_names_unless_shadowed() {
+    let index = reexports_fixture();
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+
+    assert_eq!(
+        callees(&view, "globbed", "src/globber.rs"),
+        [("run @ src/engine.rs".into(), "import", 1, 1)]
+    );
+    assert_eq!(
+        callees(&view, "not_in_scope", "src/globber.rs"),
+        [
+            ("run @ src/engine.rs".into(), "by name", 3, 1),
+            ("run @ src/other.rs".into(), "by name", 3, 1),
+            ("run @ src/shadow.rs".into(), "by name", 3, 1),
+        ],
+        "a module-level glob does not reach an inline `mod`"
+    );
+    assert_eq!(
+        callees(&view, "shadowed", "src/shadow.rs"),
+        [("run @ src/shadow.rs".into(), "by name", 1, 1)],
+        "the file's own `run` shadows the glob's"
+    );
+}
+
+#[test]
+fn callers_are_found_through_re_exports_and_globs() {
+    let index = reexports_fixture();
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+
+    let run = only(&view, "run", "src/engine.rs");
+    assert_eq!(
+        level(&view.call_graph(run, Direction::Callers, 1, 50).nodes),
+        [
+            ("reexported @ src/app.rs".into(), "import", 1, 1),
+            ("chained @ src/app.rs".into(), "import", 1, 1),
+            ("globbed @ src/globber.rs".into(), "import", 1, 1),
+            ("not_in_scope @ src/globber.rs".into(), "by name", 3, 1),
+        ]
+    );
+    let stop = only(&view, "stop", "src/engine.rs");
+    assert_eq!(
+        level(&view.call_graph(stop, Direction::Callers, 1, 50).nodes),
+        [
+            ("renamed @ src/app.rs".into(), "import", 1, 1),
+            ("private @ src/app.rs".into(), "by name", 2, 1),
+        ]
+    );
+}
+
+#[test]
+fn a_cycle_of_re_exports_ends_in_a_match_by_name() {
+    let index = index_of(&[
+        ("src/a.rs", "pub use crate::b::spin;\n"),
+        ("src/b.rs", "pub use crate::a::spin;\n"),
+        ("src/c.rs", "use crate::a::spin;\nfn turn() { spin(); }\n"),
+        ("src/z.rs", "pub fn spin() {}\n"),
+    ]);
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+
+    assert_eq!(
+        callees(&view, "turn", "src/c.rs"),
+        [("spin @ src/z.rs".into(), "by name", 1, 1)]
+    );
+}
+
+#[test]
+fn a_chain_longer_than_the_hop_limit_is_matched_by_name() {
+    // `m0` re-exports `m1`'s `go`, and so on, up to the module defining it.
+    let chain = |defined_at: usize| {
+        let mut files: Vec<(String, String)> = (0..defined_at)
+            .map(|hop| {
+                (
+                    format!("src/m{hop}.rs"),
+                    format!("pub use crate::m{}::go;\n", hop + 1),
+                )
+            })
+            .collect();
+        files.push((format!("src/m{defined_at}.rs"), "pub fn go() {}\n".into()));
+        files.push(("src/other.rs".into(), "pub fn go() {}\n".into()));
+        files.push((
+            "src/user.rs".into(),
+            "use crate::m0::go;\nfn call() { go(); }\n".into(),
+        ));
+        let files: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(path, source)| (path.as_str(), source.as_str()))
+            .collect();
+        index_of(&files)
+    };
+    let (overlay, hidden) = no_overlay();
+
+    let longest = chain(MAX_REEXPORT_HOPS);
+    let view = longest.view(&overlay, &hidden);
+    assert_eq!(
+        callees(&view, "call", "src/user.rs"),
+        [(format!("go @ src/m{MAX_REEXPORT_HOPS}.rs"), "import", 1, 1)]
+    );
+
+    let too_long = chain(MAX_REEXPORT_HOPS + 1);
+    let view = too_long.view(&overlay, &hidden);
+    let found = callees(&view, "call", "src/user.rs");
+    assert!(
+        found
+            .iter()
+            .all(|(_, provenance, candidates, _)| *provenance == "by name" && *candidates == 2),
+        "{found:?}"
+    );
+}

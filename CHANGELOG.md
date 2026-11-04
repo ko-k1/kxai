@@ -63,6 +63,13 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **The code graph follows globs and `pub use` re-exports**: a plain call brought in by a glob
+  (`use a::*`) reaches the functions of its name in that module, and an import whose module only
+  re-exports the name (`pub use`, renamed with `as` or not, or a public glob) follows the
+  re-exports, at most four in a chain and cutting cycles, as an `import` edge. A function in the
+  calling file's own module shadows every glob. `call_graph` callers include calls through the names
+  a function is re-exported under. Imports record their visibility and whether they are globs, so
+  `EXTRACTION_VERSION` is 3 and a stored `code-graph.json` is rebuilt once.
 - **The code graph follows `use` imports**: extraction records each imported name with its path
   and scope, and a plain call to an imported name reaches the functions of the original name in the
   module the import names, as an `import` edge; an aliased qualifier (`N::new()` for

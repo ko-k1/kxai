@@ -7,15 +7,21 @@
 //! alone are summarized, not listed, because most of them reach a method
 //! outside the project that happens to share a name with one inside it.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path};
 
 use crate::symbols::{
-    CallKind, CallSite, Definition, FileSymbols, Import, SymbolKind, SymbolTable,
+    CallKind, CallSite, Definition, FileSymbols, Import, SymbolKind, SymbolTable, Visibility,
 };
 
 /// Deepest call tree [`IndexView::call_graph`] builds.
 pub const MAX_CALL_DEPTH: usize = 3;
+
+/// Most `pub use` declarations followed from an import to a definition.
+///
+/// WHY: re-exports may form long chains or cycles in untrusted source, and a
+/// chain longer than this is rare enough that matching by name serves better.
+const MAX_REEXPORT_HOPS: usize = 4;
 
 /// What identifies a file's indexed contents, so a caller can tell when the
 /// file must be extracted again.
@@ -101,7 +107,22 @@ impl CodeIndex {
             )
             .collect();
         let table = SymbolTable::from_files(files.iter().map(|(path, symbols)| (*path, *symbols)));
-        IndexView { files, table }
+        let mut exports: HashMap<&str, Vec<(&str, &Import)>> = HashMap::new();
+        for (path, symbols) in &files {
+            for import in &symbols.imports {
+                if import.visibility != Visibility::Private {
+                    exports
+                        .entry(import.name.as_str())
+                        .or_default()
+                        .push((*path, import));
+                }
+            }
+        }
+        IndexView {
+            files,
+            table,
+            exports,
+        }
     }
 }
 
@@ -109,6 +130,9 @@ impl CodeIndex {
 pub struct IndexView<'a> {
     files: BTreeMap<&'a str, &'a FileSymbols>,
     table: SymbolTable<'a>,
+    /// Re-exports (`pub use`) by the name they export, `*` for globs, with
+    /// the file declaring each.
+    exports: HashMap<&'a str, Vec<(&'a str, &'a Import)>>,
 }
 
 /// One call site naming a queried name.
@@ -373,10 +397,10 @@ impl<'a> IndexView<'a> {
         let mut edges: Vec<Edge<'a>> = Vec::new();
         match direction {
             Direction::Callers => {
+                let names = self.exported_as(&symbol.symbol.name);
                 for (file, symbols) in &self.files {
                     for call in symbols.calls.iter().filter(|call| {
-                        call.name == symbol.symbol.name
-                            || aliases(symbols, call, &symbol.symbol.name)
+                        names.contains(call.name.as_str()) || aliases(symbols, call, &names)
                     }) {
                         let Some(caller) = caller(file, symbols, call) else {
                             continue;
@@ -449,23 +473,14 @@ impl<'a> IndexView<'a> {
             let symbols = self.files.get(file)?;
             imported(symbols, calling?, name)
         };
-        if let CallKind::Plain = call.kind
-            && let Some(import) = import_of(&call.name)
-            && let [.., module, name] = import.path.as_slice()
-            // WHY: a path keyword names no module the index can tell apart,
-            // so it would match every function of the name.
-            && !matches!(module.as_str(), "crate" | "self" | "super")
-        {
-            let targets: Vec<_> = self
-                .table
-                .lookup(name)
-                .iter()
-                .copied()
-                .filter(|definition| {
-                    definition.symbol.kind == SymbolKind::Function
-                        && names_module(definition, module)
-                })
-                .collect();
+        if let CallKind::Plain = call.kind {
+            let targets = match import_of(&call.name) {
+                Some(import) => match import.path.as_slice() {
+                    [.., module, name] => self.in_module(module, name),
+                    _ => Vec::new(),
+                },
+                None => self.through_globs(file, calling, &call.name),
+            };
             if !targets.is_empty() {
                 return Some((targets, EdgeProvenance::Imported));
             }
@@ -546,6 +561,127 @@ impl<'a> IndexView<'a> {
         };
         (!targets.is_empty()).then_some((targets, provenance))
     }
+
+    /// Free functions named `item` in a module named `module`, found there or
+    /// by following the `pub use` declarations of modules of that name, at
+    /// most [`MAX_REEXPORT_HOPS`] deep. Only the nearest hop that finds any
+    /// counts.
+    fn in_module<'q>(&self, module: &'q str, item: &'q str) -> Vec<Definition<'a>>
+    where
+        'a: 'q,
+    {
+        let mut seen = HashSet::new();
+        let mut frontier = vec![(module, item)];
+        for _ in 0..=MAX_REEXPORT_HOPS {
+            let mut found: Vec<Definition<'a>> = Vec::new();
+            let mut next = Vec::new();
+            for (module, item) in frontier {
+                // WHY: a path keyword names no module the index can tell
+                // apart, so it would match every function of the name.
+                if matches!(module, "crate" | "self" | "super") || !seen.insert((module, item)) {
+                    continue;
+                }
+                for definition in self.table.lookup(item).iter().copied() {
+                    if definition.symbol.kind == SymbolKind::Function
+                        && names_module(&definition, module)
+                        && !found.iter().any(|known| known.key() == definition.key())
+                    {
+                        found.push(definition);
+                    }
+                }
+                let exports = [item, "*"]
+                    .into_iter()
+                    .filter_map(|name| self.exports.get(name))
+                    .flatten();
+                for (file, import) in exports {
+                    if !path_names_module(file, &import.module_path, module) {
+                        continue;
+                    }
+                    match (import.glob, import.path.as_slice()) {
+                        (true, [.., inner]) => next.push((inner.as_str(), item)),
+                        (false, [.., inner, name]) => next.push((inner.as_str(), name.as_str())),
+                        _ => {}
+                    }
+                }
+            }
+            if !found.is_empty() {
+                return found;
+            }
+            if next.is_empty() {
+                break;
+            }
+            frontier = next;
+        }
+        Vec::new()
+    }
+
+    /// Free functions named `name` that a glob import in scope of `calling`
+    /// brings in. A function of that name in the calling file's own module
+    /// shadows every glob, as it does in Rust.
+    fn through_globs(
+        &self,
+        file: &'a str,
+        calling: Option<Definition<'a>>,
+        name: &str,
+    ) -> Vec<Definition<'a>> {
+        let (Some(calling), Some(symbols)) = (calling, self.files.get(file)) else {
+            return Vec::new();
+        };
+        let shadowed = self.table.lookup(name).iter().any(|definition| {
+            definition.file == file
+                && definition.symbol.kind == SymbolKind::Function
+                && definition.symbol.module_path == calling.symbol.module_path
+        });
+        if shadowed {
+            return Vec::new();
+        }
+        let mut targets: Vec<Definition<'a>> = Vec::new();
+        for import in symbols.imports.iter().filter(|import| {
+            import.glob
+                && (import.function == Some(calling.index)
+                    || (import.function.is_none()
+                        && import.module_path == calling.symbol.module_path))
+        }) {
+            let Some(module) = import.path.last() else {
+                continue;
+            };
+            for definition in self.in_module(module, name) {
+                if !targets.iter().any(|known| known.key() == definition.key()) {
+                    targets.push(definition);
+                }
+            }
+        }
+        targets
+    }
+
+    /// `name` and every name a chain of `pub use .. as ..` declarations
+    /// re-exports it under, at most [`MAX_REEXPORT_HOPS`] renames away.
+    fn exported_as(&self, name: &'a str) -> HashSet<&'a str> {
+        let mut names = HashSet::from([name]);
+        let mut frontier = vec![name];
+        for _ in 0..MAX_REEXPORT_HOPS {
+            let mut next = Vec::new();
+            for (exported, imports) in &self.exports {
+                if !names.contains(exported)
+                    && imports.iter().any(|(_, import)| {
+                        !import.glob
+                            && import
+                                .path
+                                .last()
+                                .is_some_and(|last| frontier.contains(&last.as_str()))
+                    })
+                {
+                    next.push(*exported);
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            names.extend(next.iter().copied());
+            frontier = next;
+        }
+        names
+    }
 }
 
 /// The function `call`, written in `file`, is inside of.
@@ -581,11 +717,16 @@ fn imported<'a>(
 }
 
 /// Whether `call`, a plain call, uses a name its file imports as an alias
-/// of `target`. A cheap filter: [`IndexView::resolve`] decides the edge.
-fn aliases(symbols: &FileSymbols, call: &CallSite, target: &str) -> bool {
+/// of one of `targets`. A cheap filter: [`IndexView::resolve`] decides the
+/// edge.
+fn aliases(symbols: &FileSymbols, call: &CallSite, targets: &HashSet<&str>) -> bool {
     matches!(call.kind, CallKind::Plain)
         && symbols.imports.iter().any(|import| {
-            import.name == call.name && import.path.last().is_some_and(|last| last == target)
+            import.name == call.name
+                && import
+                    .path
+                    .last()
+                    .is_some_and(|last| targets.contains(last.as_str()))
         })
 }
 
@@ -649,12 +790,14 @@ fn qualified_by(definition: &Definition<'_>, qualifier: &str) -> bool {
 /// keyword, an inline `mod`, or a directory or file stem on the file's path.
 fn names_module(definition: &Definition<'_>, qualifier: &str) -> bool {
     matches!(qualifier, "crate" | "self" | "super")
-        || definition
-            .symbol
-            .module_path
-            .iter()
-            .any(|module| module == qualifier)
-        || Path::new(definition.file)
+        || path_names_module(definition.file, &definition.symbol.module_path, qualifier)
+}
+
+/// Whether `qualifier` is an inline `mod` around a declaration
+/// (`module_path`), or a directory or file stem on its file's path.
+fn path_names_module(file: &str, module_path: &[String], qualifier: &str) -> bool {
+    module_path.iter().any(|module| module == qualifier)
+        || Path::new(file)
             .components()
             .filter_map(|component| match component {
                 Component::Normal(part) => Path::new(part).file_stem(),

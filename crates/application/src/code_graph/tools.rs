@@ -118,7 +118,8 @@ fn call_graph_def() -> ToolDef {
             calls (callees), up to 3 levels deep, from koteli's syntactic code index. Each edge \
             says how it was matched: qualified (Owner::name or module::name), self method \
             (self.name() within the same type), import (a plain call to a name the scope \
-            imports with use, matched in the module the import names), by name (any \
+            imports with use or a glob, matched in the module the import names, following \
+            pub use re-exports), by name (any \
             other plain call), or macro, with a \
             candidate count when several definitions share the name. Method calls on any other \
             value are summarized per function, not listed: syntax cannot see the receiver's \

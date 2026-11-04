@@ -160,14 +160,16 @@ pub struct CallSite {
     pub caller: Option<usize>,
 }
 
-/// One name a `use` declaration brings into scope. Glob imports (`a::*`)
-/// name nothing and are not recorded.
+/// One name a `use` declaration brings into scope, or, for a glob
+/// (`a::*`), the module whose names it brings.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Import {
-    /// The name the scope uses: the alias, or the path's last segment.
+    /// The name the scope uses: the alias, or the path's last segment; `*`
+    /// for a glob.
     pub name: String,
-    /// The imported path, one segment each; the last is the item's own name.
+    /// The imported path, one segment each; the last is the item's own name,
+    /// or, for a glob, the module's.
     pub path: Vec<String>,
     /// Inline `mod` blocks around the declaration within its file.
     pub module_path: Vec<String>,
@@ -176,6 +178,11 @@ pub struct Import {
     pub function: Option<usize>,
     /// 1-based line.
     pub line: usize,
+    /// The declaration's visibility: anything but private re-exports the
+    /// name from the module it is declared in.
+    pub visibility: Visibility,
+    /// `a::*`: every name of the module `path` names.
+    pub glob: bool,
 }
 
 /// Everything extraction found in one file.
