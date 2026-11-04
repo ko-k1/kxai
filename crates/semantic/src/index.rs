@@ -533,36 +533,46 @@ impl<'a> IndexView<'a> {
             CallKind::Qualified(qualifier) => {
                 // An aliased qualifier (`use a::Node as N; N::new()`) names
                 // the type or module it imports.
-                let qualifier = import_of(qualifier)
-                    .and_then(|import| import.path.last())
-                    .unwrap_or(qualifier);
-                // WHY not `super`: extraction keeps only a qualifier's last
-                // segment, so `super::f()` and `super::super::f()` look alike;
-                // `crate` and `self` can only ever come first.
-                if matches!(qualifier.as_str(), "crate" | "self")
-                    && let Some(calling) = calling
-                    && let Some(module) = self.module_of(
-                        std::slice::from_ref(qualifier),
-                        file,
-                        &calling.symbol.module_path,
-                    )
-                {
-                    let targets = self.in_module(module, &call.name);
+                let aliased = import_of(qualifier).and_then(|import| import.path.last());
+                let qualifier = aliased.unwrap_or(qualifier);
+                // WHY the whole path only without an alias: an alias's own
+                // path is not the call's.
+                let module = match (aliased, calling) {
+                    (None, Some(calling)) => {
+                        self.module_of(&call.path, file, &calling.symbol.module_path)
+                    }
+                    (None, None) => self.module_of(&call.path, file, &[]),
+                    (Some(_), _) => None,
+                };
+                // A path of keywords alone (`crate::f()`, `super::super::f()`)
+                // names one module.
+                if let Some(module @ Module::Exact(..)) = &module {
+                    let targets = self.in_module(module.clone(), &call.name);
                     if !targets.is_empty() {
                         return Some((targets, EdgeProvenance::Qualified));
                     }
                 }
+                let within = match module {
+                    Some(Module::Named(_, within)) => within,
+                    _ => None,
+                };
+                let in_crate = |definition: &Definition<'_>| {
+                    within.is_none_or(|directory| definition.file.starts_with(directory))
+                };
                 let owned: Vec<_> = named
                     .iter()
                     .copied()
                     .filter(|definition| {
                         definition.symbol.kind.is_callable()
                             && definition.symbol.owner.as_deref() == Some(qualifier.as_str())
+                            && in_crate(definition)
                     })
                     .collect();
                 let targets = if owned.is_empty() {
                     of_kind(SymbolKind::Function)
-                        .filter(|definition| names_module(definition, qualifier, self.crates))
+                        .filter(|definition| {
+                            names_module(definition, qualifier, self.crates) && in_crate(definition)
+                        })
                         .collect()
                 } else {
                     owned
@@ -617,7 +627,7 @@ impl<'a> IndexView<'a> {
                 // WHY: a path keyword left unresolved names no module the
                 // index can tell apart, so it would match every function of
                 // the name.
-                if matches!(module, Module::Named("crate" | "self" | "super"))
+                if matches!(module, Module::Named("crate" | "self" | "super", _))
                     || !seen.insert((module.clone(), item))
                 {
                     continue;
@@ -704,7 +714,8 @@ impl<'a> IndexView<'a> {
     /// The module `prefix` (an import's path before its item, or a glob's
     /// whole path) names, read from where the import is declared: `file`,
     /// inside the inline modules `module_path`. A path ending in a name is
-    /// any module of that name; one of path keywords alone (`crate`,
+    /// any module of that name, within one crate when the path starts with
+    /// a crate name or a path keyword; one of path keywords alone (`crate`,
     /// `self`, `super`, `super::super`) is one module exactly. `None` when
     /// the keywords lead nowhere the index holds.
     fn module_of<'q>(
@@ -718,7 +729,16 @@ impl<'a> IndexView<'a> {
     {
         let last = prefix.last()?;
         if !matches!(last.as_str(), "crate" | "self" | "super") {
-            return Some(Module::Named(last));
+            let root = match prefix.first().map(String::as_str) {
+                _ if prefix.len() < 2 => None,
+                Some("crate" | "self" | "super") => self.crate_root(file),
+                Some(name) => self.crates.get(name).map(String::as_str),
+                None => None,
+            };
+            // The root's directory with its slash: `crates/core/src/lib.rs`
+            // gives `crates/core/src/`.
+            let within = root.map(|root| root.rfind('/').map_or("", |at| &root[..=at]));
+            return Some(Module::Named(last, within));
         }
         let mut segments = prefix.iter();
         let mut at = match segments.next()?.as_str() {
@@ -799,7 +819,10 @@ impl<'a> IndexView<'a> {
     /// Whether `definition` lives in `module`.
     fn holds(&self, module: &Module<'_>, definition: &Definition<'_>) -> bool {
         match module {
-            Module::Named(name) => names_module(definition, name, self.crates),
+            Module::Named(name, within) => {
+                names_module(definition, name, self.crates)
+                    && within.is_none_or(|directory| definition.file.starts_with(directory))
+            }
             Module::Exact(file, module_path) => {
                 definition.file == *file && definition.symbol.module_path == *module_path
             }
@@ -809,7 +832,10 @@ impl<'a> IndexView<'a> {
     /// Whether `import`, declared in `file`, is declared in `module`.
     fn declares(&self, module: &Module<'_>, file: &str, import: &Import) -> bool {
         match module {
-            Module::Named(name) => path_names_module(file, &import.module_path, name, self.crates),
+            Module::Named(name, within) => {
+                path_names_module(file, &import.module_path, name, self.crates)
+                    && within.is_none_or(|directory| file.starts_with(directory))
+            }
             Module::Exact(at, module_path) => file == *at && import.module_path == *module_path,
         }
     }
@@ -844,12 +870,13 @@ impl<'a> IndexView<'a> {
     }
 }
 
-/// A module an import's path names.
+/// A module an import's or a call's path names.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 enum Module<'q> {
     /// Any module of this name: a crate, an inline `mod`, or a file or
-    /// directory stem.
-    Named(&'q str),
+    /// directory stem; only under the directory given (a crate's `src/`)
+    /// when the path started with a crate name or a path keyword.
+    Named(&'q str, Option<&'q str>),
     /// One module: the inline modules (the slice) of one file.
     Exact(&'q str, &'q [String]),
 }

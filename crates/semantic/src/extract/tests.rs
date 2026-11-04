@@ -19,7 +19,7 @@ pub use crate::prelude::*;
     assert_eq!(
         (EXTRACTION_VERSION, stored.as_str()),
         (
-            3,
+            4,
             concat!(
                 r#"{"definitions":["#,
                 r#"{"name":"S","kind":"struct","owner":null,"module_path":[],"visibility":"pub_crate","line":2,"end_line":2,"is_test":false},"#,
@@ -29,7 +29,7 @@ pub use crate::prelude::*;
                 r#""calls":["#,
                 r#"{"name":"go","kind":"self_method","line":4,"caller":1},"#,
                 r#"{"name":"run","kind":"method","line":4,"caller":1},"#,
-                r#"{"name":"make","kind":{"qualified":"S"},"line":4,"caller":1},"#,
+                r#"{"name":"make","kind":{"qualified":"S"},"line":4,"caller":1,"path":["S"]},"#,
                 r#"{"name":"helper","kind":"plain","line":4,"caller":1},"#,
                 r#"{"name":"log","kind":"macro","line":4,"caller":1}],"#,
                 r#""imports":["#,
@@ -483,5 +483,45 @@ fn deeply_nested_use_trees_are_walked_without_recursion_and_long_paths_dropped()
             .unwrap()
             .imports
             .is_empty()
+    );
+}
+
+#[test]
+fn a_qualified_call_keeps_its_whole_qualifier_path() {
+    const CALLS: &str = r#"impl Walker {
+    fn walk() {
+        Self::make();
+        a::b::run();
+        super::super::go();
+        crate::top();
+        Vec::<u8>::new();
+        ::rooted();
+        plain();
+    }
+}
+"#;
+    let symbols = extract_rust(CALLS, BUDGET).unwrap();
+    let paths: Vec<_> = symbols
+        .calls
+        .iter()
+        .map(|call| (call.name.as_str(), call.path.join("::")))
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            ("make", "Walker".to_owned()),
+            ("run", "a::b".to_owned()),
+            ("go", "super::super".to_owned()),
+            ("top", "crate".to_owned()),
+            ("new", String::new()),
+            ("rooted", String::new()),
+            ("plain", String::new()),
+        ],
+        "`Self` is the impl's type; a generic qualifier is not a plain path"
+    );
+    assert_eq!(
+        symbols.calls[2].kind,
+        CallKind::Qualified("super".into()),
+        "the qualifier itself is still the last segment"
     );
 }

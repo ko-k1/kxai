@@ -158,6 +158,12 @@ pub struct CallSite {
     /// Index into the file's definitions of the function containing the call;
     /// `None` outside any function, such as in a `const` initializer.
     pub caller: Option<usize>,
+    /// For a qualified call, every segment of its qualifier: `[a, b]` for
+    /// `a::b::name(..)`, `Self` replaced as in [`CallKind::Qualified`].
+    /// Empty for other calls, and when the qualifier is not a plain path
+    /// (`Vec::<T>::new`, `<T as Trait>::name`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<String>,
 }
 
 /// One name a `use` declaration brings into scope, or, for a glob
