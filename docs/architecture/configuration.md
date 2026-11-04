@@ -277,6 +277,21 @@ permissions. Profile resolution and backend health are application-owned.
 Private profile credentials and prompt text are not returned by daemon status
 or profile RPCs.
 
+A profile may name `fallback = ["other", ...]`: other declared profiles whose
+models answer, in order, a call its provider could not serve: rate limit,
+quota, network, timeout, server error, or not ready, after the provider's own
+retries. A credential, request, or context-size error is not handed on, and
+neither is a streamed call that already sent part of its answer. A profile
+whose provider failed that way is passed over for a minute while a later one
+in the chain is not; when all are, each is tried again in order. Only the
+named profiles' provider, model, and credentials are used, never their own
+`fallback`. A name that no profile declares, the profile's own, or a repeat is
+dropped with a warning, and a fallback whose backend cannot be built is left
+out of the chain. A call a fallback answered is priced and counted under the
+fallback's model in the task's usage and `task cost`, and under its model in
+the chat totals of `GET /metrics`; the task series by model still count it
+under the attempt's model.
+
 Two optional profile names have a system role, and both are commented out in
 the seeded `agents.toml`: `compactor` summarizes chat history for
 [smart compaction](smart-compaction.md), and `reviewer` runs the independent

@@ -29,6 +29,11 @@ pub struct AgentProfile {
     pub context_window: Option<u64>,
     pub prompt: String,
     pub tool_permissions: ToolPermissions,
+    /// Profiles whose models answer, in order, a call this profile's
+    /// provider could not serve (rate limit, outage); their own fallbacks
+    /// are not followed.
+    #[serde(default)]
+    pub fallback: Vec<String>,
 }
 
 impl std::fmt::Debug for AgentProfile {
@@ -45,6 +50,7 @@ impl std::fmt::Debug for AgentProfile {
             .field("context_window", &self.context_window)
             .field("prompt", &self.prompt)
             .field("tool_permissions", &self.tool_permissions)
+            .field("fallback", &self.fallback)
             .finish()
     }
 }
@@ -227,6 +233,7 @@ mod tests {
             context_window: None,
             prompt: "review carefully".into(),
             tool_permissions: ToolPermissions::default(),
+            fallback: Vec::new(),
         };
 
         let formatted = format!("{profile:?}");

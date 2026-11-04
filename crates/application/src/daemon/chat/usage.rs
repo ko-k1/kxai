@@ -30,8 +30,10 @@ pub struct ChatUsage {
 pub(crate) struct ChatUsageTotals(Arc<Mutex<BTreeMap<String, ChatUsage>>>);
 
 impl ChatUsageTotals {
-    /// Add one provider call to `model`'s totals.
+    /// Add one provider call to `model`'s totals, or to the fallback model's
+    /// that answered it.
     pub(crate) fn record(&self, model: &str, usage: &LlmUsage) {
+        let model = usage.fallback_model.as_deref().unwrap_or(model);
         let mut models = self
             .0
             .lock()
@@ -126,6 +128,7 @@ mod tests {
                 cache_write_tokens: Some(10),
                 reasoning_tokens: Some(5),
                 total_tokens: None,
+                fallback_model: None,
             },
         );
         totals.record("big", &LlmUsage::estimated(7, 3));

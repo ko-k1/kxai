@@ -97,6 +97,10 @@ pub struct LlmUsage {
     pub reasoning_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total_tokens: Option<u64>,
+    /// The model that answered when a fallback profile's did, not the model
+    /// the call was sent to; `None` when the call's own model answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_model: Option<String>,
 }
 
 impl LlmUsage {
@@ -151,5 +155,25 @@ mod tests {
 
         assert!(!json.contains("hostile prompt text"));
         assert!(json.contains("deadbeef"));
+    }
+
+    #[test]
+    fn usage_names_a_fallback_model_only_when_one_answered() {
+        let own = serde_json::to_value(LlmUsage::estimated(3, 2)).unwrap();
+        assert!(own.get("fallback_model").is_none());
+        let older: LlmUsage =
+            serde_json::from_str(r#"{"status":"exact","input_tokens":3}"#).unwrap();
+        assert_eq!(older.fallback_model, None);
+
+        let answered = LlmUsage {
+            fallback_model: Some("backup".into()),
+            ..LlmUsage::estimated(3, 2)
+        };
+        let stored = serde_json::to_value(&answered).unwrap();
+        assert_eq!(stored["fallback_model"], "backup");
+        assert_eq!(
+            serde_json::from_value::<LlmUsage>(stored).unwrap(),
+            answered
+        );
     }
 }

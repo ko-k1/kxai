@@ -55,6 +55,12 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Provider fallback per agent profile**: a profile in `agents.toml` may name
+  `fallback = ["other-profile", ...]`. A call its provider could not serve (rate limit, quota,
+  network, timeout, server error, not ready) goes to those profiles' models in order, unless part
+  of a streamed answer was already sent; an unavailable profile is passed over for a minute. Calls
+  a fallback answered are priced and counted under its model: task usage records gain
+  `fallback_calls`, and call usage in the event journal gains `fallback_model`.
 - **The agent graph survives a daemon restart**: `kotelid` stores its graph at shutdown in
   `~/.koteli/runtime/<project-hash>/agent-graph.json` and starts the next run from it, so every
   client still sees the earlier agents' cards, timelines, and metrics. Agents still running at the

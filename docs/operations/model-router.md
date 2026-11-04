@@ -11,8 +11,11 @@ reading_order: 7
 
 Status: **Future design** as of 2026-07-26. Current provider/model selection is
 explicit configuration plus named profiles; there is no cost/complexity
-router, tier enum, fallback chain, or automatic escalation. All sections below
-describe a proposal. (`Task.kind` is a free-form string, so any `match` on
+router, tier enum, or automatic escalation. A profile's `fallback` profiles
+answer the calls its provider could not serve
+([configuration](../architecture/configuration.md#agentstoml-and-prompts));
+that chain is static, not a tier fallback. All sections below describe a
+proposal. (`Task.kind` is a free-form string, so any `match` on
 kinds below is sketch notation, not a real enum.)
 
 ## Design Principle

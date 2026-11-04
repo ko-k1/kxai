@@ -26,6 +26,7 @@ struct RawAgentEntry {
     description: Option<String>,
     prompt: Option<RawPrompt>,
     tools: Option<RawToolPermissions>,
+    fallback: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -245,11 +246,41 @@ fn load_agent_profiles_in(koteli_dir: &Path) -> HashMap<String, AgentProfile> {
                 context_window,
                 prompt,
                 tool_permissions,
+                fallback: entry.fallback.clone().unwrap_or_default(),
             },
         );
     }
 
+    let names: std::collections::HashSet<String> = profiles.keys().cloned().collect();
+    for (name, profile) in &mut profiles {
+        profile.fallback = known_fallbacks(name, &profile.fallback, &names);
+    }
     profiles
+}
+
+/// `fallback` without the names no profile declares, the profile's own, and
+/// repeats, each dropped with a warning.
+///
+/// WHY drop rather than reject the roster: one mistyped name must not take
+/// every agent's configuration down with it.
+fn known_fallbacks(
+    name: &str,
+    fallback: &[String],
+    names: &std::collections::HashSet<String>,
+) -> Vec<String> {
+    let mut known: Vec<String> = Vec::new();
+    for candidate in fallback {
+        if candidate == name || !names.contains(candidate) || known.contains(candidate) {
+            tracing::warn!(
+                profile = name,
+                fallback = candidate.as_str(),
+                "agent profile fallback ignored: it must name another declared profile, once"
+            );
+            continue;
+        }
+        known.push(candidate.clone());
+    }
+    known
 }
 
 /// Generate commented-out template files in .koteli/ (koteli.toml + agents.toml + prompts dir).
@@ -421,6 +452,9 @@ temperature = 0.7
 # Inherits api-key from [default]; override model independently
 model = "claude-sonnet-4-20250514"
 description = "Build and implement features"
+# Profiles that answer, in order, when this one's provider is rate-limited,
+# out of quota, or down:
+# fallback = ["planner"]
 prompt = { inline = "You are a coding agent that implements features, fixes bugs, and writes tests. You have full read and write access to the codebase. Always explain your plan before making changes." }
 tools = { write = true, read = true, bash = true, web = true }
 
@@ -509,6 +543,31 @@ context-window = 64000
         let profiles = load_agent_profiles_in(&root.path().join(".koteli"));
         assert_eq!(profiles["inherited"].context_window, Some(32_000));
         assert_eq!(profiles["override"].context_window, Some(64_000));
+    }
+
+    #[test]
+    fn fallbacks_keep_only_other_declared_profiles_once() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join(".koteli")).unwrap();
+        std::fs::write(
+            root.path().join(".koteli/agents.toml"),
+            r#"
+[default]
+provider = "mock"
+
+[agent.build]
+fallback = ["backup", "missing", "build", "backup", "spare"]
+
+[agent.backup]
+
+[agent.spare]
+"#,
+        )
+        .unwrap();
+
+        let profiles = load_agent_profiles_in(&root.path().join(".koteli"));
+        assert_eq!(profiles["build"].fallback, ["backup", "spare"]);
+        assert!(profiles["backup"].fallback.is_empty());
     }
 
     #[test]

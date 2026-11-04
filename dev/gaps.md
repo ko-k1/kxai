@@ -76,7 +76,7 @@ and is no longer tracked.
 | Task-to-model mapping | ⚪ Design | All tasks use the same configured provider. |
 | Complexity scoring (10 factors) | ⚪ Design | Not implemented. |
 | Cost tracking + escalation | 🟡 Partial | Each task attempt records its model usage, priced at the configured prices; finished tasks go to a usage log, and `koteli-cli task cost` reports cost per task over it. No escalation to another model. |
-| Multi-provider routing | ⚪ Design | Each process uses a single provider. No fallback chain. |
+| Multi-provider routing | 🟡 Partial | A profile's `fallback` profiles answer, in order, a call its provider could not serve (rate limit, quota, network, timeout, server, not ready), after its own retries and before any of the answer streamed; an unavailable profile is passed over for a minute. Fallback calls are priced at their own model. Missing: routing by task, tier, or cost; the task metrics by model count fallback calls under the attempt's model. |
 
 ## Node Graph (aspirational: docs/operations/node-graph.md)
 

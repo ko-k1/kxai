@@ -21,6 +21,7 @@ impl ExactUsage {
             cache_write_tokens: self.cache_write_tokens,
             reasoning_tokens: self.reasoning_tokens,
             total_tokens: self.total_tokens,
+            fallback_model: None,
         }
     }
 }
