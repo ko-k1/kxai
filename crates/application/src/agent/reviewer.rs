@@ -66,7 +66,8 @@ pub trait ReviewModels: Send + Sync {
 
 #[async_trait]
 impl ReviewModels for ApplicationBehaviorFactory {
-    /// The `reviewer` profile when one is configured, else the task's own.
+    /// The `reviewer` profile when one is configured, else the model the
+    /// task itself ran on (its risk profile's, or its own profile's).
     ///
     /// WHY no fallback when `reviewer` fails: a review that quietly ran on
     /// the implementer's model would claim more independence than it had.
@@ -82,7 +83,7 @@ impl ReviewModels for ApplicationBehaviorFactory {
                 })
                 .map_err(|error| format!("the {REVIEWER_PROFILE} profile failed: {error}"));
         }
-        self.resolve_chat_backend(task.agent_profile.as_deref())
+        self.resolve_task_backend(task)
             .await
             .map(|resolved| ReviewModel {
                 label: format!("the implementer's model ({})", resolved.model),
@@ -492,6 +493,15 @@ mod tests {
 
         let shared = factory(&[]).model_for(&task).await.unwrap();
         assert_eq!(shared.label, "the implementer's model (offline)");
+
+        let routed = factory(&[("high-risk", "openai")])
+            .model_for(&task)
+            .await
+            .unwrap();
+        assert_eq!(
+            routed.label, "the implementer's model (high-risk-model)",
+            "the implementer ran on the high-risk profile's model"
+        );
     }
 
     #[tokio::test]

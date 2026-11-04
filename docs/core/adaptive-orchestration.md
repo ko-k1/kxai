@@ -574,7 +574,9 @@ not model quality. Run it with
   provider error, malformed answer, no criteria) never moves the
   verification state; the report calls it an independent model review, not
   verification. When `agents.toml` has a `reviewer` profile (AO7b) the review
-  runs on its provider and model, else on the implementer's, and its recorded
+  runs on its provider and model, else on the implementer's (a task's
+  `low-risk`, `elevated-risk`, or `high-risk` profile when one is declared,
+  see [configuration](../architecture/configuration.md)), and its recorded
   message ends `reviewed by …` naming which; a `reviewer` profile that fails
   to resolve skips the review instead of falling back. Its tokens count
   against the task's budget (AO2g, see AO2 above). The review also

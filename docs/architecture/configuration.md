@@ -297,14 +297,26 @@ fallback's model: in the task's usage (`task status` shows e.g. `3 by
 backup-model`), in `task cost`, and in the task and chat series by model of
 `GET /metrics`.
 
-Two optional profile names have a system role, and both are commented out in
-the seeded `agents.toml`: `compactor` summarizes chat history for
+Five optional profile names have a system role, and examples are commented
+out in the seeded `agents.toml`: `compactor` summarizes chat history for
 [smart compaction](smart-compaction.md), and `reviewer` runs the independent
 review of high-risk changes ([adaptive orchestration](../core/adaptive-orchestration.md#what-exists-today)).
 The review uses only `reviewer`'s provider and model, never its prompt or
 tools; without it the review runs on the implementer's model, and a
 `reviewer` profile that fails to resolve skips the review rather than fall
 back. The report names which model reviewed.
+
+`low-risk`, `elevated-risk`, and `high-risk` route delegated tasks by the
+risk assessed when they are delegated: a task of that risk runs its worker
+and its coupling question on the profile's provider and model (with its
+`fallback` chain) and its context window, while the prompt and tools stay
+the task's own profile's. A split task's sub-tasks share its risk and so its
+model, and a review without a `reviewer` profile runs on the routed model.
+Without the profile for a task's risk the task runs on its own profile, as
+before. A risk profile that cannot be built (unknown provider, missing key)
+fails the attempt rather than run the task on another model. The model that
+ran is in the task's usage (`task status`, `task cost`, the metrics by
+model).
 
 ### `tui.toml`
 
