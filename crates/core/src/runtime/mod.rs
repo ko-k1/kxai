@@ -402,6 +402,33 @@ impl Runtime {
         writer.send(command).await;
     }
 
+    /// Save the record of a task the daemon's stop is about to cancel, as it
+    /// stands: its state, the checks so far, and the timing so far.
+    ///
+    /// WHY before the cancel: the record stays unfinished, so the next start
+    /// reports the task as interrupted, with what it had done.
+    pub(super) async fn record_interrupted(&self, task_id: TaskId) {
+        let (Some(writer), true) = (&self.snapshot_writer, self.task_store.is_some()) else {
+            return;
+        };
+        let Some(task) = self.tasks.read().await.get(&task_id).cloned() else {
+            return;
+        };
+        let checks = self
+            .task_checks
+            .read()
+            .await
+            .get(&task_id)
+            .cloned()
+            .unwrap_or_default();
+        let timing = self.task_timing.read().await.get(&task_id).cloned();
+        writer
+            .send(agent_lifecycle::SnapshotCommand::SaveTask(Box::new(
+                TaskRecord::interrupted(task, checks, timing),
+            )))
+            .await;
+    }
+
     /// Append the usage of the task `event` ended to the usage log.
     ///
     /// WHY not when stopping: like its record, a task the daemon's stop
@@ -487,10 +514,19 @@ impl Runtime {
             let dispatched = !matches!(task.state, TaskState::Pending | TaskState::Queued);
             task.state = TaskState::Failed;
             self.tasks.write().await.insert(task_id, task);
-            self.task_timing
-                .write()
-                .await
-                .insert(task_id, TaskTiming::interrupted(dispatched));
+            // WHY kept: the stop saved what the task had done, earlier
+            // attempts' checks among it.
+            if !record.checks.is_empty() {
+                self.task_checks
+                    .write()
+                    .await
+                    .insert(task_id, record.checks);
+            }
+            let timing = match record.timing {
+                Some(timing) => timing.interrupted_at_stop(),
+                None => TaskTiming::interrupted(dispatched),
+            };
+            self.task_timing.write().await.insert(task_id, timing);
             warn!(task = %task_id, dispatched, "a daemon stop interrupted this task; retry it to run it again");
             self.publish_event(
                 Event::TaskFailed(task_id, SystemError::Task(TaskError::Interrupted)),
@@ -1976,10 +2012,105 @@ mod tests {
         let records = store.records.lock().unwrap();
         assert_eq!(records[&cancelled_id].task.state, TaskState::Cancelled);
         assert_eq!(records[&interrupted_id].task.state, TaskState::Running);
-        assert!(
-            records[&interrupted_id].timing.is_none(),
-            "still unfinished"
+        let attempts = &records[&interrupted_id].timing.as_ref().unwrap().attempts;
+        assert_eq!(
+            attempts
+                .iter()
+                .map(|attempt| attempt.outcome)
+                .collect::<Vec<_>>(),
+            [AttemptOutcome::Running],
+            "still unfinished, with the timing so far"
         );
+    }
+
+    /// Finishes its first agent at once; every later one waits until the
+    /// runtime stops.
+    #[derive(Default)]
+    struct OnceThenWaitingFactory(AtomicUsize);
+
+    #[async_trait]
+    impl BehaviorFactory for OnceThenWaitingFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                ImmediateFactory.create_behavior(task, agent_id).await
+            } else {
+                Ok(Box::new(WaitingBehavior))
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stopped_task_comes_back_interrupted_with_what_it_had_done() {
+        let failed = vec![ValidationResult::failed("TypeCheck", false, "E0308")];
+        let store = Arc::new(RecordingTaskStore::default());
+        let factory = Arc::new(OnceThenWaitingFactory::default());
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::with_results(vec![Ok(
+                WorkflowResult::ValidationFailed {
+                    results: failed.clone(),
+                    is_fatal: false,
+                },
+            )])),
+            factory.clone(),
+        )
+        .with_task_store(store.clone());
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let mut retried = task();
+        retried.budget.max_retries = 1;
+        let retried_id = retried.id;
+
+        api.submit_task(retried).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while factory.0.load(Ordering::SeqCst) < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the retry started");
+        wait_for_state(&api, retried_id, TaskState::Running).await;
+        stop_runtime(&api, handle).await;
+
+        let record = store.records.lock().unwrap()[&retried_id].clone();
+        assert_eq!(record.task.state, TaskState::Running);
+        assert_eq!(record.checks, failed);
+
+        let restarted_store = Arc::new(RecordingTaskStore::default());
+        let (_, runtime) = recorded_runtime(Arc::new(ImmediateFactory), &restarted_store);
+        let mut runtime = runtime.with_previous_tasks(vec![record]);
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let snapshot = api.snapshot().await.unwrap();
+        stop_runtime(&api, handle).await;
+
+        assert_eq!(snapshot.tasks()[&retried_id].state, TaskState::Failed);
+        assert_eq!(snapshot.checks(retried_id), &failed[..]);
+        let timing = snapshot.timing(retried_id).unwrap();
+        assert!(timing.queued.is_some(), "the queue wait survives");
+        assert_eq!(
+            timing
+                .attempts
+                .iter()
+                .map(|attempt| attempt.outcome)
+                .collect::<Vec<_>>(),
+            [
+                AttemptOutcome::Retried,
+                AttemptOutcome::Failed(FailureKind::Interrupted)
+            ]
+        );
+        assert_eq!(timing.attempts[0].checks, failed);
+        assert!(
+            timing.attempts[0].usage.is_some(),
+            "the finished attempt's spend reaches the usage log at restart"
+        );
+        let saved = restarted_store.records.lock().unwrap()[&retried_id].clone();
+        assert_eq!(saved.checks, failed, "and the next restart shows it too");
     }
 
     #[tokio::test]

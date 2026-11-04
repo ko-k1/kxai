@@ -2,8 +2,9 @@
 //! it instead of losing it (ADR-0014, S7a).
 //!
 //! A record holds the task and the state it last reached. While the task is
-//! unfinished that is all; when it ends, the record also keeps the checks it
-//! was judged on and where its time went, so a restart can still show it.
+//! unfinished that is all, until it ends or the daemon stops: then the record
+//! also keeps the checks it was judged on and where its time went, so a
+//! restart can still show them.
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -25,10 +26,11 @@ pub struct TaskRecord {
     pub record_version: u32,
     pub task: Task,
     pub saved_at: DateTime<Utc>,
-    /// The checks of the task's latest validated attempt, once it ended.
+    /// The checks of the task's latest validated attempt, once it ended or
+    /// the daemon stopped.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<ValidationResult>,
-    /// Where the task's time went, once it ended.
+    /// Where the task's time went, once it ended or the daemon stopped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<TaskTiming>,
 }
@@ -52,6 +54,16 @@ impl TaskRecord {
             timing,
             ..Self::new(task)
         }
+    }
+
+    /// The record of a task a daemon's stop interrupted: its state is still
+    /// unfinished, and it keeps the evidence it had gathered.
+    pub fn interrupted(
+        task: Task,
+        checks: Vec<ValidationResult>,
+        timing: Option<TaskTiming>,
+    ) -> Self {
+        Self::finished(task, checks, timing)
     }
 
     /// Decode a stored record, refusing any schema but

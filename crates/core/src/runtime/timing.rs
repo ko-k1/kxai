@@ -122,6 +122,19 @@ impl TaskTiming {
         }
     }
 
+    /// This timing as a daemon's stop left it: the attempt still running
+    /// then ended interrupted. How long it ran is unknown.
+    pub(super) fn interrupted_at_stop(mut self) -> Self {
+        if let Some(attempt) = self
+            .attempts
+            .last_mut()
+            .filter(|attempt| attempt.outcome == AttemptOutcome::Running)
+        {
+            attempt.outcome = AttemptOutcome::Failed(FailureKind::Interrupted);
+        }
+        self
+    }
+
     /// Start an attempt; the first one also records how long the task
     /// waited to be dispatched.
     pub(super) fn begin_attempt(&mut self, queued: Duration) {
