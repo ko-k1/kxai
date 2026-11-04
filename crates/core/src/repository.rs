@@ -97,6 +97,53 @@ impl WorkspaceRepository {
         Ok(())
     }
 
+    /// Read `path` as [`Repository::read_file`] does, without recording the
+    /// version read as the one a change to it is based on.
+    ///
+    /// WHY: a reader that copies files for something other than the turn's
+    /// model, such as the shell's private copy of the workspace, has not
+    /// shown the model that version; recording it would move the check a
+    /// later rewrite from the model's own read is committed against.
+    pub async fn read_unrecorded(&self, path: &Path) -> Result<Vec<u8>, RepoError> {
+        self.read(path, false).await
+    }
+
+    /// Base this overlay's change to `path` on `content`, the version the
+    /// change was made from, unless the path is already staged; see
+    /// [`Self::read_unrecorded`].
+    pub fn base_on(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
+        let path = validate_workspace_path(path)?;
+        self.remember_read(&path, content)
+    }
+
+    async fn read(&self, path: &Path, record: bool) -> Result<Vec<u8>, RepoError> {
+        let path = validate_workspace_path(path)?;
+        if self
+            .tombstones
+            .read()
+            .map_err(workspace_lock("read tombstone"))?
+            .contains(&path)
+        {
+            return Err(RepoError::FileNotFound(path));
+        }
+        if let Some(content) = self
+            .files
+            .read()
+            .map_err(|error| {
+                RepoError::LockPoisoned(format!("workspace read lock poisoned: {error:?}"))
+            })?
+            .get(&path)
+            .cloned()
+        {
+            return Ok(content);
+        }
+        let content = self.base.read_file(&path).await?;
+        if record {
+            self.remember_read(&path, &content)?;
+        }
+        Ok(content)
+    }
+
     /// Stage deletion of a repository-relative file.
     pub async fn delete_file(&self, path: &Path) -> Result<(), RepoError> {
         let path = validate_workspace_path(path)?;
@@ -370,29 +417,7 @@ fn validate_portable_component(name: &str, path: &Path) -> Result<(), RepoError>
 #[async_trait]
 impl Repository for WorkspaceRepository {
     async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError> {
-        let path = validate_workspace_path(path)?;
-        if self
-            .tombstones
-            .read()
-            .map_err(workspace_lock("read tombstone"))?
-            .contains(&path)
-        {
-            return Err(RepoError::FileNotFound(path));
-        }
-        if let Some(content) = self
-            .files
-            .read()
-            .map_err(|error| {
-                RepoError::LockPoisoned(format!("workspace read lock poisoned: {error:?}"))
-            })?
-            .get(&path)
-            .cloned()
-        {
-            return Ok(content);
-        }
-        let content = self.base.read_file(&path).await?;
-        self.remember_read(&path, &content)?;
-        Ok(content)
+        self.read(path, true).await
     }
 
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {

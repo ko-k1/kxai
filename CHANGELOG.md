@@ -996,6 +996,10 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **A `bash` call no longer reopens that lost update**: the shell's private copy of the
+  workspace is taken without recording the versions it reads, so files the command did not touch
+  keep the version the turn last read; a file the command changed is based on the bytes it was
+  given, and conflicts only if it moved on after the copy.
 - **A chat turn no longer erases an edit made after it read the file**: a workspace overlay now bases
   each change on the version of the file it last read from the base, not the version at its first
   write, so rewriting a file from a stale read is refused as a merge conflict and the newer content
