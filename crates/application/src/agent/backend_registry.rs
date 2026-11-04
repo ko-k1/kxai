@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use koteli_core::agent::AgentProfile;
-use koteli_core::model::{ChatStreamDelta, Conversation, Response, SamplingBackend};
+use koteli_core::model::{
+    ChatRetryStatus, ChatStreamDelta, Conversation, Response, SamplingBackend,
+};
 use koteli_infrastructure::model::provider;
 
 use crate::daemon::{now_rfc3339, record_outcome};
@@ -347,8 +349,8 @@ async fn stream_through(
 }
 
 impl FallbackBackend {
-    /// Call each link in turn until one answers, or fails for a reason
-    /// another provider would share, or has streamed part of an answer.
+    /// Call each link in turn until one answers or fails for a reason
+    /// another provider would share.
     ///
     /// A cooling link is passed over while a later one is not.
     async fn call(
@@ -356,7 +358,9 @@ impl FallbackBackend {
         conversation: Conversation,
         stream_tx: Option<&Sender<ChatStreamDelta>>,
     ) -> Result<Response, LLMError> {
-        let mut last_error = None;
+        // The last failure, and whether its call streamed part of an answer.
+        let mut last_failure: Option<(LLMError, bool)> = None;
+        let mut tried = 0;
         for (index, link) in self.links.iter().enumerate() {
             if self.cooldowns.cooling(&link.profile)
                 && self.links[index + 1..]
@@ -365,9 +369,14 @@ impl FallbackBackend {
             {
                 continue;
             }
-            if let Some(error) = &last_error {
+            if let Some((error, streamed)) = &last_failure {
                 tracing::warn!(%error, fallback = %link.profile, "provider unavailable; calling the fallback");
+                if let Some(stream_tx) = stream_tx {
+                    announce_fallback(stream_tx, error, *streamed, tried, self.links.len(), link)
+                        .await;
+                }
             }
+            tried += 1;
             let (result, streamed) = match stream_tx {
                 Some(stream_tx) => {
                     stream_through(link.backend.as_ref(), conversation.clone(), stream_tx).await
@@ -382,25 +391,52 @@ impl FallbackBackend {
                 }
                 Err(error) if provider_unavailable(&error) => {
                     self.cooldowns.start(&link.profile);
-                    // WHY not after a delta: the reader has part of an
-                    // answer, and a second one would follow it.
-                    if streamed {
-                        return Err(error);
-                    }
-                    last_error = Some(error);
+                    last_failure = Some((error, streamed));
                 }
                 Err(error) => return Err(error),
             }
         }
-        Err(last_error.unwrap_or_else(|| {
-            LLMError::provider_error(
-                "fallback",
-                ProviderErrorKind::NotReady,
-                None,
-                None,
-                "no profile in the fallback chain could be called",
-            )
-        }))
+        Err(last_failure.map_or_else(
+            || {
+                LLMError::provider_error(
+                    "fallback",
+                    ProviderErrorKind::NotReady,
+                    None,
+                    None,
+                    "no profile in the fallback chain could be called",
+                )
+            },
+            |(error, _)| error,
+        ))
+    }
+}
+
+/// Tell the stream's reader that `next` answers the call now, as a retry.
+///
+/// WHY `reset_partial` after a streamed part: the reader drops the part of
+/// the failed answer it holds, as it does when a provider's own retry
+/// restarts an answer, so the fallback's answer does not follow it.
+async fn announce_fallback(
+    stream_tx: &Sender<ChatStreamDelta>,
+    error: &LLMError,
+    streamed: bool,
+    tried: usize,
+    links: usize,
+    next: &Link,
+) {
+    let notice = ChatStreamDelta::retry(ChatRetryStatus {
+        attempt: tried + 1,
+        max_attempts: links,
+        delay_ms: 0,
+        kind: error.provider_kind(),
+        message: format!(
+            "provider unavailable; answering with fallback profile {}",
+            next.profile
+        ),
+        reset_partial: streamed,
+    });
+    if stream_tx.send(notice).await.is_err() {
+        tracing::debug!("model stream reader left before the fallback was announced");
     }
 }
 
@@ -647,8 +683,18 @@ mod tests {
         assert_eq!(details.kind, ProviderErrorKind::Quota);
     }
 
+    fn received(
+        stream_rx: &mut tokio::sync::mpsc::Receiver<ChatStreamDelta>,
+    ) -> Vec<ChatStreamDelta> {
+        let mut deltas = Vec::new();
+        while let Ok(delta) = stream_rx.try_recv() {
+            deltas.push(delta);
+        }
+        deltas
+    }
+
     #[tokio::test]
-    async fn a_stream_falls_back_only_before_its_first_delta() {
+    async fn a_stream_announces_each_fallback() {
         let (stream_tx, mut stream_rx) = tokio::sync::mpsc::channel(8);
         let silent = chain(
             Unavailable::new(ProviderErrorKind::Network),
@@ -659,20 +705,33 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.usage.fallback_model.as_deref(), Some("backup"));
+        let notice = received(&mut stream_rx)
+            .into_iter()
+            .find_map(|delta| delta.retry)
+            .expect("the fallback was announced");
+        assert_eq!(
+            (notice.attempt, notice.max_attempts, notice.reset_partial),
+            (2, 2, false),
+            "nothing streamed, so nothing to discard"
+        );
+        assert_eq!(notice.kind, ProviderErrorKind::Network);
+        assert!(
+            notice.message.contains("backup-profile"),
+            "{}",
+            notice.message
+        );
 
         let retried = chain(
             Arc::new(Unavailable {
                 kind: ProviderErrorKind::Network,
-                delta: Some(ChatStreamDelta::retry(
-                    koteli_core::model::ChatRetryStatus {
-                        attempt: 2,
-                        max_attempts: 2,
-                        delay_ms: 10,
-                        kind: ProviderErrorKind::Network,
-                        message: "network error".into(),
-                        reset_partial: false,
-                    },
-                )),
+                delta: Some(ChatStreamDelta::retry(ChatRetryStatus {
+                    attempt: 2,
+                    max_attempts: 2,
+                    delay_ms: 10,
+                    kind: ProviderErrorKind::Network,
+                    message: "network error".into(),
+                    reset_partial: false,
+                })),
                 calls: Default::default(),
             }),
             vec![(Arc::new(OfflineBackend), "backup")],
@@ -681,38 +740,42 @@ mod tests {
             .think_stream(conversation(), stream_tx.clone())
             .await
             .unwrap();
-        assert_eq!(
-            response.usage.fallback_model.as_deref(),
-            Some("backup"),
+        assert_eq!(response.usage.fallback_model.as_deref(), Some("backup"));
+        let notices: Vec<_> = received(&mut stream_rx)
+            .into_iter()
+            .filter_map(|delta| delta.retry)
+            .collect();
+        assert!(
+            notices.iter().all(|notice| !notice.reset_partial),
             "a retry notice is no part of an answer"
         );
+    }
 
-        let fallback = Unavailable::new(ProviderErrorKind::Server);
+    #[tokio::test]
+    async fn a_fallback_after_part_of_an_answer_tells_the_reader_to_drop_it() {
+        let (stream_tx, mut stream_rx) = tokio::sync::mpsc::channel(8);
         let started = chain(
             Arc::new(Unavailable {
                 kind: ProviderErrorKind::Network,
                 delta: Some(ChatStreamDelta::reasoning("half an answer")),
                 calls: Default::default(),
             }),
-            vec![(fallback.clone(), "backup")],
+            vec![(Arc::new(OfflineBackend), "backup")],
         );
-        assert!(
-            started
-                .think_stream(conversation(), stream_tx)
-                .await
-                .is_err()
-        );
-        assert_eq!(fallback.calls(), 0, "a started answer was answered twice");
-        let mut deltas = Vec::new();
-        while let Ok(delta) = stream_rx.try_recv() {
-            deltas.push(delta);
-        }
-        assert!(
-            deltas
-                .iter()
-                .any(|delta| delta == &ChatStreamDelta::reasoning("half an answer")),
-            "the primary's delta reached the reader"
-        );
+
+        let response = started
+            .think_stream(conversation(), stream_tx)
+            .await
+            .unwrap();
+
+        assert_eq!(response.usage.fallback_model.as_deref(), Some("backup"));
+        let deltas = received(&mut stream_rx);
+        assert_eq!(deltas[0], ChatStreamDelta::reasoning("half an answer"));
+        let reset = deltas[1]
+            .retry
+            .as_ref()
+            .expect("a retry notice follows the part");
+        assert!(reset.reset_partial, "the reader keeps the failed part");
     }
 
     #[tokio::test]

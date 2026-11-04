@@ -18,6 +18,10 @@
   out of `apps/` and `crates/client`.
 
 ### Changed
+- **A fallback profile also takes over a partly streamed answer**: the stream announces each fallback
+  as a retry notice, with `reset_partial` when part of the failed answer already streamed, so chat
+  clients discard that part before the fallback's answer arrives. Before, a call that had streamed
+  any of its answer failed instead of falling back.
 - **A task's token budget bounds all its attempts**: each retry is charged what the task's earlier worker
   attempts and their gateway questions spent, as earlier reviews already were, so a task with three retries no
   longer spends up to four times its budget, nor a child more than its share. A resumed attempt is charged only
