@@ -12,8 +12,9 @@ use tokio::sync::mpsc::Sender;
 use uuid::Uuid;
 
 use super::http::{
-    ClassifiedProviderError, RESPONSE_HEADER_TIMEOUT, STREAM_IDLE_TIMEOUT, classify_llm_error,
-    provider_client, read_response_body_with_idle_timeout, request_id, run_with_retries, send_once,
+    ClassifiedProviderError, RESPONSE_HEADER_TIMEOUT, RetryPolicy, STREAM_IDLE_TIMEOUT,
+    classify_llm_error, provider_client, read_response_body_with_idle_timeout, request_id,
+    run_with_retries, send_once,
 };
 use super::secret::SecretString;
 use super::stream::{
@@ -54,6 +55,7 @@ pub(crate) struct OpenAiCompatibleBackend {
     provider_name: String,
     temperature: Option<f64>,
     session_id: String,
+    retries: RetryPolicy,
 }
 
 impl OpenAiCompatibleBackend {
@@ -74,7 +76,14 @@ impl OpenAiCompatibleBackend {
             // conversation" contract as closely as the sampling port allows
             // (it carries no conversation identity).
             session_id: Uuid::now_v7().to_string(),
+            retries: RetryPolicy::default(),
         })
+    }
+
+    /// The same backend, retrying its calls under `retries`.
+    pub(crate) fn with_retries(mut self, retries: RetryPolicy) -> Self {
+        self.retries = retries;
+        self
     }
 
     /// Attach OpenCode gateway routing headers. Scoped to the `opencode*`
@@ -603,6 +612,7 @@ impl SamplingBackend for OpenAiCompatibleBackend {
         run_with_retries(
             &self.provider_name,
             &self.model,
+            self.retries,
             None,
             |attempt, _attempt_tx| {
                 let body = &body;
@@ -711,6 +721,7 @@ impl SamplingBackend for OpenAiCompatibleBackend {
         run_with_retries(
             &self.provider_name,
             &self.model,
+            self.retries,
             Some(&stream_tx),
             |attempt, attempt_tx| {
                 let body = &body;

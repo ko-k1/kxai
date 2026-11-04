@@ -4,15 +4,37 @@ use super::credentials::{provider_env_var_names, resolve_api_key};
 use super::presets::PROVIDER_PRESETS;
 use crate::model::anthropic::{AnthropicBackend, AnthropicConfig};
 use crate::model::gemini::{GeminiBackend, GeminiConfig};
+use crate::model::http::RetryPolicy;
 use crate::model::openai_compat::{OpenAiCompatConfig, OpenAiCompatibleBackend};
 use crate::model::{OfflineBackend, SamplingBackend};
 
+/// [`create_backend_with_retries`] under the default [`RetryPolicy`].
 pub fn create_backend(
     provider: &str,
     api_key: Option<String>,
     model: Option<&str>,
     base_url: Option<&str>,
     temperature: Option<f64>,
+) -> anyhow::Result<(Box<dyn SamplingBackend>, String)> {
+    create_backend_with_retries(
+        provider,
+        api_key,
+        model,
+        base_url,
+        temperature,
+        RetryPolicy::default(),
+    )
+}
+
+/// The backend for `provider`, and the model it calls, retrying its calls
+/// under `retries`.
+pub fn create_backend_with_retries(
+    provider: &str,
+    api_key: Option<String>,
+    model: Option<&str>,
+    base_url: Option<&str>,
+    temperature: Option<f64>,
+    retries: RetryPolicy,
 ) -> anyhow::Result<(Box<dyn SamplingBackend>, String)> {
     if provider == "mock" {
         return Ok((Box::new(OfflineBackend), "mock-backend".into()));
@@ -33,13 +55,16 @@ pub fn create_backend(
         let model = required_model(provider, model, None)?.to_string();
         let resolved_base_url = base_url.unwrap_or("https://api.anthropic.com").to_string();
         return Ok((
-            Box::new(AnthropicBackend::new(AnthropicConfig {
-                base_url: resolved_base_url,
-                api_key: key,
-                model: model.clone(),
-                max_tokens: 4000,
-                temperature,
-            })?),
+            Box::new(
+                AnthropicBackend::new(AnthropicConfig {
+                    base_url: resolved_base_url,
+                    api_key: key,
+                    model: model.clone(),
+                    max_tokens: 4000,
+                    temperature,
+                })?
+                .with_retries(retries),
+            ),
             model,
         ));
     }
@@ -55,13 +80,16 @@ pub fn create_backend(
             .unwrap_or("https://generativelanguage.googleapis.com")
             .to_string();
         return Ok((
-            Box::new(GeminiBackend::new(GeminiConfig {
-                base_url: resolved_base_url,
-                api_key: key,
-                model: model.clone(),
-                max_tokens: 4000,
-                temperature,
-            })?),
+            Box::new(
+                GeminiBackend::new(GeminiConfig {
+                    base_url: resolved_base_url,
+                    api_key: key,
+                    model: model.clone(),
+                    max_tokens: 4000,
+                    temperature,
+                })?
+                .with_retries(retries),
+            ),
             model,
         ));
     }
@@ -98,13 +126,16 @@ pub fn create_backend(
     };
 
     Ok((
-        Box::new(OpenAiCompatibleBackend::new(OpenAiCompatConfig {
-            base_url: resolved_base_url,
-            api_key: resolved_key,
-            model: resolved_model.clone(),
-            provider_name: provider.to_string(),
-            temperature,
-        })?),
+        Box::new(
+            OpenAiCompatibleBackend::new(OpenAiCompatConfig {
+                base_url: resolved_base_url,
+                api_key: resolved_key,
+                model: resolved_model.clone(),
+                provider_name: provider.to_string(),
+                temperature,
+            })?
+            .with_retries(retries),
+        ),
         resolved_model,
     ))
 }

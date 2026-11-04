@@ -9,7 +9,7 @@ use koteli_core::agent::AgentProfile;
 use koteli_core::model::{
     ChatRetryStatus, ChatStreamDelta, Conversation, Response, SamplingBackend,
 };
-use koteli_infrastructure::model::provider;
+use koteli_infrastructure::model::{RetryPolicy, provider};
 
 use crate::daemon::{now_rfc3339, record_outcome};
 use koteli_protocol::{ProviderReadinessState, ProviderStatus};
@@ -38,7 +38,8 @@ pub(crate) struct BackendRegistry {
     /// Every declared profile, for the fallbacks a profile names.
     profiles: HashMap<String, AgentProfile>,
     cooldowns: Cooldowns,
-    cache: Mutex<HashMap<String, CachedBackend>>,
+    /// Backends by profile and the retries they make.
+    cache: Mutex<HashMap<(String, RetryPolicy), CachedBackend>>,
     statuses: Arc<RwLock<HashMap<String, ProviderStatus>>>,
 }
 
@@ -81,22 +82,21 @@ impl BackendRegistry {
                 model: self.default_model.clone(),
             });
         };
-        let primary = self.resolve_profile(profile_name, profile).await?;
-        let mut links = vec![Link {
-            profile: profile_name.to_owned(),
-            backend: primary.backend.clone(),
-            answers_as: None,
-        }];
+        let primary = self
+            .resolve_profile(profile_name, profile, RetryPolicy::default())
+            .await?;
+        let mut chain = vec![(profile_name, profile)];
         for name in &profile.fallback {
             let Some(fallback) = self.profiles.get(name) else {
                 continue;
             };
-            match self.resolve_profile(name, fallback).await {
-                Ok(resolved) => links.push(Link {
-                    profile: name.clone(),
-                    backend: resolved.backend,
-                    answers_as: Some(resolved.model),
-                }),
+            // Built under the default retries, which the chain's last link
+            // keeps: only a fallback that builds joins the chain.
+            match self
+                .resolve_profile(name, fallback, RetryPolicy::default())
+                .await
+            {
+                Ok(_) => chain.push((name.as_str(), fallback)),
                 Err(error) => tracing::warn!(
                     profile = profile_name,
                     fallback = name.as_str(),
@@ -105,8 +105,30 @@ impl BackendRegistry {
                 ),
             }
         }
-        if links.len() == 1 {
+        if chain.len() == 1 {
             return Ok(primary);
+        }
+        let last = chain.len() - 1;
+        let mut links = Vec::new();
+        for (index, (name, link_profile)) in chain.into_iter().enumerate() {
+            let retries = if index == last {
+                RetryPolicy::default()
+            } else {
+                RETRIES_BEFORE_A_FALLBACK
+            };
+            match self.resolve_profile(name, link_profile, retries).await {
+                Ok(resolved) => links.push(Link {
+                    profile: name.to_owned(),
+                    backend: resolved.backend,
+                    answers_as: (index > 0).then_some(resolved.model),
+                }),
+                Err(error) => tracing::warn!(
+                    profile = profile_name,
+                    link = name,
+                    %error,
+                    "fallback chain link left out: its backend cannot be built"
+                ),
+            }
         }
         Ok(ResolvedBackend {
             backend: Arc::new(FallbackBackend {
@@ -117,13 +139,16 @@ impl BackendRegistry {
         })
     }
 
-    /// `profile`'s own backend, without its fallbacks.
+    /// `profile`'s own backend, without its fallbacks, retrying its calls
+    /// under `retries`.
     async fn resolve_profile(
         &self,
         profile_name: &str,
         profile: &AgentProfile,
+        retries: RetryPolicy,
     ) -> Result<ResolvedBackend, BackendResolutionError> {
-        if let Some(cached) = self.cache.lock().await.get(profile_name).cloned() {
+        let key = (profile_name.to_owned(), retries);
+        if let Some(cached) = self.cache.lock().await.get(&key).cloned() {
             return Ok(ResolvedBackend {
                 backend: cached.0,
                 model: cached.1,
@@ -133,12 +158,13 @@ impl BackendRegistry {
         let api_key = self.resolve_profile_key(profile);
         let missing_api_key =
             provider::provider_needs_api_key(&profile.provider) && api_key.is_none();
-        match provider::create_backend(
+        match provider::create_backend_with_retries(
             &profile.provider,
             api_key,
             Some(&profile.model),
             profile.base_url.as_deref(),
             profile.temperature,
+            retries,
         ) {
             Ok((backend, model)) => {
                 let backend: Arc<dyn SamplingBackend> = Arc::new(HealthTrackingBackend {
@@ -147,13 +173,13 @@ impl BackendRegistry {
                     statuses: self.statuses.clone(),
                 });
                 let mut cache = self.cache.lock().await;
-                if let Some(cached) = cache.get(profile_name) {
+                if let Some(cached) = cache.get(&key) {
                     return Ok(ResolvedBackend {
                         backend: cached.0.clone(),
                         model: cached.1.clone(),
                     });
                 }
-                cache.insert(profile_name.to_string(), (backend.clone(), model.clone()));
+                cache.insert(key, (backend.clone(), model.clone()));
                 Ok(ResolvedBackend { backend, model })
             }
             Err(error) => {
@@ -230,6 +256,17 @@ impl SamplingBackend for HealthTrackingBackend {
         result
     }
 }
+
+/// Retries a provider call gets while a later profile in its chain could
+/// answer it: one quick retry for a blip, and no `Retry-After` waited out.
+///
+/// WHY: the default retries sleep up to two minutes on a provider that is
+/// down (seen live: about 40 s on a refused connection), while the
+/// fallback could answer at once.
+const RETRIES_BEFORE_A_FALLBACK: RetryPolicy = RetryPolicy {
+    max_attempts: 2,
+    sleep_budget: Duration::from_secs(5),
+};
 
 /// How long a profile whose provider could not serve a call is passed over
 /// for the next profile in a fallback chain.
@@ -776,6 +813,47 @@ mod tests {
             .as_ref()
             .expect("a retry notice follows the part");
         assert!(reset.reset_partial, "the reader keeps the failed part");
+    }
+
+    #[tokio::test]
+    async fn every_link_but_the_last_retries_briefly() {
+        let mut primary = profile("mock", "offline");
+        primary.fallback = vec!["middle".into(), "last".into()];
+        let profiles: HashMap<String, AgentProfile> = HashMap::from([
+            ("primary".into(), primary),
+            ("middle".into(), profile("mock", "offline")),
+            ("last".into(), profile("mock", "offline")),
+            ("alone".into(), profile("mock", "offline")),
+        ]);
+        let registry = BackendRegistry::new(
+            Arc::new(OfflineBackend),
+            "default".into(),
+            "mock".into(),
+            None,
+            &profiles,
+        );
+
+        registry
+            .resolve(Some("primary"), profiles.get("primary"))
+            .await
+            .unwrap();
+        registry
+            .resolve(Some("alone"), profiles.get("alone"))
+            .await
+            .unwrap();
+
+        let cache = registry.cache.lock().await;
+        let built =
+            |name: &str, retries: RetryPolicy| cache.contains_key(&(name.to_owned(), retries));
+        assert!(built("primary", RETRIES_BEFORE_A_FALLBACK));
+        assert!(built("middle", RETRIES_BEFORE_A_FALLBACK));
+        assert!(!built("last", RETRIES_BEFORE_A_FALLBACK));
+        assert!(built("last", RetryPolicy::default()));
+        assert!(
+            !built("alone", RETRIES_BEFORE_A_FALLBACK),
+            "a profile without a fallback keeps its retries"
+        );
+        assert!(RETRIES_BEFORE_A_FALLBACK.sleep_budget < RetryPolicy::default().sleep_budget);
     }
 
     #[tokio::test]
