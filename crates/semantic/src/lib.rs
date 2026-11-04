@@ -15,5 +15,6 @@ pub use index::{
     NameOnly, Reference,
 };
 pub use symbols::{
-    CallKind, CallSite, Definition, FileSymbols, Symbol, SymbolKind, SymbolTable, Visibility,
+    CallKind, CallSite, Definition, FileSymbols, Import, Symbol, SymbolKind, SymbolTable,
+    Visibility,
 };

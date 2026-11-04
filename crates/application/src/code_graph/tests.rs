@@ -724,7 +724,7 @@ fn the_stored_layout_pins_its_field_names() {
             "extraction_version": koteli_semantic::EXTRACTION_VERSION,
             "files": {"src/a.rs": {
                 "stamp": {"len": 12, "modified": 1_700_000_000_000_000_000_u64},
-                "symbols": {"definitions": [], "calls": [], "has_errors": false},
+                "symbols": {"definitions": [], "calls": [], "imports": [], "has_errors": false},
             }},
         })
     );

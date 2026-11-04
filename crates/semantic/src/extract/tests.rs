@@ -11,13 +11,14 @@ impl S {
 }
 #[cfg(test)]
 mod tests { fn t() {} }
+use crate::util::{helper as assist};
 "#;
     let stored = serde_json::to_string(&extract_rust(PINNED, BUDGET).unwrap()).unwrap();
 
     assert_eq!(
         (EXTRACTION_VERSION, stored.as_str()),
         (
-            1,
+            2,
             concat!(
                 r#"{"definitions":["#,
                 r#"{"name":"S","kind":"struct","owner":null,"module_path":[],"visibility":"pub_crate","line":2,"end_line":2,"is_test":false},"#,
@@ -30,6 +31,7 @@ mod tests { fn t() {} }
                 r#"{"name":"make","kind":{"qualified":"S"},"line":4,"caller":1},"#,
                 r#"{"name":"helper","kind":"plain","line":4,"caller":1},"#,
                 r#"{"name":"log","kind":"macro","line":4,"caller":1}],"#,
+                r#""imports":[{"name":"assist","path":["crate","util","helper"],"module_path":[],"function":null,"line":8}],"#,
                 r#""has_errors":false}"#,
             )
         ),
@@ -331,4 +333,108 @@ fn an_empty_file_defines_nothing() {
     let symbols = extract_rust("", BUDGET).unwrap();
 
     assert_eq!(symbols, FileSymbols::default());
+}
+
+#[test]
+fn use_declarations_list_each_imported_name_with_its_path_and_scope() {
+    const USES: &str = r#"use crate::graph::{self, Node as GraphNode, edge::{weight, Edge}};
+use std::collections::*;
+use super::run;
+pub use ::outer::Thing;
+mod inner {
+    use crate::util::clamp;
+}
+fn work() {
+    use self::local::step;
+    step();
+}
+"#;
+    let symbols = extract_rust(USES, BUDGET).unwrap();
+    assert!(!symbols.has_errors);
+
+    let found: Vec<_> = symbols
+        .imports
+        .iter()
+        .map(|import| {
+            (
+                import.name.as_str(),
+                import.path.join("::"),
+                import.module_path.join("::"),
+                import
+                    .function
+                    .map(|index| symbols.definitions[index].name.as_str()),
+                import.line,
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("graph", "crate::graph".to_owned(), String::new(), None, 1),
+            (
+                "GraphNode",
+                "crate::graph::Node".to_owned(),
+                String::new(),
+                None,
+                1
+            ),
+            (
+                "weight",
+                "crate::graph::edge::weight".to_owned(),
+                String::new(),
+                None,
+                1
+            ),
+            (
+                "Edge",
+                "crate::graph::edge::Edge".to_owned(),
+                String::new(),
+                None,
+                1
+            ),
+            ("run", "super::run".to_owned(), String::new(), None, 3),
+            ("Thing", "outer::Thing".to_owned(), String::new(), None, 4),
+            (
+                "clamp",
+                "crate::util::clamp".to_owned(),
+                "inner".to_owned(),
+                None,
+                6
+            ),
+            (
+                "step",
+                "self::local::step".to_owned(),
+                String::new(),
+                Some("work"),
+                9
+            ),
+        ],
+        "a glob (`std::collections::*`) names nothing"
+    );
+}
+
+#[test]
+fn deeply_nested_use_trees_are_walked_without_recursion_and_long_paths_dropped() {
+    let nested =
+        |depth: usize| format!("use a::{}leaf{};", "{b::".repeat(depth), "}".repeat(depth));
+    let started = std::time::Instant::now();
+    let deep =
+        extract_rust(&nested(20_000), Duration::from_secs(30)).expect("deep use tree parses");
+    assert!(deep.imports.is_empty(), "a path past the limit is not kept");
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "the walk does not copy a path for every level: {:?}",
+        started.elapsed()
+    );
+
+    // `a`, then one `b` per group, then `leaf`.
+    let longest = extract_rust(&nested(30), BUDGET).unwrap();
+    assert_eq!(longest.imports.len(), 1);
+    assert_eq!(longest.imports[0].path.len(), 32);
+    assert!(
+        extract_rust(&nested(31), BUDGET)
+            .unwrap()
+            .imports
+            .is_empty()
+    );
 }

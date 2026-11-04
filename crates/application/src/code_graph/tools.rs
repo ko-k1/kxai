@@ -117,7 +117,9 @@ fn call_graph_def() -> ToolDef {
         description: "Show who calls a Rust function or method (direction: callers) or what it \
             calls (callees), up to 3 levels deep, from koteli's syntactic code index. Each edge \
             says how it was matched: qualified (Owner::name or module::name), self method \
-            (self.name() within the same type), by name (a plain call), or macro, with a \
+            (self.name() within the same type), import (a plain call to a name the scope \
+            imports with use, matched in the module the import names), by name (any \
+            other plain call), or macro, with a \
             candidate count when several definitions share the name. Method calls on any other \
             value are summarized per function, not listed: syntax cannot see the receiver's \
             type. Pass Owner::name or module::name when a name is shared."

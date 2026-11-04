@@ -160,12 +160,31 @@ pub struct CallSite {
     pub caller: Option<usize>,
 }
 
+/// One name a `use` declaration brings into scope. Glob imports (`a::*`)
+/// name nothing and are not recorded.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Import {
+    /// The name the scope uses: the alias, or the path's last segment.
+    pub name: String,
+    /// The imported path, one segment each; the last is the item's own name.
+    pub path: Vec<String>,
+    /// Inline `mod` blocks around the declaration within its file.
+    pub module_path: Vec<String>,
+    /// Index into the file's definitions of the function whose body holds
+    /// the declaration; `None` for a module-level import.
+    pub function: Option<usize>,
+    /// 1-based line.
+    pub line: usize,
+}
+
 /// Everything extraction found in one file.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileSymbols {
     pub definitions: Vec<Symbol>,
     pub calls: Vec<CallSite>,
+    pub imports: Vec<Import>,
     /// The file did not parse cleanly; the results cover what the parser's
     /// error recovery kept.
     pub has_errors: bool,

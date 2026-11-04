@@ -29,7 +29,11 @@ tree-sitter and extracts:
   inline-module path, visibility, first and last line, and whether it is test
   code;
 - **call sites:** plain, qualified, `self`, and other method calls, plus
-  macro invocations. Each carries its line and the function it is written in.
+  macro invocations. Each carries its line and the function it is written in;
+- **imports:** each name a `use` declaration brings into scope, with its full
+  path and where it applies: the module it is declared in, or the function
+  whose body holds it. Groups, `self`, and `as` aliases are followed; a glob
+  (`a::*`) names nothing, and a path longer than 32 segments is not kept.
 
 A file with syntax errors keeps what the parser's error recovery found and is
 flagged. `CodeIndex` keeps each file's results with a size-and-mtime stamp.
@@ -69,9 +73,15 @@ could not be. Test code is marked `(test)`.
 |---|---|---|
 | `qualified` | `Owner::name(..)`, `module::name(..)`, `Self::name(..)` | Callables owned by `Owner`, or free functions in a module or file of that name |
 | `self method` | `self.name(..)` | The calling type's own methods (in a trait's default method, the trait's) |
-| `by name` | `name(..)` | Free functions of that name, the calling file's first |
+| `import` | `name(..)` where the calling function or its module imports `name` (or an alias of it) with `use path::module::item` | Free functions named `item` in a module or file named `module` |
+| `by name` | `name(..)` with no import to follow, or one that matches nothing in the project | Free functions of that name, the calling file's first |
 | `macro` | `name!(..)` | `macro_rules!` definitions of that name |
 | name only | `value.name(..)`, or `self.name(..)` when the calling type has no such method | Every method of that name: summarized per function, not listed |
+
+A qualifier that is an imported alias (`use a::Node as N; N::new()`) is read
+as the name it imports. A function's own `use` comes before its module's. An
+import whose path names only `crate`, `self`, or `super` before the item
+names no module the index can tell apart, so the call is matched by name.
 
 An edge shows `N candidates` when several definitions share the matched
 name, and `N calls` when one function calls the other more than once. When a
@@ -106,7 +116,7 @@ through a synced temporary sibling and a rename. Daemons without a koteli
 home (tests, `koteli-cli chat`) keep nothing.
 
 The file is JSON with two versions, `version` (its layout, 1) and
-`extraction_version` (`koteli_semantic::EXTRACTION_VERSION`, 1), and per
+`extraction_version` (`koteli_semantic::EXTRACTION_VERSION`, 2), and per
 path a `stamp` (`len`, `modified` in nanoseconds) and the extracted
 `symbols`. It is derived data: a file that is missing, unreadable, or of
 another version is logged, ignored, and rebuilt from the sources. There is
@@ -118,7 +128,9 @@ about as large as the Rust source it indexes (5.7 MB for 5.9 MB here).
 
 - Rust only.
 - No name resolution: items a macro generates, trait dispatch through
-  generics or `dyn`, `use` imports and re-exports, and calls through a field
+  generics or `dyn`, glob imports and re-exports (`pub use` is followed only
+  as the importing file's own import), a `use` scoped to one block of a
+  function (it is taken to cover the whole function), and calls through a field
   (`self.inner.run()`) are not resolved.
 - Built in the background at daemon start, from the [stored index](#stored-index)
   when there is one; a query that arrives before the build finishes waits

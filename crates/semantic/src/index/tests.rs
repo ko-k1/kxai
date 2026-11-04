@@ -471,3 +471,151 @@ fn definitions_in_lists_one_files_items_in_line_order() {
 
     assert!(view.definitions_in("src/missing.rs").is_none());
 }
+
+const ALPHA: &str = r#"pub fn helper() {}
+pub fn run() {}
+pub fn max() {}
+pub struct Thing;
+impl Thing { pub fn make() {} }
+"#;
+
+const BETA: &str = r#"pub fn helper() {}
+pub fn run() {}
+pub struct Other;
+impl Other { pub fn make() {} }
+"#;
+
+const IMPORTER: &str = r#"use crate::beta::helper;
+use crate::alpha::{run as start, Thing as T};
+use std::cmp::max;
+fn go() { helper(); start(); max(); T::make(); }
+fn scoped() {
+    use crate::alpha::helper;
+    helper();
+}
+fn plain() { run(); }
+"#;
+
+fn imports_fixture() -> CodeIndex {
+    index_of(&[
+        ("src/alpha.rs", ALPHA),
+        ("src/beta.rs", BETA),
+        ("src/importer.rs", IMPORTER),
+    ])
+}
+
+#[test]
+fn a_plain_call_to_an_imported_name_reaches_the_module_the_import_names() {
+    let index = imports_fixture();
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+
+    let go = only(&view, "go", "src/importer.rs");
+    assert_eq!(
+        level(&view.call_graph(go, Direction::Callees, 1, 50).nodes),
+        [
+            // Without the import, both `helper`s would be candidates.
+            ("helper @ src/beta.rs".into(), "import", 1, 1),
+            // An alias calls the original name.
+            ("run @ src/alpha.rs".into(), "import", 1, 1),
+            // An import from outside the index keeps today's by-name match.
+            ("max @ src/alpha.rs".into(), "by name", 1, 1),
+            // An aliased qualifier names its original type.
+            ("Thing::make @ src/alpha.rs".into(), "qualified", 1, 1),
+        ]
+    );
+
+    let scoped = only(&view, "scoped", "src/importer.rs");
+    assert_eq!(
+        level(&view.call_graph(scoped, Direction::Callees, 1, 50).nodes),
+        [("helper @ src/alpha.rs".into(), "import", 1, 1)],
+        "a function's own `use` shadows the module's"
+    );
+
+    let plain = only(&view, "plain", "src/importer.rs");
+    assert_eq!(
+        level(&view.call_graph(plain, Direction::Callees, 1, 50).nodes),
+        [
+            ("run @ src/alpha.rs".into(), "by name", 2, 1),
+            ("run @ src/beta.rs".into(), "by name", 2, 1),
+        ],
+        "a name nothing imports is still matched by name"
+    );
+}
+
+#[test]
+fn an_import_from_a_path_keyword_alone_is_matched_by_name() {
+    let index = index_of(&[
+        ("src/alpha.rs", ALPHA),
+        ("src/beta.rs", BETA),
+        ("src/rooted.rs", "use crate::run;\nfn root() { run(); }\n"),
+    ]);
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+
+    let root = only(&view, "root", "src/rooted.rs");
+    assert_eq!(
+        level(&view.call_graph(root, Direction::Callees, 1, 50).nodes),
+        [
+            ("run @ src/alpha.rs".into(), "by name", 2, 1),
+            ("run @ src/beta.rs".into(), "by name", 2, 1),
+        ],
+        "`crate` names no module the index can tell apart, so it claims no import edge"
+    );
+}
+
+#[test]
+fn an_import_covers_only_the_module_it_is_declared_in() {
+    let index = index_of(&[
+        ("src/alpha.rs", ALPHA),
+        ("src/beta.rs", BETA),
+        (
+            "src/nested.rs",
+            "mod inner {\n    use crate::alpha::run;\n    fn within() { run(); }\n}\nfn outside() { run(); }\n",
+        ),
+    ]);
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+
+    let within = only(&view, "within", "src/nested.rs");
+    assert_eq!(
+        level(&view.call_graph(within, Direction::Callees, 1, 50).nodes),
+        [("run @ src/alpha.rs".into(), "import", 1, 1)]
+    );
+    let outside = only(&view, "outside", "src/nested.rs");
+    assert_eq!(
+        level(&view.call_graph(outside, Direction::Callees, 1, 50).nodes),
+        [
+            ("run @ src/alpha.rs".into(), "by name", 2, 1),
+            ("run @ src/beta.rs".into(), "by name", 2, 1),
+        ],
+        "`inner`'s import does not reach the file's top level"
+    );
+}
+
+#[test]
+fn callers_are_found_through_an_import_alias() {
+    let index = imports_fixture();
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+
+    let run = only(&view, "run", "src/alpha.rs");
+    assert_eq!(
+        level(&view.call_graph(run, Direction::Callers, 1, 50).nodes),
+        [
+            ("go @ src/importer.rs".into(), "import", 1, 1),
+            ("plain @ src/importer.rs".into(), "by name", 2, 1),
+        ]
+    );
+
+    let beta_helper = only(&view, "helper", "src/beta.rs");
+    assert_eq!(
+        level(
+            &view
+                .call_graph(beta_helper, Direction::Callers, 1, 50)
+                .nodes
+        ),
+        [("go @ src/importer.rs".into(), "import", 1, 1)],
+        "`scoped` imports alpha's `helper`, so it does not call beta's"
+    );
+}

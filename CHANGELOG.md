@@ -63,6 +63,12 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **The code graph follows `use` imports**: extraction records each imported name with its path
+  and scope, and a plain call to an imported name reaches the functions of the original name in the
+  module the import names, as an `import` edge; an aliased qualifier (`N::new()` for
+  `use a::Node as N`) is read as its original name. `call_graph` callers and callees, worker
+  code maps, and the policy's coupling groups get fewer by-name guesses. `EXTRACTION_VERSION` is 2,
+  so a stored `code-graph.json` is rebuilt once.
 - **Every client sees a chat turn waiting for an approval**: the daemon publishes
   `ChatTurnAwaiting { session, turn_id, tool? }` when a chat turn parks a tool call for a human
   and again, without `tool`, when the call ran, was denied, or expired. The TUI, GUI, and web root
