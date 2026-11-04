@@ -10,7 +10,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Component, Path};
 
-use crate::symbols::{CallKind, CallSite, Definition, FileSymbols, SymbolKind, SymbolTable};
+use crate::symbols::{
+    CallKind, CallSite, Definition, FileSymbols, Import, SymbolKind, SymbolTable,
+};
 
 /// Deepest call tree [`IndexView::call_graph`] builds.
 pub const MAX_CALL_DEPTH: usize = 3;
@@ -134,6 +136,10 @@ pub enum EdgeProvenance {
     Qualified,
     /// `self.name(..)`, matched against the calling type's own methods.
     SelfMethod,
+    /// A plain `name(..)` whose name the calling scope imports with `use`,
+    /// matched against free functions of the imported name in the module
+    /// the import's path names.
+    Imported,
     /// A plain `name(..)`, matched against free functions of that name.
     ByName,
     /// `receiver.name(..)`, matched by method name alone: the receiver's type
@@ -148,6 +154,7 @@ impl EdgeProvenance {
         match self {
             Self::Qualified => "qualified",
             Self::SelfMethod => "self method",
+            Self::Imported => "import",
             Self::ByName => "by name",
             Self::NameOnly => "method name only",
             Self::Macro => "macro",
@@ -367,11 +374,10 @@ impl<'a> IndexView<'a> {
         match direction {
             Direction::Callers => {
                 for (file, symbols) in &self.files {
-                    for call in symbols
-                        .calls
-                        .iter()
-                        .filter(|call| call.name == symbol.symbol.name)
-                    {
+                    for call in symbols.calls.iter().filter(|call| {
+                        call.name == symbol.symbol.name
+                            || aliases(symbols, call, &symbol.symbol.name)
+                    }) {
                         let Some(caller) = caller(file, symbols, call) else {
                             continue;
                         };
@@ -435,6 +441,35 @@ impl<'a> IndexView<'a> {
         file: &'a str,
         call: &CallSite,
     ) -> Option<(Vec<Definition<'a>>, EdgeProvenance)> {
+        let calling = self
+            .files
+            .get(file)
+            .and_then(|symbols| caller(file, symbols, call));
+        let import_of = |name: &str| {
+            let symbols = self.files.get(file)?;
+            imported(symbols, calling?, name)
+        };
+        if let CallKind::Plain = call.kind
+            && let Some(import) = import_of(&call.name)
+            && let [.., module, name] = import.path.as_slice()
+            // WHY: a path keyword names no module the index can tell apart,
+            // so it would match every function of the name.
+            && !matches!(module.as_str(), "crate" | "self" | "super")
+        {
+            let targets: Vec<_> = self
+                .table
+                .lookup(name)
+                .iter()
+                .copied()
+                .filter(|definition| {
+                    definition.symbol.kind == SymbolKind::Function
+                        && names_module(definition, module)
+                })
+                .collect();
+            if !targets.is_empty() {
+                return Some((targets, EdgeProvenance::Imported));
+            }
+        }
         let named = self.table.lookup(&call.name);
         let of_kind = |kind: SymbolKind| {
             named
@@ -445,7 +480,7 @@ impl<'a> IndexView<'a> {
         let (targets, provenance): (Vec<_>, _) = match &call.kind {
             CallKind::Plain => {
                 let free: Vec<_> = of_kind(SymbolKind::Function).collect();
-                // WHY same file first: without imports resolved, a function
+                // WHY same file first: with no import to follow, a function
                 // in the calling file is the likeliest target.
                 let local: Vec<_> = free
                     .iter()
@@ -458,6 +493,11 @@ impl<'a> IndexView<'a> {
                 )
             }
             CallKind::Qualified(qualifier) => {
+                // An aliased qualifier (`use a::Node as N; N::new()`) names
+                // the type or module it imports.
+                let qualifier = import_of(qualifier)
+                    .and_then(|import| import.path.last())
+                    .unwrap_or(qualifier);
                 let owned: Vec<_> = named
                     .iter()
                     .copied()
@@ -516,6 +556,37 @@ fn caller<'a>(file: &'a str, symbols: &'a FileSymbols, call: &CallSite) -> Optio
         index,
         symbol,
     })
+}
+
+/// The import `name` refers to in the body of `caller`: the function's own
+/// `use` first, then one at the level of the module it is defined in.
+///
+/// WHY the function only, not the block: extraction records which function
+/// holds a `use`, not which block, so a `use` in one block of a function is
+/// taken to cover all of it. A function nested in another sees only its own
+/// and its module's imports.
+fn imported<'a>(
+    symbols: &'a FileSymbols,
+    caller: Definition<'_>,
+    name: &str,
+) -> Option<&'a Import> {
+    let named = || symbols.imports.iter().filter(|import| import.name == name);
+    named()
+        .find(|import| import.function == Some(caller.index))
+        .or_else(|| {
+            named().find(|import| {
+                import.function.is_none() && import.module_path == caller.symbol.module_path
+            })
+        })
+}
+
+/// Whether `call`, a plain call, uses a name its file imports as an alias
+/// of `target`. A cheap filter: [`IndexView::resolve`] decides the edge.
+fn aliases(symbols: &FileSymbols, call: &CallSite, target: &str) -> bool {
+    matches!(call.kind, CallKind::Plain)
+        && symbols.imports.iter().any(|import| {
+            import.name == call.name && import.path.last().is_some_and(|last| last == target)
+        })
 }
 
 /// Add `edge`, or count one more call along an edge to the same function.

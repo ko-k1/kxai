@@ -159,7 +159,7 @@ exists in code; `TaskBudget` covers tokens, duration, and retries only.
 ## E
 
 **Edge Provenance** — How a code-graph call edge was matched to its
-definition: `qualified`, `self method`, `by name`, or `macro`. Method calls on
+definition: `qualified`, `self method`, `import`, `by name`, or `macro`. Method calls on
 any other value match by method name only and are summarized rather than
 listed, because syntax cannot see the receiver's type.
 

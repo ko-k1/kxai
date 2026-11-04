@@ -10,20 +10,27 @@ use std::time::{Duration, Instant};
 
 use tree_sitter::{Node, ParseOptions, ParseState, Parser, Tree};
 
-use crate::symbols::{CallKind, CallSite, FileSymbols, Symbol, SymbolKind, Visibility};
+use crate::symbols::{CallKind, CallSite, FileSymbols, Import, Symbol, SymbolKind, Visibility};
 
 /// Which extraction made a [`FileSymbols`]: bump it whenever the same source
 /// would extract differently, or the serialized form of the results changes.
 ///
 /// WHY: a stored index is trusted while a file's stamp is unchanged, so only
 /// this tells it that its symbols came from an older extraction.
-pub const EXTRACTION_VERSION: u32 = 1;
+pub const EXTRACTION_VERSION: u32 = 2;
 
 /// Longest name kept from the source, in characters.
 ///
 /// WHY: names come from untrusted source, and a fallback path can take the
 /// text of a whole type expression; output that quotes a name stays bounded.
 const MAX_NAME_CHARS: usize = 120;
+
+/// Most segments an imported path keeps; a longer one is not recorded.
+///
+/// WHY: each group of a use tree copies the path so far, so an unbounded
+/// path would make a deeply nested tree in untrusted source cost time
+/// quadratic in its depth. Real paths are far shorter.
+const MAX_IMPORT_SEGMENTS: usize = 32;
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ExtractError {
@@ -208,6 +215,8 @@ fn visit(node: Node<'_>, scope: &Scope, source: &str, out: &mut FileSymbols) -> 
                     let is_test = scope.in_test || marked_test(node, source);
                     define(out, scope, defined, name, node, source, is_test);
                 }
+            } else if kind == "use_declaration" {
+                record_imports(out, scope, node, source);
             } else if kind == "call_expression" {
                 if let Some((name, call)) = node
                     .child_by_field_name("function")
@@ -317,6 +326,102 @@ fn record_call(out: &mut FileSymbols, scope: &Scope, name: String, kind: CallKin
         line: node.start_position().row + 1,
         caller: scope.function,
     });
+}
+
+/// Record each name a `use` declaration brings into scope.
+///
+/// WHY a stack: a use tree's groups nest without bound in untrusted source.
+fn record_imports(out: &mut FileSymbols, scope: &Scope, declaration: Node<'_>, source: &str) {
+    let Some(argument) = declaration.child_by_field_name("argument") else {
+        return;
+    };
+    let line = declaration.start_position().row + 1;
+    let mut found = Vec::new();
+    let mut pending = vec![(argument, Vec::new())];
+    while let Some((node, prefix)) = pending.pop() {
+        if prefix.len() > MAX_IMPORT_SEGMENTS {
+            continue;
+        }
+        let joined = |path: Vec<String>| prefix.iter().cloned().chain(path).collect::<Vec<_>>();
+        match node.kind() {
+            "use_as_clause" => {
+                if let (Some(path), Some(alias)) = (
+                    node.child_by_field_name("path")
+                        .and_then(|path| path_segments(path, source)),
+                    field_name(node, "alias", source),
+                ) {
+                    found.push((alias, joined(path)));
+                }
+            }
+            "scoped_use_list" => {
+                let prefix = match node.child_by_field_name("path") {
+                    Some(path) => match path_segments(path, source) {
+                        Some(path) => joined(path),
+                        None => continue,
+                    },
+                    None => prefix,
+                };
+                if let Some(list) = node.child_by_field_name("list") {
+                    pending.push((list, prefix));
+                }
+            }
+            "use_list" => {
+                let mut cursor = node.walk();
+                let children: Vec<_> = node.named_children(&mut cursor).collect();
+                // Reversed, so the stack yields them in source order.
+                for child in children.into_iter().rev() {
+                    pending.push((child, prefix.clone()));
+                }
+            }
+            // `a::{self}` imports `a` itself.
+            "self" if !prefix.is_empty() => {
+                if let Some(name) = prefix.last().cloned() {
+                    found.push((name, prefix));
+                }
+            }
+            "use_wildcard" => {}
+            _ => {
+                if let Some(path) = path_segments(node, source) {
+                    let path = joined(path);
+                    if let Some(name) = path.last().cloned() {
+                        found.push((name, path));
+                    }
+                }
+            }
+        }
+    }
+    found.retain(|(_, path)| path.len() <= MAX_IMPORT_SEGMENTS);
+    out.imports
+        .extend(found.into_iter().map(|(name, path)| Import {
+            name,
+            path,
+            module_path: scope.module_path.clone(),
+            function: scope.function,
+            line,
+        }));
+}
+
+/// The segments of a path, first to last: `["crate", "a", "b"]` for
+/// `crate::a::b`. A leading `::` adds no segment. `None` when a segment is a
+/// macro metavariable or not a plain name.
+fn path_segments(path: Node<'_>, source: &str) -> Option<Vec<String>> {
+    let mut segments = Vec::new();
+    let mut current = Some(path);
+    while let Some(node) = current {
+        match node.kind() {
+            "scoped_identifier" => {
+                segments.push(field_name(node, "name", source)?);
+                current = node.child_by_field_name("path");
+            }
+            "identifier" | "crate" | "self" | "super" => {
+                segments.push(identifier(node, source)?);
+                current = None;
+            }
+            _ => return None,
+        }
+    }
+    segments.reverse();
+    Some(segments)
 }
 
 /// The name a call expression calls, and how it names it.

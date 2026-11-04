@@ -62,8 +62,8 @@ and is no longer tracked.
 | `koteli-semantic` crate | ✅ Current | Pure syntactic code graph; `koteli-application`'s code-graph service is its one consumer (ADR-0007). |
 | AST Parser (tree-sitter) | ✅ Current | `tree-sitter` 0.27 with `tree-sitter-rust` 0.24; Rust only; size-, time-, and file-count-bounded. |
 | Symbol Table | ✅ Current | Built from parsed definitions; answers `find_symbol`. |
-| Dependency Graph | ⚪ Design | Module and crate dependencies are not indexed; the old in-memory stub was removed. |
-| Call Graph | 🟡 Partial | Syntactic edges tagged with provenance; method calls on other values match by name only; no type resolution. |
+| Dependency Graph | 🟡 Partial | Each file's `use` imports are extracted with their scope and resolve plain calls (`import` edges) and aliased qualifiers; there is no queryable module or crate graph, and globs and re-exports are not followed. |
+| Call Graph | 🟡 Partial | Syntactic edges tagged with provenance; plain calls follow `use` imports; method calls on other values match by name only; no type resolution. |
 | Ownership Graph | ⚪ Design | Not indexed; the old in-memory stub was removed. |
 | Impact Analysis Engine | ⚪ Design | Not implemented. |
 | Semantic Index Cache | 🟢 Done | Built in the background at daemon start and refreshed by file stamp; kept between runs in `~/.koteli/runtime/<project-hash>/code-graph.json` (versioned, rebuilt when stale), so a restart parses only changed files ([semantic indexing](../docs/operations/semantic-indexing.md#stored-index)). |

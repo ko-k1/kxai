@@ -91,7 +91,7 @@ The Evidence Graph gives `koteli` a structured epistemic layer for deciding what
 Two current mechanisms are evidence in this sense without a graph around
 them: the [validation pipeline](../core/workflow.md) is a deterministic judge
 for code changes (build, lint, tests), and every code-graph edge records how
-it was derived (`qualified`, `self method`, `by name`, `macro`), so an answer
+it was derived (`qualified`, `self method`, `import`, `by name`, `macro`), so an answer
 says how far to trust it.
 
 ## Related documents
