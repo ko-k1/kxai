@@ -38,6 +38,7 @@ impl Runtime {
             agent_mailboxes: Arc::new(RwLock::new(HashMap::new())),
             task_started_at: HashMap::new(),
             committing_tasks: HashSet::new(),
+            continuing: HashSet::new(),
             agent_tasks: JoinSet::new(),
             workflow_tasks: JoinSet::new(),
         }

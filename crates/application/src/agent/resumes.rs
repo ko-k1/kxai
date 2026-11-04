@@ -138,6 +138,27 @@ impl Resumes {
         })
     }
 
+    /// `task`'s own checkpoint, for an attempt that continues its last one,
+    /// when the files it restores are still as that attempt found them;
+    /// otherwise the checkpoint is dropped and the attempt starts over.
+    pub(crate) async fn own(&self, task: TaskId) -> Option<WorkerCheckpoint> {
+        let inner = self.0.as_ref()?;
+        let checkpoint = match inner.store.load(task).await {
+            Ok(checkpoint) => checkpoint?,
+            Err(error) => {
+                warn!(task = %task, %error, "the last attempt's checkpoint cannot be used");
+                self.discard(task).await;
+                return None;
+            }
+        };
+        if let Some(path) = changed_since(inner.repository.as_ref(), &checkpoint).await {
+            info!(task = %task, path, "a file the last attempt edited changed; starting over");
+            self.discard(task).await;
+            return None;
+        }
+        Some(checkpoint)
+    }
+
     async fn discard(&self, task: TaskId) {
         if let Some(inner) = &self.0
             && let Err(error) = inner.store.remove(task).await

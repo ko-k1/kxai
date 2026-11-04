@@ -73,6 +73,7 @@ impl Runtime {
         let event_bus = self.event_bus.clone();
         let outcome_tx = self.outcome_tx.clone();
         let behavior_factory = self.behavior_factory.clone();
+        let continuing = self.continuing.remove(&task_id);
         let agent_authority = self.agent_authority.clone();
         let running_agents = self.running_agents.clone();
         let remaining = self.remaining_task_time(&task);
@@ -98,12 +99,14 @@ impl Runtime {
                 error: SystemError::Task(TaskError::Timeout(remaining)),
                 run: run(),
             };
-            let outcome = match tokio::time::timeout_at(
-                deadline,
-                behavior_factory.create_behavior(&task, agent_id),
-            )
-            .await
-            {
+            let created = async {
+                if continuing {
+                    behavior_factory.continue_behavior(&task, agent_id).await
+                } else {
+                    behavior_factory.create_behavior(&task, agent_id).await
+                }
+            };
+            let outcome = match tokio::time::timeout_at(deadline, created).await {
                 Err(_) => timed_out(),
                 Ok(Err(error)) => RuntimeOutcome::AgentFailed {
                     task_id,

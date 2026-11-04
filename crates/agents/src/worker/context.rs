@@ -60,6 +60,9 @@ pub struct CodeWorkerInput {
     meter: Option<Arc<TokenMeter>>,
     checkpoints: Option<Checkpointing>,
     resume: Option<WorkerCheckpoint>,
+    /// Whether `resume` continues an attempt whose reads went stale, not an
+    /// interrupted one.
+    after_stale_reads: bool,
 }
 
 /// Where a worker saves its checkpoint after each completed turn.
@@ -90,6 +93,7 @@ impl CodeWorkerInput {
             meter: None,
             checkpoints: None,
             resume: None,
+            after_stale_reads: false,
         }
     }
 
@@ -117,6 +121,16 @@ impl CodeWorkerInput {
     /// task's budget.
     pub fn with_resume(mut self, checkpoint: WorkerCheckpoint) -> Self {
         self.resume = Some(checkpoint);
+        self
+    }
+
+    /// Continue from `checkpoint`, the last attempt's, whose change failed
+    /// only because files it read changed before the commit: the worker is
+    /// shown the task's latest retry feedback, which names them, and asked
+    /// to read them again. Same invariant as [`Self::with_resume`].
+    pub fn with_resume_after_stale_reads(mut self, checkpoint: WorkerCheckpoint) -> Self {
+        self.resume = Some(checkpoint);
+        self.after_stale_reads = true;
         self
     }
 
@@ -221,7 +235,12 @@ impl WorkerContext {
         let (messages, resumed) = match input.resume {
             Some(checkpoint) => {
                 let mut messages = checkpoint.messages;
-                messages.push(ChatMessage::user(resume_note(checkpoint.files.len())));
+                if input.after_stale_reads {
+                    messages.extend(retry_feedback(&input.task).last());
+                    messages.push(ChatMessage::user(stale_reads_note(checkpoint.files.len())));
+                } else {
+                    messages.push(ChatMessage::user(resume_note(checkpoint.files.len())));
+                }
                 let resumed = Resumed {
                     changes: checkpoint
                         .files
@@ -275,6 +294,16 @@ impl WorkerContext {
 ///
 /// WHY: files it read before the stop may have changed since, and its
 /// restored edits are the only state it can trust.
+fn stale_reads_note(files: usize) -> String {
+    format!(
+        "Your change could not commit: files you read changed after you read them, as the \
+         validation feedback above names. Your conversation and your edits so far ({files} \
+         file{}) are restored. Read those files again, adjust your edits to what they hold \
+         now, and finish.",
+        if files == 1 { "" } else { "s" }
+    )
+}
+
 fn resume_note(files: usize) -> String {
     format!(
         "Your work on this task was interrupted (the daemon stopped, or the model provider \

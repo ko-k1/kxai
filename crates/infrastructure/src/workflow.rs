@@ -278,8 +278,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
     }
 }
 
-/// The name of the check that a change's reads still hold what it read.
-pub const READS_CHECK: &str = "reads_unchanged";
+pub use koteli_core::workflow::READS_CHECK;
 
 /// At most this many stale paths are named in the check's message.
 const STALE_PATHS_SHOWN: usize = 10;

@@ -46,7 +46,11 @@ validation and again right before the commit, the second time under a lock
 every commit through the workflow holds. When one changed or is gone, the
 attempt fails a hard `reads_unchanged` check that is not fatal, so the task
 is retried within its retries; the next attempt is told which files to read
-again. Chat turns keep committing on the files they wrote.
+again. When nothing else failed, that attempt continues the stale one from its
+checkpoint (its conversation and edits) instead of starting over, unless a
+file it edited changed too
+([execution runtime](execution-runtime.md)). Chat turns keep committing on
+the files they wrote.
 
 Validation runs against the proposed overlay, not an unrelated base checkout.
 A successful proposal is committed through the repository transaction path.

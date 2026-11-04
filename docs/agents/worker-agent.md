@@ -79,7 +79,9 @@ concrete adapters stay outside `koteli-agents`.
   concurrently modified target, and the files a worker read and left
   unchanged must still hold what it read when its change commits; otherwise
   the attempt fails a retryable `reads_unchanged` check
-  ([consistency model](../core/consistency-model.md#current-behavior)).
+  ([consistency model](../core/consistency-model.md#current-behavior)), and
+  the retry continues the worker's conversation and edits, told to read the
+  changed files again.
 
 ## Coordinator behavior
 

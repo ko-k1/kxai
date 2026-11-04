@@ -18,6 +18,12 @@
   out of `apps/` and `crates/client`.
 
 ### Changed
+- **A retry after stale reads continues the attempt**: when a task's change failed only
+  `reads_unchanged`, the runtime keeps the worker's checkpoint and builds the next attempt with
+  `BehaviorFactory::continue_behavior` (by default a fresh one). The daemon's factory resumes the
+  worker's conversation and edits, shows it the latest retry feedback, and asks it to read the
+  changed files again, instead of redoing the attempt; it starts over when a file the attempt
+  edited changed too.
 - **A task's change commits only while the files it read still hold what it read**: a worker's
   overlay reports the files it read and left unchanged with their hashes, and the workflow checks
   them before validation and again right before the commit. A file that moved on or is gone fails a

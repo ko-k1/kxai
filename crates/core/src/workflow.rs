@@ -8,6 +8,10 @@ use crate::message::WaitClock;
 use crate::repository::FileRead;
 use crate::validation::ValidationResult;
 
+/// The check a change fails when a file its attempt read and left
+/// unchanged no longer holds the version read.
+pub const READS_CHECK: &str = "reads_unchanged";
+
 /// What an attempt asks to commit: the changes it staged, and the files it
 /// read without changing them, which must still hold what it read.
 #[derive(Debug, Clone, Default)]

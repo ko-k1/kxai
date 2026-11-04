@@ -162,6 +162,19 @@ pub trait BehaviorFactory: Send + Sync {
         task: &Task,
         agent_id: AgentId,
     ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError>;
+
+    /// A behavior for the next attempt of `task`, whose last attempt's
+    /// change failed only because files it read changed before the commit
+    /// ([`crate::workflow::READS_CHECK`]). The runtime keeps that attempt's
+    /// checkpoint, so a factory may continue it instead of starting over;
+    /// by default the attempt starts over.
+    async fn continue_behavior(
+        &self,
+        task: &Task,
+        agent_id: AgentId,
+    ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+        self.create_behavior(task, agent_id).await
+    }
 }
 
 #[deprecated(

@@ -370,6 +370,18 @@ impl ApplicationBehaviorFactory {
         task: &Task,
         agent_id: AgentId,
     ) -> Result<Box<dyn AgentBehavior>, ApplicationBehaviorCreationError> {
+        self.build_behavior(task, agent_id, false).await
+    }
+
+    /// The behavior for an attempt of `task`; `after_stale_reads` continues
+    /// the last attempt from its checkpoint when its restored files are
+    /// untouched (see [`BehaviorFactory::continue_behavior`]).
+    async fn build_behavior(
+        &self,
+        task: &Task,
+        agent_id: AgentId,
+        after_stale_reads: bool,
+    ) -> Result<Box<dyn AgentBehavior>, ApplicationBehaviorCreationError> {
         let (plan, gateway, references) = self.execution_plan(task).await;
         let decision = &plan.decision;
         info!(
@@ -421,7 +433,11 @@ impl ApplicationBehaviorFactory {
         // WHY taken here, before the shape is known: a checkpoint resumes
         // one attempt only, and a task that now runs as a coordinator has no
         // worker to resume.
-        let mut resume = self.resumes.take(task.id);
+        let mut resume = if after_stale_reads {
+            self.resumes.own(task.id).await
+        } else {
+            self.resumes.take(task.id)
+        };
         if let Some(checkpoint) = &resume {
             let remaining =
                 resumed_budget(charged.budget.max_tokens, checkpoint.tokens_spent, earlier);
@@ -525,8 +541,13 @@ impl ApplicationBehaviorFactory {
             );
         }
         if let Some(checkpoint) = resume {
-            info!(task = %task.id, turns = checkpoint.turns, files = checkpoint.files.len(), "resuming an interrupted worker");
-            input = input.with_resume(checkpoint);
+            if after_stale_reads {
+                info!(task = %task.id, turns = checkpoint.turns, files = checkpoint.files.len(), "continuing an attempt whose reads went stale");
+                input = input.with_resume_after_stale_reads(checkpoint);
+            } else {
+                info!(task = %task.id, turns = checkpoint.turns, files = checkpoint.files.len(), "resuming an interrupted worker");
+                input = input.with_resume(checkpoint);
+            }
         }
         let input = match self.code_map(task).await {
             Some(code_map) => input.with_code_map(code_map),
@@ -1027,6 +1048,16 @@ impl BehaviorFactory for ApplicationBehaviorFactory {
         agent_id: AgentId,
     ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
         self.create_application_behavior(task, agent_id)
+            .await
+            .map_err(|error| Box::new(error) as BehaviorCreationError)
+    }
+
+    async fn continue_behavior(
+        &self,
+        task: &Task,
+        agent_id: AgentId,
+    ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+        self.build_behavior(task, agent_id, true)
             .await
             .map_err(|error| Box::new(error) as BehaviorCreationError)
     }
@@ -2569,6 +2600,102 @@ fn helper() {}
             factory.disputes().has_open(retry.id),
             "so its worker is offered dispute_review"
         );
+    }
+
+    #[tokio::test]
+    async fn an_attempt_whose_reads_went_stale_continues_unless_its_edits_moved_on() {
+        use koteli_core::agent::BehaviorFactory;
+        use koteli_core::execution::{
+            CHECKPOINT_VERSION, CheckpointFile, CheckpointStore, WorkerCheckpoint,
+        };
+        use koteli_core::model::Message;
+        use koteli_core::repository::content_hash;
+
+        use super::super::resumes::tests::MemoryStore;
+
+        for edited_meanwhile in [false, true] {
+            let repository = Arc::new(InMemoryRepository::new());
+            repository
+                .write_file(std::path::Path::new("src/lib.rs"), b"old")
+                .await
+                .unwrap();
+            let store = Arc::new(MemoryStore::default());
+            let mut stale = task(&["src/lib.rs"]);
+            stale.retry_feedback = vec![
+                "Your previous attempt failed validation:\n- reads_unchanged: files this attempt \
+                 read changed before its change could commit: src/api.rs."
+                    .into(),
+            ];
+            store
+                .save(&WorkerCheckpoint {
+                    checkpoint_version: CHECKPOINT_VERSION,
+                    task_id: stale.id,
+                    saved_at: Utc::now(),
+                    turns: 3,
+                    tokens_spent: 100,
+                    messages: vec![Message::user("fix it")],
+                    files: vec![CheckpointFile {
+                        path: "src/lib.rs".into(),
+                        old_hash: Some(content_hash(b"old")),
+                        content: "new".into(),
+                    }],
+                    handed_off: Vec::new(),
+                    disputes: None,
+                })
+                .await
+                .unwrap();
+            if edited_meanwhile {
+                repository
+                    .write_file(
+                        std::path::Path::new("src/lib.rs"),
+                        b"edited by another task",
+                    )
+                    .await
+                    .unwrap();
+            }
+            let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+                Arc::new(OfflineBackend),
+                repository.clone(),
+                "offline".into(),
+                "mock".into(),
+                None,
+                Some(32_000),
+                HashMap::new(),
+            )
+            .with_resumes(Resumes::new(store.clone(), repository.clone()));
+            let agent_id = AgentId::new();
+
+            let behavior = factory
+                .continue_behavior(&stale, agent_id)
+                .await
+                .expect("the attempt builds");
+            let output = behavior
+                .execute(
+                    &mut koteli_core::message::Mailbox::new(agent_id),
+                    &koteli_core::event::EventBus::new(),
+                )
+                .await
+                .unwrap();
+
+            // The offline model answers the last message it was sent.
+            let continued = output.reasoning.contains("Your change could not commit");
+            let restored: Vec<_> = output
+                .changes
+                .iter()
+                .map(|change| (change.path.as_str(), change.new_content.as_slice()))
+                .collect();
+            if edited_meanwhile {
+                assert!(!continued, "{}", output.reasoning);
+                assert!(restored.is_empty());
+                assert!(
+                    store.load(stale.id).await.unwrap().is_none(),
+                    "a checkpoint that cannot be continued is dropped"
+                );
+            } else {
+                assert!(continued, "{}", output.reasoning);
+                assert_eq!(restored, [("src/lib.rs", b"new".as_slice())]);
+            }
+        }
     }
 
     fn openai_profile(name: &str, prompt: &str, context_window: Option<u64>) -> AgentProfile {
