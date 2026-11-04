@@ -109,7 +109,21 @@ The daemon keeps one agent graph (`GraphService` in
 `crates/application/src/daemon/graph.rs`, the `koteli-graph` model). It folds
 every event from the oldest the journal keeps at startup until it stops, so an
 agent stays in it after the journal (4096 events) has dropped the event that
-announced it. It lives in daemon memory and is not persisted.
+announced it.
+
+It is kept between daemon runs in
+`~/.koteli/runtime/<project-hash>/agent-graph.json` (daemons without a koteli
+home, such as tests, keep nothing). The daemon stores it at shutdown, after
+the runtime has stopped and the graph has folded the stop's own events, and
+starts the next run's graph from it. The file holds `version` (1), the
+snapshot, and the details of the newest cards whose timelines fit in 16 MiB
+of text in all; older cards are stored without timelines and come back with a
+partial history. Cursors are stored as 0 and running chat turns are left
+out, since the next run's journal starts over and the stop ended the turn.
+An agent still running when the daemon stopped comes back failed, with its
+lifecycle cancelled. The file is history only: one that is missing,
+unreadable, or of another version is logged and ignored, never migrated. A
+daemon that is killed instead of stopped keeps the previous run's file.
 
 - `graph.snapshot` (TCP) and `GET /api/graph` (HTTP) return every card and
   session: `next_cursor`, the first event cursor the snapshot does not
