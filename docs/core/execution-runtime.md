@@ -86,14 +86,16 @@ dispatched, and saved once more when it completes or fails, then with the
 checks it was judged on and its timing. The runtime reads
 this from its own events (`TaskCreated`, `TaskStarted`, `TaskCompleted`,
 `TaskFailed`), which every path that registers or ends a task publishes. A
-task the runtime cancels because it is shutting down keeps its record: the
-daemon's stop interrupted it.
+task the runtime cancels because it is shutting down is saved just before,
+still unfinished, with the checks and timing it had so far: the daemon's
+stop interrupted it.
 
 `kotelid` keeps them in
 `~/.koteli/runtime/<project-hash>/tasks/task-<uuid>.json`
 (`FileTaskRecordStore`, written like snapshots: synced temporary file,
 rename, directory sync). A record holds `record_version` (1), the task as
-last saved, `saved_at`, and for a finished task its `checks` and `timing`;
+last saved, `saved_at`, and for a finished or interrupted task its `checks`
+and `timing`;
 `TaskRecord::decode` reads the version first and refuses another version,
 unknown fields, and torn files. Unreadable records are logged and left in
 place.
@@ -103,9 +105,13 @@ registry as it ended, with its checks and timing, and publishes nothing. The
 daemon keeps the newest 200 finished records and deletes older ones. Each
 unfinished task returns as `Failed` with `TaskError::Interrupted` and
 publishes `TaskFailed`, which saves it again as finished, so later restarts
-show it the same way. A task that had been dispatched gets one
-attempt whose outcome is `failed (interrupted)`, with no durations, since
-how long it ran is unknown; one still queued gets none. Nothing runs again
+show it the same way. It keeps the checks and timing the stop
+saved: earlier attempts as they ended, and the attempt that was running as
+`failed (interrupted)` without its agent or workflow duration, since how
+long it ran is unknown. The usage log entry it gets then counts the
+attempts that ended; the interrupted attempt's spend is not known. A record
+without timing (written before the stop saved it) gives a dispatched task
+one such attempt and a queued one none. Nothing runs again
 on its own: no chat turn waits for the task anymore, and its human-gated
 commit would have no one to ask. `task retry` runs it again, resuming it
 when it can ([below](#resuming-an-interrupted-worker)). Children of an
