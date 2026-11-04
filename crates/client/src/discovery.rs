@@ -306,21 +306,6 @@ pub fn default_daemon_endpoint() -> DaemonEndpoint {
     DaemonEndpoint::loopback(DEFAULT_DAEMON_PORT)
 }
 
-#[deprecated(note = "use default_daemon_endpoint")]
-pub fn default_daemon_info() -> DaemonEndpoint {
-    default_daemon_endpoint()
-}
-
-#[deprecated(note = "use daemon_endpoint_path")]
-pub fn daemon_port_path(project_root: &Path) -> PathBuf {
-    daemon_endpoint_path(project_root)
-}
-
-#[deprecated(note = "use read_endpoint_file")]
-pub fn read_port_file(path: &Path) -> Result<DaemonEndpoint, ClientError> {
-    read_endpoint_file(path)
-}
-
 #[cfg(test)]
 mod tests {
     use koteli_protocol::{CURRENT_ENDPOINT_VERSION, LEGACY_ENDPOINT_VERSION};

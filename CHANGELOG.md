@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Removed
+- **0.1.0 discovery aliases**: `koteli_client::discovery::{default_daemon_info, daemon_port_path,
+  read_port_file}`, deprecated in 0.1.0, its migration release. Use `default_daemon_endpoint`,
+  `daemon_endpoint_path`, and `read_endpoint_file`
+  ([0.1.0 guide](docs/migrations/phase-12-compatibility-release.md)).
 - **Human task creation** (ADR-0012; [migration guide](docs/migrations/2026-10-session-owned-tasks.md)):
   only agents create tasks, so the `submit_task` RPC, `POST /api/tasks`, the dashboard's `+ New`,
   `DaemonClient::submit_task`, `koteli-cli task create`, the TUI submit form and its `n` key, the
