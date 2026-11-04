@@ -2376,6 +2376,72 @@ fn helper() {}
     }
 
     #[tokio::test]
+    async fn a_resumed_worker_gets_back_the_dispute_state_its_checkpoint_saved() {
+        use koteli_core::dispute::{Dispute, TaskDisputeState};
+        use koteli_core::execution::{CHECKPOINT_VERSION, CheckpointStore, WorkerCheckpoint};
+        use koteli_core::model::Message;
+
+        use super::super::resumes::tests::MemoryStore;
+
+        let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
+        let store = Arc::new(MemoryStore::default());
+        let original = TaskId::new();
+        let saved = TaskDisputeState {
+            unmet: vec!["Rejects empty input".into()],
+            pending: vec![Dispute {
+                criterion: "Rejects empty input".into(),
+                file: "src/lib.rs".into(),
+                quote: "if input.is_empty() { return Err(Empty); }".into(),
+                claim: "The guard returns an error for empty input.".into(),
+            }],
+            disputed: vec!["Logs each failure".into()],
+        };
+        store
+            .save(&WorkerCheckpoint {
+                checkpoint_version: CHECKPOINT_VERSION,
+                task_id: original,
+                saved_at: Utc::now(),
+                turns: 2,
+                tokens_spent: 100,
+                messages: vec![Message::user("fix it")],
+                files: Vec::new(),
+                handed_off: Vec::new(),
+                disputes: Some(saved.clone()),
+            })
+            .await
+            .unwrap();
+        let resumes = Resumes::new(store, repository.clone());
+        let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(OfflineBackend),
+            repository,
+            "offline".into(),
+            "mock".into(),
+            None,
+            Some(32_000),
+            HashMap::new(),
+        )
+        .with_resumes(resumes.clone());
+        let retry = task(&["src/lib.rs"]);
+        resumes.prepare(original, retry.id, false).await;
+        assert!(!factory.disputes().has_open(retry.id));
+
+        factory
+            .create_application_behavior(&retry, AgentId::new())
+            .await
+            .expect("the retry's worker builds");
+
+        assert_eq!(
+            factory.disputes().snapshot(retry.id),
+            Some(saved),
+            "the retry carries what the interrupted attempt left"
+        );
+        assert!(
+            factory.disputes().has_open(retry.id),
+            "so its worker is offered dispute_review"
+        );
+    }
+
+    #[tokio::test]
     async fn unknown_profile_is_preserved_as_a_typed_public_boundary_error() {
         let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
         let factory = factory(repository, HashMap::new());
