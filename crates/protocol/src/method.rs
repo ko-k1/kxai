@@ -228,6 +228,9 @@ mod tests {
     /// (`.agents/rules/compatibility.md`), and the next version number is not
     /// known until a release is cut. The release runbook runs the full gate
     /// first, so each version bump stops here until it is acknowledged.
+    ///
+    /// The Rust paths deprecated in the same unreleased version share its
+    /// migration release, so the removal message lists them too.
     #[test]
     fn removed_path_guidance_lasts_one_migration_release() {
         let version = env!("CARGO_PKG_VERSION");
@@ -243,7 +246,9 @@ mod tests {
                  creation (`removed_method_guidance` and `TASKS_COME_FROM_AGENTS` here, \
                  `task_creation_removed` in apps/kotelid/src/http.rs, the removed-method \
                  answer in apps/kotelid/src/handler/response.rs, `task create` in \
-                 apps/cli/src/commands/task/, their tests), then this test; see \
+                 apps/cli/src/commands/task/, their tests) and the Rust paths deprecated with \
+                 it (`AgentState` and `Agent` in crates/core/src/agent.rs, `HumanWaitClock` \
+                 and `HumanWait` in crates/core/src/message.rs), then this test; see \
                  docs/migrations/2026-10-session-owned-tasks.md"
             ),
         }
