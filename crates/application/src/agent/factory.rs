@@ -862,7 +862,7 @@ pub(crate) fn lib_name(manifest: &toml::Table) -> Option<String> {
 
 /// The `[package] name` of `manifest`, as other manifests' `package = "…"`
 /// spell it.
-fn package_name(manifest: &toml::Table) -> Option<&str> {
+pub(crate) fn package_name(manifest: &toml::Table) -> Option<&str> {
     manifest.get("package")?.get("name")?.as_str()
 }
 
@@ -872,7 +872,7 @@ const DEPENDENCY_SECTIONS: [&str; 3] = ["dependencies", "dev-dependencies", "bui
 /// The dependencies `manifest` renames, as (the name its code uses, the
 /// package): `alias = { package = "x", … }`, or `alias = { workspace = true }`
 /// where `workspace`'s `[workspace.dependencies]` renames `alias`.
-fn renamed_dependencies(
+pub(crate) fn renamed_dependencies(
     manifest: &toml::Table,
     workspace: Option<&toml::Table>,
 ) -> Vec<(String, String)> {

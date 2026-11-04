@@ -40,6 +40,9 @@ pub struct CodeIndex {
     /// Crate names as code spells them (`koteli_core`), each with the path
     /// of its root file (`crates/core/src/lib.rs`).
     crates: BTreeMap<String, String>,
+    /// Dependencies a crate renames, by the crate's `src/` directory with
+    /// its slash: each name its code uses with the renamed crate's root file.
+    aliases: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 #[derive(Debug)]
@@ -101,6 +104,22 @@ impl CodeIndex {
         &self.crates
     }
 
+    /// Name the dependencies each crate renames (`kc = { package = "…" }`):
+    /// by the crate's `src/` directory with its slash (`crates/app/src/`),
+    /// each name its code uses with the renamed crate's root file. In that
+    /// crate's files a path through the name reaches that root, before any
+    /// crate of the same name.
+    ///
+    /// WHY per crate: a rename holds only in the crate whose manifest
+    /// declares it.
+    pub fn set_aliases(&mut self, aliases: BTreeMap<String, BTreeMap<String, String>>) {
+        self.aliases = aliases;
+    }
+
+    pub fn aliases(&self) -> &BTreeMap<String, BTreeMap<String, String>> {
+        &self.aliases
+    }
+
     /// The index as one reader sees it: `overlay` files replace or add to
     /// the indexed ones, and `hidden` paths are left out.
     ///
@@ -140,6 +159,7 @@ impl CodeIndex {
             table,
             exports,
             crates: &self.crates,
+            aliases: &self.aliases,
         }
     }
 }
@@ -153,6 +173,8 @@ pub struct IndexView<'a> {
     exports: HashMap<&'a str, Vec<(&'a str, &'a Import)>>,
     /// See [`CodeIndex::set_crates`].
     crates: &'a BTreeMap<String, String>,
+    /// See [`CodeIndex::set_aliases`].
+    aliases: &'a BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// One call site naming a queried name.
@@ -729,10 +751,19 @@ impl<'a> IndexView<'a> {
     {
         let last = prefix.last()?;
         if !matches!(last.as_str(), "crate" | "self" | "super") {
+            // A renamed dependency alone (`use kc::fetch`) is its crate's
+            // root, which no file or module name spells.
+            if prefix.len() == 1
+                && let Some(root) = self.renamed(last, file)
+            {
+                return Some(Module::Exact(root, &[]));
+            }
             let root = match prefix.first().map(String::as_str) {
                 _ if prefix.len() < 2 => None,
                 Some("crate" | "self" | "super") => self.crate_root(file),
-                Some(name) => self.crates.get(name).map(String::as_str),
+                Some(name) => self
+                    .renamed(name, file)
+                    .or_else(|| self.crates.get(name).map(String::as_str)),
                 None => None,
             };
             // The root's directory with its slash: `crates/core/src/lib.rs`
@@ -814,6 +845,13 @@ impl<'a> IndexView<'a> {
             return None;
         };
         self.owner_of(src)
+    }
+
+    /// The root file of the dependency `file`'s crate renames to `name`.
+    fn renamed(&self, name: &str, file: &str) -> Option<&'a str> {
+        let root = self.crate_root(file)?;
+        let src = root.rfind('/').map_or("", |at| &root[..=at]);
+        self.aliases.get(src)?.get(name).map(String::as_str)
     }
 
     /// Whether `definition` lives in `module`.

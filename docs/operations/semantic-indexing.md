@@ -54,7 +54,12 @@ Each refresh also names the project's library crates: for every listed
 `src/lib.rs`, the sibling `Cargo.toml` gives the name code uses for it
 (`[lib] name`, else the package name with `-` spelled `_`). A name two crates
 share, a missing manifest, or one that does not parse names nothing. The
-names are read again on every refresh and are not stored.
+manifest beside each listed `src/lib.rs` or `src/main.rs` also gives the
+dependencies that crate renames (`kc = { package = "koteli-core" }`, in any
+dependency table, also under `[target.…]`, or `kc = { workspace = true }`
+renamed in the root `Cargo.toml`'s `[workspace.dependencies]`), each kept
+when the package is a listed library whose package name no other shares. The
+names and renames are read again on every refresh and are not stored.
 
 ## Chat tools
 
@@ -108,6 +113,11 @@ crate's `src/`, while a bare `repo::fetch()` may still be any crate's.
 A crate name (`use koteli_core::run`, `koteli_core::run()`, or
 `find_symbol koteli_core::run`) names the top level of that crate's
 `src/lib.rs`, not an inline `mod` in it.
+
+In a crate that renames a dependency, the new name works like a crate name in
+that crate's files only, ahead of any crate it shadows: `use kc::fetch` and
+`kc::fetch()` reach the top level of the renamed crate's root, and
+`kc::repo::fetch` its `repo`.
 
 When the module an import names holds no function of the name, the index
 follows that module's re-exports: a `pub use` (any visibility but private) of
@@ -163,8 +173,8 @@ about as large as the Rust source it indexes (5.7 MB for 5.9 MB here).
 
 - Rust only.
 - No name resolution: items a macro generates, trait dispatch through
-  generics or `dyn`, a dependency renamed in a `Cargo.toml`
-  (`alias = { package = "…" }`), a crate whose `[lib] path` is not
+  generics or `dyn`, a renamed dependency that is not a listed library
+  (an external crate), a crate whose `[lib] path` is not
   `src/lib.rs`, `#[path]` attributes and `src/bin` crate roots, a
   module re-export found only by the file's directory (it may also reach a
   sibling submodule's re-exports), a `use` scoped to one block of a
