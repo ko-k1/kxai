@@ -84,9 +84,9 @@ impl ReviewModels for ApplicationBehaviorFactory {
                 .map_err(|error| format!("the {REVIEWER_PROFILE} profile failed: {error}"));
         }
         // WHY named apart: the review judges the change at the risk its files
-        // raised, which may route to another profile than the implementer's.
-        let routed = super::factory::risk_profile(task.brief.risk.level);
-        let routed = self.profiles().contains_key(routed).then_some(routed);
+        // raised, and after rejected attempts, which may route to another
+        // profile than the implementer's.
+        let routed = self.model_profile(task).map(str::to_owned);
         self.resolve_task_backend(task)
             .await
             .map(|resolved| ReviewModel {
@@ -470,6 +470,7 @@ mod tests {
                     prompt: String::new(),
                     tool_permissions: koteli_shared::task::ToolPermissions::default(),
                     fallback: Vec::new(),
+                    escalate: None,
                 };
                 ((*name).to_owned(), profile)
             })
