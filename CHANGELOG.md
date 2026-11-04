@@ -55,6 +55,10 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Fallback calls in task status and metrics**: `task.list` / `task.get` usage carries
+  `fallback_calls` (model, calls, tokens per fallback model); `task status`, the TUI, and the GUI
+  show e.g. `3 by backup-model`, and `koteli_task_model_calls_by_model` and
+  `koteli_task_tokens_by_model` count those calls under the model that answered them.
 - **Provider fallback per agent profile**: a profile in `agents.toml` may name
   `fallback = ["other-profile", ...]`. A call its provider could not serve (rate limit, quota,
   network, timeout, server error, not ready) goes to those profiles' models in order, unless part

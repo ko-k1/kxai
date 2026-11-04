@@ -76,8 +76,8 @@ the daemon's client token: a scrape sends it as a bearer credential
 | `koteli_task_model_calls` | gauge | Model calls of every task's attempts |
 | `koteli_task_tool_calls` | gauge | Tool calls of every task's attempts |
 | `koteli_task_tokens{kind}` | gauge | Tokens by `input` (cached and cache-write included), `output`, `cached_input`, `cache_write`, `reasoning`, `gateway`, `review` |
-| `koteli_task_model_calls_by_model{model}` | gauge | Model calls by the model each attempt recorded |
-| `koteli_task_tokens_by_model{model,kind}` | gauge | Tokens by that model and the kinds above |
+| `koteli_task_model_calls_by_model{model}` | gauge | Model calls by the model that answered: a fallback profile's calls under its model, the rest under the attempt's |
+| `koteli_task_tokens_by_model{model,kind}` | gauge | Tokens by that model and the kinds above; gateway and review under the attempt's model |
 | `koteli_task_cost_usd` | gauge | What the tasks cost at the configured prices; absent without prices |
 | `koteli_task_unpriced_tokens` | gauge | Tokens no price covered; absent without prices |
 | `koteli_chat_model_calls_total{model}` | counter | Model calls chat agent turns made themselves, by the turn's model |

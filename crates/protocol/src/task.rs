@@ -130,12 +130,42 @@ mod tests {
         assert_eq!(value["usage"]["input_tokens"], 9_040);
         assert_eq!(value["usage"]["first_call_input_tokens"], 1_900);
         assert!(value["usage"].get("reasoning_tokens").is_none());
+        assert!(value["usage"].get("fallback_calls").is_none());
         assert_eq!(serde_json::from_value::<TaskAttempt>(value).unwrap(), spent);
 
         let old: TaskAttempt =
             serde_json::from_value(serde_json::json!({"outcome": "committed"})).unwrap();
         assert_eq!(old.usage, None);
         assert_eq!(TaskUsage::default().label(), None);
+    }
+
+    #[test]
+    fn calls_a_fallback_answered_are_named_with_their_model() {
+        let usage = TaskUsage {
+            model: Some("deepseek-chat".into()),
+            model_calls: 5,
+            input_tokens: 4_000,
+            output_tokens: 300,
+            fallback_calls: vec![TaskFallbackCalls {
+                model: "backup-model".into(),
+                calls: 3,
+                input_tokens: 2_500,
+                output_tokens: 200,
+                ..TaskFallbackCalls::default()
+            }],
+            ..TaskUsage::default()
+        };
+        assert_eq!(
+            usage.label().as_deref(),
+            Some("deepseek-chat 5 calls: 4.0k in, 300 out, 3 by backup-model")
+        );
+        let value = serde_json::to_value(&usage).unwrap();
+        assert_eq!(
+            value["fallback_calls"],
+            serde_json::json!([{"model": "backup-model", "calls": 3, "input_tokens": 2_500,
+                "output_tokens": 200}])
+        );
+        assert_eq!(serde_json::from_value::<TaskUsage>(value).unwrap(), usage);
     }
 
     #[test]
@@ -629,6 +659,28 @@ pub struct TaskUsage {
     /// What the independent review of the attempt's change spent.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub review_tokens: u64,
+    /// The agent's calls that fallback profiles' models answered, per model;
+    /// they are in the totals above too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallback_calls: Vec<TaskFallbackCalls>,
+}
+
+/// The agent's calls one fallback model answered, and the tokens they spent.
+/// `input_tokens` includes the cached and cache-write tokens.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskFallbackCalls {
+    pub model: String,
+    pub calls: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub input_tokens: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub output_tokens: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cached_input_tokens: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cache_write_tokens: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub reasoning_tokens: u64,
 }
 
 impl TaskUsage {
@@ -656,6 +708,9 @@ impl TaskUsage {
             part.push_str(&format!(", {} out", tokens_label(self.output_tokens)));
             if self.estimated_calls > 0 {
                 part.push_str(&format!(", {} estimated", self.estimated_calls));
+            }
+            for fallback in &self.fallback_calls {
+                part.push_str(&format!(", {} by {}", fallback.calls, fallback.model));
             }
             parts.push(part);
         }
