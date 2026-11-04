@@ -1,6 +1,7 @@
 use clap::Args;
 use koteli_protocol::{GraphNodeDetail, GraphNodeState, GraphTimelineEntry};
 use koteli_shared::id::AgentId;
+use koteli_shared::message::AgentSteer;
 
 use crate::commands::ids::parse_agent_id;
 use crate::error::CliResult;
@@ -16,8 +17,63 @@ pub struct AgentCommand {
 #[derive(clap::Subcommand)]
 pub enum AgentAction {
     List,
-    Inspect { agent_id: String },
-    Kill { agent_id: String },
+    Inspect {
+        agent_id: String,
+    },
+    Kill {
+        agent_id: String,
+    },
+    /// Steer a running worker; it acts at its next model turn or tool call.
+    Steer {
+        agent_id: String,
+        #[command(subcommand)]
+        action: SteerAction,
+    },
+}
+
+#[derive(clap::Subcommand, Debug, PartialEq, Eq)]
+pub enum SteerAction {
+    /// Add a message before the worker's next model turn.
+    Ask { text: String },
+    /// Stop at the next model turn or tool call and wait.
+    Interrupt,
+    /// Wait for a human after every model turn and before every tool call.
+    TakeControl,
+    /// Go back to working alone.
+    Release,
+    /// Run the tool call that waits for a decision.
+    Approve { call_id: String },
+    /// Skip the tool call that waits for a decision.
+    Deny {
+        call_id: String,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+}
+
+impl SteerAction {
+    fn into_steer(self) -> AgentSteer {
+        match self {
+            Self::Ask { text } => AgentSteer::Ask { text },
+            Self::Interrupt => AgentSteer::Interrupt,
+            Self::TakeControl => AgentSteer::TakeControl,
+            Self::Release => AgentSteer::Release,
+            Self::Approve { call_id } => AgentSteer::Approve { call_id },
+            Self::Deny { call_id, reason } => AgentSteer::Deny { call_id, reason },
+        }
+    }
+
+    /// The past-tense line the text output prints.
+    fn done(&self) -> &'static str {
+        match self {
+            Self::Ask { .. } => "message queued for",
+            Self::Interrupt => "interrupt sent to",
+            Self::TakeControl => "control taken of",
+            Self::Release => "control released to",
+            Self::Approve { .. } => "approval sent to",
+            Self::Deny { .. } => "denial sent to",
+        }
+    }
 }
 
 pub async fn handle_agent(command: AgentCommand, output: OutputFormat) -> CliResult<()> {
@@ -49,7 +105,35 @@ pub async fn handle_agent(command: AgentCommand, output: OutputFormat) -> CliRes
             }
             Ok(())
         }
+        AgentAction::Steer { agent_id, action } => {
+            let parsed = parse_agent_id(&agent_id)?;
+            let mut gateway = DaemonGateway::connect_current_dir().await?;
+            print!(
+                "{}",
+                steer_agent(&mut gateway, &parsed, action, output).await?
+            );
+            Ok(())
+        }
     }
+}
+
+/// Hand `action` to the worker and say what was sent; the worker reports
+/// what it does through its agent events (`agent inspect`).
+async fn steer_agent(
+    gateway: &mut impl AgentGateway,
+    agent_id: &AgentId,
+    action: SteerAction,
+    output: OutputFormat,
+) -> CliResult<String> {
+    let done = action.done();
+    let steered = gateway.steer_agent(agent_id, action.into_steer()).await?;
+    if output == OutputFormat::Json {
+        return format::render_json(&steered);
+    }
+    Ok(format!(
+        "{done} agent {} (task {}); it acts at its next model turn or tool call\n",
+        steered.agent_id, steered.task_id
+    ))
 }
 
 async fn list_agents(gateway: &mut impl AgentGateway, output: OutputFormat) -> CliResult<String> {
@@ -102,6 +186,10 @@ fn render_detail(detail: &GraphNodeDetail) -> String {
             card.lifecycle.map_or("-", |state| state.as_str()).into(),
         ],
         vec!["Control".into(), card.control.as_str().into()],
+        vec![
+            "Steerable".into(),
+            if card.steerable { "yes" } else { "no" }.into(),
+        ],
         vec!["Model".into(), or_dash(&metrics.model)],
         vec!["Model calls".into(), calls],
         vec![
@@ -181,6 +269,7 @@ mod tests {
         agents: Vec<String>,
         killed: Vec<AgentId>,
         detail: Option<GraphNodeDetail>,
+        steered: Vec<AgentSteer>,
     }
 
     struct FailingAgentGateway;
@@ -201,6 +290,18 @@ mod tests {
                 .clone()
                 .ok_or_else(|| CliError::InvalidInput(format!("graph node {agent_id} not found")))
         }
+
+        async fn steer_agent(
+            &mut self,
+            agent_id: &AgentId,
+            steer: AgentSteer,
+        ) -> CliResult<koteli_protocol::AgentSteeredResult> {
+            self.steered.push(steer);
+            Ok(koteli_protocol::AgentSteeredResult {
+                agent_id: agent_id.to_string(),
+                task_id: "task-1".into(),
+            })
+        }
     }
 
     #[async_trait]
@@ -215,6 +316,14 @@ mod tests {
 
         async fn inspect_agent(&mut self, _agent_id: &AgentId) -> CliResult<GraphNodeDetail> {
             Err(CliError::Unavailable("daemon offline".into()))
+        }
+
+        async fn steer_agent(
+            &mut self,
+            _agent_id: &AgentId,
+            _steer: AgentSteer,
+        ) -> CliResult<koteli_protocol::AgentSteeredResult> {
+            Err(CliError::InvalidInput("agent is not steerable".into()))
         }
     }
 
@@ -280,6 +389,7 @@ mod tests {
             agents: Vec::new(),
             killed: Vec::new(),
             detail: Some(worker_detail()),
+            steered: Vec::new(),
         };
 
         let text = inspect_agent(&mut gateway, &AgentId::new(), OutputFormat::Text)
@@ -295,6 +405,7 @@ mod tests {
             "completed",
             "waiting",
             "running",
+            "Steerable",
             "stub-model",
             "3 (1234 tokens, estimated)",
             "2.1 s",
@@ -318,6 +429,7 @@ mod tests {
             agents: Vec::new(),
             killed: Vec::new(),
             detail: Some(worker_detail()),
+            steered: Vec::new(),
         };
 
         let json = inspect_agent(&mut gateway, &AgentId::new(), OutputFormat::Json)
@@ -334,6 +446,7 @@ mod tests {
             agents: Vec::new(),
             killed: Vec::new(),
             detail: None,
+            steered: Vec::new(),
         };
         let error = inspect_agent(&mut missing, &AgentId::new(), OutputFormat::Text)
             .await
@@ -357,6 +470,7 @@ mod tests {
             agents: vec![agent_id.to_string()],
             killed: Vec::new(),
             detail: None,
+            steered: Vec::new(),
         };
 
         let output = list_agents(&mut gateway, OutputFormat::Text).await.unwrap();
@@ -364,6 +478,113 @@ mod tests {
 
         assert!(output.contains(&agent_id.to_string()));
         assert_eq!(gateway.killed, [agent_id]);
+    }
+
+    #[derive(clap::Parser)]
+    struct Parsed {
+        #[command(subcommand)]
+        action: AgentAction,
+    }
+
+    fn parse(args: &[&str]) -> SteerAction {
+        use clap::Parser;
+        let parsed =
+            Parsed::try_parse_from(["agent", "steer", "agent-1"].iter().chain(args).copied())
+                .unwrap();
+        let AgentAction::Steer { agent_id, action } = parsed.action else {
+            panic!("not a steer command");
+        };
+        assert_eq!(agent_id, "agent-1");
+        action
+    }
+
+    #[test]
+    fn every_steering_action_parses_to_its_wire_action() {
+        for (args, wire) in [
+            (
+                &["ask", "use the new API"][..],
+                serde_json::json!({"action": "ask", "text": "use the new API"}),
+            ),
+            (&["interrupt"], serde_json::json!({"action": "interrupt"})),
+            (
+                &["take-control"],
+                serde_json::json!({"action": "take_control"}),
+            ),
+            (&["release"], serde_json::json!({"action": "release"})),
+            (
+                &["approve", "call-7"],
+                serde_json::json!({"action": "approve", "call_id": "call-7"}),
+            ),
+            (
+                &["deny", "call-7", "--reason", "not that file"],
+                serde_json::json!({"action": "deny", "call_id": "call-7", "reason": "not that file"}),
+            ),
+            (
+                &["deny", "call-7"],
+                serde_json::json!({"action": "deny", "call_id": "call-7"}),
+            ),
+        ] {
+            let steer = parse(args).into_steer();
+            assert_eq!(serde_json::to_value(steer).unwrap(), wire, "{args:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn steer_sends_the_action_and_says_what_was_sent() {
+        let agent_id = AgentId::new();
+        let mut gateway = FakeAgentGateway {
+            agents: Vec::new(),
+            killed: Vec::new(),
+            detail: None,
+            steered: Vec::new(),
+        };
+
+        let text = steer_agent(
+            &mut gateway,
+            &agent_id,
+            SteerAction::Interrupt,
+            OutputFormat::Text,
+        )
+        .await
+        .unwrap();
+        let json = steer_agent(
+            &mut gateway,
+            &agent_id,
+            SteerAction::Ask {
+                text: "stop".into(),
+            },
+            OutputFormat::Json,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            gateway.steered,
+            [
+                AgentSteer::Interrupt,
+                AgentSteer::Ask {
+                    text: "stop".into()
+                }
+            ]
+        );
+        assert_eq!(
+            text,
+            format!(
+                "interrupt sent to agent {agent_id} (task task-1); it acts at its next model turn or tool call\n"
+            )
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["task_id"], "task-1");
+
+        let error = steer_agent(
+            &mut FailingAgentGateway,
+            &agent_id,
+            SteerAction::Release,
+            OutputFormat::Text,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.exit_status(), 2, "a refused steer exits non-zero");
     }
 
     #[tokio::test]

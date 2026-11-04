@@ -370,7 +370,8 @@ view):
   its task's end), or for a root card the session's task counts with `Open
   thread`, `Stop` while the thread's turn runs, and `Session graph` from the
   overview;
-- the pane steers a running worker through `agent.steer`, as the TUI and web
+- the pane steers a running worker through `agent.steer`, as the TUI, web, and
+  `koteli-cli agent steer`
   panes do: `Interrupt`, `Take control`, and `Release` as its mode allows;
   `Approve` and `Deny` with the tool call that waits; and a composer whose
   `Enter` sends a message (`Deny` sends the draft as its reason). `Alt+I`,

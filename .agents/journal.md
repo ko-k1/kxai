@@ -184,3 +184,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-04 | task | risk-based model routing: low/elevated/high-risk profiles pick a delegated task's model; gate green, mutation and live checks pass | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-04 | task | raised risk carries into the retry and routes its model; gate green, mutation and live checks pass | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-04 | task | model escalation on retry via profile escalate chain; gate green, mutation and live checks pass | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-11-04 | task | CLI agent steer with all six actions; gate green, mutation and live checks pass | used: plan-change, verify-change | helped: - | misled: - | changed: -
