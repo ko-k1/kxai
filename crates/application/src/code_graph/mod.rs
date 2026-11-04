@@ -5,6 +5,7 @@
 //! one service for its project, and every turn queries it through the tools
 //! in [`tools`].
 
+mod cache;
 mod coupling;
 mod projection;
 mod tools;
@@ -72,6 +73,12 @@ pub struct CodeGraphService {
 
 struct Inner {
     root: PathBuf,
+    /// Where the index is kept between daemon runs, when it is.
+    cache: Option<PathBuf>,
+    /// The index changed since it was last loaded or saved.
+    dirty: AtomicBool,
+    /// Held for a whole save, so two never write the file at once.
+    saving: Mutex<()>,
     index: RwLock<CodeIndex>,
     /// Held for a whole refresh. It maps files that could not be indexed to
     /// the stamp they failed at, so each is retried only once it changes.
@@ -87,9 +94,22 @@ impl CodeGraphService {
     /// A code graph of the Rust files under `root`, empty until the first
     /// refresh.
     pub fn new(root: PathBuf) -> Self {
+        Self::build(root, None)
+    }
+
+    /// A code graph of the Rust files under `root` that starts from the
+    /// index stored at `cache`, and stores its index there again.
+    pub fn with_cache(root: PathBuf, cache: PathBuf) -> Self {
+        Self::build(root, Some(cache))
+    }
+
+    fn build(root: PathBuf, cache: Option<PathBuf>) -> Self {
         Self {
             inner: Arc::new(Inner {
                 root,
+                cache,
+                dirty: AtomicBool::new(false),
+                saving: Mutex::new(()),
                 index: RwLock::new(CodeIndex::new()),
                 refresh: Mutex::new(HashMap::new()),
                 closed: Arc::new(AtomicBool::new(false)),
@@ -112,19 +132,85 @@ impl CodeGraphService {
         tokio::spawn(async move {
             let started = Instant::now();
             let root = graph.root().display().to_string();
+            let cached = graph.load_cache().await;
             match graph.refresh().await {
-                Ok(status) => info!(
-                    %root,
-                    files = status.files,
-                    skipped = status.skipped,
-                    truncated = status.truncated,
-                    elapsed_ms = started.elapsed().as_millis() as u64,
-                    "code graph index built"
-                ),
+                Ok(status) => {
+                    info!(
+                        %root,
+                        files = status.files,
+                        cached,
+                        skipped = status.skipped,
+                        truncated = status.truncated,
+                        elapsed_ms = started.elapsed().as_millis() as u64,
+                        "code graph index built"
+                    );
+                    graph.save().await;
+                }
                 Err(CodeGraphError::Closed) => {}
                 Err(error) => warn!(%root, %error, "code graph warm-up failed; queries retry"),
             }
         })
+    }
+
+    /// Start from the stored index, unless a refresh already filled this
+    /// one; returns how many files it brought.
+    async fn load_cache(&self) -> usize {
+        let Some(path) = self.inner.cache.clone() else {
+            return 0;
+        };
+        // WHY under the refresh lock: a query's refresh waits for the load
+        // rather than parsing what the load is about to bring.
+        let _refresh = self.inner.refresh.lock().await;
+        if !self.inner.index.read().await.is_empty() {
+            return 0;
+        }
+        let shown = path.display().to_string();
+        let loaded = tokio::task::spawn_blocking(move || cache::load(&path)).await;
+        match loaded {
+            Ok(Ok(Some(index))) => {
+                let files = index.len();
+                *self.inner.index.write().await = index;
+                files
+            }
+            Ok(Ok(None)) => 0,
+            Ok(Err(error)) => {
+                warn!(cache = %shown, %error, "the stored code graph is ignored and rebuilt");
+                0
+            }
+            Err(error) => {
+                warn!(cache = %shown, %error, "the stored code graph could not be loaded");
+                0
+            }
+        }
+    }
+
+    /// Store the index for the next daemon run, when it changed since it
+    /// was loaded or last stored.
+    ///
+    /// WHY not after every refresh: refreshes run before every query, and
+    /// the next start re-parses whatever changed since the last save anyway.
+    pub async fn save(&self) {
+        let Some(path) = self.inner.cache.clone() else {
+            return;
+        };
+        let _saving = self.inner.saving.lock().await;
+        if !self.inner.dirty.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        let encoded = cache::encode(&*self.inner.index.read().await);
+        let shown = path.display().to_string();
+        let written = match encoded {
+            Ok(bytes) => tokio::task::spawn_blocking(move || cache::write(&path, &bytes))
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|written| written.map_err(|error| error.to_string())),
+            Err(error) => Err(error.to_string()),
+        };
+        if let Err(error) = written {
+            // WHY marked again: a later save may succeed.
+            self.inner.dirty.store(true, Ordering::Release);
+            warn!(cache = %shown, %error, "the code graph could not be stored");
+        }
     }
 
     /// Stop indexing for good: a running refresh stops between files and
@@ -207,6 +293,9 @@ impl CodeGraphService {
         }
 
         let mut index = self.inner.index.write().await;
+        if !removed.is_empty() || !extracted.is_empty() {
+            self.inner.dirty.store(true, Ordering::Release);
+        }
         for path in &removed {
             index.remove(path);
         }

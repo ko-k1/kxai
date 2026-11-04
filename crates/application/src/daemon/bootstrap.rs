@@ -65,6 +65,10 @@ impl DaemonRuntime {
             .take()
             .expect("daemon runtime task missing");
         self.close_code_graphs();
+        // WHY after closing: no refresh changes an index while it is stored.
+        for graph in &self.code_graphs {
+            graph.save().await;
+        }
         if let Err(error) = self.application.shutdown().await {
             runtime_task.abort();
             let _ = runtime_task.await;
@@ -282,7 +286,7 @@ pub async fn bootstrap_daemon_runtime(
             AgentShellMode::TransactionalHost => {}
         }
     }
-    let code_graph = CodeGraphService::new(config.project_root.clone());
+    let code_graph = code_graph_of(config, &config.project_root);
     let task_graph = task_code_graph(config, &code_graph);
     let code_graphs: Vec<CodeGraphService> = std::iter::once(code_graph.clone())
         .chain(
@@ -515,9 +519,27 @@ fn task_code_graph(
     Some(if same(task_root, &config.project_root) {
         project_graph.clone()
     } else {
-        CodeGraphService::new(task_root.clone())
+        code_graph_of(config, task_root)
     })
 }
+
+/// The code graph of `root`, kept between runs under the project's runtime
+/// directory.
+///
+/// WHY only with `execution_home`: only the real daemon writes under the
+/// user's home.
+fn code_graph_of(config: &ResolvedDaemonConfig, root: &Path) -> CodeGraphService {
+    match &config.execution_home {
+        Some(home) => CodeGraphService::with_cache(
+            root.to_path_buf(),
+            project_runtime_dir(home, root).join(CODE_GRAPH_CACHE),
+        ),
+        None => CodeGraphService::new(root.to_path_buf()),
+    }
+}
+
+/// The code graph's file in a project's runtime directory.
+const CODE_GRAPH_CACHE: &str = "code-graph.json";
 
 /// Say how many agents a previous run left unfinished. They are kept:
 /// recovering them is a later slice (ADR-0014, S7), and nothing here may
@@ -1055,5 +1077,41 @@ mod tests {
             graph.refresh().await,
             Err(crate::code_graph::CodeGraphError::Closed)
         ));
+    }
+
+    #[tokio::test]
+    async fn the_code_index_is_stored_under_the_project_and_again_at_shutdown() {
+        let project_root = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(project_root.path().join("src")).unwrap();
+        std::fs::write(project_root.path().join("src/lib.rs"), "pub fn run() {}\n").unwrap();
+        let mut config = resolve_daemon_config(
+            DaemonConfigOverrides::default(),
+            DaemonFileConfig::default(),
+            project_root.path().to_path_buf(),
+        )
+        .unwrap();
+        config.execution_home = Some(home.path().to_path_buf());
+        let cache = project_runtime_dir(home.path(), &config.project_root).join(CODE_GRAPH_CACHE);
+
+        let runtime = bootstrap_daemon_runtime(&config).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while !cache.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the warmed index was stored");
+        // WHY after the warm-up's save: only the shutdown can store this file.
+        std::fs::write(
+            project_root.path().join("src/later.rs"),
+            "pub fn later() {}\n",
+        )
+        .unwrap();
+        runtime.code_graphs[0].refresh().await.unwrap();
+        runtime.shutdown().await.unwrap();
+
+        let stored = std::fs::read_to_string(&cache).unwrap();
+        assert!(stored.contains("src/later.rs"), "{stored}");
     }
 }

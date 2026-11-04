@@ -611,3 +611,121 @@ async fn a_closed_graph_stops_a_waiting_refresh_and_writes_nothing() {
     service.warm().await.unwrap();
     assert!(service.read().await.is_empty());
 }
+
+fn names_in(index: &CodeIndex, path: &str) -> Vec<String> {
+    index
+        .entries()
+        .find(|(indexed, _, _)| *indexed == path)
+        .map(|(_, _, symbols)| {
+            symbols
+                .definitions
+                .iter()
+                .map(|symbol| symbol.name.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_restarted_graph_keeps_stored_symbols_and_parses_only_changed_files() {
+    let root = project();
+    let home = tempfile::tempdir().unwrap();
+    let cache = home.path().join("runtime/p/code-graph.json");
+    let first = CodeGraphService::with_cache(root.path().to_path_buf(), cache.clone());
+    first.warm().await.unwrap();
+    // WHY rewritten: a name no parse of the source yields shows the restarted
+    // graph took the stored symbols instead of parsing again.
+    let stored = std::fs::read_to_string(&cache).unwrap();
+    assert!(stored.contains(r#""name":"Parser""#), "{stored}");
+    std::fs::write(
+        &cache,
+        stored.replace(r#""name":"Parser""#, r#""name":"Stored""#),
+    )
+    .unwrap();
+    write(root.path(), "src/lexer.rs", "pub fn relexed() {}\n");
+
+    let second = CodeGraphService::with_cache(root.path().to_path_buf(), cache.clone());
+    second.warm().await.unwrap();
+
+    let index = second.read().await;
+    assert!(names_in(&index, "src/parser.rs").contains(&"Stored".to_owned()));
+    assert_eq!(names_in(&index, "src/lexer.rs"), ["relexed"]);
+    drop(index);
+    let saved = std::fs::read_to_string(&cache).unwrap();
+    assert!(
+        saved.contains("relexed"),
+        "the changed file is stored again"
+    );
+}
+
+#[tokio::test]
+async fn an_unchanged_index_is_not_stored_again() {
+    let root = project();
+    let home = tempfile::tempdir().unwrap();
+    let cache = home.path().join("code-graph.json");
+    CodeGraphService::with_cache(root.path().to_path_buf(), cache.clone())
+        .warm()
+        .await
+        .unwrap();
+    let restarted = CodeGraphService::with_cache(root.path().to_path_buf(), cache.clone());
+    restarted.warm().await.unwrap();
+    std::fs::remove_file(&cache).unwrap();
+
+    restarted.save().await;
+
+    assert!(!cache.exists());
+    assert_eq!(restarted.read().await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_stored_index_of_another_version_or_damaged_is_rebuilt() {
+    for stored in [
+        r#"{"version":99,"extraction_version":1,"files":{"src/parser.rs":{"anything":1}}}"#,
+        r#"{"version":1,"extraction_version":0,"files":{}}"#,
+        "not json",
+        r#"{"version":1,"extraction_version":1,"files":{"src/parser.rs":{"stamp":1}}}"#,
+    ] {
+        let root = project();
+        let home = tempfile::tempdir().unwrap();
+        let cache = home.path().join("code-graph.json");
+        std::fs::write(&cache, stored).unwrap();
+        let service = CodeGraphService::with_cache(root.path().to_path_buf(), cache.clone());
+
+        service.warm().await.unwrap();
+
+        assert_eq!(service.read().await.len(), 2, "{stored}");
+        let rebuilt: Value = serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+        assert_eq!(rebuilt["version"], json!(cache::CACHE_VERSION), "{stored}");
+        assert_eq!(
+            rebuilt["extraction_version"],
+            json!(koteli_semantic::EXTRACTION_VERSION)
+        );
+    }
+}
+
+#[test]
+fn the_stored_layout_pins_its_field_names() {
+    let mut index = CodeIndex::new();
+    index.insert(
+        "src/a.rs".into(),
+        FileStamp {
+            len: 12,
+            modified: 1_700_000_000_000_000_000,
+        },
+        FileSymbols::default(),
+    );
+
+    let stored: Value = serde_json::from_slice(&cache::encode(&index).unwrap()).unwrap();
+
+    assert_eq!(
+        stored,
+        json!({
+            "version": 1,
+            "extraction_version": koteli_semantic::EXTRACTION_VERSION,
+            "files": {"src/a.rs": {
+                "stamp": {"len": 12, "modified": 1_700_000_000_000_000_000_u64},
+                "symbols": {"definitions": [], "calls": [], "has_errors": false},
+            }},
+        })
+    );
+}

@@ -2,6 +2,41 @@ use super::*;
 
 const BUDGET: Duration = Duration::from_secs(5);
 
+#[test]
+fn stored_results_pin_their_extraction_version() {
+    const PINNED: &str = r#"
+pub(crate) struct S;
+impl S {
+    fn go(&self) { self.go(); other.run(); S::make(); helper(); log!("x"); }
+}
+#[cfg(test)]
+mod tests { fn t() {} }
+"#;
+    let stored = serde_json::to_string(&extract_rust(PINNED, BUDGET).unwrap()).unwrap();
+
+    assert_eq!(
+        (EXTRACTION_VERSION, stored.as_str()),
+        (
+            1,
+            concat!(
+                r#"{"definitions":["#,
+                r#"{"name":"S","kind":"struct","owner":null,"module_path":[],"visibility":"pub_crate","line":2,"end_line":2,"is_test":false},"#,
+                r#"{"name":"go","kind":"method","owner":"S","module_path":[],"visibility":"private","line":4,"end_line":4,"is_test":false},"#,
+                r#"{"name":"tests","kind":"module","owner":null,"module_path":[],"visibility":"private","line":7,"end_line":7,"is_test":true},"#,
+                r#"{"name":"t","kind":"function","owner":null,"module_path":["tests"],"visibility":"private","line":7,"end_line":7,"is_test":true}],"#,
+                r#""calls":["#,
+                r#"{"name":"go","kind":"self_method","line":4,"caller":1},"#,
+                r#"{"name":"run","kind":"method","line":4,"caller":1},"#,
+                r#"{"name":"make","kind":{"qualified":"S"},"line":4,"caller":1},"#,
+                r#"{"name":"helper","kind":"plain","line":4,"caller":1},"#,
+                r#"{"name":"log","kind":"macro","line":4,"caller":1}],"#,
+                r#""has_errors":false}"#,
+            )
+        ),
+        "this source now extracts or serializes differently: bump EXTRACTION_VERSION, then update both"
+    );
+}
+
 const SOURCE: &str = r#"pub mod outer {
     pub(crate) struct Parser;
     impl Parser {
