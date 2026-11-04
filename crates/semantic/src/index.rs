@@ -17,7 +17,8 @@ pub const MAX_CALL_DEPTH: usize = 3;
 
 /// What identifies a file's indexed contents, so a caller can tell when the
 /// file must be extracted again.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FileStamp {
     pub len: u64,
     /// Modification time in nanoseconds since the Unix epoch; 0 when unknown.
@@ -56,6 +57,13 @@ impl CodeIndex {
 
     pub fn paths(&self) -> impl Iterator<Item = &str> {
         self.files.keys().map(String::as_str)
+    }
+
+    /// Every indexed file with its stamp and symbols, by path.
+    pub fn entries(&self) -> impl Iterator<Item = (&str, FileStamp, &FileSymbols)> {
+        self.files
+            .iter()
+            .map(|(path, file)| (path.as_str(), file.stamp, &file.symbols))
     }
 
     /// Index `symbols` for `path`, replacing what was there.

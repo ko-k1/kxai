@@ -2,8 +2,11 @@
 
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
+
 /// What a definition is.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SymbolKind {
     /// A free function.
     Function,
@@ -63,7 +66,8 @@ impl SymbolKind {
 }
 
 /// How far a definition is visible, as its source declares it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Visibility {
     /// `pub`
     Public,
@@ -87,7 +91,8 @@ impl Visibility {
 }
 
 /// One definition found in a source file.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Symbol {
     pub name: String,
     pub kind: SymbolKind,
@@ -116,7 +121,8 @@ impl Symbol {
 }
 
 /// How a call site names what it calls.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CallKind {
     /// `name(..)`
     Plain,
@@ -142,7 +148,8 @@ impl CallKind {
 }
 
 /// One call site found in a source file.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CallSite {
     pub name: String,
     pub kind: CallKind,
@@ -154,7 +161,8 @@ pub struct CallSite {
 }
 
 /// Everything extraction found in one file.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FileSymbols {
     pub definitions: Vec<Symbol>,
     pub calls: Vec<CallSite>,

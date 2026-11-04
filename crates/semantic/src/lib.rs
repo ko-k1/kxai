@@ -9,7 +9,7 @@ pub mod extract;
 pub mod index;
 pub mod symbols;
 
-pub use extract::{ExtractError, extract_rust};
+pub use extract::{EXTRACTION_VERSION, ExtractError, extract_rust};
 pub use index::{
     CallNode, CallTree, CodeIndex, Direction, EdgeProvenance, FileStamp, IndexView, MAX_CALL_DEPTH,
     NameOnly, Reference,

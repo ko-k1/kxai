@@ -9,8 +9,8 @@ reading_order: 5
 
 # Semantic indexing
 
-Status: **Current syntactic code graph for Rust; resolved edges, impact
-analysis, and persistence are Future** as of 2026-09-22.
+Status: **Current syntactic code graph for Rust, kept between daemon runs;
+resolved edges and impact analysis are Future** as of 2026-11-04.
 
 ## Goal
 
@@ -87,10 +87,32 @@ page required six things of any production use:
 |---|---|
 | Real parser adapters with language and version contracts | `tree-sitter` 0.27 and `tree-sitter-rust` 0.24 are pinned workspace dependencies; Rust is the only language |
 | Deterministic extraction fixtures and malformed-source behavior | Table-driven fixtures for every definition and call kind; malformed files keep partial results and are flagged |
-| An incremental cache schema and migration policy | Nothing is persisted: the index lives in memory and is refreshed by file stamp. A persisted cache is Future and needs a schema and migration |
+| An incremental cache schema and migration policy | See [Stored index](#stored-index): a versioned file that is rebuilt, never migrated |
 | Performance and memory baselines | Time only: this repository (304 files, 5 683 definitions, 42 014 call sites) indexes in about 1.1 s on one thread in a release build, and a query takes well under a millisecond. Memory is not measured |
 | Application-level ports and a dependency-boundary review | `koteli-application` is the only consumer; the boundary checker keeps the crate free of workspace dependencies, `std::fs`, `std::net`, `std::process`, and `tokio` |
 | Explicit security handling for untrusted source | 1 MiB per file, a 2 s parse budget, 20 000 files, an iterative tree walk, names cut at 120 characters; ignore policy, symlinks, and `CACHEDIR.TAG` directories honoured |
+
+## Stored index
+
+The daemon keeps each code graph's index in
+`~/.koteli/runtime/<project-hash>/code-graph.json` (the hash of the graph's
+own root, like the [execution store](../core/execution-runtime.md)). At
+start it loads the file, then refreshes as usual, so only files whose stamp
+changed since are parsed: on this repository (391 files) a release build
+warms in about 50 ms from the file instead of about 1.2 s. It stores the
+index again after that warm-up and at shutdown, and only when the index
+changed; a refresh before a query never writes. Each save replaces the file
+through a synced temporary sibling and a rename. Daemons without a koteli
+home (tests, `koteli-cli chat`) keep nothing.
+
+The file is JSON with two versions, `version` (its layout, 1) and
+`extraction_version` (`koteli_semantic::EXTRACTION_VERSION`, 1), and per
+path a `stamp` (`len`, `modified` in nanoseconds) and the extracted
+`symbols`. It is derived data: a file that is missing, unreadable, or of
+another version is logged, ignored, and rebuilt from the sources. There is
+no migration. A golden test in `koteli-semantic` fails when extraction or its
+serialized form changes, and says to bump `EXTRACTION_VERSION`. The file is
+about as large as the Rust source it indexes (5.7 MB for 5.9 MB here).
 
 ## Limits
 
@@ -98,8 +120,11 @@ page required six things of any production use:
 - No name resolution: items a macro generates, trait dispatch through
   generics or `dyn`, `use` imports and re-exports, and calls through a field
   (`self.inner.run()`) are not resolved.
-- Rebuilt at every daemon start, in the background; a query that arrives
-  before the build finishes waits for it (a task worker waits at most 1 s).
+- Built in the background at daemon start, from the [stored index](#stored-index)
+  when there is one; a query that arrives before the build finishes waits
+  for it (a task worker waits at most 1 s).
+- A file is parsed again only when its length or modification time changes;
+  an edit that keeps both is missed until the file changes again.
 - Concurrent queries on one project wait for each other's refresh.
 - Task-pipeline workers granted `read` get the tools, answered over the
   worker's private overlay, and also receive a code map of their files'
@@ -111,7 +136,7 @@ page required six things of any production use:
 ## Future
 
 - Resolved edges from a language server, tagged with their own provenance.
-- More languages, impact analysis, and a persisted, versioned cache.
+- More languages and impact analysis.
 
 ## Verification
 

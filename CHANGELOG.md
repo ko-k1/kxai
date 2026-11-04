@@ -51,6 +51,10 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Stored code graph index**: `kotelid` keeps each code graph's index in
+  `~/.koteli/runtime/<project-hash>/code-graph.json` and starts from it, so a restart parses only
+  the files that changed (this repository: about 50 ms instead of 1.2 s). The file carries a layout
+  and an extraction version; a stale or damaged one is ignored and rebuilt.
 - **Chat turn latency in `GET /metrics`**: `koteli_chat_turn_seconds{outcome}` times each chat agent turn by how it
   ended (`completed`, `failed`, `interrupted`), since the daemon started.
 - **Review disputes survive a daemon restart**: a worker checkpoint keeps the task's dispute state (criteria found

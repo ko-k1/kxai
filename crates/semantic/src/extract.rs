@@ -12,6 +12,13 @@ use tree_sitter::{Node, ParseOptions, ParseState, Parser, Tree};
 
 use crate::symbols::{CallKind, CallSite, FileSymbols, Symbol, SymbolKind, Visibility};
 
+/// Which extraction made a [`FileSymbols`]: bump it whenever the same source
+/// would extract differently, or the serialized form of the results changes.
+///
+/// WHY: a stored index is trusted while a file's stamp is unchanged, so only
+/// this tells it that its symbols came from an older extraction.
+pub const EXTRACTION_VERSION: u32 = 1;
+
 /// Longest name kept from the source, in characters.
 ///
 /// WHY: names come from untrusted source, and a fallback path can take the
