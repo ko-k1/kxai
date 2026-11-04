@@ -73,7 +73,7 @@ and is no longer tracked.
 | Component | Status | Reality |
 |-----------|--------|---------|
 | Model tier definitions (Fast/Balanced/Powerful/Specialized) | ⚪ Design | No tier system. Provider chosen via flat `--llm-provider` CLI flag. |
-| Task-to-model mapping | ⚪ Design | All tasks use the same configured provider. |
+| Task-to-model mapping | 🟡 Partial | Optional `low-risk`, `elevated-risk`, and `high-risk` profiles in `agents.toml` run delegated tasks of that assessed risk on their provider and model; the prompt and tools stay the task's profile's, and a risk profile that cannot be built fails the attempt. Without them every task runs on its turn's profile. Missing: routing by task kind, size, or cost, and re-routing when a change's risk rises after it is written. |
 | Complexity scoring (10 factors) | ⚪ Design | Not implemented. |
 | Cost tracking + escalation | 🟡 Partial | Each task attempt records its model usage, priced at the configured prices; finished tasks go to a usage log, and `koteli-cli task cost` reports cost per task over it. No escalation to another model. |
 | Multi-provider routing | 🟡 Partial | A profile's `fallback` profiles answer, in order, a call its provider could not serve (rate limit, quota, network, timeout, server, not ready), after one brief retry (the chain's last profile keeps the full retries), announced in the stream (discarding a partly streamed answer); an unavailable profile is passed over for a minute. Fallback calls are priced at their own model. Task status and the task and chat metrics by model count them under it too. Missing: routing by task, tier, or cost. |

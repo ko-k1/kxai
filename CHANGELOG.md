@@ -63,6 +63,11 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Model routing by task risk**: optional `low-risk`, `elevated-risk`, and `high-risk` profiles in
+  `agents.toml` run delegated tasks of that assessed risk (worker, coupling question, and a review
+  without a `reviewer` profile) on their provider, model, and context window; the prompt and tools
+  stay the task's profile's. A risk profile that cannot be built fails the attempt instead of using
+  another model. Without these profiles nothing changes.
 - **Fallback calls in task status and metrics**: `task.list` / `task.get` usage carries
   `fallback_calls` (model, calls, tokens per fallback model); `task status`, the TUI, and the GUI
   show e.g. `3 by backup-model`, and `koteli_task_model_calls_by_model` and

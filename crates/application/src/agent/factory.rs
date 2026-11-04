@@ -26,7 +26,7 @@ use koteli_core::usage::ModelCall;
 use koteli_core::validation::ChangeCheck;
 use koteli_protocol::ProviderStatus;
 use koteli_shared::id::AgentId;
-use koteli_shared::task::{Task, ToolPermissions};
+use koteli_shared::task::{RiskLevel, Task, ToolPermissions};
 use tracing::{info, warn};
 
 use super::backend_registry::{BackendRegistry, BackendResolutionError};
@@ -38,6 +38,16 @@ use super::resumes::Resumes;
 use super::reviewer::ReviewSpend;
 use super::spend::TaskSpend;
 use crate::code_graph::CodeGraphService;
+
+/// The profile whose provider and model run delegated tasks of `level`,
+/// when `agents.toml` declares it.
+pub(crate) const fn risk_profile(level: RiskLevel) -> &'static str {
+    match level {
+        RiskLevel::Low => "low-risk",
+        RiskLevel::Elevated => "elevated-risk",
+        RiskLevel::High => "high-risk",
+    }
+}
 
 /// Model selection used by the daemon's conversational chat boundary.
 pub struct ResolvedChatBackend {
@@ -281,6 +291,40 @@ impl ApplicationBehaviorFactory {
         })
     }
 
+    /// The model a task's own calls run on: the profile named for its risk
+    /// ([`risk_profile`]) when one is declared, else the task's profile.
+    /// The prompt and tools stay the task profile's; the context window
+    /// follows the model.
+    ///
+    /// WHY no fallback to the task profile's model when the risk profile
+    /// cannot be built: a high-risk change quietly made on the model the
+    /// routing was meant to avoid is the outcome it exists to prevent.
+    pub(crate) async fn resolve_task_backend(
+        &self,
+        task: &Task,
+    ) -> Result<ResolvedChatBackend, ChatBackendResolutionError> {
+        let mut resolved = self
+            .resolve_chat_backend(task.agent_profile.as_deref())
+            .await?;
+        let routed = risk_profile(task.brief.risk.level);
+        if !self.profiles().contains_key(routed) {
+            return Ok(resolved);
+        }
+        let profile = self.profiles.resolve(Some(routed))?;
+        let backend = self.backends.resolve(profile.name, profile.profile).await?;
+        info!(
+            task = %task.id,
+            risk = task.brief.risk.level.as_str(),
+            profile = routed,
+            model = %backend.model,
+            "task model routed by risk"
+        );
+        resolved.backend = backend.backend;
+        resolved.model = backend.model;
+        resolved.context_window = profile.context_window;
+        Ok(resolved)
+    }
+
     async fn create_application_behavior(
         &self,
         task: &Task,
@@ -373,9 +417,7 @@ impl ApplicationBehaviorFactory {
             }));
         }
 
-        let resolved = self
-            .resolve_chat_backend(task.agent_profile.as_deref())
-            .await?;
+        let resolved = self.resolve_task_backend(task).await?;
         let prepared = prepare_code_repository(self.repository.clone(), task, &authority);
         if let Some(checkpoint) = &resume {
             restore_into(&prepared, checkpoint).await?;
@@ -615,10 +657,7 @@ impl ApplicationBehaviorFactory {
         task: &Task,
         targets: &[String],
     ) -> (Result<GatewayAnswer, String>, GatewaySpent) {
-        let resolved = match self
-            .resolve_chat_backend(task.agent_profile.as_deref())
-            .await
-        {
+        let resolved = match self.resolve_task_backend(task).await {
             Ok(resolved) => resolved,
             Err(error) => return (Err(error.to_string()), GatewaySpent::default()),
         };
@@ -2439,6 +2478,87 @@ fn helper() {}
             factory.disputes().has_open(retry.id),
             "so its worker is offered dispute_review"
         );
+    }
+
+    fn openai_profile(name: &str, prompt: &str, context_window: Option<u64>) -> AgentProfile {
+        AgentProfile {
+            name: name.into(),
+            description: String::new(),
+            provider: "openai".into(),
+            model: format!("{name}-model"),
+            api_key: "key".into(),
+            base_url: None,
+            temperature: None,
+            context_window,
+            prompt: prompt.into(),
+            tool_permissions: ToolPermissions::default(),
+            fallback: Vec::new(),
+        }
+    }
+
+    fn assessed(paths: &[&str], profile: &str) -> Task {
+        let mut task = task(paths);
+        task.agent_profile = Some(profile.into());
+        task.brief.risk = koteli_core::task_risk::assess(&task);
+        task
+    }
+
+    #[tokio::test]
+    async fn a_task_runs_on_the_model_of_its_risk_profile() {
+        let factory = factory(
+            Arc::new(InMemoryRepository::new()),
+            HashMap::from([
+                (
+                    "build".into(),
+                    openai_profile("build", "build prompt", None),
+                ),
+                (
+                    risk_profile(RiskLevel::High).into(),
+                    openai_profile("high-risk", "", Some(200_000)),
+                ),
+            ]),
+        );
+
+        let high = assessed(&["src/auth/session.rs"], "build");
+        assert_eq!(high.brief.risk.level, RiskLevel::High);
+        let routed = factory.resolve_task_backend(&high).await.unwrap();
+        assert_eq!(routed.model, "high-risk-model");
+        assert_eq!(routed.context_window, Some(200_000));
+        assert_eq!(
+            routed.prompt.as_deref(),
+            Some("build prompt"),
+            "the prompt stays the task profile's"
+        );
+
+        let low = assessed(&["src/lib.rs"], "build");
+        assert_eq!(low.brief.risk.level, RiskLevel::Low);
+        let own = factory.resolve_task_backend(&low).await.unwrap();
+        assert_eq!(
+            own.model, "build-model",
+            "no low-risk profile: the task's own"
+        );
+        assert_eq!(own.context_window, Some(32_000));
+    }
+
+    #[tokio::test]
+    async fn a_risk_profile_that_cannot_be_built_fails_the_task() {
+        let mut broken = openai_profile("high-risk", "", None);
+        broken.provider = "no-such-provider".into();
+        let factory = factory(
+            Arc::new(InMemoryRepository::new()),
+            HashMap::from([
+                ("build".into(), openai_profile("build", "", None)),
+                ("high-risk".into(), broken),
+            ]),
+        );
+
+        let error = factory
+            .resolve_task_backend(&assessed(&["src/auth/session.rs"], "build"))
+            .await
+            .err()
+            .expect("a broken risk profile is an error, not the task's own model");
+
+        assert!(error.to_string().contains("\"high-risk\""), "{error}");
     }
 
     #[tokio::test]

@@ -498,6 +498,15 @@ tools = { write = false, read = true, bash = false }
 # model = "claude-sonnet-4-20250514"
 # api-key = "$env:ANTHROPIC_API_KEY"
 # description = "Review high-risk changes against their acceptance criteria"
+
+# Optional profiles that run delegated tasks by their assessed risk:
+# `low-risk`, `elevated-risk`, `high-risk`. Only their provider, model, and
+# context window are used; the prompt and tools stay the task's profile's.
+# [agent.high-risk]
+# provider = "anthropic"
+# model = "claude-opus-4-20250514"
+# api-key = "$env:ANTHROPIC_API_KEY"
+# description = "Run high-risk tasks on a stronger model"
 "#;
         match std::fs::write(&agents_path, agents_contents) {
             Ok(_) => tracing::info!(
