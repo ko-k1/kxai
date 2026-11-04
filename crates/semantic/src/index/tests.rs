@@ -1173,3 +1173,66 @@ fn unscoped() { repo::fetch(); }
         "a path from a bare module name may be any crate's"
     );
 }
+
+#[test]
+fn a_renamed_dependency_reaches_its_crate_only_where_it_is_renamed() {
+    let mut index = index_of(&[
+        (
+            "crates/core/src/lib.rs",
+            "pub mod repo;\npub fn fetch() {}\n",
+        ),
+        ("crates/core/src/repo.rs", "pub fn fetch() {}\n"),
+        (
+            "crates/other/src/lib.rs",
+            "pub mod repo;\npub fn fetch() {}\n",
+        ),
+        ("crates/other/src/repo.rs", "pub fn fetch() {}\n"),
+        (
+            "crates/app/src/main.rs",
+            r#"use kc::fetch;
+fn imported() { fetch(); }
+fn qualified() { kc::fetch(); }
+fn deep() { kc::repo::fetch(); }
+"#,
+        ),
+        (
+            "crates/tools/src/lib.rs",
+            "fn lone() { kc::fetch(); }\nfn deep() { kc::repo::fetch(); }\n",
+        ),
+    ]);
+    // `other` is the workspace crate named `kc`; `app` renames `core` to it.
+    index.set_crates(BTreeMap::from([
+        ("koteli_core".into(), "crates/core/src/lib.rs".into()),
+        ("kc".into(), "crates/other/src/lib.rs".into()),
+    ]));
+    index.set_aliases(BTreeMap::from([(
+        "crates/app/src/".into(),
+        BTreeMap::from([("kc".into(), "crates/core/src/lib.rs".into())]),
+    )]));
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+    let only =
+        |file: &str, provenance: &'static str| [(format!("fetch @ {file}"), provenance, 1, 1)];
+
+    assert_eq!(
+        callees(&view, "imported", "crates/app/src/main.rs"),
+        only("crates/core/src/lib.rs", "import")
+    );
+    assert_eq!(
+        callees(&view, "qualified", "crates/app/src/main.rs"),
+        only("crates/core/src/lib.rs", "qualified")
+    );
+    assert_eq!(
+        callees(&view, "deep", "crates/app/src/main.rs"),
+        only("crates/core/src/repo.rs", "qualified")
+    );
+    assert_eq!(
+        callees(&view, "lone", "crates/tools/src/lib.rs"),
+        only("crates/other/src/lib.rs", "qualified"),
+        "outside `app`, `kc` is the crate of that name"
+    );
+    assert_eq!(
+        callees(&view, "deep", "crates/tools/src/lib.rs"),
+        only("crates/other/src/repo.rs", "qualified")
+    );
+}

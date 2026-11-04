@@ -210,6 +210,96 @@ async fn a_refresh_names_each_library_crate_from_its_manifest() {
 }
 
 #[tokio::test]
+async fn dependencies_a_crate_renames_reach_their_crate_from_its_files() {
+    let root = tempfile::tempdir().unwrap();
+    let at = root.path();
+    write(
+        at,
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/*\"]\n[workspace.dependencies]\nshared = { package = \"koteli-core\", path = \"crates/core\" }\n",
+    );
+    write(
+        at,
+        "crates/core/Cargo.toml",
+        "[package]\nname = \"koteli-core\"\n",
+    );
+    write(at, "crates/core/src/lib.rs", "pub fn fetch() {}\n");
+    write(at, "dup/a/Cargo.toml", "[package]\nname = \"twin\"\n");
+    write(at, "dup/a/src/lib.rs", "pub fn twin() {}\n");
+    write(at, "dup/b/Cargo.toml", "[package]\nname = \"twin\"\n");
+    write(at, "dup/b/src/lib.rs", "pub fn twin() {}\n");
+    // A binary: its renames count though no crate reaches it by name.
+    write(
+        at,
+        "crates/app/Cargo.toml",
+        r#"[package]
+name = "app"
+[dependencies]
+kc = { package = "koteli-core", path = "../core" }
+shared = { workspace = true }
+gone = { package = "not-listed" }
+t = { package = "twin" }
+[target.'cfg(unix)'.dev-dependencies]
+unix-core = { package = "koteli-core" }
+"#,
+    );
+    write(at, "crates/app/src/main.rs", "fn go() { kc::fetch(); }\n");
+    write(
+        at,
+        "crates/tool/Cargo.toml",
+        "[package]\nname = \"tool\"\n[dependencies]\nk = { package = \"koteli-core\" }\n",
+    );
+    write(at, "crates/tool/src/lib.rs", "pub fn tool() {}\n");
+    let service = CodeGraphService::new(at.to_path_buf());
+    service.refresh().await.unwrap();
+
+    let core = || "crates/core/src/lib.rs".to_owned();
+    {
+        let index = service.read().await;
+        assert_eq!(
+            index.aliases(),
+            &BTreeMap::from([
+                (
+                    "crates/app/src/".to_owned(),
+                    BTreeMap::from([
+                        ("kc".to_owned(), core()),
+                        ("shared".to_owned(), core()),
+                        ("unix_core".to_owned(), core()),
+                    ])
+                ),
+                (
+                    "crates/tool/src/".to_owned(),
+                    BTreeMap::from([("k".to_owned(), core())])
+                ),
+            ]),
+            "an unlisted package and a package name two crates share are left out"
+        );
+        let (overlay, hidden) = (BTreeMap::new(), HashSet::new());
+        let view = index.view(&overlay, &hidden);
+        let go = view.find_symbol("go", None)[0];
+        let callees = view.call_graph(go, koteli_semantic::Direction::Callees, 1, 10);
+        let reached: Vec<_> = callees
+            .nodes
+            .iter()
+            .map(|node| (node.symbol.file, node.provenance.describe()))
+            .collect();
+        assert_eq!(reached, [("crates/core/src/lib.rs", "qualified")]);
+    }
+
+    // A rename taken out is dropped by the next refresh, though no `.rs`
+    // file changed.
+    write(at, "crates/app/Cargo.toml", "[package]\nname = \"app\"\n");
+    service.refresh().await.unwrap();
+    assert!(
+        !service
+            .read()
+            .await
+            .aliases()
+            .contains_key("crates/app/src/")
+    );
+}
+
+#[tokio::test]
 async fn files_that_cannot_be_indexed_are_counted_until_they_change() {
     let root = project();
     let oversized = usize::try_from(MAX_FILE_BYTES).unwrap() + 1;

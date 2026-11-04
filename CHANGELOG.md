@@ -63,6 +63,11 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **The code graph follows renamed dependencies**: a workspace crate a crate renames in its
+  `Cargo.toml` (`kc = { package = "koteli-core" }`, or inherited from `[workspace.dependencies]`)
+  is reached through the new name in that crate's files only (`use kc::fetch`, `kc::fetch()`,
+  `kc::repo::fetch`), ahead of any crate of that name. Renames are read from the manifests on every
+  refresh and are not stored.
 - **Qualified calls keep their whole path in the code graph**: extraction records every segment of a
   qualified call's qualifier, so `super::f()` and `super::super::f()` reach the module each names,
   and a path that starts with a crate name or `crate`/`self`/`super` (`koteli_core::repo::fetch`,

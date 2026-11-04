@@ -296,9 +296,11 @@ impl CodeGraphService {
         }
 
         let mut index = self.inner.index.write().await;
-        // WHY not dirty: crate names are read from the manifests again on
-        // every refresh, and the stored index does not keep them.
+        // WHY not dirty: crate names and renames are read from the manifests
+        // again on every refresh, and the stored index does not keep them.
+        let (crates, aliases) = crates;
         index.set_crates(crates);
+        index.set_aliases(aliases);
         if !removed.is_empty() || !extracted.is_empty() {
             self.inner.dirty.store(true, Ordering::Release);
         }
@@ -337,40 +339,82 @@ fn stamp_of(file: &SourceFile) -> FileStamp {
     }
 }
 
+/// Dependencies each crate renames, by its `src/` directory with the slash:
+/// the name its code uses, with the renamed crate's root file.
+type Aliases = BTreeMap<String, BTreeMap<String, String>>;
+
 /// The crates whose `src/lib.rs` is listed, each by the name code uses for
 /// it (`[lib] name`, else the package name with `-` spelled `_`) and with
-/// that root's path. A name two crates share is left out.
+/// that root's path, a name two crates share left out; and the listed
+/// libraries each crate with a listed `src/lib.rs` or `src/main.rs` renames
+/// (`kc = { package = "…" }`, or inherited from the root manifest's
+/// `[workspace.dependencies]`).
 ///
-/// WHY only libraries: another crate reaches a crate by name only through
-/// its library. WHY the sibling manifest only: a `[lib] path` elsewhere is
-/// rare, and reading every manifest would cost each refresh a second walk.
-fn crate_roots(root: &Path, files: &[SourceFile]) -> BTreeMap<String, String> {
-    let mut crates = BTreeMap::new();
-    let mut shared = HashSet::new();
+/// WHY only libraries are named: another crate reaches a crate by name only
+/// through its library. WHY the sibling manifest only: a `[lib] path`
+/// elsewhere is rare, and reading every manifest would cost each refresh a
+/// second walk.
+fn crate_roots(root: &Path, files: &[SourceFile]) -> (BTreeMap<String, String>, Aliases) {
+    // Each crate's directory, and whether its `src/lib.rs` is listed.
+    let mut directories: BTreeMap<&str, bool> = BTreeMap::new();
     for file in files {
-        let Some(directory) = file.path.strip_suffix("src/lib.rs") else {
-            continue;
-        };
-        if !(directory.is_empty() || directory.ends_with('/')) {
-            continue;
-        }
-        let manifest = root.join(format!("{directory}Cargo.toml"));
-        if std::fs::metadata(&manifest).map_or(true, |meta| meta.len() > MAX_FILE_BYTES) {
-            continue;
-        }
-        let Some(name) = std::fs::read_to_string(&manifest)
-            .ok()
-            .and_then(|text| toml::from_str::<toml::Table>(&text).ok())
-            .and_then(|manifest| crate::agent::lib_name(&manifest))
-        else {
-            continue;
-        };
-        if crates.insert(name.clone(), file.path.clone()).is_some() {
-            shared.insert(name);
+        for (root_file, library) in [("src/lib.rs", true), ("src/main.rs", false)] {
+            let Some(directory) = file.path.strip_suffix(root_file) else {
+                continue;
+            };
+            if directory.is_empty() || directory.ends_with('/') {
+                *directories.entry(directory).or_default() |= library;
+            }
         }
     }
+    let mut crates = BTreeMap::new();
+    let mut shared = HashSet::new();
+    // Libraries by package name, `None` for a name two packages share.
+    let mut packages: HashMap<String, Option<String>> = HashMap::new();
+    let mut manifests = Vec::new();
+    for (directory, library) in directories {
+        let Some(manifest) = read_manifest(&root.join(format!("{directory}Cargo.toml"))) else {
+            continue;
+        };
+        if library {
+            let lib = format!("{directory}src/lib.rs");
+            if let Some(name) = crate::agent::lib_name(&manifest)
+                && crates.insert(name.clone(), lib.clone()).is_some()
+            {
+                shared.insert(name);
+            }
+            if let Some(package) = crate::agent::package_name(&manifest) {
+                packages
+                    .entry(package.to_owned())
+                    .and_modify(|known| *known = None)
+                    .or_insert(Some(lib));
+            }
+        }
+        manifests.push((format!("{directory}src/"), manifest));
+    }
     crates.retain(|name, _| !shared.contains(name));
-    crates
+    let workspace = read_manifest(&root.join("Cargo.toml"));
+    let mut aliases = Aliases::new();
+    for (src, manifest) in manifests {
+        let renamed: BTreeMap<String, String> =
+            crate::agent::renamed_dependencies(&manifest, workspace.as_ref())
+                .into_iter()
+                .filter_map(|(alias, package)| Some((alias, packages.get(&package)?.clone()?)))
+                .collect();
+        if !renamed.is_empty() {
+            aliases.insert(src, renamed);
+        }
+    }
+    (crates, aliases)
+}
+
+/// The `Cargo.toml` at `path`, parsed; `None` when it is missing, too
+/// large, or does not parse.
+fn read_manifest(path: &Path) -> Option<toml::Table> {
+    if std::fs::metadata(path).map_or(true, |meta| meta.len() > MAX_FILE_BYTES) {
+        return None;
+    }
+    toml::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
 /// Extract one listed file, or `None` when it cannot be indexed.
