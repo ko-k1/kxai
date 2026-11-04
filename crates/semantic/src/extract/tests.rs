@@ -12,13 +12,14 @@ impl S {
 #[cfg(test)]
 mod tests { fn t() {} }
 use crate::util::{helper as assist};
+pub use crate::prelude::*;
 "#;
     let stored = serde_json::to_string(&extract_rust(PINNED, BUDGET).unwrap()).unwrap();
 
     assert_eq!(
         (EXTRACTION_VERSION, stored.as_str()),
         (
-            2,
+            3,
             concat!(
                 r#"{"definitions":["#,
                 r#"{"name":"S","kind":"struct","owner":null,"module_path":[],"visibility":"pub_crate","line":2,"end_line":2,"is_test":false},"#,
@@ -31,7 +32,9 @@ use crate::util::{helper as assist};
                 r#"{"name":"make","kind":{"qualified":"S"},"line":4,"caller":1},"#,
                 r#"{"name":"helper","kind":"plain","line":4,"caller":1},"#,
                 r#"{"name":"log","kind":"macro","line":4,"caller":1}],"#,
-                r#""imports":[{"name":"assist","path":["crate","util","helper"],"module_path":[],"function":null,"line":8}],"#,
+                r#""imports":["#,
+                r#"{"name":"assist","path":["crate","util","helper"],"module_path":[],"function":null,"line":8,"visibility":"private","glob":false},"#,
+                r#"{"name":"*","path":["crate","prelude"],"module_path":[],"function":null,"line":9,"visibility":"public","glob":true}],"#,
                 r#""has_errors":false}"#,
             )
         ),
@@ -392,6 +395,7 @@ fn work() {
                 None,
                 1
             ),
+            ("*", "std::collections".to_owned(), String::new(), None, 2),
             ("run", "super::run".to_owned(), String::new(), None, 3),
             ("Thing", "outer::Thing".to_owned(), String::new(), None, 4),
             (
@@ -409,7 +413,50 @@ fn work() {
                 9
             ),
         ],
-        "a glob (`std::collections::*`) names nothing"
+        "a glob (`std::collections::*`) is kept as the module it names"
+    );
+    let flagged: Vec<_> = symbols
+        .imports
+        .iter()
+        .filter(|import| import.glob || import.visibility != Visibility::Private)
+        .map(|import| (import.name.as_str(), import.visibility, import.glob))
+        .collect();
+    assert_eq!(
+        flagged,
+        [
+            ("*", Visibility::Private, true),
+            ("Thing", Visibility::Public, false),
+        ]
+    );
+}
+
+#[test]
+fn glob_imports_inside_groups_and_re_exports_keep_their_module_and_visibility() {
+    let symbols = extract_rust(
+        "pub(crate) use crate::a::{b::*, c};\npub use self::*;\nuse *;\n",
+        BUDGET,
+    )
+    .unwrap();
+    let found: Vec<_> = symbols
+        .imports
+        .iter()
+        .map(|import| {
+            (
+                import.name.as_str(),
+                import.path.join("::"),
+                import.visibility,
+                import.glob,
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("*", "crate::a::b".to_owned(), Visibility::PubCrate, true),
+            ("c", "crate::a::c".to_owned(), Visibility::PubCrate, false),
+            ("*", "self".to_owned(), Visibility::Public, true),
+        ],
+        "a glob with no module names nothing to record"
     );
 }
 

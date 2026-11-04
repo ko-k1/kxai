@@ -17,7 +17,7 @@ use crate::symbols::{CallKind, CallSite, FileSymbols, Import, Symbol, SymbolKind
 ///
 /// WHY: a stored index is trusted while a file's stamp is unchanged, so only
 /// this tells it that its symbols came from an older extraction.
-pub const EXTRACTION_VERSION: u32 = 2;
+pub const EXTRACTION_VERSION: u32 = 3;
 
 /// Longest name kept from the source, in characters.
 ///
@@ -328,7 +328,8 @@ fn record_call(out: &mut FileSymbols, scope: &Scope, name: String, kind: CallKin
     });
 }
 
-/// Record each name a `use` declaration brings into scope.
+/// Record each name a `use` declaration brings into scope, and each module a
+/// glob brings all names of.
 ///
 /// WHY a stack: a use tree's groups nest without bound in untrusted source.
 fn record_imports(out: &mut FileSymbols, scope: &Scope, declaration: Node<'_>, source: &str) {
@@ -336,7 +337,8 @@ fn record_imports(out: &mut FileSymbols, scope: &Scope, declaration: Node<'_>, s
         return;
     };
     let line = declaration.start_position().row + 1;
-    let mut found = Vec::new();
+    // (name, path, glob)
+    let mut found: Vec<(String, Vec<String>, bool)> = Vec::new();
     let mut pending = vec![(argument, Vec::new())];
     while let Some((node, prefix)) = pending.pop() {
         if prefix.len() > MAX_IMPORT_SEGMENTS {
@@ -350,7 +352,7 @@ fn record_imports(out: &mut FileSymbols, scope: &Scope, declaration: Node<'_>, s
                         .and_then(|path| path_segments(path, source)),
                     field_name(node, "alias", source),
                 ) {
-                    found.push((alias, joined(path)));
+                    found.push((alias, joined(path), false));
                 }
             }
             "scoped_use_list" => {
@@ -376,28 +378,43 @@ fn record_imports(out: &mut FileSymbols, scope: &Scope, declaration: Node<'_>, s
             // `a::{self}` imports `a` itself.
             "self" if !prefix.is_empty() => {
                 if let Some(name) = prefix.last().cloned() {
-                    found.push((name, prefix));
+                    found.push((name, prefix, false));
                 }
             }
-            "use_wildcard" => {}
+            "use_wildcard" => {
+                let mut cursor = node.walk();
+                let module = match node.named_children(&mut cursor).next() {
+                    Some(path) => match path_segments(path, source) {
+                        Some(path) => joined(path),
+                        None => continue,
+                    },
+                    None => prefix,
+                };
+                if !module.is_empty() {
+                    found.push(("*".to_owned(), module, true));
+                }
+            }
             _ => {
                 if let Some(path) = path_segments(node, source) {
                     let path = joined(path);
                     if let Some(name) = path.last().cloned() {
-                        found.push((name, path));
+                        found.push((name, path, false));
                     }
                 }
             }
         }
     }
-    found.retain(|(_, path)| path.len() <= MAX_IMPORT_SEGMENTS);
+    found.retain(|(_, path, _)| path.len() <= MAX_IMPORT_SEGMENTS);
+    let visibility = visibility(declaration, source);
     out.imports
-        .extend(found.into_iter().map(|(name, path)| Import {
+        .extend(found.into_iter().map(|(name, path, glob)| Import {
             name,
             path,
             module_path: scope.module_path.clone(),
             function: scope.function,
             line,
+            visibility,
+            glob,
         }));
 }
 
