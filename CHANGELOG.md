@@ -63,6 +63,11 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **The code graph reads `crate`, `self`, and `super` in imports**: each keyword resolves from where its
+  `use` is declared (the crate root, the declaring module, the module around it, climbing per
+  `super`), so `use super::*` in a test module and `use crate::run` reach the module they name
+  instead of every function of the name. Qualified `crate::f()` and `self::f()` calls too; not
+  `super::f()`, whose qualifier extraction cannot tell from `super::super::f()`.
 - **The code graph knows the project's crate names**: each refresh reads the `Cargo.toml` beside every
   `src/lib.rs` for the name code uses for that crate, so `use koteli_core::run`, `koteli_core::run()`,
   and `find_symbol koteli_core::run` reach that crate's root and follow its `pub use` re-exports

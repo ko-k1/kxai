@@ -927,3 +927,126 @@ fn without_crate_names_a_path_through_a_crate_is_matched_by_name() {
         ]
     );
 }
+
+fn keywords_fixture() -> CodeIndex {
+    index_of(&[
+        (
+            "src/lib.rs",
+            r#"pub mod a;
+pub mod m;
+pub fn run() {}
+pub use a::helper as assist;
+fn root_self() { self::run(); }
+fn root_crate() { crate::run(); }
+"#,
+        ),
+        (
+            "src/a.rs",
+            r#"pub fn helper() {}
+pub fn run() {}
+mod b {
+    use super::*;
+    fn inner() { run(); }
+    mod c {
+        use super::super::run;
+        fn deeper() { run(); }
+    }
+}
+#[cfg(test)]
+mod tests;
+"#,
+        ),
+        (
+            "src/a/tests.rs",
+            "use super::*;\nfn unit() { run(); helper(); }\n",
+        ),
+        (
+            "src/m/mod.rs",
+            "use super::run;\nfn from_mod() { run(); }\n",
+        ),
+        ("src/other.rs", "pub fn run() {}\npub fn helper() {}\n"),
+        (
+            "src/user.rs",
+            "use crate::{assist, run};\nfn rooted() { run(); assist(); }\n",
+        ),
+        (
+            "tests/integration.rs",
+            "use crate::run;\nfn outside() { run(); }\n",
+        ),
+    ])
+}
+
+#[test]
+fn path_keywords_name_the_module_they_are_read_from() {
+    let index = keywords_fixture();
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+
+    assert_eq!(
+        callees(&view, "inner", "src/a.rs"),
+        [("run @ src/a.rs".into(), "import", 1, 1)],
+        "`super` of an inline `mod` is the module around it"
+    );
+    assert_eq!(
+        callees(&view, "deeper", "src/a.rs"),
+        [("run @ src/a.rs".into(), "import", 1, 1)],
+        "`super::super` climbs twice"
+    );
+    assert_eq!(
+        callees(&view, "unit", "src/a/tests.rs"),
+        [
+            ("run @ src/a.rs".into(), "import", 1, 1),
+            ("helper @ src/a.rs".into(), "import", 1, 1),
+        ],
+        "`super` of `a/tests.rs` is the file declaring it, `a.rs`"
+    );
+    assert_eq!(
+        callees(&view, "from_mod", "src/m/mod.rs"),
+        [("run @ src/lib.rs".into(), "import", 1, 1)],
+        "`super` of `m/mod.rs` is the crate root"
+    );
+    assert_eq!(
+        callees(&view, "rooted", "src/user.rs"),
+        [
+            ("run @ src/lib.rs".into(), "import", 1, 1),
+            ("helper @ src/a.rs".into(), "import", 1, 1),
+        ],
+        "`crate` is the root, and its re-exports are followed"
+    );
+    assert_eq!(
+        callees(&view, "root_self", "src/lib.rs"),
+        [("run @ src/lib.rs".into(), "qualified", 1, 1)]
+    );
+    assert_eq!(
+        callees(&view, "root_crate", "src/lib.rs"),
+        [("run @ src/lib.rs".into(), "qualified", 1, 1)]
+    );
+    assert_eq!(
+        callees(&view, "outside", "tests/integration.rs"),
+        [
+            ("run @ src/a.rs".into(), "by name", 3, 1),
+            ("run @ src/lib.rs".into(), "by name", 3, 1),
+            ("run @ src/other.rs".into(), "by name", 3, 1),
+        ],
+        "a file outside any `src` has no crate root to resolve `crate` to"
+    );
+}
+
+#[test]
+fn callers_are_found_through_path_keywords() {
+    let index = keywords_fixture();
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+
+    let root_run = only(&view, "run", "src/lib.rs");
+    assert_eq!(
+        level(&view.call_graph(root_run, Direction::Callers, 1, 50).nodes),
+        [
+            ("root_self @ src/lib.rs".into(), "qualified", 1, 1),
+            ("root_crate @ src/lib.rs".into(), "qualified", 1, 1),
+            ("from_mod @ src/m/mod.rs".into(), "import", 1, 1),
+            ("rooted @ src/user.rs".into(), "import", 1, 1),
+            ("outside @ tests/integration.rs".into(), "by name", 3, 1),
+        ]
+    );
+}

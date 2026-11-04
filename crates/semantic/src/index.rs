@@ -495,9 +495,12 @@ impl<'a> IndexView<'a> {
         };
         if let CallKind::Plain = call.kind {
             let targets = match import_of(&call.name) {
-                Some(import) => match import.path.as_slice() {
-                    [.., module, name] => self.in_module(module, name),
-                    _ => Vec::new(),
+                Some(import) => match import.path.split_last() {
+                    Some((name, prefix)) => self
+                        .module_of(prefix, file, &import.module_path)
+                        .map(|module| self.in_module(module, name))
+                        .unwrap_or_default(),
+                    None => Vec::new(),
                 },
                 None => self.through_globs(file, calling, &call.name),
             };
@@ -533,6 +536,22 @@ impl<'a> IndexView<'a> {
                 let qualifier = import_of(qualifier)
                     .and_then(|import| import.path.last())
                     .unwrap_or(qualifier);
+                // WHY not `super`: extraction keeps only a qualifier's last
+                // segment, so `super::f()` and `super::super::f()` look alike;
+                // `crate` and `self` can only ever come first.
+                if matches!(qualifier.as_str(), "crate" | "self")
+                    && let Some(calling) = calling
+                    && let Some(module) = self.module_of(
+                        std::slice::from_ref(qualifier),
+                        file,
+                        &calling.symbol.module_path,
+                    )
+                {
+                    let targets = self.in_module(module, &call.name);
+                    if !targets.is_empty() {
+                        return Some((targets, EdgeProvenance::Qualified));
+                    }
+                }
                 let owned: Vec<_> = named
                     .iter()
                     .copied()
@@ -582,11 +601,10 @@ impl<'a> IndexView<'a> {
         (!targets.is_empty()).then_some((targets, provenance))
     }
 
-    /// Free functions named `item` in a module named `module`, found there or
-    /// by following the `pub use` declarations of modules of that name, at
-    /// most [`MAX_REEXPORT_HOPS`] deep. Only the nearest hop that finds any
-    /// counts.
-    fn in_module<'q>(&self, module: &'q str, item: &'q str) -> Vec<Definition<'a>>
+    /// Free functions named `item` in `module`, found there or by following
+    /// the module's `pub use` declarations, at most [`MAX_REEXPORT_HOPS`]
+    /// deep. Only the nearest hop that finds any counts.
+    fn in_module<'q>(&self, module: Module<'q>, item: &'q str) -> Vec<Definition<'a>>
     where
         'a: 'q,
     {
@@ -596,14 +614,17 @@ impl<'a> IndexView<'a> {
             let mut found: Vec<Definition<'a>> = Vec::new();
             let mut next = Vec::new();
             for (module, item) in frontier {
-                // WHY: a path keyword names no module the index can tell
-                // apart, so it would match every function of the name.
-                if matches!(module, "crate" | "self" | "super") || !seen.insert((module, item)) {
+                // WHY: a path keyword left unresolved names no module the
+                // index can tell apart, so it would match every function of
+                // the name.
+                if matches!(module, Module::Named("crate" | "self" | "super"))
+                    || !seen.insert((module.clone(), item))
+                {
                     continue;
                 }
                 for definition in self.table.lookup(item).iter().copied() {
                     if definition.symbol.kind == SymbolKind::Function
-                        && names_module(&definition, module, self.crates)
+                        && self.holds(&module, &definition)
                         && !found.iter().any(|known| known.key() == definition.key())
                     {
                         found.push(definition);
@@ -614,13 +635,19 @@ impl<'a> IndexView<'a> {
                     .filter_map(|name| self.exports.get(name))
                     .flatten();
                 for (file, import) in exports {
-                    if !path_names_module(file, &import.module_path, module, self.crates) {
+                    if !self.declares(&module, file, import) {
                         continue;
                     }
-                    match (import.glob, import.path.as_slice()) {
-                        (true, [.., inner]) => next.push((inner.as_str(), item)),
-                        (false, [.., inner, name]) => next.push((inner.as_str(), name.as_str())),
-                        _ => {}
+                    let (prefix, name) = if import.glob {
+                        (import.path.as_slice(), item)
+                    } else {
+                        match import.path.split_last() {
+                            Some((name, prefix)) => (prefix, name.as_str()),
+                            None => continue,
+                        }
+                    };
+                    if let Some(inner) = self.module_of(prefix, file, &import.module_path) {
+                        next.push((inner, name));
                     }
                 }
             }
@@ -662,7 +689,7 @@ impl<'a> IndexView<'a> {
                     || (import.function.is_none()
                         && import.module_path == calling.symbol.module_path))
         }) {
-            let Some(module) = import.path.last() else {
+            let Some(module) = self.module_of(&import.path, file, &import.module_path) else {
                 continue;
             };
             for definition in self.in_module(module, name) {
@@ -672,6 +699,119 @@ impl<'a> IndexView<'a> {
             }
         }
         targets
+    }
+
+    /// The module `prefix` (an import's path before its item, or a glob's
+    /// whole path) names, read from where the import is declared: `file`,
+    /// inside the inline modules `module_path`. A path ending in a name is
+    /// any module of that name; one of path keywords alone (`crate`,
+    /// `self`, `super`, `super::super`) is one module exactly. `None` when
+    /// the keywords lead nowhere the index holds.
+    fn module_of<'q>(
+        &self,
+        prefix: &'q [String],
+        file: &'q str,
+        module_path: &'q [String],
+    ) -> Option<Module<'q>>
+    where
+        'a: 'q,
+    {
+        let last = prefix.last()?;
+        if !matches!(last.as_str(), "crate" | "self" | "super") {
+            return Some(Module::Named(last));
+        }
+        let mut segments = prefix.iter();
+        let mut at = match segments.next()?.as_str() {
+            "crate" => (self.crate_root(file)?, &[][..]),
+            "self" => (file, module_path),
+            "super" => self.parent(file, module_path)?,
+            _ => return None,
+        };
+        for segment in segments {
+            if segment != "super" {
+                return None;
+            }
+            at = self.parent(at.0, at.1)?;
+        }
+        Some(Module::Exact(at.0, at.1))
+    }
+
+    /// The module around `file`'s inline modules `module_path`: the
+    /// enclosing inline `mod`, else the file that declares `file`'s module.
+    /// `None` at a crate root.
+    fn parent<'q>(
+        &self,
+        file: &'q str,
+        module_path: &'q [String],
+    ) -> Option<(&'q str, &'q [String])>
+    where
+        'a: 'q,
+    {
+        if let Some((_, outer)) = module_path.split_last() {
+            return Some((file, outer));
+        }
+        let (directory, name) = file.rsplit_once('/').unwrap_or(("", file));
+        let owner = match name.strip_suffix(".rs")? {
+            "lib" | "main" => return None,
+            // `a/b/mod.rs` is module `b`, declared by the owner of `a`.
+            "mod" => directory.rsplit_once('/').map_or("", |(above, _)| above),
+            _ => directory,
+        };
+        Some((self.owner_of(owner)?, &[][..]))
+    }
+
+    /// The file whose module holds the modules in `directory`: `src/lib.rs`
+    /// or `src/main.rs` for a crate's `src`, else `directory.rs` or
+    /// `directory/mod.rs`.
+    fn owner_of(&self, directory: &str) -> Option<&'a str> {
+        let candidates = if directory == "src" || directory.ends_with("/src") {
+            [
+                format!("{directory}/lib.rs"),
+                format!("{directory}/main.rs"),
+            ]
+        } else if directory.is_empty() {
+            return None;
+        } else {
+            [format!("{directory}.rs"), format!("{directory}/mod.rs")]
+        };
+        candidates
+            .iter()
+            .find_map(|candidate| self.files.get_key_value(candidate.as_str()))
+            .map(|(path, _)| *path)
+    }
+
+    /// The root file of the crate `file` belongs to: the owner of the nearest
+    /// `src` directory above it.
+    fn crate_root(&self, file: &str) -> Option<&'a str> {
+        let directory = file.rsplit_once('/').map_or("", |(directory, _)| directory);
+        let src = if directory == "src" || directory.ends_with("/src") {
+            directory
+        } else if let Some(at) = directory.rfind("/src/") {
+            &directory[..at + 4]
+        } else if directory.starts_with("src/") {
+            "src"
+        } else {
+            return None;
+        };
+        self.owner_of(src)
+    }
+
+    /// Whether `definition` lives in `module`.
+    fn holds(&self, module: &Module<'_>, definition: &Definition<'_>) -> bool {
+        match module {
+            Module::Named(name) => names_module(definition, name, self.crates),
+            Module::Exact(file, module_path) => {
+                definition.file == *file && definition.symbol.module_path == *module_path
+            }
+        }
+    }
+
+    /// Whether `import`, declared in `file`, is declared in `module`.
+    fn declares(&self, module: &Module<'_>, file: &str, import: &Import) -> bool {
+        match module {
+            Module::Named(name) => path_names_module(file, &import.module_path, name, self.crates),
+            Module::Exact(at, module_path) => file == *at && import.module_path == *module_path,
+        }
     }
 
     /// `name` and every name a chain of `pub use .. as ..` declarations
@@ -702,6 +842,16 @@ impl<'a> IndexView<'a> {
         }
         names
     }
+}
+
+/// A module an import's path names.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+enum Module<'q> {
+    /// Any module of this name: a crate, an inline `mod`, or a file or
+    /// directory stem.
+    Named(&'q str),
+    /// One module: the inline modules (the slice) of one file.
+    Exact(&'q str, &'q [String]),
 }
 
 /// The function `call`, written in `file`, is inside of.
