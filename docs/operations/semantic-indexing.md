@@ -86,9 +86,19 @@ could not be. Test code is marked `(test)`.
 | name only | `value.name(..)`, or `self.name(..)` when the calling type has no such method | Every method of that name: summarized per function, not listed |
 
 A qualifier that is an imported alias (`use a::Node as N; N::new()`) is read
-as the name it imports. A function's own `use` comes before its module's. An
-import whose path names only `crate`, `self`, or `super` before the item
-names no module the index can tell apart, so the call is matched by name.
+as the name it imports. A function's own `use` comes before its module's.
+
+Path keywords are read from where the `use` is declared. `crate` is the
+crate root, the `src/lib.rs` (else `src/main.rs`) above the file; `self` is
+the declaring module; `super` is the inline `mod` around it, else the file
+that declares the file's module (`a.rs` or `a/mod.rs` for `a/b.rs`, the
+crate root for a file directly in `src`). So `use super::*` in a test module
+reaches the module it tests, and `super::super` climbs twice. A file outside
+any `src` has no crate root, so `crate` there is matched by name.
+Qualified calls resolve `crate::f()` and `self::f()` the same way, but not
+`super::f()`: extraction keeps only a qualifier's last segment, so
+`super::super::f()` would look the same.
+
 A crate name (`use koteli_core::run`, `koteli_core::run()`, or
 `find_symbol koteli_core::run`) names the top level of that crate's
 `src/lib.rs`, not an inline `mod` in it.
@@ -149,7 +159,8 @@ about as large as the Rust source it indexes (5.7 MB for 5.9 MB here).
 - No name resolution: items a macro generates, trait dispatch through
   generics or `dyn`, a dependency renamed in a `Cargo.toml`
   (`alias = { package = "…" }`), a crate whose `[lib] path` is not
-  `src/lib.rs`, the `crate::` keyword before a root item, a
+  `src/lib.rs`, `#[path]` attributes and `src/bin` crate roots, a
+  qualified `super::f()`, a
   module re-export found only by the file's directory (it may also reach a
   sibling submodule's re-exports), a `use` scoped to one block of a
   function (it is taken to cover the whole function), and calls through a field
