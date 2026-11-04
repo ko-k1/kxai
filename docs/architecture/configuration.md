@@ -280,9 +280,11 @@ or profile RPCs.
 A profile may name `fallback = ["other", ...]`: other declared profiles whose
 models answer, in order, a call its provider could not serve: rate limit,
 quota, network, timeout, server error, or not ready, after the provider's own
-retries. A credential, request, or context-size error is not handed on, and
-neither is a streamed call that already sent part of its answer. A profile
-whose provider failed that way is passed over for a minute while a later one
+retries. A credential, request, or context-size error is not handed on. A
+streamed call announces each fallback as a retry notice; when part of the
+failed answer already streamed, the notice tells the reader to discard it
+(`reset_partial`), as a provider's own retry does. A profile whose provider
+failed that way is passed over for a minute while a later one
 in the chain is not; when all are, each is tried again in order. Only the
 named profiles' provider, model, and credentials are used, never their own
 `fallback`. A name that no profile declares, the profile's own, or a repeat is
