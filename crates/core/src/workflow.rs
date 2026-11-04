@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use koteli_shared::error::SystemError;
 use koteli_shared::event::FileChange;
 use koteli_shared::id::{AgentId, CommitId, SnapshotId};
-use koteli_shared::task::Task;
+use koteli_shared::task::{RiskAssessment, Task};
 
 use crate::message::WaitClock;
 use crate::validation::ValidationResult;
@@ -23,6 +23,9 @@ use crate::validation::ValidationResult;
 /// that describe each failed validation rule or condition. `is_fatal` signals whether
 /// the failure is blocking: fatal validation failures should stop downstream workflow
 /// progress, while non-fatal failures may be reported for review or recovery.
+/// `raised_risk` is the risk the change was judged at when the files it
+/// wrote added a risk factor to the task's declared one, so the next attempt
+/// runs at it too.
 #[derive(Debug, Clone)]
 pub enum WorkflowResult {
     Committed {
@@ -32,6 +35,7 @@ pub enum WorkflowResult {
     ValidationFailed {
         results: Vec<ValidationResult>,
         is_fatal: bool,
+        raised_risk: Option<RiskAssessment>,
     },
 }
 

@@ -556,9 +556,13 @@ not model quality. Run it with
   (`task_risk::assess_changes`), so a change under a directory target
   (`src/`, only a broad scope) that writes `src/auth/session.rs` or a
   migration is validated, reviewed (on its specialist checks), and gated
-  as high-risk. The daemon logs `changed files raised the task's risk`;
-  the stored task keeps its declared risk, and the delegation report's
-  risk line adds that the written files made it high-risk.
+  as high-risk. The daemon logs `changed files raised the task's risk`,
+  and the delegation report's risk line adds that the written files made
+  it high-risk. A committed change leaves the stored task at its declared
+  risk; a rejected one (review, gate, or another check) keeps the raised
+  risk on the task (`task risk raised by its rejected change`), so the
+  retry is reviewed, gated, and routed to a model at it and `task status`
+  shows it. A stored risk never drops.
   Not covered: escalation to Full Orchestrated, splitting a Single task,
   widening targets, triggers from progress or budget, and more than one
   re-plan per task.
@@ -574,9 +578,10 @@ not model quality. Run it with
   provider error, malformed answer, no criteria) never moves the
   verification state; the report calls it an independent model review, not
   verification. When `agents.toml` has a `reviewer` profile (AO7b) the review
-  runs on its provider and model, else on the implementer's (a task's
-  `low-risk`, `elevated-risk`, or `high-risk` profile when one is declared,
-  see [configuration](../architecture/configuration.md)), and its recorded
+  runs on its provider and model, else on the profile its risk routes to
+  (`low-risk`, `elevated-risk`, or `high-risk` when declared, see
+  [configuration](../architecture/configuration.md)) or the implementer's
+  model, and its recorded
   message ends `reviewed by …` naming which; a `reviewer` profile that fails
   to resolve skips the review instead of falling back. Its tokens count
   against the task's budget (AO2g, see AO2 above). The review also

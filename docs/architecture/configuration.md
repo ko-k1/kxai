@@ -314,9 +314,12 @@ the task's own profile's. A split task's sub-tasks share its risk and so its
 model, and a review without a `reviewer` profile runs on the routed model.
 Without the profile for a task's risk the task runs on its own profile, as
 before. A risk profile that cannot be built (unknown provider, missing key)
-fails the attempt rather than run the task on another model. The model that
-ran is in the task's usage (`task status`, `task cost`, the metrics by
-model).
+fails the attempt rather than run the task on another model. When a rejected
+change wrote files that raised the task's risk (a `src/` task that wrote
+`src/auth/session.rs`), the task keeps the raised risk, so its retry runs on
+that risk's profile. The model that ran is in the task's usage (`task
+status`, `task cost`, the metrics by model), and a review on a routed model
+is reported as `reviewed by profile high-risk (<model>)`.
 
 ### `tui.toml`
 

@@ -702,22 +702,21 @@ mod tests {
     struct ScriptedWorkflow {
         calls: AtomicUsize,
         task_order: StdMutex<Vec<TaskId>>,
+        /// The risk each completed attempt was handed at.
+        risks: StdMutex<Vec<koteli_shared::task::RiskLevel>>,
         results: StdMutex<VecDeque<Result<WorkflowResult, SystemError>>>,
     }
 
     impl ScriptedWorkflow {
         fn committed() -> Self {
-            Self {
-                calls: AtomicUsize::new(0),
-                task_order: StdMutex::new(Vec::new()),
-                results: StdMutex::new(VecDeque::new()),
-            }
+            Self::with_results(Vec::new())
         }
 
         fn with_results(results: Vec<Result<WorkflowResult, SystemError>>) -> Self {
             Self {
                 calls: AtomicUsize::new(0),
                 task_order: StdMutex::new(Vec::new()),
+                risks: StdMutex::new(Vec::new()),
                 results: StdMutex::new(results.into()),
             }
         }
@@ -736,6 +735,7 @@ mod tests {
         ) -> Result<WorkflowResult, SystemError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             self.task_order.lock().unwrap().push(task.id);
+            self.risks.lock().unwrap().push(task.brief.risk.level);
             self.results.lock().unwrap().pop_front().unwrap_or_else(|| {
                 Ok(WorkflowResult::Committed {
                     commit: CommitId::new(),
@@ -1066,6 +1066,7 @@ mod tests {
                     run: None,
                 }],
                 is_fatal: false,
+                raised_risk: None,
             })
         };
         let workflow = Arc::new(ScriptedWorkflow::with_results(vec![
@@ -1268,6 +1269,7 @@ mod tests {
             WorkflowResult::ValidationFailed {
                 results: vec![timed_out.clone()],
                 is_fatal: false,
+                raised_risk: None,
             },
         )]));
         let mut runtime = Runtime::new(
@@ -1361,6 +1363,7 @@ mod tests {
             WorkflowResult::ValidationFailed {
                 results: vec![review],
                 is_fatal: false,
+                raised_risk: None,
             },
         )]));
         let mut runtime = Runtime::new(
@@ -1449,6 +1452,7 @@ mod tests {
             Ok(WorkflowResult::ValidationFailed {
                 results: vec![check("TypeCheck", ValidationStatus::Failed)],
                 is_fatal: false,
+                raised_risk: None,
             }),
             Ok(WorkflowResult::Committed {
                 commit: CommitId::new(),
@@ -1480,6 +1484,56 @@ mod tests {
         assert!(snapshot.checks(TaskId::new()).is_empty());
 
         stop_runtime(&runtime_api, runtime_handle).await;
+    }
+
+    #[tokio::test]
+    async fn a_risk_a_rejected_change_raised_carries_into_the_retry_and_never_drops() {
+        use koteli_shared::task::{RiskAssessment, RiskFactor, RiskLevel};
+
+        let failed = |raised_risk: Option<RiskAssessment>| {
+            Ok(WorkflowResult::ValidationFailed {
+                results: vec![ValidationResult {
+                    check_name: "Review".into(),
+                    status: ValidationStatus::Failed,
+                    is_hard: false,
+                    message: Some("unmet".into()),
+                    run: None,
+                }],
+                is_fatal: false,
+                raised_risk,
+            })
+        };
+        let high = RiskAssessment::from_factors(vec![RiskFactor::SecuritySensitive(
+            "src/auth/session.rs".into(),
+        )]);
+        let workflow = Arc::new(ScriptedWorkflow::with_results(vec![
+            failed(Some(high.clone())),
+            // A lower re-assessment later never lowers the stored risk.
+            failed(Some(RiskAssessment::default())),
+        ]));
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            workflow.clone(),
+            Arc::new(ImmediateFactory),
+        );
+        let api = runtime.handle();
+        let mut retrying = task();
+        retrying.budget.max_retries = 2;
+        let task_id = retrying.id;
+        let handle = tokio::spawn(async move { runtime.run().await });
+
+        api.submit_task(retrying).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Merged).await;
+        let snapshot = api.snapshot().await.unwrap();
+        stop_runtime(&api, handle).await;
+
+        assert_eq!(
+            *workflow.risks.lock().unwrap(),
+            [RiskLevel::Low, RiskLevel::High, RiskLevel::High],
+            "the attempts after the raising one run at the raised risk"
+        );
+        assert_eq!(snapshot.task(task_id).unwrap().brief.risk, high);
     }
 
     #[tokio::test]
@@ -2055,6 +2109,7 @@ mod tests {
                 WorkflowResult::ValidationFailed {
                     results: failed.clone(),
                     is_fatal: false,
+                    raised_risk: None,
                 },
             )])),
             factory.clone(),
@@ -2769,6 +2824,7 @@ mod tests {
                         run: None,
                     }],
                     is_fatal: matches!(self.end, AttemptEnd::Rejected),
+                    raised_risk: None,
                 });
             }
             Ok(WorkflowResult::Committed {
@@ -3177,6 +3233,7 @@ mod tests {
                 run: None,
             }],
             is_fatal: true,
+            raised_risk: None,
         });
         let workflow = Arc::new(ScriptedWorkflow::with_results(vec![fatal_failure]));
         let event_bus = Arc::new(EventBus::new());

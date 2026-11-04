@@ -83,7 +83,9 @@ impl TransactionalWorkflowDriver {
 /// `task` with its risk re-assessed from the paths `changes` write, when
 /// they add a factor; validation (and so the review) and the completion
 /// gate then judge the change by what it wrote, not only by its targets.
-/// The stored task keeps its declared brief.
+/// A rejected change hands the raised risk back (`raised_risk`) for the
+/// runtime to keep for the next attempt; a committed one leaves the stored
+/// task's declared brief.
 fn with_changed_risk(task: &Task, changes: &[FileChange]) -> Option<Task> {
     let risk = assess_changes(task, changes.iter().map(|change| change.path.as_str()));
     if risk == task.brief.risk {
@@ -116,6 +118,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         let workspace = WorkspaceView::try_new(changes).map_err(SystemError::Repository)?;
         enforce_task_scope(task, workspace.changes(), agent_id).map_err(SystemError::Repository)?;
         let reassessed = with_changed_risk(task, workspace.changes());
+        let raised_risk = reassessed.as_ref().map(|task| task.brief.risk.clone());
         let task = reassessed.as_ref().unwrap_or(task);
         let report = self.validation.validate(&workspace, task, waits).await?;
         if !report.hashes_match(&workspace) {
@@ -131,6 +134,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
             return Ok(WorkflowResult::ValidationFailed {
                 results: report.results,
                 is_fatal,
+                raised_risk,
             });
         }
         let mut checks = report.results;
@@ -175,6 +179,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
                 return Ok(WorkflowResult::ValidationFailed {
                     results: checks,
                     is_fatal: true,
+                    raised_risk,
                 });
             }
         }
@@ -616,8 +621,9 @@ mod tests {
             TransactionalWorkflowDriver::new(repo.clone(), Arc::new(BaselineValidationPipeline))
                 .with_gate(gate.clone());
 
-        let WorkflowResult::ValidationFailed { results, is_fatal } =
-            complete(&driver, &high_risk()).await
+        let WorkflowResult::ValidationFailed {
+            results, is_fatal, ..
+        } = complete(&driver, &high_risk()).await
         else {
             panic!("a refused change does not commit");
         };
@@ -720,6 +726,36 @@ mod tests {
             1,
             "the written file made the change high-risk"
         );
+    }
+
+    #[tokio::test]
+    async fn a_rejected_change_reports_the_risk_its_files_raised() {
+        let refusing = || {
+            ScriptedGate::new(GateDecision::Refused {
+                reason: "denied".into(),
+            })
+        };
+
+        let WorkflowResult::ValidationFailed { raised_risk, .. } =
+            complete_broad(refusing(), create("src/auth/session.rs")).await
+        else {
+            panic!("the refused change is rejected");
+        };
+        let raised = raised_risk.expect("the written file raised the risk");
+        assert_eq!(raised.level, koteli_shared::task::RiskLevel::High);
+        assert!(raised.level > broad().brief.risk.level);
+
+        let driver = TransactionalWorkflowDriver::new(
+            baseline_repo().await,
+            Arc::new(BaselineValidationPipeline),
+        )
+        .with_gate(refusing());
+        let WorkflowResult::ValidationFailed { raised_risk, .. } =
+            complete(&driver, &high_risk()).await
+        else {
+            panic!("the refused change is rejected");
+        };
+        assert_eq!(raised_risk, None, "its targets already declared the risk");
     }
 
     #[tokio::test]
