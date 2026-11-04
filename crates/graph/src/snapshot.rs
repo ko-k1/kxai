@@ -7,10 +7,19 @@ use koteli_protocol::{
     GraphSnapshotResult, GraphTimelineEntry,
 };
 
+use koteli_shared::lifecycle::LifecycleState;
+
 use crate::{
     AgentGraph, AgentMetrics, GraphNode, GraphNodeState, MAX_NODE_THINKING_STEPS,
     MAX_NODE_TOOL_CALLS, SessionRoot, SessionTurns, TimelineEntry, ToolCallEntry, session_root_id,
 };
+
+/// Timeline text a stored graph keeps in all, newest cards first; older
+/// cards are stored without their timelines.
+///
+/// WHY: 256 cards of up to 256 KiB each would make a 64 MiB file for
+/// history only.
+pub const MAX_STORED_TIMELINE_BYTES: usize = 16 * 1024 * 1024;
 
 impl AgentGraph {
     /// Every card and session, as of the event before `next_cursor`.
@@ -150,6 +159,54 @@ impl AgentGraph {
         node.partial_history = false;
         node.fresh_from = detail.next_cursor;
         true
+    }
+
+    /// The graph as a daemon keeps it across a restart: every card and
+    /// session, and the timelines of the newest cards within
+    /// [`MAX_STORED_TIMELINE_BYTES`].
+    ///
+    /// Cursors are 0, since the next run's event journal starts over, and
+    /// running chat turns are left out: the stop ended them.
+    pub fn to_stored(&self) -> (GraphSnapshotResult, Vec<GraphNodeDetail>) {
+        let mut snapshot = self.snapshot(0, true);
+        for session in &mut snapshot.sessions {
+            session.running_turn = None;
+        }
+        let mut budget = MAX_STORED_TIMELINE_BYTES;
+        let mut details = Vec::new();
+        for node in self.nodes.iter().rev() {
+            let Some(left) = budget.checked_sub(node.timeline_bytes) else {
+                break;
+            };
+            budget = left;
+            details.extend(self.node_detail(&node.id, 0));
+        }
+        details.reverse();
+        (snapshot, details)
+    }
+
+    /// The graph a daemon stored before its last stop ([`Self::to_stored`]).
+    /// Cards without a stored timeline keep a partial history. Their agents
+    /// are gone, so a card still running settles as failed and its lifecycle
+    /// as cancelled.
+    pub fn from_stored(snapshot: &GraphSnapshotResult, details: &[GraphNodeDetail]) -> Self {
+        let mut graph = Self::from_snapshot(snapshot);
+        for detail in details {
+            graph.load_detail(detail);
+        }
+        for node in &mut graph.nodes {
+            if !node.is_settled() {
+                node.state = GraphNodeState::Failed;
+                node.push_timeline(TimelineEntry::Settled { failed: true });
+            }
+            if node
+                .lifecycle
+                .is_some_and(|state| !state.is_terminal() && state != LifecycleState::Failed)
+            {
+                node.lifecycle = Some(LifecycleState::Cancelled);
+            }
+        }
+        graph
     }
 
     fn wire_sessions(&self) -> Vec<GraphSession> {
@@ -573,5 +630,98 @@ mod tests {
             },
             ..detail
         }));
+    }
+
+    #[test]
+    fn a_stored_graph_comes_back_settled_with_its_timelines_and_finished_turns() {
+        use koteli_shared::lifecycle::LifecycleState;
+
+        let mut graph = AgentGraph::new();
+        let (done_task, running_task, session) = (TaskId::new(), TaskId::new(), Uuid::now_v7());
+        let (done, running) = (AgentId::new(), AgentId::new());
+        graph.add_node(done, None, "implement", &format!("task-{done_task}"));
+        graph.add_message(done, AgentMessageRole::Task, "task: edit src/lib.rs");
+        graph.add_thinking_step(done, "reading the file");
+        graph.apply(&Event::TaskCompleted(done_task, Ok(())));
+        graph.add_node(
+            running,
+            Some(done),
+            "implement",
+            &format!("task-{running_task}"),
+        );
+        graph.add_thinking_step(running, "still at it");
+        graph.apply(&Event::AgentLifecycleChanged {
+            id: running,
+            task_id: running_task,
+            from: LifecycleState::Ready,
+            to: LifecycleState::Running,
+        });
+        graph.apply(&Event::ChatTurnStarted {
+            session: session.to_string(),
+            turn_id: "turn-1".into(),
+        });
+
+        let (snapshot, details) = graph.to_stored();
+        assert_eq!(snapshot.next_cursor, 0);
+        assert!(details.iter().all(|detail| detail.next_cursor == 0));
+        assert!(
+            snapshot.sessions.iter().all(|s| s.running_turn.is_none()),
+            "the stop ended the turn"
+        );
+        let restored = AgentGraph::from_stored(&snapshot, &details);
+
+        let node = |id: AgentId| restored.node(&id.to_string()).unwrap();
+        assert_eq!(node(done).state, GraphNodeState::Completed);
+        assert_eq!(node(done).thinking_steps, ["reading the file"]);
+        assert!(!node(done).history_partial());
+        assert_eq!(node(running).state, GraphNodeState::Failed);
+        assert_eq!(node(running).lifecycle, Some(LifecycleState::Cancelled));
+        assert_eq!(node(running).parent_id, Some(done.to_string()));
+        assert!(
+            restored
+                .root(&session_root_id(&session.to_string()))
+                .is_none_or(|root| !root.turn_running)
+        );
+    }
+
+    #[test]
+    fn only_the_newest_timelines_within_the_budget_are_stored() {
+        let mut graph = AgentGraph::new();
+        let task = format!("task-{}", TaskId::new());
+        let (old, new) = (AgentId::new(), AgentId::new());
+        let large = "x".repeat(200 * 1024);
+        for agent in [old, new] {
+            graph.add_node(agent, None, "implement", &task);
+        }
+        // WHY so many cards: each holds at most 256 KiB, and the budget is
+        // 16 MiB, so only enough of them overflow it.
+        let filler: Vec<AgentId> = (0..90).map(|_| AgentId::new()).collect();
+        for agent in &filler {
+            graph.add_node(*agent, None, "implement", &task);
+            graph.add_thinking_step(*agent, &large);
+        }
+        graph.add_thinking_step(old, &large);
+        graph.add_thinking_step(new, "small");
+
+        let (snapshot, details) = graph.to_stored();
+
+        assert_eq!(snapshot.nodes.len(), 92, "every card is stored");
+        let stored: Vec<&str> = details
+            .iter()
+            .map(|detail| detail.card.id.as_str())
+            .collect();
+        assert!(stored.contains(&filler[89].to_string().as_str()));
+        assert!(
+            !stored.contains(&old.to_string().as_str()),
+            "the oldest goes without"
+        );
+        let restored = AgentGraph::from_stored(&snapshot, &details);
+        assert!(restored.node(&old.to_string()).unwrap().history_partial());
+        assert!(
+            !restored
+                .node(&filler[89].to_string())
+                .unwrap()
+                .history_partial()
+        );
     }
 }

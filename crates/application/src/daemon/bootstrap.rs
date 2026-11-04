@@ -382,7 +382,13 @@ pub async fn bootstrap_daemon_runtime(
         ),
         None => chat,
     };
-    let application = Arc::new(DaemonApplication::new(
+    // WHY only with `execution_home`: only the real daemon writes under the
+    // user's home.
+    let graph_store = config
+        .execution_home
+        .as_ref()
+        .map(|home| project_runtime_dir(home, &config.project_root).join(AGENT_GRAPH_FILE));
+    let application = DaemonApplication::new(
         runtime_handle,
         events,
         provider_health,
@@ -398,7 +404,11 @@ pub async fn bootstrap_daemon_runtime(
             auto_compact_threshold: config.auto_compact_threshold,
         },
         chat,
-    ));
+    );
+    let application = Arc::new(match graph_store {
+        Some(path) => application.with_graph_store(path),
+        None => application,
+    });
 
     // WHY last: only a daemon that started owns graphs to close, so no
     // warm-up outlives a failed bootstrap. Detached, since it must not delay
@@ -540,6 +550,9 @@ fn code_graph_of(config: &ResolvedDaemonConfig, root: &Path) -> CodeGraphService
 
 /// The code graph's file in a project's runtime directory.
 const CODE_GRAPH_CACHE: &str = "code-graph.json";
+
+/// The agent graph's file in a project's runtime directory.
+const AGENT_GRAPH_FILE: &str = "agent-graph.json";
 
 /// Say how many agents a previous run left unfinished. They are kept:
 /// recovering them is a later slice (ADR-0014, S7), and nothing here may

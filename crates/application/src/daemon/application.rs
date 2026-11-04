@@ -57,7 +57,7 @@ impl DaemonApplication {
             .with_resumes(behaviors.resumes())
             .with_prices(status.prices.clone());
         Self {
-            graph: GraphService::start(events.clone(), tasks.clone()),
+            graph: GraphService::start(events.clone(), tasks.clone(), None),
             tasks,
             agents: AgentService::new(runtime.clone(), behaviors.clone()),
             chat,
@@ -69,6 +69,16 @@ impl DaemonApplication {
             status,
             started_at: Instant::now(),
         }
+    }
+
+    /// Keep the agent graph between daemon runs at `path`: start from the
+    /// graph stored there, and store it again at shutdown.
+    ///
+    /// WHY a fresh service: the graph is loaded before its fold starts, so
+    /// this replaces the one `new` started, before anything has read it.
+    pub(crate) fn with_graph_store(mut self, path: PathBuf) -> Self {
+        self.graph = GraphService::start(self.events.clone(), self.tasks.clone(), Some(path));
+        self
     }
 
     pub fn tasks(&self) -> &TaskService {
@@ -139,6 +149,10 @@ impl DaemonApplication {
         self.runtime
             .shutdown()
             .await
-            .map_err(|error| map_runtime_error("shut down runtime", error))
+            .map_err(|error| map_runtime_error("shut down runtime", error))?;
+        // WHY after the runtime: its stop settles the agents it cancels, and
+        // the graph keeps them settled.
+        self.graph.save().await;
+        Ok(())
     }
 }

@@ -3,15 +3,17 @@
 //! graph whenever it connects instead of rebuilding it from the bounded
 //! event journal.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use koteli_graph::AgentGraph;
 use koteli_protocol::{GraphNodeDetail, GraphSnapshotResult};
 use koteli_shared::id::AgentId;
+use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use tracing::warn;
+use tracing::{info, warn};
 
 use super::{
     DaemonApplicationError, EventService, EventServiceError, EventStreamFilter, TaskService,
@@ -19,6 +21,23 @@ use super::{
 
 /// How long a node request waits for the graph to reach its `min_cursor`.
 const MIN_CURSOR_WAIT: Duration = Duration::from_secs(2);
+
+/// How long a save waits for the graph to fold the events published before
+/// it, such as the stop's own cancellations.
+const SAVE_FOLD_WAIT: Duration = Duration::from_secs(1);
+
+/// The stored graph's layout version.
+const STORED_GRAPH_VERSION: u32 = 1;
+
+/// The graph as a daemon keeps it between runs ([`AgentGraph::to_stored`]):
+/// history only, so a file that cannot be read is ignored, never migrated.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredGraph {
+    version: u32,
+    snapshot: GraphSnapshotResult,
+    details: Vec<GraphNodeDetail>,
+}
 
 /// The graph and how far into the event stream it reaches.
 #[derive(Default)]
@@ -35,24 +54,66 @@ pub struct GraphService {
     /// [`Folded::next_cursor`], for requests that wait for it.
     folded_to: watch::Receiver<u64>,
     tasks: TaskService,
+    events: EventService,
+    /// Where the graph is kept between daemon runs, when it is.
+    store: Option<PathBuf>,
     fold: JoinHandle<()>,
 }
 
 impl GraphService {
-    /// Starts folding every event from the oldest the journal keeps; the
-    /// fold stops when the service is dropped.
-    pub(crate) fn start(events: EventService, tasks: TaskService) -> Self {
+    /// Starts folding every event from the oldest the journal keeps, on top
+    /// of the graph stored at `store` by the previous run, when there is
+    /// one; the fold stops when the service is dropped.
+    pub(crate) fn start(events: EventService, tasks: TaskService, store: Option<PathBuf>) -> Self {
+        let graph = store.as_deref().and_then(load_graph).unwrap_or_default();
         let folded = Arc::new(Mutex::new(Folded {
+            graph,
             complete: true,
             ..Folded::default()
         }));
         let (folded_tx, folded_to) = watch::channel(0);
-        let fold = tokio::spawn(fold_events(events, folded.clone(), folded_tx));
+        let fold = tokio::spawn(fold_events(events.clone(), folded.clone(), folded_tx));
         Self {
             folded,
             folded_to,
             tasks,
+            events,
+            store,
             fold,
+        }
+    }
+
+    /// Keep the graph for the next daemon run, once it has folded the events
+    /// published so far (waiting at most a second).
+    ///
+    /// WHY only at shutdown: the graph changes with every event, and a
+    /// daemon that is killed instead loses only this history.
+    pub async fn save(&self) {
+        let Some(path) = self.store.clone() else {
+            return;
+        };
+        let head = self.events.next_cursor().await;
+        let mut folded_to = self.folded_to.clone();
+        let _ = tokio::time::timeout(SAVE_FOLD_WAIT, folded_to.wait_for(|cursor| *cursor >= head))
+            .await;
+        let (snapshot, details) = self.lock().graph.to_stored();
+        let stored = StoredGraph {
+            version: STORED_GRAPH_VERSION,
+            snapshot,
+            details,
+        };
+        let shown = path.display().to_string();
+        let written = match serde_json::to_vec(&stored) {
+            Ok(bytes) => {
+                tokio::task::spawn_blocking(move || crate::atomic_file::write(&path, &bytes))
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|written| written.map_err(|error| error.to_string()))
+            }
+            Err(error) => Err(error.to_string()),
+        };
+        if let Err(error) = written {
+            warn!(graph = %shown, %error, "the agent graph could not be stored");
         }
     }
 
@@ -163,6 +224,46 @@ async fn fold_events(
     }
 }
 
+/// The graph the previous run stored at `path`, or none when there is none
+/// or it cannot be used.
+fn load_graph(path: &Path) -> Option<AgentGraph> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            warn!(graph = %path.display(), %error, "the stored agent graph is ignored");
+            return None;
+        }
+    };
+    #[derive(Deserialize)]
+    struct Version {
+        version: u32,
+    }
+    let usable = serde_json::from_slice::<Version>(&bytes)
+        .map_err(|error| error.to_string())
+        .and_then(|found| {
+            if found.version == STORED_GRAPH_VERSION {
+                serde_json::from_slice::<StoredGraph>(&bytes).map_err(|error| error.to_string())
+            } else {
+                Err(format!(
+                    "version {} is not {STORED_GRAPH_VERSION}",
+                    found.version
+                ))
+            }
+        });
+    match usable {
+        Ok(stored) => {
+            let graph = AgentGraph::from_stored(&stored.snapshot, &stored.details);
+            info!(graph = %path.display(), cards = graph.nodes.len(), "agent graph restored");
+            Some(graph)
+        }
+        Err(error) => {
+            warn!(graph = %path.display(), %error, "the stored agent graph is ignored");
+            None
+        }
+    }
+}
+
 fn mark_incomplete(folded: &Mutex<Folded>) {
     folded
         .lock()
@@ -206,6 +307,7 @@ mod tests {
         GraphService::start(
             EventService::new(bus.clone()),
             TaskService::with_runtime(Arc::new(NoTasks)),
+            None,
         )
     }
 
@@ -366,10 +468,82 @@ mod tests {
     async fn the_fold_is_not_counted_as_a_client_subscriber() {
         let bus = Arc::new(EventBus::with_retention(8));
         let events = EventService::new(bus.clone());
-        let graph =
-            GraphService::start(events.clone(), TaskService::with_runtime(Arc::new(NoTasks)));
+        let graph = GraphService::start(
+            events.clone(),
+            TaskService::with_runtime(Arc::new(NoTasks)),
+            None,
+        );
         publish(&bus, spawned(AgentId::new(), TaskId::new())).await;
         snapshot_at(&graph, 1).await;
         assert_eq!(events.active_subscriber_count(), 0);
+    }
+
+    fn stored_service(bus: &Arc<EventBus>, store: &Path) -> GraphService {
+        GraphService::start(
+            EventService::new(bus.clone()),
+            TaskService::with_runtime(Arc::new(NoTasks)),
+            Some(store.to_path_buf()),
+        )
+    }
+
+    #[tokio::test]
+    async fn the_next_run_starts_from_the_stored_graph_with_its_agents_settled() {
+        let home = tempfile::tempdir().unwrap();
+        let store = home.path().join("runtime/p/agent-graph.json");
+        let bus = Arc::new(EventBus::with_retention(64));
+        let graph = stored_service(&bus, &store);
+        let (agent, task) = (AgentId::new(), TaskId::new());
+        publish(&bus, spawned(agent, task)).await;
+        publish(
+            &bus,
+            Event::AgentNodeThinking {
+                id: agent,
+                task_id: task,
+                step: "reading".into(),
+            },
+        )
+        .await;
+
+        // WHY no wait first: the save itself waits for the fold to catch up.
+        graph.save().await;
+        drop(graph);
+        let next_bus = Arc::new(EventBus::with_retention(64));
+        let restarted = stored_service(&next_bus, &store);
+
+        let snapshot = restarted.snapshot().await.unwrap();
+        let [card] = snapshot.nodes.as_slice() else {
+            panic!("{:?}", snapshot.nodes)
+        };
+        assert_eq!(card.id, agent.to_string());
+        assert_eq!(card.state, koteli_protocol::GraphNodeState::Failed);
+        let detail = restarted.node(&agent.to_string(), None).await.unwrap();
+        assert!(detail.timeline.iter().any(|entry| matches!(
+            entry,
+            koteli_protocol::GraphTimelineEntry::Thinking { text } if text == "reading"
+        )));
+        publish(&next_bus, spawned(AgentId::new(), TaskId::new())).await;
+        assert_eq!(
+            snapshot_at(&restarted, 1).await.nodes.len(),
+            2,
+            "the new run's agents join the stored ones"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stored_graph_of_another_version_or_damaged_is_ignored() {
+        for stored in [
+            r#"{"version":2,"snapshot":{},"details":[]}"#,
+            "not json",
+            r#"{"version":1,"snapshot":{"next_cursor":0},"details":[]}"#,
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let store = home.path().join("agent-graph.json");
+            std::fs::write(&store, stored).unwrap();
+            let bus = Arc::new(EventBus::with_retention(8));
+
+            let graph = stored_service(&bus, &store);
+
+            assert!(graph.snapshot().await.unwrap().nodes.is_empty(), "{stored}");
+        }
     }
 }

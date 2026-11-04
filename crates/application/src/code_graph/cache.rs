@@ -8,7 +8,6 @@
 //! version is ignored and rebuilt from the sources, never migrated.
 
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::Path;
 
 use koteli_semantic::{CodeIndex, EXTRACTION_VERSION, FileStamp, FileSymbols};
@@ -100,25 +99,6 @@ pub(crate) fn encode(index: &CodeIndex) -> Result<Vec<u8>, CacheError> {
 }
 
 /// Replace the file at `path` with `bytes`, whole or not at all.
-///
-/// WHY a sibling temp file and a rename: a daemon killed mid-write must
-/// leave the old cache or the new one, never half of one.
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> Result<(), CacheError> {
-    let directory = path
-        .parent()
-        .ok_or_else(|| std::io::Error::other("the cache path has no directory"))?;
-    std::fs::create_dir_all(directory)?;
-    // WHY unique: the graph saves one at a time, but a second daemon on the
-    // same project may save at once.
-    let temporary = path.with_extension(format!("tmp-{}", std::process::id()));
-    let written = std::fs::File::create(&temporary).and_then(|mut file| {
-        file.write_all(bytes)?;
-        file.sync_all()
-    });
-    written
-        .and_then(|()| std::fs::rename(&temporary, path))
-        .inspect_err(|_| {
-            let _ = std::fs::remove_file(&temporary);
-        })?;
-    Ok(())
+    Ok(crate::atomic_file::write(path, bytes)?)
 }
