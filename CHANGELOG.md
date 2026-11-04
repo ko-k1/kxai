@@ -63,6 +63,11 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Qualified calls keep their whole path in the code graph**: extraction records every segment of a
+  qualified call's qualifier, so `super::f()` and `super::super::f()` reach the module each names,
+  and a path that starts with a crate name or `crate`/`self`/`super` (`koteli_core::repo::fetch`,
+  `crate::repo::fetch`, in imports, re-exports, and calls) matches modules only inside that crate.
+  `EXTRACTION_VERSION` is 4, so a stored `code-graph.json` is rebuilt once.
 - **The code graph reads `crate`, `self`, and `super` in imports**: each keyword resolves from where its
   `use` is declared (the crate root, the declaring module, the module around it, climbing per
   `super`), so `use super::*` in a test module and `use crate::run` reach the module they name

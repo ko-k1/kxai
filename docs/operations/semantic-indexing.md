@@ -29,7 +29,9 @@ tree-sitter and extracts:
   inline-module path, visibility, first and last line, and whether it is test
   code;
 - **call sites:** plain, qualified, `self`, and other method calls, plus
-  macro invocations. Each carries its line and the function it is written in;
+  macro invocations. Each carries its line and the function it is written in,
+  and a qualified call its whole qualifier path (`a::b` for `a::b::f()`,
+  none when the qualifier is generic);
 - **imports:** each name a `use` declaration brings into scope, with its full
   path and where it applies: the module it is declared in, or the function
   whose body holds it, and its visibility. Groups, `self`, and `as` aliases
@@ -95,9 +97,13 @@ that declares the file's module (`a.rs` or `a/mod.rs` for `a/b.rs`, the
 crate root for a file directly in `src`). So `use super::*` in a test module
 reaches the module it tests, and `super::super` climbs twice. A file outside
 any `src` has no crate root, so `crate` there is matched by name.
-Qualified calls resolve `crate::f()` and `self::f()` the same way, but not
-`super::f()`: extraction keeps only a qualifier's last segment, so
-`super::super::f()` would look the same.
+Qualified calls of keywords alone (`crate::f()`, `self::f()`, `super::f()`,
+`super::super::f()`) resolve the same way.
+
+A path that starts with a crate name or a path keyword stays in that crate:
+`koteli_core::repo::fetch` and `crate::repo::fetch` (in an import, a
+re-export, or a qualified call) match a module `repo` only under that
+crate's `src/`, while a bare `repo::fetch()` may still be any crate's.
 
 A crate name (`use koteli_core::run`, `koteli_core::run()`, or
 `find_symbol koteli_core::run`) names the top level of that crate's
@@ -145,7 +151,7 @@ through a synced temporary sibling and a rename. Daemons without a koteli
 home (tests, `koteli-cli chat`) keep nothing.
 
 The file is JSON with two versions, `version` (its layout, 1) and
-`extraction_version` (`koteli_semantic::EXTRACTION_VERSION`, 3), and per
+`extraction_version` (`koteli_semantic::EXTRACTION_VERSION`, 4), and per
 path a `stamp` (`len`, `modified` in nanoseconds) and the extracted
 `symbols`. It is derived data: a file that is missing, unreadable, or of
 another version is logged, ignored, and rebuilt from the sources. There is
@@ -160,7 +166,6 @@ about as large as the Rust source it indexes (5.7 MB for 5.9 MB here).
   generics or `dyn`, a dependency renamed in a `Cargo.toml`
   (`alias = { package = "…" }`), a crate whose `[lib] path` is not
   `src/lib.rs`, `#[path]` attributes and `src/bin` crate roots, a
-  qualified `super::f()`, a
   module re-export found only by the file's directory (it may also reach a
   sibling submodule's re-exports), a `use` scoped to one block of a
   function (it is taken to cover the whole function), and calls through a field

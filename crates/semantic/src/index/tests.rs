@@ -1050,3 +1050,126 @@ fn callers_are_found_through_path_keywords() {
         ]
     );
 }
+
+#[test]
+fn a_qualified_call_through_super_climbs_as_many_modules_as_it_names() {
+    let index = index_of(&[
+        ("src/lib.rs", "pub mod a;\npub fn go() {}\n"),
+        (
+            "src/a.rs",
+            r#"pub fn go() {}
+mod b {
+    pub fn go() {}
+    fn one() { super::go(); }
+    mod c {
+        fn two() { super::super::go(); }
+        fn three() { super::go(); }
+        fn four() { self::go(); }
+    }
+}
+"#,
+        ),
+    ]);
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+    // Every `go` is in one of two files, so its inline modules tell them apart.
+    let reached = |query: &str| -> Vec<(String, &'static str, usize)> {
+        view.call_graph(only(&view, query, "src/a.rs"), Direction::Callees, 1, 50)
+            .nodes
+            .iter()
+            .map(|node| {
+                (
+                    format!(
+                        "{}::{}",
+                        node.symbol.file,
+                        node.symbol.symbol.module_path.join("::")
+                    ),
+                    node.provenance.describe(),
+                    node.candidates,
+                )
+            })
+            .collect()
+    };
+
+    assert_eq!(reached("one"), [("src/a.rs::".into(), "qualified", 1)]);
+    assert_eq!(reached("two"), [("src/a.rs::".into(), "qualified", 1)]);
+    assert_eq!(reached("three"), [("src/a.rs::b".into(), "qualified", 1)]);
+    assert!(
+        reached("four")
+            .iter()
+            .all(|(_, provenance, _)| *provenance == "qualified"),
+        "`c` defines no `go`, so `self::go()` falls back to the qualifier's name"
+    );
+}
+
+#[test]
+fn a_path_from_a_crate_name_or_keyword_stays_in_that_crate() {
+    let mut index = index_of(&[
+        (
+            "crates/core/src/lib.rs",
+            "pub mod api;\npub mod repo;\npub mod user;\n",
+        ),
+        ("crates/core/src/api.rs", "pub use crate::repo::fetch;\n"),
+        ("crates/core/src/repo.rs", "pub fn fetch() {}\n"),
+        (
+            "crates/core/src/user.rs",
+            "use crate::repo::fetch;\nfn inside() { fetch(); }\nfn inside_qualified() { crate::repo::fetch(); }\n",
+        ),
+        ("crates/other/src/lib.rs", "pub mod api;\npub mod repo;\n"),
+        ("crates/other/src/api.rs", "pub use crate::repo::fetch;\n"),
+        ("crates/other/src/repo.rs", "pub fn fetch() {}\n"),
+        (
+            "crates/app/src/via.rs",
+            "use koteli_core::api::fetch;\nfn through_api() { fetch(); }\n",
+        ),
+        (
+            "crates/app/src/main.rs",
+            r#"use koteli_core::repo::fetch;
+fn imported() { fetch(); }
+fn qualified() { koteli_core::repo::fetch(); }
+fn unscoped() { repo::fetch(); }
+"#,
+        ),
+    ]);
+    index.set_crates(BTreeMap::from([
+        ("koteli_core".into(), "crates/core/src/lib.rs".into()),
+        ("koteli_other".into(), "crates/other/src/lib.rs".into()),
+    ]));
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+    let core = || ("fetch @ crates/core/src/repo.rs".to_owned(), 1, 1);
+    let with = |provenance: &'static str| {
+        let (name, candidates, sites) = core();
+        [(name, provenance, candidates, sites)]
+    };
+
+    assert_eq!(
+        callees(&view, "imported", "crates/app/src/main.rs"),
+        with("import")
+    );
+    assert_eq!(
+        callees(&view, "qualified", "crates/app/src/main.rs"),
+        with("qualified")
+    );
+    assert_eq!(
+        callees(&view, "through_api", "crates/app/src/via.rs"),
+        with("import"),
+        "only core's `api` re-exports are followed, and from there core's `repo`"
+    );
+    assert_eq!(
+        callees(&view, "inside", "crates/core/src/user.rs"),
+        with("import")
+    );
+    assert_eq!(
+        callees(&view, "inside_qualified", "crates/core/src/user.rs"),
+        with("qualified")
+    );
+    assert_eq!(
+        callees(&view, "unscoped", "crates/app/src/main.rs"),
+        [
+            ("fetch @ crates/core/src/repo.rs".into(), "qualified", 2, 1),
+            ("fetch @ crates/other/src/repo.rs".into(), "qualified", 2, 1),
+        ],
+        "a path from a bare module name may be any crate's"
+    );
+}

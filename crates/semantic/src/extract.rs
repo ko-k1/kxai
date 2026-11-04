@@ -17,7 +17,7 @@ use crate::symbols::{CallKind, CallSite, FileSymbols, Import, Symbol, SymbolKind
 ///
 /// WHY: a stored index is trusted while a file's stamp is unchanged, so only
 /// this tells it that its symbols came from an older extraction.
-pub const EXTRACTION_VERSION: u32 = 3;
+pub const EXTRACTION_VERSION: u32 = 4;
 
 /// Longest name kept from the source, in characters.
 ///
@@ -218,18 +218,18 @@ fn visit(node: Node<'_>, scope: &Scope, source: &str, out: &mut FileSymbols) -> 
             } else if kind == "use_declaration" {
                 record_imports(out, scope, node, source);
             } else if kind == "call_expression" {
-                if let Some((name, call)) = node
+                if let Some((name, call, path)) = node
                     .child_by_field_name("function")
                     .and_then(|target| call_target(target, scope, source))
                 {
-                    record_call(out, scope, name, call, node);
+                    record_call(out, scope, name, call, path, node);
                 }
             } else if kind == "macro_invocation"
                 && let Some(name) = node
                     .child_by_field_name("macro")
                     .and_then(|target| last_segment(target, source))
             {
-                record_call(out, scope, name, CallKind::Macro, node);
+                record_call(out, scope, name, CallKind::Macro, Vec::new(), node);
             }
             None
         }
@@ -319,12 +319,20 @@ fn is_cfg_test(attribute: &str) -> bool {
     attribute.replace(' ', "") == "cfg(test)"
 }
 
-fn record_call(out: &mut FileSymbols, scope: &Scope, name: String, kind: CallKind, node: Node<'_>) {
+fn record_call(
+    out: &mut FileSymbols,
+    scope: &Scope,
+    name: String,
+    kind: CallKind,
+    path: Vec<String>,
+    node: Node<'_>,
+) {
     out.calls.push(CallSite {
         name,
         kind,
         line: node.start_position().row + 1,
         caller: scope.function,
+        path,
     });
 }
 
@@ -441,32 +449,43 @@ fn path_segments(path: Node<'_>, source: &str) -> Option<Vec<String>> {
     Some(segments)
 }
 
-/// The name a call expression calls, and how it names it.
-fn call_target(target: Node<'_>, scope: &Scope, source: &str) -> Option<(String, CallKind)> {
+/// The name a call expression calls, how it names it, and a qualified
+/// call's whole qualifier ([`CallSite::path`]).
+fn call_target(
+    target: Node<'_>,
+    scope: &Scope,
+    source: &str,
+) -> Option<(String, CallKind, Vec<String>)> {
     // A turbofish (`name::<T>(..)`) wraps the real target once.
     let target = if target.kind() == "generic_function" {
         target.child_by_field_name("function")?
     } else {
         target
     };
+    let in_self = |segment: String| {
+        if segment == "Self" {
+            scope.self_type.clone().unwrap_or(segment)
+        } else {
+            segment
+        }
+    };
     match target.kind() {
-        "identifier" => Some((identifier(target, source)?, CallKind::Plain)),
+        "identifier" => Some((identifier(target, source)?, CallKind::Plain, Vec::new())),
         "scoped_identifier" => {
             let name = field_name(target, "name", source)?;
-            let kind = match target.child_by_field_name("path") {
+            let (kind, segments) = match target.child_by_field_name("path") {
                 Some(path) => {
-                    let qualifier = last_segment(path, source)?;
-                    let qualifier = if qualifier == "Self" {
-                        scope.self_type.clone().unwrap_or(qualifier)
-                    } else {
-                        qualifier
-                    };
-                    CallKind::Qualified(qualifier)
+                    let qualifier = in_self(last_segment(path, source)?);
+                    let segments = path_segments(path, source)
+                        .filter(|segments| segments.len() <= MAX_IMPORT_SEGMENTS)
+                        .map(|segments| segments.into_iter().map(in_self).collect())
+                        .unwrap_or_default();
+                    (CallKind::Qualified(qualifier), segments)
                 }
                 // `::name(..)`: a path from the crate root with no segment.
-                None => CallKind::Plain,
+                None => (CallKind::Plain, Vec::new()),
             };
-            Some((name, kind))
+            Some((name, kind, segments))
         }
         "field_expression" => {
             let name = field_name(target, "field", source)?;
@@ -480,6 +499,7 @@ fn call_target(target: Node<'_>, scope: &Scope, source: &str) -> Option<(String,
                 } else {
                     CallKind::Method
                 },
+                Vec::new(),
             ))
         }
         _ => None,
