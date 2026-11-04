@@ -315,6 +315,9 @@ pub struct Runtime {
     agent_mailboxes: Arc<RwLock<HashMap<AgentId, mpsc::Sender<Message>>>>,
     task_started_at: HashMap<TaskId, Instant>,
     committing_tasks: HashSet<TaskId>,
+    /// Tasks whose next attempt continues the last one, kept with its
+    /// checkpoint: its change failed only because files it read changed.
+    continuing: HashSet<TaskId>,
     agent_tasks: JoinSet<()>,
     workflow_tasks: JoinSet<()>,
 }
@@ -2421,6 +2424,104 @@ mod tests {
                 AttemptOutcome::Failed(kind)
             );
         }
+    }
+
+    /// Completes at once, recording for each attempt whether it was created
+    /// or continued, and whether the task's checkpoint was there then.
+    struct ContinuingFactory {
+        checkpoints: Arc<SeededCheckpoints>,
+        attempts: StdMutex<Vec<(&'static str, bool)>>,
+    }
+
+    impl ContinuingFactory {
+        fn record(
+            &self,
+            how: &'static str,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Box<dyn AgentBehavior> {
+            let kept = self.checkpoints.0.lock().unwrap().contains(&task.id);
+            self.attempts.lock().unwrap().push((how, kept));
+            Box::new(ImmediateBehavior {
+                task_id: task.id,
+                agent_id,
+                reasoning: "done".into(),
+            })
+        }
+    }
+
+    #[async_trait]
+    impl BehaviorFactory for ContinuingFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            Ok(self.record("create", task, agent_id))
+        }
+
+        async fn continue_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            Ok(self.record("continue", task, agent_id))
+        }
+    }
+
+    fn failing(checks: &[&str]) -> Result<WorkflowResult, SystemError> {
+        Ok(WorkflowResult::ValidationFailed {
+            results: checks
+                .iter()
+                .map(|name| ValidationResult {
+                    check_name: (*name).into(),
+                    status: ValidationStatus::Failed,
+                    is_hard: true,
+                    message: None,
+                    run: None,
+                })
+                .chain([ValidationResult::passed("UTF-8", true)])
+                .collect(),
+            is_fatal: false,
+            raised_risk: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn only_a_change_whose_reads_went_stale_continues_its_attempt() {
+        use crate::workflow::READS_CHECK;
+        let checkpoints = Arc::new(SeededCheckpoints::default());
+        let factory = Arc::new(ContinuingFactory {
+            checkpoints: checkpoints.clone(),
+            attempts: StdMutex::new(Vec::new()),
+        });
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::with_results(vec![
+                failing(&[READS_CHECK]),
+                failing(&[READS_CHECK, "TypeCheck"]),
+            ])),
+            factory.clone(),
+        )
+        .with_checkpoint_store(checkpoints.clone());
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let task = task();
+        // As the first attempt's worker saved it.
+        checkpoints.0.lock().unwrap().insert(task.id);
+
+        api.submit_task(task.clone()).await.unwrap();
+        wait_for_state(&api, task.id, TaskState::Merged).await;
+        stop_runtime(&api, handle).await;
+
+        let attempts = factory.attempts.lock().unwrap().clone();
+        assert_eq!(attempts.len(), 3);
+        assert_eq!(attempts[1], ("continue", true));
+        assert_eq!(
+            attempts[2].0, "create",
+            "a change that also failed another check starts over"
+        );
     }
 
     #[tokio::test]

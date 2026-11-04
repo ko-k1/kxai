@@ -3,6 +3,7 @@
 use super::*;
 use crate::agent::ChangeCheckUse;
 use crate::verification::assess;
+use crate::workflow::READS_CHECK;
 use koteli_shared::task::RiskAssessment;
 
 impl Runtime {
@@ -58,6 +59,16 @@ impl Runtime {
                     }) => {
                         if let Some(risk) = raised_risk {
                             self.raise_risk(task_id, risk).await;
+                        }
+                        // WHY only then: what the attempt did still stands
+                        // when nothing failed but its reads going stale, so
+                        // its next attempt may pick up from it.
+                        let failed = || results.iter().filter(|result| result.is_failed());
+                        if !is_fatal
+                            && failed().next().is_some()
+                            && failed().all(|result| result.check_name == READS_CHECK)
+                        {
+                            self.continuing.insert(task_id);
                         }
                         let reasons = results
                             .iter()
@@ -330,6 +341,7 @@ impl Runtime {
         agent_id: Option<AgentId>,
         failure: SystemError,
     ) -> Result<(), SystemError> {
+        let continuing = self.continuing.remove(&task_id);
         if self.task_state(task_id).await == Some(TaskState::Cancelled) {
             self.remove_agents_for_task(task_id).await;
             return Ok(());
@@ -391,9 +403,14 @@ impl Runtime {
             }
 
             self.end_attempt(task_id, AttemptOutcome::Retried).await;
-            // WHY: the next attempt starts over with the checks' feedback; a
-            // stop before its first turn must not resume the rejected one.
-            self.discard_checkpoint(task_id).await;
+            if continuing {
+                self.continuing.insert(task_id);
+            } else {
+                // WHY: the next attempt starts over with the checks'
+                // feedback; a stop before its first turn must not resume the
+                // rejected one.
+                self.discard_checkpoint(task_id).await;
+            }
             info!(
                 task = %task_id,
                 attempt,

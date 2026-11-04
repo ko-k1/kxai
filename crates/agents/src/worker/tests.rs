@@ -1627,6 +1627,72 @@ async fn a_resumed_worker_continues_the_conversation_and_keeps_the_restored_edit
 }
 
 #[tokio::test]
+async fn a_worker_continuing_after_stale_reads_is_told_what_to_read_again() {
+    use koteli_core::execution::{CHECKPOINT_VERSION, WorkerCheckpoint};
+    use koteli_core::tool::ChatMessage;
+
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    let mut task = task("src/lib.rs");
+    task.retry_feedback = vec![
+        "an older attempt's feedback".into(),
+        "reads_unchanged: files this attempt read changed: src/api.rs".into(),
+    ];
+    let checkpoint = WorkerCheckpoint {
+        checkpoint_version: CHECKPOINT_VERSION,
+        task_id: task.id,
+        saved_at: Utc::now(),
+        turns: 2,
+        tokens_spent: 5,
+        messages: vec![ChatMessage::user("the earlier prompt")],
+        files: Vec::new(),
+        handed_off: Vec::new(),
+        disputes: None,
+    };
+    let backend = Arc::new(ScriptedBackend::new(vec![response("done", 2, vec![])]));
+    let agent_id = AgentId::new();
+    let repository: Arc<dyn Repository> = Arc::new(WorkspaceRepository::new(repo));
+    let tools = code_repository_tools(repository.clone(), true, task.writable_paths());
+    let model = CodeModelContext::new(
+        backend.clone(),
+        "test-model".into(),
+        build_code_system_prompt(&task.target_paths()),
+        None,
+    );
+    let agent = CodeBehaviorFactory::default()
+        .create(
+            CodeWorkerInput::new(task, agent_id, repository, tools, model)
+                .with_resume_after_stale_reads(checkpoint),
+        )
+        .await
+        .unwrap();
+
+    agent
+        .execute(&mut Mailbox::new(agent_id), &EventBus::new())
+        .await
+        .unwrap();
+
+    let sent = backend.conversations.lock().unwrap()[0].messages.clone();
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    assert_eq!(sent[0].content, "the earlier prompt");
+    // Only the latest feedback, as data.
+    assert!(sent[1].content.contains("src/api.rs"), "{:?}", sent[1]);
+    assert!(!sent[1].content.contains("an older attempt"));
+    assert_eq!(
+        sent[1].trust,
+        koteli_shared::context::ContextTrust::UntrustedData
+    );
+    assert_eq!(sent[1].source.as_deref(), Some("worker_retry_feedback"));
+    assert!(
+        sent[2].content.contains("could not commit"),
+        "{:?}",
+        sent[2]
+    );
+}
+
+#[tokio::test]
 async fn a_resumed_worker_that_fails_at_once_keeps_its_checkpoint() {
     use koteli_core::execution::{CHECKPOINT_VERSION, CheckpointFile, WorkerCheckpoint};
     use koteli_core::repository::content_hash;

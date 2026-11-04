@@ -9,7 +9,7 @@ reading_order: 14
 
 # Execution Runtime
 
-Status: **Partial** as of 2026-11-02. The runtime drives each agent's
+Status: **Partial** as of 2026-11-05. The runtime drives each agent's
 lifecycle (`created`, `ready`, `running`, `waiting` on its children, then
 `completed`, `failed`, or `cancelled`), publishes every move, and the daemon
 saves a snapshot per move while the agent runs. A restart reports each
@@ -141,7 +141,15 @@ cancellations) or the model provider was unavailable for now
 (`LLMError::is_provider_unavailable`: rate limited, overloaded,
 unreachable, timed out, or not ready, after the HTTP client's own retries;
 the attempt ends `failed (provider)`), and when an attempt is retried after
-soft checks, since the next attempt starts over with their feedback. A
+soft checks, since the next attempt starts over with their feedback. The
+exception is an attempt whose change failed only `reads_unchanged` (a file
+it read changed before the commit): the runtime keeps its checkpoint and
+builds the next attempt with `BehaviorFactory::continue_behavior`, which
+under `kotelid` resumes it in the same daemon run when the files it edited
+are still as it found them. The continued worker gets its conversation, its
+restored edits, the latest retry feedback (as data), and a note to read the
+changed files again and finish; otherwise it starts over and the checkpoint
+is dropped. A
 worker keeps such a provider error typed (`SystemError::LLM`) instead of
 folding it into an agent failure, and the delegation report tells the chat
 model that retrying resumes the task. At start the daemon removes every
@@ -166,7 +174,8 @@ the `fresh` parameter of `retry_task`, `koteli-cli task retry --fresh`):
   interruption`).
 
 Only code workers resume: a task that now plans as a coordinator starts
-over, and soft-check retries inside one daemon run stay fresh. A delegation
+over, and soft-check retries inside one daemon run stay fresh except after
+stale reads alone. A delegation
 retries a provider-failed task this way itself (see the
 [conversational agent](../agents/conversational-agent.md#provider-outages)).
 
