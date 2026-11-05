@@ -17,7 +17,8 @@ The tool-neutral home for what coding agents need to work on koteli. [`AGENTS.md
 │   ├── docs.md                   docs and trackers
 │   └── git.md                    commits, branches, pull requests, changelog entries
 ├── skills/                       procedures, one Agent Skill per directory
-│   ├── plan-change/              plan from assets/plan.md, agreement before code
+│   ├── select-work/              next work by Development Priority; resumes dev/now.md first
+│   ├── plan-change/              plan from assets/plan.md, agreement before code (once per Initiative)
 │   ├── verify-change/            behavior evidence, focused checks, full gate (scripts/gate.py), Definition of Done
 │   ├── debug-issue/              reproduce, regression test, root-cause fix, re-check
 │   ├── refactor-safely/          behavior-preserving restructuring
@@ -48,6 +49,16 @@ The tool-neutral home for what coding agents need to work on koteli. [`AGENTS.md
 
 Each fact has one owner file; the others link to it. A rule that CI already enforces stays a one-line reminder that names the check. `docs/` stays the architecture source of truth.
 
+## Choosing work
+
+With no explicit task, agents follow the [agent development flow](../docs/quality/agent-development-flow.md) through the `select-work` skill: resume the active Initiative, otherwise pick by Development Priority (Design > Not Yet Documented > Partial > Done). It reads three trackers, each the owner of one fact:
+
+- [`dev/now.md`](../dev/now.md) — focus: the single active Initiative and its slice queue, or `None`.
+- [`dev/gaps.md`](../dev/gaps.md) — implementation reality per component; not a work queue.
+- [`dev/tasks.md`](../dev/tasks.md) — task execution and history.
+
+The user approves an Initiative once; its slices then skip the per-task plan agreement while they stay in scope. That approval never covers changes to agent instructions, which stay behind `loop.py approve`.
+
 ## Self-improvement loop
 
 A cycle modeled on [Hermes Agent](https://hermes-agent.nousresearch.com/docs) (memory, skills from experience, a scheduled curator with usage tracking, write approval) and [ACE](https://github.com/ace-agent/ace) (helpful/harmful evidence per entry), trimmed for a shared repository: git is the memory backend, and scripts enforce the limits.
@@ -73,7 +84,7 @@ A cycle modeled on [Hermes Agent](https://hermes-agent.nousresearch.com/docs) (m
 
 1. `AGENTS.md` — loaded by the tool: hard rules, commands, routing, approved lessons.
 2. Rules whose `paths` match the files you touch, plus `git.md` when committing.
-3. The skill for the task — its `description` and the routing table say when.
+3. The skill for the task — its `description` and the routing table say when; `select-work` when no task was given.
 4. `reference/` and `docs/` pages — only when a rule or skill points there.
 
 ## Maintaining

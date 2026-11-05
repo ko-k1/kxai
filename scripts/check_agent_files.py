@@ -1,4 +1,5 @@
-"""Check the agent instruction files: AGENTS.md and everything under .agents/.
+"""Check the agent instruction files: AGENTS.md and everything under .agents/,
+plus the development-flow trackers in dev/ that the select-work skill reads.
 
 Agents propose changes to these files through the improve-agents skill, so the
 limits that keep them small, well formed, and reviewable are enforced here
@@ -27,6 +28,11 @@ PENDING = AGENTS_DIR / "pending.md"
 PENDING_SKILLS = AGENTS_DIR / "pending" / "skills"
 COMMANDS_MD = AGENTS_DIR / "reference" / "commands.md"
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "rust.yml"
+NOW_MD = ROOT / "dev" / "now.md"
+TASKS_MD = ROOT / "dev" / "tasks.md"
+GAPS_MD = ROOT / "dev" / "gaps.md"
+FLOW_DOC = ROOT / "docs" / "quality" / "agent-development-flow.md"
+SELECT_WORK = AGENTS_DIR / "skills" / "select-work" / "SKILL.md"
 
 # WHY: AGENTS.md loads into every session of every tool, and longer files
 # cost context and adherence. 70 lines leaves room for a full Learned section.
@@ -90,6 +96,16 @@ PIPE_TO_SHELL = re.compile(
     r"\|\s*(?:sh|bash|zsh|python3?|node|iex|pwsh|powershell)\b|\bInvoke-Expression\b",
     re.IGNORECASE,
 )
+# WHY: select-work ranks gaps.md rows by these four classes; a row under any
+# other word is invisible to it. Escaped to keep this file ASCII.
+GAP_CLASSES = {"\u26aa Design", "\u274c Not Yet Documented", "\U0001f7e1 Partial", "\U0001f7e2 Done"}
+TASK_STATES = {"pending", "in_progress", "done", "blocked", "cancelled"}
+CLOSED_STATES = {"done", "cancelled"}
+TASK_HEADING = re.compile(r"^#{3,4} ([TB]-\d+):", re.MULTILINE)
+TASK_STATUS = re.compile(r"\*\*Status\*\*:\s*(?:\S+\s+)?(" + "|".join(sorted(TASK_STATES)) + r")\b")
+INITIATIVE_ID = re.compile(r"\*\*ID\*\*:\s*(I-\d+)")
+INITIATIVE_STATUS = re.compile(r"\*\*Status\*\*:\s*(proposed|approved)\b")
+TASK_ID = re.compile(r"[TB]-\d+")
 
 
 def read(path: Path) -> str:
@@ -442,6 +458,94 @@ def gate_parity_errors() -> list[str]:
     return errors
 
 
+def section(text: str, heading: str) -> str | None:
+    """The body of one `## heading`, or None if the file has no such section."""
+    match = re.search(rf"^## {re.escape(heading)}[ \t]*\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    return match.group(1) if match else None
+
+
+def table_rows(text: str) -> list[tuple[list[str], list[str]]]:
+    """(header, row) cells for every row of every Markdown table in `text`."""
+    rows: list[tuple[list[str], list[str]]] = []
+    header: list[str] | None = None
+    for line in text.splitlines():
+        if not line.startswith("|"):
+            header = None
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if header is None:
+            header = cells
+        elif not all(set(cell) <= set("-: ") for cell in cells):
+            rows.append((header, cells))
+    return rows
+
+
+def task_index(text: str) -> tuple[dict[str, tuple[str, str]], list[str]]:
+    """Each task ID's `## ` section and status, and tasks without a status."""
+    tasks: dict[str, tuple[str, str]] = {}
+    errors: list[str] = []
+    headings = list(TASK_HEADING.finditer(text))
+    for number, match in enumerate(headings):
+        end = headings[number + 1].start() if number + 1 < len(headings) else len(text)
+        sections = re.findall(r"^## (.+?)\s*$", text[: match.start()], re.MULTILINE)
+        status = TASK_STATUS.search(text[match.end() : end])
+        if status is None:
+            errors.append(f"{display(TASKS_MD)}: {match.group(1)} has no **Status** with a fixed value")
+            continue
+        tasks[match.group(1)] = (sections[-1] if sections else "", status.group(1))
+    return tasks, errors
+
+
+def tracker_errors() -> list[str]:
+    """Structural invariants of the development flow; choosing work stays with people and agents."""
+    missing = [path for path in (NOW_MD, TASKS_MD, GAPS_MD, FLOW_DOC, SELECT_WORK) if not path.is_file()]
+    if missing:
+        return [f"{display(path)}: missing; the development flow needs it" for path in missing]
+
+    tasks, errors = task_index(read(TASKS_MD))
+    for task_id, (where, status) in tasks.items():
+        if where == "Active" and status in CLOSED_STATES:
+            errors.append(f"{display(TASKS_MD)}: {task_id} is {status} but listed under Active; move it to its history")
+
+    for header, row in table_rows(read(GAPS_MD)):
+        if "Status" in header and len(row) > header.index("Status"):
+            status = row[header.index("Status")]
+            if status not in GAP_CLASSES:
+                errors.append(f"{display(GAPS_MD)}: {row[0]}: status {status!r} is not one of {sorted(GAP_CLASSES)}")
+
+    now = read(NOW_MD)
+    initiative = section(now, "Initiative")
+    queue = [row for _, row in table_rows(section(now, "Queue") or "")]
+    if initiative is None:
+        return errors + [f"{display(NOW_MD)}: needs an '## Initiative' section, 'None' when nothing is active"]
+    if initiative.strip() == "None":
+        if queue:
+            errors.append(f"{display(NOW_MD)}: no Initiative is active, so remove its stale queue")
+        return errors
+    ids = INITIATIVE_ID.findall(initiative)
+    if len(ids) != 1:
+        errors.append(f"{display(NOW_MD)}: name exactly one active Initiative with '**ID**: I-<n>', found {len(ids)}")
+    if INITIATIVE_STATUS.search(initiative) is None:
+        errors.append(f"{display(NOW_MD)}: the Initiative needs '**Status**: proposed' or 'approved'")
+    if not queue:
+        errors.append(f"{display(NOW_MD)}: an active Initiative needs a '## Queue' table of slices")
+    for row in queue:
+        if len(row) < 4:
+            errors.append(f"{display(NOW_MD)}: queue row needs Slice, acceptance, Task, and State: {row[0]!r}")
+            continue
+        slice_id, task, state = row[0], row[2], row[3]
+        if state not in TASK_STATES:
+            errors.append(f"{display(NOW_MD)}: {slice_id}: state {state!r} is not one of {sorted(TASK_STATES)}")
+        if task == "to create":
+            if state != "pending":
+                errors.append(f"{display(NOW_MD)}: {slice_id} is {state}; create its task in {display(TASKS_MD)}")
+        elif not TASK_ID.fullmatch(task) or task not in tasks:
+            errors.append(f"{display(NOW_MD)}: {slice_id}: task {task!r} is not in {display(TASKS_MD)}")
+        elif state not in CLOSED_STATES and tasks[task][0] != "Active":
+            errors.append(f"{display(NOW_MD)}: {slice_id} is {state}, so {task} belongs under Active")
+    return errors
+
+
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         # WHY: Windows consoles may not encode every character in a lesson.
@@ -473,6 +577,7 @@ def main() -> int:
         *hidden_character_errors(sources),
         *anchor_errors(markdown),
         *gate_parity_errors(),
+        *tracker_errors(),
     ]
 
     if errors:

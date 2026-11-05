@@ -24,6 +24,27 @@ DRAFT_SKILL = (
 )
 
 
+# Trackers written by the tests, so they hold whatever dev/now.md says today.
+NOW_HEAD = "---\ntitle: Now\n---\n\n# Now\n\n"
+NOW_IDLE = NOW_HEAD + "## Initiative\n\nNone\n\n## Overrides in force\n\nNone\n"
+QUEUE = "## Queue\n\n| Slice | Observable acceptance | Task | State |\n|---|---|---|---|\n"
+
+
+def now_active(*rows: str, initiative: str = "- **ID**: I-001\n- **Status**: approved\n") -> str:
+    return NOW_HEAD + "## Initiative\n\n" + initiative + "\n" + QUEUE + "".join(f"{row}\n" for row in rows)
+
+
+def tasks(active: str = "None.\n", completed: str = "") -> str:
+    return (
+        "---\ntitle: Project Tasks\n---\n\n# Project Tasks\n\n## Active\n\n" + active
+        + "\n## Backlog\n\nNone.\n\n## Completed\n\n" + completed + "\n## Cancelled\n\nNone.\n"
+    )
+
+
+def task(task_id: str, status: str) -> str:
+    return f"### {task_id}: A task\n- **Status**: {status} | **Priority**: medium\n"
+
+
 class CheckAgentFilesTest(unittest.TestCase):
     def setUp(self) -> None:
         scratch = tempfile.TemporaryDirectory()
@@ -244,6 +265,58 @@ class CheckAgentFilesTest(unittest.TestCase):
             "    - name: Extra\n      run: python3 scripts/extra.py\n    - name: Run tests\n",
         )
         self.assert_fails_with("is not in gate.py")
+
+
+    # Development-flow trackers.
+
+    def test_accepts_an_idle_now_and_a_slice_mapped_to_an_active_task(self) -> None:
+        self.repo.write("dev/now.md", NOW_IDLE)
+        self.repo.write("dev/tasks.md", tasks())
+        self.assert_passes()
+        self.repo.write("dev/now.md", now_active("| S1 | B sees it | T-079 | in_progress |", "| S2 | C sees it | to create | pending |"))
+        self.repo.write("dev/tasks.md", tasks(active=task("T-079", "\U0001f504 in_progress")))
+        self.assert_passes()
+
+    def test_rejects_a_done_task_under_active(self) -> None:
+        self.repo.write("dev/now.md", NOW_IDLE)
+        self.repo.write("dev/tasks.md", tasks(active=task("T-001", "\u2705 done")))
+        self.assert_fails_with("T-001 is done but listed under Active")
+
+    def test_rejects_a_task_without_a_fixed_status(self) -> None:
+        self.repo.write("dev/now.md", NOW_IDLE)
+        self.repo.write("dev/tasks.md", tasks(active=task("T-001", "finished")))
+        self.assert_fails_with("T-001 has no **Status**")
+
+    def test_rejects_a_gap_status_outside_the_four_classes(self) -> None:
+        self.repo.edit("dev/gaps.md", "| \U0001f7e2 Done |", "| \u2705 Current |")
+        self.assert_fails_with("is not one of")
+
+    def test_rejects_a_stale_queue_without_an_initiative(self) -> None:
+        self.repo.write("dev/now.md", NOW_IDLE + "\n" + QUEUE + "| S1 | B sees it | to create | pending |\n")
+        self.assert_fails_with("remove its stale queue")
+
+    def test_rejects_more_than_one_active_initiative(self) -> None:
+        second = "- **ID**: I-001\n- **ID**: I-002\n- **Status**: approved\n"
+        self.repo.write("dev/now.md", now_active("| S1 | B sees it | to create | pending |", initiative=second))
+        self.assert_fails_with("exactly one active Initiative")
+
+    def test_rejects_a_slice_whose_task_does_not_exist(self) -> None:
+        self.repo.write("dev/now.md", now_active("| S1 | B sees it | T-999 | pending |"))
+        self.repo.write("dev/tasks.md", tasks())
+        self.assert_fails_with("task 'T-999' is not in dev/tasks.md")
+
+    def test_rejects_an_open_slice_whose_task_is_not_active(self) -> None:
+        self.repo.write("dev/now.md", now_active("| S1 | B sees it | T-001 | pending |"))
+        self.repo.write("dev/tasks.md", tasks(completed=task("T-001", "done")))
+        self.assert_fails_with("T-001 belongs under Active")
+
+    def test_rejects_a_started_slice_without_a_task(self) -> None:
+        self.repo.write("dev/now.md", now_active("| S1 | B sees it | to create | in_progress |"))
+        self.assert_fails_with("create its task")
+
+    def test_rejects_a_missing_now_file(self) -> None:
+        self.repo.path("dev/now.md").unlink()
+        self.assert_fails_with("dev/now.md: missing")
 
 
 if __name__ == "__main__":
