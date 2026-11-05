@@ -39,8 +39,8 @@ pub struct AgentProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub escalate: Option<String>,
     /// The most, in US dollars at the daemon's prices, that everything the
-    /// system spends on one task of this profile may cost across its
-    /// attempts.
+    /// system spends on one task of this profile and the sub-tasks under it
+    /// may cost across their attempts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget_usd: Option<f64>,
 }

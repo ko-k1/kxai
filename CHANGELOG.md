@@ -81,11 +81,13 @@
 
 ### Added
 - **Per-task spend budget**: an `agents.toml` profile's `budget-usd` caps what one task of that
-  profile costs across its attempts at the daemon's `[prices]`. Before each attempt the daemon
-  prices the earlier ones; once they spent the budget the attempt is refused before any model
-  call, and otherwise its token limit is lowered to what the rest buys at its model's dearest
-  token price. A task can end over budget by the one call that crossed the limit; a model with no
-  price gets no cap ([configuration](docs/architecture/configuration.md)).
+  profile and the sub-tasks under it cost across their attempts at the daemon's `[prices]`.
+  Before each attempt the daemon prices what was spent under each budget that covers the task
+  (its own and every budgeted task's above it, running attempts included); once one is spent the
+  attempt is refused before any model call, naming whose budget it was, and otherwise its token
+  limit is lowered to what the least rest buys at its model's dearest token price. A task can end
+  over budget by the one call that crossed the limit, a tree by one call per agent running at
+  once; a model with no price gets no cap ([configuration](docs/architecture/configuration.md)).
 - **`module_graph` code-graph tool**: chat turns and task workers granted `read` can ask which
   files or crates a Rust file or crate depends on, or which depend on it, with the lines naming
   each and outside crates by name. Each `use` and qualified path is walked from `crate`, `self`,

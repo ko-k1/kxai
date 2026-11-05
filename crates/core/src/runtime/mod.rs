@@ -23,6 +23,7 @@ use crate::execution::{CheckpointStore, ExecutionStore, TaskRecord, TaskRecordSt
 use crate::message::{Mailbox, WaitClock};
 use crate::scheduler::{Scheduler, SchedulerError};
 use crate::task::TaskStateMachine;
+use crate::usage::{AttemptUsage, UsageTally};
 use crate::validation::ValidationResult;
 use crate::workflow::{WorkflowDriver, WorkflowResult};
 
@@ -86,9 +87,46 @@ pub struct RuntimeSnapshot {
     running_count: usize,
     checks: HashMap<TaskId, Vec<ValidationResult>>,
     timing: HashMap<TaskId, TaskTiming>,
+    /// What each task's running attempt has spent so far.
+    live_usage: HashMap<TaskId, AttemptUsage>,
 }
 
 impl RuntimeSnapshot {
+    /// What `task_id` and every task under it spent, one entry per attempt:
+    /// an ended attempt's recorded usage, and a running attempt's spend so
+    /// far.
+    pub fn spent_under(&self, task_id: TaskId) -> Vec<AttemptUsage> {
+        let mut spent = Vec::new();
+        let mut pending = vec![task_id];
+        let mut seen = HashSet::new();
+        while let Some(id) = pending.pop() {
+            // WHY: a parent cycle in a broken record must not loop forever.
+            if !seen.insert(id) {
+                continue;
+            }
+            let attempts = self
+                .timing
+                .get(&id)
+                .map_or(&[][..], |timing| &timing.attempts);
+            for attempt in attempts {
+                match (&attempt.usage, attempt.outcome) {
+                    (Some(usage), _) => spent.push(usage.clone()),
+                    (None, AttemptOutcome::Running) => {
+                        spent.extend(self.live_usage.get(&id).cloned());
+                    }
+                    (None, _) => {}
+                }
+            }
+            pending.extend(
+                self.tasks
+                    .values()
+                    .filter(|task| task.parent == Some(id))
+                    .map(|task| task.id),
+            );
+        }
+        spent
+    }
+
     /// Where `task_id`'s time went so far; `None` before it was dispatched
     /// or for a task this runtime never ran.
     pub fn timing(&self, task_id: TaskId) -> Option<&TaskTiming> {
@@ -295,6 +333,8 @@ pub struct Runtime {
     task_checks: Arc<RwLock<HashMap<TaskId, Vec<ValidationResult>>>>,
     /// Where each task's time went, attempt by attempt.
     task_timing: Arc<RwLock<HashMap<TaskId, TaskTiming>>>,
+    /// The sum each running attempt adds its model calls to.
+    live_usage: Arc<RwLock<HashMap<TaskId, UsageTally>>>,
     /// The lifecycle of each agent still running or waiting.
     agent_lifecycles: HashMap<AgentId, agent_lifecycle::TrackedAgent>,
     /// Where lifecycle snapshots are saved; none keeps them in memory only.
@@ -1413,6 +1453,100 @@ mod tests {
             .as_ref()
             .expect("the second attempt's usage");
         assert_eq!((second.model_calls, second.review_tokens), (1, 0));
+    }
+
+    /// Spends one model call, then waits until the test releases it.
+    struct WaitingSpendFactory {
+        release: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait]
+    impl BehaviorFactory for WaitingSpendFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            struct WaitingSpend(TaskId, AgentId, Arc<tokio::sync::Notify>);
+            #[async_trait]
+            impl AgentBehavior for WaitingSpend {
+                async fn execute(
+                    &self,
+                    mailbox: &mut Mailbox,
+                    _bus: &EventBus,
+                ) -> Result<AgentOutput, SystemError> {
+                    let usage = koteli_shared::context::LlmUsage {
+                        status: koteli_shared::context::LlmUsageStatus::Exact,
+                        input_tokens: Some(100),
+                        output_tokens: Some(10),
+                        ..Default::default()
+                    };
+                    mailbox.usage().add_call("test-model", &usage, 0);
+                    self.2.notified().await;
+                    Ok(AgentOutput {
+                        task_id: self.0,
+                        agent_id: self.1,
+                        changes: Vec::new(),
+                        reasoning: String::new(),
+                        token_usage: 110,
+                        latency_ms: 1,
+                        model: "test-model".into(),
+                        snapshot_id: SnapshotId::new(),
+                        change_checks: None,
+                        reads: Vec::new(),
+                    })
+                }
+            }
+            Ok(Box::new(WaitingSpend(
+                task.id,
+                agent_id,
+                self.release.clone(),
+            )))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_running_attempts_spend_shows_before_it_ends_and_once_after() {
+        let release = Arc::new(tokio::sync::Notify::new());
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(WaitingSpendFactory {
+                release: release.clone(),
+            }),
+        );
+        let api = runtime.handle();
+        let waiting = task();
+        let task_id = waiting.id;
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let input_spent = |snapshot: &RuntimeSnapshot| {
+            snapshot
+                .spent_under(task_id)
+                .iter()
+                .map(|usage| usage.input_tokens)
+                .collect::<Vec<_>>()
+        };
+
+        api.submit_task(waiting).await.unwrap();
+        let running = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let snapshot = api.snapshot().await.unwrap();
+                if !snapshot.spent_under(task_id).is_empty() {
+                    return snapshot;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the running attempt's spend shows in the snapshot");
+        assert_eq!(input_spent(&running), [100]);
+
+        release.notify_one();
+        wait_for_state(&api, task_id, TaskState::Merged).await;
+        let ended = api.snapshot().await.unwrap();
+        stop_runtime(&api, handle).await;
+        assert_eq!(input_spent(&ended), [100]);
     }
 
     #[tokio::test]
@@ -3408,5 +3542,115 @@ mod tests {
         );
 
         stop_runtime(&runtime_api, runtime_handle).await;
+    }
+
+    #[test]
+    fn spent_under_sums_a_tasks_tree_counting_a_running_attempt_once() {
+        let calls = |model_calls| AttemptUsage {
+            model_calls,
+            ..AttemptUsage::default()
+        };
+        let attempt = |outcome, usage| AttemptTiming {
+            agent: None,
+            human_wait: Duration::ZERO,
+            workflow: None,
+            checks: Vec::new(),
+            outcome,
+            change_checks: None,
+            usage,
+        };
+        let root = task();
+        let mut child = task();
+        child.parent = Some(root.id);
+        let mut grandchild = task();
+        grandchild.parent = Some(child.id);
+        let mut cancelled = task();
+        cancelled.parent = Some(root.id);
+        let mut ending = task();
+        ending.parent = Some(root.id);
+        let unrelated = task();
+        let timing = HashMap::from([
+            (
+                root.id,
+                TaskTiming {
+                    queued: None,
+                    attempts: vec![
+                        attempt(AttemptOutcome::Retried, Some(calls(1))),
+                        attempt(AttemptOutcome::Running, None),
+                    ],
+                },
+            ),
+            (
+                child.id,
+                TaskTiming {
+                    queued: None,
+                    attempts: vec![attempt(AttemptOutcome::Committed, Some(calls(2)))],
+                },
+            ),
+            (
+                grandchild.id,
+                TaskTiming {
+                    queued: None,
+                    attempts: vec![attempt(AttemptOutcome::Running, None)],
+                },
+            ),
+            (
+                cancelled.id,
+                TaskTiming {
+                    queued: None,
+                    attempts: vec![attempt(AttemptOutcome::Cancelled, None)],
+                },
+            ),
+            (
+                // An attempt whose usage is recorded while its tally is
+                // still registered counts once, as recorded.
+                ending.id,
+                TaskTiming {
+                    queued: None,
+                    attempts: vec![attempt(AttemptOutcome::Running, Some(calls(5)))],
+                },
+            ),
+            (
+                unrelated.id,
+                TaskTiming {
+                    queued: None,
+                    attempts: vec![attempt(AttemptOutcome::Committed, Some(calls(9)))],
+                },
+            ),
+        ]);
+        let live_usage = HashMap::from([
+            (root.id, calls(3)),
+            (grandchild.id, calls(4)),
+            (cancelled.id, calls(7)),
+            (ending.id, calls(50)),
+            (unrelated.id, calls(90)),
+        ]);
+        let snapshot = RuntimeSnapshot {
+            tasks: [&root, &child, &grandchild, &cancelled, &ending, &unrelated]
+                .into_iter()
+                .map(|task| (task.id, task.clone()))
+                .collect(),
+            running_agents: HashMap::new(),
+            agent_mailbox_count: 0,
+            queued_count: 0,
+            running_count: 0,
+            checks: HashMap::new(),
+            timing,
+            live_usage,
+        };
+
+        let spent = |task_id| {
+            let mut calls: Vec<_> = snapshot
+                .spent_under(task_id)
+                .iter()
+                .map(|usage| usage.model_calls)
+                .collect();
+            calls.sort_unstable();
+            calls
+        };
+        assert_eq!(spent(root.id), [1, 2, 3, 4, 5]);
+        assert_eq!(spent(child.id), [2, 4]);
+        assert_eq!(spent(grandchild.id), [4]);
+        assert!(spent(TaskId::new()).is_empty());
     }
 }
