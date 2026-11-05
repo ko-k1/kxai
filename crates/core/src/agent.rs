@@ -157,6 +157,13 @@ pub trait AgentBehavior: Send + Sync {
     fn authority(&self) -> Option<&Authority> {
         None
     }
+
+    /// The overlay whose reads the agent's change rests on, which the
+    /// runtime checks against other tasks' commits while the agent runs;
+    /// `None` for an agent that reads no repository.
+    fn read_log(&self) -> Option<std::sync::Arc<crate::repository::WorkspaceRepository>> {
+        None
+    }
 }
 
 pub type BehaviorCreationError = Box<dyn Error + Send + Sync>;

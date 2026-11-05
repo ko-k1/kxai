@@ -129,6 +129,7 @@ mod tests {
                 model_calls: calls,
                 ..AttemptUsage::default()
             }),
+            stale: Vec::new(),
         };
         let timing = TaskTiming {
             queued: None,

@@ -14,8 +14,8 @@ use koteli_core::validation::{ValidationResult, ValidationStatus};
 use koteli_core::verification::assess;
 use koteli_protocol::{
     TaskAttempt as WireAttempt, TaskChangeChecks as WireChangeChecks, TaskCheckRun as WireCheckRun,
-    TaskCost as WireCost, TaskFallbackCalls as WireFallbackCalls, TaskTiming as WireTiming,
-    TaskUsage as WireUsage,
+    TaskCost as WireCost, TaskFallbackCalls as WireFallbackCalls, TaskStaleRead as WireStaleRead,
+    TaskTiming as WireTiming, TaskUsage as WireUsage,
 };
 use koteli_protocol::{TaskCheck, TaskPlan, TaskSummary};
 use koteli_shared::id::TaskId;
@@ -592,6 +592,14 @@ fn task_attempt(attempt: &AttemptTiming, prices: &PriceTable) -> WireAttempt {
                     unpriced_tokens: cost.unpriced_tokens,
                 }
             }),
+        stale: attempt
+            .stale
+            .iter()
+            .map(|stale| WireStaleRead {
+                by_task: stale.by_task.to_string(),
+                paths: stale.paths.clone(),
+            })
+            .collect(),
     }
 }
 
@@ -890,6 +898,7 @@ mod tests {
                 review_tokens: 500,
                 ..Default::default()
             }),
+            stale: Vec::new(),
         };
         let timing = TaskTiming {
             queued: None,
@@ -957,6 +966,7 @@ mod tests {
                     input_tokens: tokens,
                     ..Default::default()
                 }),
+                stale: Vec::new(),
             }],
         };
         let reading = |parent: Option<TaskId>, timing: Option<TaskTiming>| TaskReading {
@@ -1006,6 +1016,7 @@ mod tests {
         use koteli_core::validation::CheckRun;
         use std::time::Duration;
 
+        let stale_by = TaskId::new();
         let timing = TaskTiming {
             queued: Some(Duration::from_millis(350)),
             attempts: vec![
@@ -1027,6 +1038,10 @@ mod tests {
                     outcome: AttemptOutcome::Retried,
                     change_checks: None,
                     usage: None,
+                    stale: vec![koteli_shared::event::StaleRead {
+                        by_task: stale_by,
+                        paths: vec!["src/a.rs".into()],
+                    }],
                 },
                 AttemptTiming {
                     agent: Some(Duration::from_secs(2)),
@@ -1057,6 +1072,7 @@ mod tests {
                         }],
                         ..Default::default()
                     }),
+                    stale: Vec::new(),
                 },
             ],
         };
@@ -1077,6 +1093,13 @@ mod tests {
         assert_eq!(retried.checks[1].duration_ms, Some(120_000));
         assert!(retried.checks[1].timed_out);
         assert_eq!(retried.checks[1].status, "failed");
+        assert_eq!(
+            retried.stale,
+            vec![WireStaleRead {
+                by_task: stale_by.to_string(),
+                paths: vec!["src/a.rs".into()],
+            }]
+        );
         let failed = &wire.attempts[1];
         assert_eq!(failed.outcome, "failed");
         assert_eq!(failed.failure.as_deref(), Some("deadline"));

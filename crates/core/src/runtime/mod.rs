@@ -21,11 +21,13 @@ use crate::authority::{Authority, AuthorityError, Role, SpawnLimits};
 use crate::event::EventBus;
 use crate::execution::{CheckpointStore, ExecutionStore, TaskRecord, TaskRecordStore};
 use crate::message::{Mailbox, WaitClock};
+use crate::repository::WorkspaceRepository;
 use crate::scheduler::{Scheduler, SchedulerError};
 use crate::task::TaskStateMachine;
 use crate::usage::{AttemptUsage, UsageTally};
 use crate::validation::ValidationResult;
 use crate::workflow::{WorkflowDriver, WorkflowResult};
+use outcome::ChangedFile;
 
 const RUNTIME_CHANNEL_CAPACITY: usize = 256;
 
@@ -294,6 +296,8 @@ enum RuntimeOutcome {
         agent_id: AgentId,
         result: Result<WorkflowResult, SystemError>,
         elapsed: Duration,
+        /// The files the proposal changes, which a commit announces.
+        changed: Vec<ChangedFile>,
     },
 }
 
@@ -328,6 +332,9 @@ pub struct Runtime {
     running_agents: Arc<RwLock<HashMap<AgentId, TaskId>>>,
     /// The authority of each running agent whose behavior holds one.
     agent_authority: Arc<RwLock<HashMap<AgentId, Authority>>>,
+    /// The overlay of each running agent whose behavior reads through one,
+    /// checked against every other task's commit.
+    agent_reads: Arc<RwLock<HashMap<AgentId, Arc<WorkspaceRepository>>>>,
     spawn_limits: SpawnLimits,
     retry_counts: Arc<RwLock<HashMap<TaskId, u8>>>,
     /// Each task's checks from its latest validated attempt: evidence the
@@ -3603,6 +3610,7 @@ mod tests {
             outcome,
             change_checks: None,
             usage,
+            stale: Vec::new(),
         };
         let root = task();
         let mut child = task();
@@ -3697,5 +3705,287 @@ mod tests {
         assert_eq!(spent(child.id), [2, 4]);
         assert_eq!(spent(grandchild.id), [4]);
         assert!(spent(TaskId::new()).is_empty());
+    }
+
+    /// A base that serves fixed files to the overlays that read it; every
+    /// other operation is refused.
+    pub(super) struct FixedFiles(pub(super) HashMap<std::path::PathBuf, Vec<u8>>);
+
+    fn refused() -> koteli_shared::error::RepoError {
+        koteli_shared::error::RepoError::InvalidPath {
+            path: std::path::PathBuf::new(),
+            reason: "not supported by this fake".into(),
+        }
+    }
+
+    #[async_trait]
+    impl crate::repository::Repository for FixedFiles {
+        async fn read_file(
+            &self,
+            path: &std::path::Path,
+        ) -> Result<Vec<u8>, koteli_shared::error::RepoError> {
+            self.0
+                .get(path)
+                .cloned()
+                .ok_or_else(|| koteli_shared::error::RepoError::FileNotFound(path.to_path_buf()))
+        }
+        async fn write_file(
+            &self,
+            _: &std::path::Path,
+            _: &[u8],
+        ) -> Result<(), koteli_shared::error::RepoError> {
+            Err(refused())
+        }
+        async fn snapshot(
+            &self,
+            _: &[std::path::PathBuf],
+        ) -> Result<koteli_shared::event::RepoSnapshot, koteli_shared::error::RepoError> {
+            Err(refused())
+        }
+        async fn propose_change(
+            &self,
+            _: koteli_shared::event::ChangeProposal,
+        ) -> Result<(), koteli_shared::error::RepoError> {
+            Err(refused())
+        }
+        async fn commit(
+            &self,
+            _: koteli_shared::id::ProposalId,
+        ) -> Result<CommitId, koteli_shared::error::RepoError> {
+            Err(refused())
+        }
+        async fn rollback(
+            &self,
+            _: koteli_shared::event::RepoSnapshot,
+        ) -> Result<(), koteli_shared::error::RepoError> {
+            Err(refused())
+        }
+        async fn exists(
+            &self,
+            path: &std::path::Path,
+        ) -> Result<bool, koteli_shared::error::RepoError> {
+            Ok(self.0.contains_key(path))
+        }
+        async fn glob(
+            &self,
+            _: &str,
+        ) -> Result<Vec<std::path::PathBuf>, koteli_shared::error::RepoError> {
+            Err(refused())
+        }
+        async fn diff(
+            &self,
+            _: &SnapshotId,
+            _: &SnapshotId,
+        ) -> Result<Vec<koteli_shared::event::FileChange>, koteli_shared::error::RepoError>
+        {
+            Err(refused())
+        }
+    }
+
+    fn output(
+        task_id: TaskId,
+        agent_id: AgentId,
+        changes: Vec<koteli_shared::event::FileChange>,
+    ) -> AgentOutput {
+        AgentOutput {
+            task_id,
+            agent_id,
+            changes,
+            reasoning: "done".into(),
+            token_usage: 1,
+            latency_ms: 1,
+            model: "test".into(),
+            snapshot_id: SnapshotId::new(),
+            change_checks: None,
+            reads: Vec::new(),
+        }
+    }
+
+    /// Reads `path` through its overlay, says so, then waits: a stale-read
+    /// notice ends it with no change, a shutdown cancels it.
+    struct ReadingBehavior {
+        task_id: TaskId,
+        agent_id: AgentId,
+        path: String,
+        overlay: Arc<WorkspaceRepository>,
+        read: mpsc::UnboundedSender<TaskId>,
+        told: Arc<StdMutex<Vec<(TaskId, koteli_shared::event::StaleRead)>>>,
+    }
+
+    #[async_trait]
+    impl AgentBehavior for ReadingBehavior {
+        async fn execute(
+            &self,
+            mailbox: &mut Mailbox,
+            _bus: &EventBus,
+        ) -> Result<AgentOutput, SystemError> {
+            use crate::repository::Repository;
+            self.overlay
+                .read_file(std::path::Path::new(&self.path))
+                .await
+                .map_err(SystemError::Repository)?;
+            let _ = self.read.send(self.task_id);
+            let mut receiver = mailbox.receiver().expect("test mailbox receiver");
+            loop {
+                match receiver.recv().await {
+                    Some(Message::StaleReads(stale)) => {
+                        self.told.lock().unwrap().push((self.task_id, stale));
+                        return Ok(output(self.task_id, self.agent_id, Vec::new()));
+                    }
+                    Some(Message::Shutdown) | None => {
+                        return Err(AgentError::SpawnFailed("cancelled by test".into()).into());
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+
+        fn read_log(&self) -> Option<Arc<WorkspaceRepository>> {
+            Some(self.overlay.clone())
+        }
+    }
+
+    /// A task described `read <path>` reads it and waits; `write <path>`
+    /// at once proposes `new` as its content.
+    struct OverlapFactory {
+        base: Arc<FixedFiles>,
+        read: mpsc::UnboundedSender<TaskId>,
+        told: Arc<StdMutex<Vec<(TaskId, koteli_shared::event::StaleRead)>>>,
+    }
+
+    struct WritingBehavior(AgentOutput);
+
+    #[async_trait]
+    impl AgentBehavior for WritingBehavior {
+        async fn execute(&self, _: &mut Mailbox, _: &EventBus) -> Result<AgentOutput, SystemError> {
+            Ok(self.0.clone())
+        }
+    }
+
+    #[async_trait]
+    impl BehaviorFactory for OverlapFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            if let Some(path) = task.description.strip_prefix("read ") {
+                return Ok(Box::new(ReadingBehavior {
+                    task_id: task.id,
+                    agent_id,
+                    path: path.into(),
+                    overlay: Arc::new(WorkspaceRepository::new(self.base.clone())),
+                    read: self.read.clone(),
+                    told: self.told.clone(),
+                }));
+            }
+            let path = task
+                .description
+                .strip_prefix("write ")
+                .expect("read or write");
+            Ok(Box::new(WritingBehavior(output(
+                task.id,
+                agent_id,
+                vec![koteli_shared::event::FileChange {
+                    path: path.into(),
+                    old_hash: Some(crate::repository::content_hash(b"old")),
+                    new_content: b"new".to_vec(),
+                    change_type: koteli_shared::event::ChangeType::Modify,
+                }],
+            ))))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_commit_tells_each_running_task_that_read_a_file_it_changed() {
+        let event_bus = Arc::new(EventBus::new());
+        let base = Arc::new(FixedFiles(
+            [
+                ("src/x.rs".into(), b"old".to_vec()),
+                ("src/y.rs".into(), b"other".to_vec()),
+            ]
+            .into(),
+        ));
+        let (read_tx, mut read_rx) = mpsc::unbounded_channel();
+        let told = Arc::new(StdMutex::new(Vec::new()));
+        let mut runtime = Runtime::new(
+            event_bus.clone(),
+            Arc::new(RwLock::new(Scheduler::new(3))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(OverlapFactory {
+                base,
+                read: read_tx,
+                told: told.clone(),
+            }),
+        );
+        let runtime_api = runtime.handle();
+        let mut events = event_bus.subscribe(crate::event::EventFilter::All);
+        let runtime_handle = tokio::spawn(async move { runtime.run().await });
+        let described = |description: &str| Task {
+            description: description.into(),
+            ..task()
+        };
+        let (reader, bystander, writer) = (
+            described("read src/x.rs"),
+            described("read src/y.rs"),
+            described("write src/x.rs"),
+        );
+        let (reader_id, bystander_id, writer_id) = (reader.id, bystander.id, writer.id);
+
+        runtime_api.submit_task(reader).await.unwrap();
+        runtime_api.submit_task(bystander).await.unwrap();
+        for _ in 0..2 {
+            tokio::time::timeout(Duration::from_secs(2), read_rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        runtime_api.submit_task(writer).await.unwrap();
+        wait_for_state(&runtime_api, writer_id, TaskState::Merged).await;
+        wait_for_state(&runtime_api, reader_id, TaskState::Merged).await;
+
+        let expected = koteli_shared::event::StaleRead {
+            by_task: writer_id,
+            paths: vec!["src/x.rs".into()],
+        };
+        assert_eq!(*told.lock().unwrap(), vec![(reader_id, expected.clone())]);
+        let published = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Ok(Event::TaskStale {
+                    task_id,
+                    by_task,
+                    paths,
+                    ..
+                }) = events.recv().await
+                {
+                    break (task_id, by_task, paths);
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(published, (reader_id, writer_id, expected.paths.clone()));
+        let snapshot = runtime_api.snapshot().await.unwrap();
+        let stale = |task_id| {
+            snapshot
+                .timing(task_id)
+                .map(|timing| {
+                    timing
+                        .attempts
+                        .iter()
+                        .flat_map(|a| a.stale.clone())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        assert_eq!(stale(reader_id), vec![expected]);
+        assert!(stale(bystander_id).is_empty(), "it read only src/y.rs");
+        assert!(stale(writer_id).is_empty());
+        assert_eq!(
+            snapshot.task(bystander_id).map(|task| task.state),
+            Some(TaskState::Running)
+        );
+
+        stop_runtime(&runtime_api, runtime_handle).await;
     }
 }

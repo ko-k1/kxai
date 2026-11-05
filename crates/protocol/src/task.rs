@@ -55,6 +55,7 @@ mod tests {
             change_checks: None,
             usage: None,
             cost: None,
+            stale: Vec::new(),
         }
     }
 
@@ -101,6 +102,51 @@ mod tests {
         assert!(attempt["checks"][0].get("timed_out").is_none());
         assert_eq!(attempt["checks"][3]["timed_out"], true);
         assert_eq!(serde_json::from_value::<TaskTiming>(value).unwrap(), timing);
+    }
+
+    #[test]
+    fn an_attempt_names_the_files_other_commits_made_stale() {
+        let attempt = TaskAttempt {
+            outcome: "running".into(),
+            stale: vec![
+                TaskStaleRead {
+                    by_task: "task-a".into(),
+                    paths: vec!["src/a.rs".into(), "src/b.rs".into()],
+                },
+                TaskStaleRead {
+                    by_task: "task-b".into(),
+                    paths: vec!["src/c.rs".into()],
+                },
+            ],
+            ..TaskAttempt::default()
+        };
+        assert_eq!(
+            attempt.line(),
+            "running; stale: src/a.rs, src/b.rs (changed by task task-a); \
+             stale: src/c.rs (changed by task task-b)"
+        );
+        let value = serde_json::to_value(&attempt).unwrap();
+        assert_eq!(value["stale"][0]["by_task"], "task-a");
+        assert_eq!(value["stale"][0]["paths"][1], "src/b.rs");
+        assert_eq!(
+            serde_json::from_value::<TaskAttempt>(value).unwrap(),
+            attempt
+        );
+
+        let older = serde_json::json!({"outcome": "running"});
+        assert!(
+            serde_json::from_value::<TaskAttempt>(older)
+                .unwrap()
+                .stale
+                .is_empty()
+        );
+        assert!(
+            serde_json::to_value(retried_attempt())
+                .unwrap()
+                .get("stale")
+                .is_none(),
+            "absent when nothing went stale"
+        );
     }
 
     #[test]
@@ -655,6 +701,20 @@ pub struct TaskAttempt {
     /// What `usage` cost; absent without prices.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<TaskCost>,
+    /// Files the attempt read that other tasks' commits then changed, one
+    /// entry per commit in order; absent when none did or the daemon is
+    /// older.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stale: Vec<TaskStaleRead>,
+}
+
+/// Files an attempt read that another task's commit then changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskStaleRead {
+    /// The task whose commit changed them.
+    pub by_task: String,
+    /// Repository-relative, `/`-separated, sorted.
+    pub paths: Vec<String>,
 }
 
 /// What one attempt spent on models. `input_tokens` includes the cached
@@ -881,6 +941,13 @@ impl TaskAttempt {
                 part.push_str(&format!(": {}", checks.join(", ")));
             }
             parts.push(part);
+        }
+        for stale in &self.stale {
+            parts.push(format!(
+                "stale: {} (changed by task {})",
+                stale.paths.join(", "),
+                stale.by_task
+            ));
         }
         if let Some(used) = self.change_checks.filter(|used| used.calls > 0) {
             parts.push(format!(

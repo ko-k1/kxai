@@ -10,7 +10,7 @@ reading_order: 4
 # Event system
 
 Status: **Current single-process observation behavior; durable and distributed
-streams are Future** as of 2026-07-26.
+streams are Future** as of 2026-11-05.
 
 ## Contract
 
@@ -48,7 +48,8 @@ pub struct EventRecord {
 The current `Event` enum declares these groups:
 
 - task lifecycle: `TaskCreated`, `TaskStarted`, `TaskCompleted`, `TaskFailed`,
-  and `TaskBlocked`;
+  and `TaskBlocked`; `TaskStale` when another task's commit changed files a
+  running task's worker read ([consistency model](consistency-model.md));
 - agent lifecycle: `AgentSpawned`, `AgentReady`, `AgentCompleted`, and
   `AgentFailed`;
 - graph presentation: `AgentNodeSpawned`, `AgentNodeThinking`,

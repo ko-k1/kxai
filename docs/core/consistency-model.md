@@ -52,6 +52,17 @@ file it edited changed too
 ([execution runtime](execution-runtime.md)). Chat turns keep committing on
 the files they wrote.
 
+A running task does not wait for its own commit to learn this. When a task
+commits, the runtime looks at each other task whose worker is still at work
+and finds the changed files its overlay read, or based a change on, at a
+version other than the one committed. Each such worker gets the files and the
+committing task in its mailbox, and they join its next model turn (or keep it
+working if it was about to finish) with an instruction to read them again; its
+running attempt records them, which `task status` shows as `stale:`, and the
+runtime publishes `TaskStale`. A worker that reads them again bases its change
+on the newer version and passes `reads_unchanged`; one that does not still
+fails it.
+
 Validation runs against the proposed overlay, not an unrelated base checkout.
 A successful proposal is committed through the repository transaction path.
 If the base content changed after the worker's original read, the proposal is
@@ -78,6 +89,9 @@ handled errors, not a durable cross-process transaction log.
   are detected at its commit and retried, not prevented;
 - a resumed worker's reads from before the restart are not checked, nor are
   files read only by a command in its private copy;
+- only a task's commit tells running tasks that their reads went stale: a
+  chat turn's commit or an edit outside the daemon does not, nor does a
+  change to a file a read depends on but the worker did not read;
 - a chat turn's commit, or an edit outside the daemon, can land between the
   last read check and a task's commit;
 - a chat turn's change is checked against the last version the turn read, not

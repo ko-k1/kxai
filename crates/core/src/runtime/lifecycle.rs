@@ -23,6 +23,7 @@ impl Runtime {
             tasks: Arc::new(RwLock::new(HashMap::new())),
             running_agents: Arc::new(RwLock::new(HashMap::new())),
             agent_authority: Arc::new(RwLock::new(HashMap::new())),
+            agent_reads: Arc::new(RwLock::new(HashMap::new())),
             spawn_limits: SpawnLimits::default(),
             retry_counts: Arc::new(RwLock::new(HashMap::new())),
             task_checks: Arc::new(RwLock::new(HashMap::new())),
@@ -209,7 +210,7 @@ impl Runtime {
         }
     }
 
-    async fn deliver_agent_message(
+    pub(super) async fn deliver_agent_message(
         &self,
         agent_id: AgentId,
         message: Message,
@@ -292,6 +293,7 @@ impl Runtime {
         self.shutdown_lifecycles().await;
         self.running_agents.write().await.clear();
         self.agent_authority.write().await.clear();
+        self.agent_reads.write().await.clear();
         self.agent_mailboxes.write().await.clear();
         self.live_usage.write().await.clear();
         self.retry_counts.write().await.clear();

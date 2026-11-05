@@ -2,9 +2,49 @@
 
 use super::*;
 use crate::agent::ChangeCheckUse;
+use crate::repository::content_hash;
 use crate::verification::assess;
 use crate::workflow::READS_CHECK;
+use koteli_shared::error::RepoError;
+use koteli_shared::event::{ChangeType, FileChange, StaleRead};
 use koteli_shared::task::RiskAssessment;
+
+/// A file a proposal changes, with the hash of what it holds once the
+/// change commits: `None` when the change deletes it.
+#[derive(Debug, Clone)]
+pub(super) struct ChangedFile {
+    path: String,
+    hash: Option<String>,
+}
+
+impl ChangedFile {
+    fn of(change: &FileChange) -> Self {
+        Self {
+            path: change.path.clone(),
+            hash: (change.change_type != ChangeType::Delete)
+                .then(|| content_hash(&change.new_content)),
+        }
+    }
+}
+
+/// The files in `changed` that `reads` last read, or based a change on, at
+/// a version other than the one committed; sorted.
+fn stale_paths(
+    reads: &WorkspaceRepository,
+    changed: &[ChangedFile],
+) -> Result<Vec<String>, RepoError> {
+    let mut paths = Vec::new();
+    for file in changed {
+        if let Some(read) = reads.read_hash(&file.path)?
+            && file.hash.as_ref() != Some(&read)
+        {
+            paths.push(file.path.clone());
+        }
+    }
+    paths.sort();
+    paths.dedup();
+    Ok(paths)
+}
 
 impl Runtime {
     pub(super) async fn handle_outcome(&mut self, outcome: RuntimeOutcome) {
@@ -40,6 +80,7 @@ impl Runtime {
                 agent_id,
                 result,
                 elapsed,
+                changed,
             } => {
                 self.committing_tasks.remove(&task_id);
                 let checks = match &result {
@@ -51,7 +92,8 @@ impl Runtime {
                 match result {
                     Ok(WorkflowResult::Committed { commit, checks }) => {
                         self.record_checks(task_id, checks).await;
-                        self.handle_committed(task_id, agent_id, commit).await
+                        self.handle_committed(task_id, agent_id, commit, &changed)
+                            .await
                     }
                     Ok(WorkflowResult::ValidationFailed {
                         results,
@@ -276,6 +318,7 @@ impl Runtime {
             // completion gate is not the task's work, as a human steering
             // its agent is not; both stay off the deadline.
             let waits = WaitClock::default();
+            let changed = output.changes.iter().map(ChangedFile::of).collect();
             let workflow = workflow_driver.complete_task(
                 &task,
                 agent_id,
@@ -297,6 +340,7 @@ impl Runtime {
                     agent_id,
                     result,
                     elapsed: started.elapsed(),
+                    changed,
                 })
                 .await
                 .is_err()
@@ -312,6 +356,7 @@ impl Runtime {
         task_id: TaskId,
         agent_id: AgentId,
         commit_id: CommitId,
+        changed: &[ChangedFile],
     ) -> Result<(), SystemError> {
         self.transition_task(task_id, TaskState::Passed).await?;
         self.transition_task(task_id, TaskState::Merged).await?;
@@ -330,10 +375,77 @@ impl Runtime {
             None,
         )
         .await;
+        self.notify_stale_reads(task_id, changed).await;
         self.publish_event(Event::TaskCompleted(task_id, Ok(())), Some(agent_id), None)
             .await;
         self.resume_parent_after(task_id).await;
         self.release_dependents(task_id).await
+    }
+
+    /// Tell the agent of every other task still at work that read a file
+    /// `by_task`'s commit changed, at a version the commit replaced, which
+    /// files went stale: in its mailbox, on its running attempt, and as
+    /// [`Event::TaskStale`].
+    ///
+    /// WHY at once: told only by its own commit failing `reads_unchanged`,
+    /// the task spends a whole attempt reasoning from what is gone.
+    async fn notify_stale_reads(&self, by_task: TaskId, changed: &[ChangedFile]) {
+        if changed.is_empty() {
+            return;
+        }
+        let readers: Vec<(AgentId, Arc<WorkspaceRepository>)> = self
+            .agent_reads
+            .read()
+            .await
+            .iter()
+            .map(|(agent_id, reads)| (*agent_id, reads.clone()))
+            .collect();
+        for (agent_id, reads) in readers {
+            let Some(task_id) = self.running_agents.read().await.get(&agent_id).copied() else {
+                continue;
+            };
+            // WHY not a committing task: its agent is done; its own commit
+            // checks its reads.
+            if task_id == by_task || self.committing_tasks.contains(&task_id) {
+                continue;
+            }
+            let paths = match stale_paths(&reads, changed) {
+                Ok(paths) if paths.is_empty() => continue,
+                Ok(paths) => paths,
+                Err(error) => {
+                    warn!(task = %task_id, agent = %agent_id, "stale read check failed: {error}");
+                    continue;
+                }
+            };
+            info!(task = %task_id, by = %by_task, files = ?paths, "a commit made the task's reads stale");
+            let stale = StaleRead { by_task, paths };
+            if let Some(attempt) = self
+                .task_timing
+                .write()
+                .await
+                .get_mut(&task_id)
+                .and_then(TaskTiming::running)
+            {
+                attempt.stale.push(stale.clone());
+            }
+            if let Err(error) = self
+                .deliver_agent_message(agent_id, Message::StaleReads(stale.clone()))
+                .await
+            {
+                warn!(task = %task_id, agent = %agent_id, "stale read notice not delivered: {error}");
+            }
+            self.publish_event(
+                Event::TaskStale {
+                    task_id,
+                    agent_id,
+                    by_task,
+                    paths: stale.paths,
+                },
+                Some(agent_id),
+                None,
+            )
+            .await;
+        }
     }
 
     pub(super) async fn handle_task_failure(
@@ -532,5 +644,60 @@ impl Runtime {
         self.cancel_dependents(task_id, "runtime invariant failed")
             .await;
         self.resume_parent_after(task_id).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::repository::Repository;
+    use crate::runtime::tests::FixedFiles;
+
+    fn changed(path: &str, content: Option<&[u8]>) -> ChangedFile {
+        ChangedFile::of(&FileChange {
+            path: path.into(),
+            old_hash: None,
+            new_content: content.unwrap_or_default().to_vec(),
+            change_type: if content.is_some() {
+                ChangeType::Modify
+            } else {
+                ChangeType::Delete
+            },
+        })
+    }
+
+    #[tokio::test]
+    async fn only_files_read_at_a_version_the_commit_replaced_are_stale() {
+        let base = Arc::new(FixedFiles(
+            [
+                ("src/a.rs".into(), b"old".to_vec()),
+                ("src/b.rs".into(), b"new".to_vec()),
+                ("src/c.rs".into(), b"old".to_vec()),
+                ("src/empty.rs".into(), Vec::new()),
+            ]
+            .into(),
+        ));
+        let overlay = WorkspaceRepository::new(base);
+        for path in ["src/a.rs", "src/b.rs", "src/c.rs", "src/empty.rs"] {
+            overlay.read_file(Path::new(path)).await.unwrap();
+        }
+
+        let stale = stale_paths(
+            &overlay,
+            &[
+                changed("src/c.rs", None),
+                changed("src/empty.rs", None),
+                changed("src/b.rs", Some(b"new")),
+                changed("src/a.rs", Some(b"new")),
+                changed("src/unread.rs", Some(b"new")),
+            ],
+        )
+        .unwrap();
+
+        // b.rs already holds what was committed; unread.rs was never read;
+        // a deleted file is stale even when what was read of it was empty.
+        assert_eq!(stale, ["src/a.rs", "src/c.rs", "src/empty.rs"]);
     }
 }

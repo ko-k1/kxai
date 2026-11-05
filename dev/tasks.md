@@ -18,14 +18,20 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None. The Initiative in [`now.md`](now.md) is proposed; its first task is
-created when the user approves it.
+None. I-001 S2 gets its task when it starts.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### T-079 onward: I-001 impact analysis
+
+#### T-079: I-001 S1 — a commit tells running tasks their reads went stale
+- **Status**: ✅ done | **Priority**: high | **Area**: core/shared/agents/application/protocol/cli/docs
+- **Desc**: When a task commits, the runtime checks every other running task's worker overlay (`AgentBehavior::read_log`) for changed files read at a replaced version; each gets `Message::StaleReads` before its next model turn, its running attempt records a `StaleRead`, and `Event::TaskStale` is published. `task status` shows `stale:` per attempt. Plan: `.agents/plans/2026-11-05-impact-stale-reads.md`.
+- **Acceptance passed**: runtime test with overlapping tasks; live run through a scratch daemon (see the plan's progress log).
 
 ### T-050 to T-078: adaptive orchestration (ADR-0013) and recursive spawning
 
