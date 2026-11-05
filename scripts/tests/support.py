@@ -32,6 +32,9 @@ class ScratchRepo:
         shutil.copy2(ROOT / ".github" / "workflows" / "rust.yml", self.root / ".github" / "workflows")
         shutil.copy2(ROOT / "AGENTS.md", self.root / "AGENTS.md")
         shutil.copytree(ROOT / ".agents", self.root / ".agents", ignore=shutil.ignore_patterns("__pycache__"))
+        for relative in ("dev/now.md", "dev/tasks.md", "dev/gaps.md", "docs/quality/agent-development-flow.md"):
+            (self.root / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / relative, self.root / relative)
         # WHY: tests start from a loop with no lessons, proposals, or IDs in
         # its history. Copying the live loop state would make them depend on
         # what this checkout has approved so far, e.g. an approved L1 makes
