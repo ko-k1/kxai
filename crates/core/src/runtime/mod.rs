@@ -285,6 +285,8 @@ enum RuntimeOutcome {
         task_id: TaskId,
         agent_id: AgentId,
         error: SystemError,
+        /// What ended the attempt when `error`'s type does not tell.
+        kind: Option<FailureKind>,
         run: AgentRun,
     },
     WorkflowFinished {
@@ -3440,6 +3442,49 @@ mod tests {
         assert_eq!(attempt.outcome, AttemptOutcome::Failed(FailureKind::Agent));
         assert!(attempt.workflow.is_none());
         stop_runtime(&api, handle).await;
+    }
+
+    /// Refuses every attempt because its spend budget is spent.
+    struct SpentBudgetFactory;
+
+    #[async_trait]
+    impl BehaviorFactory for SpentBudgetFactory {
+        async fn create_behavior(
+            &self,
+            _task: &Task,
+            _agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            Err(Box::new(crate::agent::BudgetRefusal(
+                "spent $0.30 of $0.30".into(),
+            )))
+        }
+    }
+
+    #[tokio::test]
+    async fn an_attempt_refused_for_its_spend_budget_fails_for_its_budget() {
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(SpentBudgetFactory),
+        );
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let mut refused = task();
+        refused.budget.max_retries = 2;
+        let task_id = refused.id;
+
+        api.submit_task(refused).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Failed).await;
+        let snapshot = api.snapshot().await.unwrap();
+        stop_runtime(&api, handle).await;
+
+        let attempts = &snapshot.timing(task_id).unwrap().attempts;
+        assert_eq!(attempts.len(), 1, "a refusal is not retried");
+        assert_eq!(
+            attempts[0].outcome,
+            AttemptOutcome::Failed(FailureKind::Budget)
+        );
     }
 
     #[tokio::test]

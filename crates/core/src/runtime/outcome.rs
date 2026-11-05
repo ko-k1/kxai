@@ -22,6 +22,7 @@ impl Runtime {
                 task_id,
                 agent_id,
                 error,
+                kind,
                 run,
             } => {
                 self.record_agent_run(task_id, run).await;
@@ -30,7 +31,7 @@ impl Runtime {
                     self.remove_agents_for_task(task_id).await;
                     Ok(())
                 } else {
-                    self.handle_task_failure(task_id, Some(agent_id), error)
+                    self.handle_task_failure_as(task_id, Some(agent_id), error, kind)
                         .await
                 }
             }
@@ -341,6 +342,19 @@ impl Runtime {
         agent_id: Option<AgentId>,
         failure: SystemError,
     ) -> Result<(), SystemError> {
+        self.handle_task_failure_as(task_id, agent_id, failure, None)
+            .await
+    }
+
+    /// [`Self::handle_task_failure`], recording the attempt as ended by
+    /// `kind` when given instead of by `failure`'s type.
+    async fn handle_task_failure_as(
+        &mut self,
+        task_id: TaskId,
+        agent_id: Option<AgentId>,
+        failure: SystemError,
+        kind: Option<FailureKind>,
+    ) -> Result<(), SystemError> {
         let continuing = self.continuing.remove(&task_id);
         if self.task_state(task_id).await == Some(TaskState::Cancelled) {
             self.remove_agents_for_task(task_id).await;
@@ -374,8 +388,11 @@ impl Runtime {
                 })?;
 
             if attempt > max_retries {
-                self.end_attempt(task_id, AttemptOutcome::Failed(FailureKind::of(&failure)))
-                    .await;
+                self.end_attempt(
+                    task_id,
+                    AttemptOutcome::Failed(kind.unwrap_or_else(|| FailureKind::of(&failure))),
+                )
+                .await;
                 warn!(
                     task = %task_id,
                     attempts = attempt,
@@ -446,8 +463,11 @@ impl Runtime {
         }
 
         warn!(task = %task_id, error = %failure, "task failed");
-        self.end_attempt(task_id, AttemptOutcome::Failed(FailureKind::of(&failure)))
-            .await;
+        self.end_attempt(
+            task_id,
+            AttemptOutcome::Failed(kind.unwrap_or_else(|| FailureKind::of(&failure))),
+        )
+        .await;
         self.transition_task(task_id, TaskState::Failed).await?;
         self.retry_counts.write().await.remove(&task_id);
         self.task_started_at.remove(&task_id);
