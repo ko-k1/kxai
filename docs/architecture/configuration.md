@@ -341,7 +341,7 @@ task: its own profile's and that of every task above it whose profile has
 one, counting attempts that ended and what attempts still running have
 spent so far. When any of them is spent, the attempt is refused before any
 model call and the task fails, saying whose budget it was and what was
-spent of what. Otherwise the attempt's token limit is lowered to what the
+spent of what; `task status` shows the attempt `failed (budget)`. Otherwise the attempt's token limit is lowered to what the
 least of the rests buys at its model's dearest token price, so it stops
 like any attempt over its token budget (`failed (budget)` in `task
 status`). The limit is checked after each answer, so a task can end over

@@ -161,6 +161,13 @@ pub trait AgentBehavior: Send + Sync {
 
 pub type BehaviorCreationError = Box<dyn Error + Send + Sync>;
 
+/// A factory's refusal to build an attempt because a spend budget that
+/// covers its task is spent: the runtime records the attempt as failed for
+/// its budget, not as an agent failure. Reads as the error it wraps.
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+pub struct BudgetRefusal(pub BehaviorCreationError);
+
 #[async_trait]
 pub trait BehaviorFactory: Send + Sync {
     async fn create_behavior(

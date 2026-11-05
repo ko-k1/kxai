@@ -10,7 +10,9 @@ use koteli_agents::{
     CodeBehaviorFactory, CodeModelContext, CodeWorkerBuildError, CodeWorkerInput, DisputeReview,
     SpawnSubtask, build_code_system_prompt,
 };
-use koteli_core::agent::{AgentBehavior, AgentProfile, BehaviorCreationError, BehaviorFactory};
+use koteli_core::agent::{
+    AgentBehavior, AgentProfile, BehaviorCreationError, BehaviorFactory, BudgetRefusal,
+};
 use koteli_core::authority::Authority;
 use koteli_core::dispute::DisputeLedger;
 use koteli_core::event::EventBus;
@@ -126,6 +128,17 @@ fn budget_owner(holder: Option<TaskId>) -> &'static str {
         "that task's profile's"
     } else {
         "its profile's"
+    }
+}
+
+/// `error` as the runtime takes it: a spent spend budget as a
+/// [`BudgetRefusal`], so the attempt is recorded as failed for its budget.
+fn creation_error(error: ApplicationBehaviorCreationError) -> BehaviorCreationError {
+    match error {
+        ApplicationBehaviorCreationError::SpentMoney { .. } => {
+            Box::new(BudgetRefusal(Box::new(error)))
+        }
+        error => Box::new(error),
     }
 }
 
@@ -1296,7 +1309,7 @@ impl BehaviorFactory for ApplicationBehaviorFactory {
     ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
         self.create_application_behavior(task, agent_id)
             .await
-            .map_err(|error| Box::new(error) as BehaviorCreationError)
+            .map_err(creation_error)
     }
 
     async fn continue_behavior(
@@ -1306,7 +1319,7 @@ impl BehaviorFactory for ApplicationBehaviorFactory {
     ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
         self.build_behavior(task, agent_id, true)
             .await
-            .map_err(|error| Box::new(error) as BehaviorCreationError)
+            .map_err(creation_error)
     }
 }
 
@@ -3160,11 +3173,29 @@ fn helper() {}
             "the capped attempt stops at its token limit: {capped:?}"
         );
 
+        let refusal = BehaviorFactory::create_behavior(&build(priced(2.0)), &docs, AgentId::new())
+            .await
+            .err()
+            .expect("a dearer token than the budget refuses the attempt");
+        assert!(
+            refusal.downcast_ref::<BudgetRefusal>().is_some(),
+            "the runtime records the refusal as a budget failure"
+        );
+        let other = BehaviorFactory::create_behavior(
+            &build(PriceTable::default()),
+            &assessed(&["docs/a.md"], "missing"),
+            AgentId::new(),
+        )
+        .await
+        .err()
+        .expect("an unknown profile fails");
+        assert!(other.downcast_ref::<BudgetRefusal>().is_none(), "{other}");
         let error = build(priced(2.0))
             .create_application_behavior(&docs, AgentId::new())
             .await
             .err()
             .expect("a dearer token than the budget refuses the attempt");
+        assert_eq!(refusal.to_string(), error.to_string());
         assert_eq!(
             error.to_string(),
             "this task's attempts and the tasks under it, with this attempt's planning, spent \

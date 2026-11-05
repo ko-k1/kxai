@@ -1,6 +1,7 @@
 //! Dispatching ready tasks onto agents and reclaiming agent slots.
 
 use super::*;
+use crate::agent::BudgetRefusal;
 
 impl Runtime {
     pub(super) async fn dispatch_pending(&mut self) {
@@ -101,6 +102,7 @@ impl Runtime {
                 task_id,
                 agent_id,
                 error: SystemError::Task(TaskError::Timeout(remaining)),
+                kind: None,
                 run: run(),
             };
             let created = async {
@@ -115,6 +117,9 @@ impl Runtime {
                 Ok(Err(error)) => RuntimeOutcome::AgentFailed {
                     task_id,
                     agent_id,
+                    kind: error
+                        .downcast_ref::<BudgetRefusal>()
+                        .map(|_| FailureKind::Budget),
                     error: SystemError::Agent(AgentError::SpawnFailed(format!(
                         "behavior creation failed: {error}"
                     ))),
@@ -151,6 +156,7 @@ impl Runtime {
                             task_id,
                             agent_id,
                             error,
+                            kind: None,
                             run: run(),
                         },
                         None => timed_out(),
