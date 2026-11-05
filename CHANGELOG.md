@@ -80,6 +80,10 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **`module_graph` follows re-exports**: a path through a module's `pub use` (named, renamed, or
+  glob) leads to the module that defines the item, at most four re-exports deep, so a file using
+  a facade's names depends on the files that define them
+  ([module graph](docs/operations/semantic-indexing.md#module-graph)).
 - **Cost with sub-tasks**: `task status` (CLI, TUI, and GUI) of a task with sub-tasks shows a
   `Cost with sub-tasks` row: its own cost and every task's under it. The wire `TaskTiming` gains
   an optional `tree_cost`, absent for a task without sub-tasks or from an older daemon

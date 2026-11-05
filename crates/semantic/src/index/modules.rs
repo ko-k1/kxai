@@ -4,18 +4,21 @@
 //! WHY a walk rather than the call graph's name matching: a module path is
 //! resolved by Rust one segment at a time from a known start — `crate`,
 //! `self`, `super`, a crate name, or a child module — so syntax alone can
-//! follow it to the one file it names.
+//! follow it to the one file it names. A segment a module re-exports
+//! (`pub use`) is followed to where the re-export points, at most
+//! [`MAX_REEXPORT_HOPS`] re-exports deep, so a path through a facade leads
+//! to the module that defines what it names.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::IndexView;
-use crate::symbols::{FileSymbols, Import, SymbolKind};
+use super::{IndexView, MAX_REEXPORT_HOPS};
+use crate::symbols::{FileSymbols, Import, SymbolKind, Visibility};
 
 /// What a module path leads to.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ModuleNode<'a> {
     /// An indexed file: the one holding the deepest module the path names
-    /// (an inline `mod` is its file's).
+    /// (an inline `mod` is its file's), through any re-exports.
     File(&'a str),
     /// A crate of the index, by its root file.
     Crate(&'a str),
@@ -167,6 +170,7 @@ impl<'a> IndexView<'a> {
                 import.function,
                 &import.path,
                 Follow::Uses,
+                0,
             ) {
                 Some(Located::Module((target, _))) => ModuleNode::File(target),
                 Some(Located::External(name)) if crate_like(name) => ModuleNode::External(name),
@@ -183,9 +187,14 @@ impl<'a> IndexView<'a> {
                 .caller
                 .and_then(|caller| symbols.definitions.get(caller))
                 .map_or(&[][..], |caller| caller.module_path.as_slice());
-            if let Some(Located::Module((target, _))) =
-                self.locate(file, module_path, call.caller, &call.path, Follow::Modules)
-            {
+            if let Some(Located::Module((target, _))) = self.locate(
+                file,
+                module_path,
+                call.caller,
+                &call.path,
+                Follow::Modules,
+                0,
+            ) {
                 uses.push(Use {
                     file,
                     line: call.line,
@@ -198,7 +207,8 @@ impl<'a> IndexView<'a> {
 
     /// Walk `path`, written in `file` inside the inline modules
     /// `module_path` (and the function `function`), to the deepest module it
-    /// names; `follow` says what an unknown first segment may be.
+    /// names; `follow` says what an unknown first segment may be, and `hops`
+    /// how many re-exports led here.
     fn locate(
         &self,
         file: &'a str,
@@ -206,6 +216,7 @@ impl<'a> IndexView<'a> {
         function: Option<usize>,
         path: &'a [String],
         follow: Follow,
+        hops: usize,
     ) -> Option<Located<'a>> {
         let (first, rest) = path.split_first()?;
         let here = (file, module_path.to_vec());
@@ -230,8 +241,9 @@ impl<'a> IndexView<'a> {
                         import.function,
                         &import.path,
                         Follow::Crates,
+                        hops,
                     )? {
-                        Located::Module(at) => Some(Located::Module(self.walk(at, rest)?)),
+                        Located::Module(at) => Some(Located::Module(self.walk(at, rest, hops)?)),
                         external => Some(external),
                     };
                 } else {
@@ -239,23 +251,100 @@ impl<'a> IndexView<'a> {
                 }
             }
         };
-        Some(Located::Module(self.walk(start, rest)?))
+        Some(Located::Module(self.walk(start, rest, hops)?))
     }
 
-    /// Follow `segments` from `at` while they name modules; what is left
-    /// names items.
-    fn walk(&self, mut at: At<'a>, segments: &[String]) -> Option<At<'a>> {
-        for segment in segments {
+    /// Follow `segments` from `at` while they name modules, or names a
+    /// module re-exports; what is left names items.
+    fn walk(&self, mut at: At<'a>, segments: &'a [String], hops: usize) -> Option<At<'a>> {
+        for (index, segment) in segments.iter().enumerate() {
             match segment.as_str() {
                 "self" => {}
                 "super" => at = self.parent_of(at)?,
                 name => match self.child(&at, name) {
                     Some(next) => at = next,
-                    None => break,
+                    None => {
+                        if let Some(target) = self.reexported(&at, name, hops) {
+                            return self.walk(target, &segments[index + 1..], hops + 1);
+                        }
+                        break;
+                    }
                 },
             }
         }
         Some(at)
+    }
+
+    /// Where `at` re-exports `name` from: the module a `pub use` naming it
+    /// leads to (the item's own module, or the module when it names one),
+    /// else a `pub use …::*` whose module holds it. `None` when `at`
+    /// defines `name` itself, re-exports none, or `hops` is at
+    /// [`MAX_REEXPORT_HOPS`].
+    fn reexported(&self, at: &At<'a>, name: &str, hops: usize) -> Option<At<'a>> {
+        if hops >= MAX_REEXPORT_HOPS || self.defines(at, name) {
+            return None;
+        }
+        let (file, inline) = at;
+        let exports: Vec<&'a Import> = self
+            .files
+            .get(file)?
+            .imports
+            .iter()
+            .filter(|import| {
+                import.visibility != Visibility::Private
+                    && import.function.is_none()
+                    && import.module_path == *inline
+            })
+            .collect();
+        let named = exports
+            .iter()
+            .filter(|import| !import.glob && import.name == name);
+        for import in named {
+            if let Some(Located::Module(target)) = self.locate(
+                file,
+                &import.module_path,
+                None,
+                &import.path,
+                Follow::Crates,
+                hops + 1,
+            ) {
+                return Some(target);
+            }
+        }
+        for import in exports.iter().filter(|import| import.glob) {
+            let Some(Located::Module(module)) = self.locate(
+                file,
+                &import.module_path,
+                None,
+                &import.path,
+                Follow::Crates,
+                hops + 1,
+            ) else {
+                continue;
+            };
+            if let Some(child) = self.child(&module, name) {
+                return Some(child);
+            }
+            if self.defines(&module, name) {
+                return Some(module);
+            }
+            if let Some(target) = self.reexported(&module, name, hops + 1) {
+                return Some(target);
+            }
+        }
+        None
+    }
+
+    /// Whether the module `at` defines an item named `name` itself.
+    fn defines(&self, (file, inline): &At<'a>, name: &str) -> bool {
+        self.files.get(file).is_some_and(|symbols| {
+            symbols.definitions.iter().any(|definition| {
+                definition.name == name
+                    && definition.owner.is_none()
+                    && definition.kind != SymbolKind::Module
+                    && definition.module_path == *inline
+            })
+        })
     }
 
     /// The module `name` inside `at`: its own file (`name.rs` or

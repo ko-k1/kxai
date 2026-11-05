@@ -142,7 +142,13 @@ A path starts from `crate`, `self`, `super`, a workspace crate's name (a
 renamed one in the crate that renames it), or a child module of where it is
 written (`graph::Node` beside `mod graph;`); each next segment that names a
 module steps into `name.rs`, `name/mod.rs`, or an inline `mod`, and the
-rest names items. An edge is to the file holding the deepest module reached.
+rest names items. A segment that is no child module but that the module
+re-exports (`pub use engine::start;`, `pub use engine::parts as kit;`, or
+a `pub use shapes::*;` glob whose module holds it) is followed to where
+the re-export points, at most four re-exports deep, and the walk goes on
+from there; the module's own item of that name shadows a glob. An edge is
+to the file holding the deepest module reached: through a facade, the
+module that defines the item.
 
 - Every `use`, in a module or a function, counts. Its first segment may also
   be a name another `use` in scope brought in (`use a::graph as g; use
@@ -161,9 +167,9 @@ rest names items. An edge is to the file holding the deepest module reached.
 - A `module` argument ending in `.rs` is a file, one containing `/` a crate
   directory, and anything else a library name (`koteli-core` is read as
   `koteli_core`); a binary crate is named by its directory.
-- Not followed: `pub use` re-exports (an edge is to the module a path names,
-  not where its item is defined), `#[path]` attributes, and modules a macro
-  makes or `cfg` selects at build time.
+- Not followed: `#[path]` attributes, and modules a macro makes or `cfg`
+  selects at build time. A chain of more than four re-exports stops at the
+  fourth.
 
 ## Prerequisites met
 

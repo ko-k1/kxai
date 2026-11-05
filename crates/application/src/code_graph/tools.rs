@@ -157,8 +157,9 @@ fn module_graph_def() -> ToolDef {
             index. Pass a file path for file-level edges, or a crate's name or directory for \
             crate-level ones; crates outside the index are listed by name. Edges come from use \
             declarations and qualified paths, followed exactly from crate, self, super, crate \
-            names (renamed ones too), child modules, and names a use brought in; pub use \
-            re-exports, #[path] modules, and modules a macro makes are not followed."
+            names (renamed ones too), child modules, and names a use brought in, and through \
+            pub use re-exports to the module that defines the item; #[path] modules and \
+            modules a macro makes are not followed."
             .into(),
         input_schema: json!({
             "type": "object",
