@@ -149,6 +149,8 @@ exists in code; `TaskBudget` covers tokens, duration, and retries only.
 
 **Dependency Pruning** — Removing unnecessary dependency files from context to reduce token usage.
 
+**Development Priority** — The default order in which agents select unassigned development work: Design > Not Yet Documented > Partial > Done. Only a recorded override (security, a blocking defect, a needed dependency, or the user) changes it. See [quality/agent-development-flow.md](quality/agent-development-flow.md#priority-classes).
+
 **Deterministic Core** — The components of the system that are fully deterministic and testable: scheduler, event bus, validation pipeline, repository, semantic index.
 
 **Domain** — *(Design / not yet implemented)* A logical boundary grouping related code (e.g., "auth", "api", "frontend"). Not enforced in current architecture.
@@ -194,6 +196,8 @@ volatile journal supports observation replay only.
 
 ## F
 
+**First Vertical Slice** — The first end-to-end usable portion of a capability an Initiative builds, crossing the boundaries it needs rather than isolated scaffolding; a real user path can exercise it. See [quality/agent-development-flow.md](quality/agent-development-flow.md#initiative-and-slice-contract).
+
 **Failure Mode** — A specific way the system can fail. Each failure mode has defined detection, recovery, and prevention mechanisms.
 
 **Fallback Chain** — *(Target policy, not a type in code)* The ordered list of models to try when a task fails (e.g., fast → balanced → powerful → human).
@@ -209,6 +213,8 @@ volatile journal supports observation replay only.
 ## I
 
 **Impact Analysis** — *(Design / not yet implemented)* Deterministic analysis of what breaks if a given file/symbol changes. Requires semantic index.
+
+**Initiative** — A cohesive development investment with a user-approved outcome, scope, non-goals, slice queue, and exit criteria; at most one is active, recorded in `dev/now.md`. See [quality/agent-development-flow.md](quality/agent-development-flow.md#initiative-and-slice-contract).
 
 **Interaction Class** — *(Future)* What a human input is to the runtime: an answer, a new task, a task injection, a world mutation, or a system command. See [semantic/interaction-routing.md](semantic/interaction-routing.md).
 
@@ -331,6 +337,8 @@ No semantic lock manager exists today.
 **Semantic World** — *(Future)* The shared, structured, versioned representation of the environment koteli operates in; context is a projection of it. See [semantic/overview.md](semantic/overview.md) and ADR-0010.
 
 **Shared State & Evidence Store** — *(Future)* Where state history, artifact references, verification results, and audit records live, so agent messages carry references instead of copies; built on the Semantic World state.
+
+**Slice** — The smallest meaningful implementation or discovery step that advances an Initiative, with its own observable acceptance. Not the runtime's Execution Slice. See [quality/agent-development-flow.md](quality/agent-development-flow.md#initiative-and-slice-contract).
 
 **Smart Compaction** — The former name for an uncalled prototype family
 removed in Phase 10. Current TUI compaction performs whole-turn split,

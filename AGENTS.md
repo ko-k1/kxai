@@ -10,6 +10,7 @@ Deterministic parts belong to the system (scheduling, state, event routing); non
 - Stay in scope: one task per session; touch only task-assigned files, their tests, explicit read-only dependencies, and the `docs/` pages for behavior you changed. Out-of-scope path → stop and ask.
 - Plan before code: a task touching more than two files gets a plan (files, behavior changes, tests) and agreement before any code is written.
 - Ask first: new production dependencies, file deletion or rename, persisted schemas, and `docs/migrations/` guides (add a new guide; never rewrite an applied one).
+- Choose work by the [development flow](docs/quality/agent-development-flow.md): with no explicit task, resume the active Initiative in [`dev/now.md`](dev/now.md) before anything else, else run select-work. Design > Not Yet Documented > Partial > Done unless a recorded override applies; never turn unrelated Partial gaps into opportunistic cleanup.
 - Start from a clean tree: review `git status`/`git diff` first; fix small issues and commit a minimal working state; re-review largely broken work from zero until it is clean. Reason: a dirty tree hides breakage and mixes concerns.
 - NEVER commit `.koteli/` or secrets, edit `docs/generated/` by hand (regenerate it), or declare `Mock*` types in production code (fakes live under `#[cfg(test)]` / `test_support`).
 - NEVER put secrets, credentials, or personal data in code, comments, docs, logs, or agent files. Reason: they ship in context and in git.
@@ -37,6 +38,7 @@ After exploring, open what matches the task. Rules live in `.agents/rules/`; pro
 
 | When | Open |
 |---|---|
+| no explicit task, choosing the next task, or prioritizing gaps | skill [select-work](.agents/skills/select-work/SKILL.md) |
 | touching `crates/`, `apps/`, or any `Cargo.toml` | rules [architecture](.agents/rules/architecture.md) and [rust](.agents/rules/rust.md) |
 | changing a wire or persisted format, public API, config key, or CLI option | rule [compatibility](.agents/rules/compatibility.md) |
 | touching `docs/`, `dev/`, or `README.md` | rule [docs](.agents/rules/docs.md), skill [update-docs](.agents/skills/update-docs/SKILL.md) |
