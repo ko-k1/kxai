@@ -22,7 +22,7 @@ use koteli_core::repository::Repository;
 use koteli_core::runtime::RuntimeHandle;
 use koteli_core::task_policy::{CallEdge, Coupling, ExecutionShape, GatewayAnswer};
 use koteli_core::tool_loop::TokenMeter;
-use koteli_core::usage::ModelCall;
+use koteli_core::usage::{AttemptUsage, Cost, ModelCall, ModelPrice, PriceTable};
 use koteli_core::validation::ChangeCheck;
 use koteli_protocol::ProviderStatus;
 use koteli_shared::id::AgentId;
@@ -96,6 +96,31 @@ pub enum ApplicationBehaviorCreationError {
     },
     #[error("the interrupted attempt's checkpoint could not be restored: {0}")]
     Resume(String),
+    #[error(
+        "the task's earlier attempts and this attempt's planning spent its profile's budget: \
+         {} of {} at the daemon's prices{}",
+        usd(*spent_micro_usd),
+        usd(*budget_micro_usd),
+        unpriced_note(*unpriced_tokens)
+    )]
+    SpentMoney {
+        spent_micro_usd: u64,
+        budget_micro_usd: u64,
+        unpriced_tokens: u64,
+    },
+}
+
+/// `micro` millionths of a dollar, as `$0.0123`.
+fn usd(micro: u64) -> String {
+    format!("${:.4}", micro as f64 / 1_000_000.0)
+}
+
+fn unpriced_note(tokens: u64) -> String {
+    if tokens == 0 {
+        String::new()
+    } else {
+        format!(", with {tokens} tokens no price covers")
+    }
 }
 
 /// The largest target the reference scan reads; a bigger one is skipped.
@@ -127,6 +152,8 @@ pub struct ApplicationBehaviorFactory {
     /// What each task's worker attempts used, read by the parent that gave
     /// the task its share.
     spend: TaskSpend,
+    /// The prices a profile's `budget-usd` is measured at.
+    prices: Arc<PriceTable>,
 }
 
 impl ApplicationBehaviorFactory {
@@ -199,6 +226,7 @@ impl ApplicationBehaviorFactory {
             plans: PlanLog::default(),
             spend: TaskSpend::new(reviews.clone()),
             reviews,
+            prices: Arc::default(),
             disputes: Arc::new(DisputeLedger::new(PLAN_LOG_CAPACITY)),
         }
     }
@@ -239,6 +267,12 @@ impl ApplicationBehaviorFactory {
     /// earlier, on the edits so far.
     pub fn with_change_check(mut self, checker: Arc<dyn ChangeCheck>) -> Self {
         self.change_check = Some(checker);
+        self
+    }
+
+    /// Measure each profile's `budget-usd` at `prices`.
+    pub fn with_prices(mut self, prices: Arc<PriceTable>) -> Self {
+        self.prices = prices;
         self
     }
 
@@ -365,6 +399,93 @@ impl ApplicationBehaviorFactory {
         Ok(resolved)
     }
 
+    /// Refuse an attempt of `task` once its profile's `budget-usd` is
+    /// spent, and otherwise cap `charged`'s tokens at what the rest buys at
+    /// the attempt model's dearest token price.
+    ///
+    /// WHY a token cap: the tool loop already stops at a token limit, and at
+    /// the dearest price the tokens under the cap cannot cost more than the
+    /// dollars left. The loop checks after each answer, so the call that
+    /// passes the cap is still paid for: a task may end over its budget by
+    /// at most that one call. A model the prices leave out gets no cap; its
+    /// spend is unpriced and the check between attempts counts only what is
+    /// priced.
+    async fn charge_spend_budget(
+        &self,
+        task: &Task,
+        gateway: &GatewayOutcome,
+        charged: &mut Task,
+    ) -> Result<(), ApplicationBehaviorCreationError> {
+        let Some(budget) = task
+            .agent_profile
+            .as_deref()
+            .and_then(|name| self.profiles().get(name))
+            .and_then(|profile| profile.budget_usd)
+        else {
+            return Ok(());
+        };
+        // Saturates (the `as` cast) only past 18 trillion dollars.
+        let budget_micro_usd = (budget * 1_000_000.0).round() as u64;
+        let spent = self.priced_spend(task, gateway).await;
+        let model = self
+            .resolve_task_backend(task)
+            .await
+            .ok()
+            .map(|resolved| resolved.model);
+        let price = model
+            .as_deref()
+            .and_then(|model| self.prices.models.get(model));
+        match budget_cap(budget_micro_usd, spent, price)? {
+            Some(cap) if cap < charged.budget.max_tokens => {
+                info!(
+                    task = %task.id,
+                    spent = %usd(spent.micro_usd),
+                    budget = %usd(budget_micro_usd),
+                    tokens = cap,
+                    "capping the attempt at what its spend budget has left"
+                );
+                charged.budget.max_tokens = cap;
+            }
+            Some(_) => {}
+            None => warn!(
+                task = %task.id,
+                model = model.as_deref().unwrap_or("unknown"),
+                "the spend budget cannot cap this attempt: the daemon has no price for its model"
+            ),
+        }
+        Ok(())
+    }
+
+    /// What `task`'s earlier attempts (their gateway questions and reviews
+    /// included) and this attempt's gateway question cost.
+    async fn priced_spend(&self, task: &Task, gateway: &GatewayOutcome) -> Cost {
+        let planning = AttemptUsage {
+            gateway_tokens: gateway.tokens(),
+            gateway_call: gateway.call(),
+            ..AttemptUsage::default()
+        };
+        let mut cost = self.prices.cost(&planning);
+        let Some(runtime) = self.runtime.get() else {
+            return cost;
+        };
+        match runtime.snapshot().await {
+            Ok(snapshot) => {
+                let earlier = snapshot
+                    .timing(task.id)
+                    .into_iter()
+                    .flat_map(|timing| &timing.attempts)
+                    .filter_map(|attempt| attempt.usage.as_ref());
+                for usage in earlier {
+                    cost = cost.plus(self.prices.cost(usage));
+                }
+            }
+            Err(error) => {
+                warn!(task = %task.id, %error, "earlier attempts' spend is unknown: the runtime gave no snapshot");
+            }
+        }
+        cost
+    }
+
     async fn create_application_behavior(
         &self,
         task: &Task,
@@ -450,6 +571,8 @@ impl ApplicationBehaviorFactory {
                 charged.budget.max_tokens = remaining;
             }
         }
+        self.charge_spend_budget(task, &gateway, &mut charged)
+            .await?;
         let task = &charged;
         // WHY the factory: it is the system policy's composition root, so
         // the grants come from the plan, never from the agent itself.
@@ -937,6 +1060,47 @@ pub(crate) fn renamed_dependencies(
         }
     }
     renames
+}
+
+/// What an attempt may spend in tokens of a budget of `budget_micro_usd`
+/// after `spent`, on a model at `price`: `None` for no cap (an unpriced or
+/// free model).
+///
+/// # Errors
+/// [`ApplicationBehaviorCreationError::SpentMoney`] when nothing is left,
+/// or too little to buy one token.
+fn budget_cap(
+    budget_micro_usd: u64,
+    spent: Cost,
+    price: Option<&ModelPrice>,
+) -> Result<Option<u64>, ApplicationBehaviorCreationError> {
+    let remaining = budget_micro_usd.saturating_sub(spent.micro_usd);
+    let cap = price.and_then(|price| tokens_within(remaining, price));
+    if remaining == 0 || cap == Some(0) {
+        return Err(ApplicationBehaviorCreationError::SpentMoney {
+            spent_micro_usd: spent.micro_usd,
+            budget_micro_usd,
+            unpriced_tokens: spent.unpriced_tokens,
+        });
+    }
+    Ok(cap)
+}
+
+/// The tokens `remaining` millionths of a dollar buy at `price`'s dearest
+/// token, or `None` when every token is free.
+fn tokens_within(remaining: u64, price: &ModelPrice) -> Option<u64> {
+    // A price per million tokens is a price in millionths of a dollar per
+    // token.
+    let dearest = [
+        price.input,
+        price.output,
+        price.cached_input.unwrap_or(price.input),
+        price.cache_write.unwrap_or(price.input),
+    ]
+    .into_iter()
+    .fold(0.0_f64, f64::max);
+    // Saturates (the `as` cast) only for a near-free price.
+    (dearest > 0.0).then(|| (remaining as f64 / dearest).floor() as u64)
 }
 
 /// What a resumed attempt may spend of the `charged` budget, after the
@@ -2712,6 +2876,7 @@ fn helper() {}
             tool_permissions: ToolPermissions::default(),
             fallback: Vec::new(),
             escalate: None,
+            budget_usd: None,
         }
     }
 
@@ -2757,6 +2922,147 @@ fn helper() {}
             "no low-risk profile: the task's own"
         );
         assert_eq!(own.context_window, Some(32_000));
+    }
+
+    #[test]
+    fn a_spend_budget_caps_tokens_at_the_dearest_price_until_it_is_spent() {
+        let price = ModelPrice {
+            input: 1.0,
+            output: 4.0,
+            cached_input: None,
+            cache_write: None,
+        };
+        let spent = |micro_usd| Cost {
+            micro_usd,
+            unpriced_tokens: 0,
+        };
+
+        // $0.08 left at $4 per million output tokens.
+        assert_eq!(
+            budget_cap(100_000, spent(20_000), Some(&price)).unwrap(),
+            Some(20_000)
+        );
+        let dear_writes = ModelPrice {
+            cache_write: Some(10.0),
+            ..price
+        };
+        assert_eq!(
+            budget_cap(100_000, spent(20_000), Some(&dear_writes)).unwrap(),
+            Some(8_000)
+        );
+        assert_eq!(
+            budget_cap(100_000, spent(0), None).unwrap(),
+            None,
+            "unpriced"
+        );
+        let free = ModelPrice {
+            input: 0.0,
+            output: 0.0,
+            ..price
+        };
+        assert_eq!(budget_cap(100_000, spent(0), Some(&free)).unwrap(), None);
+
+        let error = budget_cap(
+            100_000,
+            Cost {
+                micro_usd: 100_000,
+                unpriced_tokens: 7,
+            },
+            Some(&price),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the task's earlier attempts and this attempt's planning spent its profile's budget: \
+             $0.1000 of $0.1000 at the daemon's prices, with 7 tokens no price covers"
+        );
+        assert!(
+            budget_cap(100_003, spent(100_000), Some(&price)).is_err(),
+            "3 millionths buy no token at 4"
+        );
+        assert!(
+            budget_cap(100_000, spent(100_000), None).is_err(),
+            "spent, unpriced"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_profiles_spend_budget_caps_or_refuses_its_tasks_attempts() {
+        let mut budgeted = openai_profile("build", "", None);
+        budgeted.provider = "mock".into();
+        budgeted.model = "offline".into();
+        budgeted.budget_usd = Some(1.0);
+        let build = |prices: PriceTable| {
+            ApplicationBehaviorFactory::with_profiles_and_context(
+                Arc::new(OfflineBackend),
+                Arc::new(InMemoryRepository::new()),
+                "offline".into(),
+                "mock".into(),
+                None,
+                Some(32_000),
+                HashMap::from([("build".to_owned(), budgeted.clone())]),
+            )
+            .with_prices(Arc::new(prices))
+        };
+        let priced = |dollars_per_token: f64| PriceTable {
+            as_of: None,
+            models: std::collections::BTreeMap::from([(
+                // The model the mock provider resolves to, as task status
+                // names it.
+                "mock-backend".to_owned(),
+                ModelPrice {
+                    input: dollars_per_token * 1_000_000.0,
+                    output: dollars_per_token * 1_000_000.0,
+                    cached_input: None,
+                    cache_write: None,
+                },
+            )]),
+        };
+        let mut docs = assessed(&["docs/a.md"], "build");
+        docs.budget.max_tokens = 32_000;
+
+        // Unpriced, the attempt runs uncapped.
+        let agent_id = AgentId::new();
+        let behavior = build(PriceTable::default())
+            .create_application_behavior(&docs, agent_id)
+            .await
+            .expect("an unpriced model builds");
+        let mut mailbox = koteli_core::message::Mailbox::new(agent_id);
+        assert!(
+            behavior
+                .execute(&mut mailbox, &EventBus::new())
+                .await
+                .is_ok()
+        );
+
+        // $1 at $1 a token buys one token, which the first answer passes.
+        let agent_id = AgentId::new();
+        let behavior = build(priced(1.0))
+            .create_application_behavior(&docs, agent_id)
+            .await
+            .expect("one token is left");
+        let mut mailbox = koteli_core::message::Mailbox::new(agent_id);
+        let capped = behavior.execute(&mut mailbox, &EventBus::new()).await;
+        assert!(
+            matches!(
+                capped,
+                Err(koteli_shared::error::SystemError::Task(
+                    koteli_shared::error::TaskError::BudgetExceeded { limit: 1, .. }
+                ))
+            ),
+            "the capped attempt stops at its token limit: {capped:?}"
+        );
+
+        let error = build(priced(2.0))
+            .create_application_behavior(&docs, AgentId::new())
+            .await
+            .err()
+            .expect("a dearer token than the budget refuses the attempt");
+        assert_eq!(
+            error.to_string(),
+            "the task's earlier attempts and this attempt's planning spent its profile's budget: \
+             $0.0000 of $1.0000 at the daemon's prices"
+        );
     }
 
     #[tokio::test]

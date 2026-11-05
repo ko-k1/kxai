@@ -17,6 +17,11 @@
   work instead; humans keep list, status, cancel, and retry. A boundary check keeps task creation
   out of `apps/` and `crates/client`.
 
+### Fixed
+- **The call that passes a token limit is recorded**: the tool loop returned its token-limit error
+  before handing the answer to its observer, so an attempt stopped by its token budget left that
+  last call out of its usage and cost (and a chat turn out of its log line).
+
 ### Changed
 - **A retry after stale reads continues the attempt**: when a task's change failed only
   `reads_unchanged`, the runtime keeps the worker's checkpoint and builds the next attempt with
@@ -75,6 +80,12 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Per-task spend budget**: an `agents.toml` profile's `budget-usd` caps what one task of that
+  profile costs across its attempts at the daemon's `[prices]`. Before each attempt the daemon
+  prices the earlier ones; once they spent the budget the attempt is refused before any model
+  call, and otherwise its token limit is lowered to what the rest buys at its model's dearest
+  token price. A task can end over budget by the one call that crossed the limit; a model with no
+  price gets no cap ([configuration](docs/architecture/configuration.md)).
 - **`module_graph` code-graph tool**: chat turns and task workers granted `read` can ask which
   files or crates a Rust file or crate depends on, or which depend on it, with the lines naming
   each and outside crates by name. Each `use` and qualified path is walked from `crate`, `self`,

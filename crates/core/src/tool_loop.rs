@@ -339,6 +339,9 @@ pub async fn run_tool_loop(
         if let Some(limit) = config.max_total_tokens
             && committed > limit
         {
+            // WHY the observer first: the call was made and paid for, and an
+            // attempt's recorded usage must include the call that ended it.
+            observer.on_model_response(&response).await;
             return Err(LLMError::TokenLimit {
                 requested: committed,
                 max: limit,
@@ -921,6 +924,16 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_model_output_that_exceeds_total_token_budget() {
+        #[derive(Default)]
+        struct Responses(Vec<String>);
+
+        #[async_trait]
+        impl ToolLoopObserver for Responses {
+            async fn on_model_response(&mut self, response: &ChatResponse) {
+                self.0.push(response.content.clone());
+            }
+        }
+
         let mut first = response("searching", vec![tool_call("call_1")]);
         first.token_usage = 3;
         let mut second = response("finished", vec![]);
@@ -929,16 +942,23 @@ mod tests {
         let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(SearchTool)];
         let mut conversation = Conversation::new(None);
         conversation.messages.push(ChatMessage::user("use tools"));
+        let mut observer = Responses::default();
 
         let failure = run_tool_loop(
             &backend,
             &tools,
             &mut conversation,
             ToolLoopConfig::new(2).with_max_total_tokens(5),
-            &mut NoopToolLoopObserver,
+            &mut observer,
         )
         .await
         .unwrap_err();
+
+        assert_eq!(
+            observer.0,
+            ["searching", "finished"],
+            "the call that passed the limit is observed, so its usage is recorded"
+        );
 
         assert!(matches!(
             failure.error,

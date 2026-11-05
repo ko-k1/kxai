@@ -38,6 +38,11 @@ pub struct AgentProfile {
     /// had an attempt rejected; followed one link per rejected attempt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub escalate: Option<String>,
+    /// The most, in US dollars at the daemon's prices, that everything the
+    /// system spends on one task of this profile may cost across its
+    /// attempts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_usd: Option<f64>,
 }
 
 impl std::fmt::Debug for AgentProfile {
@@ -56,6 +61,7 @@ impl std::fmt::Debug for AgentProfile {
             .field("tool_permissions", &self.tool_permissions)
             .field("fallback", &self.fallback)
             .field("escalate", &self.escalate)
+            .field("budget_usd", &self.budget_usd)
             .finish()
     }
 }
@@ -256,6 +262,7 @@ mod tests {
             tool_permissions: ToolPermissions::default(),
             fallback: Vec::new(),
             escalate: None,
+            budget_usd: None,
         };
 
         let formatted = format!("{profile:?}");

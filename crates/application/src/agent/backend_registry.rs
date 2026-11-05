@@ -899,6 +899,7 @@ mod tests {
             tool_permissions: ToolPermissions::default(),
             fallback: Vec::new(),
             escalate: None,
+            budget_usd: None,
         }
     }
 
