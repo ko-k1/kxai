@@ -80,6 +80,11 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Benchmark cost**: the orchestration benchmark's scripted models report the tokens a provider
+  would bill for what the system sent them, and its scorecard prices each scenario's task tree at
+  fixed test prices. The benchmark fails when that recorded cost differs from what the models
+  billed, so a model call left out of the task records shows
+  ([adaptive orchestration](docs/core/adaptive-orchestration.md)).
 - **Per-task spend budget**: an `agents.toml` profile's `budget-usd` caps what one task of that
   profile and the sub-tasks under it cost across their attempts at the daemon's `[prices]`.
   Before each attempt the daemon prices what was spent under each budget that covers the task
