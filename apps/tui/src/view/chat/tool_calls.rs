@@ -668,6 +668,16 @@ fn semantic_tool_heading(
                 vec![heading, Span::raw(" "), pattern_span(symbol)]
             })
             .map(|heading| (heading, false)),
+        "module_graph" => value("module")
+            .map(|module| {
+                let heading = if value("direction") == Some("dependents") {
+                    verb("Mapping dependents of", "Mapped dependents of")
+                } else {
+                    verb("Mapping dependencies of", "Mapped dependencies of")
+                };
+                vec![heading, Span::raw(" "), pattern_span(module)]
+            })
+            .map(|heading| (heading, false)),
         // `run_agent_task` is the retired client-side name, still in old sessions.
         "run_coding_task" | "run_agent_task" => value("description")
             .map(|description| {
@@ -833,6 +843,11 @@ fn success_output_summary(parsed: &ParsedToolCall<'_>, output: &str) -> Option<S
             TOOL_SUMMARY_MAX_CHARS,
         ),
         "call_graph" => call_graph_summary(output),
+        "module_graph" => count_summary(
+            output.lines().filter(|line| line.starts_with("- ")).count(),
+            "module",
+            "modules",
+        ),
         _ => count_summary(non_empty(), "line", "lines"),
     };
     Some(summary)
@@ -2241,6 +2256,16 @@ mod tests {
                 "Tracing callers of x",
                 "Traced callers of x",
             ),
+            (
+                r#"[module_graph] {"module":"koteli_core","direction":"dependents"}"#,
+                "Mapping dependents of koteli_core",
+                "Mapped dependents of koteli_core",
+            ),
+            (
+                r#"[module_graph] {"module":"src/a.rs","direction":"dependencies"}"#,
+                "Mapping dependencies of src/a.rs",
+                "Mapped dependencies of src/a.rs",
+            ),
             (r#"[custom_tool] {}"#, "Custom tool", "Custom tool"),
         ];
 
@@ -2304,6 +2329,11 @@ mod tests {
                 r#"[call_graph] {"symbol":"refresh","direction":"callers"}"#,
                 "Callers of S::refresh (src/a.rs:9), 1 level deep:\n+ 2 callers call .refresh() on a value whose type syntax cannot see\n(Syntactic index of 1 Rust file.)",
                 "Traced callers of refresh · 0 edges, more by name only",
+            ),
+            (
+                r#"[module_graph] {"module":"src/a.rs","direction":"dependencies"}"#,
+                "`src/a.rs` depends on 1 file and 1 outside crate (line numbers are where it names them):\n- src/b.rs  [line 1]\n- serde (outside the index)  [line 2]\n(Syntactic index of 2 Rust files.)",
+                "Mapped dependencies of src/a.rs · 2 modules",
             ),
             ("[custom_tool] {}", r#"{"enabled":true}"#, "· 1 line"),
         ];

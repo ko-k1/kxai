@@ -470,7 +470,12 @@ mod tests {
         assert!(!names(&read_only).contains(&"run_coding_task"));
         assert!(!names(&with_shell).contains(&"run_agent_task"));
         // Reading the code graph is reading, so even a read-only turn has it.
-        for graph_tool in ["find_symbol", "find_references", "call_graph"] {
+        for graph_tool in [
+            "find_symbol",
+            "find_references",
+            "call_graph",
+            "module_graph",
+        ] {
             assert!(names(&read_only).contains(&graph_tool), "{graph_tool}");
         }
 

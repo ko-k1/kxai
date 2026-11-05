@@ -503,7 +503,7 @@ reading_order: 5
 concepts:
   - Syntactic Rust code graph (tree-sitter definitions and call sites)
   - Daemon-owned in-memory index refreshed by file stamp
-  - Chat tools find_symbol, find_references, call_graph
+  - Chat tools find_symbol, find_references, call_graph, module_graph
   - Edge provenance and name-only summaries
   - Untrusted-source bounds and the six production prerequisites
   - Future resolved edges, impact analysis, and persistence
@@ -578,7 +578,7 @@ concepts:
   - Conversational agent (interactive LLM REPL with tool-use)
   - Tool trait hierarchy (ToolDef, ToolCall, ToolResult)
   - ChatEvent stream (Token, ToolCallMade, ToolSuccess, ToolError, ConfirmRequest, Done)
-  - Permission-composed tools (search_files, grep_code, read_file, find_symbol, find_references, call_graph, write_file, edit_file, bash, web_search, web_fetch, run_coding_task)
+  - Permission-composed tools (search_files, grep_code, read_file, find_symbol, find_references, call_graph, module_graph, write_file, edit_file, bash, web_search, web_fetch, run_coding_task)
   - Provider-agnostic tool calling (Anthropic tool_use, Gemini functionCall, OpenAI tool_calls)
   - Safety: authorization before confirmation, canonical project paths
   - Isolated overlay validation for child coding tasks (not an OS sandbox)

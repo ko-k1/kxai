@@ -75,6 +75,12 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **`module_graph` code-graph tool**: chat turns and task workers granted `read` can ask which
+  files or crates a Rust file or crate depends on, or which depend on it, with the lines naming
+  each and outside crates by name. Each `use` and qualified path is walked from `crate`, `self`,
+  `super`, a workspace crate (renamed ones too), a child module, or a name another `use` brought
+  in, to the one file it names; `pub use` re-exports and `#[path]` modules are not followed
+  ([semantic indexing](docs/operations/semantic-indexing.md#module-graph)).
 - **The code graph follows renamed dependencies**: a workspace crate a crate renames in its
   `Cargo.toml` (`kc = { package = "koteli-core" }`, or inherited from `[workspace.dependencies]`)
   is reached through the new name in that crate's files only (`use kc::fetch`, `kc::fetch()`,
