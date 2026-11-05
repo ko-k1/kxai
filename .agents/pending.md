@@ -29,4 +29,5 @@ Instruction changes agents proposed through [improve-agents](skills/improve-agen
 - L18: In TUI rendering, dim a block with Modifier::DIM; replacing span foregrounds with theme().muted strips its syntax and markdown colours.
 - L19: Leave an already-muted thought rail at its default colour; adding Modifier::DIM to it makes the rail disappear.
 - P15: .agents/skills/improve-agents/scripts/loop.py: when approve clears a P proposal, also record under changed the loop name of the file it names (live-check-delegation, rules/rust, ...), so that item counts restart; P9 and P11 revised live-check-delegation, yet status still counts the 3 misled marks they fixed and suggests a revision
+- P16: live-check-delegation: add a gotcha - to make two delegations overlap, have the stub hold the first worker's model call (sleep 45s or more) and start the second ask from one driver script that waits for the stub's log line; started from separate agent tool calls, the agent's own turnaround outlasts a short hold and the tasks run one after the other.
 <!-- pending:end -->
