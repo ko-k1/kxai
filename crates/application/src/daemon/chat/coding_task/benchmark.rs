@@ -5,13 +5,16 @@
 //! gate, and re-plan; a scorecard reports the metrics the adaptive
 //! orchestration page names. Models and the human are scripted, so the
 //! numbers measure the deterministic system around them, not model quality:
-//! a regression signal. Print the scorecard with
+//! a regression signal. The scripted models report the tokens a provider
+//! would bill for what the system sent them (four characters a token), so
+//! the scorecard's cost, at fixed test prices, moves with the prompts and
+//! context the system builds. Print the scorecard with
 //! `cargo test -p koteli-application orchestration_benchmark -- --nocapture`.
 
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -22,13 +25,14 @@ use koteli_core::model::{Conversation, MessageRole, Response, SamplingBackend, T
 use koteli_core::repository::Repository;
 use koteli_core::runtime::Runtime;
 use koteli_core::scheduler::Scheduler;
+use koteli_core::usage::{Cost, ModelPrice, PriceTable};
 use koteli_core::validation::{
     ValidationPipeline, ValidationReport, ValidationResult, WorkspaceView,
 };
 use koteli_infrastructure::repository::InMemoryRepository;
 use koteli_infrastructure::validation::BaselineValidationPipeline;
 use koteli_infrastructure::workflow::TransactionalWorkflowDriver;
-use koteli_shared::context::LlmUsage;
+use koteli_shared::context::{LlmUsage, LlmUsageStatus};
 use koteli_shared::error::{LLMError, SystemError};
 use serde_json::json;
 use tokio::sync::{RwLock, mpsc};
@@ -46,6 +50,28 @@ const SESSION: &str = "src/auth/session.rs";
 const GOOD_TTL: &str = "pub const TTL: u64 = 3600;";
 const DEFECT_TTL: &str = "pub const TTL: u64 = 7200;";
 const SESSION_CRITERION: &str = "a session older than an hour is rejected";
+
+/// The scripted models' name, which the factory runs every call on.
+const MODEL: &str = "scripted";
+/// Test prices in US dollars per million tokens: whole numbers, so every
+/// call costs a whole number of millionths of a dollar and sums exactly.
+const INPUT_PRICE: u64 = 3;
+const OUTPUT_PRICE: u64 = 15;
+
+fn prices() -> PriceTable {
+    PriceTable {
+        as_of: Some("benchmark test prices".into()),
+        models: std::collections::BTreeMap::from([(
+            MODEL.to_owned(),
+            ModelPrice {
+                input: INPUT_PRICE as f64,
+                output: OUTPUT_PRICE as f64,
+                cached_input: None,
+                cache_write: None,
+            },
+        )]),
+    }
+}
 
 struct Scenario {
     name: &'static str,
@@ -99,6 +125,11 @@ struct Row {
     raised: bool,
     /// Whether the plan line names a reference between targets.
     references: bool,
+    /// What the task tree's recorded usage costs at [`prices`].
+    cost: Cost,
+    /// What the scripted models billed for every call they answered, in
+    /// millionths of a dollar.
+    billed_micro_usd: u64,
     millis: u128,
 }
 
@@ -394,9 +425,51 @@ struct ScriptedModels {
     worker_calls: AtomicUsize,
     reviews: AtomicUsize,
     gateway_calls: AtomicUsize,
+    /// What every answer billed at [`prices`], in millionths of a dollar.
+    billed_micro_usd: AtomicU64,
 }
 
 impl ScriptedModels {
+    /// Reports on `response` the tokens a provider would bill for
+    /// `conversation` and the answer, four characters a token, and adds
+    /// their price to what the models billed.
+    ///
+    /// WHY `token_usage` stays: it is what budgets meter, which the
+    /// scorecard's token checks pin at 10 an answer.
+    fn bill(&self, conversation: &Conversation, response: &mut Response) {
+        let sent = conversation.system_prompt.as_deref().map_or(0, str::len)
+            + conversation
+                .messages
+                .iter()
+                .map(|message| message.content.len())
+                .sum::<usize>()
+            + conversation
+                .tools
+                .iter()
+                .map(|tool| {
+                    tool.name.len() + tool.description.len() + tool.input_schema.to_string().len()
+                })
+                .sum::<usize>();
+        let answered = response.content.len()
+            + response
+                .tool_calls
+                .iter()
+                .map(|call| call.name.len() + call.args.to_string().len())
+                .sum::<usize>();
+        let input = sent.div_ceil(4) as u64;
+        let output = answered.div_ceil(4).max(1) as u64;
+        response.usage = LlmUsage {
+            status: LlmUsageStatus::Exact,
+            input_tokens: Some(input),
+            output_tokens: Some(output),
+            ..LlmUsage::default()
+        };
+        self.billed_micro_usd.fetch_add(
+            input * INPUT_PRICE + output * OUTPUT_PRICE,
+            Ordering::SeqCst,
+        );
+    }
+
     fn answer(content: String, tool_calls: Vec<ToolCall>) -> Response {
         Response {
             content,
@@ -500,25 +573,33 @@ impl ScriptedModels {
 #[async_trait]
 impl SamplingBackend for ScriptedModels {
     async fn think(&self, conversation: Conversation) -> Result<Response, LLMError> {
+        let mut response = self.reply(&conversation);
+        self.bill(&conversation, &mut response);
+        Ok(response)
+    }
+}
+
+impl ScriptedModels {
+    fn reply(&self, conversation: &Conversation) -> Response {
         let system = conversation.system_prompt.clone().unwrap_or_default();
         if system.starts_with("You review a code change") {
-            return Ok(Self::answer(self.review(&conversation), Vec::new()));
+            return Self::answer(self.review(conversation), Vec::new());
         }
         if system.starts_with("You decide which files") {
             self.gateway_calls.fetch_add(1, Ordering::SeqCst);
             let answer = json!({"groups": [], "uncertainty": "low",
                 "rationale": "the files change independently",
                 "recommended_mode": "small-multi-agent", "missing_information": []});
-            return Ok(Self::answer(answer.to_string(), Vec::new()));
+            return Self::answer(answer.to_string(), Vec::new());
         }
         if conversation
             .tools
             .iter()
             .any(|tool| tool.name == "write_file")
         {
-            return Ok(self.work(&conversation));
+            return self.work(conversation);
         }
-        Ok(Self::answer("ok".into(), Vec::new()))
+        Self::answer("ok".into(), Vec::new())
     }
 }
 
@@ -602,16 +683,20 @@ async fn run(scenario: &Scenario) -> Row {
         worker_calls: AtomicUsize::new(0),
         reviews: AtomicUsize::new(0),
         gateway_calls: AtomicUsize::new(0),
+        billed_micro_usd: AtomicU64::new(0),
     });
-    let factory = Arc::new(ApplicationBehaviorFactory::with_profiles_and_context(
-        models.clone(),
-        repository.clone(),
-        "scripted".into(),
-        "scripted".into(),
-        None,
-        Some(32_000),
-        HashMap::new(),
-    ));
+    let factory = Arc::new(
+        ApplicationBehaviorFactory::with_profiles_and_context(
+            models.clone(),
+            repository.clone(),
+            "scripted".into(),
+            "scripted".into(),
+            None,
+            Some(32_000),
+            HashMap::new(),
+        )
+        .with_prices(Arc::new(prices())),
+    );
     let reviewing = Arc::new(ReviewingPipeline::new(
         Arc::new(SimulatedTypeCheck {
             repository: repository.clone(),
@@ -703,6 +788,11 @@ async fn run(scenario: &Scenario) -> Row {
         })
         .count();
     let worker_tasks = children.len().max(1);
+    let prices = prices();
+    let cost = snapshot
+        .spent_under(root_task.id)
+        .iter()
+        .fold(Cost::default(), |cost, usage| cost.plus(prices.cost(usage)));
     let attempts = models.worker_attempts.load(Ordering::SeqCst);
 
     drop(tool);
@@ -756,6 +846,8 @@ async fn run(scenario: &Scenario) -> Row {
         missed_critical: scenario
             .defect
             .is_some_and(|(file, line)| files[file].contains(line)),
+        cost,
+        billed_micro_usd: models.billed_micro_usd.load(Ordering::SeqCst),
         millis: started.elapsed().as_millis(),
     }
 }
@@ -816,15 +908,21 @@ fn verification_of(report: &str) -> String {
         .to_owned()
 }
 
+/// `micro` millionths of a dollar, as `$0.012345`.
+fn usd(micro: u64) -> String {
+    format!("${}.{:06}", micro / 1_000_000, micro % 1_000_000)
+}
+
 fn print(rows: &[Row]) {
     println!(
         "\n| # | scenario | outcome | mode | verification | retries | re-plans | model calls \
-         (worker/review/gateway) | reviewed by | human questions | quality met | missed critical | ms |"
+         (worker/review/gateway) | cost | reviewed by | human questions | quality met | missed critical \
+         | ms |"
     );
-    println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
     for (index, row) in rows.iter().enumerate() {
         println!(
-            "| {} | {} | {} | {} | {} | {} | {} | {}/{}/{} | {} | {} | {} | {} | {} |",
+            "| {} | {} | {} | {} | {} | {} | {} | {}/{}/{} | {} | {} | {} | {} | {} | {} |",
             index + 1,
             row.name,
             if row.merged { "merged" } else { "not merged" },
@@ -835,6 +933,7 @@ fn print(rows: &[Row]) {
             row.worker_calls,
             row.reviews,
             row.gateway_calls,
+            usd(row.cost.micro_usd),
             row.reviewed_by,
             row.questions,
             if row.quality { "yes" } else { "no" },
@@ -845,7 +944,7 @@ fn print(rows: &[Row]) {
     let count = |test: fn(&Row) -> bool| rows.iter().filter(|row| test(row)).count();
     println!(
         "\nscenarios {} · merged {} · quality met {} · missed critical errors {} · retries {} · \
-         re-plans {} · model calls {} · human questions {}\n",
+         re-plans {} · model calls {} · cost {} ({}) · human questions {}\n",
         rows.len(),
         count(|row| row.merged),
         count(|row| row.quality),
@@ -855,6 +954,8 @@ fn print(rows: &[Row]) {
         rows.iter()
             .map(|row| row.worker_calls + row.reviews + row.gateway_calls)
             .sum::<usize>(),
+        usd(rows.iter().map(|row| row.cost.micro_usd).sum()),
+        prices().as_of.unwrap_or_default(),
         rows.iter().map(|row| row.questions).sum::<usize>(),
     );
 }
@@ -923,5 +1024,15 @@ async fn orchestration_benchmark() {
             "{}: a planted defect merged",
             scenario.name
         );
+        // WHY exact: every model call the system made lands in some task
+        // attempt's usage, priced at its model; a call left out of the
+        // record (or an unpriced one) would show here.
+        assert_eq!(
+            (row.cost.micro_usd, row.cost.unpriced_tokens),
+            (row.billed_micro_usd, 0),
+            "{}: the recorded cost is what the models billed",
+            scenario.name
+        );
+        assert!(row.cost.micro_usd > 0, "{}: nothing priced", scenario.name);
     }
 }

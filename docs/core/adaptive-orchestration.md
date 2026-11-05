@@ -231,10 +231,15 @@ docs, and a Python module and its importer, that stay together without
 asking the gateway; and a directory change that
 writes an auth file, reviewed and gated as high-risk. Its scorecard reports outcome,
 mode, verification state,
-retries, re-plans, model calls by role, human questions, quality met,
-missed critical errors (a planted defect that merged), and time, and the
-test fails on any row that differs from its expectation, on a missed
-critical error, or on a wrong mode. Models and the human are scripted
+retries, re-plans, model calls by role, cost, human questions, quality
+met, missed critical errors (a planted defect that merged), and time, and
+the test fails on any row that differs from its expectation, on a missed
+critical error, or on a wrong mode. The scripted models report the tokens
+a provider would bill for what the system sent them (four characters a
+token), so a scenario's cost, its task tree's recorded usage at fixed
+test prices, moves with the prompts and context the system builds; the
+test also fails when that cost differs from what the models billed, which
+catches a model call left out of the task records. Models and the human are scripted
 and `TypeCheck` is simulated, so it measures the deterministic system,
 not model quality. Run it with
 `cargo test -p koteli-application orchestration_benchmark -- --nocapture`.
