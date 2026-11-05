@@ -48,6 +48,10 @@ impl Runtime {
 
         let mut mailbox = Mailbox::new(agent_id);
         self.running_agents.write().await.insert(agent_id, task_id);
+        self.live_usage
+            .write()
+            .await
+            .insert(task_id, mailbox.usage());
         self.track_agent(agent_id, task_id).await;
         self.agent_mailboxes
             .write()
@@ -194,6 +198,7 @@ impl Runtime {
             agents.retain(|_, registered_task| *registered_task != task_id);
             ids
         };
+        self.live_usage.write().await.remove(&task_id);
         // WHY here: an agent's authority ends with it, so a late child of a
         // finished or cancelled agent finds nothing to admit it.
         {

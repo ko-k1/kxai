@@ -499,8 +499,8 @@ description = "Build and implement features"
 # Profile whose model retries a task after this one's attempt was rejected
 # (failed checks or review); followed one profile per rejected attempt:
 # escalate = "planner"
-# Most a task of this profile may cost in US dollars across its attempts, at
-# the [prices] in koteli.toml:
+# Most a task of this profile and its sub-tasks may cost in US dollars across
+# their attempts, at the [prices] in koteli.toml:
 # budget-usd = 0.50
 prompt = { inline = "You are a coding agent that implements features, fixes bugs, and writes tests. You have full read and write access to the codebase. Always explain your plan before making changes." }
 tools = { write = true, read = true, bash = true, web = true }

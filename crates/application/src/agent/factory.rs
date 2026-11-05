@@ -1,6 +1,6 @@
 //! Composition root for code-worker and coordinator behavior.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
@@ -25,7 +25,7 @@ use koteli_core::tool_loop::TokenMeter;
 use koteli_core::usage::{AttemptUsage, Cost, ModelCall, ModelPrice, PriceTable};
 use koteli_core::validation::ChangeCheck;
 use koteli_protocol::ProviderStatus;
-use koteli_shared::id::AgentId;
+use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::task::{RiskLevel, Task, ToolPermissions};
 use tracing::{info, warn};
 
@@ -97,17 +97,36 @@ pub enum ApplicationBehaviorCreationError {
     #[error("the interrupted attempt's checkpoint could not be restored: {0}")]
     Resume(String),
     #[error(
-        "the task's earlier attempts and this attempt's planning spent its profile's budget: \
-         {} of {} at the daemon's prices{}",
+        "{}, with this attempt's planning, spent {} budget: {} of {} at the daemon's prices{}",
+        spenders(*holder),
+        budget_owner(*holder),
         usd(*spent_micro_usd),
         usd(*budget_micro_usd),
         unpriced_note(*unpriced_tokens)
     )]
     SpentMoney {
+        /// The task above this one whose profile set the budget; `None`
+        /// for this task's own profile.
+        holder: Option<TaskId>,
         spent_micro_usd: u64,
         budget_micro_usd: u64,
         unpriced_tokens: u64,
     },
+}
+
+fn spenders(holder: Option<TaskId>) -> String {
+    match holder {
+        None => "this task's attempts and the tasks under it".to_owned(),
+        Some(task) => format!("task {task}, which this task is under, and the tasks under it"),
+    }
+}
+
+fn budget_owner(holder: Option<TaskId>) -> &'static str {
+    if holder.is_some() {
+        "that task's profile's"
+    } else {
+        "its profile's"
+    }
 }
 
 /// `micro` millionths of a dollar, as `$0.0123`.
@@ -399,34 +418,60 @@ impl ApplicationBehaviorFactory {
         Ok(resolved)
     }
 
-    /// Refuse an attempt of `task` once its profile's `budget-usd` is
-    /// spent, and otherwise cap `charged`'s tokens at what the rest buys at
-    /// the attempt model's dearest token price.
+    /// Refuse an attempt of `task` once a `budget-usd` that covers it is
+    /// spent, and otherwise cap `charged`'s tokens at what the least of the
+    /// rests buys at the attempt model's dearest token price.
+    ///
+    /// A budget covers its task and every task under it: the task's own
+    /// profile's and each budget of a task above it count, and each is
+    /// charged what was spent under its task (attempts still running
+    /// included) and this attempt's gateway question.
     ///
     /// WHY a token cap: the tool loop already stops at a token limit, and at
     /// the dearest price the tokens under the cap cannot cost more than the
     /// dollars left. The loop checks after each answer, so the call that
     /// passes the cap is still paid for: a task may end over its budget by
-    /// at most that one call. A model the prices leave out gets no cap; its
-    /// spend is unpriced and the check between attempts counts only what is
-    /// priced.
+    /// that one call, and a tree by one call per agent running at once. A
+    /// model the prices leave out gets no cap; its spend is unpriced and the
+    /// check between attempts counts only what is priced.
     async fn charge_spend_budget(
         &self,
         task: &Task,
         gateway: &GatewayOutcome,
         charged: &mut Task,
     ) -> Result<(), ApplicationBehaviorCreationError> {
-        let Some(budget) = task
-            .agent_profile
-            .as_deref()
-            .and_then(|name| self.profiles().get(name))
-            .and_then(|profile| profile.budget_usd)
-        else {
-            return Ok(());
+        let budget_of = |name: &str| {
+            self.profiles()
+                .get(name)
+                .and_then(|profile| profile.budget_usd)
         };
-        // Saturates (the `as` cast) only past 18 trillion dollars.
-        let budget_micro_usd = (budget * 1_000_000.0).round() as u64;
-        let spent = self.priced_spend(task, gateway).await;
+        // WHY only then: a task with no budget of its own and none above it
+        // has nothing to charge, and a snapshot copies every task.
+        let may_be_budgeted =
+            task.parent.is_some() || task.agent_profile.as_deref().and_then(budget_of).is_some();
+        let snapshot = match self.runtime.get() {
+            Some(runtime) if may_be_budgeted => match runtime.snapshot().await {
+                Ok(snapshot) => Some(snapshot),
+                Err(error) => {
+                    warn!(task = %task.id, %error, "earlier spend is unknown: the runtime gave no snapshot");
+                    None
+                }
+            },
+            _ => None,
+        };
+        let holders = budget_holders(
+            task,
+            |id| snapshot.as_ref().and_then(|snapshot| snapshot.task(id)),
+            budget_of,
+        );
+        if holders.is_empty() {
+            return Ok(());
+        }
+        let planning = self.prices.cost(&AttemptUsage {
+            gateway_tokens: gateway.tokens(),
+            gateway_call: gateway.call(),
+            ..AttemptUsage::default()
+        });
         let model = self
             .resolve_task_backend(task)
             .await
@@ -435,12 +480,19 @@ impl ApplicationBehaviorFactory {
         let price = model
             .as_deref()
             .and_then(|model| self.prices.models.get(model));
-        match budget_cap(budget_micro_usd, spent, price)? {
-            Some(cap) if cap < charged.budget.max_tokens => {
+        let spent_under = |holder: &BudgetHolder| {
+            snapshot
+                .iter()
+                .flat_map(|snapshot| snapshot.spent_under(holder.task_id))
+                .fold(planning, |cost, usage| cost.plus(self.prices.cost(&usage)))
+        };
+        match tightest_cap(&holders, spent_under, price)? {
+            Some((cap, holder, spent)) if cap < charged.budget.max_tokens => {
                 info!(
                     task = %task.id,
+                    budget_of = %holder.task_id,
                     spent = %usd(spent.micro_usd),
-                    budget = %usd(budget_micro_usd),
+                    budget = %usd(holder.budget_micro_usd),
                     tokens = cap,
                     "capping the attempt at what its spend budget has left"
                 );
@@ -454,36 +506,6 @@ impl ApplicationBehaviorFactory {
             ),
         }
         Ok(())
-    }
-
-    /// What `task`'s earlier attempts (their gateway questions and reviews
-    /// included) and this attempt's gateway question cost.
-    async fn priced_spend(&self, task: &Task, gateway: &GatewayOutcome) -> Cost {
-        let planning = AttemptUsage {
-            gateway_tokens: gateway.tokens(),
-            gateway_call: gateway.call(),
-            ..AttemptUsage::default()
-        };
-        let mut cost = self.prices.cost(&planning);
-        let Some(runtime) = self.runtime.get() else {
-            return cost;
-        };
-        match runtime.snapshot().await {
-            Ok(snapshot) => {
-                let earlier = snapshot
-                    .timing(task.id)
-                    .into_iter()
-                    .flat_map(|timing| &timing.attempts)
-                    .filter_map(|attempt| attempt.usage.as_ref());
-                for usage in earlier {
-                    cost = cost.plus(self.prices.cost(usage));
-                }
-            }
-            Err(error) => {
-                warn!(task = %task.id, %error, "earlier attempts' spend is unknown: the runtime gave no snapshot");
-            }
-        }
-        cost
     }
 
     async fn create_application_behavior(
@@ -1062,24 +1084,85 @@ pub(crate) fn renamed_dependencies(
     renames
 }
 
-/// What an attempt may spend in tokens of a budget of `budget_micro_usd`
-/// after `spent`, on a model at `price`: `None` for no cap (an unpriced or
-/// free model).
+/// A `budget-usd` that covers an attempt's task.
+#[derive(Debug, PartialEq, Eq)]
+struct BudgetHolder {
+    /// The task whose profile set the budget: the attempt's own or one it
+    /// is under.
+    task_id: TaskId,
+    /// Whether that task is above the attempt's.
+    above: bool,
+    budget_micro_usd: u64,
+}
+
+/// The budgets that cover `task`: its own profile's, then each of the tasks
+/// above it whose profile has one, nearest first. `parent` finds a task
+/// above by its id; `budget_of` reads a profile's budget.
+fn budget_holders<'a>(
+    task: &'a Task,
+    parent: impl Fn(TaskId) -> Option<&'a Task>,
+    budget_of: impl Fn(&str) -> Option<f64>,
+) -> Vec<BudgetHolder> {
+    let mut holders = Vec::new();
+    let mut seen = HashSet::new();
+    let mut at = Some(task);
+    // WHY `seen`: a parent cycle in a broken record must not loop forever.
+    while let Some(current) = at.filter(|current| seen.insert(current.id)) {
+        if let Some(budget) = current.agent_profile.as_deref().and_then(&budget_of) {
+            holders.push(BudgetHolder {
+                task_id: current.id,
+                above: current.id != task.id,
+                // Saturates (the `as` cast) only past 18 trillion dollars.
+                budget_micro_usd: (budget * 1_000_000.0).round() as u64,
+            });
+        }
+        at = current.parent.and_then(&parent);
+    }
+    holders
+}
+
+/// The least of what an attempt may spend in tokens of each of `holders`'
+/// budgets after what `spent` says was spent under its task, with the
+/// holder and spend it came from: `None` for no cap.
+///
+/// # Errors
+/// [`ApplicationBehaviorCreationError::SpentMoney`] for the first holder
+/// whose budget has nothing left (see [`budget_cap`]).
+fn tightest_cap<'h>(
+    holders: &'h [BudgetHolder],
+    spent: impl Fn(&BudgetHolder) -> Cost,
+    price: Option<&ModelPrice>,
+) -> Result<Option<(u64, &'h BudgetHolder, Cost)>, ApplicationBehaviorCreationError> {
+    let mut tightest: Option<(u64, &BudgetHolder, Cost)> = None;
+    for holder in holders {
+        let spent = spent(holder);
+        if let Some(cap) = budget_cap(holder, spent, price)?
+            && tightest.is_none_or(|(least, ..)| cap < least)
+        {
+            tightest = Some((cap, holder, spent));
+        }
+    }
+    Ok(tightest)
+}
+
+/// What an attempt may spend in tokens of `holder`'s budget after `spent`,
+/// on a model at `price`: `None` for no cap (an unpriced or free model).
 ///
 /// # Errors
 /// [`ApplicationBehaviorCreationError::SpentMoney`] when nothing is left,
 /// or too little to buy one token.
 fn budget_cap(
-    budget_micro_usd: u64,
+    holder: &BudgetHolder,
     spent: Cost,
     price: Option<&ModelPrice>,
 ) -> Result<Option<u64>, ApplicationBehaviorCreationError> {
-    let remaining = budget_micro_usd.saturating_sub(spent.micro_usd);
+    let remaining = holder.budget_micro_usd.saturating_sub(spent.micro_usd);
     let cap = price.and_then(|price| tokens_within(remaining, price));
     if remaining == 0 || cap == Some(0) {
         return Err(ApplicationBehaviorCreationError::SpentMoney {
+            holder: holder.above.then_some(holder.task_id),
             spent_micro_usd: spent.micro_usd,
-            budget_micro_usd,
+            budget_micro_usd: holder.budget_micro_usd,
             unpriced_tokens: spent.unpriced_tokens,
         });
     }
@@ -2926,6 +3009,11 @@ fn helper() {}
 
     #[test]
     fn a_spend_budget_caps_tokens_at_the_dearest_price_until_it_is_spent() {
+        let own = |budget_micro_usd| BudgetHolder {
+            task_id: TaskId::new(),
+            above: false,
+            budget_micro_usd,
+        };
         let price = ModelPrice {
             input: 1.0,
             output: 4.0,
@@ -2939,7 +3027,7 @@ fn helper() {}
 
         // $0.08 left at $4 per million output tokens.
         assert_eq!(
-            budget_cap(100_000, spent(20_000), Some(&price)).unwrap(),
+            budget_cap(&own(100_000), spent(20_000), Some(&price)).unwrap(),
             Some(20_000)
         );
         let dear_writes = ModelPrice {
@@ -2947,11 +3035,11 @@ fn helper() {}
             ..price
         };
         assert_eq!(
-            budget_cap(100_000, spent(20_000), Some(&dear_writes)).unwrap(),
+            budget_cap(&own(100_000), spent(20_000), Some(&dear_writes)).unwrap(),
             Some(8_000)
         );
         assert_eq!(
-            budget_cap(100_000, spent(0), None).unwrap(),
+            budget_cap(&own(100_000), spent(0), None).unwrap(),
             None,
             "unpriced"
         );
@@ -2960,10 +3048,13 @@ fn helper() {}
             output: 0.0,
             ..price
         };
-        assert_eq!(budget_cap(100_000, spent(0), Some(&free)).unwrap(), None);
+        assert_eq!(
+            budget_cap(&own(100_000), spent(0), Some(&free)).unwrap(),
+            None
+        );
 
         let error = budget_cap(
-            100_000,
+            &own(100_000),
             Cost {
                 micro_usd: 100_000,
                 unpriced_tokens: 7,
@@ -2973,15 +3064,31 @@ fn helper() {}
         .unwrap_err();
         assert_eq!(
             error.to_string(),
-            "the task's earlier attempts and this attempt's planning spent its profile's budget: \
-             $0.1000 of $0.1000 at the daemon's prices, with 7 tokens no price covers"
+            "this task's attempts and the tasks under it, with this attempt's planning, spent \
+             its profile's budget: $0.1000 of $0.1000 at the daemon's prices, with 7 tokens no \
+             price covers"
+        );
+        let above = BudgetHolder {
+            above: true,
+            ..own(100_000)
+        };
+        assert_eq!(
+            budget_cap(&above, spent(100_000), None)
+                .unwrap_err()
+                .to_string(),
+            format!(
+                "task {}, which this task is under, and the tasks under it, with this attempt's \
+                 planning, spent that task's profile's budget: $0.1000 of $0.1000 at the \
+                 daemon's prices",
+                above.task_id
+            )
         );
         assert!(
-            budget_cap(100_003, spent(100_000), Some(&price)).is_err(),
+            budget_cap(&own(100_003), spent(100_000), Some(&price)).is_err(),
             "3 millionths buy no token at 4"
         );
         assert!(
-            budget_cap(100_000, spent(100_000), None).is_err(),
+            budget_cap(&own(100_000), spent(100_000), None).is_err(),
             "spent, unpriced"
         );
     }
@@ -3060,8 +3167,116 @@ fn helper() {}
             .expect("a dearer token than the budget refuses the attempt");
         assert_eq!(
             error.to_string(),
-            "the task's earlier attempts and this attempt's planning spent its profile's budget: \
-             $0.0000 of $1.0000 at the daemon's prices"
+            "this task's attempts and the tasks under it, with this attempt's planning, spent \
+             its profile's budget: $0.0000 of $1.0000 at the daemon's prices"
+        );
+    }
+
+    #[test]
+    fn a_tasks_budgets_are_its_own_and_those_of_every_budgeted_task_above_it() {
+        let named = |profile: Option<&str>, parent: Option<TaskId>| {
+            let mut task = task(&["docs/a.md"]);
+            task.agent_profile = profile.map(str::to_owned);
+            task.parent = parent;
+            task
+        };
+        let root = named(Some("lead"), None);
+        let middle = named(Some("plain"), Some(root.id));
+        let leaf = named(Some("build"), Some(middle.id));
+        let tasks = HashMap::from([(root.id, &root), (middle.id, &middle), (leaf.id, &leaf)]);
+        let budget_of = |name: &str| match name {
+            "lead" => Some(2.0),
+            "build" => Some(0.25),
+            _ => None,
+        };
+
+        assert_eq!(
+            budget_holders(&leaf, |id| tasks.get(&id).copied(), budget_of),
+            [
+                BudgetHolder {
+                    task_id: leaf.id,
+                    above: false,
+                    budget_micro_usd: 250_000,
+                },
+                BudgetHolder {
+                    task_id: root.id,
+                    above: true,
+                    budget_micro_usd: 2_000_000,
+                },
+            ]
+        );
+        assert_eq!(
+            budget_holders(&middle, |id| tasks.get(&id).copied(), budget_of),
+            [BudgetHolder {
+                task_id: root.id,
+                above: true,
+                budget_micro_usd: 2_000_000,
+            }]
+        );
+        assert!(budget_holders(&leaf, |_| None, |_| None).is_empty());
+
+        // A parent cycle in a broken record ends the walk.
+        let mut first = named(Some("lead"), None);
+        let second = named(Some("lead"), Some(first.id));
+        first.parent = Some(second.id);
+        let cycle = HashMap::from([(first.id, &first), (second.id, &second)]);
+        assert_eq!(
+            budget_holders(&first, |id| cycle.get(&id).copied(), budget_of).len(),
+            2
+        );
+    }
+
+    #[test]
+    fn the_tightest_budget_caps_the_attempt_and_any_spent_one_refuses_it() {
+        let holder = |above, budget_micro_usd| BudgetHolder {
+            task_id: TaskId::new(),
+            above,
+            budget_micro_usd,
+        };
+        let price = ModelPrice {
+            input: 1.0,
+            output: 1.0,
+            cached_input: None,
+            cache_write: None,
+        };
+        let own = holder(false, 500);
+        let above = holder(true, 2_000);
+        let holders = [own, above];
+        // What was spent under each holder's task, by budget.
+        let spent_by = |own: u64, above: u64| {
+            move |holder: &BudgetHolder| Cost {
+                micro_usd: if holder.above { above } else { own },
+                unpriced_tokens: 0,
+            }
+        };
+
+        let (cap, from, spent) = tightest_cap(&holders, spent_by(100, 300), Some(&price))
+            .unwrap()
+            .expect("priced");
+        assert_eq!((cap, from.above, spent.micro_usd), (400, false, 100));
+        let (cap, from, _) = tightest_cap(&holders, spent_by(0, 1_900), Some(&price))
+            .unwrap()
+            .expect("priced");
+        assert_eq!(
+            (cap, from.above),
+            (100, true),
+            "the tree above has less left"
+        );
+        assert!(
+            tightest_cap(&holders, spent_by(0, 0), None)
+                .unwrap()
+                .is_none(),
+            "unpriced"
+        );
+
+        let error = tightest_cap(&holders, spent_by(0, 2_000), Some(&price)).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ApplicationBehaviorCreationError::SpentMoney { holder: Some(id), .. }
+                    if id == holders[1].task_id
+            ),
+            "a spent budget above refuses though the task's own has money left: {error:?}"
         );
     }
 

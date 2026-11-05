@@ -333,20 +333,22 @@ starts a new task from the start of the chain. The daemon logs `task model
 routed` with the profile and the number of rejected attempts.
 
 A profile may set `budget-usd = <dollars>`: the most everything the system
-spends on one task of that profile may cost across its attempts (its
-worker's calls, fallback answers, policy-gateway questions, and reviews),
-at the `[prices]` in `koteli.toml`. Before each attempt the daemon prices
-the task's earlier attempts. When they have spent the budget, the attempt
-is refused before any model call and the task fails, saying what was spent
-of what. Otherwise the attempt's token limit is lowered to what the rest
-buys at its model's dearest token price, so it stops like any attempt over
-its token budget (`failed (budget)` in `task status`). The limit is checked
-after each answer, so a task can end over its budget by the one call that
-crossed it. A model `[prices]` leaves out gets no token cap, and the check
-between attempts counts only what is priced. A value that is not an amount
-above zero is dropped with a warning. The budget is the task's own
-profile's: a coordinator's sub-tasks are held to their own profile's
-budget, not their parent's.
+spends on one task of that profile and the sub-tasks under it may cost
+across their attempts (workers' calls, fallback answers, policy-gateway
+questions, and reviews), at the `[prices]` in `koteli.toml`. Before each
+attempt the daemon prices what was spent under each budget that covers the
+task: its own profile's and that of every task above it whose profile has
+one, counting attempts that ended and what attempts still running have
+spent so far. When any of them is spent, the attempt is refused before any
+model call and the task fails, saying whose budget it was and what was
+spent of what. Otherwise the attempt's token limit is lowered to what the
+least of the rests buys at its model's dearest token price, so it stops
+like any attempt over its token budget (`failed (budget)` in `task
+status`). The limit is checked after each answer, so a task can end over
+its budget by the one call that crossed it, and a tree of tasks by one
+call per agent running at once. A model `[prices]` leaves out gets no
+token cap, and the check between attempts counts only what is priced. A
+value that is not an amount above zero is dropped with a warning.
 
 ### `tui.toml`
 
