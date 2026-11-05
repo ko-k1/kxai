@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::capability::Capability;
 use crate::error::SystemError;
-use crate::event::Event;
+use crate::event::{Event, StaleRead};
 use crate::id::{AgentId, ResourceId};
 use crate::task::Task;
 
@@ -30,6 +30,8 @@ pub enum Message {
     Event(Box<Event>),
     /// A human steering a running worker.
     Steer(AgentSteer),
+    /// Files the worker read changed under it; read them again.
+    StaleReads(StaleRead),
     Shutdown,
 }
 

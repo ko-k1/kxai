@@ -76,6 +76,15 @@ pub fn format_event_message(event: &Event) -> Option<String> {
         Event::SnapshotCreated(_) => Some("snapshot created".into()),
         Event::CommitAccepted { id, agent } => Some(format!("commit {id} accepted by {agent}")),
         Event::CommitRejected { id, error } => Some(format!("commit {id} rejected: {error}")),
+        Event::TaskStale {
+            task_id,
+            by_task,
+            paths,
+            ..
+        } => Some(format!(
+            "task {task_id}: stale, task {by_task} changed {}",
+            paths.join(", ")
+        )),
         _ => None,
     }
 }
@@ -118,6 +127,28 @@ mod tests {
 
         assert!(is_terminal_event(&Event::TaskCompleted(task_id, Ok(()))));
         assert!(!is_terminal_event(&Event::TaskStarted(task_id)));
+    }
+
+    #[test]
+    fn a_stale_task_names_the_files_and_the_task_that_changed_them() {
+        let (task_id, by_task) = (TaskId::new(), TaskId::new());
+        let line = format_event_message(&Event::TaskStale {
+            task_id,
+            agent_id: koteli_shared::id::AgentId::new(),
+            by_task,
+            paths: vec!["src/a.rs".into(), "src/b.rs".into()],
+        })
+        .unwrap();
+        assert_eq!(
+            line,
+            format!("task {task_id}: stale, task {by_task} changed src/a.rs, src/b.rs")
+        );
+        assert!(!is_terminal_event(&Event::TaskStale {
+            task_id,
+            agent_id: koteli_shared::id::AgentId::new(),
+            by_task,
+            paths: Vec::new(),
+        }));
     }
 
     #[test]

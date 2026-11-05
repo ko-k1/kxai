@@ -80,6 +80,13 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **A commit tells running tasks their reads went stale** (impact analysis, file level): when a
+  task commits, each other running task whose worker read a changed file, at a version the commit
+  replaced, gets those files in its mailbox before its next model turn (or as it finishes) and is
+  told to read them again. The new `TaskStale` event carries the task, the committing task, and
+  the files; the attempt records them (optional `stale` on task records and on the `task status`
+  wire attempt), and `task status` shows `stale: <files> (changed by task <id>)`. A behavior
+  exposes its overlay through `AgentBehavior::read_log` (default `None`).
 - **`module_graph` follows re-exports**: a path through a module's `pub use` (named, renamed, or
   glob) leads to the module that defines the item, at most four re-exports deep, so a file using
   a facade's names depends on the files that define them

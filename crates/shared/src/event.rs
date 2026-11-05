@@ -79,6 +79,18 @@ pub enum Event {
         to: crate::lifecycle::LifecycleState,
     },
 
+    /// Another task's commit changed files the agent of `task_id` read,
+    /// from the version it read: it is told to read them again before it
+    /// finishes, or its own commit fails `reads_unchanged`.
+    TaskStale {
+        task_id: TaskId,
+        agent_id: AgentId,
+        /// The task whose commit changed them.
+        by_task: TaskId,
+        /// Repository-relative, `/`-separated, sorted.
+        paths: Vec<String>,
+    },
+
     /// A chat session's agent turn started: the session's root card
     /// (ADR-0012) is busy. Carries ids only, never chat content.
     ChatTurnStarted {
@@ -171,6 +183,7 @@ impl Event {
             | Event::AgentNodeControl { task_id, .. }
             | Event::AgentNodeApproval { task_id, .. }
             | Event::AgentLifecycleChanged { task_id, .. }
+            | Event::TaskStale { task_id, .. }
             | Event::AIThinkStarted { task_id, .. }
             | Event::AIThinkCompleted { task_id, .. }
             | Event::AIThinkToken { task_id, .. }
@@ -196,7 +209,8 @@ impl Event {
             Event::AIThinkStarted { agent_id, .. }
             | Event::AIThinkCompleted { agent_id, .. }
             | Event::AIThinkToken { agent_id, .. }
-            | Event::LLMCallCompleted { agent_id, .. } => Some(*agent_id),
+            | Event::LLMCallCompleted { agent_id, .. }
+            | Event::TaskStale { agent_id, .. } => Some(*agent_id),
             _ => None,
         }
     }
@@ -308,6 +322,15 @@ impl Event {
             Event::CommitAccepted { id, agent } => {
                 format!("✔ Commit accepted: {id} (agent: {agent})")
             }
+            Event::TaskStale {
+                task_id,
+                by_task,
+                paths,
+                ..
+            } => format!(
+                "⚠ Task {task_id} read files task {by_task} changed: {}",
+                paths.join(", ")
+            ),
             Event::CommitRejected { id, error } => {
                 format!("✘ Commit rejected: {id} — {error}")
             }
@@ -452,6 +475,15 @@ pub struct ChangeProposal {
     pub based_on_snapshot: SnapshotId,
     pub changes: Vec<FileChange>,
     pub reasoning: String,
+}
+
+/// Files an attempt read that another task's commit then changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StaleRead {
+    /// The task whose commit changed them.
+    pub by_task: TaskId,
+    /// Repository-relative, `/`-separated, sorted.
+    pub paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

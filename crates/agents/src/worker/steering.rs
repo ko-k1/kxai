@@ -14,7 +14,7 @@ use koteli_core::message::WaitClock;
 use koteli_core::tool::{ToolCall, ToolResult};
 use koteli_core::tool_loop::ToolDecision;
 use koteli_shared::context::truncate_chars;
-use koteli_shared::event::{AgentControlMode, AgentMessageRole, ApprovalState, Event};
+use koteli_shared::event::{AgentControlMode, AgentMessageRole, ApprovalState, Event, StaleRead};
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::{AgentSteer, Message as MailboxMessage};
 use tokio::sync::mpsc;
@@ -149,6 +149,13 @@ impl Steering {
     }
 
     async fn apply(&mut self, message: MailboxMessage) -> Result<Applied, ChatFailure> {
+        // WHY not `Asked`: the notice is the system's, so it neither resumes
+        // a pause nor answers a human wait; it joins the next model turn.
+        if let MailboxMessage::StaleReads(stale) = &message {
+            info!(agent = %self.agent_id, task = %self.task_id, by = %stale.by_task, files = ?stale.paths, "stale reads received");
+            self.pending.push(stale_notice(stale));
+            return Ok(Applied::Other);
+        }
         let MailboxMessage::Steer(steer) = message else {
             if matches!(message, MailboxMessage::Shutdown) {
                 info!(agent = %self.agent_id, task = %self.task_id, "shutdown received, aborting tool loop");
@@ -417,6 +424,18 @@ impl Steering {
     }
 }
 
+/// What the worker is told when another task's commit changed files it
+/// read.
+fn stale_notice(stale: &StaleRead) -> String {
+    format!(
+        "Task {} just committed changes to files you read: {}. What you read \
+         of them is out of date. Read them again before you finish; your \
+         change is checked against what you last read.",
+        stale.by_task,
+        stale.paths.join(", ")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -455,5 +474,54 @@ mod tests {
         );
         steering.mode = AgentControlMode::Interrupting;
         assert!(steering.before_model_turn().await.is_err());
+    }
+
+    fn stale(by_task: TaskId) -> MailboxMessage {
+        MailboxMessage::StaleReads(StaleRead {
+            by_task,
+            paths: vec!["src/a.rs".into(), "src/b.rs".into()],
+        })
+    }
+
+    #[tokio::test]
+    async fn stale_reads_join_the_next_model_turn() {
+        let (tx, rx) = mpsc::channel(4);
+        let mut steering = Steering::new(
+            AgentId::new(),
+            TaskId::new(),
+            EventBus::new(),
+            Some(rx),
+            WaitClock::default(),
+        );
+        let by_task = TaskId::new();
+        tx.send(stale(by_task)).await.unwrap();
+
+        steering.before_model_turn().await.unwrap();
+        let pending = steering.take_pending();
+
+        assert_eq!(pending.len(), 1, "{pending:?}");
+        assert!(pending[0].contains(&by_task.to_string()), "{}", pending[0]);
+        assert!(pending[0].contains("src/a.rs, src/b.rs"), "{}", pending[0]);
+        assert!(pending[0].contains("Read them again"), "{}", pending[0]);
+    }
+
+    /// WHY: a worker that finished from stale reads would only fail its
+    /// commit; the notice sends it back to read them.
+    #[tokio::test]
+    async fn stale_reads_that_arrive_with_the_answer_continue_the_loop() {
+        let (tx, rx) = mpsc::channel(4);
+        let mut steering = Steering::new(
+            AgentId::new(),
+            TaskId::new(),
+            EventBus::new(),
+            Some(rx),
+            WaitClock::default(),
+        );
+        tx.send(stale(TaskId::new())).await.unwrap();
+
+        let next = steering.after_answer().await.unwrap();
+
+        assert_eq!(next.len(), 1, "{next:?}");
+        assert!(steering.works_alone());
     }
 }

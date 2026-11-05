@@ -80,6 +80,7 @@ impl Runtime {
         let behavior_factory = self.behavior_factory.clone();
         let continuing = self.continuing.remove(&task_id);
         let agent_authority = self.agent_authority.clone();
+        let agent_reads = self.agent_reads.clone();
         let running_agents = self.running_agents.clone();
         let remaining = self.remaining_task_time(&task);
         // WHY create inside the agent's task: creation awaits provider
@@ -149,6 +150,14 @@ impl Runtime {
                             registered.insert(agent_id, authority.clone());
                         }
                     }
+                    // WHY under the same check: a cancelled agent's reads
+                    // must not draw notices for a task that is gone.
+                    if let Some(reads) = behavior.read_log() {
+                        let mut registered = agent_reads.write().await;
+                        if running_agents.read().await.contains_key(&agent_id) {
+                            registered.insert(agent_id, reads);
+                        }
+                    }
                     let execution = behavior.execute(&mut mailbox, &event_bus);
                     match wait_clock.run_until(deadline, execution).await {
                         Some(Ok(output)) => RuntimeOutcome::AgentCompleted { output, run: run() },
@@ -211,6 +220,12 @@ impl Runtime {
             let mut authority = self.agent_authority.write().await;
             for agent_id in &agent_ids {
                 authority.remove(agent_id);
+            }
+        }
+        {
+            let mut reads = self.agent_reads.write().await;
+            for agent_id in &agent_ids {
+                reads.remove(agent_id);
             }
         }
         let mut mailboxes = self.agent_mailboxes.write().await;

@@ -312,6 +312,19 @@ impl WorkspaceRepository {
         Ok(reads)
     }
 
+    /// The hash of the base version this overlay last read of `path`, or
+    /// based its change to it on; `None` when it never read the file or
+    /// the file did not exist then.
+    pub fn read_hash(&self, path: &str) -> Result<Option<String>, RepoError> {
+        Ok(self
+            .originals
+            .read()
+            .map_err(workspace_lock("read originals"))?
+            .get(Path::new(path))
+            .cloned()
+            .flatten())
+    }
+
     pub fn clear_pending(&self) -> Result<(), RepoError> {
         self.files
             .write()

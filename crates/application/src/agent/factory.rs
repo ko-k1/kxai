@@ -1026,6 +1026,10 @@ impl AgentBehavior for Authorized {
     fn authority(&self) -> Option<&Authority> {
         Some(&self.authority)
     }
+
+    fn read_log(&self) -> Option<Arc<koteli_core::repository::WorkspaceRepository>> {
+        self.workspace.clone()
+    }
 }
 
 /// The name code uses for the crate `manifest` (a `Cargo.toml`) declares:

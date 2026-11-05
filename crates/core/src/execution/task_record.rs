@@ -252,6 +252,10 @@ pub(crate) mod tests {
                     review_tokens: 700,
                     ..Default::default()
                 }),
+                stale: vec![koteli_shared::event::StaleRead {
+                    by_task: TaskId::new(),
+                    paths: vec!["src/lib.rs".into()],
+                }],
             }],
         };
         let record = TaskRecord::finished(task, checks.clone(), Some(timing.clone()));
