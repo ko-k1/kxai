@@ -12,7 +12,7 @@ pub mod symbols;
 pub use extract::{EXTRACTION_VERSION, ExtractError, extract_rust};
 pub use index::{
     CallNode, CallTree, CodeIndex, Direction, EdgeProvenance, FileStamp, IndexView, MAX_CALL_DEPTH,
-    NameOnly, Reference,
+    ModuleEdge, ModuleNode, NameOnly, Reference,
 };
 pub use symbols::{
     CallKind, CallSite, Definition, FileSymbols, Import, Symbol, SymbolKind, SymbolTable,

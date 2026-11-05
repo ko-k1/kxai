@@ -160,6 +160,7 @@ pub const BUILT_IN_TURN_TOOLS: &[&str] = &[
     "find_symbol",
     "find_references",
     "call_graph",
+    "module_graph",
     "describe_image",
     "create_image",
     "run_coding_task",
@@ -644,12 +645,18 @@ mod tests {
                 .into_iter()
                 .map(|def| def.name)
                 .filter(|name| {
-                    ["find_symbol", "find_references", "call_graph"].contains(&name.as_str())
+                    [
+                        "find_symbol",
+                        "find_references",
+                        "call_graph",
+                        "module_graph",
+                    ]
+                    .contains(&name.as_str())
                 })
                 .count()
         };
 
-        assert_eq!(graph_tools(true), 3);
+        assert_eq!(graph_tools(true), 4);
         assert_eq!(graph_tools(false), 0, "the index reads the project");
     }
 

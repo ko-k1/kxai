@@ -219,7 +219,8 @@ chat_tools/          the interactive workspace runtime: one transactional tool
                      (`ChatWorkspaceStore`) instead of injecting a port, and
                      whose agent-ignore policy it loads itself
 code_graph/          the daemon's per-project code index (`CodeGraphService`)
-                     and the find_symbol/find_references/call_graph tools
+                     and the find_symbol/find_references/call_graph/
+                     module_graph tools
 daemon/
   application.rs     immutable task/agent/chat/event/status facade
   config.rs          file/override resolution and startup validation

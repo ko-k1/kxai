@@ -9,8 +9,8 @@ matched — because syntax cannot resolve every name.
 The crate is pure: no filesystem, network, process, or async runtime, which
 the dependency-boundary check enforces. Callers supply file contents and
 stamps; `koteli-application`'s code-graph service is the one consumer and
-turns the index into the chat tools `find_symbol`, `find_references`, and
-`call_graph`.
+turns the index into the chat tools `find_symbol`, `find_references`,
+`call_graph`, and `module_graph`.
 
 See [Semantic indexing](../../docs/operations/semantic-indexing.md) and
 [ADR-0007](../../docs/adr/0007-syntactic-code-graph.md).

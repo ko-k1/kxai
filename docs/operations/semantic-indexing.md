@@ -10,7 +10,7 @@ reading_order: 5
 # Semantic indexing
 
 Status: **Current syntactic code graph for Rust, kept between daemon runs;
-resolved edges and impact analysis are Future** as of 2026-11-04.
+resolved edges and impact analysis are Future** as of 2026-11-05.
 
 ## Goal
 
@@ -63,7 +63,7 @@ names and renames are read again on every refresh and are not stored.
 
 ## Chat tools
 
-Daemon chat turns granted `read` and rooted inside the project get three
+Daemon chat turns granted `read` and rooted inside the project get four
 read-only tools. The argument contract is in
 [Conversational agent](../agents/conversational-agent.md#built-in-tool-contracts).
 
@@ -72,6 +72,7 @@ read-only tools. The argument contract is in
 | `find_symbol` | Definitions of a name, `Owner::name`, or `module::name` (free items have no owner), optionally of one kind: path and line, kind, qualified name, visibility |
 | `find_references` | Call sites naming the name as written, each with the function it is in |
 | `call_graph` | Callers or callees of one function or method, 1–3 levels deep, cycles cut, at most `max_nodes` edges |
+| `module_graph` | The files or crates one file or crate depends on, or those that depend on it, with the lines naming each; crates outside the index by name ([module graph](#module-graph)) |
 
 Paths are relative to the turn root, and results outside it are left out
 and counted. In a call tree, a function outside the root that leads to one
@@ -132,6 +133,37 @@ An edge shows `N candidates` when several definitions share the matched
 name, and `N calls` when one function calls the other more than once. When a
 function reaches another both precisely and by name only, the precise edge is
 kept. A call that matches nothing in the project has no edge.
+
+## Module graph
+
+`module_graph` resolves module paths the way Rust does, one segment at a
+time, so each edge leads to one file rather than to every module of a name.
+A path starts from `crate`, `self`, `super`, a workspace crate's name (a
+renamed one in the crate that renames it), or a child module of where it is
+written (`graph::Node` beside `mod graph;`); each next segment that names a
+module steps into `name.rs`, `name/mod.rs`, or an inline `mod`, and the
+rest names items. An edge is to the file holding the deepest module reached.
+
+- Every `use`, in a module or a function, counts. Its first segment may also
+  be a name another `use` in scope brought in (`use a::graph as g; use
+  g::edge;`). A lower-case first segment that is none of these is a crate
+  outside the index (`std`, `serde`), listed by name; an upper-case one is a
+  type or variant and has no edge.
+- A qualified call (`koteli_core::repo::fetch()`, `crate::util::f()`) counts
+  when its path starts from a keyword, a workspace crate, or a child module.
+  A call through a name a `use` brought in repeats that `use`, and any other
+  qualifier is a type.
+- A file's dependencies are the files and outside crates its paths lead to;
+  its dependents are the files whose paths lead to it. A crate's are the same
+  summed over the files under its `src/`, leaving out edges within the
+  crate; `src/main.rs` beside `src/lib.rs` is the same crate, and a file
+  outside `src` (tests, benches, `build.rs`) belongs to none.
+- A `module` argument ending in `.rs` is a file, one containing `/` a crate
+  directory, and anything else a library name (`koteli-core` is read as
+  `koteli_core`); a binary crate is named by its directory.
+- Not followed: `pub use` re-exports (an edge is to the module a path names,
+  not where its item is defined), `#[path]` attributes, and modules a macro
+  makes or `cfg` selects at build time.
 
 ## Prerequisites met
 

@@ -52,6 +52,7 @@ struct Tools {
     find_symbol: Arc<dyn Tool>,
     find_references: Arc<dyn Tool>,
     call_graph: Arc<dyn Tool>,
+    module_graph: Arc<dyn Tool>,
     overlay: Arc<WorkspaceRepository>,
 }
 
@@ -72,6 +73,7 @@ fn tools_for(project_root: &Path, turn_root: &Path) -> Tools {
         find_symbol: named("find_symbol"),
         find_references: named("find_references"),
         call_graph: named("call_graph"),
+        module_graph: named("module_graph"),
         overlay,
     }
 }
@@ -663,6 +665,160 @@ async fn malformed_arguments_are_refused() {
     ] {
         error(&tools.call_graph, args).await;
     }
+    for args in [
+        json!({ "module": "src/lexer.rs" }),
+        json!({ "module": "src/lexer.rs", "direction": "callers" }),
+        json!({ "direction": "dependents" }),
+    ] {
+        error(&tools.module_graph, args).await;
+    }
+}
+
+/// A workspace of a library crate and a binary crate that uses it.
+fn two_crates() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    let at = root.path();
+    write(at, "Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
+    write(
+        at,
+        "crates/core/Cargo.toml",
+        "[package]\nname = \"koteli-core\"\n",
+    );
+    write(at, "crates/core/src/lib.rs", "pub mod repo;\n");
+    write(at, "crates/core/src/repo.rs", "pub fn fetch() {}\n");
+    write(at, "crates/app/Cargo.toml", "[package]\nname = \"app\"\n");
+    write(
+        at,
+        "crates/app/src/main.rs",
+        "use koteli_core::repo::fetch;\nuse serde::Serialize;\nfn main() { koteli_core::repo::fetch(); }\n",
+    );
+    root
+}
+
+#[tokio::test]
+async fn module_graph_answers_for_files_and_crates_in_both_directions() {
+    let root = two_crates();
+    let tools = tools_for(root.path(), root.path());
+    let ask = |module: &str, direction: &str| json!({ "module": module, "direction": direction });
+
+    let uses = text(
+        &tools.module_graph,
+        ask("crates/app/src/main.rs", "dependencies"),
+    )
+    .await;
+    assert!(
+        uses.starts_with(
+            "`crates/app/src/main.rs` depends on 1 file and 1 outside crate (line numbers are \
+             where it names them):\n- crates/core/src/repo.rs  [lines 1, 3]\n- serde (outside \
+             the index)  [line 2]\n(Syntactic index of 3 Rust files.)"
+        ),
+        "{uses}"
+    );
+    let used_by = text(
+        &tools.module_graph,
+        ask("./crates/core/src/repo.rs", "dependents"),
+    )
+    .await;
+    assert!(
+        used_by.starts_with(
+            "1 file depends on `crates/core/src/repo.rs` (line numbers are in the depending \
+             files):\n- crates/app/src/main.rs  [lines 1, 3]\n"
+        ),
+        "{used_by}"
+    );
+
+    // A crate by its directory (a binary has no library name) and by its
+    // package name.
+    let app = text(&tools.module_graph, ask("crates/app/", "dependencies")).await;
+    assert!(
+        app.starts_with(
+            "crate crates/app depends on 1 crate and 1 outside crate:\n- crate koteli_core \
+             (crates/core/src/lib.rs)  [2 uses in 1 file]\n- serde (outside the index)  [1 use \
+             in 1 file]\n"
+        ),
+        "{app}"
+    );
+    let core = text(&tools.module_graph, ask("koteli-core", "dependents")).await;
+    assert!(
+        core.starts_with(
+            "1 crate depends on crate koteli_core:\n- crate crates/app \
+             (crates/app/src/main.rs)  [2 uses in 1 file]\n"
+        ),
+        "{core}"
+    );
+
+    let nothing = text(
+        &tools.module_graph,
+        ask("crates/app/src/main.rs", "dependents"),
+    )
+    .await;
+    assert!(
+        nothing.starts_with("Nothing in the code index depends on `crates/app/src/main.rs`."),
+        "{nothing}"
+    );
+    for unknown in ["crates/core/src/gone.rs", "missing", "crates/none"] {
+        let answer = text(&tools.module_graph, ask(unknown, "dependencies")).await;
+        assert!(
+            answer.starts_with(&format!("`{unknown}` is no Rust file or crate")),
+            "{answer}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn module_graph_hides_what_lies_outside_the_turn_root_and_sees_its_changes() {
+    let root = two_crates();
+    let tools = tools_for(root.path(), &root.path().join("crates/app"));
+
+    let uses = text(
+        &tools.module_graph,
+        json!({ "module": "src/main.rs", "direction": "dependencies" }),
+    )
+    .await;
+    assert!(
+        uses.starts_with(
+            "`src/main.rs` depends on 1 outside crate (line numbers are where it names \
+             them):\n- serde (outside the index)  [line 2]\n1 module outside this turn's root \
+             is not shown.\n"
+        ),
+        "{uses}"
+    );
+    assert!(!uses.contains("core"), "{uses}");
+    let core = text(
+        &tools.module_graph,
+        json!({ "module": "koteli_core", "direction": "dependents" }),
+    )
+    .await;
+    assert!(
+        core.starts_with("`koteli_core` is no Rust file or crate"),
+        "{core}"
+    );
+
+    tools
+        .overlay
+        .write_file(Path::new("src/main.rs"), b"fn main() {}\n")
+        .await
+        .unwrap();
+    let staged = text(
+        &tools.module_graph,
+        json!({ "module": "src", "direction": "dependencies" }),
+    )
+    .await;
+    assert!(
+        staged.starts_with("`src` is no Rust file or crate"),
+        "a bare directory name is a crate name: {staged}"
+    );
+    let staged = text(
+        &tools.module_graph,
+        json!({ "module": "src/main.rs", "direction": "dependencies" }),
+    )
+    .await;
+    assert!(
+        staged.starts_with(
+            "`src/main.rs` depends on no other module of the code index and no outside crate."
+        ),
+        "{staged}"
+    );
 }
 
 /// The tools' name limit, restated so the test notices if it moves.
@@ -726,7 +882,7 @@ fn a_turn_outside_the_project_gets_no_code_graph_tools() {
     )));
 
     assert!(turn_tools(&service, &elsewhere, overlay.clone()).is_empty());
-    assert_eq!(turn_tools(&service, &project, overlay).len(), 3);
+    assert_eq!(turn_tools(&service, &project, overlay).len(), 4);
 }
 
 #[test]
@@ -736,11 +892,20 @@ fn definitions_match_the_tools_a_turn_is_given() {
 
     let names: Vec<_> = definitions().into_iter().map(|def| def.name).collect();
 
-    assert_eq!(names, ["find_symbol", "find_references", "call_graph"]);
+    assert_eq!(
+        names,
+        [
+            "find_symbol",
+            "find_references",
+            "call_graph",
+            "module_graph"
+        ]
+    );
     for tool in [
         &tools.find_symbol,
         &tools.find_references,
         &tools.call_graph,
+        &tools.module_graph,
     ] {
         assert!(
             !tool.def().is_destructive,

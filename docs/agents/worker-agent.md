@@ -60,7 +60,8 @@ concrete adapters stay outside `koteli-agents`.
   `read_file`, `write_file`, `search_files`, `grep_code`, and `data_analyze`
   (CSV/JSON summary, read-gated like the other read tools). A worker
   granted `read` in a daemon whose task repository is on disk also gets
-  `find_symbol`, `find_references`, and `call_graph`, which answer over its
+  `find_symbol`, `find_references`, `call_graph`, and `module_graph`, which
+  answer over its
   private overlay and so see its own unmerged edits.
 - Write enforcement stays layered: task writable paths are checked by the
   worker tool and repository capabilities are still enforced by

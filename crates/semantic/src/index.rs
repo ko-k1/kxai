@@ -14,6 +14,10 @@ use crate::symbols::{
     CallKind, CallSite, Definition, FileSymbols, Import, SymbolKind, SymbolTable, Visibility,
 };
 
+mod modules;
+
+pub use modules::{ModuleEdge, ModuleNode};
+
 /// Deepest call tree [`IndexView::call_graph`] builds.
 pub const MAX_CALL_DEPTH: usize = 3;
 

@@ -63,6 +63,7 @@ itself follows the daemon's configured `[agent_shell].mode`.
 | `find_symbol` | `{ name, kind?, max_results? }` | Daemon turns only; Rust definitions from the syntactic code index, paths relative to the turn root |
 | `find_references` | `{ name, max_results? }` | Daemon turns only; call sites naming `name` as written, each with its enclosing function |
 | `call_graph` | `{ symbol, direction, depth?, max_nodes? }` | Daemon turns only; callers or callees 1–3 levels deep, each edge tagged with how it was matched |
+| `module_graph` | `{ module, direction, max_results? }` | Daemon turns only; `module` is a `.rs` path, a crate name, or a crate directory, `direction` is `dependencies` or `dependents`; files or crates with the lines naming each, outside crates by name |
 | `write_file` | `{ path, content }` | Bounded content under the project, creating parent directories; overwrites |
 | `bash` | `{ command, timeout_secs? }` | Shell command in the turn workspace (transactional host or OCI sandbox per daemon config); risky commands need confirmation |
 | `web_search` | `{ query, max_results? }` | Configured search backend; read-only, no project access |

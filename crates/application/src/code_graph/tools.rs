@@ -1,4 +1,5 @@
-//! The code-graph chat tools: `find_symbol`, `find_references`, `call_graph`.
+//! The code-graph chat tools: `find_symbol`, `find_references`, `call_graph`,
+//! `module_graph`.
 //!
 //! Each call refreshes the project's index, lays the turn's own staged Rust
 //! files over it, and answers in paths relative to the turn root.
@@ -11,8 +12,8 @@ use async_trait::async_trait;
 use koteli_core::repository::{Repository, WorkspaceRepository};
 use koteli_core::tool::{Tool, ToolConcurrency, ToolDef, ToolResult};
 use koteli_semantic::{
-    CallNode, Definition, Direction, FileSymbols, IndexView, MAX_CALL_DEPTH, NameOnly, SymbolKind,
-    extract_rust,
+    CallNode, Definition, Direction, FileSymbols, IndexView, MAX_CALL_DEPTH, ModuleEdge,
+    ModuleNode, NameOnly, SymbolKind, extract_rust,
 };
 use koteli_shared::error::RepoError;
 use serde_json::{Value, json};
@@ -24,6 +25,7 @@ use crate::chat_tools::paths::{root_prefix, to_inner, to_outer};
 const FIND_SYMBOL: &str = "find_symbol";
 const FIND_REFERENCES: &str = "find_references";
 const CALL_GRAPH: &str = "call_graph";
+const MODULE_GRAPH: &str = "module_graph";
 
 const DEFAULT_RESULTS: usize = 50;
 /// WHY: results go into the model's context; a common name can match
@@ -36,10 +38,17 @@ const MAX_NAME_CHARS: usize = 200;
 const MAX_CANDIDATES_SHOWN: usize = 10;
 /// Method names listed in one name-only summary.
 const MAX_NAMES_SHOWN: usize = 8;
+/// Lines listed for one module-graph edge.
+const MAX_LINES_SHOWN: usize = 8;
 
 /// Definitions of the code-graph tools, identical wherever they are offered.
 pub(crate) fn definitions() -> Vec<ToolDef> {
-    vec![find_symbol_def(), find_references_def(), call_graph_def()]
+    vec![
+        find_symbol_def(),
+        find_references_def(),
+        call_graph_def(),
+        module_graph_def(),
+    ]
 }
 
 /// The code-graph tools for one turn rooted at `turn_root`, reading its own
@@ -65,7 +74,8 @@ pub(crate) fn turn_tools(
     vec![
         Arc::new(FindSymbol(turn.clone())),
         Arc::new(FindReferences(turn.clone())),
-        Arc::new(CallGraph(turn)),
+        Arc::new(CallGraph(turn.clone())),
+        Arc::new(ModuleGraph(turn)),
     ]
 }
 
@@ -134,6 +144,30 @@ fn call_graph_def() -> ToolDef {
                 "max_nodes": { "type": "integer", "minimum": 1, "maximum": MAX_NODES, "default": DEFAULT_NODES }
             },
             "required": ["symbol", "direction"]
+        }),
+        is_destructive: false,
+    }
+}
+
+fn module_graph_def() -> ToolDef {
+    ToolDef {
+        name: MODULE_GRAPH.into(),
+        description: "Show which Rust modules a file or crate depends on (direction: \
+            dependencies) or which depend on it (dependents), from koteli's syntactic code \
+            index. Pass a file path for file-level edges, or a crate's name or directory for \
+            crate-level ones; crates outside the index are listed by name. Edges come from use \
+            declarations and qualified paths, followed exactly from crate, self, super, crate \
+            names (renamed ones too), child modules, and names a use brought in; pub use \
+            re-exports, #[path] modules, and modules a macro makes are not followed."
+            .into(),
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "module": { "type": "string", "description": "A .rs file path, a crate name (e.g. koteli_core), or a crate directory" },
+                "direction": { "type": "string", "enum": ["dependencies", "dependents"] },
+                "max_results": { "type": "integer", "minimum": 1, "maximum": MAX_RESULTS, "default": DEFAULT_RESULTS }
+            },
+            "required": ["module", "direction"]
         }),
         is_destructive: false,
     }
@@ -235,6 +269,7 @@ impl TurnGraph {
 struct FindSymbol(Arc<TurnGraph>);
 struct FindReferences(Arc<TurnGraph>);
 struct CallGraph(Arc<TurnGraph>);
+struct ModuleGraph(Arc<TurnGraph>);
 
 #[async_trait]
 impl Tool for FindSymbol {
@@ -454,6 +489,256 @@ impl Tool for CallGraph {
             Ok(Err(error)) | Err(error) => ToolResult::Error(error),
         }
     }
+}
+
+#[async_trait]
+impl Tool for ModuleGraph {
+    fn concurrency(&self) -> ToolConcurrency {
+        ToolConcurrency::Shared
+    }
+
+    fn def(&self) -> ToolDef {
+        module_graph_def()
+    }
+
+    async fn call(&self, args: Value) -> ToolResult {
+        let (module, dependents, limit) = match (
+            name_arg(&args, "module"),
+            module_direction_arg(&args),
+            limit_arg(&args, "max_results", DEFAULT_RESULTS, MAX_RESULTS),
+        ) {
+            (Ok(module), Ok(dependents), Ok(limit)) => (module, dependents, limit),
+            (Err(error), ..) | (_, Err(error), _) | (.., Err(error)) => {
+                return ToolResult::Error(error);
+            }
+        };
+        let turn = &self.0;
+        into_result(
+            turn.query(|view, status| {
+                let (subject, crate_level, edges) = match module_target(turn, view, &module) {
+                    Some(ModuleTarget::File(file)) => {
+                        let edges = if dependents {
+                            view.file_dependents(&file)
+                        } else {
+                            view.file_dependencies(&file)
+                        };
+                        let shown = turn.shown(&file).unwrap_or(&file);
+                        (format!("`{shown}`"), false, edges)
+                    }
+                    Some(ModuleTarget::Crate(root)) => {
+                        let edges = if dependents {
+                            view.crate_dependents(root)
+                        } else {
+                            view.crate_dependencies(root)
+                        };
+                        let label = crate_label(turn, view, root);
+                        (format!("crate {label}"), true, edges)
+                    }
+                    None => (String::new(), false, None),
+                };
+                let lines = match edges {
+                    Some(edges) => {
+                        let subject = Subject {
+                            name: &subject,
+                            crate_level,
+                            dependents,
+                        };
+                        module_lines(turn, view, &subject, &edges, limit)
+                    }
+                    None => vec![format!(
+                        "`{module}` is no Rust file or crate of the code index inside this \
+                         turn's root; pass a .rs path, a crate's name, or a crate's directory."
+                    )],
+                };
+                finish(lines, status)
+            })
+            .await,
+        )
+    }
+}
+
+/// What a `module_graph` call asks about.
+enum ModuleTarget<'a> {
+    /// A file, as the index names it.
+    File(String),
+    /// A crate, by its root file.
+    Crate(&'a str),
+}
+
+/// `module` as a `.rs` path, a crate directory, or a crate name, when it
+/// is inside the turn root.
+fn module_target<'a>(
+    turn: &TurnGraph,
+    view: &IndexView<'a>,
+    module: &str,
+) -> Option<ModuleTarget<'a>> {
+    let path = module.trim_start_matches("./").trim_end_matches('/');
+    let target = if path.ends_with(".rs") {
+        ModuleTarget::File(to_outer(&turn.prefix, path))
+    } else if path.contains('/') {
+        let directory = to_outer(&turn.prefix, path);
+        let root = view.crate_root_of(&format!("{directory}/src/lib.rs"))?;
+        ModuleTarget::Crate(root)
+    } else {
+        ModuleTarget::Crate(view.crate_named(&path.replace('-', "_"))?)
+    };
+    let inside = match &target {
+        ModuleTarget::File(file) => turn.shown(file).is_some(),
+        ModuleTarget::Crate(root) => turn.shown(root).is_some(),
+    };
+    inside.then_some(target)
+}
+
+/// What a `module_graph` answer is about.
+struct Subject<'s> {
+    /// `` `path` `` or `crate name`.
+    name: &'s str,
+    crate_level: bool,
+    dependents: bool,
+}
+
+/// The answer to one `module_graph` call about `subject`.
+fn module_lines(
+    turn: &TurnGraph,
+    view: &IndexView<'_>,
+    subject: &Subject<'_>,
+    edges: &[ModuleEdge<'_>],
+    limit: usize,
+) -> Vec<String> {
+    let Subject {
+        name: subject,
+        crate_level,
+        dependents,
+    } = *subject;
+    let mut omitted = 0;
+    let mut files = 0;
+    let mut crates = 0;
+    let mut outside = 0;
+    let mut listed = Vec::new();
+    for edge in edges {
+        let line = match edge.node {
+            ModuleNode::File(file) => {
+                let Some(path) = turn.shown(file) else {
+                    omitted += 1;
+                    continue;
+                };
+                files += 1;
+                format!("- {path}  [{}]", site_lines(&edge.sites))
+            }
+            ModuleNode::Crate(root) => {
+                let Some(path) = turn.shown(root) else {
+                    omitted += 1;
+                    continue;
+                };
+                crates += 1;
+                format!(
+                    "- crate {} ({path})  [{}]",
+                    crate_label(turn, view, root),
+                    site_counts(&edge.sites)
+                )
+            }
+            ModuleNode::External(name) => {
+                outside += 1;
+                // WHY counts for a crate: its lines are in several files.
+                let sites = if crate_level {
+                    site_counts(&edge.sites)
+                } else {
+                    site_lines(&edge.sites)
+                };
+                format!("- {name} (outside the index)  [{sites}]")
+            }
+        };
+        listed.push(line);
+    }
+    let found = files + crates + outside;
+    let mut lines = Vec::new();
+    if found == 0 {
+        lines.push(if dependents {
+            format!("Nothing in the code index depends on {subject}.")
+        } else {
+            format!("{subject} depends on no other module of the code index and no outside crate.")
+        });
+    } else if dependents {
+        let who = if crates > 0 {
+            count(crates, "crate", "crates")
+        } else {
+            count(files, "file", "files")
+        };
+        let verb = if found == 1 { "depends" } else { "depend" };
+        let note = if crate_level {
+            ""
+        } else {
+            " (line numbers are in the depending files)"
+        };
+        lines.push(format!("{who} {verb} on {subject}{note}:"));
+    } else {
+        let mut parts = Vec::new();
+        if files > 0 {
+            parts.push(count(files, "file", "files"));
+        }
+        if crates > 0 {
+            parts.push(count(crates, "crate", "crates"));
+        }
+        if outside > 0 {
+            parts.push(count(outside, "outside crate", "outside crates"));
+        }
+        let note = if crate_level {
+            ""
+        } else {
+            " (line numbers are where it names them)"
+        };
+        lines.push(format!(
+            "{subject} depends on {}{note}:",
+            parts.join(" and ")
+        ));
+    }
+    lines.extend(listed.into_iter().take(limit));
+    push_more(&mut lines, found, limit, "max_results");
+    if omitted > 0 {
+        lines.push(format!(
+            "{} outside this turn's root {} not shown.",
+            count(omitted, "module", "modules"),
+            if omitted == 1 { "is" } else { "are" }
+        ));
+    }
+    lines
+}
+
+/// A crate's library name, else its directory as the turn names it.
+fn crate_label(turn: &TurnGraph, view: &IndexView<'_>, root: &str) -> String {
+    if let Some(name) = view.crate_name(root) {
+        return name.to_owned();
+    }
+    let shown = turn.shown(root).unwrap_or(root);
+    match shown.rsplit_once("/src/") {
+        Some((directory, _)) => directory.to_owned(),
+        None => "at the turn root".to_owned(),
+    }
+}
+
+/// `line 3` or `lines 3, 7`, shortened past [`MAX_LINES_SHOWN`].
+fn site_lines(sites: &[(&str, usize)]) -> String {
+    let mut shown: Vec<_> = sites
+        .iter()
+        .take(MAX_LINES_SHOWN)
+        .map(|(_, line)| line.to_string())
+        .collect();
+    let more = sites.len().saturating_sub(MAX_LINES_SHOWN);
+    if more > 0 {
+        shown.push(format!("and {more} more"));
+    }
+    let word = if sites.len() == 1 { "line" } else { "lines" };
+    format!("{word} {}", shown.join(", "))
+}
+
+/// `5 uses in 2 files`.
+fn site_counts(sites: &[(&str, usize)]) -> String {
+    let files: HashSet<_> = sites.iter().map(|(file, _)| *file).collect();
+    format!(
+        "{} in {}",
+        count(sites.len(), "use", "uses"),
+        count(files.len(), "file", "files")
+    )
 }
 
 fn render_nodes(
@@ -679,6 +964,15 @@ fn direction_arg(args: &Value) -> Result<Direction, String> {
         Some("callers") => Ok(Direction::Callers),
         Some("callees") => Ok(Direction::Callees),
         _ => Err("`direction` must be \"callers\" or \"callees\"".into()),
+    }
+}
+
+/// Whether a `module_graph` call asks for dependents.
+fn module_direction_arg(args: &Value) -> Result<bool, String> {
+    match args.get("direction").and_then(Value::as_str).map(str::trim) {
+        Some("dependencies") => Ok(false),
+        Some("dependents") => Ok(true),
+        _ => Err("`direction` must be \"dependencies\" or \"dependents\"".into()),
     }
 }
 
