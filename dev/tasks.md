@@ -1,183 +1,207 @@
 ---
 title: Project Tasks
-last_updated: 2026-10-29
+last_updated: 2026-11-05
 ---
 
 # Project Tasks
 
+Task execution and history. Which capability to work on comes from
+[`now.md`](now.md), not from this file
+([agent development flow](../docs/quality/agent-development-flow.md#tracker-ownership)).
+
+- `Active`: only tasks selected for the active Initiative (`pending`,
+  `in_progress`, or `blocked`); never `done` or `cancelled`.
+- `Backlog`: unselected tasks; a pending task here is not an instruction to
+  work on it now.
+- `Completed`: `done` tasks, kept as history, newest group first.
+- `Cancelled`: cancelled tasks, with a brief reason.
+
 ## Active
 
-### T-078: Roadmap 4.1 follow-up — a finished sub-task gives its unused tokens back to its parent (ADR-0013 AO3b)
+None. The Initiative in [`now.md`](now.md) is proposed; its first task is
+created when the user approves it.
+
+## Backlog
+
+None.
+
+## Completed
+
+### T-050 to T-078: adaptive orchestration (ADR-0013) and recursive spawning
+
+#### T-078: Roadmap 4.1 follow-up — a finished sub-task gives its unused tokens back to its parent (ADR-0013 AO3b)
 - **Status**: ✅ done | **Priority**: medium | **Area**: core/agents/application/docs
 - **Desc**: The factory's `TaskSpend` records each worker attempt's `TokenMeter` and gateway tokens per task and adds the task's review tokens; `TokenMeter::used` is the attempt's spend plus what its children still hold. When a child ends, `spawn_subtask` releases `share − used` on the parent's meter and its result says how much the child used and gave back; a child with no recorded attempt (a coordinator) or one over its share gives nothing back. Plan: `.agents/plans/2026-10-29-child-token-return.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-077: Roadmap 4.1 follow-up — a parent's spent tokens come out of its sub-agents' share (ADR-0013 AO3b)
+#### T-077: Roadmap 4.1 follow-up — a parent's spent tokens come out of its sub-agents' share (ADR-0013 AO3b)
 - **Status**: ✅ done | **Priority**: medium | **Area**: core/agents/application/docs
 - **Desc**: `koteli_core::tool_loop::TokenMeter` records an attempt's own spend (the tool loop, after every response) and the tokens reserved for its sub-tasks (`spawn_subtask`); a child gets half of `max_tokens − spent − reserved`, and the loop stops once `spent + reserved` passes `max_tokens`. The factory gives one meter to each worker and its `spawn_subtask`. Plan: `.agents/plans/2026-10-29-parent-spend-budget.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-076: Roadmap 4.2 N1 — an implementer disputes a review finding with evidence (ADR-0013 AO7)
+#### T-076: Roadmap 4.2 N1 — an implementer disputes a review finding with evidence (ADR-0013 AO7)
 - **Status**: ✅ done | **Priority**: medium | **Area**: core/agents/infrastructure/application/docs
 - **Desc**: `koteli_core::dispute` holds each task's open review findings and its implementer's disputes (`DisputeLedger`), grounds a dispute on a line of the change, and turns a finding both sides still ground into a skipped `ReviewDispute` check. The factory offers `dispute_review` only after a review found criteria unmet; the reviewer sees weighed disputes; `CompletionGate::decide` receives the checks so the human's question quotes the dispute; the report quotes it up to 600 characters. Plan: `.agents/plans/2026-10-29-review-disputes.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-075: Roadmap 4.1 R3 — a parent ends its sub-agents and answers for their output (ADR-0013)
+#### T-075: Roadmap 4.1 R3 — a parent ends its sub-agents and answers for their output (ADR-0013)
 - **Status**: ✅ done | **Priority**: medium | **Area**: core/application/docs
 - **Desc**: An attempt that ends without a commit (agent error, timeout, failed validation, retry, exhausted retries) cancels its agents' unfinished children through the cancel cascade (`Runtime::cancel_children_of`); merged children keep their commits. The delegation reads every descendant through `Task.parent`; its verification is the weakest of each current descendant's and of the task's own checks unless its sub-tasks took all its targets, and the `Checks` line lists the task's own then. A task that did not merge says which files its sub-tasks committed. Decisions: retried attempts cancel too; merged children are kept and reported. Plan: `.agents/plans/2026-10-29-parent-owns-children.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-074: Roadmap 4.1 R2 — limits for sub-agents and their budgets (ADR-0013 AO4b)
+#### T-074: Roadmap 4.1 R2 — limits for sub-agents and their budgets (ADR-0013 AO4b)
 - **Status**: ✅ done | **Priority**: medium | **Area**: core/agents/application/docs
 - **Desc**: `koteli_core::authority::SpawnLimits` replaces the fixed depth: `[orchestration]` in `koteli.toml` sets `max_depth` (default 3, `2..=5`) and `max_children_per_task` (default 4, `1..=16`), out-of-range or unknown keys stop the daemon. The runtime refuses a chain past the depth and an implementer attempt's child past the count (`TooManyChildren`; a coordinator's plan steps are not counted), and cuts a child's deadline to its parent's end. `spawn_subtask` gives each child half of the tokens earlier children left and refuses below the 16 000 floor. Plan: `.agents/plans/2026-10-28-recursive-spawning.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-073: AO2h — clients show the plan the system chose for a task (ADR-0013)
+#### T-073: AO2h — clients show the plan the system chose for a task (ADR-0013)
 - **Status**: ✅ done | **Priority**: medium | **Area**: protocol/application/cli/tui/gui/docs
 - **Desc**: `TaskSummary` gains an optional `plan` (`TaskPlan`: mode, runs_as, steps, reasons, unresolved; no gateway rationale), filled by `TaskService` from the factory's `PlanLog`; `PlanLog::get` lets the delegation read a plan without removing it. `TaskPlan::line` words it for `koteli-cli task status` (Plan row) and the TUI and GUI task details (Plan line) (decision A, taken on "continue impl"). Plan: `.agents/plans/2026-10-28-task-plan-clients.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-072: AO2g — the independent review's tokens count against the task's budget (ADR-0013)
+#### T-072: AO2g — the independent review's tokens count against the task's budget (ADR-0013)
 - **Status**: ✅ done | **Priority**: medium | **Area**: application/docs
 - **Desc**: `ReviewingPipeline` keeps the provider's `token_usage` of every answered review (malformed answers too) and adds it per task to a bounded in-process `ReviewSpend` that the factory owns; the factory charges a task's recorded review tokens with the gateway's to each attempt it builds, refusing a budget they used up (`SpentBudget`, decision A). The delegation takes the task's and its sub-tasks' review tokens into the report's `Usage:` (`(N by the reviewer)`); the benchmark asserts 10 tokens per review in every scenario. Plan: `.agents/plans/2026-10-28-review-tokens-budget.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-071: AO5f — the TUI and GUI task views show risk, verification, and checks (ADR-0013)
+#### T-071: AO5f — the TUI and GUI task views show risk, verification, and checks (ADR-0013)
 - **Status**: ✅ done | **Priority**: medium | **Area**: protocol/cli/tui/gui/docs
 - **Desc**: `TaskCheck::line` (moved from the CLI's `check_value`) and `TaskSummary::risk_label` in `koteli_protocol` word the evidence for every client. The TUI task list gains a Verified column and its detail a Risk/Verification line and up to 8 check lines (the info block sized to them); the GUI task row gains the state and its detail Risk, Verification, and a checks list (decision A: both clients). Plan: `.agents/plans/2026-10-28-ui-task-evidence.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-070: AO5e — `task status` shows a task's risk, verification state, and checks (ADR-0013)
+#### T-070: AO5e — `task status` shows a task's risk, verification state, and checks (ADR-0013)
 - **Status**: ✅ done | **Priority**: medium | **Area**: protocol/application/cli/docs
 - **Desc**: `TaskSummary` gains optional `risk`, `verification`, and `checks` (`TaskCheck`), skipped when empty and defaulted when absent; `RuntimeTaskApi::readings` returns each task with its recorded checks from one snapshot, and `task_summary` derives the state with `verification::assess`. `koteli-cli task status` prints Risk, Verification, and `Check <name>` rows (messages one line, cut at 200 chars); `task list` adds a Verification column (decision A). A project-mode daemon test reads the evidence through `get_task`. TUI and GUI unchanged. Plan: `.agents/plans/2026-10-28-task-status-evidence.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-069: AO2f — the policy gateway's tokens count against the task's budget (ADR-0013)
+#### T-069: AO2f — the policy gateway's tokens count against the task's budget (ADR-0013)
 - **Status**: ✅ done | **Priority**: medium | **Area**: application/docs
 - **Desc**: `policy_gateway::ask` returns the provider's `token_usage` with its result (malformed answers too); `GatewayOutcome` carries it, and the factory builds the worker or coordinator from a copy of the task whose `max_tokens` is reduced by it, refusing a budget the gateway used up (decision A). `PlanRecord.gateway_tokens` feeds the plan line (`N tokens from the task's budget`) and the report's `Usage:` (`(N by the policy gateway)`); the benchmark asserts both gateway scenarios count them. Plan: `.agents/plans/2026-10-28-gateway-tokens.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-068: AO6d — re-assess risk from the files a change actually writes (ADR-0013)
+#### T-068: AO6d — re-assess risk from the files a change actually writes (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/infrastructure/application/docs
 - **Desc**: `task_risk::assess_changes` adds each changed path's risk factors to the declared ones (never lowering the level); `TransactionalWorkflowDriver::complete_task` validates (and so reviews) and gates a copy of the task carrying it, logging `changed files raised the task's risk` (decision A: review and gate, not refuse). The delegation report's risk line says when the written files raised it, and its high-risk merge warning also applies when the gate was asked. Benchmark scenario 10: a `src/` change writing `src/auth/session.rs` is reviewed on its two security checks and gated. Plan: `.agents/plans/2026-10-28-changed-file-risk.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-067: AO7c — the review adds specialist checks for why a change is high-risk (ADR-0013)
+#### T-067: AO7c — the review adds specialist checks for why a change is high-risk (ADR-0013)
 - **Status**: ✅ done | **Priority**: medium | **Area**: core/application/docs
 - **Desc**: `review::specialist_checks` writes `[security]` checks for a security-sensitive target and a `[persisted format]` check for a persisted-format one, each kind once; the reviewer numbers them after the delegator's criteria and reviews both, so a high-risk task without criteria is still reviewed. A grounded unmet specialist check is sent back like a criterion (decision A). The benchmark's scripted reviewer answers every numbered check and asserts `3 of 3 criteria met`. Plan: `.agents/plans/2026-10-28-specialist-checks.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-066: AO3b — a split task's sub-tasks share its token budget (ADR-0013)
+#### T-066: AO3b — a split task's sub-tasks share its token budget (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/agents/docs
 - **Desc**: `execution_plan::split_tokens` divides a task's `max_tokens` among its steps by target count (decision A), each at least 16 000, summing to the total (equal shares when the floor cannot hold); `CoordinatorAgent` gives each child its share and a re-plan's joined child the replaced shares, and logs each child's budget. Previously every child copied the full budget. Plan: `.agents/plans/2026-10-28-step-budgets.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-065: AO2e — Python and JS/TS targets that import each other stay together (ADR-0013)
+#### T-065: AO2e — Python and JS/TS targets that import each other stay together (ADR-0013)
 - **Status**: ✅ done | **Priority**: medium | **Area**: core/application/docs
 - **Desc**: `reference_coupling` adds import edges by source extension: Python `import`/`from … import` (absolute modules matched by path suffix, decision A; relative from the package) and JS/TS relative specifiers in `import`/`export … from`, `require`, and `import()`, resolved with the usual extensions and `index` files. Benchmark scenario 9 plans a module and its importer as one step without a gateway call. Plan: `.agents/plans/2026-10-28-import-coupling.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-064: AO2d — targets that link to or name each other stay together (ADR-0013)
+#### T-064: AO2d — targets that link to or name each other stay together (ADR-0013)
 - **Status**: ✅ done | **Priority**: medium | **Area**: core/application/docs
 - **Desc**: `koteli_core::reference_coupling::references` finds Markdown links resolving to another target and whole-path mentions of another target in each file target's text; the factory reads the file targets (≤ 256 KiB, UTF-8) and adds those edges to the coupling before the policy decides, keeping it incomplete (decision A). The edges are logged (`references=`) and named in the plan line; benchmark scenario 8 shows linked docs planned as one step without a gateway call. Plan: `.agents/plans/2026-10-28-reference-coupling.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-063: AO2c — the delegation report states the plan the system chose (ADR-0013)
+#### T-063: AO2c — the delegation report states the plan the system chose (ADR-0013)
 - **Status**: ✅ done | **Priority**: medium | **Area**: application/docs
 - **Desc**: `ApplicationBehaviorFactory` records each compiled plan (mode, shape, steps, reasons, unresolved, gateway outcome) in an in-process `PlanLog` bounded to 1 024 tasks (decision A, no wire change); the delegation takes its root's and children's records on settle and the report adds `Plan (by the system): …`, the gateway's rationale labelled as model output and cut to 200 characters. The benchmark now reads the mode from that line. Plan: `.agents/plans/2026-10-28-plan-decision.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-062: AO7b — the independent review runs on a `reviewer` profile when configured (ADR-0013)
+#### T-062: AO7b — the independent review runs on a `reviewer` profile when configured (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: application/infrastructure/docs
 - **Desc**: `ReviewModels for ApplicationBehaviorFactory` uses the `reviewer` profile's provider and model when `agents.toml` defines it, else the task's own; a `reviewer` profile that fails to resolve skips the review rather than fall back. Passed and skipped reviews end `; reviewed by profile reviewer (<model>)` or `the implementer's model (<model>)`. The seeded `agents.toml` has a commented `[agent.reviewer]`; the benchmark installs the factory and asserts the label (decision A, a new reserved profile name). Plan: `.agents/plans/2026-10-28-reviewer-profile.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-061: AO8a — offline orchestration benchmark; retried workers see their feedback (ADR-0013)
+#### T-061: AO8a — offline orchestration benchmark; retried workers see their feedback (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: agents/application/docs
 - **Desc**: `orchestration_benchmark` runs seven scripted scenarios end to end (delegation, policy, coordinator, runtime, workflow, review, gate, re-plan) and asserts a scorecard row per scenario, zero missed critical errors, and zero wrong modes. Building it found that `task.retry_feedback` never reached a worker; `worker/context.rs` now adds each entry as untrusted data after the instruction (decision A). Plan: `.agents/plans/2026-10-28-orchestration-benchmark.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-060: AO7a — independent review of high-risk changes (ADR-0013)
+#### T-060: AO7a — independent review of high-risk changes (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/application/docs
 - **Desc**: `koteli_core::review` parses a reviewer's per-criterion verdicts, downgrades an `unmet` that quotes no line of a changed file to unclear, and yields the `Review` check (soft failure on a grounded unmet, passed with counts otherwise, skipped with a reason); `assess` ignores a passed or skipped `Review`. `ReviewingPipeline` runs it after the inner checks accept a high-risk change, asking the task profile's model with the task's words and the changed files only. A grounded unmet sends the change back to its implementer (decision A). Plan: `.agents/plans/2026-10-28-independent-review.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-059: AO6c — re-plan a split task when a sub-task fails on missed coupling (ADR-0013)
+#### T-059: AO6c — re-plan a split task when a sub-task fails on missed coupling (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/agents/application/docs
 - **Desc**: `koteli_core::re_evaluation::missed_coupling` finds the other steps a failed sub-task's recorded failed checks name (bounded path match; a refused completion gate never counts); `CoordinatorAgent` then re-plans once, joining those steps into one sub-task, cancelling only the named unfinished siblings while unrelated steps keep running (decision A), and logs `plan re-evaluated`. The delegation report marks replaced sub-tasks `superseded`, leaves them out of the verification state and checks line, and adds `Plan re-evaluated by the system: …`. Plan: `.agents/plans/2026-10-28-re-evaluation.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-058: AO4b/AO6b — `approve:unverified-merge` and the completion gate (ADR-0013)
+#### T-058: AO4b/AO6b — `approve:unverified-merge` and the completion gate (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/infrastructure/application/docs
 - **Desc**: `Grant::Approve(Approval::UnverifiedMerge)` exists and `Authority::compile` never issues it. Between an accepted validation and the commit, `TransactionalWorkflowDriver` asks its `CompletionGate` about a high-risk task whose checks assess below `VERIFIED`; the daemon's `ChatApprovals` asks the delegating chat's human with a `merge_unverified` confirmation. Allow merges and records a passed `CompletionGate` result; deny, timeout, or no human (`RefuseAll`, decision 1A) is a fatal validation failure. `ask --yes` counts as approval (decision 2A). Plan: `.agents/plans/2026-10-28-completion-gate.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-057: AO6a — verification states derived from recorded checks (ADR-0013)
+#### T-057: AO6a — verification states derived from recorded checks (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/application/docs
 - **Desc**: `koteli_core::verification::assess` maps a task's recorded checks to `VERIFIED`, `PARTIAL`, `UNVERIFIED`, or `FAILED`, and `Verification::weakest` gives a split task its weakest child's. The runtime logs `task verification`; the delegation report states it in the merged headline and a `Verification (by the system):` line, warns on a high-risk merge below `VERIFIED`, and marks acceptance criteria as not checked. Report only, no refusals (plan A). Plan: `.agents/plans/2026-10-28-verification-state.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-056: AO5b — check results as runtime evidence (ADR-0013)
+#### T-056: AO5b — check results as runtime evidence (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/infrastructure/application/docs
 - **Desc**: `WorkflowResult::Committed { commit, checks }` keeps every validation result a change was accepted on; the runtime records each task's results from its latest validated attempt and serves them as `RuntimeSnapshot::checks`; the delegation report adds `Checks (run by the system):` per task or sub-task, skipped checks with their reason. Plan: `.agents/plans/2026-10-28-check-evidence.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-055: AO5a — state deltas to a delegating chat (ADR-0013)
+#### T-055: AO5a — state deltas to a delegating chat (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/application/docs
 - **Desc**: `koteli_core::state_delta::classify` sorts journaled events into progress, critical, and evidence deltas; `DeltaLog` numbers them per root by journal cursor and drops duplicates. `run_coding_task`'s wait sends critical lines at once (bounded 1 s send), folds routine progress at 1 Hz, follows the agents that ran its tasks to catch their commits, resyncs after a retention gap, and drains to the journal's end once the outcome is known; the tool result lists evidence and critical events. Plan: `.agents/plans/2026-10-28-state-deltas.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-054: AO4a — typed authority and child admission (ADR-0013)
+#### T-054: AO4a — typed authority and child admission (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/application/docs
 - **Desc**: `koteli_core::authority::Authority::compile(task, plan, agent)` gives each agent a role (manager for a coordinator, implementer for a worker) and typed grants (`read:**`, `write:<target>`, `execute`, `network`, `spawn:implementer`) expiring at the task's deadline. The factory attaches it to each behavior; the worker's repository enforces its file grants; the runtime registers it and refuses a child outside it (`RuntimeError::ChildOutsideAuthority`), dropping it when the agent ends. Plan: `.agents/plans/2026-10-28-authority-protocol.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-053: AO2b — the policy's LLM gateway (ADR-0013)
+#### T-053: AO2b — the policy's LLM gateway (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/application/docs
 - **Desc**: when a decision is unresolved (unknown coupling, 2–12 targets), the factory asks the task's model which targets must change together (`crates/application/src/agent/policy_gateway.rs`); `task_policy::decide_with_answer` uses the answer's groups only to join the task's own targets, ignoring a high-uncertainty answer. A task with a parent runs its plan step on one worker. The outcome is logged. Plan: `.agents/plans/2026-10-28-policy-gateway.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-052: AO3 — execution plans grouped by coupling (ADR-0013)
+#### T-052: AO3 — execution plans grouped by coupling (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/agents/application/docs
 - **Desc**: `koteli_core::execution_plan::compile` turns the mode decision into steps; targets joined by call edges (`Coupling { edges, complete }` from the code graph) share a step. `CoordinatorAgent` runs one child per step and refuses a plan that does not cover each writable target exactly once. The delegation report names every target of a child. Plan: `.agents/plans/2026-10-28-execution-plans.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-051: AO2 — rule-based policy engine and coupling-aware routing (ADR-0013)
+#### T-051: AO2 — rule-based policy engine and coupling-aware routing (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/agents/application/docs
 - **Desc**: `koteli_core::task_policy::decide(task, coupling)` replaces the file-count routing rule: at most one target or coupled targets → Single on one worker; high risk → Full Orchestrated (runs on the coordinator until AO3/AO7); otherwise Small Multi-Agent on the coordinator. `CodeGraphService::target_coupling` finds confident call edges between target `.rs` files (`Unknown` for directory, non-Rust, unindexed targets or a stale graph, recorded as unresolved). The worker accepts several writable targets. The decision is logged. LLM gateway deferred. Plan: `.agents/plans/2026-10-28-policy-engine.md`.
 - **Acceptance passed**: see the plan's progress log.
 
-### T-050: AO1 — task brief, rule-based risk, and acceptance criteria (ADR-0013)
+#### T-050: AO1 — task brief, rule-based risk, and acceptance criteria (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: shared/core/agents/application/docs
 - **Desc**: `Task.brief` holds acceptance criteria, constraints, and a `RiskAssessment` that `koteli_core::task_risk` derives from writable targets (security/secret/key, migration/schema/SQL → high; build/dependency/CI config, directory scopes → elevated). `run_coding_task` takes optional `acceptance_criteria`/`constraints`; a high-risk delegation without criteria is refused before submission; the report names elevated/high risk; workers see the lists; coordinator children and retries inherit the brief. Plan: `.agents/plans/2026-10-28-task-descriptor.md`.
 - **Acceptance passed**: focused tests per crate (assessor table, argument parse/refuse, gate refuse/accept, prompt, inheritance, serde compatibility); full gate (10 steps); strict Clippy on Rust 1.99.1; live on a stub model (refused without criteria, merged with them, worker prompt lists both).
 
-### T-049: Sessions own orchestration; scripted ask; Phase 3 image and command tools
+### T-027 to T-049: chat-first daemon, code graph, sessions
+
+#### T-049: Sessions own orchestration; scripted ask; Phase 3 image and command tools
 - **Status**: ✅ done | **Priority**: high | **Area**: core/protocol/application/daemon/clients/docs
 - **Desc**: Landed through PRs #40–#66, each with a plan in `.agents/plans/`. Tasks record their session and only agents create them (ADR-0012, `2026-10-22-session-graph.md`); `koteli-cli ask` runs one daemon turn for scripts and reports its tasks (`2026-10-26-scripted-ask.md`, `2026-10-26-ask-owns-its-tasks.md`); the daemon keeps the agent graph and the TUI, GUI, and dashboard show it per session (`2026-10-27-daemon-graph-store.md`, `2026-10-26-gui-session-graph.md`, `2026-10-27-graph-large-and-accessible.md`); `describe_image`/`create_image` (`2026-10-28-images.md`) and operator `[[command_tool]]` entries (`2026-10-28-command-tools.md`).
 - **Acceptance passed**: each PR's gate and live checks are recorded in its plan's progress log.
 
-### T-048: Repository-wide quality pass (bugs, duplication, process, docs)
+#### T-048: Repository-wide quality pass (bugs, duplication, process, docs)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/infrastructure/application/daemon/clients/ci/docs
 - **Desc**: Five phases. (1) Bugs: shutdown quiesces in-flight commits; `auto_compact_threshold` drives the context warning; `TaskStateCategory` fixes GUI/TUI state colours and running count; errored completions render as failures; CLI `[y/N]`; TUI never overwrites an unparsable `koteli.toml`; `WorkingTreeRepository` lock poisoning is typed. (2) CLI named `koteli-cli` in help/hints/docs; CI runs `--all-targets` + `--doc` with `--locked`. (3) One SSE stream driver and request builder for model adapters; shared repository, tool-output, web, and api-key helpers; working-tree commit checks before writing. (4) Shared daemon error codes/task-id parsing/health mapping, event-line tone, truncation; TUI thinking buffer bounded; TUI/GUI input validation aligned. (5) Stale docs fixed (permissions, `run_command`, ports, statuses, paths, RPC table, limits), release how-to added.
 - **Acceptance passed**: success + failure tests per behaviour change; strict Clippy and `test --workspace --all-targets` green on Linux (GUI included locally); boundary/graph/link scripts green. Windows-only `terminal_acceptance` not run.
 
-### T-047: Phase-3 tools — `data_analyze` text charts, writing recipes (Roadmap 3.1/3.2)
+#### T-047: Phase-3 tools — `data_analyze` text charts, writing recipes (Roadmap 3.1/3.2)
 - **Status**: ✅ done | **Priority**: medium | **Area**: agents/application/docs
 - **Desc**: `data_analyze` gains `format: summary | vega | svg` — Vega-Lite bar spec or SVG bar chart of the first numeric column (CSV/JSON, quoted-field-aware parsing, bucket-capped pre-render so output stays well-formed in the 8 KiB budget). Read-gated, non-destructive, text-only; charts persist via `write_file`. `transform_content`/`generate_document` ship as documented recipes over `read_file`/`write_file` (no new tool/catalog churn). Conversational-agent tool table synced (`bash`, `write_file`, `data_analyze` schemas); roadmap 3.1/3.2 ticked; changelog synced.
 - **Acceptance passed**: TDD red→green (vega well-formed JSON, svg open/close tags + budget, 200-row bucket cap with total noted, non-numeric/unknown-format rejects, quoted-comma CSV); focused `test -p koteli-agents`, full `test --workspace --all-targets`, strict Clippy, `check_dependency_boundaries.py`, markdown links green.
 
-### T-046: Stream `run_coding_task` progress into the turn (Roadmap 1.3)
+#### T-046: Stream `run_coding_task` progress into the turn (Roadmap 1.3)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/protocol/application/cli/tui
 - **Desc**: Delegations subscribe to their task's events from the submission cursor and forward thinking/tool/output/build/test lines as display-only `ToolProgress` (`task_id`-correlated, truncated, 1 Hz, drop-on-full); retention gaps silence progress only. New `ChatEvent`/`ChatAgentEvent` variants with conversion round-trips; CLI dims lines under the tool block; TUI appends to the running entry (heading + newest 20). The turn publishes its event channel through a shared sink and releases it before joining the forwarder, so no retained sender wedges the turn. Roadmap 1.3, conversational-agent docs, gaps ledger, and changelog synced.
 - **Acceptance passed**: TDD red→green per slice (stream/silent/gap/saturated delegations, progress-line filter/truncate, sink set/deliver/drop, turn release, CLI render, TUI attach/orphan/trim, protocol round-trips); focused `test -p koteli-core/koteli-protocol/koteli-application/koteli-cli/koteli`, full `test --workspace --all-targets`, strict Clippy, `check_dependency_boundaries.py`, markdown links green.
 
-### T-045: Phase-1 generalization (neutral prompts, catalog, non-Rust validation, `data_analyze`)
+#### T-045: Phase-1 generalization (neutral prompts, catalog, non-Rust validation, `data_analyze`)
 - **Status**: ✅ done | **Priority**: high | **Area**: agents/application/infrastructure/core
 - **Desc**: Language-neutral worker prompt with opt-in Rust/binary hint (`is_code_target`); `Cargo.toml` auto-inject only for code targets. `planned_turn_tools` data-driven turn table with permission-matrix parity test. Non-Rust workspaces skip cargo checks; UTF-8 covers all text. New read-gated `data_analyze { path, max_rows? }` (bounded CSV/JSON summary). Roadmap 1.1/1.4 ticked; worker/conversational/workflow/security docs synced.
 - **Acceptance passed**: TDD red→green per slice (prompt, catalog parity, non-Rust skip + invalid-UTF8 reject, CSV stats + missing/invalid-JSON reject); focused `test -p koteli-agents/koteli-application/koteli-infrastructure/koteli-core`, full `test --workspace --all-targets`, strict Clippy, `check_dependency_boundaries.py`, markdown links green.
 
-### T-044: Semantic World architecture docs (ADR-0010)
+#### T-044: Semantic World architecture docs (ADR-0010)
 - **Status**: ✅ done | **Priority**: high | **Area**: docs
 - **Desc**: Brought the proposed semantic architecture into `docs/semantic/`
   (16 pages, conformed to the document manifest, each labelled Future or
@@ -188,7 +212,7 @@ last_updated: 2026-10-29
 - **Acceptance passed**: local-link check across all docs; every factual
   "exists today" note checked against code or an existing page.
 
-### T-043: Daemon lifecycle: background start and health probe
+#### T-043: Daemon lifecycle: background start and health probe
 - **Status**: ✅ done | **Priority**: low | **Area**: daemon
 - **Desc**: `kotelid --daemonize` relaunches itself detached (Windows
   detached process with its standard handles kept private; Unix new process
@@ -201,7 +225,7 @@ last_updated: 2026-10-29
   `/healthz` and the CLI after the parent exited, and reported a failed start
   with the log tail and exit 1.
 
-### T-042: OpenAPI document for the HTTP API
+#### T-042: OpenAPI document for the HTTP API
 - **Status**: ✅ done | **Priority**: low | **Area**: daemon/docs
 - **Desc**: OpenAPI 3.1 in `apps/kotelid/web/openapi.json`, served at
   `/api/openapi.json`, covering auth, errors, and the SSE stream.
@@ -209,7 +233,7 @@ last_updated: 2026-10-29
   every documented operation is served (neither 404 nor 405); the test fails
   when an operation is removed from the document.
 
-### T-041: CLI waits survive a dropped event stream
+#### T-041: CLI waits survive a dropped event stream
 - **Status**: ✅ done | **Priority**: low | **Area**: cli
 - **Desc**: `task create --connect` reopens a lost stream from the next
   undelivered event, up to three times, then exits 3 naming the task and
@@ -217,7 +241,7 @@ last_updated: 2026-10-29
 - **Acceptance passed**: reopen, give-up, repeated-drop, and no-retry-on-
   other-errors tests; the reopen test fails with reconnection disabled.
 
-### T-040: Authenticate daemon clients (ADR-0009)
+#### T-040: Authenticate daemon clients (ADR-0009)
 - **Status**: ✅ done | **Priority**: high | **Area**: daemon/client/cli/security
 - **Desc**: A per-start 256-bit token in `~/.koteli/auth/<tcp-port>.token`
   (user-only, removed on exit, never in a project or `daemon.json`); TCP
@@ -230,7 +254,7 @@ last_updated: 2026-10-29
   the CLI and a cookie-holding browser client; the ConPTY suite passes
   against the authenticating daemon.
 
-### T-039: Code-graph tools for task workers
+#### T-039: Code-graph tools for task workers
 - **Status**: ✅ done | **Priority**: low | **Area**: application
 - **Desc**: Workers granted `read` get `find_symbol`, `find_references`, and
   `call_graph` over their private overlay, so queries see their own
@@ -238,7 +262,7 @@ last_updated: 2026-10-29
 - **Acceptance passed**: a factory test finds a function the worker only
   staged, and fails when the tools get a fresh overlay instead.
 
-### T-038: Automatic compaction that helps, once
+#### T-038: Automatic compaction that helps, once
 - **Status**: ✅ done | **Priority**: medium | **Area**: tui
 - **Desc**: Automatic compaction now cuts history to half its trigger, less
   the request's fixed part and the summary budget, instead of the manual
@@ -251,7 +275,7 @@ last_updated: 2026-10-29
   fails with the old target); the ConPTY scenario compacts before turn 7 and
   not again on turn 8, on repeated runs.
 
-### T-037: Chat-first ConPTY acceptance, and the regressions it exposed
+#### T-037: Chat-first ConPTY acceptance, and the regressions it exposed
 - **Status**: ✅ done | **Priority**: high | **Area**: tui/infrastructure
 - **Desc**: The three Windows ConPTY scenarios now start on chat, reach tasks
   with `/tasks`, return with Esc, and quit with `/quit` or `q`; the TUI child
@@ -266,7 +290,7 @@ last_updated: 2026-10-29
 - **Acceptance passed**: all 3 ConPTY scenarios pass on repeated runs;
   adapter, daemon-level, and TUI connection tests fail without their fixes.
 
-### T-036: Warm the code index at daemon start
+#### T-036: Warm the code index at daemon start
 - **Status**: ✅ done (`9619443`) | **Priority**: medium | **Area**: application/daemon
 - **Depends on**: T-035
 - **Desc**: The daemon builds each distinct code graph in the background once
@@ -277,7 +301,7 @@ last_updated: 2026-10-29
   indexed this repository (306 files) about 2.8 s after listening in a debug
   build. Full finalize gate green (1162 tests).
 
-### T-035: Graph-projected worker context (ADR-0008)
+#### T-035: Graph-projected worker context (ADR-0008)
 - **Status**: ✅ done (`bd565e8`) | **Priority**: high | **Area**: application/agents/semantic
 - **Depends on**: T-033
 - **Desc**: Task workers receive a ≤16 KiB code map of their Rust targets —
@@ -288,7 +312,7 @@ last_updated: 2026-10-29
 - **Acceptance passed**: projection, worker-context, factory, and
   `definitions_in` tests; mutation checks on path normalization; full gate.
 
-### T-034: Serve the HTTP API to its own origin only
+#### T-034: Serve the HTTP API to its own origin only
 - **Status**: ✅ done (`81241f4`) | **Priority**: critical | **Area**: daemon/security
 - **Desc**: Replaced permissive CORS with a guard refusing a non-loopback
   `Host` (DNS rebinding) or a foreign `Origin` (including preflight-free
@@ -296,19 +320,19 @@ last_updated: 2026-10-29
 - **Acceptance passed**: 17-case header table and a live-listener test that
   fails with the guard removed; full gate.
 
-### T-033: Syntactic code graph for chat turns (ADR-0007)
+#### T-033: Syntactic code graph for chat turns (ADR-0007)
 - **Status**: ✅ done (`273b393`) | **Priority**: high | **Area**: semantic/application
 - **Desc**: `koteli-semantic` left quarantine as a pure tree-sitter crate;
   chat turns granted `read` get `find_symbol`, `find_references`, and
   `call_graph` with edge provenance.
 
-### T-032: Daemon-owned chat turns and task delegation (ADR-0005, ADR-0006)
+#### T-032: Daemon-owned chat turns and task delegation (ADR-0005, ADR-0006)
 - **Status**: ✅ done (`e0ad44b`, `59fdf54`, `673c812`) | **Priority**: high | **Area**: application/tui/cli
 - **Desc**: CLI and TUI chat turns run in the daemon; `run_agent_task` was
   removed; turns granted write + bash delegate scoped coding tasks through
   `run_coding_task`.
 
-### T-031: Phase 12 compatibility release verification
+#### T-031: Phase 12 compatibility release verification
 - **Status**: ✅ done | **Priority**: high | **Area**: repository/docs/release
 - **Depends on**: T-030
 - **Desc**: Reconciled required/current documentation with the final package
@@ -322,7 +346,7 @@ last_updated: 2026-10-29
   groups, and three serial hermetic Windows ConPTY scenarios pass. The absence
   of a retained pre-refactor performance artifact is explicitly documented.
 
-### T-030: GUI isolation and semantic quarantine
+#### T-030: GUI isolation and semantic quarantine
 - **Status**: ✅ done | **Priority**: high | **Area**: gui/semantic
 - **Depends on**: T-028, T-029
 - **Desc**: Extracted a GPUI-independent GUI model/action/effect reducer and
@@ -338,7 +362,7 @@ last_updated: 2026-10-29
   all-target checks, strict Clippy, dependency boundaries, formatting, and
   diff hygiene.
 
-### T-029: TUI reducer, services, and versioned persistence
+#### T-029: TUI reducer, services, and versioned persistence
 - **Status**: ✅ done | **Priority**: high | **Area**: tui
 - **Depends on**: T-005, T-028
 - **Desc**: Added grouped connection/task/chat/session/overlay/shell/render
@@ -360,7 +384,7 @@ last_updated: 2026-10-29
   confirmation, interruption, and terminal restoration.
 - **Follow-up**: GUI queue/history limits were completed by T-030.
 
-### T-028: Typed client and daemon endpoint discovery
+#### T-028: Typed client and daemon endpoint discovery
 - **Status**: ✅ done | **Priority**: high | **Area**: client/protocol/daemon
 - **Depends on**: T-008, T-009
 - **Desc**: Replaced port-only client state with a complete
@@ -376,7 +400,7 @@ last_updated: 2026-10-29
   client/daemon/TUI tests, strict Clippy, all-target and GUI checks, dependency
   boundaries, formatting, and diff hygiene.
 
-### T-027: CodeWorkerAgent refactor — validated behavior and repository tools
+#### T-027: CodeWorkerAgent refactor — validated behavior and repository tools
 - **Status**: ✅ done | **Priority**: high | **Area**: agents
 - **Depends on**: T-019, T-020, T-021, T-024
 - **Desc**: Replaced the mixed-responsibility legacy mock worker with
@@ -390,7 +414,9 @@ last_updated: 2026-10-29
   Chat and worker execution both use the shared loop, and the full workspace
   phase gate passes.
 
-### T-001: Wire SubscriberRegistry to EventBus
+### T-001 to T-026: foundation
+
+#### T-001: Wire SubscriberRegistry to EventBus
 - **Status**: ✅ done | **Priority**: high | **Area**: daemon
 - **Depends on**: —
 - **Desc**: Added `record_tx` broadcast channel to `EventBus` — `publish()` now sends
@@ -402,7 +428,7 @@ last_updated: 2026-10-29
   by application-owned cursor streams that recover lag from retained history;
   `SubscriberRegistry`, `record_tx`, and `subscribe_records()` no longer exist.
 
-### T-002: Implement real cancel/retry in TCP handler
+#### T-002: Implement real cancel/retry in TCP handler
 - **Status**: ✅ done | **Priority**: high | **Area**: daemon
 - **Depends on**: —
 - **Desc**: TCP and HTTP parse typed task IDs and call the shared application
@@ -412,7 +438,7 @@ last_updated: 2026-10-29
   and updates task state. `retry_task` clones the original task and
   re-submits with a fresh ID.
 
-### T-003: Event filtering in SubscriberRegistry
+#### T-003: Event filtering in SubscriberRegistry
 - **Status**: ✅ done | **Priority**: medium | **Area**: daemon
 - **Depends on**: T-001
 - **Desc**: `SubscribeFilter` (kind + value) is parsed from the
@@ -424,7 +450,7 @@ last_updated: 2026-10-29
 - **Phase 7 note**: Filtering now converts once to application
   `EventStreamFilter`; connection-owned streams replaced the registry.
 
-### T-004: GUI build (gpui desktop app)
+#### T-004: GUI build (gpui desktop app)
 - **Status**: ✅ done | **Priority**: medium | **Area**: gui
 - **Desc**: `cargo check -p koteli-gui --all-targets` passes on the current
   Windows toolchain. Phase 11 added pure model/reducer tests and a local-TCP
@@ -433,7 +459,7 @@ last_updated: 2026-10-29
   tests pass. Interactive platform launch coverage remains a release-matrix
   concern rather than an open package refactor.
 
-### T-005: CLI command stubs → real implementations
+#### T-005: CLI command stubs → real implementations
 - **Status**: ✅ done | **Priority**: medium | **Area**: cli
 - **Depends on**: —
 - **Desc**: All CLI commands in `apps/cli/src/commands/` now have real implementations:
@@ -453,14 +479,14 @@ last_updated: 2026-10-29
   text/JSON output, and stable exit statuses are implemented. See
   `docs/migrations/phase-12-compatibility-release.md`.
 
-### T-006: Dead code cleanup
+#### T-006: Dead code cleanup
 - **Status**: ✅ done | **Priority**: low | **Area**: all
 - **Desc**: All 14+ compiler warnings fixed. Removed `send_event`, `fan_out`,
   `JsonOutput`, `print_json`, `print_key_value`, `SummaryBuilder`, `running_count`,
   unused config fields, unused imports. `Mode::Submit` kept with `#[allow(dead_code)]`.
   `cmd_tx` param prefixed with `_`.
 
-### T-007: Real LLM integration for daemon
+#### T-007: Real LLM integration for daemon
 - **Status**: ✅ done | **Priority**: medium | **Area**: daemon
 - **Depends on**: —
 - **Desc**: Added `PROVIDER_PRESETS` (12 providers) with per-provider
@@ -471,7 +497,7 @@ last_updated: 2026-10-29
 - **Acceptance**: `kotelid --llm-provider anthropic --llm-api-key $KEY`
   and all other 11 providers work with correct defaults and env vars.
 
-### T-008: HTTP-TCP parity for daemon features
+#### T-008: HTTP-TCP parity for daemon features
 - **Status**: ✅ done | **Priority**: medium | **Area**: daemon
 - **Depends on**: T-002
 - **Desc**: TCP and HTTP now call the same typed task/status services and return
@@ -480,7 +506,7 @@ last_updated: 2026-10-29
 - **Acceptance**: Both TCP and HTTP paths produce identical behavior for
   `cancel_task`, `retry_task`, and `list_tasks`.
 
-### T-009: Scheduler — track running + completed tasks
+#### T-009: Scheduler — track running + completed tasks
 - **Status**: ✅ done | **Priority**: low | **Area**: core
 - **Depends on**: —
 - **Desc**: `RuntimeHandle::snapshot()` returns an immutable coherent view of
@@ -489,42 +515,42 @@ last_updated: 2026-10-29
 - **Acceptance**: A `list_tasks` RPC returns all tasks across all states,
   not just queued ones.
 
-### T-010: Doc sync — project-structure + conversational-agent
+#### T-010: Doc sync — project-structure + conversational-agent
 - **Status**: ✅ done | **Priority**: low | **Area**: docs
 - **Depends on**: —
 - **Desc**: `docs/project-structure.md` updated to match current layout (fs_repo/ module dir,
   workspace deps cleanup, semantic crate). `docs/agents/conversational-agent.md` added
   with implementation-ready detail.
 
-### T-011: ContentStore — content-addressed blob layer
+#### T-011: ContentStore — content-addressed blob layer
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure
 - **Depends on**: —
 - **Desc**: Implement `ContentStore` trait + `FsContentStore`. Blake3-hash-keyed,
   flat `.blob` directory. Dedup: same content → same `BlobId` → one file on disk.
 - **Acceptance**: `store_blob` / `load_blob` round-trips. Duplicate content creates one blob file.
 
-### T-012: TreeStore — immutable directory tree
+#### T-012: TreeStore — immutable directory tree
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure
 - **Depends on**: T-011
 - **Desc**: `TreeStore` maps `BTreeMap<Path, BlobId>` → content-addressed `TreeId`.
   `diff(a, b)` returns additions/modifications/deletions. Deterministic: same entries → same hash.
 - **Acceptance**: `diff()` correctly identifies changes. Serialization is canonical.
 
-### T-013: SnapshotStore — atomic state transitions + rollback
+#### T-013: SnapshotStore — atomic state transitions + rollback
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure
 - **Depends on**: T-012
 - **Desc**: `snapshot(scope) → Id`, `apply(id)`, `commit(tree_id) → CommitId`, `rollback(id)`.
   All files written to temp first, then `rename()` atomically. Commit chain for navigation.
 - **Acceptance**: `apply` is crash-safe. `rollback` fully restores. `commit` creates permanent ref.
 
-### T-014: Wire SnapshotStore into FilesystemRepository
+#### T-014: Wire SnapshotStore into FilesystemRepository
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure
 - **Depends on**: T-013
 - **Desc**: Replace in-memory `snapshots`/`commits` HashMaps with ContentStore+SnapshotStore.
   Make `rollback` real (currently `RollbackFailed` stub). `write_file` uses atomic temp+rename.
 - **Acceptance**: `snapshot → write → rollback` restores original files exactly. Crash-safe writes.
 
-### T-015: Capability enforcement layer at Repository
+#### T-015: Capability enforcement layer at Repository
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure
 - **Depends on**: T-014
 - **Desc**: `CapabilityEnforcer` wraps a `Repository`. Checks `ResourcePattern` + `Action` on every
@@ -532,14 +558,14 @@ last_updated: 2026-10-29
   `TransactionalWorkflowDriver::complete_task`.
 - **Acceptance**: Agent without `Write` on `src/**` is denied. Violations logged with agent+path.
 
-### T-016: Sandbox integration test
+#### T-016: Sandbox integration test
 - **Status**: ✅ done | **Priority**: medium | **Area**: all
 - **Depends on**: T-015
 - **Desc**: Full flow: snapshot → apply changes → commit → rollback → verify files match original.
   Test capability deny, atomic-write crash safety, rollback correctness.
 - **Acceptance**: `cargo test --workspace` green. Full end-to-end sandbox test passes.
 
-### T-017: Project isolation — remove build gates, dead crates, external deps at runtime
+#### T-017: Project isolation — remove build gates, dead crates, external deps at runtime
 - **Status**: ✅ done | **Priority**: high | **Area**: all
 - **Desc**: Removed `KOTELI_LIB_SEARCH_PATH` build gate (`crates/shared/build.rs`),
   removed `koteli-semantic` from workspace members, config file moved to
@@ -549,7 +575,7 @@ last_updated: 2026-10-29
   any env vars. `cargo test --workspace --exclude koteli-gui` passes.
   Daemon reads `.koteli/koteli.toml` from project root. CLI merges `.koteli/koteli.toml` with CLI args.
 
-### T-018: Docs — conversational agent architecture
+#### T-018: Docs — conversational agent architecture
 - **Status**: ✅ done | **Priority**: high | **Area**: docs
 - **Depends on**: —
 - **Desc**: Created `docs/agents/conversational-agent.md` (full architecture: Tool trait,
@@ -560,7 +586,7 @@ last_updated: 2026-10-29
   Glossary defines Tool, ToolCall, ToolDef, ToolResult, ChatEvent, ChatConfig,
   Chat Session, ConfirmationRequest, ConversationalAgent, Conversation Turn.
 
-### T-019: Core types — Tool trait + ChatEvent + ChatConfig
+#### T-019: Core types — Tool trait + ChatEvent + ChatConfig
 - **Status**: ✅ done | **Priority**: high | **Area**: core
 - **Depends on**: T-018
 - **Desc**: Implemented `Tool` trait (`ToolDef`, `ToolCall`, `ToolResult`) in
@@ -570,7 +596,7 @@ last_updated: 2026-10-29
 - **Acceptance**: ConversationalAgent handles multi-turn tool loops with
   confirmation gating for destructive tools.
 
-### T-020: Backend tool support — tools on Conversation
+#### T-020: Backend tool support — tools on Conversation
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure
 - **Depends on**: T-019
 - **Desc**: Added `tools: Vec<ToolDef>` field to `Conversation`. Added
@@ -579,21 +605,21 @@ last_updated: 2026-10-29
 - **Acceptance**: All 4 backends (mock, anthropic, gemini, openai-compat)
   compile and populate tool_calls correctly.
 
-### T-021: Non-destructive tools
+#### T-021: Non-destructive tools
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure
 - **Depends on**: T-020
 - **Desc**: Implemented `search_files` (glob), `grep_code` (regex), `read_file` (tokio::fs).
   `builtin_tools()` factory in `chat_tools/mod.rs`.
 - **Acceptance**: Each tool callable with expected args.
 
-### T-022: CLI chat command
+#### T-022: CLI chat command
 - **Status**: ✅ done | **Priority**: high | **Area**: cli
 - **Depends on**: T-021
 - **Desc**: `apps/cli/src/commands/chat/` (then `chat.rs`) — stdin readline, ChatEvent stream renderer,
   inline tool call display, confirm prompt. Registered in mod.rs and main.rs with full arg parsing.
 - **Acceptance**: `cargo run -p koteli-cli -- chat --provider mock` starts interactive session.
 
-### T-023: Destructive tools + undo
+#### T-023: Destructive tools + undo
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure
 - **Depends on**: T-022
 - **Desc**: `write_file` (with is_destructive flag, create_parents support), `run_command` (with timeout).
@@ -602,21 +628,21 @@ last_updated: 2026-10-29
   the last turn's files and transcript (2026-10-22, `.agents/plans/2026-10-22-chat-undo.md`).
 - **Acceptance**: write_file writes content. run_command executes with timeout. Both marked is_destructive.
 
-### T-024: Full provider tool calling
+#### T-024: Full provider tool calling
 - **Status**: ✅ done | **Priority**: medium | **Area**: infrastructure
 - **Depends on**: T-021
 - **Desc**: Native `tool_use` for Anthropic, `functionCall` for Gemini, `tool_calls` for
   OpenAI-compat backends. `is_destructive` field on `ToolDef` for tool-level metadata.
 - **Acceptance**: Each backend correctly renders tool defs and parses tool calls from API responses.
 
-### T-025: TUI chat mode
+#### T-025: TUI chat mode
 - **Status**: ✅ done | **Priority**: medium | **Area**: tui
 - **Depends on**: T-022
 - **Desc**: New `Mode::Chat` in `apps/tui/src/app/` (then `app.rs`). Conversation pane, input pane,
   collapsible tool log sidebar. Event routing for ChatEvent stream.
 - **Acceptance**: Full TUI chat experience with expandable tool calls.
 
-### T-026: Doc sync — remaining aspirational docs (architecture, config, interaction, roadmap)
+#### T-026: Doc sync — remaining aspirational docs (architecture, config, interaction, roadmap)
 - **Status**: ✅ done | **Priority**: low | **Area**: docs
 - **Depends on**: T-010
 - **Desc**: Four docs still describe a planned system different from the current codebase:
@@ -637,42 +663,46 @@ last_updated: 2026-10-29
 - **Acceptance**: A new developer reading these docs understands the actual current system:
   single daemon process, TCP IPC, HTTP dashboard, CLI/TUI/GUI clients, no PostgreSQL/NATS/queues.
 
-## Backlog
+### B-001 to B-008: former backlog items, each done by the task it names
 
-### B-001: CLI daemon disconnect reconnect
+#### B-001: CLI daemon disconnect reconnect
 - **Status**: ✅ done (T-041) | **Priority**: low | **Area**: cli
 - **Desc**: Reconnect up to three times, then a message naming the task.
 
-### B-002: OpenAPI spec for HTTP API
+#### B-002: OpenAPI spec for HTTP API
 - **Status**: ✅ done (T-042) | **Priority**: low | **Area**: docs/daemon
 - **Desc**: `apps/kotelid/web/openapi.json`, served at `/api/openapi.json`.
 
-### B-003: Daemon process lifecycle
+#### B-003: Daemon process lifecycle
 - **Status**: ✅ done (T-043) | **Priority**: low | **Area**: daemon
 - **Desc**: `--daemonize`, `/healthz`, SIGTERM; `daemon.json` is the PID
   record; shutdown deadlines already existed.
 
-### B-005: Update the ConPTY acceptance scenarios for a chat-first TUI
+#### B-005: Update the ConPTY acceptance scenarios for a chat-first TUI
 - **Status**: ✅ done (T-037) | **Priority**: medium | **Area**: tui/tests
 - **Desc**: `terminal_acceptance` expected the task dashboard at startup.
 
-### B-008: Automatic compaction repeating before every turn
+#### B-008: Automatic compaction repeating before every turn
 - **Status**: ✅ done (T-038) | **Priority**: medium | **Area**: tui
 - **Desc**: Logged first as a TUI estimate running 30% below the daemon's;
   that was wrong — the estimate matches the context gauge. The real defect
   was automatic compaction cutting to the manual half-window target, which
   sits just under the lowest threshold, so it was due again on the next turn.
 
-### B-006: Code-graph tools for task workers
+#### B-006: Code-graph tools for task workers
 - **Status**: ✅ done (T-039) | **Priority**: low | **Area**: application/agents
 - **Desc**: Offered to workers over their private overlay.
 
-### B-007: Authenticate daemon clients
+#### B-007: Authenticate daemon clients
 - **Status**: ✅ done (T-040) | **Priority**: medium | **Area**: daemon/security
 - **Desc**: Per-start client token; see ADR-0009.
 
-### B-004: Protocol versioning
+#### B-004: Protocol versioning
 - **Status**: ✅ done | **Priority**: low | **Area**: protocol/client
 - **Desc**: `RequestEnvelope`, `ResponseEnvelope`, and `DaemonEndpoint` carry
   separate protocol/endpoint versions. Legacy version-less JSON decodes with
   version 0; future response and endpoint versions fail clearly.
+
+## Cancelled
+
+None.

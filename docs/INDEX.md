@@ -939,6 +939,23 @@ referenced_by: [vision/roadmap.md]
 contains_decisions: false
 ```
 
+### quality/agent-development-flow.md
+```yaml
+title: Agent Development Flow
+task_type: howto
+priority: required
+reading_order: 2
+concepts:
+  - Development Priority: Design > Not Yet Documented > Partial > Done
+  - Actionable candidates, overrides, and reopening Done
+  - Initiative, Slice, First Vertical Slice, feedback checkpoint
+  - Tracker ownership across dev/now.md, gaps.md, tasks.md, progress.md
+  - Work selection algorithm and one-time Initiative approval
+depends_on: [document-manifest.md]
+referenced_by: [AGENTS.md, .agents/README.md, .agents/skills/select-work/SKILL.md, .agents/skills/plan-change/SKILL.md, dev/INDEX.md, dev/now.md, dev/gaps.md]
+contains_decisions: true
+```
+
 ### document-manifest.md
 ```yaml
 title: Document Manifest

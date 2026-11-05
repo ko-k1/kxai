@@ -1,21 +1,31 @@
 ---
 title: Implementation Gaps
 subtitle: What the docs describe vs. what actually exists
-last_updated: 2026-10-28
+last_updated: 2026-11-05
 ---
 
 # Implementation Gaps
 
 Required/current documents now label Current, Partial, Experimental, and
-Future behavior explicitly. This ledger lists the remaining features that are
-**not yet built**, grouped by subsystem.
+Future behavior explicitly. This ledger records the **current implementation
+reality** of each component, grouped by subsystem. It is not a work queue or a
+completion checklist: work is chosen through [`now.md`](now.md) and the
+[agent development flow](../docs/quality/agent-development-flow.md).
 
-**Symbol key:**
-- 🟢 **Done** — implemented, tested, working
-- 🟡 **Partial** — interface exists but implementation is incomplete
-- 🔴 **Stub** — placeholder/framework only, no real behavior
-- ⚪ **Design** — documented but zero code exists
-- ❌ **Not started** — not even designed yet
+**Classes** (the only Status values; `scripts/check_agent_files.py` checks them):
+- ⚪ **Design** — an accepted design exists in an owning document; the behavior is not implemented
+- ❌ **Not Yet Documented** — a concrete, accepted gap with no authoritative design yet
+- 🟡 **Partial** — some real behavior exists; the documented scope is incomplete (scaffolding-only is Partial too, and its Reality says so)
+- 🟢 **Done** — the current scope is implemented and evidenced; research may continue
+
+**Priority:** unassigned work takes the highest class with an actionable
+candidate — Design, then Not Yet Documented, then Partial; Done is reopened
+only on a trigger. Ease or near-completion never lifts a lower class. Only a
+recorded override changes the order: security or integrity, a verified defect
+blocking the active Initiative, a needed dependency, or the user
+([overrides](../docs/quality/agent-development-flow.md#overrides)). A row's
+class says what exists, not that it must be built next. Speculative ideas stay
+out of this ledger; superseded rows are removed with a note.
 
 ---
 
@@ -59,13 +69,12 @@ and is no longer tracked.
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| `koteli-semantic` crate | ✅ Current | Pure syntactic code graph; `koteli-application`'s code-graph service is its one consumer (ADR-0007). |
-| AST Parser (tree-sitter) | ✅ Current | `tree-sitter` 0.27 with `tree-sitter-rust` 0.24; Rust only; size-, time-, and file-count-bounded. |
-| Symbol Table | ✅ Current | Built from parsed definitions; answers `find_symbol`. |
+| `koteli-semantic` crate | 🟢 Done | Pure syntactic code graph; `koteli-application`'s code-graph service is its one consumer (ADR-0007). |
+| AST Parser (tree-sitter) | 🟢 Done | `tree-sitter` 0.27 with `tree-sitter-rust` 0.24; Rust only; size-, time-, and file-count-bounded. |
+| Symbol Table | 🟢 Done | Built from parsed definitions; answers `find_symbol`. |
 | Dependency Graph | 🟡 Partial | Each file's `use` imports are extracted with their scope and resolve plain calls (`import` edges) and aliased qualifiers, following globs and up to four `pub use` re-exports; a workspace crate's name (from its `Cargo.toml`) reaches its `src/lib.rs`, and `crate`, `self`, and `super` resolve from where the `use` is declared (in qualified calls too); a path from a crate name or keyword stays in that crate. Workspace dependencies a crate renames in its `Cargo.toml` resolve under the new name in that crate. The `module_graph` tool answers a file's or crate's dependencies and dependents, walking each `use` and qualified path to the one file it names ([module graph](../docs/operations/semantic-indexing.md#module-graph)). Module edges follow `pub use` re-exports, named and glob, to the module that defines the item. Missing: `#[path]` and macro- or `cfg`-made modules. |
 | Call Graph | 🟡 Partial | Syntactic edges tagged with provenance; plain calls follow `use` imports, globs, and re-exports; method calls on other values match by name only; no type resolution. |
-| Ownership Graph | ⚪ Design | Not indexed; the old in-memory stub was removed. |
-| Impact Analysis Engine | ⚪ Design | Not implemented. |
+| Impact Analysis Engine | ⚪ Design | Not implemented; designed as a world mutation classifying dependent work unaffected, stale, invalid, or needing a re-plan ([world state](../docs/semantic/world-state.md#impact-analysis)). The code graph's dependency and call edges are its precursors. |
 | Semantic Index Cache | 🟢 Done | Built in the background at daemon start and refreshed by file stamp; kept between runs in `~/.koteli/runtime/<project-hash>/code-graph.json` (versioned, rebuilt when stale), so a restart parses only changed files ([semantic indexing](../docs/operations/semantic-indexing.md#stored-index)). |
 
 ## Model Router (aspirational: docs/operations/model-router.md)
@@ -122,7 +131,7 @@ owner's decision is quoted in [ADR-0013](../docs/adr/0013-adaptive-orchestration
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| Task descriptor and risk model (AO1) | ✅ Done | `Task.brief`: acceptance criteria, constraints, and a rule-based risk from writable targets; a high-risk delegation without criteria is refused; workers see the criteria. Not assessed: reversibility, external effects, ambiguous descriptions. |
+| Task descriptor and risk model (AO1) | 🟢 Done | `Task.brief`: acceptance criteria, constraints, and a rule-based risk from writable targets; a high-risk delegation without criteria is refused; workers see the criteria. Not assessed: reversibility, external effects, ambiguous descriptions. |
 | Policy engine and mode selection (AO2) | 🟡 Partial | `koteli_core::task_policy` picks Single, Small Multi-Agent, or Full Orchestrated from target count, code-graph coupling groups, and risk. An LLM gateway answers unknown coupling with groups of targets that the policy may only join. Targets that link to or name another target's path are coupled too, whatever the gateway answers. So are Python, JS/TS (relative and `@/`, `~/`, `#/` alias imports), Rust (also through other workspace crates), Go (one package, or an imported one), and C/C++ (quoted includes) targets that import each other. The gateway's and the independent review's tokens come out of the task's budget (a review's from the attempt after it), and the report counts them. `task status` and the TUI and GUI task details show each task's plan. Rust dependencies renamed in a target crate's `Cargo.toml` resolve under their new name in that crate. Java/Kotlin targets couple through imports and their package, Ruby targets through `require_relative`/`require`/`load`. Missing: imports in other languages (C#, Scala, Swift, …), Rails autoloading, other aliases, Rust re-exports below a crate root or chained (crate-root `pub use`, glob ones by declaration, resolve). |
 | Execution plans per mode (AO3) | 🟡 Partial | `koteli_core::execution_plan` compiles one step per group of coupled targets; the coordinator runs one child per step. Steps carry targets only: the steps share the task's token budget by target count (at least 16 000 each); no roles or per-step permissions, or Full Orchestrated shape. |
 | Authority protocol (AO4) | 🟡 Partial | `koteli_core::authority` compiles each agent's role and typed grants (`read:`, `write:`, `execute`, `network`, `spawn:implementer`) from its task and plan; the repository enforces the file grants, and the runtime admits a child only inside its parent's authority, until the task's deadline or the agent's end, and no deeper than `[orchestration] max_depth` tasks (default 3). The implementer of a directory step holds `spawn:implementer` and hands files to sub-agents with `spawn_subtask`; handed-off files are no longer writable by the parent, an attempt starts at most `max_children_per_task` (default 4) sub-agents, each takes half of what the parent has neither spent nor given to earlier ones and the parent's loop may not spend what they took until they end and give back what they left, none outlives its parent, and an attempt that ends without a commit cancels its unfinished children (Roadmap 4.1). `approve:unverified-merge` exists and only the completion gate's human approver holds it. Missing: other `approve:` grants, A2A message grants, a chat-root authority, narrower reads, one commit for a parent and its children (a child's merge survives its parent's failure; the report names its files). |
@@ -164,7 +173,6 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Validation pipeline | 🟢 Done | `CommandValidationPipeline` materializes the exact proposal and runs UTF-8, Cargo check, Clippy, source policy, tests, and an explicit limited semantic policy. `BaselineValidationPipeline` truthfully reports unavailable commands as skipped. |
 | Commit proposal + merge | 🟡 Partial | `WorkflowDriver` completes tasks. `CommitProposal`/`CommitAccepted` events fire. No real merge conflict resolution. |
 | Rollback | 🟢 Done | `RollbackInitiated` event exists. Rollback path works via snapshot restore. |
-| Sandbox isolation (git worktree) | ⚪ Design | Not implemented. |
 | Container sandbox | 🟡 Partial | The `bash` tool can run in an OCI container (`[agent_shell].mode = "oci"`, see `docs/core/security-model.md`); repositories and validation do not. |
 
 ## Scheduler (aspirational: docs/core/scheduler.md)
@@ -175,8 +183,8 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Dependency-aware scheduling | 🟢 Done | `TaskBlocked` event when deps not met, auto-dispatch when deps complete. |
 | Parallel execution | 🟡 Partial | `dispatch_pending` loop spawns agents concurrently for non-blocked tasks. |
 | Semantic conflict detection in scheduler | ⚪ Design | Not implemented — depends on semantic index. |
-| Domain resource limits | ⚪ Design | No domain model exists. |
-| Complex priority scoring (deadline urgency, depth, etc.) | ⚪ Design | Simple u8 priority only. |
+| Domain resource limits | ❌ Not Yet Documented | No domain model exists; the [scheduler](../docs/core/scheduler.md#current-limits) lists the absence, with no design. |
+| Complex priority scoring (deadline urgency, depth, etc.) | ❌ Not Yet Documented | Simple u8 priority only; the [scheduler](../docs/core/scheduler.md#current-limits) lists the absence, with no design. |
 | Deadlock detection | ⚪ Design | Not implemented. |
 
 ## Consistency Model (aspirational: docs/core/consistency-model.md)
@@ -186,7 +194,6 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | File-level snapshot isolation | 🟡 Partial | Workers have private write overlays and original-content hashes, but uncached reads still fall through to the live base repository; a task worker's commit fails a retryable `reads_unchanged` check when a file it read and left unchanged moved on, so stale reads are detected, not prevented, and the retry continues the attempt from its checkpoint when nothing else failed; stable snapshot reads/rebase are not implemented. A chat turn's change is checked against the version of the file the turn last read, so a rewrite from a stale read conflicts instead of erasing a newer edit. |
 | Semantic locking | ⚪ Design | Not implemented — depends on semantic index. |
 | MVCC semantics with rebase | ⚪ Design | Snapshots are flat copies; no rebase. |
-| 5-level conflict detection | ⚪ Design | No conflict detection beyond basic file-level checks. |
 | Consistency levels (Strong/Eventual/Causal) | ⚪ Design | Not implemented. |
 
 ## Event System (aspirational: docs/core/event-system.md)
@@ -198,7 +205,7 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | TCP/SSE event streaming | 🟢 Done | Cursor frames, retained replay, explicit gaps, and snapshot-resync contract. |
 | Application event service | 🟢 Done | Connection-owned filtered subscriptions; no global socket fan-out registry. |
 | In-process event filters | 🟢 Done | Exact/task/agent/failure filters are observational; runtime correctness uses reliable outcomes. |
-| Distributed event bus (NATS/Redis) | ⚪ Design | Not implemented. |
+| Durable or distributed event journal | ❌ Not Yet Documented | Not implemented; [ADR-0001](../docs/adr/0001-event-driven-runtime.md) allows one behind `EventJournal` and selects no technology (NATS JetStream is not selected). |
 
 ## Repository (aspirational: docs/core/repository-model.md)
 
@@ -207,10 +214,7 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | `FilesystemRepository` | 🟢 Done | Working with read/write/snapshot/rollback. |
 | `InMemoryRepository` | 🟢 Done | Used by volatile self-contained paths and tests. |
 | Per-worker write overlay | 🟢 Done | `WorkspaceRepository` keeps tool writes private until validation and workflow commit. |
-| `GitRepository` (gitoxide/libgit2) | ⚪ Design | Not implemented. |
-| `VirtualRepository` | ⚪ Design | Not implemented. |
 | Tree store | 🟢 Done | Content-addressed blob store with path→hash mapping. |
-| Container sandbox repository | ⚪ Design | Not implemented. |
 
 ## Observability (aspirational: docs/operations/observability.md)
 
@@ -230,7 +234,6 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 |-----------|--------|---------|
 | Tool permissions (read/write) | 🟢 Done | `ToolPermissions` on `Task`, enforced by application-owned capability wrapping, permission-specific worker context/tools, and repository checks. |
 | Sandbox isolation (temp dir) | 🟡 Partial | Workers use an in-memory write overlay with file/capability scope enforcement; this is not OS-, temp-directory-, worktree-, or container-level isolation. |
-| Sandbox (git worktree) | ⚪ Design | Not implemented. |
 | Sandbox (container) | 🟡 Partial | OCI isolation covers `bash` only (`[agent_shell].mode = "oci"`). |
 | Sandbox (Firecracker microVM) | ⚪ Design | Not implemented. |
 | Capability-based agent permissions | 🟢 Done | `CapabilityEnforcer` wraps worker overlays, denies empty grants by default, and checks proposal actions according to task file scopes. |
@@ -268,14 +271,14 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Chat → task delegation | 🟢 Done | `run_coding_task` submits a scoped coding task, streams its progress into the turn as display-only `ToolProgress` lines, and returns its outcome (ADR-0006). |
 | HTTP origin guard | 🟢 Done | Non-loopback `Host` or foreign `Origin` is refused with 403; no CORS headers. |
 | Authentication | 🟢 Done | A per-start client token readable by the daemon's user only; TCP connections authenticate first, HTTP takes a bearer token or a session cookie from a `koteli dashboard` link (ADR-0009). |
-| Rate limiting | ❌ Not started | No request throttling on TCP or HTTP. |
+| Rate limiting | ❌ Not Yet Documented | No request throttling on TCP or HTTP; no design names one. |
 
 ## CLI (koteli)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
 | `koteli` (default — chat) | 🟢 Done | Opens interactive chat with mock provider. |
-| `koteli task create` | ⛔ Removed | Removed by ADR-0012; old invocations print guidance and exit 2 for one release. |
+| `koteli task create` | 🟢 Done | Removed by ADR-0012; old invocations print guidance and exit 2 for one release. |
 | `koteli chat` (explicit) | 🟢 Done | Interactive readline session. |
 | `koteli start` (daemon mode) | 🟢 Done | Loop with heartbeat + ctrl-c. |
 | `koteli task list/status/cancel/retry` | 🟢 Done | Typed gateway operations with validated IDs and text/JSON output. |
@@ -289,7 +292,7 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Component | Status | Reality |
 |-----------|--------|---------|
 | Production chat compaction | 🟢 Done | Whole-turn split, token estimate, LLM summary, shrink check, structured local fallback, versioned archive, and transactional message/index persist. |
-| Compaction prototypes | 🟢 Removed | Uncalled crusher, router, CCR, offload, auto-tune, progressive, skeleton, and related experimental modules are absent from production. |
+| Compaction prototypes | 🟢 Done | Removed: uncalled crusher, router, CCR, offload, auto-tune, progressive, skeleton, and related experimental modules are absent from production. |
 | Cross-package bounded chat streaming | 🟢 Done | Core/client/provider/agent/application/CLI/TUI chat events and deltas use bounded channels; GUI EventFrame forwarding now uses a 256-item channel and retains at most 200 event lines. |
 
 ## TUI (koteli)
@@ -306,7 +309,7 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Session persistence | 🟢 Done | Versioned dual-read migration, multi-file transactions, Windows atomic replacement, and startup recovery fixtures. |
 | Shell ownership | 🟢 Done | Bounded input queue and retained/joined PTY workers. |
 | Chat render/domain split | 🟢 Done | Transcript/tool caches, overlay/detail/input geometry, and workspace tab/pane hit areas live in `RenderState`; session and shell views use immutable snapshots. |
-| Phase 10 interactive matrix | ✅ Closed | The three explicit Windows ConPTY scenarios start on chat and pass (2026-09-23). |
+| Phase 10 interactive matrix | 🟢 Done | The three explicit Windows ConPTY scenarios start on chat and pass (2026-09-23). |
 | Automatic compaction | 🟢 Done | Cuts to half its trigger, so it is not due again on the next turn, and is skipped with a one-time notice when the request's fixed part leaves compaction nothing to gain. |
 | Keyboard navigation | 🟢 Done | j/k, Enter, Esc, r, c, t, q. |
 | Auto-refresh | 🟢 Done | 5-second timer. |
@@ -335,11 +338,25 @@ unverifiable percentages.
 | `docs/core/scheduler.md` | Semantic conflicts, richer scoring, deadlock analysis |
 | `docs/core/consistency-model.md` | Stable snapshot/rebase, semantic locking, MVCC |
 | `docs/core/event-system.md` | Durable/distributed event storage |
-| `docs/core/repository-model.md` | Git/virtual/container repository adapters |
 | `docs/core/security-model.md` | Signed grants, OS/container/microVM isolation, durable audit trail |
 | `docs/quality/coding-restriction.md` | Rules for future specialized agent types |
 | `docs/quality/error-handling.md` | Future hierarchy-wide escalation and recovery |
 | `docs/quality/failure-mode.md` | Detection/recovery requiring future subsystems |
+
+---
+
+## Removed rows
+
+Removed on 2026-11-05 because no document designs them and the current
+architecture covers or supersedes the need. Reopen one as Not Yet Documented
+only with an accepted need.
+
+| Row | Why |
+|-----|-----|
+| Ownership Graph | No design in [semantic indexing](../docs/operations/semantic-indexing.md); ownership is not a planned index. |
+| 5-level conflict detection | No design; the [consistency model](../docs/core/consistency-model.md#future-design) replaces fixed levels with world-version preconditions. |
+| `GitRepository`, `VirtualRepository`, container sandbox repository | The [repository model](../docs/core/repository-model.md) is Current and plans no such adapters. |
+| Sandbox (git worktree), in Workflow and Security | Superseded: workers write to a private `WorkspaceRepository` overlay and `bash` can run in OCI ([security model](../docs/core/security-model.md)). |
 
 ---
 
