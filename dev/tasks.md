@@ -18,7 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None. I-001 S2 gets its task when it starts.
+None. I-001 waits on the feedback checkpoint.
 
 ## Backlog
 
@@ -27,6 +27,11 @@ None.
 ## Completed
 
 ### T-079 onward: I-001 impact analysis
+
+#### T-080: I-001 S2 — a commit tells running tasks that read its dependents
+- **Status**: ✅ done | **Priority**: high | **Area**: core/shared/agents/application/protocol/cli/docs
+- **Desc**: On a task's commit the runtime asks `BehaviorFactory::file_dependents` (the task code graph's `module_graph` dependents, one hop, index not refreshed) for files naming the changed `.rs` files; each other running task that read such a file, unchanged, and has not read the changed file at its committed version gets the edges in its `StaleReads` notice, on its attempt's `StaleRead.affected`, and on `TaskStale.affected`. `task status` shows `affected: y.rs:3 uses x.rs`. Plan: `.agents/plans/2026-11-05-impact-dependents.md`.
+- **Acceptance passed**: runtime test with a task reading only a dependent; live run through a scratch daemon (see the plan's progress log).
 
 #### T-079: I-001 S1 — a commit tells running tasks their reads went stale
 - **Status**: ✅ done | **Priority**: high | **Area**: core/shared/agents/application/protocol/cli/docs

@@ -25,16 +25,16 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **First Vertical Slice**: S1.
 - **Dependencies**: none new. A new event is a wire change ([compatibility](../.agents/rules/compatibility.md)); the typed client already skips unknown events.
 - **Verification**: a runtime test with two overlapping tasks, and one live run through a scratch daemon ([live-check-delegation](../.agents/skills/live-check-delegation/SKILL.md)).
-- **Feedback checkpoint**: after S1, the user runs two delegations that touch shared files and judges whether the notice helps. Status: S1 delivered 2026-11-05; feedback not yet given.
+- **Feedback checkpoint**: after S1, the user runs two delegations that touch shared files and judges whether the notice helps. Status: S1 and S2 delivered 2026-11-05; feedback not yet given.
 - **Exit criteria**: S1 and S2 verified where they happen, and feedback recorded.
-- **Plan**: S1 in [impact stale reads](../.agents/plans/2026-11-05-impact-stale-reads.md).
+- **Plan**: S1 in [impact stale reads](../.agents/plans/2026-11-05-impact-stale-reads.md); S2 in [impact dependents](../.agents/plans/2026-11-05-impact-dependents.md).
 
 ## Queue
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | Task A commits `x.rs` while task B, which read `x.rs`, runs: B's worker gets a notice naming `x.rs` before its next turn, and `task status` for B shows it went stale and why. | T-079 | done |
-| S2 | Same, when B read only a file that depends on `x.rs` (code-graph `module_graph` dependents): B is told it may be affected, with the edge as provenance. | to create | pending |
+| S2 | Same, when B read only a file that depends on `x.rs` (code-graph `module_graph` dependents): B is told it may be affected, with the edge as provenance. | T-080 | done |
 
 ## Deferred
 

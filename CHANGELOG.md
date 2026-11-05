@@ -80,6 +80,14 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **A commit tells running tasks that read its dependents** (impact analysis, one hop of the code
+  graph): a running task whose worker read, unchanged, a file that names a committed `.rs` file
+  (`module_graph` dependents), and had not read that file's new version, is told it may be
+  affected, with the edge (`y.rs uses x.rs at line 3`). `TaskStale` gains optional `affected` and
+  may come with empty `paths`; task records' and the `task status` wire's stale entries gain
+  optional `affected`; `task status` shows `affected: y.rs:3 uses x.rs (changed by task <id>)`.
+  `BehaviorFactory::file_dependents` (default none) supplies the edges. Advice only: the commit
+  check is unchanged.
 - **A commit tells running tasks their reads went stale** (impact analysis, file level): when a
   task commits, each other running task whose worker read a changed file, at a version the commit
   replaced, gets those files in its mailbox before its next model turn (or as it finishes) and is

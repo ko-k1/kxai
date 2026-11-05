@@ -7,6 +7,7 @@
 
 mod cache;
 mod coupling;
+mod dependents;
 mod projection;
 mod tools;
 

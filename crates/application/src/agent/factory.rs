@@ -27,6 +27,7 @@ use koteli_core::tool_loop::TokenMeter;
 use koteli_core::usage::{AttemptUsage, Cost, ModelCall, ModelPrice, PriceTable};
 use koteli_core::validation::ChangeCheck;
 use koteli_protocol::ProviderStatus;
+use koteli_shared::event::ReadDependency;
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::task::{RiskLevel, Task, ToolPermissions};
 use tracing::{info, warn};
@@ -1324,6 +1325,13 @@ impl BehaviorFactory for ApplicationBehaviorFactory {
         self.build_behavior(task, agent_id, true)
             .await
             .map_err(creation_error)
+    }
+
+    async fn file_dependents(&self, paths: &[String]) -> Vec<ReadDependency> {
+        match &self.code_graph {
+            Some(graph) => graph.file_dependents(paths).await,
+            None => Vec::new(),
+        }
     }
 }
 

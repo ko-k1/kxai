@@ -112,10 +112,25 @@ mod tests {
                 TaskStaleRead {
                     by_task: "task-a".into(),
                     paths: vec!["src/a.rs".into(), "src/b.rs".into()],
+                    affected: Vec::new(),
                 },
                 TaskStaleRead {
                     by_task: "task-b".into(),
                     paths: vec!["src/c.rs".into()],
+                    affected: vec![TaskReadDependency {
+                        path: "src/d.rs".into(),
+                        depends_on: "src/c.rs".into(),
+                        line: 4,
+                    }],
+                },
+                TaskStaleRead {
+                    by_task: "task-c".into(),
+                    paths: Vec::new(),
+                    affected: vec![TaskReadDependency {
+                        path: "src/e.rs".into(),
+                        depends_on: "src/f.rs".into(),
+                        line: 1,
+                    }],
                 },
             ],
             ..TaskAttempt::default()
@@ -123,11 +138,15 @@ mod tests {
         assert_eq!(
             attempt.line(),
             "running; stale: src/a.rs, src/b.rs (changed by task task-a); \
-             stale: src/c.rs (changed by task task-b)"
+             stale: src/c.rs (changed by task task-b); \
+             affected: src/d.rs:4 uses src/c.rs (changed by task task-b); \
+             affected: src/e.rs:1 uses src/f.rs (changed by task task-c)"
         );
         let value = serde_json::to_value(&attempt).unwrap();
         assert_eq!(value["stale"][0]["by_task"], "task-a");
         assert_eq!(value["stale"][0]["paths"][1], "src/b.rs");
+        assert!(value["stale"][0].get("affected").is_none());
+        assert_eq!(value["stale"][1]["affected"][0]["depends_on"], "src/c.rs");
         assert_eq!(
             serde_json::from_value::<TaskAttempt>(value).unwrap(),
             attempt
@@ -708,13 +727,30 @@ pub struct TaskAttempt {
     pub stale: Vec<TaskStaleRead>,
 }
 
-/// Files an attempt read that another task's commit then changed.
+/// Files an attempt read that another task's commit then changed, or that
+/// depend on files it changed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskStaleRead {
     /// The task whose commit changed them.
     pub by_task: String,
-    /// Repository-relative, `/`-separated, sorted.
+    /// Repository-relative, `/`-separated, sorted; empty when only
+    /// `affected` is set.
     pub paths: Vec<String>,
+    /// Files the attempt read, unchanged, that name a changed file; absent
+    /// when none did or the daemon is older.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub affected: Vec<TaskReadDependency>,
+}
+
+/// A code-graph edge: `path` names `depends_on` at `line`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskReadDependency {
+    /// The file that was read.
+    pub path: String,
+    /// The changed file it names.
+    pub depends_on: String,
+    /// The 1-based line in `path` of its first use of `depends_on`.
+    pub line: usize,
 }
 
 /// What one attempt spent on models. `input_tokens` includes the cached
@@ -943,11 +979,25 @@ impl TaskAttempt {
             parts.push(part);
         }
         for stale in &self.stale {
-            parts.push(format!(
-                "stale: {} (changed by task {})",
-                stale.paths.join(", "),
-                stale.by_task
-            ));
+            if !stale.paths.is_empty() {
+                parts.push(format!(
+                    "stale: {} (changed by task {})",
+                    stale.paths.join(", "),
+                    stale.by_task
+                ));
+            }
+            if !stale.affected.is_empty() {
+                let edges: Vec<String> = stale
+                    .affected
+                    .iter()
+                    .map(|edge| format!("{}:{} uses {}", edge.path, edge.line, edge.depends_on))
+                    .collect();
+                parts.push(format!(
+                    "affected: {} (changed by task {})",
+                    edges.join(", "),
+                    stale.by_task
+                ));
+            }
         }
         if let Some(used) = self.change_checks.filter(|used| used.calls > 0) {
             parts.push(format!(

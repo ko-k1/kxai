@@ -6,7 +6,7 @@ use crate::repository::content_hash;
 use crate::verification::assess;
 use crate::workflow::READS_CHECK;
 use koteli_shared::error::RepoError;
-use koteli_shared::event::{ChangeType, FileChange, StaleRead};
+use koteli_shared::event::{ChangeType, FileChange, ReadDependency, StaleRead};
 use koteli_shared::task::RiskAssessment;
 
 /// A file a proposal changes, with the hash of what it holds once the
@@ -44,6 +44,37 @@ fn stale_paths(
     paths.sort();
     paths.dedup();
     Ok(paths)
+}
+
+/// The `dependents` edges whose file `reads` read, the commit left
+/// unchanged, and whose changed file `reads` did not already read at its
+/// committed version; sorted.
+///
+/// WHY not when it read the new version: it has seen what its read file
+/// now relies on.
+fn affected_reads(
+    reads: &WorkspaceRepository,
+    changed: &[ChangedFile],
+    dependents: &[ReadDependency],
+) -> Result<Vec<ReadDependency>, RepoError> {
+    let mut affected = Vec::new();
+    for edge in dependents {
+        let Some(target) = changed.iter().find(|file| file.path == edge.depends_on) else {
+            continue;
+        };
+        if changed.iter().any(|file| file.path == edge.path)
+            || reads.read_hash(&edge.path)?.is_none()
+        {
+            continue;
+        }
+        if target.hash.is_some() && reads.read_hash(&target.path)? == target.hash {
+            continue;
+        }
+        affected.push(edge.clone());
+    }
+    affected.sort();
+    affected.dedup();
+    Ok(affected)
 }
 
 impl Runtime {
@@ -384,8 +415,8 @@ impl Runtime {
 
     /// Tell the agent of every other task still at work that read a file
     /// `by_task`'s commit changed, at a version the commit replaced, which
-    /// files went stale: in its mailbox, on its running attempt, and as
-    /// [`Event::TaskStale`].
+    /// files went stale, and which files it read depend on a changed one:
+    /// in its mailbox, on its running attempt, and as [`Event::TaskStale`].
     ///
     /// WHY at once: told only by its own commit failing `reads_unchanged`,
     /// the task spends a whole attempt reasoning from what is gone.
@@ -393,6 +424,8 @@ impl Runtime {
         if changed.is_empty() {
             return;
         }
+        let changed_paths: Vec<String> = changed.iter().map(|file| file.path.clone()).collect();
+        let dependents = self.behavior_factory.file_dependents(&changed_paths).await;
         let readers: Vec<(AgentId, Arc<WorkspaceRepository>)> = self
             .agent_reads
             .read()
@@ -409,16 +442,28 @@ impl Runtime {
             if task_id == by_task || self.committing_tasks.contains(&task_id) {
                 continue;
             }
-            let paths = match stale_paths(&reads, changed) {
-                Ok(paths) if paths.is_empty() => continue,
-                Ok(paths) => paths,
+            let checked = stale_paths(&reads, changed)
+                .and_then(|paths| Ok((paths, affected_reads(&reads, changed, &dependents)?)));
+            let (paths, affected) = match checked {
+                Ok((paths, affected)) if paths.is_empty() && affected.is_empty() => continue,
+                Ok(found) => found,
                 Err(error) => {
                     warn!(task = %task_id, agent = %agent_id, "stale read check failed: {error}");
                     continue;
                 }
             };
-            info!(task = %task_id, by = %by_task, files = ?paths, "a commit made the task's reads stale");
-            let stale = StaleRead { by_task, paths };
+            info!(
+                task = %task_id,
+                by = %by_task,
+                files = ?paths,
+                dependents = ?affected.iter().map(|edge| &edge.path).collect::<Vec<_>>(),
+                "a commit made the task's reads stale"
+            );
+            let stale = StaleRead {
+                by_task,
+                paths,
+                affected,
+            };
             if let Some(attempt) = self
                 .task_timing
                 .write()
@@ -440,6 +485,7 @@ impl Runtime {
                     agent_id,
                     by_task,
                     paths: stale.paths,
+                    affected: stale.affected,
                 },
                 Some(agent_id),
                 None,
@@ -699,5 +745,53 @@ mod tests {
         // b.rs already holds what was committed; unread.rs was never read;
         // a deleted file is stale even when what was read of it was empty.
         assert_eq!(stale, ["src/a.rs", "src/c.rs", "src/empty.rs"]);
+    }
+
+    #[tokio::test]
+    async fn a_read_file_is_affected_while_what_it_uses_changed_unseen() {
+        let base = Arc::new(FixedFiles(
+            [
+                ("src/x.rs".into(), b"new".to_vec()),
+                ("src/y.rs".into(), b"use x".to_vec()),
+                ("src/z.rs".into(), b"use w".to_vec()),
+                ("src/v.rs".into(), b"use x".to_vec()),
+            ]
+            .into(),
+        ));
+        let overlay = WorkspaceRepository::new(base);
+        for path in ["src/y.rs", "src/z.rs", "src/v.rs"] {
+            overlay.read_file(Path::new(path)).await.unwrap();
+        }
+        let edge = |path: &str, depends_on: &str| ReadDependency {
+            path: path.into(),
+            depends_on: depends_on.into(),
+            line: 1,
+        };
+        let dependents = [
+            edge("src/y.rs", "src/x.rs"),
+            edge("src/z.rs", "src/w.rs"),
+            edge("src/v.rs", "src/x.rs"),
+            edge("src/unread.rs", "src/x.rs"),
+            edge("src/y.rs", "src/unchanged.rs"),
+        ];
+        let committed = [
+            changed("src/x.rs", Some(b"new")),
+            changed("src/w.rs", Some(b"new")),
+            changed("src/v.rs", Some(b"changed too")),
+        ];
+
+        let affected = affected_reads(&overlay, &committed, &dependents).unwrap();
+        // v.rs changed itself (stale, not a dependent); unread.rs was never
+        // read; unchanged.rs was not committed.
+        assert_eq!(
+            affected,
+            [edge("src/y.rs", "src/x.rs"), edge("src/z.rs", "src/w.rs")]
+        );
+
+        // Once it has read what x.rs now holds, y.rs is no longer affected
+        // by it.
+        overlay.read_file(Path::new("src/x.rs")).await.unwrap();
+        let affected = affected_reads(&overlay, &committed, &dependents).unwrap();
+        assert_eq!(affected, [edge("src/z.rs", "src/w.rs")]);
     }
 }

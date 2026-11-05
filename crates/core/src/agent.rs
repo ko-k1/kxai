@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use koteli_shared::capability::Capability;
 use koteli_shared::error::{AgentError, SystemError};
-use koteli_shared::event::FileChange;
+use koteli_shared::event::{FileChange, ReadDependency};
 use koteli_shared::id::AgentId;
 use koteli_shared::id::TaskId;
 use koteli_shared::message::Message;
@@ -194,6 +194,13 @@ pub trait BehaviorFactory: Send + Sync {
         agent_id: AgentId,
     ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
         self.create_behavior(task, agent_id).await
+    }
+
+    /// The files that name one of `paths` (repository-relative), each edge
+    /// once: what a commit of `paths` may affect beyond the files it
+    /// changed. By default none are known.
+    async fn file_dependents(&self, _paths: &[String]) -> Vec<ReadDependency> {
+        Vec::new()
     }
 }
 

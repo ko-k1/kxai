@@ -49,7 +49,8 @@ The current `Event` enum declares these groups:
 
 - task lifecycle: `TaskCreated`, `TaskStarted`, `TaskCompleted`, `TaskFailed`,
   and `TaskBlocked`; `TaskStale` when another task's commit changed files a
-  running task's worker read ([consistency model](consistency-model.md));
+  running task's worker read, or files that files it read depend on
+  (`affected`) ([consistency model](consistency-model.md));
 - agent lifecycle: `AgentSpawned`, `AgentReady`, `AgentCompleted`, and
   `AgentFailed`;
 - graph presentation: `AgentNodeSpawned`, `AgentNodeThinking`,
