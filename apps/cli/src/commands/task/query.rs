@@ -269,6 +269,10 @@ mod tests {
                         unpriced_tokens: 0,
                     }),
                     prices_as_of: Some("2026-11-03".into()),
+                    tree_cost: Some(koteli_protocol::TaskCost {
+                        micro_usd: 600_000,
+                        unpriced_tokens: 0,
+                    }),
                 }),
             }],
             cancelled: Vec::new(),
@@ -366,6 +370,7 @@ mod tests {
             row("Cost").contains("$0.1830 (prices as of 2026-11-03)"),
             "{status}"
         );
+        assert!(row("Cost with sub-tasks").contains("$0.6000"), "{status}");
         let status_json = task_status(&mut gateway, &task_id, OutputFormat::Json)
             .await
             .unwrap();

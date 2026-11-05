@@ -315,6 +315,7 @@ mod tests {
                     unpriced_tokens: 0,
                 }),
                 prices_as_of: Some("2026-11-01".into()),
+                tree_cost: None,
             }),
             ..Default::default()
         }];

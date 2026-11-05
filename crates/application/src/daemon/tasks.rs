@@ -187,13 +187,14 @@ impl TaskService {
 
     /// The task's summary with the plan the system compiled for it and
     /// where its time went.
-    fn summary(&self, reading: &TaskReading) -> TaskSummary {
+    /// `readings` holds every task, for the cost of those under this one.
+    fn summary(&self, reading: &TaskReading, readings: &[TaskReading]) -> TaskSummary {
         TaskSummary {
             plan: self.plans.get(reading.task.id).map(task_plan),
-            timing: reading
-                .timing
-                .as_ref()
-                .map(|timing| task_timing(timing, &self.prices)),
+            timing: reading.timing.as_ref().map(|timing| WireTiming {
+                tree_cost: tree_cost(reading.task.id, readings, &self.prices),
+                ..task_timing(timing, &self.prices)
+            }),
             ..task_summary(&reading.task, &reading.checks)
         }
     }
@@ -206,7 +207,7 @@ impl TaskService {
             .map_err(|error| map_runtime_error("list tasks", error))?;
         let mut summaries: Vec<_> = readings
             .iter()
-            .map(|reading| self.summary(reading))
+            .map(|reading| self.summary(reading, &readings))
             .collect();
         summaries.sort_by(|left, right| {
             left.created_at
@@ -217,13 +218,15 @@ impl TaskService {
     }
 
     pub async fn get_task(&self, task_id: TaskId) -> Result<TaskSummary, DaemonApplicationError> {
-        self.runtime
+        let readings = self
+            .runtime
             .readings()
             .await
-            .map_err(|error| map_runtime_error("get task", error))?
+            .map_err(|error| map_runtime_error("get task", error))?;
+        readings
             .iter()
             .find(|reading| reading.task.id == task_id)
-            .map(|reading| self.summary(reading))
+            .map(|reading| self.summary(reading, &readings))
             .ok_or_else(|| DaemonApplicationError::NotFound(format!("task {task_id} not found")))
     }
 
@@ -474,7 +477,40 @@ fn task_timing(timing: &TaskTiming, prices: &PriceTable) -> WireTiming {
         attempts,
         prices_as_of: cost.and(prices.as_of.clone()),
         cost,
+        tree_cost: None,
     }
+}
+
+/// What `task_id` and every task under it in `readings` cost at `prices`,
+/// counting attempts whose agent ended; `None` when it has no sub-task or
+/// none of them is priced.
+fn tree_cost(task_id: TaskId, readings: &[TaskReading], prices: &PriceTable) -> Option<WireCost> {
+    let mut tree = vec![task_id];
+    let mut next = 0;
+    while let Some(&id) = tree.get(next) {
+        next += 1;
+        tree.extend(
+            readings
+                .iter()
+                .filter(|reading| reading.task.parent == Some(id))
+                .map(|reading| reading.task.id)
+                // WHY: a parent cycle in a broken record must not loop.
+                .filter(|child| !tree.contains(child))
+                .collect::<Vec<_>>(),
+        );
+    }
+    if tree.len() == 1 {
+        return None;
+    }
+    readings
+        .iter()
+        .filter(|reading| tree.contains(&reading.task.id))
+        .filter_map(|reading| reading.timing.as_ref())
+        .filter_map(|timing| task_timing(timing, prices).cost)
+        .reduce(|total, cost| WireCost {
+            micro_usd: total.micro_usd.saturating_add(cost.micro_usd),
+            unpriced_tokens: total.unpriced_tokens.saturating_add(cost.unpriced_tokens),
+        })
 }
 
 fn task_attempt(attempt: &AttemptTiming, prices: &PriceTable) -> WireAttempt {
@@ -897,6 +933,71 @@ mod tests {
                 .attempts
                 .iter()
                 .all(|attempt| attempt.cost.is_none())
+        );
+    }
+
+    #[test]
+    fn a_tasks_tree_cost_adds_every_task_under_it_to_its_own() {
+        use std::time::Duration;
+
+        // Each attempt makes one call of `tokens` input tokens at $1 a
+        // million: `tokens` millionths of a dollar.
+        let spent = |tokens: u64| TaskTiming {
+            queued: None,
+            attempts: vec![AttemptTiming {
+                agent: Some(Duration::from_secs(1)),
+                human_wait: Duration::ZERO,
+                workflow: None,
+                checks: Vec::new(),
+                outcome: AttemptOutcome::Committed,
+                change_checks: None,
+                usage: Some(koteli_core::usage::AttemptUsage {
+                    model: Some("priced".into()),
+                    model_calls: 1,
+                    input_tokens: tokens,
+                    ..Default::default()
+                }),
+            }],
+        };
+        let reading = |parent: Option<TaskId>, timing: Option<TaskTiming>| TaskReading {
+            task: Task {
+                parent,
+                ..build_task(TaskRequest::new("work", ["src/lib.rs"], "implement")).unwrap()
+            },
+            checks: Vec::new(),
+            timing,
+        };
+        let root = reading(None, Some(spent(100)));
+        let child = reading(Some(root.task.id), Some(spent(20)));
+        let grandchild = reading(Some(child.task.id), Some(spent(3)));
+        let queued_child = reading(Some(root.task.id), None);
+        let unrelated = reading(None, Some(spent(5_000)));
+        let readings = [root, child, grandchild, queued_child, unrelated];
+        let prices = PriceTable {
+            as_of: None,
+            models: [(
+                "priced".to_owned(),
+                koteli_core::usage::ModelPrice {
+                    input: 1.0,
+                    output: 1.0,
+                    cached_input: None,
+                    cache_write: None,
+                },
+            )]
+            .into(),
+        };
+        let micro_usd = |index: usize| {
+            tree_cost(readings[index].task.id, &readings, &prices).map(|cost| cost.micro_usd)
+        };
+
+        assert_eq!(micro_usd(0), Some(123));
+        assert_eq!(micro_usd(1), Some(23));
+        assert_eq!(micro_usd(2), None, "no sub-task");
+        assert_eq!(micro_usd(4), None, "no sub-task");
+        assert_eq!(
+            tree_cost(readings[0].task.id, &readings, &PriceTable::default()),
+            None,
+            "unpriced"
         );
     }
 
