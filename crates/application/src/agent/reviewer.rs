@@ -471,6 +471,7 @@ mod tests {
                     tool_permissions: koteli_shared::task::ToolPermissions::default(),
                     fallback: Vec::new(),
                     escalate: None,
+                    budget_usd: None,
                 };
                 ((*name).to_owned(), profile)
             })

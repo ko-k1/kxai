@@ -28,6 +28,8 @@ struct RawAgentEntry {
     tools: Option<RawToolPermissions>,
     fallback: Option<Vec<String>>,
     escalate: Option<String>,
+    #[serde(rename = "budget-usd")]
+    budget_usd: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -249,6 +251,9 @@ fn load_agent_profiles_in(koteli_dir: &Path) -> HashMap<String, AgentProfile> {
                 tool_permissions,
                 fallback: entry.fallback.clone().unwrap_or_default(),
                 escalate: entry.escalate.clone(),
+                budget_usd: entry
+                    .budget_usd
+                    .filter(|budget| known_budget(name, *budget)),
             },
         );
     }
@@ -285,6 +290,23 @@ fn known_fallbacks(
             continue;
         }
         known.push(candidate.clone());
+    }
+    known
+}
+
+/// Whether `budget` is a finite amount above zero; warns when not.
+///
+/// WHY drop rather than reject: as with a mistyped fallback, one bad value
+/// must not take every agent's configuration down; the profile then runs
+/// unbudgeted, which the warning says.
+fn known_budget(name: &str, budget: f64) -> bool {
+    let known = budget.is_finite() && budget > 0.0;
+    if !known {
+        tracing::warn!(
+            profile = name,
+            budget,
+            "agent profile budget-usd ignored: it must be an amount above zero"
+        );
     }
     known
 }
@@ -477,6 +499,9 @@ description = "Build and implement features"
 # Profile whose model retries a task after this one's attempt was rejected
 # (failed checks or review); followed one profile per rejected attempt:
 # escalate = "planner"
+# Most a task of this profile may cost in US dollars across its attempts, at
+# the [prices] in koteli.toml:
+# budget-usd = 0.50
 prompt = { inline = "You are a coding agent that implements features, fixes bugs, and writes tests. You have full read and write access to the codebase. Always explain your plan before making changes." }
 tools = { write = true, read = true, bash = true, web = true }
 
@@ -599,6 +624,40 @@ fallback = ["backup", "missing", "build", "backup", "spare"]
         let profiles = load_agent_profiles_in(&root.path().join(".koteli"));
         assert_eq!(profiles["build"].fallback, ["backup", "spare"]);
         assert!(profiles["backup"].fallback.is_empty());
+    }
+
+    #[test]
+    fn a_budget_is_kept_only_when_it_is_an_amount_above_zero() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join(".koteli")).unwrap();
+        std::fs::write(
+            root.path().join(".koteli/agents.toml"),
+            r#"
+[default]
+provider = "mock"
+
+[agent.build]
+budget-usd = 0.25
+
+[agent.zero]
+budget-usd = 0
+
+[agent.negative]
+budget-usd = -1.5
+
+[agent.unbudgeted]
+
+[agent.nan]
+budget-usd = nan
+"#,
+        )
+        .unwrap();
+
+        let profiles = load_agent_profiles_in(&root.path().join(".koteli"));
+        assert_eq!(profiles["build"].budget_usd, Some(0.25));
+        for name in ["zero", "negative", "unbudgeted", "nan"] {
+            assert_eq!(profiles[name].budget_usd, None, "{name}");
+        }
     }
 
     #[test]

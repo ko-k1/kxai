@@ -501,7 +501,8 @@ fn create_behavior_factory(
         config.context_window,
         profiles,
     )
-    .with_resumes(workers.resumes);
+    .with_resumes(workers.resumes)
+    .with_prices(Arc::new(config.prices.clone()));
     if let Some(checker) = workers.change_check {
         factory = factory.with_change_check(checker);
     }
