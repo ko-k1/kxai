@@ -9,7 +9,7 @@ reading_order: 4
 
 # Task system
 
-Status: **Current** as of 2026-07-26.
+Status: **Current** as of 2026-11-05.
 
 This page describes the implemented single-process task lifecycle. Future
 distributed scheduling, semantic conflict analysis, and durable runtime state
@@ -161,7 +161,9 @@ measured from ([plan](../../.agents/plans/2026-10-30-cost-per-task.md));
 with a `[prices]` table in `koteli.toml`
 ([configuration](../architecture/configuration.md#kotelitoml)) each attempt
 also carries its `cost` and the task its total with `prices_as_of`, and
-`task status` shows a `Cost` row. `kotelid` also appends each finished
+`task status` shows a `Cost` row. A task with sub-tasks also carries
+`tree_cost`, its own cost and that of every task under it whose agent
+ended, shown as a `Cost with sub-tasks` row. `kotelid` also appends each finished
 task's usage to `usage.jsonl`, and `koteli-cli task cost` reports over it:
 root tasks (sub-tasks roll up into the task they were split from) and solved
 ones, total cost, mean and median cost per task with failures included, cost

@@ -218,8 +218,34 @@ mod tests {
         let value = serde_json::to_value(&timing).unwrap();
         assert_eq!(value["cost"]["micro_usd"], 254);
         assert!(value["cost"].get("unpriced_tokens").is_none());
+        assert!(value.get("tree_cost").is_none(), "absent without sub-tasks");
         assert_eq!(serde_json::from_value::<TaskTiming>(value).unwrap(), timing);
         assert_eq!(TaskTiming::default().cost_label(), None);
+        assert!(
+            timing
+                .rows()
+                .iter()
+                .all(|(field, _)| field != "Cost with sub-tasks")
+        );
+
+        let tree = TaskTiming {
+            tree_cost: Some(TaskCost {
+                micro_usd: 600_000,
+                unpriced_tokens: 40,
+            }),
+            ..timing
+        };
+        let rows = tree.rows();
+        assert_eq!(
+            rows.last(),
+            Some(&(
+                "Cost with sub-tasks".to_owned(),
+                "$0.6000 + 40 tokens unpriced".to_owned()
+            ))
+        );
+        let value = serde_json::to_value(&tree).unwrap();
+        assert_eq!(value["tree_cost"]["micro_usd"], 600_000);
+        assert_eq!(serde_json::from_value::<TaskTiming>(value).unwrap(), tree);
     }
 
     #[test]
@@ -563,6 +589,10 @@ pub struct TaskTiming {
     /// When the prices `cost` used were taken, as the user configured it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prices_as_of: Option<String>,
+    /// What the task and every sub-task under it cost together; absent for
+    /// a task without sub-tasks, without prices, or from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree_cost: Option<TaskCost>,
 }
 
 /// What usage cost at the daemon's configured prices.
@@ -794,7 +824,7 @@ impl TaskTiming {
 
     /// The rows every client shows for the timing, as (field, value):
     /// `Queued`, one `Attempt n` per attempt in order, then `Cost` when
-    /// priced.
+    /// priced and `Cost with sub-tasks` when it has any.
     pub fn rows(&self) -> Vec<(String, String)> {
         let mut rows = vec![("Queued".to_owned(), self.queued_label())];
         rows.extend(
@@ -805,6 +835,9 @@ impl TaskTiming {
         );
         if let Some(cost) = self.cost_label() {
             rows.push(("Cost".to_owned(), cost));
+        }
+        if let Some(tree) = self.tree_cost {
+            rows.push(("Cost with sub-tasks".to_owned(), tree.label()));
         }
         rows
     }

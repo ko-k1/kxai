@@ -80,6 +80,10 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Cost with sub-tasks**: `task status` (CLI, TUI, and GUI) of a task with sub-tasks shows a
+  `Cost with sub-tasks` row: its own cost and every task's under it. The wire `TaskTiming` gains
+  an optional `tree_cost`, absent for a task without sub-tasks or from an older daemon
+  ([task system](docs/core/task-system.md)).
 - **Benchmark cost**: the orchestration benchmark's scripted models report the tokens a provider
   would bill for what the system sent them, and its scorecard prices each scenario's task tree at
   fixed test prices. The benchmark fails when that recorded cost differs from what the models
