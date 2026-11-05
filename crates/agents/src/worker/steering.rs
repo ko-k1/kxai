@@ -14,7 +14,9 @@ use koteli_core::message::WaitClock;
 use koteli_core::tool::{ToolCall, ToolResult};
 use koteli_core::tool_loop::ToolDecision;
 use koteli_shared::context::truncate_chars;
-use koteli_shared::event::{AgentControlMode, AgentMessageRole, ApprovalState, Event, StaleRead};
+use koteli_shared::event::{
+    AgentControlMode, AgentMessageRole, ApprovalState, Event, ReadDependency, StaleRead,
+};
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::{AgentSteer, Message as MailboxMessage};
 use tokio::sync::mpsc;
@@ -152,7 +154,7 @@ impl Steering {
         // WHY not `Asked`: the notice is the system's, so it neither resumes
         // a pause nor answers a human wait; it joins the next model turn.
         if let MailboxMessage::StaleReads(stale) = &message {
-            info!(agent = %self.agent_id, task = %self.task_id, by = %stale.by_task, files = ?stale.paths, "stale reads received");
+            info!(agent = %self.agent_id, task = %self.task_id, by = %stale.by_task, files = ?stale.paths, dependents = stale.affected.len(), "stale reads received");
             self.pending.push(stale_notice(stale));
             return Ok(Applied::Other);
         }
@@ -425,15 +427,29 @@ impl Steering {
 }
 
 /// What the worker is told when another task's commit changed files it
-/// read.
+/// read, or files that files it read depend on.
 fn stale_notice(stale: &StaleRead) -> String {
-    format!(
-        "Task {} just committed changes to files you read: {}. What you read \
-         of them is out of date. Read them again before you finish; your \
-         change is checked against what you last read.",
-        stale.by_task,
-        stale.paths.join(", ")
-    )
+    let mut notice = Vec::new();
+    if !stale.paths.is_empty() {
+        notice.push(format!(
+            "Task {} just committed changes to files you read: {}. What you \
+             read of them is out of date. Read them again before you finish; \
+             your change is checked against what you last read.",
+            stale.by_task,
+            stale.paths.join(", ")
+        ));
+    }
+    if !stale.affected.is_empty() {
+        notice.push(format!(
+            "Task {} just committed changes to files that files you read \
+             depend on: {}. What those files rely on may have changed. Read \
+             the changed files before you finish, and check that your change \
+             still fits them.",
+            stale.by_task,
+            ReadDependency::list(&stale.affected)
+        ));
+    }
+    notice.join("\n\n")
 }
 
 #[cfg(test)]
@@ -480,7 +496,33 @@ mod tests {
         MailboxMessage::StaleReads(StaleRead {
             by_task,
             paths: vec!["src/a.rs".into(), "src/b.rs".into()],
+            affected: Vec::new(),
         })
+    }
+
+    #[test]
+    fn a_notice_names_each_read_file_and_what_it_depends_on() {
+        let by_task = TaskId::new();
+        let notice = stale_notice(&StaleRead {
+            by_task,
+            paths: Vec::new(),
+            affected: vec![ReadDependency {
+                path: "src/y.rs".into(),
+                depends_on: "src/x.rs".into(),
+                line: 3,
+            }],
+        });
+
+        assert!(notice.contains(&by_task.to_string()), "{notice}");
+        assert!(
+            notice.contains("src/y.rs (uses src/x.rs at line 3)"),
+            "{notice}"
+        );
+        assert!(notice.contains("Read the changed files"), "{notice}");
+        assert!(
+            !notice.contains("files you read:"),
+            "no stale files: {notice}"
+        );
     }
 
     #[tokio::test]

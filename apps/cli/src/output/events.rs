@@ -80,11 +80,22 @@ pub fn format_event_message(event: &Event) -> Option<String> {
             task_id,
             by_task,
             paths,
+            affected,
             ..
-        } => Some(format!(
-            "task {task_id}: stale, task {by_task} changed {}",
-            paths.join(", ")
-        )),
+        } => {
+            let mut line = format!("task {task_id}: stale, task {by_task} changed");
+            if !paths.is_empty() {
+                line.push_str(&format!(" {}", paths.join(", ")));
+            }
+            if !affected.is_empty() {
+                let edges: Vec<String> = affected
+                    .iter()
+                    .map(|edge| format!("{}:{} uses {}", edge.path, edge.line, edge.depends_on))
+                    .collect();
+                line.push_str(&format!("; affected: {}", edges.join(", ")));
+            }
+            Some(line)
+        }
         _ => None,
     }
 }
@@ -137,6 +148,7 @@ mod tests {
             agent_id: koteli_shared::id::AgentId::new(),
             by_task,
             paths: vec!["src/a.rs".into(), "src/b.rs".into()],
+            affected: Vec::new(),
         })
         .unwrap();
         assert_eq!(
@@ -148,7 +160,31 @@ mod tests {
             agent_id: koteli_shared::id::AgentId::new(),
             by_task,
             paths: Vec::new(),
+            affected: Vec::new(),
         }));
+    }
+
+    #[test]
+    fn a_task_reading_a_dependent_names_the_edge() {
+        let (task_id, by_task) = (TaskId::new(), TaskId::new());
+        let line = format_event_message(&Event::TaskStale {
+            task_id,
+            agent_id: koteli_shared::id::AgentId::new(),
+            by_task,
+            paths: Vec::new(),
+            affected: vec![koteli_shared::event::ReadDependency {
+                path: "src/y.rs".into(),
+                depends_on: "src/x.rs".into(),
+                line: 3,
+            }],
+        })
+        .unwrap();
+        assert_eq!(
+            line,
+            format!(
+                "task {task_id}: stale, task {by_task} changed; affected: src/y.rs:3 uses src/x.rs"
+            )
+        );
     }
 
     #[test]

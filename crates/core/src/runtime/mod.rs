@@ -3846,11 +3846,13 @@ mod tests {
     }
 
     /// A task described `read <path>` reads it and waits; `write <path>`
-    /// at once proposes `new` as its content.
+    /// at once proposes `new` as its content. `dependents` is its code
+    /// graph.
     struct OverlapFactory {
         base: Arc<FixedFiles>,
         read: mpsc::UnboundedSender<TaskId>,
         told: Arc<StdMutex<Vec<(TaskId, koteli_shared::event::StaleRead)>>>,
+        dependents: Vec<koteli_shared::event::ReadDependency>,
     }
 
     struct WritingBehavior(AgentOutput);
@@ -3894,6 +3896,17 @@ mod tests {
                 }],
             ))))
         }
+
+        async fn file_dependents(
+            &self,
+            paths: &[String],
+        ) -> Vec<koteli_shared::event::ReadDependency> {
+            self.dependents
+                .iter()
+                .filter(|edge| paths.contains(&edge.depends_on))
+                .cloned()
+                .collect()
+        }
     }
 
     #[tokio::test]
@@ -3916,6 +3929,7 @@ mod tests {
                 base,
                 read: read_tx,
                 told: told.clone(),
+                dependents: Vec::new(),
             }),
         );
         let runtime_api = runtime.handle();
@@ -3947,6 +3961,7 @@ mod tests {
         let expected = koteli_shared::event::StaleRead {
             by_task: writer_id,
             paths: vec!["src/x.rs".into()],
+            affected: Vec::new(),
         };
         assert_eq!(*told.lock().unwrap(), vec![(reader_id, expected.clone())]);
         let published = tokio::time::timeout(Duration::from_secs(2), async {
@@ -3985,6 +4000,108 @@ mod tests {
             snapshot.task(bystander_id).map(|task| task.state),
             Some(TaskState::Running)
         );
+
+        stop_runtime(&runtime_api, runtime_handle).await;
+    }
+
+    #[tokio::test]
+    async fn a_commit_tells_each_running_task_that_read_a_file_depending_on_it() {
+        let event_bus = Arc::new(EventBus::new());
+        let base = Arc::new(FixedFiles(
+            [
+                ("src/x.rs".into(), b"old".to_vec()),
+                ("src/y.rs".into(), b"use crate::x;".to_vec()),
+                ("src/z.rs".into(), b"other".to_vec()),
+            ]
+            .into(),
+        ));
+        let edge = koteli_shared::event::ReadDependency {
+            path: "src/y.rs".into(),
+            depends_on: "src/x.rs".into(),
+            line: 1,
+        };
+        let (read_tx, mut read_rx) = mpsc::unbounded_channel();
+        let told = Arc::new(StdMutex::new(Vec::new()));
+        let mut runtime = Runtime::new(
+            event_bus.clone(),
+            Arc::new(RwLock::new(Scheduler::new(3))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(OverlapFactory {
+                base,
+                read: read_tx,
+                told: told.clone(),
+                dependents: vec![edge.clone()],
+            }),
+        );
+        let runtime_api = runtime.handle();
+        let mut events = event_bus.subscribe(crate::event::EventFilter::All);
+        let runtime_handle = tokio::spawn(async move { runtime.run().await });
+        let described = |description: &str| Task {
+            description: description.into(),
+            ..task()
+        };
+        let (dependent, bystander, writer) = (
+            described("read src/y.rs"),
+            described("read src/z.rs"),
+            described("write src/x.rs"),
+        );
+        let (dependent_id, bystander_id, writer_id) = (dependent.id, bystander.id, writer.id);
+
+        runtime_api.submit_task(dependent).await.unwrap();
+        runtime_api.submit_task(bystander).await.unwrap();
+        for _ in 0..2 {
+            tokio::time::timeout(Duration::from_secs(2), read_rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        runtime_api.submit_task(writer).await.unwrap();
+        wait_for_state(&runtime_api, writer_id, TaskState::Merged).await;
+        wait_for_state(&runtime_api, dependent_id, TaskState::Merged).await;
+
+        let expected = koteli_shared::event::StaleRead {
+            by_task: writer_id,
+            paths: Vec::new(),
+            affected: vec![edge],
+        };
+        assert_eq!(
+            *told.lock().unwrap(),
+            vec![(dependent_id, expected.clone())]
+        );
+        let published = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Ok(Event::TaskStale {
+                    task_id,
+                    paths,
+                    affected,
+                    ..
+                }) = events.recv().await
+                {
+                    break (task_id, paths, affected);
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            published,
+            (dependent_id, Vec::new(), expected.affected.clone())
+        );
+        let snapshot = runtime_api.snapshot().await.unwrap();
+        let stale = |task_id| {
+            snapshot
+                .timing(task_id)
+                .map(|timing| {
+                    timing
+                        .attempts
+                        .iter()
+                        .flat_map(|a| a.stale.clone())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        assert_eq!(stale(dependent_id), vec![expected]);
+        assert!(stale(bystander_id).is_empty(), "z.rs does not use x.rs");
 
         stop_runtime(&runtime_api, runtime_handle).await;
     }

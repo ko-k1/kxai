@@ -14,7 +14,8 @@ use koteli_core::validation::{ValidationResult, ValidationStatus};
 use koteli_core::verification::assess;
 use koteli_protocol::{
     TaskAttempt as WireAttempt, TaskChangeChecks as WireChangeChecks, TaskCheckRun as WireCheckRun,
-    TaskCost as WireCost, TaskFallbackCalls as WireFallbackCalls, TaskStaleRead as WireStaleRead,
+    TaskCost as WireCost, TaskFallbackCalls as WireFallbackCalls,
+    TaskReadDependency as WireReadDependency, TaskStaleRead as WireStaleRead,
     TaskTiming as WireTiming, TaskUsage as WireUsage,
 };
 use koteli_protocol::{TaskCheck, TaskPlan, TaskSummary};
@@ -598,6 +599,15 @@ fn task_attempt(attempt: &AttemptTiming, prices: &PriceTable) -> WireAttempt {
             .map(|stale| WireStaleRead {
                 by_task: stale.by_task.to_string(),
                 paths: stale.paths.clone(),
+                affected: stale
+                    .affected
+                    .iter()
+                    .map(|edge| WireReadDependency {
+                        path: edge.path.clone(),
+                        depends_on: edge.depends_on.clone(),
+                        line: edge.line,
+                    })
+                    .collect(),
             })
             .collect(),
     }
@@ -1041,6 +1051,11 @@ mod tests {
                     stale: vec![koteli_shared::event::StaleRead {
                         by_task: stale_by,
                         paths: vec!["src/a.rs".into()],
+                        affected: vec![koteli_shared::event::ReadDependency {
+                            path: "src/b.rs".into(),
+                            depends_on: "src/a.rs".into(),
+                            line: 2,
+                        }],
                     }],
                 },
                 AttemptTiming {
@@ -1098,6 +1113,11 @@ mod tests {
             vec![WireStaleRead {
                 by_task: stale_by.to_string(),
                 paths: vec!["src/a.rs".into()],
+                affected: vec![WireReadDependency {
+                    path: "src/b.rs".into(),
+                    depends_on: "src/a.rs".into(),
+                    line: 2,
+                }],
             }]
         );
         let failed = &wire.attempts[1];

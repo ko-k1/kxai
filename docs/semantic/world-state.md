@@ -118,8 +118,10 @@ every transition; models only propose.
 Impact analysis exists at file level, for one branch: a task's commit marks
 each running task whose worker read a changed file `stale` and tells it to
 re-observe ([consistency model](../core/consistency-model.md#current-behavior)).
-There is no `invalid` or `affected plan` branch, and no dependency graph is
-consulted yet.
+The code graph's file dependents widen it by one hop: a running task that read
+a file naming a changed one is told it may be affected, with the edge. There
+is no `invalid` or `affected plan` branch, and no transitive or symbol-level
+impact.
 
 ## Related documents
 

@@ -63,6 +63,17 @@ runtime publishes `TaskStale`. A worker that reads them again bases its change
 on the newer version and passes `reads_unchanged`; one that does not still
 fails it.
 
+The same commit also reaches tasks that read only a file depending on a
+changed one. The runtime asks the task code graph which indexed files name a
+changed `.rs` file (the `module_graph` dependents: a `use` or qualified path
+leading to it) and tells each worker that read such a file, unchanged, and has
+not read the changed file at its committed version: the notice names the read
+file, the changed file, and the line of the edge, and asks the worker to read
+the changed file and check that its change still fits. The attempt records
+the edges, which `task status` shows as `affected: y.rs:3 uses x.rs`, and
+`TaskStale` carries them. They are advice only: a dependent read never fails
+`reads_unchanged`.
+
 Validation runs against the proposed overlay, not an unrelated base checkout.
 A successful proposal is committed through the repository transaction path.
 If the base content changed after the worker's original read, the proposal is
@@ -90,8 +101,11 @@ handled errors, not a durable cross-process transaction log.
 - a resumed worker's reads from before the restart are not checked, nor are
   files read only by a command in its private copy;
 - only a task's commit tells running tasks that their reads went stale: a
-  chat turn's commit or an edit outside the daemon does not, nor does a
-  change to a file a read depends on but the worker did not read;
+  chat turn's commit or an edit outside the daemon does not;
+- dependents are one hop of the Rust module graph, at file level, from the
+  index as it stands when the commit lands (it is not refreshed first):
+  files that depend through another file, through traits or macros, or that
+  are not Rust, and an index not built yet, give no notice;
 - a chat turn's commit, or an edit outside the daemon, can land between the
   last read check and a task's commit;
 - a chat turn's change is checked against the last version the turn read, not

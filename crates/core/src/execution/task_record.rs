@@ -255,6 +255,11 @@ pub(crate) mod tests {
                 stale: vec![koteli_shared::event::StaleRead {
                     by_task: TaskId::new(),
                     paths: vec!["src/lib.rs".into()],
+                    affected: vec![koteli_shared::event::ReadDependency {
+                        path: "src/main.rs".into(),
+                        depends_on: "src/lib.rs".into(),
+                        line: 3,
+                    }],
                 }],
             }],
         };

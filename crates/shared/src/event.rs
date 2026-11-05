@@ -80,15 +80,21 @@ pub enum Event {
     },
 
     /// Another task's commit changed files the agent of `task_id` read,
-    /// from the version it read: it is told to read them again before it
-    /// finishes, or its own commit fails `reads_unchanged`.
+    /// from the version it read, or files that what it read depends on: it
+    /// is told to read them again before it finishes, or its own commit
+    /// fails `reads_unchanged`.
     TaskStale {
         task_id: TaskId,
         agent_id: AgentId,
         /// The task whose commit changed them.
         by_task: TaskId,
-        /// Repository-relative, `/`-separated, sorted.
+        /// Repository-relative, `/`-separated, sorted; empty when only
+        /// `affected` is set.
         paths: Vec<String>,
+        /// Files it read that depend on a changed file; absent from older
+        /// daemons.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        affected: Vec<ReadDependency>,
     },
 
     /// A chat session's agent turn started: the session's root card
@@ -326,11 +332,18 @@ impl Event {
                 task_id,
                 by_task,
                 paths,
+                affected,
                 ..
-            } => format!(
-                "⚠ Task {task_id} read files task {by_task} changed: {}",
-                paths.join(", ")
-            ),
+            } => {
+                let mut line = format!("⚠ Task {task_id} read files task {by_task} changed");
+                if !paths.is_empty() {
+                    line.push_str(&format!(": {}", paths.join(", ")));
+                }
+                if !affected.is_empty() {
+                    line.push_str(&format!("; may affect {}", ReadDependency::list(affected)));
+                }
+                line
+            }
             Event::CommitRejected { id, error } => {
                 format!("✘ Commit rejected: {id} — {error}")
             }
@@ -477,13 +490,47 @@ pub struct ChangeProposal {
     pub reasoning: String,
 }
 
-/// Files an attempt read that another task's commit then changed.
+/// Files an attempt read that another task's commit then changed, or that
+/// depend on files it changed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StaleRead {
     /// The task whose commit changed them.
     pub by_task: TaskId,
-    /// Repository-relative, `/`-separated, sorted.
+    /// Repository-relative, `/`-separated, sorted; empty when only
+    /// `affected` is set.
     pub paths: Vec<String>,
+    /// Files the attempt read, unchanged, that name a changed file: what
+    /// they rely on may have changed. Sorted; absent from older records.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub affected: Vec<ReadDependency>,
+}
+
+/// A code-graph edge: `path` names `depends_on` (a `use` declaration or a
+/// qualified path) at `line`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ReadDependency {
+    /// The file that was read, repository-relative and `/`-separated.
+    pub path: String,
+    /// The changed file it names.
+    pub depends_on: String,
+    /// The 1-based line in `path` of its first use of `depends_on`.
+    pub line: usize,
+}
+
+impl ReadDependency {
+    /// `y.rs (uses x.rs at line 3), …`
+    pub fn list(edges: &[Self]) -> String {
+        edges
+            .iter()
+            .map(|edge| {
+                format!(
+                    "{} (uses {} at line {})",
+                    edge.path, edge.depends_on, edge.line
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -722,5 +769,41 @@ mod tests {
             }
         ));
         assert_eq!(serde_json::to_value(&decoded).unwrap(), old);
+    }
+
+    #[test]
+    fn a_stale_read_keeps_its_dependents_and_reads_older_records_without_them() {
+        let by_task = TaskId::new();
+        let old = serde_json::json!({"by_task": by_task, "paths": ["src/x.rs"]});
+        let decoded: super::StaleRead = serde_json::from_value(old.clone()).unwrap();
+        assert!(decoded.affected.is_empty());
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), old);
+
+        let edge = super::ReadDependency {
+            path: "src/y.rs".into(),
+            depends_on: "src/x.rs".into(),
+            line: 3,
+        };
+        let stale = super::StaleRead {
+            by_task,
+            paths: Vec::new(),
+            affected: vec![edge.clone()],
+        };
+        let back: super::StaleRead =
+            serde_json::from_value(serde_json::to_value(&stale).unwrap()).unwrap();
+        assert_eq!(back, stale);
+
+        let line = Event::TaskStale {
+            task_id: TaskId::new(),
+            agent_id: AgentId::new(),
+            by_task,
+            paths: Vec::new(),
+            affected: vec![edge],
+        }
+        .format_readable();
+        assert!(
+            line.ends_with("changed; may affect src/y.rs (uses src/x.rs at line 3)"),
+            "{line}"
+        );
     }
 }
