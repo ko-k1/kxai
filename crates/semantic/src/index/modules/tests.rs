@@ -238,3 +238,125 @@ fn an_overlay_answers_with_the_readers_own_paths() {
         ]
     );
 }
+
+const R_LIB: &str = "r/src/lib.rs";
+const R_ENGINE: &str = "r/src/engine.rs";
+const R_PARTS: &str = "r/src/engine/parts.rs";
+const R_SHAPES: &str = "r/src/shapes.rs";
+const R_USER: &str = "r/src/user.rs";
+const R_C4: &str = "r/src/c4.rs";
+const R_LOOPY: &str = "r/src/loopy.rs";
+const R_DRILL: &str = "r/src/tools/drill.rs";
+
+/// A crate whose root is a facade: it re-exports a function, a glob, a
+/// renamed module, and two names along a chain through `c1` … `c5`.
+fn facade() -> CodeIndex {
+    let mut files = vec![
+        (
+            R_LIB.to_owned(),
+            r#"mod engine;
+mod shapes;
+mod user;
+mod loopy;
+pub use engine::start;
+pub use shapes::*;
+pub use engine::parts as kit;
+use engine::hidden;
+pub fn helper() {}
+pub use c1::{near, far};
+pub use engine as eng;
+pub use tools::*;
+"#
+            .to_owned(),
+        ),
+        (
+            R_ENGINE.to_owned(),
+            "pub mod parts;\npub fn start() {}\npub fn hidden() {}\n".to_owned(),
+        ),
+        (R_PARTS.to_owned(), "pub fn bolt() {}\n".to_owned()),
+        (
+            R_SHAPES.to_owned(),
+            "pub struct Circle;\npub fn helper() {}\n".to_owned(),
+        ),
+        (
+            R_LOOPY.to_owned(),
+            "pub use crate::loopy::spin;\n".to_owned(),
+        ),
+        (
+            R_USER.to_owned(),
+            r#"use crate::start;
+use crate::Circle;
+use crate::kit::bolt;
+use crate::hidden;
+use crate::helper;
+fn call() { crate::kit::bolt(); }
+use crate::near;
+use crate::far;
+use crate::loopy::spin;
+use crate::eng::parts::bolt;
+use crate::drill::spin;
+"#
+            .to_owned(),
+        ),
+    ];
+    // `c1` … `c3` re-export both names from the next; `c4` defines `near`
+    // and re-exports `far` from `c5`, which defines it.
+    for hop in 1..=3 {
+        files.push((
+            format!("r/src/c{hop}.rs"),
+            format!("pub use crate::c{}::{{near, far}};\n", hop + 1),
+        ));
+    }
+    files.push((
+        R_C4.to_owned(),
+        "pub fn near() {}\npub use crate::c5::far;\n".to_owned(),
+    ));
+    files.push(("r/src/c5.rs".to_owned(), "pub fn far() {}\n".to_owned()));
+    files.push(("r/src/tools.rs".to_owned(), "pub mod drill;\n".to_owned()));
+    files.push((R_DRILL.to_owned(), "pub fn spin() {}\n".to_owned()));
+    let mut index = CodeIndex::new();
+    for (path, source) in files {
+        let symbols = extract_rust(&source, Duration::from_secs(5)).expect("fixture parses");
+        index.insert(path, STAMP, symbols);
+    }
+    index.set_crates(BTreeMap::from([("r".to_owned(), R_LIB.to_owned())]));
+    index
+}
+
+#[test]
+fn a_path_through_a_re_export_leads_to_the_module_that_defines_its_item() {
+    let index = facade();
+    let empty = BTreeMap::new();
+    let hidden = HashSet::new();
+    let view = index.view(&empty, &hidden);
+
+    // A named `pub use` (line 1), a glob's (2), a renamed module, by `use`
+    // and by a qualified call (3, 6). A private `use` re-exports nothing,
+    // and the root's own item is the root's (4, 5). `near` takes four
+    // re-exports to `c4`, which defines it; `far` would take a fifth, past
+    // MAX_REEXPORT_HOPS, so it stops at `c4` too (7, 8). A cycle of
+    // re-exports ends at the module it cycles through (9). A re-exported
+    // module's path walks on into its children (10); the root's own
+    // `helper` shadows the one its glob brings (5); a glob brings a child
+    // module too (11).
+    assert_eq!(MAX_REEXPORT_HOPS, 4);
+    assert_eq!(
+        edges(view.file_dependencies(R_USER)),
+        vec![
+            (ModuleNode::File(R_C4), vec![7, 8]),
+            (ModuleNode::File(R_ENGINE), vec![1]),
+            (ModuleNode::File(R_PARTS), vec![3, 6, 10]),
+            (ModuleNode::File(R_LIB), vec![4, 5]),
+            (ModuleNode::File(R_LOOPY), vec![9]),
+            (ModuleNode::File(R_SHAPES), vec![2]),
+            (ModuleNode::File(R_DRILL), vec![11]),
+        ]
+    );
+    assert_eq!(
+        edges(view.file_dependents(R_ENGINE)),
+        vec![
+            (ModuleNode::File(R_LIB), vec![5, 8, 11]),
+            (ModuleNode::File(R_USER), vec![1]),
+        ]
+    );
+}
