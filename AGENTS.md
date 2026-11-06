@@ -62,4 +62,5 @@ Lessons agents proposed through [improve-agents](.agents/skills/improve-agents/S
 - L4: Replay TUI test frames from the buffer Terminal::draw returns, not TestBackend::buffer(): the backend keeps stale symbols under wide glyphs that a real diff would resend.
 - L13: Stop test processes by the PID saved at launch ($!), never pkill -f with a pattern that also appears in the same command line: it matches the invoking shell and kills it.
 - L14: Before planning a change to which agent behavior runs a task, read that behavior's build-time shape checks (validate_task_shape in worker/context.rs, CoordinatorBuildError): they encode the old routing and refuse the new shape.
+- L21: Test koteli-gui key routing with small pure helpers: instantiating App under cfg(test) overflows rustc's stack even after raising recursion_limit.
 <!-- learned:end -->

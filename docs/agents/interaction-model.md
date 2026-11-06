@@ -10,8 +10,7 @@ reading_order: 8
 # Interaction Model
 
 Status: **Current daemon, CLI, TUI, GUI chat and task, TCP, and HTTP
-boundaries** as of 2026-10-19. Web/GUI graph capabilities and GUI conversation
-persistence are Future.
+boundaries** as of 2026-11-06. GUI conversation persistence is Future.
 
 ## Design Principle
 
@@ -346,7 +345,8 @@ coding agent: a thread sidebar, a transcript, and a composer.
 
 - **Threads.** Each thread is one daemon conversation (`conversation_id`). A
   prompt starts a daemon-run agent turn (`chat_agent.start`, root `.`, the
-  default profile, `allow_destructive: false`) and the GUI follows its session
+  thread's selected agent profile or the daemon default,
+  `allow_destructive: false`) and the GUI follows its session
   (`chat_session.attach`), re-attaching up to three times after a lost
   connection. The transcript shows streamed text with fenced code blocks,
   collapsible reasoning, tool-call cards with bounded output (20,000 chars,
@@ -357,16 +357,29 @@ coding agent: a thread sidebar, a transcript, and a composer.
   background threads; the sidebar marks running, approval-needed, and failed
   threads. Threads live in memory only and are lost when the window closes.
 - **Input.** Fields are focusable, IME-aware GPUI text inputs: `Enter` sends,
-  `Shift+Enter` adds a line, `Tab` moves between form fields, and clipboard and
-  selection keys use the platform modifier. `Ctrl+N` opens a new thread,
-  `Ctrl+T` the background tasks, `Ctrl+L` the composer.
+  `Shift+Enter` adds a line, `Tab` moves between form fields (or completes the
+  highlighted slash command), and clipboard and selection keys use the platform
+  modifier. `Ctrl+N` opens a new thread, `Ctrl+T` the background tasks, `Ctrl+L`
+  the composer.
+- **Slash commands.** A single-line composer entry starting with `/` runs a
+  command instead of a prompt: `/help`, `/agent [name]`, `/new`, `/tasks`,
+  `/graph`, `/retry`, and `/stop`. `/agent` lists the daemon's profiles
+  (`get_agent_profiles`) and the current choice; `/agent <name>` switches the
+  current thread, or the next thread when none is open, and the choice travels
+  as `chat_agent.start`'s `profile`. `/agent default` returns a thread, or the
+  next thread, to the daemon default; a declared profile named `default` still
+  wins. Switching is refused while that thread's turn runs, or for a profile
+  the daemon does not report. Matching command and profile names appear above
+  the composer while you type; `Up`/`Down` move the highlight, `Tab` completes
+  it, and `Esc` first trims the command to `/` and then clears it instead of
+  stopping a turn.
 - **Tasks.** Task list/detail/submit and the manual connection dialog remain;
   the event log needs `--verbose`.
 
 `model.rs` owns pure state and effects, `gateway.rs` the active endpoint and
 typed ops, `input.rs` the text field, and `app.rs`/`views.rs` the GPUI
 translation. Event forwarding and agent steps are bounded to 256 and event
-history to 200 entries. Node-graph views are Future.
+history to 200 entries; node-graph views use the daemon's bounded graph.
 
 ## HTTP API (REST + SSE)
 

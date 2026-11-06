@@ -9,8 +9,9 @@ use std::path::PathBuf;
 
 use koteli_graph::{AgentGraph, GraphScope};
 use koteli_protocol::{
-    ChatAgentEvent, ChatAgentStartParams, ChatConfirmationAction, ChatFailedTurn, ChatMessage,
-    DaemonEndpoint, EventFrame, GraphNodeDetail, GraphSnapshotResult, TaskSummary,
+    AgentProfileEntry, ChatAgentEvent, ChatAgentStartParams, ChatConfirmationAction,
+    ChatFailedTurn, ChatMessage, DaemonEndpoint, EventFrame, GraphNodeDetail, GraphSnapshotResult,
+    TaskSummary,
 };
 use koteli_shared::context::ContextManifest;
 use koteli_shared::event::{AgentControlMode, Event};
@@ -34,6 +35,119 @@ const TOOL_SUMMARY_CHARS: usize = 120;
 
 /// Identifier of one conversation thread; also its daemon conversation id.
 pub type ThreadId = String;
+
+/// One slash command the composer advertises.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SlashCommandSpec {
+    /// The text that runs it, including the leading slash.
+    pub name: &'static str,
+    /// What it does, shown beside the name.
+    pub description: &'static str,
+}
+
+/// The commands `/help` lists and the composer suggests.
+pub const SLASH_COMMANDS: &[SlashCommandSpec] = &[
+    SlashCommandSpec {
+        name: "/help",
+        description: "Show slash commands",
+    },
+    SlashCommandSpec {
+        name: "/agent",
+        description: "Switch, list, or reset this thread's agent profile",
+    },
+    SlashCommandSpec {
+        name: "/new",
+        description: "Start a new thread",
+    },
+    SlashCommandSpec {
+        name: "/tasks",
+        description: "Open background tasks",
+    },
+    SlashCommandSpec {
+        name: "/graph",
+        description: "Open this thread's agent graph",
+    },
+    SlashCommandSpec {
+        name: "/retry",
+        description: "Retry the failed turn",
+    },
+    SlashCommandSpec {
+        name: "/stop",
+        description: "Stop the running turn",
+    },
+];
+
+/// What a composer line asks for.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SlashCommand {
+    Help,
+    Agent(Option<String>),
+    New,
+    Tasks,
+    Graph,
+    Retry,
+    Stop,
+    Unknown,
+}
+
+/// One row of the composer's command suggestions.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CommandSuggestion {
+    /// The text the row completes to.
+    pub input: String,
+    /// What the command or profile does.
+    pub description: String,
+}
+
+/// Whether the composer holds a single-line slash command.
+pub fn is_slash_input(input: &str) -> bool {
+    !input.contains('\n') && input.trim_start().starts_with('/')
+}
+
+/// Parse a single-line `/command`; `None` when the text is a prompt.
+pub fn parse_slash_command(input: &str) -> Option<SlashCommand> {
+    if !is_slash_input(input) {
+        return None;
+    }
+    let trimmed = input.trim();
+    let name = trimmed.split_whitespace().next()?;
+    let rest = trimmed[name.len()..].trim();
+    let command = match (name, rest.is_empty()) {
+        ("/help", true) => SlashCommand::Help,
+        ("/agent", _) => SlashCommand::Agent((!rest.is_empty()).then(|| rest.to_string())),
+        ("/new", true) => SlashCommand::New,
+        ("/tasks", true) => SlashCommand::Tasks,
+        ("/graph", true) => SlashCommand::Graph,
+        ("/retry", true) => SlashCommand::Retry,
+        ("/stop", true) => SlashCommand::Stop,
+        _ => SlashCommand::Unknown,
+    };
+    Some(command)
+}
+
+/// The next selection in a wrapping command list.
+pub fn step_command_selection(selection: usize, count: usize, forward: bool) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    let selection = selection.min(count - 1);
+    if forward {
+        (selection + 1) % count
+    } else {
+        (selection + count - 1) % count
+    }
+}
+
+/// The first row of a list window that keeps `selected` visible.
+pub fn centered_window_start(total: usize, selected: usize, visible: usize) -> usize {
+    if total <= visible || visible == 0 {
+        return 0;
+    }
+    selected
+        .min(total - 1)
+        .saturating_sub(visible / 2)
+        .min(total - visible)
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Nav {
@@ -155,6 +269,9 @@ pub struct Thread {
     pub title: String,
     pub items: Vec<TranscriptItem>,
     pub turn: TurnPhase,
+    /// Daemon agent profile for this thread's next turn; `None` is the
+    /// daemon's default.
+    pub profile: Option<String>,
     /// Cumulative tokens the latest turn reported.
     pub tokens: u64,
     /// Latest context-window warning, in percent.
@@ -169,12 +286,13 @@ pub struct Thread {
 }
 
 impl Thread {
-    fn new(id: ThreadId, first_prompt: &str) -> Self {
+    fn new(id: ThreadId, first_prompt: &str, profile: Option<String>) -> Self {
         Self {
             id,
             title: thread_title(first_prompt),
             items: Vec::new(),
             turn: TurnPhase::Idle,
+            profile,
             tokens: 0,
             context_percent: None,
             history: Vec::new(),
@@ -243,7 +361,7 @@ impl Thread {
                 messages,
                 retry,
                 previous_manifest: self.previous_manifest.clone(),
-                profile: None,
+                profile: self.profile.clone(),
                 system_prompt: None,
                 allow_destructive: false,
             }),
@@ -446,6 +564,8 @@ pub enum Action {
         /// The daemon's graph; none from a daemon without the graph API,
         /// whose retained events rebuild it instead.
         graph: Option<Box<GraphSnapshotResult>>,
+        /// The profiles `/agent` offers; an older daemon may report none.
+        profiles: Result<Vec<AgentProfileEntry>, String>,
     },
     ConnectionFailed(String),
     EventStreamClosed(String),
@@ -470,6 +590,10 @@ pub enum Action {
     SendPrompt {
         text: String,
         new_thread_id: ThreadId,
+    },
+    /// Run a composer slash command.
+    RunCommand {
+        input: String,
     },
     /// Replay the current thread's failed turn.
     RetryTurn,
@@ -610,6 +734,12 @@ pub struct GuiModel {
     pub tasks: Vec<TaskSummary>,
     /// Newest first.
     pub threads: Vec<Thread>,
+    /// The daemon's agent profiles, sorted by name.
+    pub agent_profiles: Vec<AgentProfileEntry>,
+    /// The profile a new thread inherits, or the daemon's default.
+    pub draft_profile: Option<String>,
+    /// Output from the last slash command, shown above the composer.
+    pub composer_notice: Option<String>,
     events: VecDeque<String>,
     pub show_terminal: bool,
     thinking_buffer: Option<String>,
@@ -637,6 +767,9 @@ impl GuiModel {
             operation_error: None,
             tasks: Vec::new(),
             threads: Vec::new(),
+            agent_profiles: Vec::new(),
+            draft_profile: None,
+            composer_notice: None,
             events: VecDeque::with_capacity(EVENT_HISTORY_CAPACITY),
             show_terminal,
             thinking_buffer: None,
@@ -781,6 +914,15 @@ impl GuiModel {
         }
     }
 
+    /// The profile the composer should show: a thread's own choice, or the
+    /// draft's when no thread is open.
+    pub fn active_profile<'a>(&'a self, thread: Option<&'a Thread>) -> &'a str {
+        match thread {
+            Some(thread) => thread.profile.as_deref().unwrap_or("default"),
+            None => self.draft_profile.as_deref().unwrap_or("default"),
+        }
+    }
+
     pub fn thread(&self, thread_id: &str) -> Option<&Thread> {
         self.threads.iter().find(|thread| thread.id == thread_id)
     }
@@ -807,6 +949,47 @@ impl GuiModel {
 
     pub fn recent_events(&self, limit: usize) -> Vec<String> {
         self.events.iter().rev().take(limit).cloned().collect()
+    }
+
+    /// Commands and profile names matching what the composer holds.
+    pub fn command_suggestions(&self, input: &str) -> Vec<CommandSuggestion> {
+        if !is_slash_input(input) {
+            return Vec::new();
+        }
+        let trimmed = input.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("/agent ") {
+            let prefix = rest.trim_start();
+            if prefix.contains(char::is_whitespace) {
+                return Vec::new();
+            }
+            return self
+                .agent_profiles
+                .iter()
+                .filter(|profile| profile.name.starts_with(prefix))
+                .map(|profile| {
+                    let description = if profile.description.is_empty() {
+                        profile.model.clone()
+                    } else {
+                        format!("{} · {}", profile.description, profile.model)
+                    };
+                    CommandSuggestion {
+                        input: format!("/agent {}", profile.name),
+                        description,
+                    }
+                })
+                .collect();
+        }
+        if trimmed.contains(char::is_whitespace) {
+            return Vec::new();
+        }
+        SLASH_COMMANDS
+            .iter()
+            .filter(|command| command.name.starts_with(trimmed))
+            .map(|command| CommandSuggestion {
+                input: command.name.to_string(),
+                description: command.description.to_string(),
+            })
+            .collect()
     }
 
     /// Project root the connected daemon serves, when it reports one.
@@ -905,10 +1088,12 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             endpoint,
             tasks,
             graph,
+            profiles,
         } => {
             model.connection = ConnectionStatus::Connected;
             model.active_endpoint = Some(endpoint);
             model.connection_error = None;
+            model.operation_error = None;
             // WHY a fresh graph: the subscription goes on from the daemon's
             // graph, or replays its retained events from the start, either
             // of which would add every step again. Moved cards stay; agent
@@ -919,6 +1104,16 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             model.graph.set_tasks(&tasks);
             model.task_refresh = TaskRefresh::Idle;
             model.tasks = tasks;
+            match profiles {
+                Ok(mut profiles) => {
+                    profiles.sort_by(|left, right| left.name.cmp(&right.name));
+                    model.agent_profiles = profiles;
+                }
+                Err(error) => {
+                    model.agent_profiles.clear();
+                    model.operation_error = Some(format!("Could not load agent profiles: {error}"));
+                }
+            }
             model.showing_manual_dialog = false;
             Vec::new()
         }
@@ -1060,6 +1255,7 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             text,
             new_thread_id,
         } => send_prompt(model, text, new_thread_id),
+        Action::RunCommand { input } => run_command(model, &input),
         Action::RetryTurn => {
             if !model.is_connected() {
                 model.operation_error = Some("Cannot retry while disconnected.".into());
@@ -1388,9 +1584,10 @@ fn send_prompt(model: &mut GuiModel, text: String, new_thread_id: ThreadId) -> V
     let thread_id = match &model.nav {
         Nav::Chat(Some(id)) if model.thread(id).is_some() => id.clone(),
         _ => {
+            let profile = model.draft_profile.clone();
             model
                 .threads
-                .insert(0, Thread::new(new_thread_id.clone(), &text));
+                .insert(0, Thread::new(new_thread_id.clone(), &text, profile));
             model.nav = Nav::Chat(Some(new_thread_id.clone()));
             new_thread_id
         }
@@ -1400,6 +1597,7 @@ fn send_prompt(model: &mut GuiModel, text: String, new_thread_id: ThreadId) -> V
         return Vec::new();
     }
     model.operation_error = None;
+    model.composer_notice = None;
     let Some(thread) = model.thread_mut(&thread_id) else {
         return Vec::new();
     };
@@ -1409,6 +1607,153 @@ fn send_prompt(model: &mut GuiModel, text: String, new_thread_id: ThreadId) -> V
     thread.failed_turn = None;
     thread.turn = TurnPhase::Starting;
     vec![thread.start_params(vec![ChatMessage::user(text)], None)]
+}
+
+fn run_command(model: &mut GuiModel, input: &str) -> Vec<Effect> {
+    let Some(command) = parse_slash_command(input) else {
+        model.operation_error = Some("Commands start with '/'.".into());
+        return Vec::new();
+    };
+    model.operation_error = None;
+    model.composer_notice = None;
+    match command {
+        SlashCommand::Help => {
+            model.composer_notice = Some(command_help());
+            Vec::new()
+        }
+        SlashCommand::Agent(requested) => select_agent(model, requested),
+        SlashCommand::New => reduce(model, Action::Navigate(Nav::Chat(None))),
+        SlashCommand::Tasks => reduce(model, Action::Navigate(Nav::TaskList)),
+        SlashCommand::Graph => graph_command(model),
+        SlashCommand::Retry => retry_command(model),
+        SlashCommand::Stop => stop_command(model),
+        SlashCommand::Unknown => {
+            model.composer_notice = None;
+            model.operation_error = Some(format!(
+                "Unknown command: {}. Type /help for the list.",
+                input.trim()
+            ));
+            Vec::new()
+        }
+    }
+}
+
+fn select_agent(model: &mut GuiModel, requested: Option<String>) -> Vec<Effect> {
+    let Some(name) = requested else {
+        model.operation_error = None;
+        model.composer_notice = Some(agent_roster_notice(model));
+        return Vec::new();
+    };
+    let name = name.trim();
+    if name.is_empty() {
+        model.operation_error = Some("Usage: /agent <name>".into());
+        return Vec::new();
+    }
+    if model.current_thread().is_some_and(Thread::is_busy) {
+        model.operation_error = Some("Wait for the current turn to finish or stop it.".into());
+        return Vec::new();
+    }
+    // WHY roster first: a declared profile named `default` is still a profile;
+    // the reset keyword only applies when no such profile exists.
+    let reset = name == "default"
+        && !model
+            .agent_profiles
+            .iter()
+            .any(|profile| profile.name == name);
+    if !reset
+        && !model.agent_profiles.is_empty()
+        && !model
+            .agent_profiles
+            .iter()
+            .any(|profile| profile.name == name)
+    {
+        model.operation_error = Some(format!(
+            "Unknown agent profile: {name}. Type /agent to list them."
+        ));
+        return Vec::new();
+    }
+    model.operation_error = None;
+    model.composer_notice = None;
+    if reset {
+        model.draft_profile = None;
+        if let Some(thread) = model.current_thread_mut() {
+            thread.profile = None;
+            thread.push_notice(
+                NoticeTone::Info,
+                "Agent reset to the daemon default for this thread.",
+            );
+        } else {
+            model.composer_notice =
+                Some("Agent reset to the daemon default for the next thread.".into());
+        }
+        return Vec::new();
+    }
+    let name = name.to_string();
+    model.draft_profile = Some(name.clone());
+    if let Some(thread) = model.current_thread_mut() {
+        thread.profile = Some(name.clone());
+        thread.push_notice(
+            NoticeTone::Info,
+            format!("Agent set to {name} for this thread."),
+        );
+    } else {
+        model.composer_notice = Some(format!("Agent set to {name} for the next thread."));
+    }
+    Vec::new()
+}
+
+fn agent_roster_notice(model: &GuiModel) -> String {
+    let current = model.active_profile(model.current_thread());
+    if model.agent_profiles.is_empty() {
+        return format!(
+            "Agent: {current}. The daemon reported no profiles; use /agent <name> to set one or /agent default to reset."
+        );
+    }
+    let names = model
+        .agent_profiles
+        .iter()
+        .map(|profile| profile.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "Agent: {current}. Profiles: {names}. Use /agent <name> to switch or /agent default to reset."
+    )
+}
+
+fn command_help() -> String {
+    let mut text = String::from("Slash commands:");
+    for command in SLASH_COMMANDS {
+        text.push_str(&format!("\n{} — {}", command.name, command.description));
+    }
+    text
+}
+
+fn graph_command(model: &mut GuiModel) -> Vec<Effect> {
+    let Some(thread) = model.current_thread() else {
+        model.operation_error = Some("Open a thread before opening its graph.".into());
+        return Vec::new();
+    };
+    let Some(scope) = session_scope(&thread.id) else {
+        model.operation_error = Some("This thread has no session graph.".into());
+        return Vec::new();
+    };
+    reduce(model, Action::Navigate(Nav::Graph(scope)))
+}
+
+fn retry_command(model: &mut GuiModel) -> Vec<Effect> {
+    if !model.current_thread().is_some_and(Thread::can_retry) {
+        model.operation_error = Some("There is no failed turn to retry.".into());
+        return Vec::new();
+    }
+    reduce(model, Action::RetryTurn)
+}
+
+fn stop_command(model: &mut GuiModel) -> Vec<Effect> {
+    if !model.current_thread().is_some_and(Thread::is_busy) {
+        model.operation_error = Some("No turn is running to stop.".into());
+        return Vec::new();
+    }
+    reduce(model, Action::StopTurn)
 }
 
 /// The label an answered confirmation shows.
@@ -1586,6 +1931,23 @@ mod tests {
         model.thread("t1").unwrap()
     }
 
+    fn profile(name: &str) -> AgentProfileEntry {
+        AgentProfileEntry {
+            name: name.into(),
+            description: format!("{name} agent"),
+            provider: "mock".into(),
+            model: "mock".into(),
+            context_window: None,
+            tool_permissions: koteli_shared::task::ToolPermissions::default(),
+        }
+    }
+
+    fn connected_with_profiles(names: &[&str]) -> GuiModel {
+        let mut model = connected();
+        model.agent_profiles = names.iter().map(|name| profile(name)).collect();
+        model
+    }
+
     #[test]
     fn manual_port_connect_preserves_the_requested_endpoint() {
         let mut model = GuiModel::default();
@@ -1686,6 +2048,395 @@ mod tests {
         assert_eq!(model.nav, Nav::Chat(Some("t1".into())));
         assert_eq!(thread(&model).title, "explain the scheduler");
         assert_eq!(thread(&model).turn, TurnPhase::Starting);
+    }
+
+    #[test]
+    fn slash_commands_parse_known_forms_and_reject_prompts() {
+        assert_eq!(parse_slash_command("/help"), Some(SlashCommand::Help));
+        assert_eq!(
+            parse_slash_command("  /agent  planner  "),
+            Some(SlashCommand::Agent(Some("planner".into())))
+        );
+        assert_eq!(
+            parse_slash_command("/agent"),
+            Some(SlashCommand::Agent(None))
+        );
+        assert_eq!(parse_slash_command("/new"), Some(SlashCommand::New));
+        assert_eq!(parse_slash_command("/tasks"), Some(SlashCommand::Tasks));
+        assert_eq!(parse_slash_command("/graph"), Some(SlashCommand::Graph));
+        assert_eq!(parse_slash_command("/retry"), Some(SlashCommand::Retry));
+        assert_eq!(parse_slash_command("/stop"), Some(SlashCommand::Stop));
+        assert_eq!(parse_slash_command("/nope"), Some(SlashCommand::Unknown));
+        assert_eq!(parse_slash_command("explain /agent"), None);
+        assert_eq!(parse_slash_command("/agent planner\nmore"), None);
+        assert!(is_slash_input("  /agent"));
+        assert!(!is_slash_input("  explain /agent"));
+        assert!(!is_slash_input("/agent planner\nmore"));
+        assert!(!is_slash_input("\n/agent"));
+        assert_eq!(parse_slash_command("\n/agent"), None);
+    }
+
+    #[test]
+    fn the_agent_command_selects_the_profile_for_the_next_turn() {
+        let mut model = connected_with_profiles(&["build", "planner"]);
+
+        let effects = reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/agent planner".into(),
+            },
+        );
+        assert!(effects.is_empty());
+        assert_eq!(model.draft_profile.as_deref(), Some("planner"));
+
+        let effects = reduce(
+            &mut model,
+            Action::SendPrompt {
+                text: "plan the change".into(),
+                new_thread_id: "t1".into(),
+            },
+        );
+        let [Effect::StartAgentTurn { params, .. }] = effects.as_slice() else {
+            panic!("expected one agent turn, got {effects:?}");
+        };
+        assert_eq!(params.profile.as_deref(), Some("planner"));
+        assert_eq!(thread(&model).profile.as_deref(), Some("planner"));
+    }
+
+    #[test]
+    fn a_busy_thread_or_unknown_profile_refuses_the_switch() {
+        let mut model = running_thread();
+        model.agent_profiles = vec![profile("planner")];
+        let effects = reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/agent planner".into(),
+            },
+        );
+        assert!(effects.is_empty());
+        assert!(
+            model
+                .operation_error
+                .as_deref()
+                .unwrap()
+                .contains("Wait for the current turn")
+        );
+        assert_eq!(thread(&model).profile, None);
+
+        let mut model = connected_with_profiles(&["build"]);
+        let effects = reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/agent planner".into(),
+            },
+        );
+        assert!(effects.is_empty());
+        assert!(
+            model
+                .operation_error
+                .as_deref()
+                .unwrap()
+                .contains("Unknown agent profile")
+        );
+        assert_eq!(model.draft_profile, None);
+    }
+
+    #[test]
+    fn an_existing_thread_shows_its_own_profile_not_the_draft() {
+        let mut model = connected_with_profiles(&["build", "planner"]);
+        reduce(
+            &mut model,
+            Action::SendPrompt {
+                text: "default thread".into(),
+                new_thread_id: "t1".into(),
+            },
+        );
+        model.draft_profile = Some("planner".into());
+
+        assert_eq!(model.active_profile(model.current_thread()), "default");
+
+        reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/agent".into(),
+            },
+        );
+        let notice = model.composer_notice.as_deref().unwrap();
+        assert!(notice.contains("Agent: default."));
+        assert!(!notice.contains("Agent: planner."));
+
+        model.nav = Nav::Chat(None);
+        assert_eq!(model.active_profile(None), "planner");
+    }
+
+    #[test]
+    fn agent_switch_accepts_spaced_names_and_resets_to_default() {
+        let mut model = connected_with_profiles(&["code reviewer", "planner"]);
+        reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/agent code reviewer".into(),
+            },
+        );
+        assert_eq!(model.draft_profile.as_deref(), Some("code reviewer"));
+
+        let id = Uuid::now_v7().to_string();
+        reduce(
+            &mut model,
+            Action::SendPrompt {
+                text: "review the change".into(),
+                new_thread_id: id.clone(),
+            },
+        );
+        model.thread_mut(&id).unwrap().turn = TurnPhase::Idle;
+        assert_eq!(
+            model.thread(&id).unwrap().profile.as_deref(),
+            Some("code reviewer")
+        );
+
+        reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/agent default".into(),
+            },
+        );
+        assert_eq!(model.thread(&id).unwrap().profile, None);
+        assert_eq!(model.draft_profile, None);
+        assert!(model.thread(&id).unwrap().items.iter().any(|item| matches!(
+            item,
+            TranscriptItem::Notice { text, .. } if text.contains("reset")
+        )));
+
+        model.draft_profile = Some("planner".into());
+        model.nav = Nav::Chat(None);
+        reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/agent default".into(),
+            },
+        );
+        assert_eq!(model.draft_profile, None);
+        assert!(model.composer_notice.as_deref().unwrap().contains("reset"));
+
+        let mut model = connected_with_profiles(&["default"]);
+        reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/agent default".into(),
+            },
+        );
+        assert_eq!(model.draft_profile.as_deref(), Some("default"));
+    }
+
+    #[test]
+    fn the_agent_and_help_commands_report_what_is_available() {
+        let mut model = connected_with_profiles(&["planner", "build"]);
+        reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/agent".into(),
+            },
+        );
+        let roster = model.composer_notice.as_deref().unwrap();
+        assert!(roster.contains("default"));
+        assert!(roster.contains("build"));
+        assert!(roster.contains("planner"));
+
+        reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/help".into(),
+            },
+        );
+        let help = model.composer_notice.as_deref().unwrap();
+        assert!(help.contains("/agent"));
+        assert!(help.contains("/stop"));
+    }
+
+    #[test]
+    fn navigation_commands_open_their_views() {
+        let mut model = connected();
+        reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/tasks".into(),
+            },
+        );
+        assert_eq!(model.nav, Nav::TaskList);
+        reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/new".into(),
+            },
+        );
+        assert_eq!(model.nav, Nav::Chat(None));
+
+        let effects = reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/graph".into(),
+            },
+        );
+        assert!(effects.is_empty());
+        assert!(
+            model
+                .operation_error
+                .as_deref()
+                .unwrap()
+                .contains("Open a thread")
+        );
+
+        let id = Uuid::now_v7().to_string();
+        reduce(
+            &mut model,
+            Action::SendPrompt {
+                text: "show the graph".into(),
+                new_thread_id: id.clone(),
+            },
+        );
+        reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/graph".into(),
+            },
+        );
+        assert_eq!(model.nav, Nav::Graph(session_scope(&id).unwrap()));
+    }
+
+    #[test]
+    fn retry_and_stop_commands_reuse_the_turn_actions() {
+        let mut model = running_thread();
+        let effects = reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/stop".into(),
+            },
+        );
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::CancelTurn { conversation_id }] if conversation_id == "t1"
+        ));
+        assert!(matches!(thread(&model).turn, TurnPhase::Stopping { .. }));
+
+        let mut model = running_thread();
+        event(
+            &mut model,
+            ChatAgentEvent::Transcript {
+                messages: Vec::new(),
+                failed_turn: Some(ChatFailedTurn {
+                    prepared: vec![ChatMessage::user("fix the bug")],
+                    turn_start: 0,
+                    checkpoint_len: 0,
+                    retry_allowed: true,
+                }),
+            },
+        );
+        reduce(
+            &mut model,
+            Action::TurnFinished {
+                thread_id: "t1".into(),
+                result: Err("provider down".into()),
+            },
+        );
+        let effects = reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/retry".into(),
+            },
+        );
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::StartAgentTurn { .. }]
+        ));
+
+        let mut model = connected();
+        let effects = reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/stop".into(),
+            },
+        );
+        assert!(effects.is_empty());
+        assert!(
+            model
+                .operation_error
+                .as_deref()
+                .unwrap()
+                .contains("No turn is running")
+        );
+    }
+
+    #[test]
+    fn command_suggestions_filter_commands_and_profiles() {
+        let model = connected_with_profiles(&["build", "planner"]);
+
+        let commands = model.command_suggestions("/");
+        assert!(commands.iter().any(|command| command.input == "/agent"));
+        assert!(commands.iter().any(|command| command.input == "/help"));
+        assert_eq!(model.command_suggestions("/ag")[0].input, "/agent");
+
+        let profiles = model.command_suggestions("/agent p");
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].input, "/agent planner");
+        assert!(model.command_suggestions("explain").is_empty());
+        assert!(model.command_suggestions("/agent planner extra").is_empty());
+    }
+
+    #[test]
+    fn command_selection_wraps_and_the_window_keeps_it_visible() {
+        assert_eq!(step_command_selection(0, 0, true), 0);
+        assert_eq!(step_command_selection(0, 3, true), 1);
+        assert_eq!(step_command_selection(2, 3, true), 0);
+        assert_eq!(step_command_selection(0, 3, false), 2);
+        assert_eq!(step_command_selection(1, 3, false), 0);
+
+        assert_eq!(centered_window_start(0, 0, 8), 0);
+        assert_eq!(centered_window_start(5, 4, 8), 0);
+        assert_eq!(centered_window_start(21, 0, 8), 0);
+        assert_eq!(centered_window_start(21, 10, 8), 6);
+        assert_eq!(centered_window_start(21, 20, 8), 13);
+    }
+
+    #[test]
+    fn connecting_sorts_the_profiles_and_keeps_chat_usable_when_they_fail() {
+        let mut model = GuiModel::default();
+        reduce(
+            &mut model,
+            Action::Connected {
+                endpoint: DaemonEndpoint::loopback(42137),
+                tasks: Vec::new(),
+                graph: None,
+                profiles: Ok(vec![profile("planner"), profile("build")]),
+            },
+        );
+        assert_eq!(
+            model
+                .agent_profiles
+                .iter()
+                .map(|profile| profile.name.as_str())
+                .collect::<Vec<_>>(),
+            ["build", "planner"]
+        );
+
+        let mut model = GuiModel::default();
+        reduce(
+            &mut model,
+            Action::Connected {
+                endpoint: DaemonEndpoint::loopback(42137),
+                tasks: Vec::new(),
+                graph: None,
+                profiles: Err("daemon unavailable".into()),
+            },
+        );
+        assert!(model.agent_profiles.is_empty());
+        assert_eq!(model.connection, ConnectionStatus::Connected);
+        assert!(
+            model
+                .operation_error
+                .as_deref()
+                .unwrap()
+                .contains("Could not load agent profiles")
+        );
     }
 
     #[test]
@@ -2369,6 +3120,7 @@ mod tests {
                 endpoint: DaemonEndpoint::loopback(42137),
                 tasks: vec![task_in(task, &session)],
                 graph: None,
+                profiles: Ok(Vec::new()),
             },
         );
 
@@ -2393,6 +3145,7 @@ mod tests {
                 endpoint: DaemonEndpoint::loopback(42137),
                 tasks: Vec::new(),
                 graph: Some(Box::new(daemon.snapshot(4, true))),
+                profiles: Ok(Vec::new()),
             },
         );
         let id = agent.to_string();

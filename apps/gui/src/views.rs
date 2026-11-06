@@ -7,7 +7,7 @@ use gpui::*;
 use koteli_graph::GraphScope;
 use koteli_gui::model::{
     ConfirmState, Nav, NoticeTone, TextBlock, Thread, ThreadStatus, ToolState, TranscriptItem,
-    TurnPhase, session_scope, split_text_blocks,
+    TurnPhase, centered_window_start, session_scope, split_text_blocks,
 };
 use koteli_protocol::{ChatConfirmationAction, TaskStateCategory, TaskSummary};
 use koteli_shared::event::{EventLineTone, event_line_tone};
@@ -17,6 +17,8 @@ use crate::app::App;
 use crate::theme;
 
 const CONTENT_MAX_WIDTH: Pixels = px(820.);
+/// Command rows the composer lists before it scrolls to the selection.
+const SLASH_VISIBLE_ROWS: usize = 8;
 /// Lines of tool output shown when a call is expanded.
 const TOOL_PREVIEW_LINES: usize = 60;
 
@@ -350,6 +352,7 @@ impl App {
                             row.child(format!("{} tokens", compact_count(thread.tokens)))
                         })
                         .child(status_chip(thread.status()))
+                        .child(agent_chip(thread.profile.as_deref()))
                         .when_some(session_scope(&thread.id), |row, scope| {
                             row.child(
                                 button("thread-graph", "Graph", ButtonKind::Secondary).on_click(
@@ -383,6 +386,8 @@ impl App {
             ("Esc", "stop a running turn"),
             ("Ctrl N", "new thread"),
             ("Ctrl T", "background tasks"),
+            ("/agent", "switch the agent profile"),
+            ("/help", "show slash commands"),
         ];
         div()
             .flex()
@@ -643,13 +648,24 @@ impl App {
             )
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.send_prompt(window, cx)))
         };
+        let agent = self.model.active_profile(thread);
+        let suggestions = self.command_suggestions.clone();
+        let selected = self
+            .command_selection
+            .min(suggestions.len().saturating_sub(1));
+        let list_start = centered_window_start(suggestions.len(), selected, SLASH_VISIBLE_ROWS);
+        let suggestion_count = suggestions.len();
+        let hidden_rows = suggestion_count > SLASH_VISIBLE_ROWS;
         let hint = if !self.model.is_connected() {
-            "Daemon disconnected; reconnect to send"
+            "Daemon disconnected; reconnect to send".to_string()
         } else if busy {
-            "Esc stops the turn"
+            "Esc stops the turn".to_string()
+        } else if !suggestions.is_empty() {
+            "↑↓ select · Tab complete · Enter run".to_string()
         } else {
-            "Enter to send · Shift Enter for a new line"
+            format!("Agent: {agent} · Enter to send · Shift Enter for a new line")
         };
+        let notice = self.model.composer_notice.clone();
 
         div()
             .flex()
@@ -676,6 +692,89 @@ impl App {
                     } else {
                         theme::BORDER
                     })
+                    .when(!suggestions.is_empty(), |column| {
+                        column.child(
+                            div()
+                                .id("slash-suggestions")
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(theme::BORDER_SUBTLE)
+                                .bg(theme::BG_SIDEBAR)
+                                .overflow_hidden()
+                                .children(
+                                    suggestions
+                                        .into_iter()
+                                        .enumerate()
+                                        .skip(list_start)
+                                        .take(SLASH_VISIBLE_ROWS)
+                                        .map(|(index, suggestion)| {
+                                            let selected = index == selected;
+                                            let input = suggestion.input.clone();
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "slash-{}",
+                                                    suggestion.input
+                                                )))
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap(px(12.))
+                                                .px(px(10.))
+                                                .py(px(6.))
+                                                .cursor_pointer()
+                                                .when(selected, |row| row.bg(theme::BG_ACTIVE))
+                                                .hover(|style| style.bg(theme::BG_HOVER))
+                                                .child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .font_family(theme::MONO_FONT)
+                                                        .text_size(px(12.))
+                                                        .text_color(if selected {
+                                                            theme::ACCENT_BLUE
+                                                        } else {
+                                                            theme::TEXT_PRIMARY
+                                                        })
+                                                        .child(suggestion.input),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w(px(0.))
+                                                        .truncate()
+                                                        .text_size(px(12.))
+                                                        .text_color(theme::TEXT_MUTED)
+                                                        .child(suggestion.description),
+                                                )
+                                                .on_click(cx.listener(
+                                                    move |this, _: &ClickEvent, window, cx| {
+                                                        this.complete_command(
+                                                            input.clone(),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    },
+                                                ))
+                                        }),
+                                )
+                                .when(hidden_rows, |list| {
+                                    list.child(
+                                        div()
+                                            .px(px(10.))
+                                            .py(px(3.))
+                                            .text_size(px(11.))
+                                            .text_color(theme::TEXT_MUTED)
+                                            .child(format!(
+                                                "{} of {} · scroll with ↑↓",
+                                                selected + 1,
+                                                suggestion_count
+                                            )),
+                                    )
+                                }),
+                        )
+                    })
                     .child(
                         div()
                             .id("composer-input")
@@ -683,6 +782,9 @@ impl App {
                             .overflow_y_scroll()
                             .child(self.composer.clone()),
                     )
+                    .when_some(notice, |column, notice| {
+                        column.child(render_composer_notice(&notice))
+                    })
                     .child(
                         div()
                             .flex()
@@ -1415,6 +1517,28 @@ fn status_text(text: String, color: Rgba) -> AnyElement {
         .text_color(color)
         .child(text)
         .into_any_element()
+}
+
+fn agent_chip(profile: Option<&str>) -> impl IntoElement {
+    div()
+        .px(px(6.))
+        .py(px(1.))
+        .rounded(px(5.))
+        .bg(theme::BG_ACTIVE)
+        .text_color(theme::TEXT_SECONDARY)
+        .child(format!("Agent · {}", profile.unwrap_or("default")))
+}
+
+fn render_composer_notice(text: &str) -> impl IntoElement {
+    div()
+        .px(px(10.))
+        .py(px(8.))
+        .rounded(px(6.))
+        .bg(theme::BG_CODE)
+        .text_size(px(12.))
+        .line_height(px(18.))
+        .text_color(theme::TEXT_SECONDARY)
+        .children(text.lines().map(|line| div().child(line.to_string())))
 }
 
 fn status_dot(status: ThreadStatus) -> impl IntoElement {

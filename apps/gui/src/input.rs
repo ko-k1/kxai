@@ -80,8 +80,16 @@ pub enum TextInputEvent {
     Submit,
     /// Escape was pressed.
     Cancel,
-    /// Tab was pressed.
+    /// Tab was pressed and no completion list is open.
     FocusNext,
+    /// Up was pressed while a completion list is open.
+    ListUp,
+    /// Down was pressed while a completion list is open.
+    ListDown,
+    /// Tab accepted the highlighted completion.
+    AcceptCompletion,
+    /// Typing, deleting, pasting, or IME composition changed the text.
+    Changed,
 }
 
 /// Shaped text from the last paint, for hit testing and IME bounds.
@@ -92,11 +100,31 @@ struct LayoutCache {
     bounds: Bounds<Pixels>,
 }
 
+/// A completion-list action a key can request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ListAction {
+    Up,
+    Down,
+    Accept,
+}
+
+impl ListAction {
+    fn event(self) -> TextInputEvent {
+        match self {
+            ListAction::Up => TextInputEvent::ListUp,
+            ListAction::Down => TextInputEvent::ListDown,
+            ListAction::Accept => TextInputEvent::AcceptCompletion,
+        }
+    }
+}
+
 pub struct TextInput {
     focus_handle: FocusHandle,
     content: String,
     placeholder: SharedString,
     multiline: bool,
+    /// WHETHER Up/Down and Tab drive a completion list instead of the caret.
+    list_navigation: bool,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -117,6 +145,7 @@ impl TextInput {
             content: String::new(),
             placeholder: placeholder.into(),
             multiline,
+            list_navigation: false,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -146,6 +175,23 @@ impl TextInput {
         self.set_text(String::new(), cx);
     }
 
+    /// Whether Up/Down and Tab drive a completion list instead of the caret.
+    pub fn set_list_navigation(&mut self, active: bool, cx: &mut Context<Self>) {
+        if self.list_navigation != active {
+            self.list_navigation = active;
+            cx.notify();
+        }
+    }
+
+    /// Emit the control event for `action` while a completion list is open.
+    fn emit_list_action(&self, action: ListAction, cx: &mut Context<Self>) -> bool {
+        if !self.list_navigation {
+            return false;
+        }
+        cx.emit(action.event());
+        true
+    }
+
     fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
             self.move_to(self.previous_boundary(self.cursor_offset()), cx);
@@ -163,11 +209,17 @@ impl TextInput {
     }
 
     fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
+        if self.emit_list_action(ListAction::Up, cx) {
+            return;
+        }
         let target = self.vertical_target(-1).unwrap_or(0);
         self.move_to(target, cx);
     }
 
     fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
+        if self.emit_list_action(ListAction::Down, cx) {
+            return;
+        }
         let target = self.vertical_target(1).unwrap_or(self.content.len());
         self.move_to(target, cx);
     }
@@ -181,11 +233,17 @@ impl TextInput {
     }
 
     fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
+        if self.emit_list_action(ListAction::Up, cx) {
+            return;
+        }
         let target = self.vertical_target(-1).unwrap_or(0);
         self.select_to(target, cx);
     }
 
     fn select_down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
+        if self.emit_list_action(ListAction::Down, cx) {
+            return;
+        }
         let target = self.vertical_target(1).unwrap_or(self.content.len());
         self.select_to(target, cx);
     }
@@ -241,7 +299,9 @@ impl TextInput {
     }
 
     fn focus_next(&mut self, _: &FocusNext, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(TextInputEvent::FocusNext);
+        if !self.emit_list_action(ListAction::Accept, cx) {
+            cx.emit(TextInputEvent::FocusNext);
+        }
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
@@ -501,6 +561,7 @@ impl EntityInputHandler for TextInput {
         self.selection_reversed = false;
         self.marked_range.take();
         cx.notify();
+        cx.emit(TextInputEvent::Changed);
     }
 
     fn replace_and_mark_text_in_range(
@@ -541,6 +602,7 @@ impl EntityInputHandler for TextInput {
                 cursor..cursor
             });
         cx.notify();
+        cx.emit(TextInputEvent::Changed);
     }
 
     fn bounds_for_range(
@@ -861,5 +923,17 @@ impl Render for TextInput {
 impl Focusable for TextInput {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_keys_map_to_their_events() {
+        assert_eq!(ListAction::Up.event(), TextInputEvent::ListUp);
+        assert_eq!(ListAction::Down.event(), TextInputEvent::ListDown);
+        assert_eq!(ListAction::Accept.event(), TextInputEvent::AcceptCompletion);
     }
 }

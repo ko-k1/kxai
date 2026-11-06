@@ -80,6 +80,12 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Slash commands in `koteli-gui`**: the composer runs `/help`, `/agent [name]`, `/new`, `/tasks`,
+  `/graph`, `/retry`, and `/stop`. `/agent` lists the daemon's profiles and switches the current
+  thread, or the next thread when none is open, sending the choice as the turn's `profile`;
+  `/agent default` resets to the daemon default. A busy thread or unknown name is refused visibly.
+  Matching command and profile names appear above the composer as you type; Up/Down move the
+  highlight, Tab completes it, and Esc trims a slash command before stopping a turn.
 - **A commit tells running tasks that read its dependents** (impact analysis, one hop of the code
   graph): a running task whose worker read, unchanged, a file that names a committed `.rs` file
   (`module_graph` dependents), and had not read that file's new version, is told it may be

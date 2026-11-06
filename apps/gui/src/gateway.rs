@@ -5,9 +5,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use koteli_client::{ClientError, DaemonClient, DaemonEndpoint, EventStream};
 use koteli_protocol::{
-    ChatAgentEvent, ChatAgentStartParams, ChatConfirmationAction, ChatSessionDelta,
-    ChatSessionStartResult, EventFrame, EventGapReason, GraphNodeDetail, GraphSnapshotResult,
-    ProtocolErrorCode, SubscribeFilter, TaskSummary,
+    AgentProfileEntry, ChatAgentEvent, ChatAgentStartParams, ChatConfirmationAction,
+    ChatSessionDelta, ChatSessionStartResult, EventFrame, EventGapReason, GraphNodeDetail,
+    GraphSnapshotResult, ProtocolErrorCode, SubscribeFilter, TaskSummary,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::AgentSteer;
@@ -57,6 +57,14 @@ pub trait DaemonGateway: Send + Sync {
     async fn subscribe_events(&self, cursor: u64) -> Result<EventStream, ClientError>;
 
     async fn list_tasks(&self) -> Result<Vec<TaskSummary>, ClientError>;
+
+    /// The daemon's agent profiles, sorted by name.
+    ///
+    /// WHY defaulted: a gateway without this capability serves a daemon that
+    /// cannot name profiles, and chat still runs on its default.
+    async fn agent_profiles(&self) -> Result<Vec<AgentProfileEntry>, ClientError> {
+        Ok(Vec::new())
+    }
 
     async fn cancel_task(&self, task_id: &TaskId) -> Result<(), ClientError>;
 
@@ -156,6 +164,21 @@ impl DaemonGateway for ClientDaemonGateway {
 
     async fn list_tasks(&self) -> Result<Vec<TaskSummary>, ClientError> {
         self.client.lock().await.list_tasks().await
+    }
+
+    async fn agent_profiles(&self) -> Result<Vec<AgentProfileEntry>, ClientError> {
+        let profiles = match self.client.lock().await.get_agent_profiles().await {
+            Ok(profiles) => profiles,
+            // An older daemon cannot name its profiles; the default still runs.
+            Err(ClientError::Daemon {
+                code: Some(ProtocolErrorCode::MethodNotFound),
+                ..
+            }) => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let mut profiles = profiles.into_values().collect::<Vec<_>>();
+        profiles.sort_by(|left, right| left.name.cmp(&right.name));
+        Ok(profiles)
     }
 
     async fn cancel_task(&self, task_id: &TaskId) -> Result<(), ClientError> {
@@ -433,6 +456,41 @@ mod tests {
             .await
             .unwrap();
 
+            let profiles = receive_request(&mut stream).await;
+            assert_eq!(profiles.method, RpcMethod::GetAgentProfiles.as_str());
+            send_frame(
+                &mut stream,
+                &ResponseEnvelope::ok(
+                    profiles.id,
+                    serde_json::json!({
+                        "planner": {
+                            "name": "planner",
+                            "description": "Plan the work",
+                            "provider": "mock",
+                            "model": "mock",
+                            "tool_permissions": {
+                                "write": false,
+                                "read": true,
+                                "bash": false
+                            }
+                        },
+                        "build": {
+                            "name": "build",
+                            "description": "Build the work",
+                            "provider": "mock",
+                            "model": "mock",
+                            "tool_permissions": {
+                                "write": true,
+                                "read": true,
+                                "bash": false
+                            }
+                        }
+                    }),
+                ),
+            )
+            .await
+            .unwrap();
+
             let steer = receive_request(&mut stream).await;
             assert_eq!(steer.method, RpcMethod::AgentSteer.as_str());
             assert_eq!(steer.params["steer"]["action"], "ask");
@@ -455,6 +513,14 @@ mod tests {
             .await
             .unwrap();
         assert!(gateway.list_tasks().await.unwrap().is_empty());
+        let profiles = gateway.agent_profiles().await.unwrap();
+        assert_eq!(
+            profiles
+                .iter()
+                .map(|profile| profile.name.as_str())
+                .collect::<Vec<_>>(),
+            ["build", "planner"]
+        );
         gateway
             .steer_agent(
                 &AgentId::new(),
@@ -466,6 +532,43 @@ mod tests {
             .unwrap();
 
         assert_eq!(gateway.endpoint(), &endpoint);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_daemon_without_agent_profiles_leaves_the_roster_empty() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let status = receive_request(&mut stream).await;
+            assert_eq!(status.method, RpcMethod::DaemonStatus.as_str());
+            send_frame(
+                &mut stream,
+                &ResponseEnvelope::ok(
+                    status.id,
+                    serde_json::json!({
+                        "running_tasks": 0,
+                        "queued_tasks": 0,
+                        "total_events": 0,
+                        "uptime_secs": 0
+                    }),
+                ),
+            )
+            .await
+            .unwrap();
+
+            let profiles = receive_request(&mut stream).await;
+            assert_eq!(profiles.method, RpcMethod::GetAgentProfiles.as_str());
+            let mut response = ResponseEnvelope::err(profiles.id, "method not found");
+            response.error_code = Some(ProtocolErrorCode::MethodNotFound);
+            send_frame(&mut stream, &response).await.unwrap();
+        });
+
+        let gateway = ClientDaemonGateway::connect(&ConnectionTarget::Endpoint(endpoint))
+            .await
+            .unwrap();
+        assert!(gateway.agent_profiles().await.unwrap().is_empty());
         server.await.unwrap();
     }
 
