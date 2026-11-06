@@ -14,7 +14,10 @@ use koteli_gui::gateway::{
     AGENT_EVENT_CAPACITY, ClientDaemonGateway, DaemonGateway, EVENT_FORWARD_CAPACITY, GatewayEvent,
     GraphHistory, forward_events,
 };
-use koteli_gui::model::{Action, ConnectionTarget, Effect, GuiModel, Nav, ThreadId, reduce};
+use koteli_gui::model::{
+    Action, CommandSuggestion, ConnectionTarget, Effect, GuiModel, Nav, ThreadId, is_slash_input,
+    parse_slash_command, reduce, step_command_selection,
+};
 
 actions!(koteli, [NewThread, ShowTasks, FocusComposer]);
 
@@ -92,6 +95,10 @@ pub struct App {
     connection_generation: u64,
     pub(crate) focus_handle: FocusHandle,
     pub(crate) composer: Entity<TextInput>,
+    /// Command and profile rows the composer currently lists, in order.
+    pub(crate) command_suggestions: Vec<CommandSuggestion>,
+    /// The highlighted row in `command_suggestions`.
+    pub(crate) command_selection: usize,
     pub(crate) manual_port: Entity<TextInput>,
     pub(crate) manual_path: Entity<TextInput>,
     pub(crate) transcript_scroll: ScrollHandle,
@@ -119,8 +126,12 @@ impl App {
                 window,
                 |this, _, event, window, cx| match event {
                     TextInputEvent::Submit => this.send_prompt(window, cx),
-                    TextInputEvent::Cancel => this.stop_turn(cx),
+                    TextInputEvent::Cancel => this.cancel_composer(cx),
                     TextInputEvent::FocusNext => {}
+                    TextInputEvent::ListUp => this.move_command_selection(false, cx),
+                    TextInputEvent::ListDown => this.move_command_selection(true, cx),
+                    TextInputEvent::AcceptCompletion => this.accept_command_completion(window, cx),
+                    TextInputEvent::Changed => this.refresh_command_state(cx),
                 },
             ),
             cx.subscribe_in(
@@ -130,6 +141,10 @@ impl App {
                     TextInputEvent::Submit => this.connect_manual(cx),
                     TextInputEvent::Cancel => this.close_manual_dialog(cx),
                     TextInputEvent::FocusNext => this.manual_path.focus_handle(cx).focus(window),
+                    TextInputEvent::ListUp
+                    | TextInputEvent::ListDown
+                    | TextInputEvent::AcceptCompletion
+                    | TextInputEvent::Changed => {}
                 },
             ),
             cx.subscribe_in(
@@ -139,6 +154,10 @@ impl App {
                     TextInputEvent::Submit => this.connect_manual(cx),
                     TextInputEvent::Cancel => this.close_manual_dialog(cx),
                     TextInputEvent::FocusNext => this.manual_port.focus_handle(cx).focus(window),
+                    TextInputEvent::ListUp
+                    | TextInputEvent::ListDown
+                    | TextInputEvent::AcceptCompletion
+                    | TextInputEvent::Changed => {}
                 },
             ),
             cx.subscribe_in(
@@ -149,6 +168,10 @@ impl App {
                     TextInputEvent::Cancel | TextInputEvent::FocusNext => {
                         this.graph_focus.focus(window)
                     }
+                    TextInputEvent::ListUp
+                    | TextInputEvent::ListDown
+                    | TextInputEvent::AcceptCompletion
+                    | TextInputEvent::Changed => {}
                 },
             ),
         ];
@@ -162,6 +185,8 @@ impl App {
             connection_generation: 0,
             focus_handle: cx.focus_handle(),
             composer,
+            command_suggestions: Vec::new(),
+            command_selection: 0,
             manual_port,
             manual_path,
             transcript_scroll: ScrollHandle::new(),
@@ -229,6 +254,21 @@ impl App {
         if text.trim().is_empty() {
             return;
         }
+        if parse_slash_command(&text).is_some() {
+            let previous = self.model.nav.clone();
+            self.dispatch(Action::RunCommand { input: text }, cx);
+            self.composer.update(cx, |composer, cx| composer.clear(cx));
+            self.refresh_command_state(cx);
+            if self.model.nav != previous {
+                if matches!(self.model.nav, Nav::Chat(_)) {
+                    self.transcript_scroll.scroll_to_bottom();
+                }
+                self.focus_current_view(window, cx);
+            } else {
+                self.composer.focus_handle(cx).focus(window);
+            }
+            return;
+        }
         let new_thread_id = self.fresh_thread_id();
         if self.dispatch(
             Action::SendPrompt {
@@ -238,9 +278,88 @@ impl App {
             cx,
         ) {
             self.composer.update(cx, |composer, cx| composer.clear(cx));
+            self.refresh_command_state(cx);
             self.transcript_scroll.scroll_to_bottom();
         }
         self.composer.focus_handle(cx).focus(window);
+    }
+
+    /// Put a suggested command in the composer and keep typing there.
+    pub(crate) fn complete_command(
+        &mut self,
+        input: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composer
+            .update(cx, |composer, cx| composer.set_text(input, cx));
+        self.refresh_command_state(cx);
+        self.composer.focus_handle(cx).focus(window);
+    }
+
+    /// Rebuild the composer's suggestion list and point it at the first row.
+    fn refresh_command_state(&mut self, cx: &mut Context<Self>) {
+        let suggestions = self
+            .model
+            .command_suggestions(self.composer.read(cx).text());
+        let list_active = !suggestions.is_empty();
+        self.command_suggestions = suggestions;
+        self.command_selection = 0;
+        self.composer.update(cx, |composer, cx| {
+            composer.set_list_navigation(list_active, cx)
+        });
+        cx.notify();
+    }
+
+    /// Move the highlighted command row, wrapping at both ends.
+    fn move_command_selection(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if self.command_suggestions.is_empty() {
+            return;
+        }
+        self.command_selection = step_command_selection(
+            self.command_selection,
+            self.command_suggestions.len(),
+            forward,
+        );
+        cx.notify();
+    }
+
+    /// Put the highlighted command row in the composer.
+    fn accept_command_completion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(suggestion) = self
+            .command_suggestions
+            .get(self.command_selection)
+            .cloned()
+        else {
+            return;
+        };
+        self.complete_command(suggestion.input, window, cx);
+    }
+
+    /// Escape trims a slash command first, as in the TUI; otherwise it stops
+    /// the running turn.
+    fn cancel_composer(&mut self, cx: &mut Context<Self>) {
+        let text = self.composer.read(cx).text().to_string();
+        if !is_slash_input(&text) {
+            self.stop_turn(cx);
+            return;
+        }
+        if text.trim().len() > 1 {
+            self.composer
+                .update(cx, |composer, cx| composer.set_text("/", cx));
+        } else {
+            self.composer.update(cx, |composer, cx| composer.clear(cx));
+        }
+        self.refresh_command_state(cx);
+    }
+
+    /// Focus the view the current navigation shows.
+    fn focus_current_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.model.nav {
+            Nav::Chat(_) => self.composer.focus_handle(cx).focus(window),
+            Nav::Graph(_) => self.graph_focus.focus(window),
+            Nav::TaskList | Nav::TaskDetail(_) => self.focus_handle.focus(window),
+        }
     }
 
     pub fn stop_turn(&mut self, cx: &mut Context<Self>) {
@@ -342,6 +461,7 @@ impl App {
             _ => false,
         };
         let pane = self.model.graph_pane.clone();
+        let profiles_changed = matches!(&action, Action::Connected { .. });
         let effects = reduce(&mut self.model, action);
         // WHY: a draft is for the worker it was written to.
         if self.model.graph_pane != pane {
@@ -358,6 +478,10 @@ impl App {
         let produced = !effects.is_empty();
         for effect in effects {
             self.execute(effect, cx);
+        }
+        // A newly connected daemon can name profiles the composer suggests.
+        if profiles_changed {
+            self.refresh_command_state(cx);
         }
         cx.notify();
         produced
@@ -540,6 +664,12 @@ impl App {
                     return;
                 }
             };
+            // WHY not fatal: chat still works with the default profile when a
+            // daemon cannot name its profiles.
+            let profiles = gateway.agent_profiles().await.map_err(|error| {
+                error!("GUI agent profile refresh failed: {error}");
+                error.to_string()
+            });
 
             let endpoint = gateway.endpoint().clone();
             let (event_tx, mut event_rx) = mpsc::channel(EVENT_FORWARD_CAPACITY);
@@ -563,6 +693,7 @@ impl App {
                         endpoint,
                         tasks,
                         graph,
+                        profiles,
                     },
                     cx,
                 );
