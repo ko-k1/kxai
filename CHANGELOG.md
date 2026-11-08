@@ -32,6 +32,8 @@
   last call out of its usage and cost (and a chat turn out of its log line).
 
 ### Changed
+- **A bash call's output uses the code background**: the command block now shares a fenced code
+  block's background and keeps its success or error accent bar; other tool output is unchanged.
 - **A retry after stale reads continues the attempt**: when a task's change failed only
   `reads_unchanged`, the runtime keeps the worker's checkpoint and builds the next attempt with
   `BehaviorFactory::continue_behavior` (by default a fresh one). The daemon's factory resumes the
