@@ -130,6 +130,31 @@ impl Repository for FilesystemRepository {
         Ok(snapshot)
     }
 
+    async fn empty_snapshot(&self) -> Result<RepoSnapshot, RepoError> {
+        let _guard = self.mutation_lock.read().await;
+        let (snapshot_id, tree_id) = self.snapshot_store.empty_snapshot(&self.base_path).await?;
+        let snapshot = RepoSnapshot {
+            id: snapshot_id,
+            parent: None,
+            files: HashMap::new(),
+        };
+
+        self.snapshots
+            .lock()
+            .map_err(poisoned("snapshot"))?
+            .insert(snapshot.id, snapshot.clone());
+        self.snapshot_tree_map
+            .lock()
+            .map_err(poisoned("snapshot tree"))?
+            .insert(snapshot.id, tree_id);
+        self.snapshot_scopes
+            .lock()
+            .map_err(poisoned("snapshot scope"))?
+            .insert(snapshot.id, Vec::new());
+
+        Ok(snapshot)
+    }
+
     async fn propose_change(&self, mut proposal: ChangeProposal) -> Result<(), RepoError> {
         let _guard = self.mutation_lock.read().await;
         let workspace = WorkspaceView::try_new(proposal.changes)?;

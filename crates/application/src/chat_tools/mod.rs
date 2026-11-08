@@ -84,6 +84,8 @@ pub(crate) struct TurnWorkspace {
     tools: Vec<Arc<dyn Tool>>,
     overlay: Arc<WorkspaceRepository>,
     policy: Arc<AgentIgnorePolicy>,
+    /// Whether this turn can stage writes. A read-only turn takes no snapshot.
+    writable: bool,
     /// The executor behind this turn's `bash`, when the turn has one.
     shell: Option<Arc<WorkspaceExecutor>>,
 }
@@ -118,11 +120,14 @@ impl TurnWorkspace {
     }
 
     fn seal(self, undo: Option<UndoTarget>) -> AgentToolRuntime {
-        let workspace_transaction = Arc::new(WorkspaceTurnTransaction::new(
-            self.overlay.clone(),
-            TaskId::new(),
-            AgentId::new(),
-        ));
+        let workspace_transaction =
+            WorkspaceTurnTransaction::new(self.overlay.clone(), TaskId::new(), AgentId::new());
+        let workspace_transaction = if self.writable {
+            workspace_transaction
+        } else {
+            workspace_transaction.without_begin_snapshot()
+        };
+        let workspace_transaction = Arc::new(workspace_transaction);
         let transaction = Arc::new(ReloadingTransaction {
             policy: self.policy,
             inner: workspace_transaction,
@@ -318,6 +323,7 @@ pub(crate) fn turn_workspace(
         tools,
         overlay: workspace,
         policy,
+        writable: permissions.write,
         shell: shell.map(Arc::new),
     })
 }

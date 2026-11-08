@@ -119,6 +119,25 @@ impl Repository for InMemoryRepository {
         })
     }
 
+    async fn empty_snapshot(&self) -> Result<RepoSnapshot, RepoError> {
+        let snapshot = RepoSnapshot {
+            id: SnapshotId::new(),
+            parent: None,
+            files: HashMap::new(),
+        };
+        self.snapshots
+            .write()
+            .map_err(poisoned("snapshot store"))?
+            .insert(
+                snapshot.id,
+                StoredSnapshot {
+                    files: HashMap::new(),
+                    scope: Vec::new(),
+                },
+            );
+        Ok(snapshot)
+    }
+
     async fn propose_change(&self, mut proposal: ChangeProposal) -> Result<(), RepoError> {
         let workspace = WorkspaceView::try_new(proposal.changes)?;
         proposal.changes = workspace.changes().to_vec();

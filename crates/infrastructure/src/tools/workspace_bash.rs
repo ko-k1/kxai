@@ -44,6 +44,16 @@ enum WorkspaceShellRunner {
     UntrustedHost,
 }
 
+/// A finished command and any staging problems.
+///
+/// WHY: a command can succeed while a build artifact disappears before it is
+/// staged. The model still needs the command's output, so the two are reported
+/// together instead of replacing the output with a staging error.
+pub struct Executed {
+    pub output: ProcessOutput,
+    pub staging_warnings: Vec<String>,
+}
+
 impl WorkspaceBash {
     pub fn new(
         workspace: Arc<WorkspaceRepository>,
@@ -104,8 +114,10 @@ impl WorkspaceExecutor {
         workdir: Option<&Path>,
         timeout: Duration,
     ) -> Result<ProcessOutput, String> {
-        self.execute_with_sink(invocation, workdir, timeout, None)
-            .await
+        let executed = self
+            .execute_with_staging(invocation, workdir, timeout, None)
+            .await?;
+        Self::output_or_staging_error(executed)
     }
 
     /// [`Self::execute`], reporting output to `sink` while it runs.
@@ -116,17 +128,23 @@ impl WorkspaceExecutor {
         timeout: Duration,
         sink: &dyn ToolOutputSink,
     ) -> Result<ProcessOutput, String> {
-        self.execute_with_sink(invocation, workdir, timeout, Some(sink))
-            .await
+        let executed = self
+            .execute_with_staging(invocation, workdir, timeout, Some(sink))
+            .await?;
+        Self::output_or_staging_error(executed)
     }
 
-    async fn execute_with_sink(
+    /// Run and return the command output together with any staging problems.
+    ///
+    /// The model-facing `bash` tool uses this so a successful command's output
+    /// is not lost when an ignored build artifact vanishes during reconcile.
+    pub async fn execute_with_staging(
         &self,
         invocation: Invocation,
         workdir: Option<&Path>,
         timeout: Duration,
         sink: Option<&dyn ToolOutputSink>,
-    ) -> Result<ProcessOutput, String> {
+    ) -> Result<Executed, String> {
         let materialization = tempfile::tempdir().map_err(|error| error.to_string())?;
         let baseline = self.materialize(materialization.path()).await?;
         let output = match (&self.runner, invocation) {
@@ -174,10 +192,28 @@ impl WorkspaceExecutor {
             }
         }
         .map_err(|error| error.to_string())?;
-        self.reconcile(materialization.path(), baseline)
-            .await
-            .map_err(|error| format!("failed to stage sandbox changes: {error}"))?;
-        Ok(output)
+        let staging_warnings = match self.reconcile(materialization.path(), baseline).await {
+            Ok(warnings) => warnings,
+            Err(error) => vec![format!("failed to stage sandbox changes: {error}")],
+        };
+        Ok(Executed {
+            output,
+            staging_warnings,
+        })
+    }
+
+    fn output_or_staging_error(executed: Executed) -> Result<ProcessOutput, String> {
+        if executed.staging_warnings.is_empty() {
+            return Ok(executed.output);
+        }
+        let details = executed.staging_warnings.join("; ");
+        // WHY: a reconcile error already carries this prefix; disappearances
+        // and link warnings do not, so add it only when it is missing.
+        if details.starts_with("failed to stage sandbox changes:") {
+            Err(details)
+        } else {
+            Err(format!("failed to stage sandbox changes: {details}"))
+        }
     }
 
     async fn materialize(&self, root: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>, String> {
@@ -214,24 +250,61 @@ impl WorkspaceExecutor {
         &self,
         root: &Path,
         baseline: BTreeMap<PathBuf, Vec<u8>>,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<String>, String> {
         let current_paths = walk_files(root)?;
+        let mut warnings = Vec::new();
+        let mut vanished = BTreeSet::new();
         let mut current = BTreeMap::new();
         for path in current_paths {
             if !self.policy.allows(&path, false) {
                 continue;
             }
-            let content = tokio::fs::read(root.join(&path))
-                .await
-                .map_err(|error| error.to_string())?;
-            current.insert(path, content);
+            match tokio::fs::read(root.join(&path)).await {
+                Ok(content) => {
+                    current.insert(path, content);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    // WHY: build tools create and remove fingerprint/lock files
+                    // while a command runs. A vanished artifact is not a source
+                    // change and must not turn the whole command into an error.
+                    warnings.push(format!(
+                        "{} disappeared before it could be staged",
+                        path.display()
+                    ));
+                    vanished.insert(path);
+                }
+                Err(error) => {
+                    return Err(format!("reading {}: {error}", path.display()));
+                }
+            }
         }
 
         let paths: BTreeSet<_> = baseline.keys().chain(current.keys()).cloned().collect();
+        let mut warned_links = BTreeSet::new();
         for path in paths {
             let before = baseline.get(&path);
             let after = current.get(&path);
             if before == after {
+                continue;
+            }
+            // WHY: a file that disappeared between the walk and the read is a
+            // race, not a deletion the command completed; do not stage it.
+            if vanished.contains(&path) {
+                continue;
+            }
+            // WHY: a command that replaces a tracked file or directory with a
+            // symlink must not stage a deletion. The link is not followed, so
+            // the original stays in the overlay and the warning says why.
+            if after.is_none()
+                && let Some(link) = symlink_ancestor(root, &path)
+            {
+                let relative = link.strip_prefix(root).unwrap_or(&link);
+                if warned_links.insert(relative.to_path_buf()) {
+                    warnings.push(format!(
+                        "{} is a symlink and was not staged",
+                        relative.display()
+                    ));
+                }
                 continue;
             }
             // WHY: the command changed the copy it was given, so its change is
@@ -248,7 +321,7 @@ impl WorkspaceExecutor {
             }
             .map_err(|error| error.to_string())?;
         }
-        Ok(())
+        Ok(warnings)
     }
 }
 
@@ -310,28 +383,29 @@ impl WorkspaceBash {
                 .min(120),
         );
         let workdir = args.get("workdir").and_then(Value::as_str).map(Path::new);
-        let executed = match output {
-            Some(sink) => {
-                self.executor
-                    .execute_streaming(
-                        Invocation::Shell(command.to_owned()),
-                        workdir,
-                        timeout,
-                        sink,
-                    )
-                    .await
-            }
-            None => {
-                self.executor
-                    .execute(Invocation::Shell(command.to_owned()), workdir, timeout)
-                    .await
-            }
-        };
-        let output = match executed {
-            Ok(output) => output,
+        let executed = self
+            .executor
+            .execute_with_staging(
+                Invocation::Shell(command.to_owned()),
+                workdir,
+                timeout,
+                output,
+            )
+            .await;
+        let executed = match executed {
+            Ok(executed) => executed,
             Err(error) => return ToolResult::Error(error),
         };
-        ToolResult::Text(render_process_output(&output))
+        let mut text = render_process_output(&executed.output);
+        if !executed.staging_warnings.is_empty() {
+            text.push_str("\n\nstaging warnings:");
+            for warning in &executed.staging_warnings {
+                text.push_str("\n- ");
+                text.push_str(warning);
+            }
+            text.push_str("\nSome changes were not staged for the turn.");
+        }
+        ToolResult::Text(text)
     }
 }
 
@@ -399,18 +473,48 @@ fn segment_requires_confirmation(segment: &str) -> bool {
     }
 }
 
+/// The first component of `path` under `root` that is a symlink, if any.
+///
+/// WHY check each prefix: `symlink_metadata` does not follow the final
+/// component, but it would follow a symlinked parent. Walking prefixes in
+/// order stops at the link before touching anything outside the sandbox.
+fn symlink_ancestor(root: &Path, path: &Path) -> Option<PathBuf> {
+    let mut current = root.to_path_buf();
+    for component in path.components() {
+        current.push(component);
+        match std::fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() => return Some(current),
+            Ok(_) => {}
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
 fn walk_files(root: &Path) -> Result<Vec<PathBuf>, String> {
     fn visit(root: &Path, directory: &Path, paths: &mut Vec<PathBuf>) -> Result<(), String> {
-        let entries = std::fs::read_dir(directory)
-            .map_err(|error| format!("read_dir {}: {error}", directory.display()))?;
+        let entries = match std::fs::read_dir(directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(format!("read_dir {}: {error}", directory.display())),
+        };
         for entry in entries {
             let entry = entry.map_err(|error| error.to_string())?;
-            let metadata = entry
-                .metadata()
-                .map_err(|error| format!("metadata {}: {error}", entry.path().display()))?;
-            if metadata.is_dir() {
+            let file_type = match entry.file_type() {
+                Ok(file_type) => file_type,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(format!("file_type {}: {error}", entry.path().display()));
+                }
+            };
+            // WHY: a command can create a link out of the sandbox. Following it
+            // would read (and stage) a file outside the workspace.
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
                 visit(root, &entry.path(), paths)?;
-            } else if metadata.is_file() {
+            } else if file_type.is_file() {
                 paths.push(
                     entry
                         .path()
@@ -474,6 +578,155 @@ mod tests {
         assert!(
             !root.path().join("copy.txt").exists(),
             "the project is untouched"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn ignored_build_output_is_not_staged() {
+        let (_root, workspace, bash) = host_bash();
+
+        let result = bash
+            .call(json!({
+                "command": "mkdir -p target/debug && printf x > target/debug/out && echo ok"
+            }))
+            .await;
+
+        assert!(matches!(result, ToolResult::Text(_)), "{result:?}");
+        assert!(
+            !workspace
+                .exists(Path::new("target/debug/out"))
+                .await
+                .unwrap(),
+            "build output must not enter the turn overlay"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn ignored_secret_files_are_not_staged() {
+        let (_root, workspace, bash) = host_bash();
+
+        let result = bash
+            .call(json!({ "command": "printf 'SECRET=1' > .env; echo ok" }))
+            .await;
+
+        assert!(matches!(result, ToolResult::Text(_)), "{result:?}");
+        assert!(
+            !workspace.exists(Path::new(".env")).await.unwrap(),
+            "a command-created .env must stay out of the overlay"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_created_symlink_is_not_followed_or_staged() {
+        let (_root, workspace, bash) = host_bash();
+
+        let result = bash
+            .call(json!({ "command": "ln -s /etc/passwd leak; echo ok" }))
+            .await;
+
+        assert!(matches!(result, ToolResult::Text(_)), "{result:?}");
+        assert!(
+            !workspace.exists(Path::new("leak")).await.unwrap(),
+            "a link out of the sandbox must not become a staged file"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_symlink_replacing_a_file_does_not_stage_a_deletion() {
+        let (root, workspace, bash) = host_bash();
+        std::fs::write(root.path().join("a.txt"), b"a").unwrap();
+
+        let result = bash
+            .call(json!({ "command": "ln -sf /etc/passwd a.txt; echo ok" }))
+            .await;
+
+        let ToolResult::Text(text) = result else {
+            panic!("the command output must survive: {result:?}");
+        };
+        assert!(
+            text.contains("a.txt is a symlink and was not staged"),
+            "{text}"
+        );
+        assert_eq!(
+            workspace.read_file(Path::new("a.txt")).await.unwrap(),
+            b"a",
+            "the original file must stay in the overlay"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_symlink_replacing_a_directory_does_not_stage_deletions() {
+        let (root, workspace, bash) = host_bash();
+        std::fs::create_dir_all(root.path().join("dir")).unwrap();
+        std::fs::write(root.path().join("dir/file.txt"), b"kept").unwrap();
+
+        let result = bash
+            .call(json!({ "command": "rm -r dir; ln -s /etc dir; echo ok" }))
+            .await;
+
+        let ToolResult::Text(text) = result else {
+            panic!("the command output must survive: {result:?}");
+        };
+        assert!(
+            text.contains("dir is a symlink and was not staged"),
+            "{text}"
+        );
+        assert_eq!(
+            workspace
+                .read_file(Path::new("dir/file.txt"))
+                .await
+                .unwrap(),
+            b"kept",
+            "the original file must stay in the overlay"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn execute_reports_the_staging_error_once() {
+        let (_root, _workspace, bash) = host_bash();
+
+        let error = bash
+            .executor
+            .execute(
+                Invocation::Shell("printf x > blocked.txt; chmod 000 blocked.txt".into()),
+                None,
+                Duration::from_secs(10),
+            )
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            error.matches("failed to stage sandbox changes").count(),
+            1,
+            "{error}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_staging_failure_keeps_the_command_output() {
+        let (_root, _workspace, bash) = host_bash();
+
+        let result = bash
+            .call(json!({
+                "command": "printf x > blocked.txt; chmod 000 blocked.txt; printf 'hello\\n'"
+            }))
+            .await;
+
+        let ToolResult::Text(text) = result else {
+            panic!("the command output must survive a staging failure: {result:?}");
+        };
+        assert!(text.contains("stdout:\nhello"), "{text}");
+        assert!(text.contains("staging warnings:"), "{text}");
+        assert!(
+            text.contains("Permission denied") || text.contains("permission denied"),
+            "{text}"
         );
     }
 

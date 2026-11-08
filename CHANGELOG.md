@@ -18,6 +18,15 @@
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **Ignored files no longer enter a turn snapshot or a shell sandbox**: the documented default
+  agent-ignore policy now applies even before a project has an `.agentignore`, and snapshot and
+  `bash` materialization filter paths before reading their contents. `.git/`, `.koteli/`, `target/`,
+  `node_modules/`, `.claude/`, `.direnv/`, local secrets and build output are never read, hashed,
+  stored or staged; a read-only chat turn takes no snapshot at all.
+- **A command keeps its output when staging is incomplete**: a build artifact that vanishes during
+  reconcile, an ignored path, or a command-created symlink (including one that replaces a tracked
+  file or directory) now produces a staging warning beside the command output instead of replacing
+  it with `failed to stage sandbox changes`; a replacement link cannot stage a deletion.
 - **The call that passes a token limit is recorded**: the tool loop returned its token-limit error
   before handing the answer to its observer, so an attempt stopped by its token budget left that
   last call out of its usage and cost (and a chat turn out of its log line).

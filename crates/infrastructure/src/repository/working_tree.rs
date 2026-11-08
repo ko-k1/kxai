@@ -188,6 +188,19 @@ impl Repository for WorkingTreeRepository {
         Ok(snapshot)
     }
 
+    async fn empty_snapshot(&self) -> Result<RepoSnapshot, RepoError> {
+        let snapshot = RepoSnapshot {
+            id: SnapshotId::new(),
+            parent: None,
+            files: HashMap::new(),
+        };
+        self.snapshots
+            .write()
+            .map_err(poisoned("snapshot"))?
+            .insert(snapshot.id, snapshot.clone());
+        Ok(snapshot)
+    }
+
     async fn propose_change(&self, proposal: ChangeProposal) -> Result<(), RepoError> {
         self.proposals
             .write()

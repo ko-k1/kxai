@@ -63,8 +63,11 @@ overwriting one entry.
 deletions, and glob merges base and staged paths while removing tombstones.
 The overlay records the original Blake3 hash on first mutation.
 
-`WorkspaceTurnTransaction` clears and snapshots the overlay at turn start,
-extracts deterministic create/modify/delete changes on normal completion, and
+`WorkspaceTurnTransaction` clears the overlay at turn start. A writable turn
+snapshots the policy-allowed project files; a read-only turn takes no snapshot
+and fails its commit closed if it somehow stages a change. Ignored files,
+`.git/`, and `.koteli/` are never read into the snapshot store. The transaction
+extracts deterministic create/modify/delete changes on normal completion and
 feeds them into the existing proposal/commit transaction. Provider failure,
 turn-limit failure, or interruption discards staged state. Optimistic conflicts
 are reported by logical path and leave the project unchanged.
