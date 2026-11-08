@@ -220,3 +220,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-08 | task | Committed and pushed the bash live-output block work with its plan, docs, and changelog | used: improve-agents, verify-change | helped: - | misled: - | changed: -
 - 2026-11-08 | task | fix: ignored files stay out of turn snapshots and shell staging; gate 10/10, read-only turn 1.8 s with 0 store bytes, bash 191 ms, no ignored paths in the 619-entry tree | used: L1, L13, improve-agents, plan-change, rules/architecture, rules/docs, rules/git, rules/rust, verify-change | helped: L1, L13, plan-change, verify-change | misled: - | changed: L23
 - 2026-11-08 | review | approve lesson L23 | used: - | helped: - | misled: - | changed: L23
+- 2026-11-08 | task | fix(tui): a bash call's output sits on the code background; focused render test and gate 10/10 | used: improve-agents, verify-change | helped: verify-change | misled: - | changed: -
