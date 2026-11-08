@@ -63,4 +63,5 @@ Lessons agents proposed through [improve-agents](.agents/skills/improve-agents/S
 - L13: Stop test processes by the PID saved at launch ($!), never pkill -f with a pattern that also appears in the same command line: it matches the invoking shell and kills it.
 - L14: Before planning a change to which agent behavior runs a task, read that behavior's build-time shape checks (validate_task_shape in worker/context.rs, CoordinatorBuildError): they encode the old routing and refuse the new shape.
 - L21: Test koteli-gui key routing with small pure helpers: instantiating App under cfg(test) overflows rustc's stack even after raising recursion_limit.
+- L22: Do not begin an improve-agents journal outcome with the word Bash: scripts/check_agent_files.py reads the separator before it as a pipe into an interpreter and fails the gate.
 <!-- learned:end -->
