@@ -16,8 +16,6 @@
 //! The typed line never enters the conversation history, session replay, or
 //! logs: only the command's own terminal echo and output are its result.
 
-#[cfg(not(unix))]
-use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,7 +37,10 @@ use crate::process::{MAX_PROCESS_STREAM_BYTES, ProcessError, ProcessOutput};
 /// sender) no more input is sent.
 ///
 /// Returns the command's merged terminal output as stdout and its exit code.
-/// A timeout kills the process; `-1` is reported when the timeout fired.
+/// Because a PTY merges stdout and stderr into a single stream, `stderr` is
+/// always empty; all output (including error-stream writes) appears in
+/// `stdout`. A timeout kills the process; `-1` is reported when the timeout
+/// fired.
 #[cfg(unix)]
 pub(crate) async fn run_shell_interactive_streaming(
     command: String,
@@ -91,7 +92,6 @@ fn run_pty_blocking(
             "failed to spawn command in pseudo-terminal: {error}"
         ))
     })?;
-    let _process_killer = child.clone_killer();
     // The slave side moves into the child; close our copy so the master sees
     // EOF once the last process holding the slave exits.
     drop(pair.slave);
@@ -159,14 +159,24 @@ fn run_pty_blocking(
         }
     };
 
-    // Stop accepting input, then drain the PTY to EOF so nothing is lost.
+    // Stop accepting input, then drain the PTY for a bounded grace period so
+    // nothing is lost. A background grandchild that inherited the PTY slave
+    // keeps it open after the child exits, so `read()` may never return EOF;
+    // joining without a bound would hang the tool call forever.
     running.store(false, Ordering::Release);
     let _ = input_thread.join();
-    let _ = output_thread.join();
+    let drain_deadline = Instant::now() + OUTPUT_DRAIN_GRACE;
+    while !output_thread.is_finished() {
+        if Instant::now() >= drain_deadline {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
 
-    let stdout = Arc::try_unwrap(stdout_bytes)
-        .map(|mutex| mutex.into_inner().unwrap_or_default())
-        .unwrap_or_default();
+    let stdout = stdout_bytes
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
 
     Ok(ProcessOutput {
         exit_code,
@@ -175,13 +185,19 @@ fn run_pty_blocking(
     })
 }
 
+/// How long output is still drained after the child exits.
+///
+/// WHY bounded: pipes held open by a background grandchild never reach EOF;
+/// output written before the exit is normally already buffered in the PTY.
+const OUTPUT_DRAIN_GRACE: Duration = Duration::from_millis(500);
+
 /// Non-unix platforms: PTY-based interactive input is not yet implemented.
 #[cfg(not(unix))]
 pub(crate) async fn run_shell_interactive_streaming(
-    _command: &str,
-    _workdir: Option<&Path>,
+    _command: String,
+    _workdir: Option<PathBuf>,
     _timeout: Duration,
-    _sink: &dyn ToolOutputSink,
+    _sink: Arc<dyn ToolOutputSink>,
     _input_rx: std::sync::mpsc::Receiver<String>,
 ) -> Result<ProcessOutput, ProcessError> {
     Err(ProcessError::Io(
