@@ -46,6 +46,8 @@ pub enum RpcMethod {
     ChatAgentStart,
     /// Answer one confirmation request parked by a daemon agent turn.
     ChatAgentConfirm,
+    /// Deliver one line of input to a running interactive `bash` call.
+    ChatAgentInput,
     /// Take back the file changes of a conversation's last turn.
     ChatAgentUndo,
     /// Fetch a coherent daemon status snapshot.
@@ -88,6 +90,7 @@ impl RpcMethod {
             Self::ChatSessionCancel => "chat_session.cancel",
             Self::ChatAgentStart => "chat_agent.start",
             Self::ChatAgentConfirm => "chat_agent.confirm",
+            Self::ChatAgentInput => "chat_agent.input",
             Self::ChatAgentUndo => "chat_agent.undo",
             Self::DaemonStatus => "daemon_status",
             Self::WorkspaceOpen => "workspace.open",
@@ -152,6 +155,7 @@ impl FromStr for RpcMethod {
             "chat_session.cancel" => Ok(Self::ChatSessionCancel),
             "chat_agent.start" => Ok(Self::ChatAgentStart),
             "chat_agent.confirm" => Ok(Self::ChatAgentConfirm),
+            "chat_agent.input" => Ok(Self::ChatAgentInput),
             "chat_agent.undo" => Ok(Self::ChatAgentUndo),
             "daemon_status" => Ok(Self::DaemonStatus),
             "workspace.open" => Ok(Self::WorkspaceOpen),

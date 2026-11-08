@@ -92,6 +92,21 @@ fn chat_input_lines(
     thinking_wave_phase: f64,
     width: usize,
 ) -> Vec<Line<'static>> {
+    // While the user answers an interactive `bash` prompt, the composer shows
+    // the ephemeral input buffer instead of the chat draft.
+    if chat.interactive_call_id.is_some() {
+        let display = if chat.interactive_masked {
+            "•".repeat(chat.interactive_buffer.chars().count())
+        } else {
+            chat.interactive_buffer.clone()
+        };
+        let line = if display.is_empty() {
+            Line::from("")
+        } else {
+            Line::from(Span::raw(display))
+        };
+        return wrap_line_raw(&line, width);
+    }
     if !chat.agent_busy {
         if chat.input.is_empty() {
             return vec![Line::from("")];
@@ -1227,8 +1242,12 @@ pub(super) fn render_input_with_focus(
     } else {
         agent_color
     };
-    let title_text = chat.current_agent.name();
-    let title_label = if chat.model_name.is_empty() {
+    let title_text = if chat.interactive_call_id.is_some() {
+        "bash input".to_string()
+    } else {
+        chat.current_agent.name().to_string()
+    };
+    let title_label = if chat.model_name.is_empty() || chat.interactive_call_id.is_some() {
         title_text.to_string()
     } else {
         format!("{title_text} ({})", chat.model_name)
@@ -1250,8 +1269,9 @@ pub(super) fn render_input_with_focus(
         area,
     );
 
-    if focused && !(chat.agent_busy && chat.input.is_empty()) {
-        let prefix_chars = if chat.agent_busy {
+    let interactive_active = chat.interactive_call_id.is_some();
+    if focused && !(chat.agent_busy && chat.input.is_empty() && !interactive_active) {
+        let prefix_chars = if chat.agent_busy && !interactive_active {
             chat.thinking_anim
                 .as_ref()
                 .map(|a| a.current().chars().count())
@@ -1260,11 +1280,14 @@ pub(super) fn render_input_with_focus(
         } else {
             0
         };
-        let visible_cursor = chat.input[..chat.cursor]
-            .chars()
-            .filter(|&c| c != '\n')
-            .count()
-            + prefix_chars;
+        let visible_cursor = if interactive_active {
+            chat.interactive_buffer.chars().count()
+        } else {
+            chat.input[..chat.cursor]
+                .chars()
+                .filter(|&c| c != '\n')
+                .count()
+        } + prefix_chars;
         let (cursor_visual_line, cursor_visual_col) = visual_position(&input_lines, visible_cursor);
         let cursor_col =
             (area.x + 1 + cursor_visual_col as u16).min(area.x + area.width.saturating_sub(2));

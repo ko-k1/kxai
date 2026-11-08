@@ -18,6 +18,9 @@ use super::render_process_output;
 /// same per-turn overlay used by repository file tools.
 pub struct WorkspaceBash {
     executor: WorkspaceExecutor,
+    /// Interactive capability for this turn, or `None` when the turn did not
+    /// request an interactive shell. Only host mode uses it.
+    interactive: Option<super::InteractiveTurn>,
 }
 
 /// What a [`WorkspaceExecutor`] runs.
@@ -62,6 +65,7 @@ impl WorkspaceBash {
     ) -> Self {
         Self {
             executor: WorkspaceExecutor::oci(workspace, policy, runner),
+            interactive: None,
         }
     }
 
@@ -71,6 +75,20 @@ impl WorkspaceBash {
     ) -> Self {
         Self {
             executor: WorkspaceExecutor::untrusted_host(workspace, policy),
+            interactive: None,
+        }
+    }
+
+    /// Host-mode bash that may run interactively when the turn declared the
+    /// capability.
+    pub fn untrusted_host_interactive(
+        workspace: Arc<WorkspaceRepository>,
+        policy: Arc<AgentIgnorePolicy>,
+        interactive: super::InteractiveTurn,
+    ) -> Self {
+        Self {
+            executor: WorkspaceExecutor::untrusted_host(workspace, policy),
+            interactive: Some(interactive),
         }
     }
 }
@@ -115,7 +133,7 @@ impl WorkspaceExecutor {
         timeout: Duration,
     ) -> Result<ProcessOutput, String> {
         let executed = self
-            .execute_with_staging(invocation, workdir, timeout, None)
+            .execute_with_staging(invocation, workdir, timeout, None, None)
             .await?;
         Self::output_or_staging_error(executed)
     }
@@ -126,10 +144,10 @@ impl WorkspaceExecutor {
         invocation: Invocation,
         workdir: Option<&Path>,
         timeout: Duration,
-        sink: &dyn ToolOutputSink,
+        sink: Arc<dyn ToolOutputSink>,
     ) -> Result<ProcessOutput, String> {
         let executed = self
-            .execute_with_staging(invocation, workdir, timeout, Some(sink))
+            .execute_with_staging(invocation, workdir, timeout, Some(sink), None)
             .await?;
         Self::output_or_staging_error(executed)
     }
@@ -138,28 +156,39 @@ impl WorkspaceExecutor {
     ///
     /// The model-facing `bash` tool uses this so a successful command's output
     /// is not lost when an ignored build artifact vanishes during reconcile.
+    ///
+    /// `input` is an optional line feed for an interactive host-mode shell
+    /// call. Each received line is typed into the command's terminal followed
+    /// by a newline. OCI mode does not yet support interactive input and
+    /// returns an error when `input` is provided.
     pub async fn execute_with_staging(
         &self,
         invocation: Invocation,
         workdir: Option<&Path>,
         timeout: Duration,
-        sink: Option<&dyn ToolOutputSink>,
+        sink: Option<Arc<dyn ToolOutputSink>>,
+        input: Option<std::sync::mpsc::Receiver<String>>,
     ) -> Result<Executed, String> {
         let materialization = tempfile::tempdir().map_err(|error| error.to_string())?;
         let baseline = self.materialize(materialization.path()).await?;
         let output = match (&self.runner, invocation) {
-            (WorkspaceShellRunner::Oci(runner), Invocation::Shell(command)) => match sink {
-                Some(sink) => {
-                    runner
-                        .run_streaming(materialization.path(), &command, workdir, timeout, sink)
-                        .await
+            (WorkspaceShellRunner::Oci(runner), Invocation::Shell(command)) => {
+                if input.is_some() {
+                    return Err("interactive bash is not available in OCI mode yet".into());
                 }
-                None => {
-                    runner
-                        .run(materialization.path(), &command, workdir, timeout)
-                        .await
+                match sink.as_deref() {
+                    Some(sink) => {
+                        runner
+                            .run_streaming(materialization.path(), &command, workdir, timeout, sink)
+                            .await
+                    }
+                    None => {
+                        runner
+                            .run(materialization.path(), &command, workdir, timeout)
+                            .await
+                    }
                 }
-            },
+            }
             (WorkspaceShellRunner::Oci(runner), Invocation::Program { program, args }) => {
                 runner
                     .run_program(materialization.path(), &program, &args, workdir, timeout)
@@ -174,13 +203,27 @@ impl WorkspaceExecutor {
                             paths,
                             ShellPolicy::development_tools().with_sandbox(false),
                         );
-                        match sink {
-                            Some(sink) => {
+                        match (sink, input) {
+                            (Some(sink), Some(input)) => {
                                 runner
-                                    .run_shell_streaming(&command, workdir, timeout, sink)
+                                    .run_shell_interactive_streaming(
+                                        command.clone(),
+                                        workdir,
+                                        timeout,
+                                        sink,
+                                        input,
+                                    )
                                     .await
                             }
-                            None => runner.run_shell(&command, workdir, timeout).await,
+                            (Some(sink), None) => {
+                                runner
+                                    .run_shell_streaming(&command, workdir, timeout, sink.as_ref())
+                                    .await
+                            }
+                            (None, None) => runner.run_shell(&command, workdir, timeout).await,
+                            (None, Some(_)) => {
+                                return Err("interactive input requires streamed output".into());
+                            }
                         }
                     }
                     Invocation::Program { program, args } => {
@@ -344,7 +387,8 @@ impl Tool for WorkspaceBash {
                 "properties": {
                     "command": { "type": "string", "description": "Shell command to execute" },
                     "timeout_secs": { "type": "integer", "default": 60 },
-                    "workdir": { "type": "string", "description": "Project-relative working directory" }
+                    "workdir": { "type": "string", "description": "Project-relative working directory" },
+                    "interactive": { "type": "boolean", "default": false, "description": "Run with a real terminal so the command can prompt for input (sudo, passwd, ssh, read -p). The TUI sends your answer through Ctrl+X; the typed line is never stored in the conversation." }
                 },
                 "required": ["command"]
             }),
@@ -363,16 +407,51 @@ impl Tool for WorkspaceBash {
     }
 
     async fn call(&self, args: Value) -> ToolResult {
-        self.run(args, None).await
+        self.run(args, None, None).await
     }
 
-    async fn invoke_streaming(&self, call: &ToolCall, output: &dyn ToolOutputSink) -> ToolResult {
-        self.run(call.args.clone(), Some(output)).await
+    async fn invoke_streaming(
+        &self,
+        call: &ToolCall,
+        output: Option<Arc<dyn ToolOutputSink>>,
+    ) -> ToolResult {
+        let interactive = self.interactive.is_some()
+            && matches!(&self.executor.runner, WorkspaceShellRunner::UntrustedHost)
+            && args_interactive(&call.args);
+
+        let receiver = if interactive {
+            let Some(turn) = &self.interactive else {
+                return ToolResult::Error(
+                    "interactive input is not available for this turn".into(),
+                );
+            };
+            match turn.inputs.register(&turn.conversation_id, &call.id) {
+                Some(receiver) => receiver,
+                None => {
+                    return ToolResult::Error("interactive call is already registered".into());
+                }
+            }
+        } else {
+            // Non-interactive or non-host mode: nothing to register.
+            return self.run(call.args.clone(), output, None).await;
+        };
+
+        let result = self.run(call.args.clone(), output, Some(receiver)).await;
+        // Always unregister so a stale sender cannot deliver to a finished call.
+        if let Some(turn) = &self.interactive {
+            turn.inputs.remove(&turn.conversation_id, &call.id);
+        }
+        result
     }
 }
 
 impl WorkspaceBash {
-    async fn run(&self, args: Value, output: Option<&dyn ToolOutputSink>) -> ToolResult {
+    async fn run(
+        &self,
+        args: Value,
+        output: Option<Arc<dyn ToolOutputSink>>,
+        input: Option<std::sync::mpsc::Receiver<String>>,
+    ) -> ToolResult {
         let Some(command) = args.get("command").and_then(Value::as_str) else {
             return ToolResult::Error("missing 'command' argument".into());
         };
@@ -390,6 +469,7 @@ impl WorkspaceBash {
                 workdir,
                 timeout,
                 output,
+                input,
             )
             .await;
         let executed = match executed {
@@ -407,6 +487,13 @@ impl WorkspaceBash {
         }
         ToolResult::Text(text)
     }
+}
+
+/// Whether the `bash` arguments asked for an interactive terminal.
+fn args_interactive(args: &Value) -> bool {
+    args.get("interactive")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
 }
 
 fn command_requires_confirmation(command: &str) -> bool {
@@ -758,9 +845,9 @@ mod tests {
             name: "bash".into(),
             args: json!({ "command": "printf 'one\\n'; sleep 0.2; printf 'two\\n'" }),
         };
-        let sink = RecordingSink::default();
+        let sink = Arc::new(RecordingSink::default());
 
-        let result = bash.invoke_streaming(&call, &sink).await;
+        let result = bash.invoke_streaming(&call, Some(sink.clone())).await;
 
         let ToolResult::Text(text) = result else {
             panic!("a zero exit is text: {result:?}");

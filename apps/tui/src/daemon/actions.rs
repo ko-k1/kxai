@@ -29,4 +29,19 @@ impl DaemonHandle {
     pub fn load_agent_history(&self, agent_id: &AgentId) -> Result<(), DaemonCommandError> {
         self.service.try_send(DaemonCommand::LoadNode(*agent_id))
     }
+
+    /// Type one line into a running interactive `bash` call's terminal. The
+    /// daemon delivers it to the call waiting on `(conversation_id, call_id)`.
+    pub fn send_agent_input(
+        &self,
+        conversation_id: &str,
+        call_id: &str,
+        input: &str,
+    ) -> Result<(), DaemonCommandError> {
+        self.service.try_send(DaemonCommand::ChatInput {
+            conversation_id: conversation_id.to_owned(),
+            call_id: call_id.to_owned(),
+            input: input.to_owned(),
+        })
+    }
 }

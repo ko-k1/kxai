@@ -2,9 +2,10 @@
 
 use koteli_application::daemon::{ChatService, ChatSessionError};
 use koteli_protocol::{
-    ChatAgentConfirmParams, ChatAgentStartParams, ChatAgentUndoParams, ChatCompletionParams,
-    ChatSessionAttachParams, ChatSessionCancelParams, ChatSessionDeltaFrame, ChatSessionIdParams,
-    ChatSessionResolveParams, ProtocolErrorCode, RequestEnvelope, ResponseEnvelope,
+    ChatAgentConfirmParams, ChatAgentInputParams, ChatAgentStartParams, ChatAgentUndoParams,
+    ChatCompletionParams, ChatSessionAttachParams, ChatSessionCancelParams, ChatSessionDeltaFrame,
+    ChatSessionIdParams, ChatSessionResolveParams, ProtocolErrorCode, RequestEnvelope,
+    ResponseEnvelope,
 };
 use tokio::sync::mpsc;
 use tracing::warn;
@@ -93,6 +94,18 @@ pub(super) async fn confirm_agent_tool(
         Err(reply) => return *reply,
     };
     serialized_response(request.id, service.confirm_agent_tool(params).await)
+}
+
+/// Deliver one line of input to a running interactive `bash` call.
+pub(super) async fn input_agent_tool(
+    request: &RequestEnvelope,
+    service: &ChatService,
+) -> ResponseEnvelope {
+    let params: ChatAgentInputParams = match parse_params_or_reply(request) {
+        Ok(params) => params,
+        Err(reply) => return *reply,
+    };
+    serialized_response(request.id, service.input_agent_tool(params).await)
 }
 
 pub(super) async fn undo_agent_turn(

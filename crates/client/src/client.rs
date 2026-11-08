@@ -6,16 +6,16 @@ use std::time::Duration;
 use koteli_protocol::{
     AgentIdParams, AgentKilledResult, AgentProfileEntry, AgentSteerParams, AgentSteeredResult,
     AuthenticateParams, AuthenticateResult, ChatAgentConfirmParams, ChatAgentConfirmResult,
-    ChatAgentStartParams, ChatAgentUndoParams, ChatAgentUndoResult, ChatCompletionDelta,
-    ChatCompletionParams, ChatCompletionResult, ChatConfirmationAction, ChatSessionAttachParams,
-    ChatSessionCancelParams, ChatSessionCancelledResult, ChatSessionDeltaFrame,
-    ChatSessionIdParams, ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult,
-    ChatSessionStartResult, ChatStreamDelta, ClientToken, DaemonEndpoint, DaemonStatusResult,
-    GraphNodeDetail, GraphNodeParams, GraphSnapshotResult, ProtocolErrorCode, RequestEnvelope,
-    RetryTaskParams, RpcMethod, SubscribeFilter, SubscribeParams, SubscribeResult,
-    TaskCancelledResult, TaskIdParams, TaskRetriedResult, TaskSummary, WorkspaceCallParams,
-    WorkspaceCallResult, WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams,
-    WorkspaceOpenResult,
+    ChatAgentInputParams, ChatAgentInputResult, ChatAgentStartParams, ChatAgentUndoParams,
+    ChatAgentUndoResult, ChatCompletionDelta, ChatCompletionParams, ChatCompletionResult,
+    ChatConfirmationAction, ChatSessionAttachParams, ChatSessionCancelParams,
+    ChatSessionCancelledResult, ChatSessionDeltaFrame, ChatSessionIdParams,
+    ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult,
+    ChatStreamDelta, ClientToken, DaemonEndpoint, DaemonStatusResult, GraphNodeDetail,
+    GraphNodeParams, GraphSnapshotResult, ProtocolErrorCode, RequestEnvelope, RetryTaskParams,
+    RpcMethod, SubscribeFilter, SubscribeParams, SubscribeResult, TaskCancelledResult,
+    TaskIdParams, TaskRetriedResult, TaskSummary, WorkspaceCallParams, WorkspaceCallResult,
+    WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams, WorkspaceOpenResult,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::AgentSteer;
@@ -443,6 +443,24 @@ impl DaemonClient {
                 session_id: session_id.into(),
                 confirmation_id: confirmation_id.into(),
                 action,
+            },
+        )
+        .await
+    }
+
+    /// Deliver one line of input to a running interactive `bash` call.
+    pub async fn chat_agent_input(
+        &mut self,
+        session_id: impl Into<String>,
+        call_id: impl Into<String>,
+        input: impl Into<String>,
+    ) -> Result<ChatAgentInputResult, ClientError> {
+        self.call(
+            RpcMethod::ChatAgentInput,
+            ChatAgentInputParams {
+                conversation_id: session_id.into(),
+                call_id: call_id.into(),
+                input: input.into(),
             },
         )
         .await

@@ -418,6 +418,7 @@ mod tests {
                 profile: Some("build".into()),
                 system_prompt: None,
                 allow_destructive: true,
+                interactive_input: false,
             })
             .await
             .unwrap();

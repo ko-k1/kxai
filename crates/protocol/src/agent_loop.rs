@@ -184,6 +184,11 @@ pub struct ChatAgentStartParams {
     /// Run destructive tools without asking.
     #[serde(default)]
     pub allow_destructive: bool,
+    /// The turn may run `bash` calls that prompt for input; the TUI answers
+    /// them over `chat_agent.input`. Defaults to `false`: CLI and GUI turns
+    /// cannot answer, so an interactive request fails fast instead of waiting.
+    #[serde(default)]
+    pub interactive_input: bool,
 }
 
 /// Parameters answering one parked confirmation request.
@@ -200,6 +205,26 @@ pub struct ChatAgentConfirmParams {
 pub struct ChatAgentConfirmResult {
     /// False when the request already timed out, was answered, or never
     /// existed, so a client can stop waiting on a turn that moved on.
+    pub delivered: bool,
+}
+
+/// Parameters answering one parked interactive `bash` input request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatAgentInputParams {
+    /// Conversation the call belongs to, as `chat_agent.start` reported it.
+    pub conversation_id: String,
+    /// `id` from the [`ChatAgentEvent::ToolCallMade`] for the running call.
+    pub call_id: String,
+    /// One line of text to type into the command's terminal; a newline is
+    /// appended as if the user pressed Enter.
+    pub input: String,
+}
+
+/// Result of delivering one line of input to an interactive `bash` call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatAgentInputResult {
+    /// False when the call already finished, expired, or never existed, so the
+    /// client can stop waiting on it.
     pub delivered: bool,
 }
 
@@ -412,6 +437,7 @@ mod tests {
             profile: None,
             system_prompt: None,
             allow_destructive: false,
+            interactive_input: false,
         };
 
         let json = serde_json::to_value(&params).unwrap();

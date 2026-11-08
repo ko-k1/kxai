@@ -1,0 +1,190 @@
+//! A blocking PTY runner for host-mode interactive `bash`.
+//!
+//! WHY: `sudo`, `passwd`, `ssh`, and `read -p` need a real terminal and a
+//! stdin they can read from. The existing pipe runner gives the command
+//! `Stdio::null()` stdin and no controlling terminal, so those prompts hang
+//! or fail. This runner opens a pseudo-terminal, spawns the shell in it as the
+//! leader of a fresh session, streams output to a [`ToolOutputSink`], and
+//! accepts bounded line input typed into the command's terminal.
+//!
+//! The blocking PTY work runs on `tokio::task::spawn_blocking` so the async
+//! process loop stays responsive. Input arrives through a `std::sync::mpsc`
+//! receiver the caller feeds; the sender end lives in the daemon's
+//! [`crate::tools::InteractiveInputs`] registry. Each received line is written
+//! to the PTY followed by a newline, as if the user pressed Enter.
+//!
+//! The typed line never enters the conversation history, session replay, or
+//! logs: only the command's own terminal echo and output are its result.
+
+#[cfg(not(unix))]
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+
+use koteli_core::tool::{ToolOutputSink, ToolOutputStream};
+
+use crate::process::{MAX_PROCESS_STREAM_BYTES, ProcessError, ProcessOutput};
+
+/// Run `command` as `bash -c {command}` in a PTY, streaming output to `sink`
+/// while accepting lines from `input_rx`. The command runs in `workdir` with
+/// `TERM=xterm-256color`.
+///
+/// `input_rx` is drained line by line; each line is written to the PTY
+/// followed by a newline. When the channel closes (the caller dropped its
+/// sender) no more input is sent.
+///
+/// Returns the command's merged terminal output as stdout and its exit code.
+/// A timeout kills the process; `-1` is reported when the timeout fired.
+#[cfg(unix)]
+pub(crate) async fn run_shell_interactive_streaming(
+    command: String,
+    workdir: Option<PathBuf>,
+    timeout: Duration,
+    sink: Arc<dyn ToolOutputSink>,
+    input_rx: std::sync::mpsc::Receiver<String>,
+) -> Result<ProcessOutput, ProcessError> {
+    let running = Arc::new(AtomicBool::new(true));
+
+    tokio::task::spawn_blocking(move || {
+        run_pty_blocking(command, workdir, timeout, sink, input_rx, running)
+    })
+    .await
+    .map_err(|error| ProcessError::Io(error.to_string()))?
+}
+
+/// Blocking PTY work: open the terminal, spawn the shell, stream output and
+/// input concurrently, then wait for the command with a timeout.
+#[cfg(unix)]
+fn run_pty_blocking(
+    command: String,
+    workdir: Option<PathBuf>,
+    timeout: Duration,
+    sink: Arc<dyn ToolOutputSink>,
+    input_rx: std::sync::mpsc::Receiver<String>,
+    running: Arc<AtomicBool>,
+) -> Result<ProcessOutput, ProcessError> {
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize {
+            rows: 40,
+            cols: 120,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|error| ProcessError::Io(format!("failed to open pseudo-terminal: {error}")))?;
+
+    let mut command_builder = CommandBuilder::new("bash");
+    command_builder.arg("-c");
+    command_builder.arg(command);
+    if let Some(workdir) = &workdir {
+        command_builder.cwd(workdir);
+    }
+    command_builder.env("TERM", "xterm-256color");
+
+    let mut child = pair.slave.spawn_command(command_builder).map_err(|error| {
+        ProcessError::Io(format!(
+            "failed to spawn command in pseudo-terminal: {error}"
+        ))
+    })?;
+    let _process_killer = child.clone_killer();
+    // The slave side moves into the child; close our copy so the master sees
+    // EOF once the last process holding the slave exits.
+    drop(pair.slave);
+
+    let mut reader = pair.master.try_clone_reader().map_err(|error| {
+        ProcessError::Io(format!("failed to clone pseudo-terminal reader: {error}"))
+    })?;
+    let mut writer = pair.master.take_writer().map_err(|error| {
+        ProcessError::Io(format!("failed to take pseudo-terminal writer: {error}"))
+    })?;
+
+    let stdout_bytes: Arc<std::sync::Mutex<Vec<u8>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let stdout_bytes_out = stdout_bytes.clone();
+    let running_out = running.clone();
+    let output_thread = thread::spawn(move || {
+        let mut buf = [0u8; 8192];
+        loop {
+            if !running_out.load(Ordering::Acquire) {
+                break;
+            }
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let slice = &buf[..n];
+                    if let Ok(mut bytes) = stdout_bytes_out.lock()
+                        && bytes.len().saturating_add(n) <= MAX_PROCESS_STREAM_BYTES
+                    {
+                        bytes.extend_from_slice(slice);
+                    }
+                    sink.output(ToolOutputStream::Stdout, slice);
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let running_in = running.clone();
+    let input_thread = thread::spawn(move || {
+        while running_in.load(Ordering::Acquire) {
+            match input_rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(line) => {
+                    let _ = writer.write_all(line.as_bytes());
+                    let _ = writer.write_all(b"\n");
+                    let _ = writer.flush();
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        }
+    });
+
+    // Wait for the child to exit, enforcing the timeout.
+    let start = Instant::now();
+    let exit_code = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.exit_code() as i32,
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    break -1;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(_) => break -1,
+        }
+    };
+
+    // Stop accepting input, then drain the PTY to EOF so nothing is lost.
+    running.store(false, Ordering::Release);
+    let _ = input_thread.join();
+    let _ = output_thread.join();
+
+    let stdout = Arc::try_unwrap(stdout_bytes)
+        .map(|mutex| mutex.into_inner().unwrap_or_default())
+        .unwrap_or_default();
+
+    Ok(ProcessOutput {
+        exit_code,
+        stdout,
+        stderr: Vec::new(),
+    })
+}
+
+/// Non-unix platforms: PTY-based interactive input is not yet implemented.
+#[cfg(not(unix))]
+pub(crate) async fn run_shell_interactive_streaming(
+    _command: &str,
+    _workdir: Option<&Path>,
+    _timeout: Duration,
+    _sink: &dyn ToolOutputSink,
+    _input_rx: std::sync::mpsc::Receiver<String>,
+) -> Result<ProcessOutput, ProcessError> {
+    Err(ProcessError::Io(
+        "interactive bash is not available on this platform yet".into(),
+    ))
+}

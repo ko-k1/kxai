@@ -89,6 +89,7 @@ pub(super) async fn run_chat_session(
                 profile: None,
                 system_prompt: system_prompt.clone(),
                 allow_destructive,
+                interactive_input: false,
             })
             .await?;
 

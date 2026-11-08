@@ -209,7 +209,7 @@ impl Tool for CommandTool {
         };
         match self
             .executor
-            .execute_with_staging(invocation, None, self.config.timeout(), None)
+            .execute_with_staging(invocation, None, self.config.timeout(), None, None)
             .await
         {
             Ok(executed) => {

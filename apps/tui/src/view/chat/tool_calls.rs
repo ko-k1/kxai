@@ -301,9 +301,16 @@ fn render_tool_call(
         }
         _ => None,
     };
+    let interactive_hint = match action {
+        Some(ToolActionState::Running {
+            interactive: true, ..
+        }) => Some("interactive · Ctrl+X to answer".to_string()),
+        _ => None,
+    };
     let summary = [
         body.summary,
         live_summary,
+        interactive_hint,
         output.as_ref().and_then(|out| out.summary.clone()),
     ]
     .into_iter()

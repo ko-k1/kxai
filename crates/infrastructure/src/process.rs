@@ -1,9 +1,12 @@
 mod oci;
+#[cfg(unix)]
+mod pty;
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
 use std::process::ExitStatus;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use koteli_core::tool::{ToolOutputSink, ToolOutputStream};
@@ -272,6 +275,45 @@ impl ProcessRunner {
     ) -> Result<ProcessOutput, ProcessError> {
         self.run_shell_with_sink(command, workdir, requested_timeout, Some(sink))
             .await
+    }
+
+    /// [`Self::run_shell_streaming`], but the command runs in a real
+    /// pseudo-terminal so it can prompt for input, and `input_rx` feeds lines
+    /// into the command's terminal as they arrive. Only host mode uses this;
+    /// OCI delegates through its own interactive path.
+    #[cfg(unix)]
+    pub async fn run_shell_interactive_streaming(
+        &self,
+        command: String,
+        workdir: Option<&Path>,
+        requested_timeout: Duration,
+        sink: Arc<dyn ToolOutputSink>,
+        input_rx: std::sync::mpsc::Receiver<String>,
+    ) -> Result<ProcessOutput, ProcessError> {
+        self.shell_policy
+            .as_ref()
+            .ok_or(ProcessError::ShellDenied)?
+            .validate(&command)?;
+
+        let workdir = self.resolve_workdir(workdir)?;
+        let timeout = requested_timeout.min(self.shell_policy.as_ref().unwrap().max_timeout);
+
+        pty::run_shell_interactive_streaming(command, Some(workdir), timeout, sink, input_rx).await
+    }
+
+    /// Non-unix platforms: interactive PTY input is not yet available.
+    #[cfg(not(unix))]
+    pub async fn run_shell_interactive_streaming(
+        &self,
+        _command: String,
+        _workdir: Option<&Path>,
+        _requested_timeout: Duration,
+        _sink: Arc<dyn ToolOutputSink>,
+        _input_rx: std::sync::mpsc::Receiver<String>,
+    ) -> Result<ProcessOutput, ProcessError> {
+        Err(ProcessError::Io(
+            "interactive bash is not available on this platform yet".into(),
+        ))
     }
 
     async fn run_shell_with_sink(

@@ -62,6 +62,7 @@ pub fn per_agent_runtime_with_shell(
     sandbox: Option<&AgentSandboxConfig>,
     store: ChatWorkspaceStore,
     web_cache_dir: Option<&Path>,
+    interactive: Option<koteli_infrastructure::tools::InteractiveTurn>,
 ) -> Result<AgentToolRuntime, ToolSetupError> {
     turn_workspace(
         root_dir,
@@ -70,6 +71,7 @@ pub fn per_agent_runtime_with_shell(
         sandbox,
         store,
         web_cache_dir,
+        interactive,
     )
     .map(TurnWorkspace::into_runtime)
 }
@@ -247,6 +249,7 @@ pub(crate) fn turn_workspace(
     sandbox: Option<&AgentSandboxConfig>,
     store: ChatWorkspaceStore,
     web_cache_dir: Option<&Path>,
+    interactive: Option<koteli_infrastructure::tools::InteractiveTurn>,
 ) -> Result<TurnWorkspace, ToolSetupError> {
     let base: Arc<dyn Repository> = match store {
         ChatWorkspaceStore::Project => Arc::new(
@@ -307,16 +310,29 @@ pub(crate) fn turn_workspace(
                     runner,
                 )));
             }
-            AgentShellMode::TransactionalHost => {
-                shell = Some(WorkspaceExecutor::untrusted_host(
-                    workspace.clone(),
-                    policy.clone(),
-                ));
-                tools.push(Arc::new(WorkspaceBash::untrusted_host(
-                    workspace.clone(),
-                    policy.clone(),
-                )));
-            }
+            AgentShellMode::TransactionalHost => match &interactive {
+                Some(turn) => {
+                    shell = Some(WorkspaceExecutor::untrusted_host(
+                        workspace.clone(),
+                        policy.clone(),
+                    ));
+                    tools.push(Arc::new(WorkspaceBash::untrusted_host_interactive(
+                        workspace.clone(),
+                        policy.clone(),
+                        turn.clone(),
+                    )));
+                }
+                None => {
+                    shell = Some(WorkspaceExecutor::untrusted_host(
+                        workspace.clone(),
+                        policy.clone(),
+                    ));
+                    tools.push(Arc::new(WorkspaceBash::untrusted_host(
+                        workspace.clone(),
+                        policy.clone(),
+                    )));
+                }
+            },
         }
     }
     Ok(TurnWorkspace {
@@ -392,6 +408,7 @@ pub fn tool_definitions(
         None,
         ChatWorkspaceStore::WorkingTreeOnly,
         None,
+        None,
     )?;
     Ok(runtime
         .tools()
@@ -447,6 +464,7 @@ mod tests {
             shell_mode,
             None,
             ChatWorkspaceStore::WorkingTreeOnly,
+            None,
             None,
         )
         .unwrap()
@@ -558,6 +576,7 @@ mod tests {
             AgentShellMode::Disabled,
             None,
             ChatWorkspaceStore::WorkingTreeOnly,
+            None,
             None,
         );
 
@@ -720,6 +739,7 @@ mod tests {
                 None,
                 ChatWorkspaceStore::WorkingTreeOnly,
                 None,
+                None,
             )
             .unwrap();
             command_turn_tools(workspace.shell(), &configs)
@@ -808,6 +828,7 @@ mod tests {
             None,
             ChatWorkspaceStore::Project,
             None,
+            None,
         )
         .unwrap();
         let bash = runtime
@@ -847,6 +868,7 @@ mod tests {
             AgentShellMode::Disabled,
             None,
             ChatWorkspaceStore::Project,
+            None,
             None,
         )
         .unwrap();

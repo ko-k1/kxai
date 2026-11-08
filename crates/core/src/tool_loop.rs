@@ -604,10 +604,7 @@ async fn timed_call(
     output: Option<Arc<dyn ToolOutputSink>>,
 ) -> (ToolResult, Duration) {
     let started = Instant::now();
-    let result = match output.as_deref() {
-        Some(output) => tool.invoke_streaming(call, output).await,
-        None => tool.invoke(call).await,
-    };
+    let result = tool.invoke_streaming(call, output.clone()).await;
     if let Some(output) = &output {
         output.finish();
     }
@@ -873,9 +870,11 @@ mod tests {
         async fn invoke_streaming(
             &self,
             _call: &ToolCall,
-            output: &dyn ToolOutputSink,
+            output: Option<Arc<dyn ToolOutputSink>>,
         ) -> ToolResult {
-            output.output(ToolOutputStream::Stdout, b"live\n");
+            if let Some(sink) = output.as_deref() {
+                sink.output(ToolOutputStream::Stdout, b"live\n");
+            }
             ToolResult::Text("done".into())
         }
     }
