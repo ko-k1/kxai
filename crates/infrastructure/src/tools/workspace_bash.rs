@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use koteli_core::repository::{Repository, WorkspaceRepository};
-use koteli_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_core::tool::{Tool, ToolCall, ToolDef, ToolOutputSink, ToolResult};
 use serde_json::{Value, json};
 
 use crate::process::{CommandPolicy, OciSandboxRunner, ProcessOutput, ProcessRunner, ShellPolicy};
@@ -104,14 +104,44 @@ impl WorkspaceExecutor {
         workdir: Option<&Path>,
         timeout: Duration,
     ) -> Result<ProcessOutput, String> {
+        self.execute_with_sink(invocation, workdir, timeout, None)
+            .await
+    }
+
+    /// [`Self::execute`], reporting output to `sink` while it runs.
+    pub async fn execute_streaming(
+        &self,
+        invocation: Invocation,
+        workdir: Option<&Path>,
+        timeout: Duration,
+        sink: &dyn ToolOutputSink,
+    ) -> Result<ProcessOutput, String> {
+        self.execute_with_sink(invocation, workdir, timeout, Some(sink))
+            .await
+    }
+
+    async fn execute_with_sink(
+        &self,
+        invocation: Invocation,
+        workdir: Option<&Path>,
+        timeout: Duration,
+        sink: Option<&dyn ToolOutputSink>,
+    ) -> Result<ProcessOutput, String> {
         let materialization = tempfile::tempdir().map_err(|error| error.to_string())?;
         let baseline = self.materialize(materialization.path()).await?;
         let output = match (&self.runner, invocation) {
-            (WorkspaceShellRunner::Oci(runner), Invocation::Shell(command)) => {
-                runner
-                    .run(materialization.path(), &command, workdir, timeout)
-                    .await
-            }
+            (WorkspaceShellRunner::Oci(runner), Invocation::Shell(command)) => match sink {
+                Some(sink) => {
+                    runner
+                        .run_streaming(materialization.path(), &command, workdir, timeout, sink)
+                        .await
+                }
+                None => {
+                    runner
+                        .run(materialization.path(), &command, workdir, timeout)
+                        .await
+                }
+            },
             (WorkspaceShellRunner::Oci(runner), Invocation::Program { program, args }) => {
                 runner
                     .run_program(materialization.path(), &program, &args, workdir, timeout)
@@ -122,12 +152,18 @@ impl WorkspaceExecutor {
                     .map_err(|error| error.to_string())?;
                 match invocation {
                     Invocation::Shell(command) => {
-                        ProcessRunner::new_shell(
+                        let runner = ProcessRunner::new_shell(
                             paths,
                             ShellPolicy::development_tools().with_sandbox(false),
-                        )
-                        .run_shell(&command, workdir, timeout)
-                        .await
+                        );
+                        match sink {
+                            Some(sink) => {
+                                runner
+                                    .run_shell_streaming(&command, workdir, timeout, sink)
+                                    .await
+                            }
+                            None => runner.run_shell(&command, workdir, timeout).await,
+                        }
                     }
                     Invocation::Program { program, args } => {
                         ProcessRunner::new(paths, CommandPolicy::single_program(&program))
@@ -254,6 +290,16 @@ impl Tool for WorkspaceBash {
     }
 
     async fn call(&self, args: Value) -> ToolResult {
+        self.run(args, None).await
+    }
+
+    async fn invoke_streaming(&self, call: &ToolCall, output: &dyn ToolOutputSink) -> ToolResult {
+        self.run(call.args.clone(), Some(output)).await
+    }
+}
+
+impl WorkspaceBash {
+    async fn run(&self, args: Value, output: Option<&dyn ToolOutputSink>) -> ToolResult {
         let Some(command) = args.get("command").and_then(Value::as_str) else {
             return ToolResult::Error("missing 'command' argument".into());
         };
@@ -264,11 +310,24 @@ impl Tool for WorkspaceBash {
                 .min(120),
         );
         let workdir = args.get("workdir").and_then(Value::as_str).map(Path::new);
-        let output = match self
-            .executor
-            .execute(Invocation::Shell(command.to_owned()), workdir, timeout)
-            .await
-        {
+        let executed = match output {
+            Some(sink) => {
+                self.executor
+                    .execute_streaming(
+                        Invocation::Shell(command.to_owned()),
+                        workdir,
+                        timeout,
+                        sink,
+                    )
+                    .await
+            }
+            None => {
+                self.executor
+                    .execute(Invocation::Shell(command.to_owned()), workdir, timeout)
+                    .await
+            }
+        };
+        let output = match executed {
             Ok(output) => output,
             Err(error) => return ToolResult::Error(error),
         };
@@ -371,6 +430,9 @@ fn walk_files(root: &Path) -> Result<Vec<PathBuf>, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+    use std::time::Instant;
+
     use super::command_requires_confirmation;
     use super::*;
     use crate::repository::WorkingTreeRepository;
@@ -412,6 +474,58 @@ mod tests {
         assert!(
             !root.path().join("copy.txt").exists(),
             "the project is untouched"
+        );
+    }
+
+    #[derive(Default)]
+    struct RecordingSink {
+        chunks: Mutex<Vec<Vec<u8>>>,
+        first_at: Mutex<Option<Instant>>,
+    }
+
+    impl ToolOutputSink for RecordingSink {
+        fn output(&self, _stream: koteli_core::tool::ToolOutputStream, bytes: &[u8]) {
+            self.first_at
+                .lock()
+                .expect("recording sink")
+                .get_or_insert_with(Instant::now);
+            self.chunks
+                .lock()
+                .expect("recording sink")
+                .push(bytes.to_vec());
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_streaming_host_bash_call_reports_output_while_it_runs() {
+        let (_root, _workspace, bash) = host_bash();
+        let call = ToolCall {
+            id: "call-1".into(),
+            name: "bash".into(),
+            args: json!({ "command": "printf 'one\\n'; sleep 0.2; printf 'two\\n'" }),
+        };
+        let sink = RecordingSink::default();
+
+        let result = bash.invoke_streaming(&call, &sink).await;
+
+        let ToolResult::Text(text) = result else {
+            panic!("a zero exit is text: {result:?}");
+        };
+        assert!(text.contains("one\n"), "{text}");
+        assert!(text.contains("two\n"), "{text}");
+        let first_at = sink
+            .first_at
+            .lock()
+            .expect("recording sink")
+            .expect("the first chunk reached the sink");
+        assert!(
+            first_at.elapsed() >= Duration::from_millis(150),
+            "output arrived before the command finished its sleep"
+        );
+        assert!(
+            !sink.chunks.lock().expect("recording sink").is_empty(),
+            "the sink saw the command's output"
         );
     }
 

@@ -2,10 +2,11 @@ use std::path::{Component, Path};
 use std::process::Stdio;
 use std::time::Duration;
 
+use koteli_core::tool::ToolOutputSink;
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
-use super::{MAX_PROCESS_STREAM_BYTES, ProcessError, ProcessOutput, run_bounded_output};
+use super::{MAX_PROCESS_STREAM_BYTES, ProcessError, ProcessOutput, run_bounded_output_streaming};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -104,8 +105,33 @@ impl OciSandboxRunner {
         workdir: Option<&Path>,
         timeout: Duration,
     ) -> Result<ProcessOutput, ProcessError> {
-        self.run_in_container(materialization, &shell_command(command), workdir, timeout)
-            .await
+        self.run_in_container(
+            materialization,
+            &shell_command(command),
+            workdir,
+            timeout,
+            None,
+        )
+        .await
+    }
+
+    /// [`Self::run`], reporting container output to `sink` while it runs.
+    pub async fn run_streaming(
+        &self,
+        materialization: &Path,
+        command: &str,
+        workdir: Option<&Path>,
+        timeout: Duration,
+        sink: &dyn ToolOutputSink,
+    ) -> Result<ProcessOutput, ProcessError> {
+        self.run_in_container(
+            materialization,
+            &shell_command(command),
+            workdir,
+            timeout,
+            Some(sink),
+        )
+        .await
     }
 
     /// Run `program` with `args` as argv in the container, with no shell.
@@ -120,7 +146,7 @@ impl OciSandboxRunner {
         let command: Vec<String> = std::iter::once(program.to_owned())
             .chain(args.iter().cloned())
             .collect();
-        self.run_in_container(materialization, &command, workdir, timeout)
+        self.run_in_container(materialization, &command, workdir, timeout, None)
             .await
     }
 
@@ -130,6 +156,7 @@ impl OciSandboxRunner {
         command: &[String],
         workdir: Option<&Path>,
         timeout: Duration,
+        sink: Option<&dyn ToolOutputSink>,
     ) -> Result<ProcessOutput, ProcessError> {
         let materialization = materialization
             .canonicalize()
@@ -140,7 +167,8 @@ impl OciSandboxRunner {
         let mut cleanup = ContainerCleanup::new(self.executable.clone(), name);
         let mut process = Command::new(&self.executable);
         process.args(arguments);
-        let output = run_bounded_output(process, timeout, MAX_PROCESS_STREAM_BYTES).await;
+        let output =
+            run_bounded_output_streaming(process, timeout, MAX_PROCESS_STREAM_BYTES, sink).await;
         if output.is_err() {
             cleanup.force_remove().await;
         }

@@ -159,6 +159,15 @@ pub fn chat_agent_event_from_core(
             wire::ChatAgentEvent::ToolCallMade { id, name, args }
         }
         ChatEvent::ToolSuccess { id, output } => wire::ChatAgentEvent::ToolSuccess { id, output },
+        ChatEvent::ToolOutput {
+            id,
+            text,
+            total_lines,
+        } => wire::ChatAgentEvent::ToolOutput {
+            id,
+            text,
+            total_lines,
+        },
         ChatEvent::ToolError { id, name, error } => {
             wire::ChatAgentEvent::ToolError { id, name, error }
         }
@@ -241,6 +250,15 @@ pub fn chat_agent_event_to_core(event: wire::ChatAgentEvent) -> ClientAgentStep 
             ChatEvent::ToolCallMade { id, name, args }
         }
         wire::ChatAgentEvent::ToolSuccess { id, output } => ChatEvent::ToolSuccess { id, output },
+        wire::ChatAgentEvent::ToolOutput {
+            id,
+            text,
+            total_lines,
+        } => ChatEvent::ToolOutput {
+            id,
+            text,
+            total_lines,
+        },
         wire::ChatAgentEvent::ToolError { id, name, error } => {
             ChatEvent::ToolError { id, name, error }
         }
@@ -516,6 +534,11 @@ mod tests {
             wire::ChatAgentEvent::ToolSuccess {
                 id: "t1".into(),
                 output: "ok".into(),
+            },
+            wire::ChatAgentEvent::ToolOutput {
+                id: "t1".into(),
+                text: "compiling\n".into(),
+                total_lines: 1,
             },
             wire::ChatAgentEvent::ToolError {
                 id: "t1".into(),

@@ -6,8 +6,10 @@ use std::process::ExitStatus;
 use std::process::Stdio;
 use std::time::Duration;
 
+use koteli_core::tool::{ToolOutputSink, ToolOutputStream};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
+use tokio::time::MissedTickBehavior;
 
 pub use oci::{AgentSandboxConfig, AgentShellConfig, AgentShellMode, OciRuntime, OciSandboxRunner};
 
@@ -228,11 +230,56 @@ impl ProcessRunner {
         Ok(output.into_output())
     }
 
+    /// [`Self::run`], reporting output to `sink` while the process runs.
+    pub async fn run_streaming(
+        &self,
+        program: &str,
+        args: &[String],
+        workdir: Option<&Path>,
+        requested_timeout: Duration,
+        sink: &dyn ToolOutputSink,
+    ) -> Result<ProcessOutput, ProcessError> {
+        self.policy.validate(program, args)?;
+        let workdir = self.resolve_workdir(workdir)?;
+        let timeout = requested_timeout.min(self.policy.max_timeout);
+
+        let mut command = Command::new(program);
+        command.args(args).current_dir(workdir);
+        let output =
+            run_bounded_output_streaming(command, timeout, MAX_PROCESS_STREAM_BYTES, Some(sink))
+                .await?;
+
+        Ok(output.into_output())
+    }
+
     pub async fn run_shell(
         &self,
         command: &str,
         workdir: Option<&Path>,
         requested_timeout: Duration,
+    ) -> Result<ProcessOutput, ProcessError> {
+        self.run_shell_with_sink(command, workdir, requested_timeout, None)
+            .await
+    }
+
+    /// [`Self::run_shell`], reporting output to `sink` while it runs.
+    pub async fn run_shell_streaming(
+        &self,
+        command: &str,
+        workdir: Option<&Path>,
+        requested_timeout: Duration,
+        sink: &dyn ToolOutputSink,
+    ) -> Result<ProcessOutput, ProcessError> {
+        self.run_shell_with_sink(command, workdir, requested_timeout, Some(sink))
+            .await
+    }
+
+    async fn run_shell_with_sink(
+        &self,
+        command: &str,
+        workdir: Option<&Path>,
+        requested_timeout: Duration,
+        sink: Option<&dyn ToolOutputSink>,
     ) -> Result<ProcessOutput, ProcessError> {
         let shell_policy = self
             .shell_policy
@@ -268,7 +315,8 @@ impl ProcessRunner {
 
         cmd.current_dir(workdir);
 
-        let output = run_bounded_output(cmd, timeout, MAX_PROCESS_STREAM_BYTES).await?;
+        let output =
+            run_bounded_output_streaming(cmd, timeout, MAX_PROCESS_STREAM_BYTES, sink).await?;
 
         Ok(output.into_output())
     }
@@ -281,9 +329,20 @@ impl ProcessRunner {
 }
 
 pub(crate) async fn run_bounded_output(
+    command: Command,
+    timeout: Duration,
+    max_stream_bytes: usize,
+) -> Result<CapturedOutput, ProcessError> {
+    run_bounded_output_streaming(command, timeout, max_stream_bytes, None).await
+}
+
+/// [`run_bounded_output`], reporting each read chunk to `sink` while the
+/// command runs. The sink is display-only: the captured output is unchanged.
+pub(crate) async fn run_bounded_output_streaming(
     mut command: Command,
     timeout: Duration,
     max_stream_bytes: usize,
+    sink: Option<&dyn ToolOutputSink>,
 ) -> Result<CapturedOutput, ProcessError> {
     command
         .kill_on_drop(true)
@@ -308,6 +367,8 @@ pub(crate) async fn run_bounded_output(
         let (mut stdout_chunk, mut stderr_chunk) = ([0_u8; 8192], [0_u8; 8192]);
         let mut status = None;
         let mut drain_deadline = None;
+        let mut tick = tokio::time::interval(Duration::from_millis(50));
+        tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
         // WHY one loop instead of joining "wait" with "read to EOF": a
         // background grandchild (`server &`, a forking test runner) inherits
         // the pipes and holds them open after the command itself exits, so
@@ -321,6 +382,9 @@ pub(crate) async fn run_bounded_output(
                         stdout = None;
                     } else {
                         append_bounded(&mut stdout_bytes, &stdout_chunk[..read], "stdout", max_stream_bytes)?;
+                        if let Some(sink) = sink {
+                            sink.output(ToolOutputStream::Stdout, &stdout_chunk[..read]);
+                        }
                     }
                 }
                 read = read_open(&mut stderr, &mut stderr_chunk) => {
@@ -329,11 +393,19 @@ pub(crate) async fn run_bounded_output(
                         stderr = None;
                     } else {
                         append_bounded(&mut stderr_bytes, &stderr_chunk[..read], "stderr", max_stream_bytes)?;
+                        if let Some(sink) = sink {
+                            sink.output(ToolOutputStream::Stderr, &stderr_chunk[..read]);
+                        }
                     }
                 }
                 exited = child.wait(), if status.is_none() => {
                     status = Some(exited.map_err(|error| ProcessError::Io(error.to_string()))?);
                     drain_deadline = Some(tokio::time::Instant::now() + OUTPUT_DRAIN_GRACE);
+                }
+                _ = tick.tick(), if sink.is_some() => {
+                    if let Some(sink) = sink {
+                        sink.tick();
+                    }
                 }
                 () = sleep_until_some(drain_deadline) => break,
             }
@@ -436,8 +508,11 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
+    use koteli_core::tool::{ToolOutputSink, ToolOutputStream};
+
     use super::{
-        CommandPolicy, ProcessError, ProcessRunner, ShellPolicy, append_bounded, run_bounded_output,
+        CommandPolicy, ProcessError, ProcessRunner, ShellPolicy, append_bounded,
+        run_bounded_output, run_bounded_output_streaming,
     };
     use crate::project_path::ProjectPathResolver;
 
@@ -578,6 +653,50 @@ mod tests {
                 limit: 32
             }
         ));
+    }
+
+    #[derive(Default)]
+    struct RecordingSink {
+        chunks: std::sync::Mutex<Vec<(ToolOutputStream, Vec<u8>)>>,
+    }
+
+    impl ToolOutputSink for RecordingSink {
+        fn output(&self, stream: ToolOutputStream, bytes: &[u8]) {
+            self.chunks
+                .lock()
+                .expect("recording sink")
+                .push((stream, bytes.to_vec()));
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn streaming_output_reaches_the_sink_while_it_is_captured() {
+        let mut command = tokio::process::Command::new("sh");
+        command.args(["-c", "printf 'one\\n'; printf 'two\\n' >&2"]);
+        let sink = RecordingSink::default();
+
+        let output =
+            run_bounded_output_streaming(command, Duration::from_secs(3), 1024, Some(&sink))
+                .await
+                .expect("streaming capture");
+
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"one\n");
+        assert_eq!(output.stderr, b"two\n");
+        let chunks = sink.chunks.lock().expect("recording sink");
+        assert!(
+            chunks
+                .iter()
+                .any(|(stream, bytes)| *stream == ToolOutputStream::Stdout && bytes == b"one\n"),
+            "{chunks:?}"
+        );
+        assert!(
+            chunks
+                .iter()
+                .any(|(stream, bytes)| *stream == ToolOutputStream::Stderr && bytes == b"two\n"),
+            "{chunks:?}"
+        );
     }
 
     #[cfg(unix)]

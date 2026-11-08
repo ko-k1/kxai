@@ -13,6 +13,13 @@ pub(crate) enum ToolActionState {
         id: String,
         started_at: Instant,
         animation: ThinkingAnimation,
+        /// The newest output tail the daemon streamed, display-only.
+        output: String,
+        /// Every line the tool has written, including lines trimmed from
+        /// `output`.
+        total_lines: u64,
+        /// Whether the live block shows its whole tail instead of the preview.
+        expanded: bool,
     },
     Finished {
         duration: Option<Duration>,
@@ -28,6 +35,9 @@ impl ToolActionState {
             id,
             started_at: Instant::now(),
             animation: ThinkingAnimation::new(ThinkingPattern::Spinner),
+            output: String::new(),
+            total_lines: 0,
+            expanded: false,
         }
     }
 }

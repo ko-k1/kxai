@@ -242,7 +242,15 @@ segments of one answer, and the footer closing a turn sit flush. A run of
 two or more calls is indented a column further than a lone call. Each code background carries the language or
 path in a dimmed header that ends with a `copy` button, which copies exactly
 that block's code (no line numbers) when clicked; tool output sits on a tool background with a success
-or error accent bar, and prompts on the user background. Panes narrower than
+or error accent bar, and prompts on the user background. A `bash` call (and a
+historical `run_command` entry) keeps that block compact: it starts as its
+heading alone, grows a four-row block when output arrives (the newest rows
+while it runs, the first rows once it settles), and shows
+`… +N rows · show more` when rows are hidden. Expanding
+shows the whole live tail or result and a `show less` row; clicking the
+heading or that row toggles it. The live tail is display-only and never enters
+the model's context, while the finished result remains the tool's complete
+output. Other tools keep their heading-only collapse. Panes narrower than
 20 columns drop the indents.
 Each line maps its text columns to the entry's plain text (its Text
 Projection). Dragging the mouse over the transcript selects that text, not

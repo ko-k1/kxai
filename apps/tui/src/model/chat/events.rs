@@ -605,7 +605,9 @@ impl ChatModel {
             // progress and finish; only the asked call's own result settles
             // it then.
             let settles = match &event {
-                ChatEvent::ConfirmRequest { .. } | ChatEvent::ToolProgress { .. } => false,
+                ChatEvent::ConfirmRequest { .. }
+                | ChatEvent::ToolProgress { .. }
+                | ChatEvent::ToolOutput { .. } => false,
                 ChatEvent::ToolSuccess { id, .. } | ChatEvent::ToolError { id, .. } => self
                     .pending_confirmation
                     .as_ref()
@@ -728,6 +730,32 @@ impl ChatModel {
                             text: format!("{name}: {error}"),
                             action: None,
                         });
+                    }
+                }
+                ChatEvent::ToolOutput {
+                    id,
+                    text,
+                    total_lines,
+                } => {
+                    // Snapshots replace the live tail: a replay after a gap
+                    // still lands on the newest state, not a stitched one.
+                    if let Some(entry) = self.entries.iter_mut().rev().find(|entry| {
+                        matches!(
+                            &entry.action,
+                            Some(ToolActionState::Running { id: action_id, .. })
+                                if action_id == &id
+                        )
+                    }) {
+                        if let Some(ToolActionState::Running {
+                            output,
+                            total_lines: live_lines,
+                            ..
+                        }) = &mut entry.action
+                        {
+                            *output = text;
+                            *live_lines = total_lines;
+                        }
+                        self.scroll_to_end();
                     }
                 }
                 ChatEvent::ToolProgress { text, call_id, .. } => {
@@ -876,7 +904,12 @@ impl ChatModel {
         }) else {
             return false;
         };
-        let Some(ToolActionState::Running { started_at, .. }) = &entry.action else {
+        let Some(ToolActionState::Running {
+            started_at,
+            expanded,
+            ..
+        }) = &entry.action
+        else {
             return false;
         };
         let duration = started_at.elapsed();
@@ -884,7 +917,9 @@ impl ChatModel {
             duration: Some(duration),
             succeeded,
             output,
-            expanded: super::tool_expanded_by_default(&entry.text),
+            // A block the user expanded while it ran stays open when it
+            // settles; file mutations keep their existing default.
+            expanded: *expanded || super::tool_expanded_by_default(&entry.text),
         });
         self.turn_tool_durations_ms
             .insert(id.to_string(), super::duration_to_millis(duration));
@@ -915,7 +950,13 @@ impl ChatModel {
 
     fn fail_active_tool_actions(&mut self) {
         for entry in &mut self.entries {
-            let Some(ToolActionState::Running { id, started_at, .. }) = &entry.action else {
+            let Some(ToolActionState::Running {
+                id,
+                started_at,
+                expanded,
+                ..
+            }) = &entry.action
+            else {
                 continue;
             };
             let duration = started_at.elapsed();
@@ -925,7 +966,7 @@ impl ChatModel {
                 duration: Some(duration),
                 succeeded: false,
                 output: String::new(),
-                expanded: super::tool_expanded_by_default(&entry.text),
+                expanded: *expanded || super::tool_expanded_by_default(&entry.text),
             });
         }
     }
@@ -1369,6 +1410,79 @@ mod tests {
         assert_eq!(timed, ["call-a", "call-b", "call-c"]);
         assert!(footer.tool_durations_ms["call-b"] >= 3_000);
         assert!(chat.turn_tool_durations_ms.is_empty());
+    }
+
+    #[test]
+    fn live_output_replaces_the_running_tail_and_settles_into_the_result() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        chat.event_rx = rx;
+
+        tx.try_send(ChatEvent::ToolCallMade {
+            id: "call-1".into(),
+            name: "bash".into(),
+            args: serde_json::json!({ "command": "make" }),
+        })
+        .unwrap();
+        chat.poll_events();
+
+        tx.try_send(ChatEvent::ToolOutput {
+            id: "call-1".into(),
+            text: "one\ntwo\n".into(),
+            total_lines: 2,
+        })
+        .unwrap();
+        chat.poll_events();
+        assert!(matches!(
+            &chat.entries[0].action,
+            Some(ToolActionState::Running {
+                output,
+                total_lines: 2,
+                ..
+            }) if output == "one\ntwo\n"
+        ));
+
+        // A snapshot replaces the previous tail rather than stacking frames.
+        tx.try_send(ChatEvent::ToolOutput {
+            id: "call-1".into(),
+            text: "one\ntwo\nthree\n".into(),
+            total_lines: 3,
+        })
+        .unwrap();
+        chat.poll_events();
+        assert!(matches!(
+            &chat.entries[0].action,
+            Some(ToolActionState::Running {
+                output,
+                total_lines: 3,
+                ..
+            }) if output == "one\ntwo\nthree\n"
+        ));
+
+        // A stale snapshot for another call does not touch this one.
+        tx.try_send(ChatEvent::ToolOutput {
+            id: "call-2".into(),
+            text: "other\n".into(),
+            total_lines: 1,
+        })
+        .unwrap();
+        chat.poll_events();
+        assert!(matches!(
+            &chat.entries[0].action,
+            Some(ToolActionState::Running { output, .. }) if output == "one\ntwo\nthree\n"
+        ));
+
+        tx.try_send(ChatEvent::ToolSuccess {
+            id: "call-1".into(),
+            output: "exit code: 0\nstdout:\none\ntwo\nthree".into(),
+        })
+        .unwrap();
+        chat.poll_events();
+        assert!(matches!(
+            &chat.entries[0].action,
+            Some(ToolActionState::Finished { output, .. })
+                if output == "exit code: 0\nstdout:\none\ntwo\nthree"
+        ));
     }
 
     #[test]

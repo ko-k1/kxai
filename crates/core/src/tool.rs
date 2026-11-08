@@ -10,6 +10,28 @@ pub enum ToolResult {
     Error(String),
 }
 
+/// Which stream a running tool wrote to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolOutputStream {
+    Stdout,
+    Stderr,
+}
+
+/// Display-only output of a tool that is still running.
+///
+/// WHY: the tool's return value stays the authoritative result; this sink only
+/// feeds the live view, so a dropped or delayed update never changes the
+/// conversation. Implementations must not block the command that writes them.
+pub trait ToolOutputSink: Send + Sync {
+    fn output(&self, _stream: ToolOutputStream, _bytes: &[u8]) {}
+
+    /// Give a delayed update a chance to flush when no new bytes arrive.
+    fn tick(&self) {}
+
+    /// Flush the last update when the call finishes.
+    fn finish(&self) {}
+}
+
 /// Whether a tool's calls may run at the same time as other calls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToolConcurrency {
@@ -44,6 +66,14 @@ pub trait Tool: Send + Sync {
     /// per call overrides it to learn the call's id.
     async fn invoke(&self, call: &ToolCall) -> ToolResult {
         self.call(call.args.clone()).await
+    }
+
+    /// Run `call`, feeding its output to `output` while it runs.
+    ///
+    /// WHY a default: every existing tool keeps working unchanged; only a
+    /// tool that can stream overrides it and calls [`Self::invoke`] itself.
+    async fn invoke_streaming(&self, call: &ToolCall, _output: &dyn ToolOutputSink) -> ToolResult {
+        self.invoke(call).await
     }
 }
 
@@ -99,5 +129,48 @@ impl std::ops::Deref for AgentToolRuntime {
 
     fn deref(&self) -> &Self::Target {
         &self.tools
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Echo;
+
+    #[async_trait]
+    impl Tool for Echo {
+        fn def(&self) -> ToolDef {
+            ToolDef {
+                name: "echo".into(),
+                description: String::new(),
+                input_schema: serde_json::json!({ "type": "object" }),
+                is_destructive: false,
+            }
+        }
+
+        async fn call(&self, args: Value) -> ToolResult {
+            ToolResult::Text(args.to_string())
+        }
+    }
+
+    struct NoopSink;
+
+    impl ToolOutputSink for NoopSink {}
+
+    #[tokio::test]
+    async fn a_tool_without_streaming_still_runs_through_invoke_streaming() {
+        let call = ToolCall {
+            id: "call-1".into(),
+            name: "echo".into(),
+            args: serde_json::json!({ "value": 3 }),
+        };
+
+        let result = Echo.invoke_streaming(&call, &NoopSink).await;
+
+        assert!(matches!(
+            result,
+            ToolResult::Text(text) if text == r#"{"value":3}"#
+        ));
     }
 }

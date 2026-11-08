@@ -222,7 +222,15 @@ done`) and model turns (`chat model turn done`) at info level with
 
 `ChatEvent` streams tokens and thoughts, retry status, tool calls/results,
 confirmation requests, token/LLM telemetry, context warnings, completion, and
-structured failure. `max_turns` (default 50) sizes one tool-loop chunk;
+structured failure. A running tool that supports it also streams
+`ToolOutput`: the newest bounded output tail plus a total line count, sent at
+most every 200 ms and flushed when the call settles. It is display-only — it
+never enters the conversation, the model's context, or the token count — and
+the final `ToolSuccess` output stays authoritative for the tool result. The
+daemon's `ChatAgentEvent` carries the same event over the wire; its session
+replay keeps only the newest tail per call, blanking superseded snapshots so a
+long command cannot grow the retained history without bound. `max_turns`
+(default 50) sizes one tool-loop chunk;
 `max_turn_continuations` (default 4) allows further chunks before the final
 limit. Context capacity tracks separately via the optional model window and
 TUI compaction settings.

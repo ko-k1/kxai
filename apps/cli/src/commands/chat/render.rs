@@ -94,6 +94,8 @@ pub(super) async fn render_chat_event(
             let line = crate::output::format::progress_line(&task_id, &text);
             println!("  \x1b[2m… {line}\x1b[0m");
         }
+        // The live block is a TUI design; the CLI prints the final output.
+        ChatAgentEvent::ToolOutput { .. } => {}
         ChatAgentEvent::ConfirmRequest { id, details, .. } => {
             print!("\x1b[33m{details} {CONFIRMATION_HINT} \x1b[0m");
             tokio::io::stdout().flush().await?;

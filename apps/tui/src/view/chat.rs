@@ -59,9 +59,18 @@ fn render_cache_key(
     format!("{:?}", entry.kind).hash(&mut hasher);
     entry.text.hash(&mut hasher);
     match entry.action.as_ref() {
-        Some(crate::model::chat::ToolActionState::Running { id, .. }) => {
+        Some(crate::model::chat::ToolActionState::Running {
+            id,
+            output,
+            total_lines,
+            expanded,
+            ..
+        }) => {
             0_u8.hash(&mut hasher);
             id.hash(&mut hasher);
+            output.hash(&mut hasher);
+            total_lines.hash(&mut hasher);
+            expanded.hash(&mut hasher);
         }
         Some(crate::model::chat::ToolActionState::Finished {
             duration,
@@ -82,10 +91,11 @@ fn render_cache_key(
 
 /// A finished tool call with output collapses to its heading, so the heading toggles it.
 fn tool_call_is_expandable(entry: &crate::model::chat::ChatEntry) -> bool {
-    matches!(
-        &entry.action,
-        Some(crate::model::chat::ToolActionState::Finished { output, .. }) if !output.is_empty()
-    )
+    match &entry.action {
+        Some(crate::model::chat::ToolActionState::Running { output, .. })
+        | Some(crate::model::chat::ToolActionState::Finished { output, .. }) => !output.is_empty(),
+        None => false,
+    }
 }
 
 /// Where the pointer rests over the transcript.
@@ -3101,7 +3111,7 @@ mod tests {
             ),
             call(
                 "[run_command] {\"command\":\"cargo test parser\"}",
-                finished(2_300, false, "test parser ... FAILED"),
+                finished(2_300, false, ""),
             ),
             ChatEntry {
                 kind: ChatEntryKind::AssistantToken,
@@ -3200,6 +3210,9 @@ mod tests {
                     id: "run".into(),
                     started_at: Instant::now() - Duration::from_secs(3),
                     animation: ThinkingAnimation::new(ThinkingPattern::Spinner),
+                    output: String::new(),
+                    total_lines: 0,
+                    expanded: false,
                 }),
             },
             ChatEntry {
@@ -3236,6 +3249,9 @@ mod tests {
             id: id.into(),
             started_at: Instant::now() - Duration::from_secs(seconds),
             animation: ThinkingAnimation::new(ThinkingPattern::Spinner),
+            output: String::new(),
+            total_lines: 0,
+            expanded: false,
         };
         let write_args = serde_json::json!({
             "path": "src/action.rs",

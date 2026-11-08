@@ -447,6 +447,9 @@ impl Thread {
                     self.push_notice(NoticeTone::Error, format!("{name} failed: {error}"));
                 }
             }
+            // The GUI keeps its existing running cell; the live bash block is
+            // a TUI design. The final ToolSuccess still carries the output.
+            ChatAgentEvent::ToolOutput { .. } => {}
             ChatAgentEvent::ToolProgress { text, call_id, .. } => {
                 // WHY by id first: delegations of one turn may run at once;
                 // an older daemon sends no id, so the latest running call

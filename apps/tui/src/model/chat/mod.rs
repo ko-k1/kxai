@@ -602,16 +602,25 @@ impl ChatModel {
             };
             expanded
         } else {
-            let Some(ToolActionState::Finished {
-                output, expanded, ..
-            }) = &mut entry.action
-            else {
-                return false;
-            };
-            if output.is_empty() {
-                return false;
+            match &mut entry.action {
+                Some(ToolActionState::Running {
+                    output, expanded, ..
+                }) => {
+                    if output.is_empty() {
+                        return false;
+                    }
+                    expanded
+                }
+                Some(ToolActionState::Finished {
+                    output, expanded, ..
+                }) => {
+                    if output.is_empty() {
+                        return false;
+                    }
+                    expanded
+                }
+                _ => return false,
             }
-            expanded
         };
 
         *expanded = !*expanded;
@@ -623,14 +632,19 @@ impl ChatModel {
             ChatEntryKind::Thought {
                 expanded: false, ..
             } => !entry.text.trim().is_empty(),
-            _ => matches!(
-                &entry.action,
-                Some(ToolActionState::Finished {
+            _ => match &entry.action {
+                Some(ToolActionState::Running {
                     output,
                     expanded: false,
                     ..
-                }) if !output.is_empty()
-            ),
+                })
+                | Some(ToolActionState::Finished {
+                    output,
+                    expanded: false,
+                    ..
+                }) => !output.is_empty(),
+                _ => false,
+            },
         });
         let mut changed = false;
         for entry in &mut self.entries {
@@ -643,16 +657,20 @@ impl ChatModel {
                 };
                 expanded
             } else {
-                let Some(ToolActionState::Finished {
-                    output, expanded, ..
-                }) = &mut entry.action
-                else {
-                    continue;
-                };
-                if output.is_empty() {
-                    continue;
+                match &mut entry.action {
+                    Some(ToolActionState::Running {
+                        output, expanded, ..
+                    })
+                    | Some(ToolActionState::Finished {
+                        output, expanded, ..
+                    }) => {
+                        if output.is_empty() {
+                            continue;
+                        }
+                        expanded
+                    }
+                    _ => continue,
                 }
-                expanded
             };
             if *expanded == expand {
                 continue;
@@ -1106,6 +1124,44 @@ mod tests {
         chat.start_new_session();
         assert_eq!(chat.estimated_context_tokens_cache.get(), None);
         assert_eq!(chat.estimated_context_tokens(), 0);
+    }
+
+    #[test]
+    fn a_running_tool_with_live_output_can_be_expanded() {
+        let backend = Arc::new(NoopBackend);
+        let mut chat = ChatModel::new(backend, Vec::new(), ChatConfig::default());
+        let running = |output: &str| ChatEntry {
+            kind: ChatEntryKind::ToolCall,
+            text: r#"[bash] {"command":"make"}"#.into(),
+            action: Some(ToolActionState::Running {
+                id: "call-1".into(),
+                started_at: std::time::Instant::now(),
+                animation: crate::model::thinking::ThinkingAnimation::new(
+                    crate::model::thinking::ThinkingPattern::Spinner,
+                ),
+                output: output.into(),
+                total_lines: 3,
+                expanded: false,
+            }),
+        };
+
+        chat.entries = vec![running("")];
+        assert!(!chat.toggle_details(0), "nothing to expand yet");
+
+        chat.entries = vec![running("one\ntwo\nthree\n")];
+        assert!(chat.toggle_details(0));
+        assert!(matches!(
+            chat.entries[0].action,
+            Some(ToolActionState::Running { expanded: true, .. })
+        ));
+        assert!(chat.toggle_all_details());
+        assert!(matches!(
+            chat.entries[0].action,
+            Some(ToolActionState::Running {
+                expanded: false,
+                ..
+            })
+        ));
     }
 
     #[test]

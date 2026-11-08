@@ -357,6 +357,42 @@ fn serve_provider_request(mut stream: TcpStream, stop: Arc<AtomicBool>) {
                     "usage": {"total_tokens": 10}
                 })],
             );
+        } else if has_tool_result && request_text.contains("PHASE11_LIVE_BASH") {
+            write_sse(
+                &mut stream,
+                &[serde_json::json!({
+                    "choices": [{
+                        "delta": {"content": "LIVE_BASH_DONE"},
+                        "finish_reason": "stop"
+                    }],
+                    "usage": {"total_tokens": 10}
+                })],
+            );
+        } else if request_text.contains("PHASE11_LIVE_BASH") {
+            let arguments = serde_json::json!({
+                "command": "powershell -NoProfile -Command \"Write-Output ('PHASE11_' + 'STREAM_LIVE'); Start-Sleep -Seconds 4; Write-Output ('PHASE11_' + 'STREAM_DONE')\""
+            })
+            .to_string();
+            write_sse(
+                &mut stream,
+                &[serde_json::json!({
+                    "choices": [{
+                        "delta": {
+                            "tool_calls": [{
+                                "index": 0,
+                                "id": "phase11-live-bash",
+                                "type": "function",
+                                "function": {
+                                    "name": "bash",
+                                    "arguments": arguments
+                                }
+                            }]
+                        },
+                        "finish_reason": "tool_calls"
+                    }],
+                    "usage": {"total_tokens": 10}
+                })],
+            );
         } else if offers_delegation
             && has_tool_result
             && request_text.contains("PHASE10_CANCEL_TASK")
@@ -1112,6 +1148,21 @@ pub(super) fn controlled_provider_cancellation_confirmation_and_interrupt() {
     terminal.wait_for("Allow destructive tool?");
     terminal.send(b"\x1b");
     terminal.wait_for("CONFIRM_DENIED_DONE");
+
+    // Live bash output: the first line must reach the transcript while the
+    // command is still sleeping. The output markers are not substrings of the
+    // typed trigger, and the command builds them from parts, so neither the
+    // prompt nor its echoed heading can satisfy the check.
+    terminal.send_line("PHASE11_LIVE_BASH");
+    terminal.wait_for("Allow destructive tool?");
+    terminal.send(b"\r");
+    terminal.wait_for("PHASE11_STREAM_LIVE");
+    assert!(
+        !terminal.has_rendered("PHASE11_STREAM_DONE"),
+        "the block showed output before the command exited"
+    );
+    terminal.wait_for("PHASE11_STREAM_DONE");
+    terminal.wait_for("LIVE_BASH_DONE");
 
     terminal.send_line("PHASE10_INTERRUPT_STREAM");
     terminal.wait_for("INTERRUPT_VISIBLE");

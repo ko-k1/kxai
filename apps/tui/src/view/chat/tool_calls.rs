@@ -47,6 +47,15 @@ enum ToolPart {
     },
     /// Markdown output.
     Markdown(String),
+    /// A folded command block, already laid out at the available width.
+    Command(crate::render::BlockLayout),
+}
+
+impl ToolPart {
+    /// Whether this part has nothing to draw, so it must not add blank rows.
+    fn is_empty(&self) -> bool {
+        matches!(self, Self::Command(layout) if layout.lines.is_empty())
+    }
 }
 
 fn parse_tool_call_entry(text: &str) -> Option<ParsedToolCall<'_>> {
@@ -123,6 +132,7 @@ pub(super) fn render_tool_call_block(
                 markdown::MarkdownRenderMode::Final,
                 crate::render::active_profile(),
             ),
+            ToolPart::Command(layout) => layout,
         };
         // Each part is set apart by a blank row, as the indent sets it in.
         if inset {
@@ -240,30 +250,60 @@ fn render_tool_call(
         };
     };
 
-    // A finished tool with output collapses to its heading alone: the heading is the
-    // toggle target, and the body renders only once expanded.
+    // A command block keeps a preview even when it settles, so a long build
+    // or Python run cannot flood the transcript. Other finished tools keep
+    // their heading-only collapse.
+    let is_command = matches!(parsed.name, "bash" | "run_command");
+    let running = matches!(action, Some(ToolActionState::Running { .. }));
     let collapsible = matches!(
         action,
         Some(ToolActionState::Finished { output, .. }) if !output.is_empty()
     );
-    let expanded = matches!(
-        action,
-        Some(ToolActionState::Finished { expanded: true, .. })
-    );
-    let render_body = !collapsible || expanded;
-    let finished = !matches!(action, Some(ToolActionState::Running { .. }));
+    let expanded = match action {
+        Some(ToolActionState::Running { expanded, .. })
+        | Some(ToolActionState::Finished { expanded, .. }) => *expanded,
+        _ => false,
+    };
+    let live_output = match action {
+        Some(ToolActionState::Running { output, .. })
+            if is_command && !output.trim().is_empty() =>
+        {
+            Some(output.as_str())
+        }
+        _ => None,
+    };
+    let render_body = if is_command {
+        live_output.is_some() || collapsible
+    } else {
+        !collapsible || expanded
+    };
+    let finished = !running;
 
+    let body_width = tool_body_inset(avail).1;
     let body = if matches!(parsed.name, "write_file" | "edit_file") {
-        build_file_mutation_body(&parsed, tool_body_inset(avail).1, action, render_body)
+        build_file_mutation_body(&parsed, body_width, action, render_body)
             .unwrap_or_else(|| build_generic_body(&parsed, render_body, finished))
     } else {
         build_generic_body(&parsed, render_body, finished)
     };
-    let output = build_tool_output(&parsed, action, tool_body_inset(avail).1, render_body);
+    let output = build_tool_output(&parsed, action, body_width, render_body, expanded);
 
     let heading = body.heading;
+    // A running command's heading says how much has arrived without waiting
+    // for the final result's own summary.
+    let live_summary = match action {
+        Some(ToolActionState::Running { total_lines, .. }) if is_command && *total_lines > 0 => {
+            Some(count_summary(
+                usize::try_from(*total_lines).unwrap_or(usize::MAX),
+                "line",
+                "lines",
+            ))
+        }
+        _ => None,
+    };
     let summary = [
         body.summary,
+        live_summary,
         output.as_ref().and_then(|out| out.summary.clone()),
     ]
     .into_iter()
@@ -277,17 +317,57 @@ fn render_tool_call(
     let heading_line_count = heading.len();
 
     let mut parts = Vec::new();
+    let mut hidden_rows = 0;
+    let mut has_command_block = false;
     if render_body {
         parts.extend(body.parts);
+        if let Some(live) = live_output {
+            let preview = if expanded {
+                CommandPreview::All
+            } else {
+                CommandPreview::LiveTail
+            };
+            let (layout, hidden) =
+                command_output_block(command_live_lines(live), body_width, preview, theme().warn);
+            hidden_rows = hidden;
+            if !layout.lines.is_empty() {
+                has_command_block = true;
+                parts.push(ToolPart::Command(layout));
+            }
+        }
         if let Some(output) = output {
-            parts.extend(output.parts);
+            hidden_rows = hidden_rows.max(output.hidden_rows);
+            // A command whose only output was the exit-code frame lays out no
+            // rows; it stays a single heading line rather than a blank block.
+            for part in output.parts {
+                if part.is_empty() {
+                    continue;
+                }
+                has_command_block |= matches!(part, ToolPart::Command(_));
+                parts.push(part);
+            }
         }
     }
+
+    let toggle = if is_command {
+        if expanded && has_command_block {
+            Some(tool_toggle_line("show less"))
+        } else if hidden_rows > 0 {
+            Some(tool_toggle_line(&format!(
+                "… +{} · show more",
+                count_summary(hidden_rows, "row", "rows")
+            )))
+        } else {
+            None
+        }
+    } else {
+        (collapsible && expanded).then(|| tool_toggle_line("show less"))
+    };
 
     RenderedToolCall {
         heading,
         parts,
-        toggle: (collapsible && expanded).then(|| tool_toggle_line("show less")),
+        toggle,
         heading_cache: Some(ToolHeadingRenderCache {
             content: heading_content,
             status,
@@ -769,6 +849,8 @@ fn humanize_tool_name(name: &str) -> String {
 struct ToolOutput {
     parts: Vec<ToolPart>,
     summary: Option<String>,
+    /// Display rows a folded command block left behind its preview.
+    hidden_rows: usize,
 }
 
 fn build_tool_output(
@@ -776,6 +858,7 @@ fn build_tool_output(
     action: Option<&ToolActionState>,
     avail: usize,
     render: bool,
+    expanded: bool,
 ) -> Option<ToolOutput> {
     let ToolActionState::Finished {
         succeeded, output, ..
@@ -788,11 +871,27 @@ fn build_tool_output(
     }
 
     let clean = markdown::strip_terminal_controls(output);
+    let mut hidden_rows = 0;
     let (part, summary) = if *succeeded {
-        (
-            render.then(|| success_output_part(parsed, &clean, avail)),
-            success_output_summary(parsed, &clean),
-        )
+        let part = render.then(|| {
+            let (part, hidden) = success_output_part(parsed, &clean, avail, expanded);
+            hidden_rows = hidden;
+            part
+        });
+        (part, success_output_summary(parsed, &clean))
+    } else if matches!(parsed.name, "bash" | "run_command") {
+        let part = render.then(|| {
+            let preview = if expanded {
+                CommandPreview::All
+            } else {
+                CommandPreview::Head
+            };
+            let (layout, hidden) =
+                command_output_block(command_display_lines(&clean), avail, preview, theme().error);
+            hidden_rows = hidden;
+            ToolPart::Command(layout)
+        });
+        (part, failure_output_summary(parsed, &clean))
     } else {
         (
             render.then(|| {
@@ -809,6 +908,7 @@ fn build_tool_output(
     Some(ToolOutput {
         parts: part.into_iter().collect(),
         summary,
+        hidden_rows,
     })
 }
 
@@ -925,7 +1025,12 @@ fn truncate_summary(text: &str, max_chars: usize) -> String {
     format!("{}…", kept.trim_end())
 }
 
-fn success_output_part(parsed: &ParsedToolCall<'_>, output: &str, avail: usize) -> ToolPart {
+fn success_output_part(
+    parsed: &ParsedToolCall<'_>,
+    output: &str,
+    avail: usize,
+    expanded: bool,
+) -> (ToolPart, usize) {
     match parsed.name {
         "read_file" => {
             let path = parsed
@@ -942,39 +1047,75 @@ fn success_output_part(parsed: &ParsedToolCall<'_>, output: &str, avail: usize) 
                 .and_then(|offset| usize::try_from(offset).ok())
                 .unwrap_or(1)
                 .max(1);
-            ToolPart::GutterCode {
-                label: path.to_string(),
-                text: output.to_string(),
-                start_line,
-            }
+            (
+                ToolPart::GutterCode {
+                    label: path.to_string(),
+                    text: output.to_string(),
+                    start_line,
+                },
+                0,
+            )
         }
-        "bash" | "run_command" => ToolPart::Lines(render_command_output(output, avail)),
-        "grep_code" => ToolPart::Lines(render_grep_output(output, avail)),
-        "search_files" => ToolPart::Lines(render_file_search_output(output, avail)),
-        "write_file" | "edit_file" => ToolPart::Lines(render_semantic_plain_output(output, avail)),
-        _ => match serde_json::from_str::<serde_json::Value>(output) {
-            Ok(json) => ToolPart::Code {
-                label: "json".to_string(),
-                text: serde_json::to_string_pretty(&json).unwrap_or_else(|_| output.to_string()),
+        "bash" | "run_command" => {
+            let preview = if expanded {
+                CommandPreview::All
+            } else {
+                CommandPreview::Head
+            };
+            let (layout, hidden) = command_output_block(
+                command_display_lines(output),
+                avail,
+                preview,
+                command_accent(output),
+            );
+            (ToolPart::Command(layout), hidden)
+        }
+        "grep_code" => (ToolPart::Lines(render_grep_output(output, avail)), 0),
+        "search_files" => (ToolPart::Lines(render_file_search_output(output, avail)), 0),
+        "write_file" | "edit_file" => (
+            ToolPart::Lines(render_semantic_plain_output(output, avail)),
+            0,
+        ),
+        _ => (
+            match serde_json::from_str::<serde_json::Value>(output) {
+                Ok(json) => ToolPart::Code {
+                    label: "json".to_string(),
+                    text: serde_json::to_string_pretty(&json)
+                        .unwrap_or_else(|_| output.to_string()),
+                },
+                Err(_) => ToolPart::Markdown(output.to_string()),
             },
-            Err(_) => ToolPart::Markdown(output.to_string()),
-        },
+            0,
+        ),
     }
 }
 
-fn render_command_output(output: &str, avail: usize) -> Vec<Line<'static>> {
+/// How much of a command block an excerpt shows.
+#[derive(Clone, Copy)]
+enum CommandPreview {
+    /// The first rows, once the command has settled.
+    Head,
+    /// The newest rows, while the command runs.
+    LiveTail,
+    /// Every row, when expanded.
+    All,
+}
+
+/// Display rows in a folded command preview.
+const COMMAND_PREVIEW_ROWS: usize = 4;
+
+/// A command's output, split from the tool frame and styled for display.
+fn command_display_lines(output: &str) -> Vec<Line<'static>> {
     enum Stream {
         Stdout,
         Stderr,
     }
 
-    let mut exit_code = None;
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut stream = None;
     for line in output.lines() {
-        if let Some(code) = line.strip_prefix("exit code:") {
-            exit_code = Some(code.trim().to_string());
+        if line.starts_with("exit code:") {
             stream = None;
         } else if line == "stdout:" {
             stream = Some(Stream::Stdout);
@@ -998,58 +1139,126 @@ fn render_command_output(output: &str, avail: usize) -> Vec<Line<'static>> {
     }
 
     let mut lines = Vec::new();
-    if let Some(code) = exit_code {
-        let color = if code == "0" {
-            theme().success
-        } else {
-            theme().error
-        };
-        lines.push(Line::from(vec![
-            Span::styled("exit ", Style::default().fg(theme().muted)),
-            Span::styled(
-                code,
-                Style::default().fg(color).add_modifier(Modifier::BOLD),
-            ),
-        ]));
+    for raw in stdout {
+        lines.push(Line::from(semantic_url_spans(
+            raw,
+            Style::default().fg(theme().text),
+        )));
     }
-    if !stdout.is_empty() {
-        lines.extend(render_stream_output(
-            "stdout",
-            theme().muted_light,
-            &stdout,
-            avail,
-        ));
-    }
-    if !stderr.is_empty() {
-        lines.extend(render_stream_output(
-            "stderr",
-            theme().error,
-            &stderr,
-            avail,
-        ));
+    for raw in stderr {
+        lines.push(Line::from(semantic_url_spans(
+            raw,
+            Style::default().fg(theme().error),
+        )));
     }
     lines
 }
 
-fn render_stream_output(
-    label: &str,
-    color: Color,
-    raw_lines: &[&str],
+/// A running command's raw tail, sanitized like the finished result so live
+/// ANSI escapes and in-place `\r` progress updates cannot garble the block.
+fn command_live_lines(output: &str) -> Vec<Line<'static>> {
+    markdown::strip_terminal_controls(output)
+        .lines()
+        .map(|line| Line::from(semantic_url_spans(line, Style::default().fg(theme().text))))
+        .collect()
+}
+
+/// Red once the command's own frame says a nonzero exit.
+fn command_accent(output: &str) -> Color {
+    let failed = output
+        .lines()
+        .find_map(|line| line.strip_prefix("exit code:"))
+        .is_some_and(|code| code.trim() != "0");
+    if failed {
+        theme().error
+    } else {
+        theme().success
+    }
+}
+
+/// Lay out command output on a bordered block and choose its excerpt.
+///
+/// Returns the layout and how many display rows the excerpt hides.
+fn command_output_block(
+    lines: Vec<Line<'static>>,
     avail: usize,
-) -> Vec<Line<'static>> {
-    let mut lines = vec![Line::from(Span::styled(
-        label.to_string(),
-        Style::default().fg(color).add_modifier(Modifier::BOLD),
-    ))];
-    let pane_style = Style::default().fg(theme().code_label).bg(theme().code_bg);
-    for raw in raw_lines {
-        let spans = semantic_url_spans(raw, pane_style);
-        for mut line in wrap_line_raw(&Line::from(spans).style(pane_style), avail.max(1)) {
-            pad_line_to_width(&mut line, avail, pane_style);
-            lines.push(line);
+    preview: CommandPreview,
+    accent: Color,
+) -> (crate::render::BlockLayout, usize) {
+    use crate::render::{BlockLayout, Cell, push_grapheme};
+    use unicode_segmentation::UnicodeSegmentation;
+
+    let bar_width = usize::from(avail >= 2) * 2;
+    let content_width = avail.saturating_sub(bar_width).max(1);
+    let bg = Style::default().bg(theme().surface);
+    let bar_style = bg.fg(accent);
+
+    // Wrap first so the hidden-row count is exact, then materialize cells only
+    // for the rows this preview shows. A 64 KiB tail re-rendered every 200 ms
+    // must not turn every discarded row into graphemes and `Cell`s.
+    let mut wrapped_rows: Vec<Line<'static>> = Vec::new();
+    for line in lines {
+        wrapped_rows.extend(wrap_line_raw(&line, content_width));
+    }
+
+    let total = wrapped_rows.len();
+    let start = match preview {
+        CommandPreview::All | CommandPreview::Head => 0,
+        CommandPreview::LiveTail => total.saturating_sub(COMMAND_PREVIEW_ROWS),
+    };
+    let end = match preview {
+        CommandPreview::All => total,
+        CommandPreview::Head | CommandPreview::LiveTail => {
+            start.saturating_add(COMMAND_PREVIEW_ROWS).min(total)
+        }
+    };
+    // Count what the preview would hide, not what this excerpt hides: an
+    // expanded block still needs its `show less` row.
+    let hidden = total.saturating_sub(COMMAND_PREVIEW_ROWS);
+    let mut projection = String::new();
+    let mut framed = Vec::with_capacity(end.saturating_sub(start));
+    for wrapped in wrapped_rows.into_iter().take(end).skip(start) {
+        let mut cells = Vec::new();
+        let mut text = String::new();
+        for span in &wrapped.spans {
+            for grapheme in span.content.graphemes(true) {
+                let cell_start = text.len();
+                text.push_str(grapheme);
+                push_grapheme(
+                    &mut cells,
+                    grapheme,
+                    span.style.bg(theme().surface),
+                    cell_start..text.len(),
+                    crate::render::active_profile(),
+                );
+            }
+        }
+        let offset = projection.len();
+        for cell in &mut cells {
+            if let Some(range) = &mut cell.text {
+                range.start += offset;
+                range.end += offset;
+            }
+        }
+        projection.push_str(&text);
+        projection.push('\n');
+        if bar_width > 0 {
+            let mut row = vec![Cell::chrome("▌ ", bar_style)];
+            let used = cells.iter().map(|cell| cell.width).sum::<usize>() + bar_width;
+            row.extend(cells);
+            if avail > used {
+                row.push(Cell::fill(avail - used, bg));
+            }
+            framed.push(row);
+        } else {
+            let used = cells.iter().map(|cell| cell.width).sum::<usize>();
+            if avail > used {
+                cells.push(Cell::fill(avail - used, bg));
+            }
+            framed.push(cells);
         }
     }
-    lines
+    (BlockLayout::from_rows(&framed, projection), hidden)
 }
 
 fn render_grep_output(output: &str, avail: usize) -> Vec<Line<'static>> {
@@ -1996,6 +2205,23 @@ mod tests {
         }
     }
 
+    fn running(output: &str, total_lines: u64, expanded: bool) -> ToolActionState {
+        let mut action = ToolActionState::running("call-1".into());
+        let ToolActionState::Running {
+            output: live,
+            total_lines: lines,
+            expanded: is_expanded,
+            ..
+        } = &mut action
+        else {
+            unreachable!();
+        };
+        *live = output.into();
+        *lines = total_lines;
+        *is_expanded = expanded;
+        action
+    }
+
     #[test]
     fn running_heading_refresh_preserves_static_body_and_handles_wider_elapsed_time() {
         use std::time::{Duration, Instant};
@@ -2301,16 +2527,6 @@ mod tests {
                 "Found **/*.rs · 3 matches",
             ),
             (
-                r#"[bash] {"command":"ls"}"#,
-                "exit code: 0\nstdout:\none\ntwo",
-                "· 2 lines",
-            ),
-            (
-                r#"[bash] {"command":"false"}"#,
-                "exit code: 3\nstdout:\nnope",
-                "· exit 3 · 1 line",
-            ),
-            (
                 r#"[run_coding_task] {"description":"add a parser","targets":["src/parse.rs"]}"#,
                 "Coding task task-1 merged: its change is committed.\nTargets: src/parse.rs",
                 "Delegated add a parser · merged: its change is committed.",
@@ -2351,6 +2567,112 @@ mod tests {
             assert!(expanded.len() > 1, "{call} should expand");
             assert!(heading_text(&expanded[0]).contains(summary));
             assert_eq!(line_text(expanded.last().unwrap()), "show less");
+        }
+    }
+
+    #[test]
+    fn finished_bash_keeps_a_four_row_preview_and_expands() {
+        let call = r#"[bash] {"command":"python3 run.py"}"#;
+        let output = "exit code: 0\nstdout:\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6";
+        let collapsed = render_tool_call_entry(call, 60, Some(&finished(output, true, false)));
+        let text = lines_text(&collapsed);
+        assert!(heading_text(&collapsed[0]).contains("6 lines"), "{text:#?}");
+        let body: Vec<&Line<'static>> = collapsed
+            .iter()
+            .filter(|line| line_text(line).trim_start().starts_with("▌ "))
+            .collect();
+        assert_eq!(body.len(), 4, "a four-row head preview: {text:#?}");
+        assert!(
+            text.iter().any(|line| line.contains("+2 rows · show more")),
+            "{text:#?}"
+        );
+        assert!(
+            !text.iter().any(|line| line.contains("line 5")),
+            "the oldest rows stay hidden: {text:#?}"
+        );
+        assert!(text.iter().any(|line| line.contains("line 4")));
+
+        let expanded = render_tool_call_entry(call, 60, Some(&finished(output, true, true)));
+        let text = lines_text(&expanded);
+        assert!(text.iter().any(|line| line.contains("line 6")), "{text:#?}");
+        assert_eq!(text.last().unwrap(), "show less");
+
+        // A failed command folds the same way and keeps the error accent.
+        let failed = "exit code: 2\nstdout:\nout 1\nout 2\nout 3\nout 4\nstderr:\nerr 1\nerr 2";
+        let collapsed = render_tool_call_entry(call, 60, Some(&finished(failed, false, false)));
+        let text = lines_text(&collapsed);
+        let body = collapsed
+            .iter()
+            .filter(|line| line_text(line).trim_start().starts_with("▌ "))
+            .count();
+        assert_eq!(body, 4, "{text:#?}");
+        assert!(
+            text.iter().any(|line| line.contains("+2 rows · show more")),
+            "{text:#?}"
+        );
+    }
+
+    #[test]
+    fn running_bash_shows_a_four_row_live_tail_and_expands() {
+        let call = r#"[bash] {"command":"make"}"#;
+        let output = "line 1\nline 2\nline 3\nline 4\nline 5\nline 6";
+        let collapsed = render_tool_call_entry(call, 60, Some(&running(output, 6, false)));
+        let text = lines_text(&collapsed);
+        assert!(heading_text(&collapsed[0]).contains("6 lines"), "{text:#?}");
+        let body = collapsed
+            .iter()
+            .filter(|line| line_text(line).trim_start().starts_with("▌ "))
+            .count();
+        assert_eq!(body, 4, "a four-row live tail: {text:#?}");
+        assert!(text.iter().any(|line| line.contains("line 6")), "{text:#?}");
+        assert!(
+            !text.iter().any(|line| line.contains("line 1")),
+            "the oldest rows stay hidden: {text:#?}"
+        );
+        assert!(
+            text.iter().any(|line| line.contains("+2 rows · show more")),
+            "{text:#?}"
+        );
+
+        let expanded = render_tool_call_entry(call, 60, Some(&running(output, 6, true)));
+        let text = lines_text(&expanded);
+        assert!(
+            text.iter().any(|line| line.contains("line 1")),
+            "the whole tail shows: {text:#?}"
+        );
+        assert_eq!(text.last().unwrap(), "show less");
+    }
+
+    #[test]
+    fn running_bash_sanitizes_live_terminal_controls() {
+        let call = r#"[bash] {"command":"make"}"#;
+        let output = "\u{1b}[31mred\u{1b}[0m\n10%\r20%";
+        let lines = render_tool_call_entry(call, 60, Some(&running(output, 2, false)));
+        let text = lines_text(&lines);
+        assert!(text.iter().any(|line| line.contains("red")), "{text:#?}");
+        assert!(
+            !text
+                .iter()
+                .any(|line| line.contains('\u{1b}') || line.contains("[31m")),
+            "escape sequences are stripped: {text:#?}"
+        );
+        assert!(text.iter().any(|line| line.contains("20%")), "{text:#?}");
+        assert!(
+            !text.iter().any(|line| line.contains("10%20%")),
+            "a carriage return keeps its last segment: {text:#?}"
+        );
+    }
+
+    #[test]
+    fn finished_bash_without_output_stays_one_line() {
+        let call = r#"[bash] {"command":"mkdir out"}"#;
+        for output in ["exit code: 0", "exit code: 0\nstdout:\n", "exit code: 3"] {
+            let lines = render_tool_call_entry(call, 60, Some(&finished(output, true, false)));
+            assert_eq!(
+                lines.len(),
+                1,
+                "{output:?} stays one heading line: {lines:#?}"
+            );
         }
     }
 
@@ -3150,11 +3472,16 @@ mod tests {
 
     #[test]
     fn the_heading_and_toggle_are_chrome() {
-        let layout = block("[bash] {\"command\":\"ls\"}", 60, Some(&done("a\nb", true)));
+        let layout = block(
+            "[bash] {\"command\":\"ls\"}",
+            60,
+            Some(&done("a\nb\nc\nd\ne\nf", true)),
+        );
         assert!(layout.lines.first().unwrap().segments.is_empty());
         let last = layout.lines.last().unwrap();
         assert!(shown(&last.line, 0..60).contains("show less"));
         assert!(last.segments.is_empty());
         assert!(layout.text.contains("a\nb\n"));
+        assert!(layout.text.contains("f\n"));
     }
 }

@@ -14,7 +14,9 @@ use koteli_shared::error::LLMError;
 use crate::chat::{
     ChatBackend, ChatFailure, ChatResponse, ChatRetryStatus, ChatStreamDelta, Conversation,
 };
-use crate::tool::{ChatMessage, ChatRole, Tool, ToolCall, ToolConcurrency, ToolDef, ToolResult};
+use crate::tool::{
+    ChatMessage, ChatRole, Tool, ToolCall, ToolConcurrency, ToolDef, ToolOutputSink, ToolResult,
+};
 
 #[derive(Debug, Clone)]
 pub struct ToolLoopConfig {
@@ -193,6 +195,12 @@ pub trait ToolLoopObserver: Send {
     async fn on_context_pressure(&mut self, _estimated_tokens: u64, _percent: u8) {}
 
     async fn on_tool_call(&mut self, _call: &ToolCall) {}
+
+    /// Where this call's live output goes, or `None` when the observer does
+    /// not render it. Asked once per call, before the call runs.
+    fn tool_output_sink(&self, _call: &ToolCall) -> Option<Arc<dyn ToolOutputSink>> {
+        None
+    }
 
     async fn before_tool_call(&mut self, _call: &ToolCall, _def: &ToolDef) -> ToolDecision {
         ToolDecision::Execute
@@ -421,7 +429,8 @@ pub async fn run_tool_loop(
                         continue;
                     }
                     None => {
-                        let (result, elapsed) = timed_call(tool.as_ref(), call).await;
+                        let output = observer.tool_output_sink(call);
+                        let (result, elapsed) = timed_call(tool.as_ref(), call, output).await;
                         ToolExecution {
                             result,
                             elapsed,
@@ -589,9 +598,19 @@ async fn decide_tool_call(
     }
 }
 
-async fn timed_call(tool: &dyn Tool, call: &ToolCall) -> (ToolResult, Duration) {
+async fn timed_call(
+    tool: &dyn Tool,
+    call: &ToolCall,
+    output: Option<Arc<dyn ToolOutputSink>>,
+) -> (ToolResult, Duration) {
     let started = Instant::now();
-    let result = tool.invoke(call).await;
+    let result = match output.as_deref() {
+        Some(output) => tool.invoke_streaming(call, output).await,
+        None => tool.invoke(call).await,
+    };
+    if let Some(output) = &output {
+        output.finish();
+    }
     let elapsed = started.elapsed();
     tracing::debug!(
         tool = %call.name,
@@ -615,11 +634,18 @@ async fn run_batch(
         return;
     }
     let calls = std::mem::take(batch);
+    // WHY before the futures: each sink is owned for the call's whole life,
+    // so concurrent shared calls stream under their own ids.
+    let outputs: Vec<Option<Arc<dyn ToolOutputSink>>> = calls
+        .iter()
+        .map(|(call, _)| observer.tool_output_sink(call))
+        .collect();
     let mut running: Vec<(usize, RunningCall<'_>)> = calls
         .iter()
         .enumerate()
         .map(|(index, (call, tool))| {
-            let future: RunningCall<'_> = Box::pin(timed_call(tool.as_ref(), call));
+            let future: RunningCall<'_> =
+                Box::pin(timed_call(tool.as_ref(), call, outputs[index].clone()));
             (index, future)
         })
         .collect();
@@ -741,7 +767,9 @@ mod tests {
     use super::*;
     use std::collections::VecDeque;
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
+    use crate::tool::ToolOutputStream;
     use async_trait::async_trait;
     use serde_json::json;
 
@@ -823,6 +851,77 @@ mod tests {
         async fn call(&self, _args: serde_json::Value) -> ToolResult {
             ToolResult::Text("search result".into())
         }
+    }
+
+    struct LiveTool;
+
+    #[async_trait]
+    impl Tool for LiveTool {
+        fn def(&self) -> ToolDef {
+            ToolDef {
+                name: "live".into(),
+                description: "streams".into(),
+                input_schema: json!({"type": "object"}),
+                is_destructive: false,
+            }
+        }
+
+        async fn call(&self, _args: serde_json::Value) -> ToolResult {
+            ToolResult::Text("unused".into())
+        }
+
+        async fn invoke_streaming(
+            &self,
+            _call: &ToolCall,
+            output: &dyn ToolOutputSink,
+        ) -> ToolResult {
+            output.output(ToolOutputStream::Stdout, b"live\n");
+            ToolResult::Text("done".into())
+        }
+    }
+
+    struct SeenSink(Arc<AtomicBool>);
+
+    impl ToolOutputSink for SeenSink {
+        fn output(&self, _stream: ToolOutputStream, _bytes: &[u8]) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
+    struct LiveObserver(Arc<AtomicBool>);
+
+    impl ToolLoopObserver for LiveObserver {
+        fn tool_output_sink(&self, _call: &ToolCall) -> Option<Arc<dyn ToolOutputSink>> {
+            Some(Arc::new(SeenSink(self.0.clone())))
+        }
+    }
+
+    #[tokio::test]
+    async fn the_loop_gives_a_streaming_tool_the_observers_sink() {
+        let call = ToolCall {
+            id: "call-1".into(),
+            name: "live".into(),
+            args: json!({}),
+        };
+        let backend =
+            ScriptedBackend::new(vec![response("", vec![call]), response("finished", vec![])]);
+        let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(LiveTool)];
+        let mut conversation = Conversation::new(None);
+        conversation.messages.push(ChatMessage::user("run it"));
+        let seen = Arc::new(AtomicBool::new(false));
+        let mut observer = LiveObserver(seen.clone());
+
+        run_tool_loop(
+            &backend,
+            &tools,
+            &mut conversation,
+            ToolLoopConfig::new(2),
+            &mut observer,
+        )
+        .await
+        .unwrap();
+
+        assert!(seen.load(Ordering::Acquire), "the sink saw live output");
     }
 
     #[tokio::test]

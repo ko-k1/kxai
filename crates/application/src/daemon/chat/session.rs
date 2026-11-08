@@ -79,6 +79,33 @@ struct ChatSessionState {
     terminal: Option<SessionTerminal>,
 }
 
+/// Keep one full live tail per call in the replay.
+///
+/// WHY: a `ToolOutput` snapshot carries up to 64 KiB, and a running command
+/// sends one every 200 ms. Retaining each one would pin hundreds of MiB of
+/// superseded tails for a late attachment that only needs the newest. The
+/// older snapshots keep their cursor and event shape but lose the text, so
+/// the cursor sequence stays contiguous and replay stays gap-free.
+fn supersede_live_output(replay: &mut VecDeque<ChatSessionDelta>, event: &ChatAgentEvent) {
+    let id = match event {
+        ChatAgentEvent::ToolOutput { id, .. }
+        | ChatAgentEvent::ToolSuccess { id, .. }
+        | ChatAgentEvent::ToolError { id, .. } => id,
+        _ => return,
+    };
+    for delta in replay.iter_mut() {
+        if let Some(ChatAgentEvent::ToolOutput {
+            id: retained_id,
+            text,
+            ..
+        }) = delta.event.as_deref_mut()
+            && retained_id == id
+        {
+            text.clear();
+        }
+    }
+}
+
 #[derive(Clone)]
 enum SessionUpdate {
     Delta(ChatSessionDelta),
@@ -220,6 +247,9 @@ impl ChatSession {
             let mut state = self.state.lock().await;
             let sequenced = build(state.next_cursor);
             state.next_cursor = state.next_cursor.saturating_add(1);
+            if let Some(event) = sequenced.event.as_deref() {
+                supersede_live_output(&mut state.replay, event);
+            }
             state.replay.push_back(sequenced.clone());
             if state.replay.len() > CHAT_SESSION_REPLAY_CAPACITY {
                 state.replay.pop_front();
@@ -526,6 +556,62 @@ mod tests {
         assert_eq!(deltas.recv().await.unwrap().cursor, 1);
         assert!(session.finish(Ok(completion("done"))).await);
         assert!(attachment.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn only_the_newest_live_tail_keeps_its_text_in_replay() {
+        let session = ChatSession::new("live".into(), request());
+        let tail = "x".repeat(64 * 1024);
+        for index in 0..8 {
+            session
+                .publish_event(ChatAgentEvent::ToolOutput {
+                    id: "call-1".into(),
+                    text: tail.clone(),
+                    total_lines: index,
+                })
+                .await;
+        }
+
+        let (replayed, _) = session.replay_from(0).await.unwrap();
+        assert_eq!(replayed.len(), 8);
+        let full_tails = replayed
+            .iter()
+            .filter_map(|delta| match delta.event.as_deref() {
+                Some(ChatAgentEvent::ToolOutput { text, .. }) if !text.is_empty() => {
+                    Some(text.len())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            full_tails,
+            vec![tail.len()],
+            "only the newest snapshot keeps the 64 KiB tail"
+        );
+        // Every cursor is still present, so a late client replays gap-free.
+        assert_eq!(
+            replayed
+                .iter()
+                .map(|delta| delta.cursor)
+                .collect::<Vec<_>>(),
+            (0..8).collect::<Vec<_>>()
+        );
+
+        // The final result supersedes the live tail.
+        session
+            .publish_event(ChatAgentEvent::ToolSuccess {
+                id: "call-1".into(),
+                output: "done".into(),
+            })
+            .await;
+        let (replayed, _) = session.replay_from(0).await.unwrap();
+        assert!(
+            replayed.iter().all(|delta| !matches!(
+                delta.event.as_deref(),
+                Some(ChatAgentEvent::ToolOutput { text, .. }) if !text.is_empty()
+            )),
+            "a finished call keeps no live tail"
+        );
     }
 
     #[tokio::test]

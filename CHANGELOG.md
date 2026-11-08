@@ -80,6 +80,12 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **A running `bash` call shows a live output tail in the TUI**: the block starts as one heading
+  line and grows into at most four rows of the newest output, with a hidden-row hint and
+  expand/collapse to the full log; a finished call keeps a four-row preview instead of dumping a
+  long result into the transcript. The live tail is display-only (an additive `ToolOutput` wire
+  event, capped at 64 KiB and coalesced to one update per 200 ms) and never enters the model's
+  context, the persisted transcript, or token counts; other tools are unchanged.
 - **Slash commands in `koteli-gui`**: the composer runs `/help`, `/agent [name]`, `/new`, `/tasks`,
   `/graph`, `/retry`, and `/stop`. `/agent` lists the daemon's profiles and switches the current
   thread, or the next thread when none is open, sending the choice as the turn's `profile`;

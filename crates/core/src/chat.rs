@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -10,7 +10,9 @@ pub use crate::model::{
     ChatFailure, ChatResponse, ChatRetryStatus, ChatStreamDelta, LlmRequestContext,
 };
 use crate::tool::ToolResult;
-use crate::tool::{AgentToolRuntime, ChatMessage, ToolCall, ToolDef};
+use crate::tool::{
+    AgentToolRuntime, ChatMessage, ToolCall, ToolDef, ToolOutputSink, ToolOutputStream,
+};
 use crate::tool_loop::{ToolDecision, ToolLoopConfig, ToolLoopObserver, run_tool_loop};
 
 pub const CHAT_EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -98,6 +100,18 @@ pub enum ChatEvent {
         id: String,
         output: String,
     },
+    /// A running tool's output as it is written.
+    ///
+    /// WHY display-only: a client shows it under the running call to prove
+    /// the command is alive; it never enters the conversation, the model's
+    /// context, or the token count. `text` is the newest bounded tail and
+    /// `total_lines` counts everything seen, so a folded view can say how much
+    /// is hidden. The final [`ChatEvent::ToolSuccess`] remains authoritative.
+    ToolOutput {
+        id: String,
+        text: String,
+        total_lines: u64,
+    },
     ToolError {
         id: String,
         name: String,
@@ -130,6 +144,164 @@ pub enum ChatEvent {
     },
     Done,
     Error(ChatFailure),
+}
+
+/// Longest live tail kept for the transcript.
+///
+/// WHY bounded: the final `ToolSuccess` carries the complete result, so the
+/// live view only needs enough text to show what is moving.
+const TOOL_LIVE_TAIL_BYTES: usize = 64 * 1024;
+
+/// Shortest gap between two live snapshots of one call.
+///
+/// WHY coalesced: a verbose build writes thousands of small chunks; one event
+/// per chunk would flood the session's bounded replay and redraw budget.
+const TOOL_LIVE_EMIT_INTERVAL: Duration = Duration::from_millis(200);
+
+/// A running tool's output, kept as a bounded tail and sent as snapshots.
+///
+/// The sink never blocks: a full event channel drops the snapshot, and the
+/// next tick or the finish flush sends the newest tail again.
+struct ChatToolOutputSink {
+    events: mpsc::Sender<ChatEvent>,
+    call_id: String,
+    state: Mutex<ChatLiveOutput>,
+}
+
+struct ChatLiveOutput {
+    tail: String,
+    /// Bytes of an unfinished UTF-8 character, one buffer per stream so a
+    /// stderr chunk cannot corrupt a split stdout character (or the reverse).
+    pending_stdout: Vec<u8>,
+    pending_stderr: Vec<u8>,
+    newlines: u64,
+    dirty: bool,
+    last_emit: Instant,
+}
+
+impl ChatToolOutputSink {
+    fn new(events: mpsc::Sender<ChatEvent>, call_id: String) -> Self {
+        Self {
+            events,
+            call_id,
+            state: Mutex::new(ChatLiveOutput {
+                tail: String::new(),
+                pending_stdout: Vec::new(),
+                pending_stderr: Vec::new(),
+                newlines: 0,
+                dirty: false,
+                // The first chunk reaches the screen at once; later chunks
+                // coalesce.
+                last_emit: Instant::now() - TOOL_LIVE_EMIT_INTERVAL,
+            }),
+        }
+    }
+
+    fn append(&self, state: &mut ChatLiveOutput, text: &str) {
+        state.newlines +=
+            u64::try_from(text.bytes().filter(|byte| *byte == b'\n').count()).unwrap_or(u64::MAX);
+        state.tail.push_str(text);
+        if state.tail.len() > TOOL_LIVE_TAIL_BYTES {
+            let mut cut = state.tail.len() - TOOL_LIVE_TAIL_BYTES;
+            while !state.tail.is_char_boundary(cut) {
+                cut += 1;
+            }
+            // Start on a whole line when there is one in reach, so the first
+            // preview row is not the middle of an old line. Keep the tail
+            // non-empty: when the overflow is one long line whose only
+            // newline is its last byte, draining through it would leave
+            // nothing to show while the command keeps running.
+            if let Some(newline) = state.tail[cut..].find('\n') {
+                let next_line = cut + newline + 1;
+                if next_line < state.tail.len() {
+                    cut = next_line;
+                }
+            }
+            state.tail.drain(..cut);
+        }
+        state.dirty = true;
+    }
+
+    fn emit(&self, state: &mut ChatLiveOutput, force: bool) {
+        if !state.dirty || (!force && state.last_emit.elapsed() < TOOL_LIVE_EMIT_INTERVAL) {
+            return;
+        }
+        let total_lines = state.newlines.saturating_add(u64::from(
+            !state.tail.is_empty() && !state.tail.ends_with('\n'),
+        ));
+        let event = ChatEvent::ToolOutput {
+            id: self.call_id.clone(),
+            text: state.tail.clone(),
+            total_lines,
+        };
+        if self.events.try_send(event).is_ok() {
+            state.dirty = false;
+            state.last_emit = Instant::now();
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, ChatLiveOutput> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl ToolOutputSink for ChatToolOutputSink {
+    fn output(&self, stream: ToolOutputStream, bytes: &[u8]) {
+        let mut state = self.lock();
+        let pending = match stream {
+            ToolOutputStream::Stdout => &mut state.pending_stdout,
+            ToolOutputStream::Stderr => &mut state.pending_stderr,
+        };
+        pending.extend_from_slice(bytes);
+        let text = drain_complete_utf8(pending);
+        if !text.is_empty() {
+            self.append(&mut state, &text);
+        }
+        self.emit(&mut state, false);
+    }
+
+    fn tick(&self) {
+        let mut state = self.lock();
+        self.emit(&mut state, false);
+    }
+
+    fn finish(&self) {
+        let mut state = self.lock();
+        self.emit(&mut state, true);
+    }
+}
+
+/// Take the complete UTF-8 prefix out of `pending`, keeping an incomplete
+/// character for the next chunk. Invalid bytes become replacement glyphs.
+fn drain_complete_utf8(pending: &mut Vec<u8>) -> String {
+    let mut text = String::new();
+    loop {
+        match std::str::from_utf8(pending) {
+            Ok(valid) => {
+                text.push_str(valid);
+                pending.clear();
+                return text;
+            }
+            Err(error) => {
+                let valid = error.valid_up_to();
+                if valid > 0 {
+                    if let Ok(prefix) = std::str::from_utf8(&pending[..valid]) {
+                        text.push_str(prefix);
+                    }
+                    pending.drain(..valid);
+                }
+                match error.error_len() {
+                    Some(len) => {
+                        pending.drain(..len.min(pending.len()));
+                        text.push('\u{FFFD}');
+                    }
+                    None => return text,
+                }
+            }
+        }
+    }
 }
 
 #[async_trait]
@@ -682,6 +854,13 @@ impl ToolLoopObserver for ChatLoopObserver {
             .await;
     }
 
+    fn tool_output_sink(&self, call: &ToolCall) -> Option<Arc<dyn ToolOutputSink>> {
+        Some(Arc::new(ChatToolOutputSink::new(
+            self.events.clone(),
+            call.id.clone(),
+        )))
+    }
+
     async fn before_tool_call(&mut self, call: &ToolCall, def: &ToolDef) -> ToolDecision {
         if !def.is_destructive || self.allow_destructive {
             return ToolDecision::Execute;
@@ -767,6 +946,140 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// The next live snapshot, or a panic naming what arrived instead.
+    fn live_event(rx: &mut mpsc::Receiver<ChatEvent>) -> (String, String, u64) {
+        match rx.try_recv().expect("a live output event") {
+            ChatEvent::ToolOutput {
+                id,
+                text,
+                total_lines,
+            } => (id, text, total_lines),
+            other => panic!("expected a live output event, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn live_output_keeps_the_newest_tail_and_counts_every_line() {
+        let (events, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        let sink = ChatToolOutputSink::new(events, "call-1".into());
+
+        sink.output(ToolOutputStream::Stdout, b"one\ntwo\n");
+        assert_eq!(
+            live_event(&mut rx),
+            ("call-1".into(), "one\ntwo\n".into(), 2)
+        );
+
+        // Too soon for another snapshot; the finish flush carries it.
+        sink.output(ToolOutputStream::Stdout, b"three\n");
+        assert!(rx.try_recv().is_err());
+        sink.finish();
+        assert_eq!(
+            live_event(&mut rx),
+            ("call-1".into(), "one\ntwo\nthree\n".into(), 3)
+        );
+    }
+
+    #[tokio::test]
+    async fn live_output_keeps_a_split_utf8_character_whole() {
+        let (events, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        let sink = ChatToolOutputSink::new(events, "call-1".into());
+        let bytes = "界".as_bytes();
+
+        sink.output(ToolOutputStream::Stdout, &bytes[..1]);
+        assert!(rx.try_recv().is_err(), "a partial character waits");
+        sink.output(ToolOutputStream::Stdout, &bytes[1..]);
+        let (_, text, _) = live_event(&mut rx);
+        assert_eq!(text, "界");
+        assert!(!text.contains('\u{FFFD}'));
+    }
+
+    #[tokio::test]
+    async fn live_output_keeps_a_split_character_whole_across_streams() {
+        let (events, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        let sink = ChatToolOutputSink::new(events, "call-1".into());
+        let bytes = "界".as_bytes();
+
+        // A stderr chunk arrives between the two halves of one stdout glyph.
+        sink.output(ToolOutputStream::Stdout, &bytes[..1]);
+        sink.output(ToolOutputStream::Stderr, b"err\n");
+        sink.output(ToolOutputStream::Stdout, &bytes[1..]);
+        sink.finish();
+
+        let mut latest = None;
+        while let Ok(event) = rx.try_recv() {
+            if let ChatEvent::ToolOutput {
+                text, total_lines, ..
+            } = event
+            {
+                latest = Some((text, total_lines));
+            }
+        }
+        let (text, total_lines) = latest.expect("a final live snapshot");
+        assert!(text.contains('界'), "{text:?}");
+        assert!(text.contains("err"), "{text:?}");
+        assert!(!text.contains('\u{FFFD}'), "{text:?}");
+        assert_eq!(total_lines, 2, "{text:?}");
+    }
+
+    #[tokio::test]
+    async fn live_output_keeps_only_the_newest_tail() {
+        let (events, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        let sink = ChatToolOutputSink::new(events, "call-1".into());
+        let line = format!("{}\n", "x".repeat(1024));
+        let lines = TOOL_LIVE_TAIL_BYTES / line.len() + 8;
+
+        for _ in 0..lines {
+            sink.output(ToolOutputStream::Stdout, line.as_bytes());
+        }
+        sink.finish();
+        let mut latest = None;
+        while let Ok(event) = rx.try_recv() {
+            if let ChatEvent::ToolOutput {
+                text, total_lines, ..
+            } = event
+            {
+                latest = Some((text, total_lines));
+            }
+        }
+        let (text, total) = latest.expect("a final live snapshot");
+        assert!(
+            text.len() <= TOOL_LIVE_TAIL_BYTES,
+            "the tail stays bounded: {} bytes",
+            text.len()
+        );
+        assert_eq!(total, lines as u64);
+        assert!(
+            text.starts_with('\n') || text.starts_with('x'),
+            "whole line"
+        );
+    }
+
+    #[tokio::test]
+    async fn live_output_keeps_a_long_line_that_ends_past_the_tail_cap() {
+        let (events, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        let sink = ChatToolOutputSink::new(events, "call-1".into());
+        // One line longer than the cap, then its newline. Trimming through
+        // that newline would leave the live tail empty.
+        let line = "x".repeat(TOOL_LIVE_TAIL_BYTES + 1024);
+        sink.output(ToolOutputStream::Stdout, line.as_bytes());
+        sink.output(ToolOutputStream::Stdout, b"\n");
+        sink.finish();
+
+        let mut latest = None;
+        while let Ok(event) = rx.try_recv() {
+            if let ChatEvent::ToolOutput {
+                text, total_lines, ..
+            } = event
+            {
+                latest = Some((text, total_lines));
+            }
+        }
+        let (text, total_lines) = latest.expect("a final live snapshot");
+        assert!(!text.is_empty(), "the long line stays visible");
+        assert!(text.len() <= TOOL_LIVE_TAIL_BYTES, "{} bytes", text.len());
+        assert_eq!(total_lines, 1);
+    }
 
     #[tokio::test]
     async fn tool_success_event_keeps_the_complete_output() {

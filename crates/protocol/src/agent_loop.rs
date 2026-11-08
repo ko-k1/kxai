@@ -63,6 +63,16 @@ pub enum ChatAgentEvent {
     },
     /// A tool returned output.
     ToolSuccess { id: String, output: String },
+    /// A running tool's newest output tail.
+    ///
+    /// Display-only, like the core event it mirrors: the final
+    /// [`ChatAgentEvent::ToolSuccess`] carries the authoritative result.
+    ToolOutput {
+        id: String,
+        text: String,
+        #[serde(default)]
+        total_lines: u64,
+    },
     /// A tool failed.
     ToolError {
         id: String,
@@ -294,6 +304,11 @@ mod tests {
             ChatAgentEvent::ToolSuccess {
                 id: "t1".into(),
                 output: "ok".into(),
+            },
+            ChatAgentEvent::ToolOutput {
+                id: "t1".into(),
+                text: "building\n".into(),
+                total_lines: 1,
             },
             ChatAgentEvent::ToolError {
                 id: "t1".into(),
