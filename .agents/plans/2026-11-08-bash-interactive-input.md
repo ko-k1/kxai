@@ -74,11 +74,13 @@ secret.
   Output is merged, sanitized (ANSI and carriage-return progress resolved),
   capped, and staged exactly like today's host `bash`. OCI mode returns
   "interactive bash is not available in OCI mode yet" and changes nothing else.
-- The TUI marks a running interactive call with `Ctrl+X to answer`. Pressing
-  `Ctrl+X` while no shell pane is visible focuses the composer for that call;
-  the composer becomes a line input. Enter sends the line plus the platform
-  terminator; `Ctrl+X` detaches and leaves the command running; Esc clears the
-  draft. The normal chat draft is hidden but preserved.
+- The TUI marks a running interactive call with `interactive · Ctrl+X to
+  answer`. When an interactive `bash` call starts, the composer is
+  auto-focused so any key types into the buffer — no prior `Ctrl+X` required.
+  `Ctrl+X` toggles: detaches if answering (leaving the command running), or
+  focuses the newest running interactive call if none is active. Enter sends
+  the line plus the platform terminator; Esc clears the draft. The normal chat
+  draft is hidden but preserved.
 - Input is line-buffered. That covers password, passphrase, `read`, and
   y/n-followed-by-Enter prompts. A prompt that requires a single raw key still
   needs Enter; raw mode is a follow-up.
@@ -175,6 +177,11 @@ secret.
   interactive support added as non-goal (clear error), click-to-focus on bash
   output block, Alter Zero's `bashsend`/`bashwait`/`bashkill` session model
   referenced for the follow-up design.
+- 2026-11-09 — Follow-up: auto-focus the composer when an interactive `bash`
+  call starts (any key types into the buffer), and make `Ctrl+X` toggle
+  (detach if answering, focus the newest running interactive call otherwise).
+  Added `ToolActionState::running_interactive`, `find_running_interactive_call`,
+  and tests (`ctrl_x_focuses...`, `ctrl_x_toggles...`, `interactive_bash_call_auto_focuses...`).
 - 2026-11-08 — Implemented: `portable-pty` dependency in `koteli-infrastructure`;
   PTY runner in `process/pty.rs`; `run_shell_interactive_streaming` in
   `process.rs`; `InteractiveInputs` registry in `tools/interactive.rs`;

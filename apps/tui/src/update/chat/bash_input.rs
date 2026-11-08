@@ -10,6 +10,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::App;
+use crate::model::chat::{ChatModel, ToolActionState};
 
 /// Route `key` into the active interactive bash input, if any. Returns true
 /// when the key was consumed, so the normal chat composer does not see it.
@@ -20,7 +21,11 @@ pub(super) fn on_key(app: &mut App, key: &KeyEvent) -> bool {
         let Some(chat) = app.chat_model_mut() else {
             return false;
         };
-        if chat.interactive_call_id.is_none() {
+        // Ctrl+X can focus a call even when none is active; every other key
+        // needs an active input.
+        if (key.code != KeyCode::Char('x') || !key.modifiers.contains(KeyModifiers::CONTROL))
+            && chat.interactive_call_id.is_none()
+        {
             return false;
         }
         match key.code {
@@ -33,11 +38,20 @@ pub(super) fn on_key(app: &mut App, key: &KeyEvent) -> bool {
                 true
             }
             KeyCode::Char('x') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                // Detach: stop answering this call, leave it running.
-                chat.interactive_call_id = None;
-                chat.interactive_buffer.clear();
-                chat.interactive_masked = false;
-                true
+                if chat.interactive_call_id.is_some() {
+                    // Detach: stop answering this call, leave it running.
+                    chat.interactive_call_id = None;
+                    chat.interactive_buffer.clear();
+                    chat.interactive_masked = false;
+                    true
+                } else {
+                    // Focus the newest running interactive `bash` call so the
+                    // user can answer it without a prior Ctrl+X.
+                    find_running_interactive_call(chat).is_some_and(|call_id| {
+                        chat.interactive_call_id = Some(call_id);
+                        true
+                    })
+                }
             }
             KeyCode::Backspace => {
                 chat.interactive_buffer.pop();
@@ -69,9 +83,28 @@ pub(super) fn on_key(app: &mut App, key: &KeyEvent) -> bool {
     }
 }
 
+/// Find the id of the newest running interactive `bash` call, if any.
+///
+/// Walks the entries newest-first so a call that just started is focused
+/// before an older one that is still running.
+fn find_running_interactive_call(chat: &ChatModel) -> Option<String> {
+    chat.entries
+        .iter()
+        .rev()
+        .find_map(|entry| match &entry.action {
+            Some(ToolActionState::Running {
+                id,
+                interactive: true,
+                ..
+            }) => Some(id.clone()),
+            _ => None,
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::on_key;
+    use crate::model::chat::{ChatEntry, ChatEntryKind, ToolActionState};
     use crate::update::chat::test_support::{test_app, test_root};
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use uuid::Uuid;
@@ -124,6 +157,68 @@ mod tests {
         let chat = app.chat_model().unwrap();
         assert!(chat.interactive_buffer.is_empty());
         assert!(chat.interactive_call_id.is_none()); // Ctrl+X detaches
+        drop(root);
+    }
+
+    #[test]
+    fn ctrl_x_focuses_a_running_interactive_call_when_not_active() {
+        let root = test_root("bash-input-focus");
+        let mut app = test_app(&root);
+        {
+            let chat = app.chat_model_mut().unwrap();
+            chat.bind_conversation(Some(Uuid::nil()));
+            chat.interactive_call_id = None; // not actively answering
+            // A running interactive `bash` call awaits the user's answer.
+            chat.entries.push(ChatEntry {
+                kind: ChatEntryKind::ToolCall,
+                text: "[bash] {\"command\":\"sudo -v\"}".into(),
+                action: Some(ToolActionState::running_interactive("call-1".into())),
+            });
+        }
+        assert!(on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)
+        ));
+        let chat = app.chat_model().unwrap();
+        assert_eq!(chat.interactive_call_id.as_deref(), Some("call-1"));
+        drop(root);
+    }
+
+    #[test]
+    fn ctrl_x_toggles_detach_then_focus() {
+        let root = test_root("bash-input-toggle");
+        let mut app = test_app(&root);
+        {
+            let chat = app.chat_model_mut().unwrap();
+            chat.bind_conversation(Some(Uuid::nil()));
+            chat.interactive_call_id = Some("call-1".into());
+            chat.interactive_buffer = "yes".to_owned();
+        }
+        // Ctrl+X detaches.
+        assert!(on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)
+        ));
+        let chat = app.chat_model().unwrap();
+        assert!(chat.interactive_call_id.is_none());
+        assert!(chat.interactive_buffer.is_empty());
+        let _ = chat;
+
+        // Re-focus with Ctrl+X.
+        {
+            let chat = app.chat_model_mut().unwrap();
+            chat.entries.push(ChatEntry {
+                kind: ChatEntryKind::ToolCall,
+                text: "[bash] {\"command\":\"sudo -v\"}".into(),
+                action: Some(ToolActionState::running_interactive("call-2".into())),
+            });
+        }
+        assert!(on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)
+        ));
+        let chat = app.chat_model().unwrap();
+        assert_eq!(chat.interactive_call_id.as_deref(), Some("call-2"));
         drop(root);
     }
 }

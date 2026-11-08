@@ -712,11 +712,19 @@ impl ChatModel {
                         .get("interactive")
                         .and_then(serde_json::Value::as_bool)
                         .unwrap_or(false);
+                    let call_id = id.clone();
                     let mut action = ToolActionState::running(id);
                     if interactive
                         && let ToolActionState::Running { interactive: flag, .. } = &mut action
                     {
                         *flag = true;
+                        // Auto-focus the composer so any key types into the
+                        // interactive bash input — no Ctrl+X required to begin
+                        // answering. Only set it when no call is already being
+                        // answered, so an in-progress answer is not stolen.
+                        if self.interactive_call_id.is_none() {
+                            self.interactive_call_id = Some(call_id);
+                        }
                     }
                     self.entries.push(ChatEntry {
                         kind: ChatEntryKind::ToolCall,
@@ -1472,6 +1480,43 @@ mod tests {
         assert_eq!(timed, ["call-a", "call-b", "call-c"]);
         assert!(footer.tool_durations_ms["call-b"] >= 3_000);
         assert!(chat.turn_tool_durations_ms.is_empty());
+    }
+
+    #[test]
+    fn interactive_bash_call_auto_focuses_the_composer() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        chat.event_rx = rx;
+
+        tx.try_send(ChatEvent::ToolCallMade {
+            id: "call-1".into(),
+            name: "bash".into(),
+            args: serde_json::json!({ "command": "sudo -v", "interactive": true }),
+        })
+        .unwrap();
+        chat.poll_events();
+
+        // Auto-focused: any key types into the buffer, no Ctrl+X needed.
+        assert_eq!(chat.interactive_call_id.as_deref(), Some("call-1"));
+
+        // A non-interactive call does not steal the focus.
+        tx.try_send(ChatEvent::ToolCallMade {
+            id: "call-2".into(),
+            name: "read_file".into(),
+            args: serde_json::json!({}),
+        })
+        .unwrap();
+        chat.poll_events();
+        assert_eq!(chat.interactive_call_id.as_deref(), Some("call-1"));
+
+        // Finishing the call clears the ephemeral input state.
+        tx.try_send(ChatEvent::ToolSuccess {
+            id: "call-1".into(),
+            output: "exit code: 0\n".into(),
+        })
+        .unwrap();
+        chat.poll_events();
+        assert_eq!(chat.interactive_call_id, None);
     }
 
     #[test]

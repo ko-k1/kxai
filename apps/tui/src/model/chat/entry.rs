@@ -44,6 +44,19 @@ impl ToolActionState {
             interactive: false,
         }
     }
+
+    /// A running interactive `bash` call awaiting the user's answer.
+    #[cfg(test)]
+    pub(crate) fn running_interactive(id: String) -> Self {
+        let mut action = Self::running(id);
+        if let Self::Running {
+            interactive: flag, ..
+        } = &mut action
+        {
+            *flag = true;
+        }
+        action
+    }
 }
 
 /// File mutations keep their diff open once finished; other tools collapse to
