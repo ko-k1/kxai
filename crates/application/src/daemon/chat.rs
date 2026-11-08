@@ -20,10 +20,10 @@ use koteli_core::chat::{
 use koteli_infrastructure::model::SamplingChatBackend;
 use koteli_infrastructure::process::{AgentSandboxConfig, AgentShellMode};
 use koteli_protocol::{
-    ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams, ChatAgentUndoParams,
-    ChatAgentUndoResult, ChatCompletionDelta, ChatCompletionParams, ChatCompletionResult,
-    ChatSessionCancelledResult, ChatSessionDelta, ChatSessionResolveResult, ChatSessionResult,
-    ChatSessionStartResult, ChatSessionStatus,
+    ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentInputParams, ChatAgentInputResult,
+    ChatAgentStartParams, ChatAgentUndoParams, ChatAgentUndoResult, ChatCompletionDelta,
+    ChatCompletionParams, ChatCompletionResult, ChatSessionCancelledResult, ChatSessionDelta,
+    ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult, ChatSessionStatus,
 };
 use koteli_shared::error::LLMError;
 use koteli_shared::task::ToolPermissions;
@@ -46,7 +46,7 @@ use crate::protocol_conversion::{
     chat_failure_from_core, chat_message_to_core, chat_request_to_core, chat_response_from_core,
     chat_stream_delta_from_core, failed_turn_to_core,
 };
-use koteli_infrastructure::tools::CommandToolConfig;
+use koteli_infrastructure::tools::{CommandToolConfig, InteractiveInputs};
 
 /// Describe an agent turn as the completion request it stands in for.
 ///
@@ -204,6 +204,10 @@ pub struct ChatService {
     code_graph: CodeGraphService,
     /// What takes each committed turn back, for `chat_agent.undo`.
     undo: UndoStore,
+    /// Input queues for live interactive `bash` calls, keyed by
+    /// `(conversation_id, call_id)`. A turn's call registers a receiver here;
+    /// a client answers over `chat_agent.input`.
+    interactive_inputs: Arc<InteractiveInputs>,
     /// Where agent turns announce that they start and end (ADR-0012).
     events: EventService,
     /// What every agent turn's own provider calls spent.
@@ -248,6 +252,7 @@ impl ChatService {
             coding_tasks,
             code_graph,
             undo: UndoStore::default(),
+            interactive_inputs: Arc::new(InteractiveInputs::new()),
             events,
             usage: usage::ChatUsageTotals::default(),
             turn_times: usage::ChatTurnTimes::default(),
@@ -433,6 +438,13 @@ impl ChatService {
         // rather than per client.
         let web_cache_dir =
             koteli_infrastructure::tools::daemon_web_cache_dir(&self.workspace.project_root);
+        let interactive =
+            params
+                .interactive_input
+                .then_some(koteli_infrastructure::tools::InteractiveTurn {
+                    inputs: self.interactive_inputs.clone(),
+                    conversation_id: params.conversation_id.clone(),
+                });
         let workspace = turn_workspace(
             &root.to_string_lossy(),
             permissions,
@@ -440,6 +452,7 @@ impl ChatService {
             self.workspace.sandbox.as_ref(),
             ChatWorkspaceStore::Project,
             Some(&web_cache_dir),
+            interactive,
         )
         .map_err(|error| invalid(error.to_string()))?;
         // Reading the code graph is reading the project, so `read` grants it.
@@ -601,6 +614,19 @@ impl ChatService {
         params: ChatAgentConfirmParams,
     ) -> ChatAgentConfirmResult {
         agent::confirm(&self.pending_confirmations, params).await
+    }
+
+    /// Deliver one line of input to a live interactive `bash` call. Returns
+    /// whether the call was still registered and waiting for it. The line is
+    /// typed into the command's terminal; nothing about it is stored.
+    pub async fn input_agent_tool(&self, params: ChatAgentInputParams) -> ChatAgentInputResult {
+        ChatAgentInputResult {
+            delivered: self.interactive_inputs.send(
+                &params.conversation_id,
+                &params.call_id,
+                &params.input,
+            ),
+        }
     }
 
     /// Take back the file changes of the conversation's turn `session_id`,
@@ -944,6 +970,7 @@ mod tests {
             profile: None,
             system_prompt: None,
             allow_destructive: false,
+            interactive_input: false,
         }
     }
 

@@ -15,6 +15,15 @@ pub trait Repository: Send + Sync {
     async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError>;
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError>;
     async fn snapshot(&self, scope: &[PathBuf]) -> Result<RepoSnapshot, RepoError>;
+    /// Take a snapshot of no files, with a real snapshot id a commit can use.
+    ///
+    /// WHY: a policy can allow no existing files while a turn may still stage
+    /// a new one; `snapshot(&[])` means the whole project and would read every
+    /// ignored file. Implementations that do not specialize this fall back to
+    /// the whole-project snapshot.
+    async fn empty_snapshot(&self) -> Result<RepoSnapshot, RepoError> {
+        self.snapshot(&[]).await
+    }
     async fn propose_change(&self, proposal: ChangeProposal) -> Result<(), RepoError>;
     async fn commit(&self, proposal_id: ProposalId) -> Result<CommitId, RepoError>;
     async fn rollback(&self, snapshot: RepoSnapshot) -> Result<(), RepoError>;
@@ -490,6 +499,10 @@ impl Repository for WorkspaceRepository {
         self.base.snapshot(scope).await
     }
 
+    async fn empty_snapshot(&self) -> Result<RepoSnapshot, RepoError> {
+        self.base.empty_snapshot().await
+    }
+
     async fn propose_change(&self, proposal: ChangeProposal) -> Result<(), RepoError> {
         self.base.propose_change(proposal).await
     }
@@ -554,6 +567,7 @@ pub struct WorkspaceTurnTransaction {
     workspace: Arc<WorkspaceRepository>,
     task_id: TaskId,
     agent_id: AgentId,
+    snapshot_on_begin: bool,
     snapshot: tokio::sync::Mutex<Option<RepoSnapshot>>,
 }
 
@@ -563,8 +577,19 @@ impl WorkspaceTurnTransaction {
             workspace,
             task_id,
             agent_id,
+            snapshot_on_begin: true,
             snapshot: tokio::sync::Mutex::new(None),
         }
+    }
+
+    /// Skip the whole-project snapshot at [`TurnTransaction::begin`].
+    ///
+    /// WHY: a read-only turn cannot stage a change, so a snapshot costs a full
+    /// project read/hash for no rollback or base state. A turn that still
+    /// stages a change fails its commit closed because no snapshot was taken.
+    pub fn without_begin_snapshot(mut self) -> Self {
+        self.snapshot_on_begin = false;
+        self
     }
 }
 
@@ -574,6 +599,10 @@ impl TurnTransaction for WorkspaceTurnTransaction {
         self.workspace
             .clear_pending()
             .map_err(|error| error.to_string())?;
+        if !self.snapshot_on_begin {
+            *self.snapshot.lock().await = None;
+            return Ok(());
+        }
         let snapshot = self
             .workspace
             .snapshot(&[])

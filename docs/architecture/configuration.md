@@ -270,7 +270,9 @@ the roster and cannot read its way out of it.
 Agents therefore run under the user's profiles wherever the daemon serves. A
 project states its differences through the settings a client applies to the
 project it has open — `koteli.toml`'s chat keys and `.koteli/.agentignore` —
-not by redefining the daemon's roster.
+not by redefining the daemon's roster. When neither ignore file exists, the
+built-in default policy still hides secrets, keys, build output, and agent tool
+state.
 
 Agent profiles may select a provider/model, context window, prompt, and tool
 permissions. Profile resolution and backend health are application-owned.

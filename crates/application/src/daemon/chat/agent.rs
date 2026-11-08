@@ -469,6 +469,7 @@ mod tests {
             None,
             ChatWorkspaceStore::WorkingTreeOnly,
             None,
+            None,
         )
         .unwrap();
         PreparedAgentTurn::with_chat_backend(

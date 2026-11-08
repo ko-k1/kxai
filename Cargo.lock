@@ -3698,6 +3698,7 @@ dependencies = [
  "ignore",
  "koteli-core",
  "koteli-shared",
+ "portable-pty",
  "regex",
  "reqwest",
  "serde",

@@ -1,4 +1,5 @@
 mod agent_picker;
+mod bash_input;
 mod confirmation;
 mod search;
 mod selection;
@@ -85,6 +86,12 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
 
     if let Some(handled) = selection::on_key(app, key) {
         return handled;
+    }
+
+    // A running interactive `bash` call owns the composer until its line is
+    // sent or the user detaches with Ctrl+X.
+    if bash_input::on_key(app, key) {
+        return true;
     }
 
     if is_control_c_key(key) {

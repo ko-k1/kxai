@@ -301,9 +301,16 @@ fn render_tool_call(
         }
         _ => None,
     };
+    let interactive_hint = match action {
+        Some(ToolActionState::Running {
+            interactive: true, ..
+        }) => Some("interactive · Ctrl+X to answer".to_string()),
+        _ => None,
+    };
     let summary = [
         body.summary,
         live_summary,
+        interactive_hint,
         output.as_ref().and_then(|out| out.summary.clone()),
     ]
     .into_iter()
@@ -1190,7 +1197,10 @@ fn command_output_block(
 
     let bar_width = usize::from(avail >= 2) * 2;
     let content_width = avail.saturating_sub(bar_width).max(1);
-    let bg = Style::default().bg(theme().surface);
+    // WHY: a command's output is code too, so it shares a fenced code block's
+    // background while keeping its own success/error accent bar.
+    let background = theme().code_bg;
+    let bg = Style::default().bg(background);
     let bar_style = bg.fg(accent);
 
     // Wrap first so the hidden-row count is exact, then materialize cells only
@@ -1227,7 +1237,7 @@ fn command_output_block(
                 push_grapheme(
                     &mut cells,
                     grapheme,
-                    span.style.bg(theme().surface),
+                    span.style.bg(background),
                     cell_start..text.len(),
                     crate::render::active_profile(),
                 );
@@ -2567,6 +2577,33 @@ mod tests {
             assert!(expanded.len() > 1, "{call} should expand");
             assert!(heading_text(&expanded[0]).contains(summary));
             assert_eq!(line_text(expanded.last().unwrap()), "show less");
+        }
+    }
+
+    #[test]
+    fn bash_output_uses_the_code_background() {
+        let call = r#"[bash] {"command":"ls"}"#;
+        let output = "exit code: 0\nstdout:\nfile.txt";
+        let lines = render_tool_call_entry(call, 60, Some(&finished(output, true, false)));
+        let body: Vec<&Line<'static>> = lines
+            .iter()
+            .filter(|line| line_text(line).trim_start().starts_with("▌ "))
+            .collect();
+
+        assert_eq!(body.len(), 1, "{lines:#?}");
+        let visible: Vec<_> = body[0]
+            .spans
+            .iter()
+            .filter(|span| !span.content.trim().is_empty())
+            .collect();
+        assert!(!visible.is_empty(), "{lines:#?}");
+        for span in visible {
+            assert_eq!(
+                span.style.bg,
+                Some(theme().code_bg),
+                "the command output span {:?} must use the code background",
+                span.content
+            );
         }
     }
 

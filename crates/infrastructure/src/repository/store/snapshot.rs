@@ -1,7 +1,7 @@
 //! Durable snapshot metadata and transaction-log storage.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -43,6 +43,14 @@ pub trait SnapshotStore: Send + Sync {
         base_path: &Path,
         scope: &[PathBuf],
     ) -> Result<(SnapshotId, TreeId), RepoError>;
+
+    /// Store an empty tree and register a real snapshot id.
+    ///
+    /// WHY: `snapshot(base_path, &[])` means the whole project; a policy that
+    /// allows no files still needs a snapshot a later commit can reference.
+    async fn empty_snapshot(&self, base_path: &Path) -> Result<(SnapshotId, TreeId), RepoError> {
+        self.snapshot(base_path, &[]).await
+    }
 
     async fn apply(&self, tree_id: &TreeId, base_path: &Path) -> Result<(), RepoError>;
 
@@ -127,6 +135,9 @@ impl FsSnapshotStore {
                     continue;
                 }
                 let rel = Self::normalize_relative(rel)?;
+                if is_snapshot_reserved(&rel) {
+                    continue;
+                }
                 let abs = resolver
                     .resolve_without_links(&rel)
                     .map_err(RepoError::from)?;
@@ -174,7 +185,7 @@ impl FsSnapshotStore {
                     reason: format!("snapshot entry escaped repository root: {error}"),
                 })?
                 .to_path_buf();
-            if is_reserved_repository_path(&rel) {
+            if is_snapshot_reserved(&rel) {
                 continue;
             }
             let path = match resolver.resolve_without_links(&rel) {
@@ -197,6 +208,19 @@ impl FsSnapshotStore {
         }
         Ok(())
     }
+}
+
+/// VCS/runtime metadata that a snapshot must never read into the content
+/// store. The agent policy already hides these paths; a direct snapshot
+/// (worker, undo, rollback) does not pass through that policy.
+fn is_snapshot_reserved(path: &Path) -> bool {
+    if is_reserved_repository_path(path) {
+        return true;
+    }
+    path.components().next().is_some_and(|component| {
+        matches!(component, Component::Normal(name)
+            if name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case(".koteli"))
+    })
 }
 
 #[async_trait]
@@ -232,6 +256,23 @@ impl SnapshotStore for FsSnapshotStore {
                 },
             );
 
+        Ok((snapshot_id, tree_id))
+    }
+
+    async fn empty_snapshot(&self, base_path: &Path) -> Result<(SnapshotId, TreeId), RepoError> {
+        let _guard = self.operation_lock.read().await;
+        let tree_id = self.tree_store.store_tree(&BTreeMap::new()).await?;
+        let snapshot_id = SnapshotId::new();
+        self.snapshots
+            .lock()
+            .map_err(poisoned("snapshot store"))?
+            .insert(
+                snapshot_id,
+                SnapshotRecord {
+                    tree_id: tree_id.clone(),
+                    base_path: base_path.to_path_buf(),
+                },
+            );
         Ok((snapshot_id, tree_id))
     }
 
@@ -500,6 +541,32 @@ mod tests {
 
         let content = std::fs::read(work.join("hello.txt")).unwrap();
         assert_eq!(content, b"world");
+    }
+
+    #[tokio::test]
+    async fn snapshot_skips_vcs_and_runtime_metadata() {
+        let (dir, ss) = test_store();
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(work.join("src")).unwrap();
+        std::fs::create_dir_all(work.join(".git")).unwrap();
+        std::fs::create_dir_all(work.join(".koteli")).unwrap();
+        std::fs::write(work.join("src/main.rs"), b"fn main() {}").unwrap();
+        std::fs::write(work.join(".git/config"), b"[core]").unwrap();
+        std::fs::write(work.join(".koteli/agents.toml"), b"[default]").unwrap();
+
+        ss.snapshot(&work, &[]).await.unwrap();
+
+        let tree_dir = dir.path().join("data/ts/trees");
+        let tree = std::fs::read_dir(tree_dir)
+            .unwrap()
+            .next()
+            .expect("the snapshot wrote a tree")
+            .unwrap()
+            .path();
+        let tree = std::fs::read_to_string(tree).unwrap();
+        assert!(!tree.contains(".git/"), "{tree}");
+        assert!(!tree.contains(".koteli/"), "{tree}");
+        assert!(tree.contains("src/main.rs"), "{tree}");
     }
 
     #[tokio::test]

@@ -1455,10 +1455,17 @@ fn draw_chat_pane(
 
     let input_inner = (area.width.saturating_sub(2) as usize).max(1);
     pane_render.input_width = input_inner;
-    let input_wrapped = if chat.input.is_empty() {
+    // While the user answers an interactive `bash` prompt, the composer shows
+    // the ephemeral input buffer instead of the chat draft (kept underneath).
+    let input_text = if chat.interactive_call_id.is_some() {
+        &chat.interactive_buffer
+    } else {
+        &chat.input
+    };
+    let input_wrapped = if input_text.is_empty() {
         1
     } else {
-        wrap_line_raw(&Line::from(Span::raw(chat.input.clone())), input_inner).len()
+        wrap_line_raw(&Line::from(Span::raw(input_text.clone())), input_inner).len()
     };
     let searching = pane_render
         .search
@@ -3213,6 +3220,7 @@ mod tests {
                     output: String::new(),
                     total_lines: 0,
                     expanded: false,
+                    interactive: false,
                 }),
             },
             ChatEntry {
@@ -3252,6 +3260,7 @@ mod tests {
             output: String::new(),
             total_lines: 0,
             expanded: false,
+            interactive: false,
         };
         let write_args = serde_json::json!({
             "path": "src/action.rs",

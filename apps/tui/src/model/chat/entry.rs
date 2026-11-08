@@ -20,6 +20,9 @@ pub(crate) enum ToolActionState {
         total_lines: u64,
         /// Whether the live block shows its whole tail instead of the preview.
         expanded: bool,
+        /// The call is an interactive `bash` waiting for the user to type a
+        /// line into its terminal.
+        interactive: bool,
     },
     Finished {
         duration: Option<Duration>,
@@ -38,7 +41,21 @@ impl ToolActionState {
             output: String::new(),
             total_lines: 0,
             expanded: false,
+            interactive: false,
         }
+    }
+
+    /// A running interactive `bash` call awaiting the user's answer.
+    #[cfg(test)]
+    pub(crate) fn running_interactive(id: String) -> Self {
+        let mut action = Self::running(id);
+        if let Self::Running {
+            interactive: flag, ..
+        } = &mut action
+        {
+            *flag = true;
+        }
+        action
     }
 }
 

@@ -708,10 +708,28 @@ impl ChatModel {
                     self.stream_attempt_entry_start = None;
                     self.active_turn_had_tool = true;
                     let args_str = serde_json::to_string_pretty(&args).unwrap_or_default();
+                    let interactive = args
+                        .get("interactive")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false);
+                    let call_id = id.clone();
+                    let mut action = ToolActionState::running(id);
+                    if interactive
+                        && let ToolActionState::Running { interactive: flag, .. } = &mut action
+                    {
+                        *flag = true;
+                        // Auto-focus the composer so any key types into the
+                        // interactive bash input — no Ctrl+X required to begin
+                        // answering. Only set it when no call is already being
+                        // answered, so an in-progress answer is not stolen.
+                        if self.interactive_call_id.is_none() {
+                            self.interactive_call_id = Some(call_id);
+                        }
+                    }
                     self.entries.push(ChatEntry {
                         kind: ChatEntryKind::ToolCall,
                         text: format!("[{name}] {args_str}"),
-                        action: Some(ToolActionState::running(id)),
+                        action: Some(action),
                     });
                 }
                 ChatEvent::ToolSuccess { id, output } => {
@@ -746,6 +764,11 @@ impl ChatModel {
                                 if action_id == &id
                         )
                     }) {
+                        let was_interactive = matches!(
+                            &entry.action,
+                            Some(ToolActionState::Running { interactive: true, .. })
+                        );
+                        let mask_text = text.clone();
                         if let Some(ToolActionState::Running {
                             output,
                             total_lines: live_lines,
@@ -754,6 +777,9 @@ impl ChatModel {
                         {
                             *output = text;
                             *live_lines = total_lines;
+                        }
+                        if was_interactive {
+                            self.refresh_interactive_mask(&mask_text);
                         }
                         self.scroll_to_end();
                     }
@@ -809,10 +835,14 @@ impl ChatModel {
                         ask_mode: false,
                     });
                 }
-                ChatEvent::Done => self.begin_turn_close(None),
+                ChatEvent::Done => {
+                    self.clear_interactive_input();
+                    self.begin_turn_close(None);
+                }
                 // Cancellations arrive on the error channel (callers match
                 // on it) but render the canonical `interrupted` marker.
                 ChatEvent::Error(error) => {
+                    self.clear_interactive_input();
                     self.begin_turn_close(Some(super::turn_failure_status(&error.to_string())));
                 }
             }
@@ -923,7 +953,47 @@ impl ChatModel {
         });
         self.turn_tool_durations_ms
             .insert(id.to_string(), super::duration_to_millis(duration));
+        // A call the user was answering is done: drop the ephemeral input
+        // state so the composer returns to the chat draft.
+        if self.interactive_call_id.as_deref() == Some(id) {
+            self.clear_interactive_input();
+        }
         true
+    }
+
+    /// Words that, at the end of a prompt line, mean the command is asking for a
+    /// secret. The composer masks its buffer while one of these is on screen.
+    const SECRET_PROMPT_VOCAB: &[&str] = &[
+        "password",
+        "passphrase",
+        "passwd",
+        "secret",
+        "token",
+        "api key",
+        "pin",
+        "[sudo]",
+    ];
+
+    /// Clear the ephemeral bash input state without sending anything. The
+    /// command keeps running; the user detached with Ctrl+X.
+    pub(crate) fn clear_interactive_input(&mut self) {
+        self.interactive_call_id = None;
+        self.interactive_buffer.clear();
+        self.interactive_masked = false;
+    }
+
+    /// Refresh whether the composer should mask the typed buffer based on the
+    /// last non-empty live output line of the active interactive call.
+    fn refresh_interactive_mask(&mut self, output: &str) {
+        let last = output
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .map(|line| line.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        self.interactive_masked = Self::SECRET_PROMPT_VOCAB
+            .iter()
+            .any(|word| last.contains(word));
     }
 
     /// Most lines kept on a running tool-call entry: its heading plus progress.
@@ -1410,6 +1480,43 @@ mod tests {
         assert_eq!(timed, ["call-a", "call-b", "call-c"]);
         assert!(footer.tool_durations_ms["call-b"] >= 3_000);
         assert!(chat.turn_tool_durations_ms.is_empty());
+    }
+
+    #[test]
+    fn interactive_bash_call_auto_focuses_the_composer() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        chat.event_rx = rx;
+
+        tx.try_send(ChatEvent::ToolCallMade {
+            id: "call-1".into(),
+            name: "bash".into(),
+            args: serde_json::json!({ "command": "sudo -v", "interactive": true }),
+        })
+        .unwrap();
+        chat.poll_events();
+
+        // Auto-focused: any key types into the buffer, no Ctrl+X needed.
+        assert_eq!(chat.interactive_call_id.as_deref(), Some("call-1"));
+
+        // A non-interactive call does not steal the focus.
+        tx.try_send(ChatEvent::ToolCallMade {
+            id: "call-2".into(),
+            name: "read_file".into(),
+            args: serde_json::json!({}),
+        })
+        .unwrap();
+        chat.poll_events();
+        assert_eq!(chat.interactive_call_id.as_deref(), Some("call-1"));
+
+        // Finishing the call clears the ephemeral input state.
+        tx.try_send(ChatEvent::ToolSuccess {
+            id: "call-1".into(),
+            output: "exit code: 0\n".into(),
+        })
+        .unwrap();
+        chat.poll_events();
+        assert_eq!(chat.interactive_call_id, None);
     }
 
     #[test]

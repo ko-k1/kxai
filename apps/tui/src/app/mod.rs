@@ -110,6 +110,20 @@ impl App {
             .and_then(ChatWorkspace::focused_chat_mut)
     }
 
+    /// Type `input` into the running interactive `bash` call `call_id` of
+    /// `conversation_id`. The daemon delivers it to the call's terminal; a
+    /// disconnected daemon or a full input queue surfaces a notification.
+    pub fn send_agent_input(&mut self, conversation_id: &str, call_id: &str, input: &str) {
+        if let Err(error) = self
+            .connection
+            .daemon
+            .send_agent_input(conversation_id, call_id, input)
+            && let Some(chat) = self.chat_model_mut()
+        {
+            chat.notify_error(format!("bash input could not be delivered: {error}"));
+        }
+    }
+
     pub fn set_chat_model(&mut self, chat: ChatModel) {
         self.chat.workspace = Some(ChatWorkspace::new(chat));
         self.render.chat_panes.clear();

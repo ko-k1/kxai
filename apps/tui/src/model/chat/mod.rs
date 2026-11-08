@@ -120,6 +120,14 @@ pub struct ChatModel {
     pub last_separator_text: Option<String>,
 
     pub pending_confirmation: Option<PendingConfirmation>,
+    /// The id of the running interactive `bash` call whose input the user is
+    /// typing, or `None` when no bash call is waiting for a line.
+    pub interactive_call_id: Option<String>,
+    /// The line the user has typed into the active bash input, not yet sent.
+    pub interactive_buffer: String,
+    /// Whether the last live output line looked like a secret prompt, so the
+    /// buffer should render as `•` per character.
+    pub interactive_masked: bool,
 
     pub token_usage: u64,
     pub context_window: Option<u64>,
@@ -536,6 +544,9 @@ impl ChatModel {
             last_separator_date: None,
             last_separator_text: None,
             pending_confirmation: None,
+            interactive_call_id: None,
+            interactive_buffer: String::new(),
+            interactive_masked: false,
             token_usage: 0,
             last_telemetry: None,
             last_chat_manifest: None,
@@ -1142,6 +1153,7 @@ mod tests {
                 output: output.into(),
                 total_lines: 3,
                 expanded: false,
+                interactive: false,
             }),
         };
 

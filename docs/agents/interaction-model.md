@@ -241,8 +241,9 @@ calls with nothing said between them), and an answer; calls in a run,
 segments of one answer, and the footer closing a turn sit flush. A run of
 two or more calls is indented a column further than a lone call. Each code background carries the language or
 path in a dimmed header that ends with a `copy` button, which copies exactly
-that block's code (no line numbers) when clicked; tool output sits on a tool background with a success
-or error accent bar, and prompts on the user background. A `bash` call (and a
+that block's code (no line numbers) when clicked; a bash call's output block
+sits on the code background with a success or error accent bar, other tool
+output keeps the tool background, and prompts sit on the user background. A `bash` call (and a
 historical `run_command` entry) keeps that block compact: it starts as its
 heading alone, grows a four-row block when output arrives (the newest rows
 while it runs, the first rows once it settles), and shows

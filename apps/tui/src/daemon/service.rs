@@ -24,6 +24,12 @@ pub(super) enum DaemonCommand {
     },
     /// Everything an agent did, from the daemon's graph.
     LoadNode(AgentId),
+    /// Type one line into a running interactive `bash` call's terminal.
+    ChatInput {
+        conversation_id: String,
+        call_id: String,
+        input: String,
+    },
 }
 
 impl DaemonCommand {
@@ -34,6 +40,7 @@ impl DaemonCommand {
             Self::Refresh => "refresh daemon",
             Self::Steer { .. } => "steer agent",
             Self::LoadNode(_) => "load agent history",
+            Self::ChatInput { .. } => "bash input",
         }
     }
 }
@@ -251,6 +258,19 @@ impl DaemonService {
                 .steer_agent(&agent_id, steer)
                 .await
                 .map(|_| None),
+            DaemonCommand::ChatInput {
+                conversation_id,
+                call_id,
+                input,
+            } => match client
+                .lock()
+                .await
+                .chat_agent_input(&conversation_id, &call_id, &input)
+                .await
+            {
+                Ok(_result) => Ok(None),
+                Err(error) => Err(error),
+            },
             DaemonCommand::Refresh => {
                 let mut client = client.lock().await;
                 match client.list_tasks().await {

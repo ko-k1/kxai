@@ -671,6 +671,7 @@ mod tests {
             profile: None,
             system_prompt: None,
             allow_destructive: false,
+            interactive_input: false,
         }
     }
 

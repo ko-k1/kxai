@@ -5,6 +5,7 @@ mod edit_fs;
 mod file_ops;
 mod grep;
 mod ignore_policy;
+mod interactive;
 mod run_cmd;
 mod run_shell;
 mod search;
@@ -20,6 +21,7 @@ pub use grep::GrepCode;
 pub use ignore_policy::{
     AgentIgnoreError, AgentIgnorePolicy, AgentIgnoreRepository, DEFAULT_AGENTIGNORE,
 };
+pub use interactive::{InteractiveInputs, InteractiveTurn};
 pub use run_cmd::RunCommand;
 pub use run_shell::Bash;
 pub use search::{SearchFiles, visit_repository};

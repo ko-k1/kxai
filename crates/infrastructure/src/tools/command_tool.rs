@@ -209,10 +209,21 @@ impl Tool for CommandTool {
         };
         match self
             .executor
-            .execute(invocation, None, self.config.timeout())
+            .execute_with_staging(invocation, None, self.config.timeout(), None, None)
             .await
         {
-            Ok(output) => ToolResult::Text(render_process_output(&output)),
+            Ok(executed) => {
+                let mut text = render_process_output(&executed.output);
+                if !executed.staging_warnings.is_empty() {
+                    text.push_str("\n\nstaging warnings:");
+                    for warning in &executed.staging_warnings {
+                        text.push_str("\n- ");
+                        text.push_str(warning);
+                    }
+                    text.push_str("\nSome changes were not staged for the turn.");
+                }
+                ToolResult::Text(text)
+            }
             Err(error) => ToolResult::Error(format!("{} error: {error}", self.config.name)),
         }
     }

@@ -14,9 +14,11 @@ const MAX_POLICY_BYTES: u64 = 256 * 1024;
 const POLICY_PATHS: [&str; 2] = [".koteli/.agentignore", ".agentignore"];
 
 pub const DEFAULT_AGENTIGNORE: &str = "\
-# Local secrets
+# Local environment and secrets
+/env
 .env
 .env.*
+.envrc
 !.env.example
 !.env.sample
 
@@ -27,6 +29,11 @@ pub const DEFAULT_AGENTIGNORE: &str = "\
 # Generated dependencies and build output
 target/
 node_modules/
+
+# Agent tool state
+.claude/
+.direnv/
+__pycache__/
 ";
 
 #[derive(Debug, thiserror::Error)]
@@ -93,6 +100,14 @@ fn build_matcher(project_root: &Path) -> Result<Gitignore, AgentIgnoreError> {
     let resolver =
         ProjectPathResolver::new(project_root).map_err(|_| AgentIgnoreError::Unavailable)?;
     let mut builder = GitignoreBuilder::new(project_root);
+    // WHY: the documented defaults must hold even before a project runs
+    // `/init`, otherwise `.env`, keys and build output are readable and every
+    // turn snapshots them. A project ignore file can still negate a rule.
+    for line in DEFAULT_AGENTIGNORE.lines() {
+        builder
+            .add_line(None, line)
+            .map_err(|_| AgentIgnoreError::Invalid)?;
+    }
     for relative in POLICY_PATHS {
         let candidate = project_root.join(relative);
         match std::fs::symlink_metadata(&candidate) {
@@ -163,14 +178,41 @@ impl Repository for AgentIgnoreRepository {
     }
 
     async fn snapshot(&self, scope: &[PathBuf]) -> Result<RepoSnapshot, RepoError> {
-        for path in scope {
-            self.policy.require(path, path.extension().is_none())?;
-        }
-        let mut snapshot = self.inner.snapshot(scope).await?;
+        // WHY expand an empty scope: `snapshot(&[])` means the whole project,
+        // and the inner store would otherwise read and persist every ignored
+        // file (`.env`, `target/`, large binaries) before this decorator can
+        // filter the returned entries. Hand it the allowed file list instead.
+        let expanded;
+        let effective_scope = if scope.is_empty() {
+            expanded = self
+                .inner
+                .glob("**/*")
+                .await?
+                .into_iter()
+                .filter(|path| self.policy.allows(path, false))
+                .collect::<Vec<_>>();
+            // WHY: an empty list must not reach the inner store, where it means
+            // "the whole project" and would read every ignored file again. The
+            // inner store still registers a real empty snapshot for the commit.
+            if expanded.is_empty() {
+                return self.inner.empty_snapshot().await;
+            }
+            expanded.as_slice()
+        } else {
+            for path in scope {
+                self.policy.require(path, path.extension().is_none())?;
+            }
+            scope
+        };
+        let mut snapshot = self.inner.snapshot(effective_scope).await?;
         snapshot
             .files
             .retain(|path, _| self.policy.allows(Path::new(path), false));
         Ok(snapshot)
+    }
+
+    async fn empty_snapshot(&self) -> Result<RepoSnapshot, RepoError> {
+        self.inner.empty_snapshot().await
     }
 
     async fn propose_change(&self, proposal: ChangeProposal) -> Result<(), RepoError> {
@@ -282,5 +324,129 @@ mod tests {
         )
         .unwrap();
         assert!(AgentIgnorePolicy::load(root.path()).is_err());
+    }
+
+    #[test]
+    fn documented_defaults_apply_without_a_policy_file() {
+        let root = tempfile::tempdir().unwrap();
+        let policy = AgentIgnorePolicy::load(root.path()).unwrap();
+
+        for path in [
+            "env",
+            ".env",
+            ".env.local",
+            ".envrc",
+            "target/debug/app",
+            "node_modules/pkg/index.js",
+            ".claude/worktrees/wt/src/main.rs",
+            ".direnv/flake-profile",
+            "__pycache__/x.pyc",
+            "secret.pem",
+            "secret.key",
+        ] {
+            assert!(!policy.allows(Path::new(path), false), "{path}");
+        }
+        for path in [
+            "src/main.rs",
+            "docs/readme.md",
+            "src/env/mod.rs",
+            ".env.example",
+            ".env.sample",
+        ] {
+            assert!(policy.allows(Path::new(path), false), "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_snapshot_of_only_ignored_files_is_empty() {
+        use crate::repository::FilesystemRepository;
+
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("target")).unwrap();
+        std::fs::write(root.path().join(".env"), b"SECRET=1").unwrap();
+        std::fs::write(root.path().join("target/out.bin"), b"build output").unwrap();
+
+        let base =
+            Arc::new(FilesystemRepository::try_create(root.path().to_path_buf(), None).unwrap());
+        let policy = Arc::new(AgentIgnorePolicy::load(root.path()).unwrap());
+        let repository = AgentIgnoreRepository::new(base, policy);
+
+        let snapshot = repository.snapshot(&[]).await.unwrap();
+
+        assert!(snapshot.files.is_empty(), "{:?}", snapshot.files);
+
+        // An empty snapshot still lets the turn create a new allowed file.
+        use koteli_shared::event::ChangeType;
+        use koteli_shared::id::{AgentId, TaskId};
+
+        let proposal_id = ProposalId::new();
+        repository
+            .propose_change(ChangeProposal {
+                id: proposal_id,
+                task_id: TaskId::new(),
+                agent_id: AgentId::new(),
+                based_on_snapshot: snapshot.id,
+                changes: vec![FileChange {
+                    path: "notes.txt".into(),
+                    old_hash: None,
+                    new_content: b"kept".to_vec(),
+                    change_type: ChangeType::Create,
+                }],
+                reasoning: "test".into(),
+            })
+            .await
+            .unwrap();
+        repository.commit(proposal_id).await.unwrap();
+        assert_eq!(
+            repository.read_file(Path::new("notes.txt")).await.unwrap(),
+            b"kept"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_snapshot_does_not_read_or_store_ignored_files() {
+        use crate::repository::FilesystemRepository;
+
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("src")).unwrap();
+        std::fs::create_dir_all(root.path().join(".git")).unwrap();
+        std::fs::create_dir_all(root.path().join("target")).unwrap();
+        std::fs::write(root.path().join("src/main.rs"), b"fn main() {}").unwrap();
+        std::fs::write(root.path().join("notes.txt"), b"kept").unwrap();
+        std::fs::write(root.path().join(".git/config"), b"vcs metadata").unwrap();
+        std::fs::write(root.path().join("target/out.bin"), b"build output").unwrap();
+        std::fs::write(root.path().join(".env"), b"SECRET=1").unwrap();
+
+        let base =
+            Arc::new(FilesystemRepository::try_create(root.path().to_path_buf(), None).unwrap());
+        let policy = Arc::new(AgentIgnorePolicy::load(root.path()).unwrap());
+        let repository = AgentIgnoreRepository::new(base, policy);
+
+        let snapshot = repository.snapshot(&[]).await.unwrap();
+
+        for path in [
+            ".env",
+            "target/out.bin",
+            ".git/config",
+            ".agentignore",
+            ".koteli/store",
+        ] {
+            assert!(!snapshot.files.contains_key(path), "{path}");
+        }
+        assert!(snapshot.files.contains_key("src/main.rs"));
+
+        let tree_dir = root.path().join(".koteli/store/trees/trees");
+        let tree = std::fs::read_dir(tree_dir)
+            .unwrap()
+            .next()
+            .expect("the snapshot wrote a tree")
+            .unwrap()
+            .path();
+        let tree = std::fs::read_to_string(tree).unwrap();
+        for path in [".env", "target/out.bin", ".git/config"] {
+            assert!(!tree.contains(path), "{path} was stored in {tree}");
+        }
+        assert!(tree.contains("src/main.rs"), "{tree}");
+        assert!(tree.contains("notes.txt"), "{tree}");
     }
 }

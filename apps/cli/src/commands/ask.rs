@@ -203,6 +203,7 @@ pub(crate) async fn run_ask(
             profile: Some(request.profile.clone()),
             system_prompt: None,
             allow_destructive: request.allow_destructive,
+            interactive_input: false,
         })
         .await?;
 

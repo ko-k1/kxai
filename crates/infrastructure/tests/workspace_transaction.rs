@@ -83,6 +83,44 @@ async fn rollback_discards_every_staged_change() {
 }
 
 #[tokio::test]
+async fn a_read_only_turn_takes_no_snapshot() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("a.txt"), b"a").unwrap();
+    let (_base, workspace, _transaction) = workspace(root.path());
+    let transaction =
+        WorkspaceTurnTransaction::new(workspace.clone(), TaskId::new(), AgentId::new())
+            .without_begin_snapshot();
+
+    transaction.begin().await.unwrap();
+
+    assert!(
+        !root.path().join(".koteli/store").exists(),
+        "a read-only turn must not create snapshot blobs or trees"
+    );
+    transaction.commit().await.unwrap();
+    assert!(!root.path().join(".koteli/store").exists());
+}
+
+#[tokio::test]
+async fn a_read_only_turn_cannot_commit_a_write_without_a_snapshot() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("a.txt"), b"a").unwrap();
+    let (_base, workspace, _transaction) = workspace(root.path());
+    let transaction =
+        WorkspaceTurnTransaction::new(workspace.clone(), TaskId::new(), AgentId::new())
+            .without_begin_snapshot();
+
+    transaction.begin().await.unwrap();
+    workspace
+        .write_file(Path::new("a.txt"), b"b")
+        .await
+        .unwrap();
+
+    let error = transaction.commit().await.unwrap_err();
+    assert!(error.contains("not begun"), "{error}");
+}
+
+#[tokio::test]
 async fn staged_paths_name_every_write_and_delete_until_cleared() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("kept.txt"), b"same").unwrap();

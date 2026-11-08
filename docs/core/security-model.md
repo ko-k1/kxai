@@ -143,11 +143,19 @@ patterns, directory rules, and `**`; later root rules take precedence. Invalid,
 oversized, or unreadable existing policy files fail workspace activation
 closed.
 
+The documented default policy applies even when neither file exists, so a
+project that has not run `/init` still hides local secrets, keys, build output,
+and agent tool state (`.claude/`, `.direnv/`). A project can negate a default
+rule with its own `.agentignore`.
+
 The policy is enforced by the repository decorator for explicit
 read/write/exists, discovery, snapshots, proposals, diffs, commits, and shell
-materialization. `.git/`, `.koteli/`, and the policy files are always
-hidden. Explicit denial uses one generic unavailable-path error and does not
-confirm whether the requested path exists.
+materialization. Snapshot filtering happens before the store reads a file, so
+an ignored file is not hashed or persisted. `.git/` and `.koteli/` are
+excluded even from a direct snapshot that does not pass through the decorator.
+`.git/`, `.koteli/`, and the policy files are always hidden from agent tools.
+Explicit denial uses one generic unavailable-path error and does not confirm
+whether the requested path exists.
 
 ### Size and traversal bounds
 

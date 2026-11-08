@@ -72,7 +72,13 @@ pub trait Tool: Send + Sync {
     ///
     /// WHY a default: every existing tool keeps working unchanged; only a
     /// tool that can stream overrides it and calls [`Self::invoke`] itself.
-    async fn invoke_streaming(&self, call: &ToolCall, _output: &dyn ToolOutputSink) -> ToolResult {
+    /// The sink is an `Arc` so a streaming implementation can hand it to a
+    /// blocking thread (a PTY runner, for example) without lifetime trouble.
+    async fn invoke_streaming(
+        &self,
+        call: &ToolCall,
+        _output: Option<Arc<dyn ToolOutputSink>>,
+    ) -> ToolResult {
         self.invoke(call).await
     }
 }
@@ -166,7 +172,7 @@ mod tests {
             args: serde_json::json!({ "value": 3 }),
         };
 
-        let result = Echo.invoke_streaming(&call, &NoopSink).await;
+        let result = Echo.invoke_streaming(&call, Some(Arc::new(NoopSink))).await;
 
         assert!(matches!(
             result,

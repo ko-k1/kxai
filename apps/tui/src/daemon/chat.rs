@@ -178,6 +178,7 @@ fn agent_start_params(
         profile: Some(profile_name),
         system_prompt: Some(request.config.system_prompt),
         allow_destructive: request.config.allow_destructive,
+        interactive_input: true,
     }
 }
 
