@@ -14,9 +14,11 @@ const MAX_POLICY_BYTES: u64 = 256 * 1024;
 const POLICY_PATHS: [&str; 2] = [".koteli/.agentignore", ".agentignore"];
 
 pub const DEFAULT_AGENTIGNORE: &str = "\
-# Local secrets
+# Local environment and secrets
+/env
 .env
 .env.*
+.envrc
 !.env.example
 !.env.sample
 
@@ -330,8 +332,10 @@ mod tests {
         let policy = AgentIgnorePolicy::load(root.path()).unwrap();
 
         for path in [
+            "env",
             ".env",
             ".env.local",
+            ".envrc",
             "target/debug/app",
             "node_modules/pkg/index.js",
             ".claude/worktrees/wt/src/main.rs",
@@ -345,6 +349,7 @@ mod tests {
         for path in [
             "src/main.rs",
             "docs/readme.md",
+            "src/env/mod.rs",
             ".env.example",
             ".env.sample",
         ] {
