@@ -733,13 +733,15 @@ impl ChatModel {
                     } = &mut action
                     {
                         *expanded = self.details_expanded;
-                        if interactive {
+                        // Host-mode bash always runs in a real PTY, so any bash
+                        // call can prompt for input (sudo, passwd, read -p, y/n).
+                        // Route keyboard input to the command's terminal for
+                        // every bash call; the `interactive` flag only controls
+                        // auto-focus and secret masking. Only set it when no
+                        // call is already being answered, so an in-progress
+                        // answer is not stolen.
+                        if name == "bash" || interactive {
                             *flag = true;
-                            // Auto-focus the composer so any key types into the
-                            // interactive bash input — no Ctrl+X required to
-                            // begin answering. Only set it when no call is
-                            // already being answered, so an in-progress answer
-                            // is not stolen.
                             if self.interactive_call_id.is_none() {
                                 self.interactive_call_id = Some(call_id);
                             }

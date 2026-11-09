@@ -38,6 +38,10 @@
   tail, and expanding still reveals the whole result.
 
 ### Changed
+- **Host-mode `bash` runs every command in a real terminal**: commands that need one (`sudo`,
+  `passwd`, `ssh`, `read -p`, y/n prompts) now prompt instead of hanging on a closed stdin, the TUI
+  routes typed input to any running `bash` call, and terminal escapes and `\r` progress are stripped
+  from the text the model sees.
 - **A bash call's output uses the code background**: the command block now shares a fenced code
   block's background and keeps its success or error accent bar; other tool output is unchanged.
 - **A retry after stale reads continues the attempt**: when a task's change failed only

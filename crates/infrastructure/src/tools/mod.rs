@@ -31,6 +31,7 @@ pub use workspace_bash::{Invocation, WorkspaceBash, WorkspaceExecutor};
 pub use write_fs::WriteFile;
 
 use std::path::Path;
+use std::sync::OnceLock;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 
@@ -50,6 +51,39 @@ pub(crate) fn truncate_tool_output(value: &str, max_chars: usize) -> String {
     }
 }
 
+/// Strip terminal control sequences from PTY output before the model sees it.
+///
+/// Host-mode `bash` runs in a real pseudo-terminal, so output can contain ANSI
+/// color codes, cursor-movement escapes, and `\r` in-place progress updates.
+/// None of that is meaningful to the model, so it is stripped here. The TUI
+/// does its own sanitization for display; this is only for the model-facing
+/// text.
+fn sanitize_pty_output(s: &str) -> String {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*(?:\x07|\x1b\\)|\x1b[A-Za-z]")
+            .unwrap()
+    });
+    let cleaned = re.replace_all(s, "");
+    let mut out = String::with_capacity(cleaned.len());
+    for line in cleaned.split('\n') {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        // A trailing `\r` comes from `\r\n`; drop it.
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        // In-place `\r` progress: only the text after the last `\r` is shown.
+        let segment = line.rsplit('\r').next().unwrap_or(line);
+        for ch in segment.chars() {
+            if ch.is_control() && ch != '\t' {
+                continue;
+            }
+            out.push(ch);
+        }
+    }
+    out
+}
+
 /// Characters of stdout and of stderr a process tool returns.
 const PROCESS_STREAM_CHARS: usize = 4000;
 
@@ -64,7 +98,10 @@ pub(crate) fn render_process_output(output: &crate::process::ProcessOutput) -> S
         if !bytes.is_empty() {
             parts.push(format!(
                 "{label}:\n{}",
-                truncate_tool_output(&String::from_utf8_lossy(bytes), PROCESS_STREAM_CHARS)
+                truncate_tool_output(
+                    &sanitize_pty_output(&String::from_utf8_lossy(bytes)),
+                    PROCESS_STREAM_CHARS
+                )
             ));
         }
     }
@@ -154,5 +191,44 @@ mod tests {
         };
 
         assert_eq!(super::render_process_output(&output), "exit code: 0");
+    }
+
+    #[test]
+    fn sanitize_pty_output_strips_ansi_and_cr_progress() {
+        assert_eq!(
+            super::sanitize_pty_output("\x1b[31mred\x1b[0m text"),
+            "red text"
+        );
+        assert_eq!(
+            super::sanitize_pty_output("10%\r50%\r100%\r\nnext line"),
+            "100%\nnext line"
+        );
+        assert_eq!(
+            super::sanitize_pty_output("\x1b]0;title\x07prompt> "),
+            "prompt> "
+        );
+        assert_eq!(
+            super::sanitize_pty_output("\x1b[2J\x1b[Hclear screen"),
+            "clear screen"
+        );
+        assert_eq!(
+            super::sanitize_pty_output("plain text, no escapes"),
+            "plain text, no escapes"
+        );
+    }
+
+    #[test]
+    fn render_process_output_sanitizes_pty_output() {
+        let output = crate::process::ProcessOutput {
+            exit_code: 0,
+            stdout: "\x1b[32mok\x1b[0m\n50%\r100%\r\n".as_bytes().to_vec(),
+            stderr: Vec::new(),
+        };
+
+        let text = super::render_process_output(&output);
+        assert!(text.contains("ok"), "{text}");
+        assert!(text.contains("100%"), "{text}");
+        assert!(!text.contains("\x1b"), "ANSI escape remained: {text:?}");
+        assert!(!text.contains('\r'), "carriage return remained: {text:?}");
     }
 }

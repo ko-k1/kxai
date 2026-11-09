@@ -204,3 +204,70 @@ pub(crate) async fn run_shell_interactive_streaming(
         "interactive bash is not available on this platform yet".into(),
     ))
 }
+
+#[cfg(unix)]
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use koteli_core::tool::ToolOutputStream;
+
+    #[derive(Default)]
+    struct RecordingSink {
+        chunks: std::sync::Mutex<Vec<u8>>,
+    }
+
+    impl ToolOutputSink for RecordingSink {
+        fn output(&self, _stream: ToolOutputStream, bytes: &[u8]) {
+            self.chunks.lock().unwrap().extend_from_slice(bytes);
+        }
+    }
+
+    #[tokio::test]
+    async fn pty_shows_prompt_instead_of_hanging_on_read() {
+        let sink = Arc::new(RecordingSink::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let workdir = std::env::temp_dir();
+        let result = run_shell_interactive_streaming(
+            "read -p 'Name? ' x; echo \"got:$x\"".to_owned(),
+            Some(workdir),
+            Duration::from_secs(5),
+            sink.clone(),
+            rx,
+        );
+        let send = async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            tx.send("Alice".into()).unwrap();
+        };
+        let (output, ()) = tokio::join!(result, send);
+        let output = output.unwrap();
+        let text = String::from_utf8_lossy(&sink.chunks.lock().unwrap()).to_string();
+        assert_eq!(output.exit_code, 0);
+        assert!(text.contains("got:Alice"), "{text:?}");
+    }
+
+    #[tokio::test]
+    async fn pty_timeout_kills_command_and_no_orphan() {
+        let sink = Arc::new(RecordingSink::default());
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let workdir = std::env::temp_dir();
+        let result = run_shell_interactive_streaming(
+            "sleep 300 & echo child:$!; wait".to_owned(),
+            Some(workdir),
+            Duration::from_millis(700),
+            sink.clone(),
+            rx,
+        );
+        let output = result.await.unwrap();
+        let text = String::from_utf8_lossy(&sink.chunks.lock().unwrap()).to_string();
+        assert_eq!(output.exit_code, -1, "{text:?}");
+        let child = text
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("child:"))
+            .expect("child pid in output");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            !std::path::Path::new(&format!("/proc/{child}")).exists(),
+            "child {child} survived the timeout"
+        );
+    }
+}
