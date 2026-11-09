@@ -36,6 +36,9 @@
 - **A finished bash call keeps the end of its output**: the folded preview showed the first four
   rows, hiding the command's final lines; it now keeps the newest four rows, matching the running
   tail, and expanding still reveals the whole result.
+- **Typing into a running bash call no longer quits the TUI**: a key the bash input consumed was
+  returned as "quit" to the event loop, so the first letter typed at a `sudo` or `read -p` prompt
+  closed koteli (exit code 0, no panic message).
 
 ### Changed
 - **Host-mode `bash` runs every command in a real terminal**: commands that need one (`sudo`,

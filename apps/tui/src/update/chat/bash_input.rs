@@ -109,6 +109,50 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use uuid::Uuid;
 
+    fn focused_app(name: &str) -> (crate::app::App, std::path::PathBuf) {
+        let root = test_root(name);
+        let mut app = test_app(&root);
+        let chat = app.chat_model_mut().unwrap();
+        chat.bind_conversation(Some(Uuid::nil()));
+        chat.interactive_call_id = Some("call-1".into());
+        (app, root)
+    }
+
+    /// Regression: `handle_key` returns "quit"; a key the bash input
+    /// consumed used to return `true` from it and exit the TUI.
+    #[test]
+    fn consumed_keys_do_not_quit_the_tui() {
+        let (mut app, _root) = focused_app("bash-input-no-quit");
+        for key in [
+            KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
+            // Ctrl+X detaches; refocused below so Enter also hits the input.
+            KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL),
+        ] {
+            assert!(
+                !crate::event::handle_key(key, &mut app),
+                "{key:?} quit the TUI"
+            );
+        }
+        assert!(app.chat_model().unwrap().interactive_call_id.is_none());
+
+        let chat = app.chat_model_mut().unwrap();
+        chat.interactive_call_id = Some("call-1".into());
+        chat.interactive_buffer = "yes".into();
+        assert!(!crate::event::handle_key(
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            &mut app,
+        ));
+        let chat = app.chat_model().unwrap();
+        assert!(chat.interactive_buffer.is_empty());
+        assert!(
+            chat.input.is_empty(),
+            "typed keys leaked into the chat draft"
+        );
+    }
+
     #[test]
     fn enter_sends_the_buffer_to_the_waiting_call() {
         let root = test_root("bash-input-enter");
