@@ -51,6 +51,9 @@
 - **A prompt that follows other output appears while it waits**: the live view coalesces output
   and flushes it on a timer, but the terminal runner never ticked it, so `[sudo] password` after
   `Sorry, try again.` (or the last lines before a pause) stayed hidden until more output came.
+- **Output behind `sudo` reaches the model**: sudo's terminal relay ends lines with `\r\r\n`, and
+  the output cleanup read the extra `\r` as in-place progress and erased every line, so a failed
+  `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
 - **Host-mode `bash` runs every command in a real terminal**: commands that need one (`sudo`,

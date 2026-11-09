@@ -70,8 +70,11 @@ fn sanitize_pty_output(s: &str) -> String {
         if !out.is_empty() {
             out.push('\n');
         }
-        // A trailing `\r` comes from `\r\n`; drop it.
-        let line = line.strip_suffix('\r').unwrap_or(line);
+        // Trailing `\r`s are line endings, not progress: `\r\n`, or `\r\r\n`
+        // when a nested terminal relay (sudo's `use_pty`) translates a `\n`
+        // that already carries a `\r`. Stripping only one left `text\r`,
+        // and the progress rule below then erased the whole line.
+        let line = line.trim_end_matches('\r');
         // In-place `\r` progress: only the text after the last `\r` is shown.
         let segment = line.rsplit('\r').next().unwrap_or(line);
         for ch in segment.chars() {
@@ -214,6 +217,24 @@ mod tests {
         assert_eq!(
             super::sanitize_pty_output("plain text, no escapes"),
             "plain text, no escapes"
+        );
+    }
+
+    /// Regression: `paru -Syu` behind sudo's `use_pty` relay ended lines with
+    /// `\r\r\n`; every pacman line was erased from the result, leaving only
+    /// the password prompts.
+    #[test]
+    fn sanitize_pty_output_keeps_lines_ending_in_doubled_carriage_returns() {
+        let relayed = "[sudo] password for koki: \r\n\
+                       \x1b[1m:: Synchronizing package databases...\x1b[0m\r\r\n \
+                       core downloading...\r core 100%\r\r\n\
+                       :: Proceed with installation? [Y/n] \r\r\n";
+        assert_eq!(
+            super::sanitize_pty_output(relayed),
+            "[sudo] password for koki: \n\
+             :: Synchronizing package databases...\n \
+             core 100%\n\
+             :: Proceed with installation? [Y/n] \n"
         );
     }
 
