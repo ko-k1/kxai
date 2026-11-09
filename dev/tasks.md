@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-11-05
+last_updated: 2026-11-10
 ---
 
 # Project Tasks
@@ -18,7 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None. I-001 waits on the feedback checkpoint.
+None. No Initiative is active.
 
 ## Backlog
 
@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### T-079 onward: I-001 impact analysis
+### T-079 to T-080: I-001 impact analysis (closed 2026-11-10, feedback: ok)
 
 #### T-080: I-001 S2 — a commit tells running tasks that read its dependents
 - **Status**: ✅ done | **Priority**: high | **Area**: core/shared/agents/application/protocol/cli/docs
