@@ -32,4 +32,6 @@ Instruction changes agents proposed through [improve-agents](skills/improve-agen
 - P16: live-check-delegation: add a gotcha - to make two delegations overlap, have the stub hold the first worker's model call (sleep 45s or more) and start the second ask from one driver script that waits for the stub's log line; started from separate agent tool calls, the agent's own turnaround outlasts a short hold and the tasks run one after the other.
 - L20: When adding a completion or command list to koteli-gui, mirror the TUI picker: render it above the composer, make Up/Down move a wrapping highlight, Tab complete, and Esc trim the command before stopping a turn.
 - P17: .agents/rules/rust.md: add to the end "On NixOS, run cargo from $HOME/.cargo/bin with RUSTFLAGS=-C link-arg=-fuse-ld=bfd: the Nix profile cargo and clippy versions differ and the rustup lld wrapper is missing. Reason: helped 2x in 2 uses, never misled." and remove L23 from AGENTS.md Learned
+- P18: AGENTS.md L23: scope to NixOS hosts and say: check 'which -a cargo' first; on non-Nix hosts $HOME/.cargo/bin may not exist, and a piped 'cargo … | tail' then reports success without building
+- L25: In the TUI, handle_key and every per-mode on_key return true to quit the app, not to mean key consumed; a sub-handler's consumed flag must map to false
 <!-- pending:end -->
