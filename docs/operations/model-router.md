@@ -9,9 +9,11 @@ reading_order: 7
 
 # Cost-Aware Model Router
 
-Status: **Future design** as of 2026-07-26. Current provider/model selection is
-explicit configuration plus named profiles; there is no cost/complexity
-router, tier enum, or automatic escalation. A profile's `fallback` profiles
+Status: **Future design with a Current complexity score** as of 2026-11-10.
+Each delegated task's plan carries a rule-based complexity score and the tier
+it selects ([what exists today](#what-exists-today)); nothing routes by it
+yet. Current provider/model selection is explicit configuration plus named
+profiles; there is no cost/complexity router or automatic escalation. A profile's `fallback` profiles
 answer the calls its provider could not serve
 ([configuration](../architecture/configuration.md#agentstoml-and-prompts));
 that chain is static, not a tier fallback. All sections below describe a
@@ -85,6 +87,37 @@ Record per decision: model selected per task kind (routing quality),
 escalation rate per model (adequacy), cost per task kind (budget planning),
 latency per model (performance), failure rate per provider (reliability), and
 escalation savings (ROI of cheap-first).
+
+## What exists today
+
+**Current.** `koteli_core::task_complexity::score` gives each attempt's plan a
+score from 0.00 to 1.00, computed when the factory compiles the plan from
+what is known before the change exists. Each factor is normalized to 0..1
+and weighted (weights sum to 1):
+
+| Factor | Weight | Measure |
+|---|---|---|
+| files | 0.25 | writable targets ÷ 8, capped; any directory target or `.` counts full |
+| dependents | 0.20 | files outside the targets that depend on one (code graph, one hop of the Rust module graph) ÷ 10, capped |
+| coupling | 0.15 | distinct target pairs the code graph or references couple ÷ 5, capped |
+| security | 0.15 | the risk has a security-sensitive factor |
+| persisted or build | 0.10 | the risk has a persisted-format or build/release factor |
+| areas | 0.10 | (distinct `crates/<x>`, `apps/<x>`, or top-level areas − 1) ÷ 3, capped |
+| new work | 0.05 | the kind is not `fix`, `test`, `docs`, or `review` |
+
+The tier follows the thresholds above: below 0.30 `fast`, below 0.60
+`balanced`, else `powerful`. The plan log keeps the score with the plan (in
+memory, gone after a restart), the daemon logs it with `execution plan
+compiled`, `task.get` and `task.list` carry it as `plan.complexity` (score,
+tier, factors), and `koteli-cli task status` shows it as a `Complexity` row:
+`0.16 fast: files 2 (+0.06), dependents 1 (+0.02), coupling 1 (+0.03), new
+work 1 (+0.05)`.
+
+Limits: the design's lines-changed, architecture-decision, public-API, and
+coverage-gap factors are not measured, since they need the finished change
+or judgment; dependents come from the index as it stands, so an index not
+built yet counts none; non-Rust dependents are not counted; the tier selects
+no model yet, and the TUI and GUI do not show the score.
 
 ## Related documents
 

@@ -255,6 +255,7 @@ mod tests {
                 steps: vec![vec!["src/auth/session.rs".into()]],
                 reasons: vec!["one writable target".into()],
                 unresolved: Vec::new(),
+                complexity: None,
             }),
             ..Default::default()
         }];

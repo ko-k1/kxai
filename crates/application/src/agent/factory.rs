@@ -22,6 +22,7 @@ use koteli_core::model::SamplingBackend;
 use koteli_core::reference_coupling::{self, RustCrate};
 use koteli_core::repository::Repository;
 use koteli_core::runtime::RuntimeHandle;
+use koteli_core::task_complexity::{self, Complexity, ComplexityInputs};
 use koteli_core::task_policy::{CallEdge, Coupling, ExecutionShape, GatewayAnswer};
 use koteli_core::tool_loop::TokenMeter;
 use koteli_core::usage::{AttemptUsage, Cost, ModelCall, ModelPrice, PriceTable};
@@ -539,7 +540,8 @@ impl ApplicationBehaviorFactory {
         agent_id: AgentId,
         after_stale_reads: bool,
     ) -> Result<Box<dyn AgentBehavior>, ApplicationBehaviorCreationError> {
-        let (plan, gateway, references) = self.execution_plan(task).await;
+        let (plan, gateway, references, pairs) = self.execution_plan_and_coupling(task).await;
+        let complexity = self.complexity(task, pairs).await;
         let decision = &plan.decision;
         info!(
             task = %task.id,
@@ -551,6 +553,9 @@ impl ApplicationBehaviorFactory {
             gateway = %gateway,
             gateway_tokens = gateway.tokens(),
             references = %join(&references, |edge| format!("{} -> {}", edge.caller, edge.callee)),
+            complexity = %complexity.score(),
+            tier = complexity.tier.as_str(),
+            factors = %join(&complexity.factors, ToString::to_string),
             "execution plan compiled"
         );
         self.plans.record(
@@ -571,6 +576,7 @@ impl ApplicationBehaviorFactory {
                     .iter()
                     .map(|edge| format!("{} → {}", edge.caller, edge.callee))
                     .collect(),
+                complexity: Some(complexity),
             },
         );
         // WHY the reviews too: a retry after a rejecting review would
@@ -722,12 +728,54 @@ impl ApplicationBehaviorFactory {
         }))
     }
 
-    /// The execution plan for `task`, with its targets' coupling taken from
+    /// `task`'s rule-based complexity, with its dependents counted through
     /// the code graph when one is configured.
+    ///
+    /// WHY no refresh wait: a stale index only misses dependents, which
+    /// lowers the score; it never holds the attempt back.
+    async fn complexity(&self, task: &Task, coupled_pairs: usize) -> Complexity {
+        let targets: Vec<String> = task
+            .writable_paths()
+            .iter()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect();
+        let dependents = match &self.code_graph {
+            Some(graph) => graph
+                .file_dependents(&targets)
+                .await
+                .into_iter()
+                .map(|edge| edge.path)
+                .filter(|path| !targets.contains(path))
+                .collect::<BTreeSet<_>>()
+                .len(),
+            None => 0,
+        };
+        task_complexity::score(
+            task,
+            &ComplexityInputs {
+                dependents,
+                coupled_pairs,
+            },
+        )
+    }
+
+    /// [`Self::execution_plan_and_coupling`] without the coupled pairs.
+    #[cfg(test)]
+    async fn execution_plan(&self, task: &Task) -> (ExecutionPlan, GatewayOutcome, Vec<CallEdge>) {
+        let (plan, gateway, references, _) = self.execution_plan_and_coupling(task).await;
+        (plan, gateway, references)
+    }
+
+    /// The execution plan for `task`, with its targets' coupling taken from
+    /// the code graph when one is configured, and how many distinct target
+    /// pairs that coupling found.
     ///
     /// WHY regardless of the task's read grant: the system analyzes the
     /// structure to decide how the task runs; nothing of it reaches the agent.
-    async fn execution_plan(&self, task: &Task) -> (ExecutionPlan, GatewayOutcome, Vec<CallEdge>) {
+    async fn execution_plan_and_coupling(
+        &self,
+        task: &Task,
+    ) -> (ExecutionPlan, GatewayOutcome, Vec<CallEdge>, usize) {
         let targets: Vec<String> = task
             .writable_paths()
             .iter()
@@ -748,26 +796,36 @@ impl ApplicationBehaviorFactory {
             false => Vec::new(),
         };
         coupling.edges.extend(references.iter().cloned());
+        let pairs = coupled_pairs(&coupling.edges);
         let plan = execution_plan::compile(task, &coupling);
         if plan.decision.unresolved.is_empty() {
-            return (plan, GatewayOutcome::NotAsked, references);
+            return (plan, GatewayOutcome::NotAsked, references, pairs);
         }
         if targets.len() > MAX_TARGETS {
             return (
                 plan,
                 GatewayOutcome::TooManyTargets(targets.len()),
                 references,
+                pairs,
             );
         }
         let (answer, spent) = self.ask_gateway(task, &targets).await;
         let answer = match answer {
             Ok(answer) => answer,
-            Err(error) => return (plan, GatewayOutcome::Failed(error, spent), references),
+            Err(error) => {
+                return (
+                    plan,
+                    GatewayOutcome::Failed(error, spent),
+                    references,
+                    pairs,
+                );
+            }
         };
         (
             execution_plan::compile_with_answer(task, &coupling, Some(&answer)),
             GatewayOutcome::Answered(answer, spent),
             references,
+            pairs,
         )
     }
 
@@ -1335,6 +1393,20 @@ impl BehaviorFactory for ApplicationBehaviorFactory {
     }
 }
 
+/// Distinct unordered target pairs among `edges`; an edge from a target to
+/// itself couples nothing.
+fn coupled_pairs(edges: &[CallEdge]) -> usize {
+    edges
+        .iter()
+        .filter(|edge| edge.caller != edge.callee)
+        .map(|edge| {
+            let (a, b) = (edge.caller.as_str(), edge.callee.as_str());
+            if a < b { (a, b) } else { (b, a) }
+        })
+        .collect::<BTreeSet<_>>()
+        .len()
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
@@ -1474,6 +1546,70 @@ mod tests {
             factory.install_runtime(runtime.handle()),
             Err(RuntimeInstallError::AlreadyInstalled)
         ));
+    }
+
+    #[tokio::test]
+    async fn an_attempt_records_its_complexity_with_dependents_from_the_code_graph() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("src")).unwrap();
+        for (path, contents) in [
+            ("src/lib.rs", "mod x;\nmod y;\nmod z;\n"),
+            ("src/x.rs", "pub fn go() {}\n"),
+            ("src/y.rs", "use crate::x::go;\npub fn run() { go(); }\n"),
+            ("src/z.rs", "use crate::x::go;\npub fn walk() { go(); }\n"),
+        ] {
+            std::fs::write(root.path().join(path), contents).unwrap();
+        }
+        let graph = CodeGraphService::new(root.path().to_path_buf());
+        graph.refresh().await.unwrap();
+        let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(OfflineBackend),
+            Arc::new(InMemoryRepository::new()),
+            "offline".into(),
+            "mock".into(),
+            None,
+            None,
+            HashMap::new(),
+        )
+        .with_code_graph(graph);
+
+        let changed = task(&["src/x.rs"]);
+        factory
+            .create_application_behavior(&changed, AgentId::new())
+            .await
+            .unwrap();
+
+        let complexity = factory
+            .plans
+            .get(changed.id)
+            .and_then(|plan| plan.complexity)
+            .expect("the attempt's plan carries its complexity");
+        let dependents = complexity
+            .factors
+            .iter()
+            .find(|factor| factor.name == "dependents")
+            .map(|factor| factor.measured);
+        assert_eq!(dependents, Some(2), "{complexity:?}");
+        assert_eq!(
+            complexity.tier,
+            koteli_core::task_complexity::ModelTier::Fast
+        );
+    }
+
+    #[test]
+    fn coupled_pairs_count_each_target_pair_once() {
+        let edge = |caller: &str, callee: &str| CallEdge {
+            caller: caller.into(),
+            callee: callee.into(),
+        };
+        let edges = [
+            edge("src/a.rs", "src/b.rs"),
+            edge("src/b.rs", "src/a.rs"),
+            edge("src/a.rs", "src/a.rs"),
+            edge("src/a.rs", "src/c.rs"),
+        ];
+
+        assert_eq!(coupled_pairs(&edges), 2);
     }
 
     #[tokio::test]
