@@ -60,8 +60,12 @@ pub(crate) fn truncate_tool_output(value: &str, max_chars: usize) -> String {
 /// text.
 fn sanitize_pty_output(s: &str) -> String {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
+    // WHY `[^\x07\x1b]`: an OSC body ends at its first BEL or ST (`ESC \`).
+    // Allowing ESC in the body let one OSC run on to the last ST in the
+    // output and delete everything between, e.g. all of a sudo command's
+    // output inside pam_systemd's OSC 3008 start/end markers.
     let re = RE.get_or_init(|| {
-        regex::Regex::new(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*(?:\x07|\x1b\\)|\x1b[A-Za-z]")
+        regex::Regex::new(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[A-Za-z]")
             .unwrap()
     });
     let cleaned = re.replace_all(s, "");
@@ -236,6 +240,30 @@ mod tests {
              core 100%\n\
              :: Proceed with installation? [Y/n] \n"
         );
+    }
+
+    /// Regression: pam_systemd wraps a sudo session's output in OSC 3008
+    /// context markers ended by ST (`ESC \`). The OSC rule matched to
+    /// the *last* ST in the output, so everything between the markers — the
+    /// whole command behind sudo, e.g. all of `paru -Syu`'s pacman output —
+    /// was deleted, leaving only the password prompt.
+    #[test]
+    fn sanitize_pty_output_keeps_output_between_st_terminated_osc_sequences() {
+        let behind_sudo = concat!(
+            "[sudo] password for user: \r\n",
+            "\x1b]3008;start=0f1e2d3c;user=user;comm=sudo;targetuser=root;type=session\x1b\\",
+            "A-relay\r\n",
+            "B-relay\r\n",
+            "\x1b]3008;end=0f1e2d3c\x1b\\",
+        );
+        assert_eq!(
+            super::sanitize_pty_output(behind_sudo),
+            "[sudo] password for user: \nA-relay\nB-relay\n"
+        );
+        // OSC 8 hyperlinks (`ls --hyperlink`, systemd tools) keep their text.
+        let links = "\x1b]8;;file:///a\x1b\\a.txt\x1b]8;;\x1b\\ \
+                     \x1b]8;;file:///b\x07b.txt\x1b]8;;\x07\n";
+        assert_eq!(super::sanitize_pty_output(links), "a.txt b.txt\n");
     }
 
     #[test]
