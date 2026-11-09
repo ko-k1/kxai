@@ -55,6 +55,11 @@ pub struct ChatModel {
     pub scroll: usize,
     pub auto_scroll: bool,
     pub agent_busy: bool,
+    /// The `/details` choice that new thoughts and tool calls start with.
+    ///
+    /// WHY: `/details` is a preference, not only a one-shot toggle; a call
+    /// created after it must show its whole live tail and result too.
+    details_expanded: bool,
 
     pub thinking_anim: Option<ThinkingAnimation>,
     pub slash_selection: usize,
@@ -489,6 +494,7 @@ impl ChatModel {
             scroll: 0,
             auto_scroll: true,
             agent_busy: false,
+            details_expanded: false,
 
             thinking_anim: None,
             slash_selection: 0,
@@ -581,6 +587,7 @@ impl ChatModel {
         chat.current_agent = self.current_agent;
         chat.model_name = self.model_name.clone();
         chat.project_root = self.project_root.clone();
+        chat.details_expanded = self.details_expanded;
         chat.notifications.clear();
         chat.notify_info(notice);
         chat.mark_session_messages_synced();
@@ -639,57 +646,64 @@ impl ChatModel {
     }
 
     pub fn toggle_all_details(&mut self) -> bool {
-        let expand = self.entries.iter().any(|entry| match &entry.kind {
-            ChatEntryKind::Thought {
-                expanded: false, ..
-            } => !entry.text.trim().is_empty(),
-            _ => match &entry.action {
-                Some(ToolActionState::Running {
-                    output,
-                    expanded: false,
-                    ..
-                })
-                | Some(ToolActionState::Finished {
-                    output,
-                    expanded: false,
-                    ..
-                }) => !output.is_empty(),
-                _ => false,
-            },
-        });
-        let mut changed = false;
-        for entry in &mut self.entries {
-            let expanded = if matches!(entry.kind, ChatEntryKind::Thought { .. }) {
-                if entry.text.trim().is_empty() {
-                    continue;
-                }
-                let ChatEntryKind::Thought { expanded, .. } = &mut entry.kind else {
-                    unreachable!();
-                };
-                expanded
-            } else {
-                match &mut entry.action {
-                    Some(ToolActionState::Running {
-                        output, expanded, ..
-                    })
-                    | Some(ToolActionState::Finished {
-                        output, expanded, ..
-                    }) => {
-                        if output.is_empty() {
-                            continue;
-                        }
-                        expanded
-                    }
-                    _ => continue,
-                }
-            };
-            if *expanded == expand {
-                continue;
+        let mut any_collapsed = false;
+        let mut any_expanded = false;
+        for entry in &self.entries {
+            if let Some(expanded) = entry_details_expanded(entry) {
+                any_collapsed |= !expanded;
+                any_expanded |= expanded;
             }
-            *expanded = expand;
-            changed = true;
+        }
+        // Keep the familiar target: expand everything if anything is folded,
+        // collapse everything once it all is open. With nothing to inspect,
+        // flip the stored preference so the next entry follows it.
+        let expand = if any_collapsed {
+            true
+        } else if any_expanded {
+            false
+        } else {
+            !self.details_expanded
+        };
+        let mut changed = self.details_expanded != expand;
+        self.details_expanded = expand;
+        for entry in &mut self.entries {
+            let Some(expanded) = entry_details_expanded_mut(entry) else {
+                continue;
+            };
+            if *expanded != expand {
+                *expanded = expand;
+                changed = true;
+            }
         }
         changed
+    }
+}
+
+/// The expand state `/details` controls for one entry, or `None` when the
+/// entry has no detail state to toggle (an empty thought).
+fn entry_details_expanded(entry: &ChatEntry) -> Option<bool> {
+    let has_text = !entry.text.trim().is_empty();
+    if let ChatEntryKind::Thought { expanded, .. } = &entry.kind {
+        return has_text.then_some(*expanded);
+    }
+    // A running call may not have output yet; its expanded flag still has to
+    // follow `/details` so the first output arrives expanded or folded.
+    match &entry.action {
+        Some(ToolActionState::Running { expanded, .. })
+        | Some(ToolActionState::Finished { expanded, .. }) => Some(*expanded),
+        _ => None,
+    }
+}
+
+fn entry_details_expanded_mut(entry: &mut ChatEntry) -> Option<&mut bool> {
+    let has_text = !entry.text.trim().is_empty();
+    if let ChatEntryKind::Thought { expanded, .. } = &mut entry.kind {
+        return has_text.then_some(expanded);
+    }
+    match &mut entry.action {
+        Some(ToolActionState::Running { expanded, .. })
+        | Some(ToolActionState::Finished { expanded, .. }) => Some(expanded),
+        _ => None,
     }
 }
 
@@ -1235,6 +1249,25 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn details_with_no_entries_becomes_the_default_for_the_next_chat() {
+        let backend = Arc::new(NoopBackend);
+        let mut chat = ChatModel::new(backend, Vec::new(), ChatConfig::default());
+
+        assert!(!chat.details_expanded);
+        assert!(chat.toggle_all_details(), "the preference must still flip");
+        assert!(chat.details_expanded);
+        assert!(chat.toggle_all_details());
+        assert!(!chat.details_expanded);
+
+        assert!(chat.toggle_all_details());
+        let blank = chat.blank_with_current_defaults("another tab");
+        assert!(
+            blank.details_expanded,
+            "a new tab keeps the tab's verbose choice"
+        );
     }
 
     #[test]

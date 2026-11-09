@@ -251,8 +251,8 @@ fn render_tool_call(
     };
 
     // A command block keeps a preview even when it settles, so a long build
-    // or Python run cannot flood the transcript. Other finished tools keep
-    // their heading-only collapse.
+    // or Python run cannot flood the transcript; it keeps the newest rows,
+    // the part a finished command's reader usually needs.
     let is_command = matches!(parsed.name, "bash" | "run_command");
     let running = matches!(action, Some(ToolActionState::Running { .. }));
     let collapsible = matches!(
@@ -891,7 +891,7 @@ fn build_tool_output(
             let preview = if expanded {
                 CommandPreview::All
             } else {
-                CommandPreview::Head
+                CommandPreview::LiveTail
             };
             let (layout, hidden) =
                 command_output_block(command_display_lines(&clean), avail, preview, theme().error);
@@ -1067,7 +1067,7 @@ fn success_output_part(
             let preview = if expanded {
                 CommandPreview::All
             } else {
-                CommandPreview::Head
+                CommandPreview::LiveTail
             };
             let (layout, hidden) = command_output_block(
                 command_display_lines(output),
@@ -1100,9 +1100,7 @@ fn success_output_part(
 /// How much of a command block an excerpt shows.
 #[derive(Clone, Copy)]
 enum CommandPreview {
-    /// The first rows, once the command has settled.
-    Head,
-    /// The newest rows, while the command runs.
+    /// The newest rows: while the command runs and once it settles.
     LiveTail,
     /// Every row, when expanded.
     All,
@@ -1213,14 +1211,12 @@ fn command_output_block(
 
     let total = wrapped_rows.len();
     let start = match preview {
-        CommandPreview::All | CommandPreview::Head => 0,
+        CommandPreview::All => 0,
         CommandPreview::LiveTail => total.saturating_sub(COMMAND_PREVIEW_ROWS),
     };
     let end = match preview {
         CommandPreview::All => total,
-        CommandPreview::Head | CommandPreview::LiveTail => {
-            start.saturating_add(COMMAND_PREVIEW_ROWS).min(total)
-        }
+        CommandPreview::LiveTail => start.saturating_add(COMMAND_PREVIEW_ROWS).min(total),
     };
     // Count what the preview would hide, not what this excerpt hides: an
     // expanded block still needs its `show less` row.
@@ -2608,7 +2604,7 @@ mod tests {
     }
 
     #[test]
-    fn finished_bash_keeps_a_four_row_preview_and_expands() {
+    fn finished_bash_keeps_the_last_four_rows_and_expands() {
         let call = r#"[bash] {"command":"python3 run.py"}"#;
         let output = "exit code: 0\nstdout:\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6";
         let collapsed = render_tool_call_entry(call, 60, Some(&finished(output, true, false)));
@@ -2618,19 +2614,24 @@ mod tests {
             .iter()
             .filter(|line| line_text(line).trim_start().starts_with("▌ "))
             .collect();
-        assert_eq!(body.len(), 4, "a four-row head preview: {text:#?}");
+        assert_eq!(body.len(), 4, "a four-row tail preview: {text:#?}");
         assert!(
             text.iter().any(|line| line.contains("+2 rows · show more")),
             "{text:#?}"
         );
         assert!(
-            !text.iter().any(|line| line.contains("line 5")),
-            "the oldest rows stay hidden: {text:#?}"
+            !text.iter().any(|line| line.contains("line 1")),
+            "the earliest rows stay hidden: {text:#?}"
         );
-        assert!(text.iter().any(|line| line.contains("line 4")));
+        assert!(text.iter().any(|line| line.contains("line 3")));
+        assert!(
+            text.iter().any(|line| line.contains("line 6")),
+            "the newest rows stay visible: {text:#?}"
+        );
 
         let expanded = render_tool_call_entry(call, 60, Some(&finished(output, true, true)));
         let text = lines_text(&expanded);
+        assert!(text.iter().any(|line| line.contains("line 1")), "{text:#?}");
         assert!(text.iter().any(|line| line.contains("line 6")), "{text:#?}");
         assert_eq!(text.last().unwrap(), "show less");
 
@@ -2646,6 +2647,20 @@ mod tests {
         assert!(
             text.iter().any(|line| line.contains("+2 rows · show more")),
             "{text:#?}"
+        );
+        let accent = collapsed
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .find(|span| span.content.contains('▌'))
+            .expect("the failed command body has an accent bar");
+        assert_eq!(
+            accent.style.fg,
+            Some(theme().error),
+            "the failed command keeps its error accent: {text:#?}"
+        );
+        assert!(
+            text.iter().any(|line| line.contains("err 2")),
+            "a failed command keeps its newest rows: {text:#?}"
         );
     }
 

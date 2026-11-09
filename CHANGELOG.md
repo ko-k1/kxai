@@ -30,6 +30,12 @@
 - **The call that passes a token limit is recorded**: the tool loop returned its token-limit error
   before handing the answer to its observer, so an attempt stopped by its token budget left that
   last call out of its usage and cost (and a chat turn out of its log line).
+- **`/details` also opens new thoughts and tool calls**: the command changed only the entries
+  already in the tab, so a `bash` call started afterwards began folded and stayed at its four-row
+  preview; the tab now keeps the choice and an entry created later follows it through completion.
+- **A finished bash call keeps the end of its output**: the folded preview showed the first four
+  rows, hiding the command's final lines; it now keeps the newest four rows, matching the running
+  tail, and expanding still reveals the whole result.
 
 ### Changed
 - **A bash call's output uses the code background**: the command block now shares a fenced code

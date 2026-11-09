@@ -246,13 +246,17 @@ sits on the code background with a success or error accent bar, other tool
 output keeps the tool background, and prompts sit on the user background. A `bash` call (and a
 historical `run_command` entry) keeps that block compact: it starts as its
 heading alone, grows a four-row block when output arrives (the newest rows
-while it runs, the first rows once it settles), and shows
+both while it runs and once it settles), and shows
 `… +N rows · show more` when rows are hidden. Expanding
 shows the whole live tail or result and a `show less` row; clicking the
-heading or that row toggles it. The live tail is display-only and never enters
-the model's context, while the finished result remains the tool's complete
-output. Other tools keep their heading-only collapse. Panes narrower than
-20 columns drop the indents.
+heading or that row toggles it. `/details` toggles every thought and tool
+call already shown, including a running call that has not produced output
+yet, and keeps the chosen state for entries added later in the same tab; a
+new blank tab created from it starts with the same choice. A `bash` call
+started after `/details` stays expanded while it runs and after it settles.
+The live tail is display-only and never enters the model's context, while the
+finished result remains the tool's complete output. Other tools keep their
+heading-only collapse. Panes narrower than 20 columns drop the indents.
 Each line maps its text columns to the entry's plain text (its Text
 Projection). Dragging the mouse over the transcript selects that text, not
 screen cells: the selection stays on its text while the transcript scrolls,
