@@ -221,3 +221,8 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-08 | task | fix: ignored files stay out of turn snapshots and shell staging; gate 10/10, read-only turn 1.8 s with 0 store bytes, bash 191 ms, no ignored paths in the 619-entry tree | used: L1, L13, improve-agents, plan-change, rules/architecture, rules/docs, rules/git, rules/rust, verify-change | helped: L1, L13, plan-change, verify-change | misled: - | changed: L23
 - 2026-11-08 | review | approve lesson L23 | used: - | helped: - | misled: - | changed: L23
 - 2026-11-08 | task | fix(tui): a bash call's output sits on the code background; focused render test and gate 10/10 | used: improve-agents, verify-change | helped: verify-change | misled: - | changed: -
+- 2026-11-09 | task | fix(tui): /details also expands tool calls started later | used: L23, plan-change, rules/docs, verify-change | helped: L23 | misled: - | changed: -
+- 2026-11-09 | task | fix(tui): a finished bash call keeps its last four rows | used: L23, plan-change, rules/docs, verify-change | helped: L23 | misled: - | changed: L24
+- 2026-11-09 | review | approve lesson L24 | used: - | helped: - | misled: - | changed: L24
+- 2026-11-09 | curate | curation: L23 promotion proposed as P17; L1/L3/L13 promotions already pending as P8/P5/P14; live-check-delegation revision covered by P12/P15/P16 | used: - | helped: - | misled: - | changed: P17
+- 2026-11-09 | task | fix(tui): close the /details and bash-preview review findings | used: plan-change, rules/docs, rules/rust, verify-change | helped: - | misled: - | changed: -

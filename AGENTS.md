@@ -65,4 +65,5 @@ Lessons agents proposed through [improve-agents](.agents/skills/improve-agents/S
 - L21: Test koteli-gui key routing with small pure helpers: instantiating App under cfg(test) overflows rustc's stack even after raising recursion_limit.
 - L22: Do not begin an improve-agents journal outcome with the word Bash: scripts/check_agent_files.py reads the separator before it as a pipe into an interpreter and fails the gate.
 - L23: On NixOS, run cargo from $HOME/.cargo/bin with RUSTFLAGS=-C link-arg=-fuse-ld=bfd: the Nix profile's cargo and clippy versions differ, and rustup's lld wrapper is missing.
+- L24: Folded log: ask head or tail.
 <!-- learned:end -->
