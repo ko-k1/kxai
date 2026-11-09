@@ -68,6 +68,11 @@ pub(super) async fn task_status(
         .plan
         .as_ref()
         .map_or_else(|| "-".into(), |plan| plan.line());
+    let complexity = summary
+        .plan
+        .as_ref()
+        .and_then(|plan| plan.complexity.as_ref())
+        .map_or_else(|| "-".into(), |complexity| complexity.line());
     let mut rows = vec![
         vec!["Task ID".into(), summary.id],
         vec!["Description".into(), summary.description],
@@ -84,6 +89,7 @@ pub(super) async fn task_status(
         vec!["Risk".into(), risk],
         vec!["Verification".into(), verification],
         vec!["Plan".into(), plan],
+        vec!["Complexity".into(), complexity],
     ];
     rows.extend(
         summary
@@ -149,7 +155,9 @@ pub(super) async fn retry_task(
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
-    use koteli_protocol::{TaskAttempt, TaskCheck, TaskCheckRun, TaskPlan, TaskTiming};
+    use koteli_protocol::{
+        TaskAttempt, TaskCheck, TaskCheckRun, TaskComplexity, TaskPlan, TaskTiming,
+    };
 
     use crate::error::CliError;
 
@@ -249,6 +257,11 @@ mod tests {
                     steps: vec![vec!["src/cli.rs".into()]],
                     reasons: vec!["one writable target".into()],
                     unresolved: Vec::new(),
+                    complexity: Some(TaskComplexity {
+                        score: "0.23".into(),
+                        tier: "fast".into(),
+                        factors: vec!["files 1 (+0.03)".into(), "security 1 (+0.15)".into()],
+                    }),
                 }),
                 timing: Some(TaskTiming {
                     queued_ms: Some(350),
@@ -352,6 +365,10 @@ mod tests {
         assert!(row("Verification").contains("PARTIAL"), "{status}");
         assert!(
             row("Plan").contains("single (worker), 1 step: [src/cli.rs]"),
+            "{status}"
+        );
+        assert!(
+            row("Complexity").contains("0.23 fast: files 1 (+0.03), security 1 (+0.15)"),
             "{status}"
         );
         assert!(row("Check Syntax").contains("passed"), "{status}");

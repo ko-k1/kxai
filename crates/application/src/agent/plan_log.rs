@@ -8,6 +8,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
+use koteli_core::task_complexity::Complexity;
 use koteli_shared::id::TaskId;
 
 /// How many tasks' plans are kept; the oldest is dropped past it.
@@ -34,6 +35,8 @@ pub struct PlanRecord {
     /// Links and path mentions between targets that coupled them, as
     /// `source → target`.
     pub references: Vec<String>,
+    /// The task's rule-based complexity, scored beside the plan.
+    pub complexity: Option<Complexity>,
 }
 
 /// The latest plan compiled for each task, shared by the factory that
@@ -98,6 +101,7 @@ mod tests {
             gateway: "not asked".into(),
             gateway_tokens: 0,
             references: Vec::new(),
+            complexity: None,
         }
     }
 

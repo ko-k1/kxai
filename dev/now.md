@@ -1,7 +1,7 @@
 ---
 title: Now
 description: The single active development Initiative and its slice queue, or None.
-last_updated: 2026-11-05
+last_updated: 2026-11-10
 ---
 
 # Now
@@ -15,31 +15,43 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-001
-- **Status**: approved (2026-11-05)
-- **Outcome**: when a task commits, every running task that read a file the commit changed learns it at once, re-reads before it finishes, and `task status` and the event stream say so — instead of finding out only when its own commit fails `reads_unchanged`.
-- **Why now**: Design is the highest class with an actionable item. Ordered plan steps (S6) waits on timing data, so it is not actionable. [Impact analysis](../docs/semantic/world-state.md#impact-analysis) is designed, its precursors exist (each attempt's recorded reads, the code graph's dependents, worker steering), and it is the first step toward three other Design rows: semantic conflict detection, semantic locking, and dependency-aware invalidation.
-- **Source gaps**: [Impact Analysis Engine](gaps.md#semantic-analysis-partial-docsoperationssemantic-indexingmd); design in [world state](../docs/semantic/world-state.md#impact-analysis) and [consistency model](../docs/core/consistency-model.md#future-design).
-- **Scope**: file-level impact of a committed change on running tasks in one daemon: classify each as unaffected or stale, tell stale workers, record and show it; then dependents through the code graph.
-- **Non-goals**: world versions, entities, symbol-level impact, suspending or re-planning invalidated plans, rebase, cross-daemon state.
+- **ID**: I-002
+- **Status**: approved (2026-11-10)
+- **Outcome**: each delegated task gets a deterministic complexity score with its factors, visible in `task status`. When `agents.toml` declares `fast`, `balanced`, or `powerful` profiles, a task runs on the tier its score selects, so simple work stops paying for the strongest model.
+- **Why now**: Design is still the highest class with an actionable item (skipped candidates below). [Complexity scoring](../docs/operations/model-router.md#complexity-scoring) and [model tiers](../docs/operations/model-router.md#model-tier-definitions) are designed as deterministic, no-AI rules. Their inputs exist: targets, code-graph coupling groups, dependents (I-001), and the assessed risk. Risk-profile routing already shows the profile-switching path. This work moves three Design rows (tiers, complexity scoring, complexity spawn conditions) and the Partial task-to-model mapping.
+- **Source gaps**: [Model Router](gaps.md#model-router-aspirational-docsoperationsmodel-routermd) rows *Model tier definitions* and *Complexity scoring*; design in [model router](../docs/operations/model-router.md).
+- **Scope**: a pure scoring function in `koteli_core` over what is known at delegation; the score and its factors recorded on the task and shown in `task status`; optional tier profiles selected by the design's thresholds (<0.3 Fast, <0.6 Balanced, else Powerful).
+- **Non-goals**: confidence-driven escalation, spend-driven escalation, `Specialized` tiers, spawning decisions from the score, factors that need the finished change (lines changed, public-API break).
+- **Key boundary** (approved 2026-11-10): a declared risk profile overrides the tier, because a high-risk task keeps its safety routing. Without tier profiles, routing is unchanged.
 - **First Vertical Slice**: S1.
-- **Dependencies**: none new. A new event is a wire change ([compatibility](../.agents/rules/compatibility.md)); the typed client already skips unknown events.
-- **Verification**: a runtime test with two overlapping tasks, and one live run through a scratch daemon ([live-check-delegation](../.agents/skills/live-check-delegation/SKILL.md)).
-- **Feedback checkpoint**: after S1, the user runs two delegations that touch shared files and judges whether the notice helps. Status: S1 and S2 delivered 2026-11-05; feedback not yet given.
+- **Dependencies**: none new. The score on the task is a persisted and wire change ([compatibility](../.agents/rules/compatibility.md)): an optional field, approved per hard rule.
+- **Verification**: unit tests of the score per factor and threshold. Live: two delegations on a scratch daemon, one single-file and one multi-target coupled, show different scores in `task status` and, with tier profiles, different models in the task's usage ([live-check-delegation](../.agents/skills/live-check-delegation/SKILL.md)).
+- **Feedback checkpoint**: after S1, the user judges whether the score and its factors match their sense of the task before any routing uses them. Status: S1 delivered 2026-11-10; feedback not yet given.
 - **Exit criteria**: S1 and S2 verified where they happen, and feedback recorded.
-- **Plan**: S1 in [impact stale reads](../.agents/plans/2026-11-05-impact-stale-reads.md); S2 in [impact dependents](../.agents/plans/2026-11-05-impact-dependents.md).
+- **Skipped candidates**: semantic conflict detection and semantic locking ([ADR-0003](../docs/adr/0003-semantic-locking.md) is deferred and authorizes nothing, so it needs your decision); deadlock detection (no locks exist to deadlock); ordered plan steps (waits on timing data); world versions, entities, cognitive transactions, evidence and causal graphs, semantic memory, and interaction routing (proposed designs with open decisions and no bounded first slice); Domain Lead and Reviewer/Planner/Tester agents (no slice-level design); OpenTelemetry (a new production dependency); sandbox, signed grants, MCP nodes, A2A, and the distributed log store (distributed or infrastructure-sized, with no first slice).
+- **Plan**: S1 in [task complexity score](../.agents/plans/2026-11-10-task-complexity-score.md).
+
+## Last closed
+
+I-001 (impact analysis: a commit tells running tasks their reads went stale)
+closed 2026-11-10 on its exit criteria. S1 (T-079) and S2 (T-080) verified
+live; feedback 2026-11-10: the user marked it ok, with no changes requested.
+Its deferred items (suspending and re-planning invalidated plans,
+symbol-level impact) stay in the
+[Impact Analysis Engine](gaps.md#semantic-analysis-partial-docsoperationssemantic-indexingmd)
+gap row.
 
 ## Queue
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | Task A commits `x.rs` while task B, which read `x.rs`, runs: B's worker gets a notice naming `x.rs` before its next turn, and `task status` for B shows it went stale and why. | T-079 | done |
-| S2 | Same, when B read only a file that depends on `x.rs` (code-graph `module_graph` dependents): B is told it may be affected, with the edge as provenance. | T-080 | done |
+| S1 | Delegating a one-file task and a multi-target coupled task shows two different complexity scores in `task status`, each listing its factors; routing is unchanged. | T-081 | done |
+| S2 | With `fast` and `powerful` profiles in `agents.toml`, those two tasks run on different models (task usage names each one); a task whose risk has a declared risk profile still runs on that profile. | to create | pending |
 
 ## Deferred
 
-- Suspending a task whose plan a commit invalidates, and re-planning it (the design's `invalid` and `affected plan` branches).
-- Symbol-level impact, which needs resolved edges.
+- Escalating to a higher tier on low confidence or failure, and back down to a cheaper one.
+- Complexity as a spawn condition ([agent model](../docs/agents/agent-model.md#spawn-conditions)).
 
 ## Overrides in force
 

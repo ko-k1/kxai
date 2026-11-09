@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-11-05
+last_updated: 2026-11-10
 ---
 
 # Project Tasks
@@ -18,7 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None. I-001 waits on the feedback checkpoint.
+None. I-002 waits on the S1 feedback checkpoint.
 
 ## Backlog
 
@@ -26,7 +26,14 @@ None.
 
 ## Completed
 
-### T-079 onward: I-001 impact analysis
+### T-081 onward: I-002 complexity-scored model tiers
+
+#### T-081: I-002 S1 — each delegated task gets a complexity score
+- **Status**: ✅ done | **Priority**: high | **Area**: core/application/protocol/cli/docs
+- **Desc**: A pure `koteli_core::task_complexity::score` over targets, code-graph dependents and coupling, risk factors, areas, and kind gives each attempt's plan a 0.00–1.00 score, a tier (fast/balanced/powerful), and its factors; `task status` shows a `Complexity` row. No routing change. Plan: `.agents/plans/2026-11-10-task-complexity-score.md`.
+- **Acceptance passed**: unit tests and a live run through a scratch daemon (see the plan's progress log).
+
+### T-079 to T-080: I-001 impact analysis (closed 2026-11-10, feedback: ok)
 
 #### T-080: I-001 S2 — a commit tells running tasks that read its dependents
 - **Status**: ✅ done | **Priority**: high | **Area**: core/shared/agents/application/protocol/cli/docs

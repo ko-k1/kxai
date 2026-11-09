@@ -18,7 +18,7 @@ use koteli_protocol::{
     TaskReadDependency as WireReadDependency, TaskStaleRead as WireStaleRead,
     TaskTiming as WireTiming, TaskUsage as WireUsage,
 };
-use koteli_protocol::{TaskCheck, TaskPlan, TaskSummary};
+use koteli_protocol::{TaskCheck, TaskComplexity, TaskPlan, TaskSummary};
 use koteli_shared::id::TaskId;
 use koteli_shared::task::{
     ContextKind, ContextRef, RiskAssessment, RiskLevel, Scope, Task, TaskBrief, TaskBudget,
@@ -627,6 +627,11 @@ fn task_plan(record: PlanRecord) -> TaskPlan {
         steps: record.steps,
         reasons: record.reasons,
         unresolved: record.unresolved,
+        complexity: record.complexity.map(|complexity| TaskComplexity {
+            score: complexity.score(),
+            tier: complexity.tier.as_str().to_owned(),
+            factors: complexity.factors.iter().map(ToString::to_string).collect(),
+        }),
     }
 }
 
@@ -837,13 +842,23 @@ mod tests {
                 gateway: "not asked".into(),
                 gateway_tokens: 0,
                 references: Vec::new(),
+                complexity: Some(koteli_core::task_complexity::score(
+                    &planned,
+                    &Default::default(),
+                )),
             },
         );
 
         let plan = service.get_task(planned.id).await.unwrap().plan;
         assert_eq!(
-            plan.map(|plan| plan.line()).as_deref(),
+            plan.as_ref().map(|plan| plan.line()).as_deref(),
             Some("single (worker), 1 step: [src/a.rs]; because: one writable target")
+        );
+        assert_eq!(
+            plan.and_then(|plan| plan.complexity)
+                .map(|complexity| complexity.line())
+                .as_deref(),
+            Some("0.08 fast: files 1 (+0.03), new work 1 (+0.05)")
         );
         assert_eq!(service.get_task(unplanned.id).await.unwrap().plan, None);
         let listed = service.list_tasks().await.unwrap();

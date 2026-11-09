@@ -384,6 +384,7 @@ mod tests {
             steps: vec![vec!["src/a.rs".into()]],
             reasons: vec!["one writable target".into()],
             unresolved: Vec::new(),
+            complexity: None,
         };
         assert_eq!(
             single.line(),
@@ -398,6 +399,11 @@ mod tests {
             ],
             reasons: vec!["2 coupling groups".into(), "low risk".into()],
             unresolved: vec!["docs coupling".into()],
+            complexity: Some(TaskComplexity {
+                score: "0.40".into(),
+                tier: "balanced".into(),
+                factors: vec!["files 3 (+0.09)".into(), "coupling 1 (+0.03)".into()],
+            }),
         };
         assert_eq!(
             split.line(),
@@ -408,6 +414,8 @@ mod tests {
         let without = summary("task-1", None);
         let value = serde_json::to_value(&without).unwrap();
         assert!(value.get("plan").is_none(), "{value}");
+        let unscored = serde_json::to_value(&single).unwrap();
+        assert!(unscored.get("complexity").is_none(), "{unscored}");
         let planned = TaskSummary {
             plan: Some(split),
             ..without
@@ -415,10 +423,29 @@ mod tests {
         let value = serde_json::to_value(&planned).unwrap();
         assert_eq!(value["plan"]["mode"], "small-multi-agent");
         assert_eq!(value["plan"]["steps"][1][0], "src/c.rs");
+        assert_eq!(value["plan"]["complexity"]["tier"], "balanced");
         assert_eq!(
             serde_json::from_value::<TaskSummary>(value).unwrap(),
             planned
         );
+    }
+
+    #[test]
+    fn a_complexity_reads_as_its_score_tier_and_factors() {
+        let scored = TaskComplexity {
+            score: "0.08".into(),
+            tier: "fast".into(),
+            factors: vec!["files 1 (+0.03)".into(), "new work 1 (+0.05)".into()],
+        };
+        assert_eq!(
+            scored.line(),
+            "0.08 fast: files 1 (+0.03), new work 1 (+0.05)"
+        );
+        let bare = TaskComplexity {
+            factors: Vec::new(),
+            ..scored
+        };
+        assert_eq!(bare.line(), "0.08 fast");
     }
 
     #[test]
@@ -579,6 +606,32 @@ pub struct TaskPlan {
     /// What the rules could not decide.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unresolved: Vec<String>,
+    /// The rule-based complexity score of the task (model router); absent
+    /// from daemons that do not score.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub complexity: Option<TaskComplexity>,
+}
+
+/// A task's rule-based complexity: no model output.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskComplexity {
+    /// From `0.00` to `1.00`, two decimals.
+    pub score: String,
+    /// The tier the score selects: `fast`, `balanced`, or `powerful`.
+    pub tier: String,
+    /// Each factor that added to the score, as `files 2 (+0.06)`.
+    #[serde(default)]
+    pub factors: Vec<String>,
+}
+
+impl TaskComplexity {
+    /// How every client shows the score: `0.08 fast: files 1 (+0.03), …`.
+    pub fn line(&self) -> String {
+        if self.factors.is_empty() {
+            return format!("{} {}", self.score, self.tier);
+        }
+        format!("{} {}: {}", self.score, self.tier, self.factors.join(", "))
+    }
 }
 
 impl TaskPlan {

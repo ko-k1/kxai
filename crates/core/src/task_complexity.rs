@@ -1,0 +1,378 @@
+//! Rule-based complexity score of a task, and the model tier it selects.
+//!
+//! The model router's complexity scoring
+//! ([model router](../../../docs/operations/model-router.md#complexity-scoring)):
+//! weighted factors known before the change exists — how much the task may
+//! change, what depends on it, how its targets couple, what its risk
+//! factors put at stake, how many areas it spans, and whether it is new
+//! work. No model is involved, so the same task and structure always get
+//! the same score.
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+use koteli_shared::task::{RiskFactor, Task};
+
+/// The model class a score selects (the design's thresholds).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ModelTier {
+    /// Below 0.30: simple work for the cheapest model.
+    Fast,
+    /// Below 0.60: normal coding work.
+    Balanced,
+    /// 0.60 and above: complex reasoning.
+    Powerful,
+}
+
+impl ModelTier {
+    /// The lowercase name used in reports, logs, and profile names.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fast => "fast",
+            Self::Balanced => "balanced",
+            Self::Powerful => "powerful",
+        }
+    }
+
+    /// The tier a score in thousandths selects.
+    pub fn for_score(thousandths: u16) -> Self {
+        match thousandths {
+            0..300 => Self::Fast,
+            300..600 => Self::Balanced,
+            _ => Self::Powerful,
+        }
+    }
+}
+
+/// Structure the system found around a task's targets.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ComplexityInputs {
+    /// Files outside the targets that depend on one of them.
+    pub dependents: usize,
+    /// Distinct target pairs found calling or naming each other.
+    pub coupled_pairs: usize,
+}
+
+/// What one factor measured and what it added.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComplexityFactor {
+    /// A short label for reports: `files`, `dependents`, ….
+    pub name: &'static str,
+    /// What was measured: a count, or 1 for a present yes/no factor.
+    pub measured: usize,
+    /// What the factor added to the score, in thousandths.
+    pub thousandths: u16,
+}
+
+impl fmt::Display for ComplexityFactor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} {} (+{})",
+            self.name,
+            self.measured,
+            Thousandths(self.thousandths)
+        )
+    }
+}
+
+/// A task's complexity: its score, tier, and the factors that raised it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Complexity {
+    /// The score from 0 to 1000; integer so equal inputs give equal output.
+    pub thousandths: u16,
+    pub tier: ModelTier,
+    /// Every factor that added to the score, in table order.
+    pub factors: Vec<ComplexityFactor>,
+}
+
+impl Complexity {
+    /// The score as a two-decimal number, `0.42`.
+    pub fn score(&self) -> String {
+        Thousandths(self.thousandths).to_string()
+    }
+}
+
+/// Thousandths shown as a two-decimal fraction, truncated.
+struct Thousandths(u16);
+
+impl fmt::Display for Thousandths {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{:02}", self.0 / 1000, (self.0 % 1000) / 10)
+    }
+}
+
+/// Writable targets at which the files factor is full.
+const FULL_FILES: usize = 8;
+/// Dependent files at which the dependents factor is full.
+const FULL_DEPENDENTS: usize = 10;
+/// Coupled target pairs at which the coupling factor is full.
+const FULL_COUPLING: usize = 5;
+/// Areas beyond the first at which the cross-area factor is full.
+const FULL_EXTRA_AREAS: usize = 3;
+/// Kinds that change what exists rather than add to it.
+const MAINTENANCE_KINDS: &[&str] = &["docs", "fix", "review", "test"];
+
+/// Score `task` with the structure found around its targets.
+///
+/// Weights, in thousandths: files 250, dependents 200, coupling 150,
+/// security 150, persisted or build 100, cross-area 100, new work 50.
+/// They sum to 1000, so a task at every cap scores 1.00.
+pub fn score(task: &Task, inputs: &ComplexityInputs) -> Complexity {
+    let targets: Vec<String> = task
+        .writable_paths()
+        .iter()
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let broad = targets.iter().any(|target| is_broad(target));
+    let factors = &task.brief.risk.factors;
+    let security = factors
+        .iter()
+        .any(|factor| matches!(factor, RiskFactor::SecuritySensitive(_)));
+    let persisted_or_build = factors.iter().any(|factor| {
+        matches!(
+            factor,
+            RiskFactor::PersistedFormat(_) | RiskFactor::BuildOrRelease(_)
+        )
+    });
+    let areas = targets
+        .iter()
+        .map(|target| area(target))
+        .collect::<BTreeSet<_>>()
+        .len();
+    let new_work = !MAINTENANCE_KINDS.contains(&task.kind.as_str());
+
+    let files = if broad { FULL_FILES } else { targets.len() };
+    let candidates = [
+        ("files", targets.len(), share(250, files, FULL_FILES)),
+        (
+            "dependents",
+            inputs.dependents,
+            share(200, inputs.dependents, FULL_DEPENDENTS),
+        ),
+        (
+            "coupling",
+            inputs.coupled_pairs,
+            share(150, inputs.coupled_pairs, FULL_COUPLING),
+        ),
+        ("security", usize::from(security), flag(150, security)),
+        (
+            "persisted or build",
+            usize::from(persisted_or_build),
+            flag(100, persisted_or_build),
+        ),
+        (
+            "areas",
+            areas,
+            share(100, areas.saturating_sub(1), FULL_EXTRA_AREAS),
+        ),
+        ("new work", usize::from(new_work), flag(50, new_work)),
+    ];
+    let factors: Vec<ComplexityFactor> = candidates
+        .into_iter()
+        .filter(|(_, _, thousandths)| *thousandths > 0)
+        .map(|(name, measured, thousandths)| ComplexityFactor {
+            name,
+            measured,
+            thousandths,
+        })
+        .collect();
+    let thousandths = factors.iter().map(|factor| factor.thousandths).sum();
+    Complexity {
+        thousandths,
+        tier: ModelTier::for_score(thousandths),
+        factors,
+    }
+}
+
+/// `weight × min(count, full) ÷ full`, rounded down.
+fn share(weight: u16, count: usize, full: usize) -> u16 {
+    let capped = count.min(full) as u64;
+    (u64::from(weight) * capped / full as u64) as u16
+}
+
+fn flag(weight: u16, present: bool) -> u16 {
+    if present { weight } else { 0 }
+}
+
+/// A directory or the whole workspace rather than one named file.
+fn is_broad(target: &str) -> bool {
+    target == "." || target.is_empty() || target.ends_with('/')
+}
+
+/// The part of the workspace a target belongs to: `crates/<x>` or
+/// `apps/<x>`, else its first path component.
+fn area(target: &str) -> String {
+    let mut parts = target
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".");
+    match (parts.next(), parts.next()) {
+        (Some(root @ ("crates" | "apps")), Some(member)) => format!("{root}/{member}"),
+        (Some(first), _) => first.to_owned(),
+        (None, _) => ".".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use koteli_shared::id::TaskId;
+    use koteli_shared::task::{
+        ContextKind, ContextRef, RiskAssessment, Scope, TaskBrief, TaskBudget, TaskState,
+        ToolPermissions,
+    };
+
+    use super::*;
+    use crate::task_risk;
+
+    fn task(kind: &str, targets: &[&str]) -> Task {
+        let mut task = Task {
+            id: TaskId::new(),
+            description: "work".into(),
+            kind: kind.into(),
+            state: TaskState::Pending,
+            priority: 100,
+            dependencies: Vec::new(),
+            owner: None,
+            context_refs: targets
+                .iter()
+                .map(|target| ContextRef {
+                    kind: ContextKind::File,
+                    id: (*target).into(),
+                    scope: Scope::ReadWrite,
+                })
+                .collect(),
+            budget: TaskBudget::default(),
+            created_at: chrono::Utc::now(),
+            deadline: None,
+            agent_profile: None,
+            tool_permissions: ToolPermissions::default(),
+            retry_feedback: Vec::new(),
+            session: None,
+            parent: None,
+            brief: TaskBrief {
+                acceptance_criteria: Vec::new(),
+                constraints: Vec::new(),
+                risk: RiskAssessment::default(),
+            },
+        };
+        task.brief.risk = task_risk::assess(&task);
+        task
+    }
+
+    fn inputs(dependents: usize, coupled_pairs: usize) -> ComplexityInputs {
+        ComplexityInputs {
+            dependents,
+            coupled_pairs,
+        }
+    }
+
+    fn names(complexity: &Complexity) -> Vec<&'static str> {
+        complexity
+            .factors
+            .iter()
+            .map(|factor| factor.name)
+            .collect()
+    }
+
+    #[test]
+    fn a_one_file_change_runs_on_the_fast_tier() {
+        let complexity = score(&task("implement", &["src/a.rs"]), &inputs(0, 0));
+
+        assert_eq!(complexity.thousandths, 31 + 50);
+        assert_eq!(complexity.tier, ModelTier::Fast);
+        assert_eq!(complexity.score(), "0.08");
+        assert_eq!(names(&complexity), ["files", "new work"]);
+    }
+
+    #[test]
+    fn a_fix_adds_no_new_work() {
+        let complexity = score(&task("fix", &["src/a.rs"]), &inputs(0, 0));
+
+        assert_eq!(complexity.thousandths, 31);
+        assert_eq!(names(&complexity), ["files"]);
+    }
+
+    #[test]
+    fn coupled_targets_across_crates_with_dependents_run_balanced() {
+        let targets = [
+            "crates/core/src/a.rs",
+            "crates/core/src/b.rs",
+            "crates/shared/src/c.rs",
+            "crates/shared/src/d.rs",
+        ];
+        let complexity = score(&task("implement", &targets), &inputs(5, 3));
+
+        // files 4/8, dependents 5/10, coupling 3/5, one extra area of 3.
+        assert_eq!(complexity.thousandths, 125 + 100 + 90 + 33 + 50);
+        assert_eq!(complexity.tier, ModelTier::Balanced);
+        assert_eq!(
+            names(&complexity),
+            ["files", "dependents", "coupling", "areas", "new work"]
+        );
+    }
+
+    #[test]
+    fn a_security_directory_with_dependents_runs_powerful() {
+        let complexity = score(&task("implement", &["src/auth/"]), &inputs(10, 0));
+
+        // A directory fills the files factor; the risk is security-sensitive.
+        assert_eq!(complexity.thousandths, 250 + 200 + 150 + 50);
+        assert_eq!(complexity.tier, ModelTier::Powerful);
+        assert_eq!(
+            complexity.factors[0].measured, 1,
+            "one target, counted full"
+        );
+    }
+
+    #[test]
+    fn persisted_or_build_targets_add_their_weight_once() {
+        let complexity = score(
+            &task("fix", &["migrations/001.sql", "Cargo.toml"]),
+            &inputs(0, 0),
+        );
+
+        let added = complexity
+            .factors
+            .iter()
+            .find(|factor| factor.name == "persisted or build")
+            .map(|factor| factor.thousandths);
+        assert_eq!(added, Some(100));
+    }
+
+    #[test]
+    fn every_factor_stops_at_its_cap() {
+        let targets: Vec<String> = (0..20).map(|n| format!("area{n}/f.rs")).collect();
+        let targets: Vec<&str> = targets.iter().map(String::as_str).collect();
+        let complexity = score(&task("implement", &targets), &inputs(99, 99));
+
+        assert_eq!(complexity.thousandths, 250 + 200 + 150 + 100 + 50);
+    }
+
+    #[test]
+    fn the_design_thresholds_pick_the_tier() {
+        assert_eq!(ModelTier::for_score(0), ModelTier::Fast);
+        assert_eq!(ModelTier::for_score(299), ModelTier::Fast);
+        assert_eq!(ModelTier::for_score(300), ModelTier::Balanced);
+        assert_eq!(ModelTier::for_score(599), ModelTier::Balanced);
+        assert_eq!(ModelTier::for_score(600), ModelTier::Powerful);
+        assert_eq!(ModelTier::for_score(1000), ModelTier::Powerful);
+    }
+
+    #[test]
+    fn a_factor_reads_as_its_measure_and_share() {
+        let complexity = score(&task("fix", &["src/a.rs", "src/b.rs"]), &inputs(0, 0));
+
+        assert_eq!(complexity.factors[0].to_string(), "files 2 (+0.06)");
+    }
+
+    #[test]
+    fn areas_group_workspace_members_and_top_level_paths() {
+        assert_eq!(area("crates/core/src/a.rs"), "crates/core");
+        assert_eq!(area("apps/cli/src/main.rs"), "apps/cli");
+        assert_eq!(area("docs/a.md"), "docs");
+        assert_eq!(area("./src/a.rs"), "src");
+        assert_eq!(area("."), ".");
+    }
+}
