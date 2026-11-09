@@ -88,6 +88,12 @@ pub fn handle_paste(text: &str, app: &mut App) {
             if pc.ask_mode {
                 pc.ask_text.push_str(text);
             }
+        } else if chat.interactive_call_id.is_some() {
+            // An interactive `bash` call owns the composer: a pasted answer
+            // (often a password) goes to its one-line buffer, never into
+            // the chat draft. Newlines are dropped; Enter sends the line.
+            chat.interactive_buffer
+                .extend(text.chars().filter(|c| !c.is_control()));
         } else if chat.show_session_picker {
             if chat.pending_session_delete.is_none() {
                 if let Some(rename) = chat.session_rename.as_mut() {

@@ -166,6 +166,12 @@ pub struct ProcessOutput {
     pub stderr: Vec<u8>,
 }
 
+/// A [`ToolOutputSink`] that discards all output, used when no caller is
+/// listening but the PTY runner still requires a sink.
+struct NoopSink;
+
+impl ToolOutputSink for NoopSink {}
+
 #[derive(Debug)]
 pub(crate) struct CapturedOutput {
     pub status: ExitStatus,
@@ -271,7 +277,7 @@ impl ProcessRunner {
         command: &str,
         workdir: Option<&Path>,
         requested_timeout: Duration,
-        sink: &dyn ToolOutputSink,
+        sink: Arc<dyn ToolOutputSink>,
     ) -> Result<ProcessOutput, ProcessError> {
         self.run_shell_with_sink(command, workdir, requested_timeout, Some(sink))
             .await
@@ -321,7 +327,7 @@ impl ProcessRunner {
         command: &str,
         workdir: Option<&Path>,
         requested_timeout: Duration,
-        sink: Option<&dyn ToolOutputSink>,
+        sink: Option<Arc<dyn ToolOutputSink>>,
     ) -> Result<ProcessOutput, ProcessError> {
         let shell_policy = self
             .shell_policy
@@ -331,17 +337,28 @@ impl ProcessRunner {
 
         let workdir = self.resolve_workdir(workdir)?;
         let timeout = requested_timeout.min(shell_policy.max_timeout);
+        let sink = sink.unwrap_or_else(|| Arc::new(NoopSink));
 
         #[cfg(unix)]
-        let mut cmd = {
-            let mut cmd = Command::new("bash");
-            cmd.arg("-c").arg(command);
-            cmd
-        };
+        {
+            // Host-mode shell commands always run in a real pseudo-terminal so
+            // programs that need a terminal (sudo, passwd, ssh, read -p, y/n
+            // prompts) work by default instead of hanging on /dev/null stdin.
+            // No input channel is attached: the caller does not answer.
+            let (_tx, rx) = std::sync::mpsc::channel();
+            pty::run_shell_interactive_streaming(
+                command.to_owned(),
+                Some(workdir),
+                timeout,
+                sink,
+                rx,
+            )
+            .await
+        }
 
         #[cfg(windows)]
-        let mut cmd = {
-            if which::which("pwsh").is_ok() {
+        {
+            let mut cmd = if which::which("pwsh").is_ok() {
                 let mut cmd = Command::new("pwsh");
                 cmd.arg("-NoProfile")
                     .arg("-NonInteractive")
@@ -352,15 +369,19 @@ impl ProcessRunner {
                 let mut cmd = Command::new("cmd");
                 cmd.arg("/C").arg(command);
                 cmd
-            }
-        };
+            };
+            cmd.current_dir(workdir);
 
-        cmd.current_dir(workdir);
+            let output = run_bounded_output_streaming(
+                cmd,
+                timeout,
+                MAX_PROCESS_STREAM_BYTES,
+                Some(sink.as_ref()),
+            )
+            .await?;
 
-        let output =
-            run_bounded_output_streaming(cmd, timeout, MAX_PROCESS_STREAM_BYTES, sink).await?;
-
-        Ok(output.into_output())
+            Ok(output.into_output())
+        }
     }
 
     fn resolve_workdir(&self, workdir: Option<&Path>) -> Result<std::path::PathBuf, ProcessError> {

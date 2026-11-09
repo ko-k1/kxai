@@ -65,7 +65,7 @@ itself follows the daemon's configured `[agent_shell].mode`.
 | `call_graph` | `{ symbol, direction, depth?, max_nodes? }` | Daemon turns only; callers or callees 1–3 levels deep, each edge tagged with how it was matched |
 | `module_graph` | `{ module, direction, max_results? }` | Daemon turns only; `module` is a `.rs` path, a crate name, or a crate directory, `direction` is `dependencies` or `dependents`; files or crates with the lines naming each, outside crates by name |
 | `write_file` | `{ path, content }` | Bounded content under the project, creating parent directories; overwrites |
-| `bash` | `{ command, timeout_secs? }` | Shell command in the turn workspace (transactional host or OCI sandbox per daemon config); risky commands need confirmation |
+| `bash` | `{ command, timeout_secs?, interactive? }` | Shell command in the turn workspace (transactional host or OCI sandbox per daemon config); host mode runs in a real terminal so sudo/passwd/ssh/read -p prompts work; set `interactive: true` to type an answer into the running command; risky commands need confirmation |
 | `web_search` | `{ query, max_results? }` | Configured search backend; read-only, no project access |
 | `web_fetch` | `{ url, format?, max_chars?, offset? }` | Public http/https only; private, loopback, and link-local targets refused; page chrome stripped, returned as Markdown or JSON, cached in the daemon's project store |
 | `create_image` | `{ prompt, path, size? }` | Daemon turns with an `[image]` endpoint only; destructive, so each call is confirmed (each costs money); prompt at most 4,000 characters; `path` must end in `.png` and lies under the turn root; `size` is `WIDTHxHEIGHT` or `auto`; written through the turn's overlay, so `/undo` takes it back; overwrites |

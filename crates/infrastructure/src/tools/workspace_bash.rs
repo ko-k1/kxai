@@ -217,7 +217,7 @@ impl WorkspaceExecutor {
                             }
                             (Some(sink), None) => {
                                 runner
-                                    .run_shell_streaming(&command, workdir, timeout, sink.as_ref())
+                                    .run_shell_streaming(&command, workdir, timeout, sink)
                                     .await
                             }
                             (None, None) => runner.run_shell(&command, workdir, timeout).await,
@@ -388,7 +388,7 @@ impl Tool for WorkspaceBash {
                     "command": { "type": "string", "description": "Shell command to execute" },
                     "timeout_secs": { "type": "integer", "default": 60 },
                     "workdir": { "type": "string", "description": "Project-relative working directory" },
-                    "interactive": { "type": "boolean", "default": false, "description": "Run with a real terminal so the command can prompt for input (sudo, passwd, ssh, read -p). The TUI sends your answer through Ctrl+X; the typed line is never stored in the conversation." }
+                    "interactive": { "type": "boolean", "default": false, "description": "Run with a real terminal (host mode always uses one) so the command can prompt for input (sudo, passwd, ssh, read -p). Set to true to answer prompts through the TUI; the typed line is never stored in the conversation." }
                 },
                 "required": ["command"]
             }),
@@ -415,15 +415,17 @@ impl Tool for WorkspaceBash {
         call: &ToolCall,
         output: Option<Arc<dyn ToolOutputSink>>,
     ) -> ToolResult {
-        let interactive = self.interactive.is_some()
-            && matches!(&self.executor.runner, WorkspaceShellRunner::UntrustedHost)
-            && args_interactive(&call.args);
+        let interactive = args_interactive(&call.args);
 
-        let receiver = if interactive {
+        // Register every host-mode bash call so input can be delivered to its
+        // PTY. The `interactive` flag only controls whether the TUI routes
+        // keyboard input to the call; registration is independent so that
+        // auto-detected prompts (e.g. [sudo] password) can also be answered.
+        let receiver = if matches!(&self.executor.runner, WorkspaceShellRunner::UntrustedHost) {
             let Some(turn) = &self.interactive else {
-                return ToolResult::Error(
-                    "interactive input is not available for this turn".into(),
-                );
+                // No interactive capability for this turn: run without input
+                // registration.
+                return self.run(call.args.clone(), output, None).await;
             };
             match turn.inputs.register(&turn.conversation_id, &call.id) {
                 Some(receiver) => receiver,
@@ -436,7 +438,18 @@ impl Tool for WorkspaceBash {
             return self.run(call.args.clone(), output, None).await;
         };
 
-        let result = self.run(call.args.clone(), output, Some(receiver)).await;
+        let result = if interactive {
+            // `interactive: true` was passed: route input through the PTY and
+            // auto-focus the composer. The receiver is passed to the runner so
+            // the daemon can deliver typed lines.
+            self.run(call.args.clone(), output, Some(receiver)).await
+        } else {
+            // Registered but not opted into input routing: still pass the
+            // receiver to the PTY runner so the daemon can deliver input if
+            // the TUI auto-detects a prompt. Only the composer auto-focus is
+            // skipped here; the user can Ctrl+X to focus manually.
+            self.run(call.args.clone(), output, Some(receiver)).await
+        };
         // Always unregister so a stale sender cannot deliver to a finished call.
         if let Some(turn) = &self.interactive {
             turn.inputs.remove(&turn.conversation_id, &call.id);

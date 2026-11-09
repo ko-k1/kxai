@@ -36,8 +36,30 @@
 - **A finished bash call keeps the end of its output**: the folded preview showed the first four
   rows, hiding the command's final lines; it now keeps the newest four rows, matching the running
   tail, and expanding still reveals the whole result.
+- **Typing into a running bash call no longer quits the TUI**: a key the bash input consumed was
+  returned as "quit" to the event loop, so the first letter typed at a `sudo` or `read -p` prompt
+  closed koteli (exit code 0, no panic message).
+- **A bash prompt no longer steals the confirmation dialog's keys or drops shifted characters**:
+  while a destructive-command confirmation was open, hjkl, Tab, Esc and Enter went into the running
+  call's bash input instead of the dialog; capital letters and symbols (`?`, `@`) and pasted text
+  fell through into the hidden chat draft. The dialog now keeps its keys, and shifted characters
+  and paste go to the bash input.
+- **A command that prompts twice can be answered twice**: sending a line dropped the bash input's
+  focus, so after a `sudo` password the `Proceed? [Y/n]` answer went into the chat draft, and a bare
+  Enter (accept the default) was never sent. The input now stays on the call until it finishes or
+  Ctrl+X detaches, and every Enter is sent.
+- **A prompt that follows other output appears while it waits**: the live view coalesces output
+  and flushes it on a timer, but the terminal runner never ticked it, so `[sudo] password` after
+  `Sorry, try again.` (or the last lines before a pause) stayed hidden until more output came.
+- **Output behind `sudo` reaches the model**: sudo's terminal relay ends lines with `\r\r\n`, and
+  the output cleanup read the extra `\r` as in-place progress and erased every line, so a failed
+  `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
+- **Host-mode `bash` runs every command in a real terminal**: commands that need one (`sudo`,
+  `passwd`, `ssh`, `read -p`, y/n prompts) now prompt instead of hanging on a closed stdin, the TUI
+  routes typed input to any running `bash` call, and terminal escapes and `\r` progress are stripped
+  from the text the model sees.
 - **A bash call's output uses the code background**: the command block now shares a fenced code
   block's background and keeps its success or error accent bar; other tool output is unchanged.
 - **A retry after stale reads continues the attempt**: when a task's change failed only

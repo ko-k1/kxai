@@ -89,9 +89,11 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     }
 
     // A running interactive `bash` call owns the composer until its line is
-    // sent or the user detaches with Ctrl+X.
+    // sent or the user detaches with Ctrl+X. WHY `false`: this function
+    // returns "quit the app", not "key consumed"; a consumed key must not
+    // exit the TUI.
     if bash_input::on_key(app, key) {
-        return true;
+        return false;
     }
 
     if is_control_c_key(key) {
