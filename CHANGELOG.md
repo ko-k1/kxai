@@ -18,6 +18,11 @@
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A command behind `sudo` keeps its output in the `bash` result**: `pam_systemd` wraps a sudo
+  session's output in OSC 3008 markers ended by `ESC \`, and the PTY output sanitizer stripped
+  everything from the first such sequence to the last one, so the model and the saved session saw
+  only the password prompt (e.g. none of `paru -Syu`'s pacman output). An OSC sequence now ends at
+  its first terminator; OSC 8 hyperlink text is kept too.
 - **Ignored files no longer enter a turn snapshot or a shell sandbox**: the documented default
   agent-ignore policy now applies even before a project has an `.agentignore`, and snapshot and
   `bash` materialization filter paths before reading their contents. `.git/`, `.koteli/`, `target/`,
