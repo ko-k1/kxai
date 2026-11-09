@@ -48,6 +48,9 @@
   focus, so after a `sudo` password the `Proceed? [Y/n]` answer went into the chat draft, and a bare
   Enter (accept the default) was never sent. The input now stays on the call until it finishes or
   Ctrl+X detaches, and every Enter is sent.
+- **A prompt that follows other output appears while it waits**: the live view coalesces output
+  and flushes it on a timer, but the terminal runner never ticked it, so `[sudo] password` after
+  `Sorry, try again.` (or the last lines before a pause) stayed hidden until more output came.
 
 ### Changed
 - **Host-mode `bash` runs every command in a real terminal**: commands that need one (`sudo`,

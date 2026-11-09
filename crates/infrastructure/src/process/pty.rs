@@ -103,6 +103,9 @@ fn run_pty_blocking(
         ProcessError::Io(format!("failed to take pseudo-terminal writer: {error}"))
     })?;
 
+    // The wait loop below ticks the sink; the output thread owns the other
+    // handle.
+    let tick_sink = sink.clone();
     let stdout_bytes: Arc<std::sync::Mutex<Vec<u8>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
     let stdout_bytes_out = stdout_bytes.clone();
     let running_out = running.clone();
@@ -144,8 +147,19 @@ fn run_pty_blocking(
     });
 
     // Wait for the child to exit, enforcing the timeout.
+    //
+    // WHY tick: the sink coalesces chunks that arrive within its emit
+    // interval and only flushes them on the next chunk or tick. A prompt
+    // written right after other output (`Sorry, try again.` then
+    // `[sudo] password for …:`) is followed by silence while the command
+    // waits for input, so without a tick it never reached the screen.
     let start = Instant::now();
+    let mut last_tick = start;
     let exit_code = loop {
+        if last_tick.elapsed() >= SINK_TICK_INTERVAL {
+            tick_sink.tick();
+            last_tick = Instant::now();
+        }
         match child.try_wait() {
             Ok(Some(status)) => break status.exit_code() as i32,
             Ok(None) => {
@@ -184,6 +198,11 @@ fn run_pty_blocking(
         stderr: Vec::new(),
     })
 }
+
+/// How often the sink is ticked while the command runs, matching the pipe
+/// runner, so coalesced output is flushed even when the command goes quiet.
+#[cfg(unix)]
+const SINK_TICK_INTERVAL: Duration = Duration::from_millis(50);
 
 /// How long output is still drained after the child exits.
 ///
@@ -243,6 +262,48 @@ mod tests {
         let text = String::from_utf8_lossy(&sink.chunks.lock().unwrap()).to_string();
         assert_eq!(output.exit_code, 0);
         assert!(text.contains("got:Alice"), "{text:?}");
+    }
+
+    /// Counts ticks that arrive after some output was seen.
+    #[derive(Default)]
+    struct TickingSink {
+        seen_output: std::sync::atomic::AtomicBool,
+        ticks_after_output: std::sync::atomic::AtomicUsize,
+    }
+
+    impl ToolOutputSink for TickingSink {
+        fn output(&self, _stream: ToolOutputStream, _bytes: &[u8]) {
+            self.seen_output.store(true, Ordering::Release);
+        }
+
+        fn tick(&self) {
+            if self.seen_output.load(Ordering::Acquire) {
+                self.ticks_after_output.fetch_add(1, Ordering::AcqRel);
+            }
+        }
+    }
+
+    /// Regression: the chat sink coalesces chunks and flushes them only on
+    /// the next chunk or tick. A prompt written right after other output
+    /// (`Sorry, try again.` then `[sudo] password …:`) and followed by
+    /// silence never reached the screen because the PTY runner never ticked.
+    #[tokio::test]
+    async fn pty_ticks_the_sink_while_a_prompt_waits_silently() {
+        let sink = Arc::new(TickingSink::default());
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let output = run_shell_interactive_streaming(
+            "printf 'Sorry, try again.\\n'; printf '[sudo] password: '; sleep 1".to_owned(),
+            Some(std::env::temp_dir()),
+            Duration::from_secs(5),
+            sink.clone(),
+            rx,
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.exit_code, 0);
+        let ticks = sink.ticks_after_output.load(Ordering::Acquire);
+        // One second of silence at 50 ms per tick; allow for scheduling.
+        assert!(ticks >= 5, "only {ticks} ticks while the prompt waited");
     }
 
     #[tokio::test]
