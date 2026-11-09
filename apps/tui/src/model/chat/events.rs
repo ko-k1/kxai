@@ -676,6 +676,7 @@ impl ChatModel {
                 }
                 ChatEvent::ThoughtCompleted { text, duration } => {
                     if !text.trim().is_empty() {
+                        let details_expanded = self.details_expanded;
                         if let Some(thought) = self.entries.iter_mut().rev().find(|entry| {
                             matches!(
                                 entry.kind,
@@ -685,9 +686,20 @@ impl ChatModel {
                                 }
                             )
                         }) {
+                            // A streamed thought starts expanded; if the user
+                            // collapsed it while it ran, keep that choice.
+                            // Otherwise a finished thought follows `/details`
+                            // and collapses by default.
+                            let expanded = matches!(
+                                thought.kind,
+                                ChatEntryKind::Thought {
+                                    expanded: true,
+                                    ..
+                                }
+                            ) && details_expanded;
                             thought.kind = ChatEntryKind::Thought {
                                 duration: Some(duration),
-                                expanded: false,
+                                expanded,
                             };
                             thought.text = text;
                             continue;
@@ -695,7 +707,7 @@ impl ChatModel {
                         self.entries.push(ChatEntry {
                             kind: ChatEntryKind::Thought {
                                 duration: Some(duration),
-                                expanded: false,
+                                expanded: details_expanded,
                             },
                             text,
                             action: None,
@@ -714,16 +726,23 @@ impl ChatModel {
                         .unwrap_or(false);
                     let call_id = id.clone();
                     let mut action = ToolActionState::running(id);
-                    if interactive
-                        && let ToolActionState::Running { interactive: flag, .. } = &mut action
+                    if let ToolActionState::Running {
+                        expanded,
+                        interactive: flag,
+                        ..
+                    } = &mut action
                     {
-                        *flag = true;
-                        // Auto-focus the composer so any key types into the
-                        // interactive bash input — no Ctrl+X required to begin
-                        // answering. Only set it when no call is already being
-                        // answered, so an in-progress answer is not stolen.
-                        if self.interactive_call_id.is_none() {
-                            self.interactive_call_id = Some(call_id);
+                        *expanded = self.details_expanded;
+                        if interactive {
+                            *flag = true;
+                            // Auto-focus the composer so any key types into the
+                            // interactive bash input — no Ctrl+X required to
+                            // begin answering. Only set it when no call is
+                            // already being answered, so an in-progress answer
+                            // is not stolen.
+                            if self.interactive_call_id.is_none() {
+                                self.interactive_call_id = Some(call_id);
+                            }
                         }
                     }
                     self.entries.push(ChatEntry {
@@ -1094,6 +1113,306 @@ mod tests {
         chat.poll_events();
 
         assert!(chat.pending_confirmation.is_none());
+    }
+
+    #[test]
+    fn details_before_a_tool_call_expands_the_new_call_through_settlement() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        chat.event_rx = rx;
+
+        // Nothing exists yet: the first `/details` must still become the
+        // preference the next call starts with.
+        assert!(chat.toggle_all_details());
+
+        tx.try_send(ChatEvent::ToolCallMade {
+            id: "call-1".into(),
+            name: "bash".into(),
+            args: serde_json::json!({"command": "make"}),
+        })
+        .unwrap();
+        tx.try_send(ChatEvent::ToolOutput {
+            id: "call-1".into(),
+            text: "one\ntwo\nthree\nfour\nfive\n".into(),
+            total_lines: 5,
+        })
+        .unwrap();
+        chat.poll_events();
+        assert!(
+            matches!(
+                chat.entries[0].action,
+                Some(ToolActionState::Running { expanded: true, .. })
+            ),
+            "a running call started after /details must show its whole tail"
+        );
+
+        tx.try_send(ChatEvent::ToolSuccess {
+            id: "call-1".into(),
+            output: "exit code: 0\n\nstdout:\none\ntwo\nthree\nfour\nfive\n".into(),
+        })
+        .unwrap();
+        chat.poll_events();
+        assert!(
+            matches!(
+                chat.entries[0].action,
+                Some(ToolActionState::Finished { expanded: true, .. })
+            ),
+            "the call must stay expanded when it settles"
+        );
+    }
+
+    #[test]
+    fn details_before_a_completed_thought_keeps_it_expanded() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        chat.event_rx = rx;
+
+        assert!(chat.toggle_all_details());
+        tx.try_send(ChatEvent::ThoughtCompleted {
+            text: "checking the parser".into(),
+            duration: Duration::from_secs(1),
+        })
+        .unwrap();
+        chat.poll_events();
+
+        assert!(
+            matches!(
+                chat.entries[0].kind,
+                ChatEntryKind::Thought {
+                    duration: Some(_),
+                    expanded: true
+                }
+            ),
+            "a completed thought started after /details must stay expanded"
+        );
+    }
+
+    #[test]
+    fn details_off_before_a_tool_call_keeps_the_new_call_folded() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        chat.event_rx = rx;
+
+        assert!(chat.toggle_all_details());
+        assert!(chat.toggle_all_details());
+        tx.try_send(ChatEvent::ToolCallMade {
+            id: "call-1".into(),
+            name: "bash".into(),
+            args: serde_json::json!({"command": "make"}),
+        })
+        .unwrap();
+        chat.poll_events();
+
+        assert!(
+            matches!(
+                chat.entries[0].action,
+                Some(ToolActionState::Running {
+                    expanded: false,
+                    ..
+                })
+            ),
+            "turning /details off must fold later calls again"
+        );
+    }
+
+    #[test]
+    fn details_between_a_call_start_and_its_first_output_expands_it() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        chat.event_rx = rx;
+
+        tx.try_send(ChatEvent::ToolCallMade {
+            id: "call-1".into(),
+            name: "bash".into(),
+            args: serde_json::json!({"command": "make"}),
+        })
+        .unwrap();
+        chat.poll_events();
+        assert!(
+            matches!(
+                chat.entries[0].action,
+                Some(ToolActionState::Running {
+                    expanded: false,
+                    ..
+                })
+            ),
+            "a call starts folded by default"
+        );
+
+        assert!(chat.toggle_all_details());
+        assert!(
+            matches!(
+                chat.entries[0].action,
+                Some(ToolActionState::Running { expanded: true, .. })
+            ),
+            "an outputless running call must follow /details"
+        );
+
+        tx.try_send(ChatEvent::ToolOutput {
+            id: "call-1".into(),
+            text: "one\ntwo\n".into(),
+            total_lines: 2,
+        })
+        .unwrap();
+        chat.poll_events();
+        assert!(
+            matches!(
+                chat.entries[0].action,
+                Some(ToolActionState::Running { expanded: true, .. })
+            ),
+            "the first output must arrive expanded"
+        );
+
+        tx.try_send(ChatEvent::ToolSuccess {
+            id: "call-1".into(),
+            output: "exit code: 0\n\nstdout:\none\ntwo\n".into(),
+        })
+        .unwrap();
+        chat.poll_events();
+        assert!(
+            matches!(
+                chat.entries[0].action,
+                Some(ToolActionState::Finished { expanded: true, .. })
+            ),
+            "the call must stay expanded when it settles"
+        );
+    }
+
+    #[test]
+    fn details_off_between_a_call_start_and_its_first_output_folds_it() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        chat.event_rx = rx;
+
+        assert!(chat.toggle_all_details());
+        tx.try_send(ChatEvent::ToolCallMade {
+            id: "call-1".into(),
+            name: "bash".into(),
+            args: serde_json::json!({"command": "make"}),
+        })
+        .unwrap();
+        chat.poll_events();
+        assert!(
+            matches!(
+                chat.entries[0].action,
+                Some(ToolActionState::Running { expanded: true, .. })
+            ),
+            "the call follows the enabled preference"
+        );
+
+        assert!(chat.toggle_all_details());
+        assert!(
+            matches!(
+                chat.entries[0].action,
+                Some(ToolActionState::Running {
+                    expanded: false,
+                    ..
+                })
+            ),
+            "turning /details off must fold an outputless running call"
+        );
+
+        tx.try_send(ChatEvent::ToolOutput {
+            id: "call-1".into(),
+            text: "one\ntwo\n".into(),
+            total_lines: 2,
+        })
+        .unwrap();
+        chat.poll_events();
+        assert!(
+            matches!(
+                chat.entries[0].action,
+                Some(ToolActionState::Running {
+                    expanded: false,
+                    ..
+                })
+            ),
+            "the first output must arrive folded"
+        );
+
+        tx.try_send(ChatEvent::ToolSuccess {
+            id: "call-1".into(),
+            output: "exit code: 0\n\nstdout:\none\ntwo\n".into(),
+        })
+        .unwrap();
+        chat.poll_events();
+        assert!(
+            matches!(
+                chat.entries[0].action,
+                Some(ToolActionState::Finished {
+                    expanded: false,
+                    ..
+                })
+            ),
+            "the call must stay folded when it settles"
+        );
+    }
+
+    #[test]
+    fn completing_a_streamed_thought_keeps_a_manual_collapse() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        chat.event_rx = rx;
+
+        assert!(chat.toggle_all_details());
+        tx.try_send(ChatEvent::ThoughtDelta("checking".into()))
+            .unwrap();
+        chat.poll_events();
+        assert!(chat.toggle_details(0));
+
+        tx.try_send(ChatEvent::ThoughtCompleted {
+            text: "checking".into(),
+            duration: Duration::from_secs(1),
+        })
+        .unwrap();
+        chat.poll_events();
+
+        assert!(
+            matches!(
+                chat.entries[0].kind,
+                ChatEntryKind::Thought {
+                    duration: Some(_),
+                    expanded: false
+                }
+            ),
+            "a manually collapsed stream must stay collapsed"
+        );
+    }
+
+    #[test]
+    fn completing_a_streamed_thought_collapses_it_when_details_are_off() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        chat.event_rx = rx;
+
+        tx.try_send(ChatEvent::ThoughtDelta("checking".into()))
+            .unwrap();
+        chat.poll_events();
+        assert!(matches!(
+            chat.entries[0].kind,
+            ChatEntryKind::Thought {
+                duration: None,
+                expanded: true
+            }
+        ));
+
+        tx.try_send(ChatEvent::ThoughtCompleted {
+            text: "checking".into(),
+            duration: Duration::from_secs(1),
+        })
+        .unwrap();
+        chat.poll_events();
+
+        assert!(
+            matches!(
+                chat.entries[0].kind,
+                ChatEntryKind::Thought {
+                    duration: Some(_),
+                    expanded: false
+                }
+            ),
+            "a finished thought collapses when /details is off"
+        );
     }
 
     #[tokio::test]
