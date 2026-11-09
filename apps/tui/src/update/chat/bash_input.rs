@@ -2,10 +2,12 @@
 //!
 //! When a `bash` call is waiting for a line (`ChatModel.interactive_call_id`
 //! is set), the composer becomes a line input for that call instead of the
-//! chat draft. Printable text edits the buffer, Enter sends the line to the
-//! command's terminal, Esc clears the draft, and Ctrl+X detaches and leaves
-//! the command running. The buffer is masked when the last prompt line looks
-//! secret (a password or passphrase prompt).
+//! chat draft. Printable text edits the buffer, Enter sends the line (even an
+//! empty one) to the command's terminal and keeps the input focused for the
+//! command's next prompt, Esc clears the draft, and Ctrl+X detaches and
+//! leaves the command running. Focus ends when the call finishes. The buffer
+//! is masked when the last prompt line looks secret (a password or passphrase
+//! prompt).
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -77,19 +79,21 @@ pub(super) fn on_key(app: &mut App, key: &KeyEvent) -> bool {
             let Some(chat) = app.chat_model_mut() else {
                 return false;
             };
+            // WHY focus stays: one command often prompts several times
+            // (sudo password, then `Proceed? [Y/n]`). The call keeps the
+            // composer until it finishes or the user detaches with Ctrl+X;
+            // dropping focus here sent the next answer into the chat draft.
+            // The mask also stays: the next output line re-evaluates it.
             let call_id = chat.interactive_call_id.clone();
             let conversation_id = chat.conversation_id().map(|id| id.to_owned());
             let line = std::mem::take(&mut chat.interactive_buffer);
-            chat.interactive_call_id = None;
-            chat.interactive_masked = false;
             (call_id, conversation_id, line)
         };
         let (Some(call_id), Some(conversation_id), line) = send else {
             return false;
         };
-        if !line.trim().is_empty() {
-            app.send_agent_input(&conversation_id, &call_id, &line);
-        }
+        // An empty line is a real answer: Enter accepts a `[Y/n]` default.
+        app.send_agent_input(&conversation_id, &call_id, &line);
         true
     }
 }
@@ -232,8 +236,55 @@ mod tests {
         assert!(on_key(&mut app, &key));
         let chat = app.chat_model().unwrap();
         assert!(chat.interactive_buffer.is_empty());
-        assert!(chat.interactive_call_id.is_none());
+        // The call keeps the composer for its next prompt.
+        assert_eq!(chat.interactive_call_id.as_deref(), Some("call-1"));
         drop(root);
+    }
+
+    /// Regression: `sudo` then `Proceed? [Y/n]` — the second answer went to
+    /// the chat draft because Enter dropped focus, and a bare Enter (accept
+    /// the default) was never sent.
+    #[test]
+    fn a_second_prompt_and_a_bare_enter_are_answered_in_place() {
+        let (mut app, _root) = focused_app("bash-input-second-prompt");
+        app.chat_model_mut().unwrap().interactive_masked = true;
+        // The test app has no daemon: an attempted send leaves a "could not
+        // be delivered" notice. Clear before each Enter so the notice proves
+        // that Enter sent (identical consecutive notices collapse).
+        let enter_sends = |app: &mut crate::app::App| {
+            app.chat_model_mut().unwrap().notifications.clear();
+            let quit =
+                crate::event::handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), app);
+            assert!(!quit, "Enter quit the TUI");
+            app.chat_model()
+                .unwrap()
+                .notifications
+                .iter()
+                .any(|notice| notice.text.contains("bash input could not be delivered"))
+        };
+        let type_text = |app: &mut crate::app::App, text: &str| {
+            for ch in text.chars() {
+                crate::event::handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE), app);
+            }
+        };
+
+        type_text(&mut app, "pw");
+        assert!(enter_sends(&mut app), "password not sent");
+        // The mask holds until new output re-evaluates the prompt.
+        assert!(app.chat_model().unwrap().interactive_masked);
+
+        type_text(&mut app, "y");
+        assert!(enter_sends(&mut app), "second answer not sent");
+
+        // A bare Enter accepts a default and is still sent.
+        assert!(enter_sends(&mut app), "bare Enter not sent");
+
+        let chat = app.chat_model().unwrap();
+        assert_eq!(chat.interactive_call_id.as_deref(), Some("call-1"));
+        assert!(
+            chat.input.is_empty(),
+            "an answer leaked into the chat draft"
+        );
     }
 
     #[test]

@@ -44,6 +44,10 @@
   call's bash input instead of the dialog; capital letters and symbols (`?`, `@`) and pasted text
   fell through into the hidden chat draft. The dialog now keeps its keys, and shifted characters
   and paste go to the bash input.
+- **A command that prompts twice can be answered twice**: sending a line dropped the bash input's
+  focus, so after a `sudo` password the `Proceed? [Y/n]` answer went into the chat draft, and a bare
+  Enter (accept the default) was never sent. The input now stays on the call until it finishes or
+  Ctrl+X detaches, and every Enter is sent.
 
 ### Changed
 - **Host-mode `bash` runs every command in a real terminal**: commands that need one (`sudo`,
