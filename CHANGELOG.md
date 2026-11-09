@@ -39,6 +39,11 @@
 - **Typing into a running bash call no longer quits the TUI**: a key the bash input consumed was
   returned as "quit" to the event loop, so the first letter typed at a `sudo` or `read -p` prompt
   closed koteli (exit code 0, no panic message).
+- **A bash prompt no longer steals the confirmation dialog's keys or drops shifted characters**:
+  while a destructive-command confirmation was open, hjkl, Tab, Esc and Enter went into the running
+  call's bash input instead of the dialog; capital letters and symbols (`?`, `@`) and pasted text
+  fell through into the hidden chat draft. The dialog now keeps its keys, and shifted characters
+  and paste go to the bash input.
 
 ### Changed
 - **Host-mode `bash` runs every command in a real terminal**: commands that need one (`sudo`,

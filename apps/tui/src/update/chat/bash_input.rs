@@ -15,6 +15,15 @@ use crate::model::chat::{ChatModel, ToolActionState};
 /// Route `key` into the active interactive bash input, if any. Returns true
 /// when the key was consumed, so the normal chat composer does not see it.
 pub(super) fn on_key(app: &mut App, key: &KeyEvent) -> bool {
+    // A pending tool confirmation is modal: its keys (hjkl, Tab, Enter, Esc)
+    // must reach the dialog, not the bash buffer. The call shows as running
+    // while it waits for approval, so its input may already be focused.
+    if app
+        .chat_model()
+        .is_some_and(|chat| chat.pending_confirmation.is_some())
+    {
+        return false;
+    }
     // Non-Enter keys only mutate the ephemeral buffer; they never need the
     // daemon, so the mutable chat borrow is dropped before the match ends.
     if key.code != KeyCode::Enter {
@@ -29,7 +38,9 @@ pub(super) fn on_key(app: &mut App, key: &KeyEvent) -> bool {
             return false;
         }
         match key.code {
-            KeyCode::Char(ch) if key.modifiers == KeyModifiers::NONE => {
+            // Shift is part of the character (capitals, `?`, `@`): without
+            // it they would fall through into the hidden chat draft.
+            KeyCode::Char(ch) if key.modifiers.difference(KeyModifiers::SHIFT).is_empty() => {
                 chat.interactive_buffer.push(ch);
                 true
             }
@@ -125,6 +136,7 @@ mod tests {
         let (mut app, _root) = focused_app("bash-input-no-quit");
         for key in [
             KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT),
             KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
             KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
             KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
@@ -151,6 +163,59 @@ mod tests {
             chat.input.is_empty(),
             "typed keys leaked into the chat draft"
         );
+    }
+
+    #[test]
+    fn shifted_characters_go_to_the_bash_buffer() {
+        let (mut app, _root) = focused_app("bash-input-shift");
+        for ch in ['P', 'a', '?', '@'] {
+            let modifiers = if ch == 'a' {
+                KeyModifiers::NONE
+            } else {
+                KeyModifiers::SHIFT
+            };
+            assert!(on_key(
+                &mut app,
+                &KeyEvent::new(KeyCode::Char(ch), modifiers)
+            ));
+        }
+        let chat = app.chat_model().unwrap();
+        assert_eq!(chat.interactive_buffer, "Pa?@");
+        assert!(chat.input.is_empty(), "leaked into the chat draft");
+    }
+
+    #[test]
+    fn paste_goes_to_the_bash_buffer_not_the_chat_draft() {
+        let (mut app, _root) = focused_app("bash-input-paste");
+        crate::event::handle_paste("s3cr3t!\n", &mut app);
+        let chat = app.chat_model().unwrap();
+        assert_eq!(chat.interactive_buffer, "s3cr3t!");
+        assert!(chat.input.is_empty(), "leaked into the chat draft");
+    }
+
+    #[test]
+    fn pending_confirmation_keeps_its_keys() {
+        let (mut app, _root) = focused_app("bash-input-confirmation");
+        let mut response =
+            crate::update::chat::test_support::pending_confirmation_for_test(&mut app);
+        for code in [KeyCode::Char('l'), KeyCode::Tab, KeyCode::Char('h')] {
+            assert!(!on_key(&mut app, &KeyEvent::new(code, KeyModifiers::NONE)));
+        }
+        assert!(app.chat_model().unwrap().interactive_buffer.is_empty());
+
+        // Esc denies the tool instead of clearing the bash buffer.
+        assert!(!crate::event::handle_key(
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+            &mut app,
+        ));
+        assert!(matches!(
+            response.try_recv(),
+            Ok(koteli_core::chat::ConfirmationAction::Deny)
+        ));
+        let chat = app.chat_model().unwrap();
+        assert!(chat.pending_confirmation.is_none());
+        // Once the dialog closes, the call's input is still focused.
+        assert_eq!(chat.interactive_call_id.as_deref(), Some("call-1"));
     }
 
     #[test]
