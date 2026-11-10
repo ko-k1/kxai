@@ -280,8 +280,8 @@ or rebase, both decisions for later.
 Open after acceptance: chat turns commit through a per-turn
 `FilesystemRepository` of their own (`crates/application/src/chat_tools/mod.rs`),
 not the daemon's shared one, so a hook in the shared repository's commit
-does not see them; decision 3's chat-turn part waits on how S2 reaches
-them.
+does not see them; the user chose to build task commits first (S2)
+and leave chat-turn commits and their notices to a later slice.
 
 ## Related documents
 

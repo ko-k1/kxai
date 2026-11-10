@@ -21,8 +21,8 @@ Task execution and history. Which capability to work on comes from
 ### T-089 onward: I-006 stable snapshot reads
 
 #### T-090: I-006 S2 — a task worker reads one version of the project per model turn
-- **Status**: blocked | **Priority**: high | **Area**: core/application/agents/docs
-- **Desc**: Build the accepted stable-snapshot-read design: commit pre-images pinned into running task-worker overlays, reads that prefer them, the pin advancing at the worker's next model turn with its notice, a byte cap, `reads_unchanged` unchanged. Blocked: chat turns commit through their own per-turn repository, so whether S2 covers chat-turn commits is a user decision.
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: core/application/agents/docs
+- **Desc**: Build the accepted stable-snapshot-read design: commit pre-images pinned into running task-worker overlays, reads that prefer them, the pin advancing at the worker's next model turn with its notice, a byte cap, `reads_unchanged` unchanged. Task commits only; chat-turn commits are S3 (user choice 2026-11-10). Plan: `.agents/plans/2026-11-10-stable-snapshot-reads.md`.
 
 ## Backlog
 
