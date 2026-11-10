@@ -27,7 +27,7 @@ use crate::task::TaskStateMachine;
 use crate::usage::{AttemptUsage, UsageTally};
 use crate::validation::ValidationResult;
 use crate::workflow::{WorkflowDriver, WorkflowResult};
-use outcome::ChangedFile;
+use outcome::{ChangedFile, StaleBy};
 
 const RUNTIME_CHANNEL_CAPACITY: usize = 256;
 
@@ -243,6 +243,19 @@ impl RuntimeHandle {
         reply_rx.await.map_err(|_| RuntimeError::ResponseDropped)?
     }
 
+    /// Tell running task workers whose reads `files` made stale, as after
+    /// a task's commit: chat `session`'s turn committed them.
+    pub async fn chat_committed(
+        &self,
+        session: String,
+        files: Vec<crate::snapshot_pins::CommittedFile>,
+    ) -> Result<(), RuntimeError> {
+        self.cmd_tx
+            .send(RuntimeCommand::ChatCommitted { session, files })
+            .await
+            .map_err(|_| RuntimeError::Unavailable)
+    }
+
     pub async fn shutdown(&self) -> Result<(), RuntimeError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.cmd_tx
@@ -273,9 +286,28 @@ enum RuntimeCommand {
         message: Box<Message>,
         reply: oneshot::Sender<Result<(), RuntimeError>>,
     },
+    ChatCommitted {
+        session: String,
+        files: Vec<crate::snapshot_pins::CommittedFile>,
+    },
     Shutdown {
         reply: Option<oneshot::Sender<()>>,
     },
+}
+
+#[async_trait::async_trait]
+impl crate::snapshot_pins::CommitListener for RuntimeHandle {
+    async fn chat_committed(
+        &self,
+        session: String,
+        files: Vec<crate::snapshot_pins::CommittedFile>,
+    ) {
+        // WHY only logged: the chat turn's commit has landed; a stopped
+        // runtime has no running workers left to tell.
+        if let Err(error) = RuntimeHandle::chat_committed(self, session, files).await {
+            warn!("chat commit not announced to the runtime: {error}");
+        }
+    }
 }
 
 enum RuntimeOutcome {
@@ -3628,6 +3660,7 @@ mod tests {
             change_checks: None,
             usage,
             stale: Vec::new(),
+            chat_stale: Vec::new(),
         };
         let root = task();
         let mut child = task();
@@ -3827,6 +3860,7 @@ mod tests {
         overlay: Arc<WorkspaceRepository>,
         read: mpsc::UnboundedSender<TaskId>,
         told: Arc<StdMutex<Vec<(TaskId, koteli_shared::event::StaleRead)>>>,
+        told_chat: Arc<StdMutex<Vec<(TaskId, koteli_shared::event::ChatStaleRead)>>>,
     }
 
     #[async_trait]
@@ -3849,6 +3883,10 @@ mod tests {
                         self.told.lock().unwrap().push((self.task_id, stale));
                         return Ok(output(self.task_id, self.agent_id, Vec::new()));
                     }
+                    Some(Message::ChatStaleReads(stale)) => {
+                        self.told_chat.lock().unwrap().push((self.task_id, stale));
+                        return Ok(output(self.task_id, self.agent_id, Vec::new()));
+                    }
                     Some(Message::Shutdown) | None => {
                         return Err(AgentError::SpawnFailed("cancelled by test".into()).into());
                     }
@@ -3869,6 +3907,7 @@ mod tests {
         base: Arc<FixedFiles>,
         read: mpsc::UnboundedSender<TaskId>,
         told: Arc<StdMutex<Vec<(TaskId, koteli_shared::event::StaleRead)>>>,
+        told_chat: Arc<StdMutex<Vec<(TaskId, koteli_shared::event::ChatStaleRead)>>>,
         dependents: Vec<koteli_shared::event::ReadDependency>,
     }
 
@@ -3896,6 +3935,7 @@ mod tests {
                     overlay: Arc::new(WorkspaceRepository::new(self.base.clone())),
                     read: self.read.clone(),
                     told: self.told.clone(),
+                    told_chat: self.told_chat.clone(),
                 }));
             }
             let path = task
@@ -3947,6 +3987,7 @@ mod tests {
                 read: read_tx,
                 told: told.clone(),
                 dependents: Vec::new(),
+                told_chat: Default::default(),
             }),
         );
         let runtime_api = runtime.handle();
@@ -4022,6 +4063,120 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_chat_turn_commit_tells_each_running_task_that_read_a_file_it_changed() {
+        let event_bus = Arc::new(EventBus::new());
+        let base = Arc::new(FixedFiles(
+            [
+                ("src/x.rs".into(), b"old".to_vec()),
+                ("src/y.rs".into(), b"other".to_vec()),
+            ]
+            .into(),
+        ));
+        let (read_tx, mut read_rx) = mpsc::unbounded_channel();
+        let told = Arc::new(StdMutex::new(Vec::new()));
+        let told_chat = Arc::new(StdMutex::new(Vec::new()));
+        let mut runtime = Runtime::new(
+            event_bus.clone(),
+            Arc::new(RwLock::new(Scheduler::new(3))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(OverlapFactory {
+                base,
+                read: read_tx,
+                told: told.clone(),
+                told_chat: told_chat.clone(),
+                dependents: Vec::new(),
+            }),
+        );
+        let runtime_api = runtime.handle();
+        let mut events = event_bus.subscribe(crate::event::EventFilter::All);
+        let runtime_handle = tokio::spawn(async move { runtime.run().await });
+        let described = |description: &str| Task {
+            description: description.into(),
+            ..task()
+        };
+        let (reader, bystander) = (described("read src/x.rs"), described("read src/y.rs"));
+        let (reader_id, bystander_id) = (reader.id, bystander.id);
+        runtime_api.submit_task(reader).await.unwrap();
+        runtime_api.submit_task(bystander).await.unwrap();
+        for _ in 0..2 {
+            tokio::time::timeout(Duration::from_secs(2), read_rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+        }
+
+        let listener: &dyn crate::snapshot_pins::CommitListener = &runtime_api;
+        listener
+            .chat_committed(
+                "chat-1".into(),
+                vec![
+                    crate::snapshot_pins::CommittedFile {
+                        path: "src/x.rs".into(),
+                        hash: Some(crate::repository::content_hash(b"new")),
+                    },
+                    // What the bystander read, committed unchanged: not stale.
+                    crate::snapshot_pins::CommittedFile {
+                        path: "src/y.rs".into(),
+                        hash: Some(crate::repository::content_hash(b"other")),
+                    },
+                ],
+            )
+            .await;
+        wait_for_state(&runtime_api, reader_id, TaskState::Merged).await;
+
+        let expected = koteli_shared::event::ChatStaleRead {
+            by_session: "chat-1".into(),
+            paths: vec!["src/x.rs".into()],
+            affected: Vec::new(),
+        };
+        assert_eq!(
+            *told_chat.lock().unwrap(),
+            vec![(reader_id, expected.clone())]
+        );
+        assert!(told.lock().unwrap().is_empty(), "no task committed");
+        let published = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Ok(Event::TaskStaleByChat {
+                    task_id,
+                    by_session,
+                    paths,
+                    ..
+                }) = events.recv().await
+                {
+                    break (task_id, by_session, paths);
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            published,
+            (reader_id, "chat-1".to_string(), expected.paths.clone())
+        );
+        let snapshot = runtime_api.snapshot().await.unwrap();
+        let chat_stale = |task_id| {
+            snapshot
+                .timing(task_id)
+                .map(|timing| {
+                    timing
+                        .attempts
+                        .iter()
+                        .flat_map(|a| a.chat_stale.clone())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        assert_eq!(chat_stale(reader_id), vec![expected]);
+        assert!(chat_stale(bystander_id).is_empty(), "src/y.rs is unchanged");
+        assert_eq!(
+            snapshot.task(bystander_id).map(|task| task.state),
+            Some(TaskState::Running)
+        );
+
+        stop_runtime(&runtime_api, runtime_handle).await;
+    }
+
+    #[tokio::test]
     async fn a_commit_tells_each_running_task_that_read_a_file_depending_on_it() {
         let event_bus = Arc::new(EventBus::new());
         let base = Arc::new(FixedFiles(
@@ -4048,6 +4203,7 @@ mod tests {
                 read: read_tx,
                 told: told.clone(),
                 dependents: vec![edge.clone()],
+                told_chat: Default::default(),
             }),
         );
         let runtime_api = runtime.handle();

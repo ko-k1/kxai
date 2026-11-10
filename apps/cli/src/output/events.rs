@@ -82,20 +82,24 @@ pub fn format_event_message(event: &Event) -> Option<String> {
             paths,
             affected,
             ..
-        } => {
-            let mut line = format!("task {task_id}: stale, task {by_task} changed");
-            if !paths.is_empty() {
-                line.push_str(&format!(" {}", paths.join(", ")));
-            }
-            if !affected.is_empty() {
-                let edges: Vec<String> = affected
-                    .iter()
-                    .map(|edge| format!("{}:{} uses {}", edge.path, edge.line, edge.depends_on))
-                    .collect();
-                line.push_str(&format!("; affected: {}", edges.join(", ")));
-            }
-            Some(line)
-        }
+        } => Some(stale_line(
+            *task_id,
+            &format!("task {by_task}"),
+            paths,
+            affected,
+        )),
+        Event::TaskStaleByChat {
+            task_id,
+            by_session,
+            paths,
+            affected,
+            ..
+        } => Some(stale_line(
+            *task_id,
+            &format!("chat {by_session}"),
+            paths,
+            affected,
+        )),
         _ => None,
     }
 }
@@ -116,6 +120,27 @@ fn first_line(text: &str) -> String {
 /// a shared predicate keeps them from diverging on which events terminate.
 pub fn is_terminal_event(event: &Event) -> bool {
     matches!(event, Event::TaskCompleted(_, _) | Event::TaskFailed(_, _))
+}
+
+/// `task <id>: stale, <by> changed <paths>; affected: <edges>`.
+fn stale_line(
+    task_id: koteli_shared::id::TaskId,
+    by: &str,
+    paths: &[String],
+    affected: &[koteli_shared::event::ReadDependency],
+) -> String {
+    let mut line = format!("task {task_id}: stale, {by} changed");
+    if !paths.is_empty() {
+        line.push_str(&format!(" {}", paths.join(", ")));
+    }
+    if !affected.is_empty() {
+        let edges: Vec<String> = affected
+            .iter()
+            .map(|edge| format!("{}:{} uses {}", edge.path, edge.line, edge.depends_on))
+            .collect();
+        line.push_str(&format!("; affected: {}", edges.join(", ")));
+    }
+    line
 }
 
 #[cfg(test)]
@@ -162,6 +187,23 @@ mod tests {
             paths: Vec::new(),
             affected: Vec::new(),
         }));
+    }
+
+    #[test]
+    fn a_task_a_chat_turn_made_stale_names_the_chat() {
+        let task_id = TaskId::new();
+        let event = Event::TaskStaleByChat {
+            task_id,
+            agent_id: koteli_shared::id::AgentId::new(),
+            by_session: "chat-1".into(),
+            paths: vec!["src/a.rs".into()],
+            affected: Vec::new(),
+        };
+        assert_eq!(
+            format_event_message(&event).unwrap(),
+            format!("task {task_id}: stale, chat chat-1 changed src/a.rs")
+        );
+        assert!(!is_terminal_event(&event));
     }
 
     #[test]

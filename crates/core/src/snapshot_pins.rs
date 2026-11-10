@@ -4,32 +4,56 @@
 //! turn ([`WorkspaceRepository::advance`]).
 //!
 //! WHY a wrapper around the shared repository: every task commit passes
-//! through it, and it can read what a file holds before the write. Chat
-//! turns commit through repositories of their own and are not covered;
-//! neither are edits made outside the daemon. `reads_unchanged` still
-//! guards both.
+//! through it, and it can read what a file holds before the write. A chat
+//! turn under the daemon commits through a repository of its own, wrapped
+//! the same way over the same registry ([`PinningRepository::for_chat`]),
+//! which also tells the registry's [`CommitListener`] what it changed.
+//! Edits made outside the daemon are not covered; `reads_unchanged` still
+//! guards them.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use koteli_shared::error::RepoError;
-use koteli_shared::event::{ChangeProposal, FileChange, RepoSnapshot};
+use koteli_shared::event::{ChangeProposal, ChangeType, FileChange, RepoSnapshot};
 use koteli_shared::id::{AgentId, CommitId, ProposalId, SnapshotId};
 use tokio::sync::RwLock;
 
-use crate::repository::{Repository, WorkspaceRepository};
+use crate::repository::{Repository, WorkspaceRepository, content_hash};
 
 /// The overlays of running task workers, by agent: the ones a commit pins
 /// its replaced versions into.
 pub type PinnedOverlays = Arc<RwLock<HashMap<AgentId, Arc<WorkspaceRepository>>>>;
 
+/// A file a chat turn's commit changed: its project-relative,
+/// `/`-separated path and the hash of what it holds now, `None` when the
+/// commit deleted it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommittedFile {
+    pub path: String,
+    pub hash: Option<String>,
+}
+
+/// Told of each chat turn's commit through the registry, after it lands.
+///
+/// WHY: a task's commit reaches the runtime as its task's outcome, and the
+/// runtime tells running workers whose reads went stale; a chat turn's
+/// commit has no task, so it is handed over here.
+#[async_trait]
+pub trait CommitListener: Send + Sync {
+    /// The chat `session`'s turn committed `files`.
+    async fn chat_committed(&self, session: String, files: Vec<CommittedFile>);
+}
+
 /// Which overlays a commit pins into; shared by [`PinningRepository`] and
 /// the runtime, which registers each task worker's overlay while it runs.
 pub struct PinRegistry {
     overlays: PinnedOverlays,
+    /// Told of chat-turn commits; set once by the daemon.
+    listener: OnceLock<Arc<dyn CommitListener>>,
     next_commit: AtomicU64,
     /// Held across a commit's pinning and writing.
     ///
@@ -42,6 +66,7 @@ impl Default for PinRegistry {
     fn default() -> Self {
         Self {
             overlays: Arc::new(RwLock::new(HashMap::new())),
+            listener: OnceLock::new(),
             next_commit: AtomicU64::new(1),
             commits: tokio::sync::Mutex::new(()),
         }
@@ -57,6 +82,13 @@ impl PinRegistry {
     /// overlays in.
     pub fn overlays(&self) -> PinnedOverlays {
         self.overlays.clone()
+    }
+
+    /// Tell `listener` of every later chat-turn commit through this
+    /// registry. Only the first listener is kept: returns `false` when one
+    /// was already set.
+    pub fn set_listener(&self, listener: Arc<dyn CommitListener>) -> bool {
+        self.listener.set(listener).is_ok()
     }
 
     /// Pin each of `versions` into every registered overlay under a new
@@ -82,21 +114,59 @@ impl PinRegistry {
     }
 }
 
+/// The chat turn a [`PinningRepository`] commits for.
+struct ChatTurn {
+    session: String,
+    /// The turn's root relative to the project root, which the task
+    /// workers' paths are relative to.
+    prefix: PathBuf,
+}
+
 /// The shared repository, pinning what each commit replaces into the
 /// registry's overlays before it writes.
 pub struct PinningRepository {
     inner: Arc<dyn Repository>,
     registry: Arc<PinRegistry>,
-    /// The paths of each proposal not yet committed.
-    proposals: Mutex<HashMap<ProposalId, Vec<PathBuf>>>,
+    /// Set when this repository commits a chat turn's changes.
+    chat: Option<ChatTurn>,
+    /// The files of each proposal not yet committed.
+    proposals: Mutex<HashMap<ProposalId, ProposedFiles>>,
 }
+
+/// A proposal's paths, each with the hash it will hold (`None`: deleted).
+type ProposedFiles = Vec<(PathBuf, Option<String>)>;
 
 impl PinningRepository {
     pub fn new(inner: Arc<dyn Repository>, registry: Arc<PinRegistry>) -> Self {
         Self {
             inner,
             registry,
+            chat: None,
             proposals: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// A chat turn's repository: `inner` is rooted at the turn's root,
+    /// `prefix` below the project root (empty when they are the same).
+    /// Each commit pins under `prefix` and, once it lands, tells the
+    /// registry's listener which files of `session`'s turn changed.
+    pub fn for_chat(
+        inner: Arc<dyn Repository>,
+        registry: Arc<PinRegistry>,
+        session: String,
+        prefix: PathBuf,
+    ) -> Self {
+        Self {
+            chat: Some(ChatTurn { session, prefix }),
+            ..Self::new(inner, registry)
+        }
+    }
+
+    /// `path` as the task workers name it: below the chat turn's prefix.
+    fn project_path(&self, path: &Path) -> PathBuf {
+        match &self.chat {
+            Some(turn) => turn.prefix.join(path),
+            None => path.to_path_buf(),
         }
     }
 
@@ -145,7 +215,11 @@ impl Repository for PinningRepository {
         let paths = proposal
             .changes
             .iter()
-            .map(|change| PathBuf::from(&change.path))
+            .map(|change| {
+                let hash = (change.change_type != ChangeType::Delete)
+                    .then(|| content_hash(&change.new_content));
+                (PathBuf::from(&change.path), hash)
+            })
             .collect();
         self.inner.propose_change(proposal).await?;
         self.proposals
@@ -156,18 +230,43 @@ impl Repository for PinningRepository {
     }
 
     async fn commit(&self, proposal_id: ProposalId) -> Result<CommitId, RepoError> {
-        let _commits = self.registry.commits.lock().await;
-        let paths = self
+        let commits = self.registry.commits.lock().await;
+        let changes = self
             .proposals
             .lock()
             .map_err(lock_error("proposal"))?
             .remove(&proposal_id)
             .unwrap_or_default();
-        let versions = self.current_versions(&paths).await;
+        let paths: Vec<PathBuf> = changes.iter().map(|(path, _)| path.clone()).collect();
+        let versions: Vec<_> = self
+            .current_versions(&paths)
+            .await
+            .into_iter()
+            .map(|(path, content)| (self.project_path(&path), content))
+            .collect();
         let commit = self.registry.pin(&versions).await;
         let result = self.inner.commit(proposal_id).await;
         if result.is_err() {
             self.registry.unpin(commit).await;
+        }
+        // WHY after the lock: the listener hands the commit to the runtime,
+        // whose own commits wait on this lock.
+        drop(commits);
+        if result.is_ok()
+            && !changes.is_empty()
+            && let (Some(turn), Some(listener)) = (&self.chat, self.registry.listener.get())
+        {
+            let files = changes
+                .into_iter()
+                .map(|(path, hash)| CommittedFile {
+                    path: self
+                        .project_path(&path)
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                    hash,
+                })
+                .collect();
+            listener.chat_committed(turn.session.clone(), files).await;
         }
         result
     }
@@ -200,7 +299,7 @@ mod tests {
     use koteli_shared::event::{ChangeProposal, ChangeType, FileChange, RepoSnapshot};
     use koteli_shared::id::{AgentId, CommitId, ProposalId, SnapshotId, TaskId};
 
-    use super::{PinRegistry, PinningRepository};
+    use super::{CommitListener, CommittedFile, PinRegistry, PinningRepository};
     use crate::repository::{PIN_BYTES_CAP, Repository, WorkspaceRepository, content_hash};
 
     /// Files in memory; a commit applies its proposal unless a change's
@@ -473,6 +572,131 @@ mod tests {
             .unwrap();
         // Outside edits are not pinned: the worker sees them live.
         assert_eq!(read(&overlay, "src/a.rs").await.as_deref(), Some("outside"));
+    }
+
+    /// Records each chat-turn commit it is told of.
+    #[derive(Default)]
+    struct HeardCommits(Mutex<Vec<(String, Vec<CommittedFile>)>>);
+
+    #[async_trait]
+    impl CommitListener for HeardCommits {
+        async fn chat_committed(&self, session: String, files: Vec<CommittedFile>) {
+            self.0.lock().unwrap().push((session, files));
+        }
+    }
+
+    /// A project holding `files`, one registered worker overlay over it, and
+    /// a chat turn rooted at `prefix` below it, committing through the
+    /// same registry, whose listener is returned.
+    async fn chat_turn_beside_worker(
+        files: &[(&str, &str)],
+        prefix: &str,
+    ) -> (
+        PinningRepository,
+        PinningRepository,
+        Arc<WorkspaceRepository>,
+        Arc<HeardCommits>,
+    ) {
+        let project = Files::with(files);
+        let registry = PinRegistry::new();
+        let heard = Arc::new(HeardCommits::default());
+        assert!(registry.set_listener(heard.clone()));
+        assert!(!registry.set_listener(Arc::new(HeardCommits::default())));
+        let overlay = Arc::new(WorkspaceRepository::new(project.clone()));
+        registry
+            .overlays()
+            .write()
+            .await
+            .insert(AgentId::new(), overlay.clone());
+        let turn_files: Vec<(String, &str)> = files
+            .iter()
+            .filter_map(|(path, content)| {
+                Path::new(path)
+                    .strip_prefix(prefix)
+                    .ok()
+                    .map(|rest| (rest.to_string_lossy().into_owned(), *content))
+            })
+            .collect();
+        let turn_root = Files::with(
+            &turn_files
+                .iter()
+                .map(|(path, content)| (path.as_str(), *content))
+                .collect::<Vec<_>>(),
+        );
+        let chat = PinningRepository::for_chat(
+            turn_root,
+            registry.clone(),
+            "chat-1".into(),
+            PathBuf::from(prefix),
+        );
+        let shared = PinningRepository::new(project, registry);
+        (chat, shared, overlay, heard)
+    }
+
+    #[tokio::test]
+    async fn a_chat_turn_commit_pins_under_its_root_and_is_heard_once_it_lands() {
+        let (chat, _shared, overlay, heard) = chat_turn_beside_worker(
+            &[("crates/x/src/a.rs", "a1"), ("crates/x/gone.rs", "g1")],
+            "crates/x",
+        )
+        .await;
+        commit(
+            &chat,
+            vec![
+                change("src/a.rs", Some("a1"), Some("a2")),
+                change("gone.rs", Some("g1"), None),
+            ],
+        )
+        .await
+        .unwrap();
+
+        // The worker names files from the project root; the pins are there.
+        assert_eq!(overlay.advance().unwrap().dropped, 2);
+        let heard = heard.0.lock().unwrap().clone();
+        assert_eq!(
+            heard,
+            [(
+                "chat-1".to_string(),
+                vec![
+                    CommittedFile {
+                        path: "crates/x/src/a.rs".into(),
+                        hash: Some(content_hash(b"a2")),
+                    },
+                    CommittedFile {
+                        path: "crates/x/gone.rs".into(),
+                        hash: None,
+                    },
+                ]
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_chat_turn_commit_pins_what_a_running_worker_reads_until_it_advances() {
+        let (chat, _shared, overlay, _heard) =
+            chat_turn_beside_worker(&[("src/a.rs", "a1")], "").await;
+        assert_eq!(read(&overlay, "src/a.rs").await.as_deref(), Some("a1"));
+        commit(&chat, vec![change("src/a.rs", Some("a1"), Some("a2"))])
+            .await
+            .unwrap();
+        // The worker's base is a separate copy here, so only the pin can
+        // show it the old bytes; it shows them until the worker advances.
+        assert_eq!(read(&overlay, "src/a.rs").await.as_deref(), Some("a1"));
+        assert_eq!(overlay.advance().unwrap().read, ["src/a.rs"]);
+    }
+
+    #[tokio::test]
+    async fn a_refused_chat_commit_and_a_task_commit_are_not_heard() {
+        let (chat, shared, overlay, heard) =
+            chat_turn_beside_worker(&[("src/a.rs", "a1")], "").await;
+        let refused = commit(&chat, vec![change("src/a.rs", Some("stale"), Some("a2"))]).await;
+        assert!(refused.is_err());
+        assert_eq!(overlay.advance().unwrap(), Default::default());
+
+        commit(&shared, vec![change("src/a.rs", Some("a1"), Some("a2"))])
+            .await
+            .unwrap();
+        assert!(heard.0.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

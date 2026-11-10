@@ -6,7 +6,7 @@ use crate::repository::content_hash;
 use crate::verification::assess;
 use crate::workflow::READS_CHECK;
 use koteli_shared::error::RepoError;
-use koteli_shared::event::{ChangeType, FileChange, ReadDependency, StaleRead};
+use koteli_shared::event::{ChangeType, ChatStaleRead, FileChange, ReadDependency, StaleRead};
 use koteli_shared::task::RiskAssessment;
 
 /// A file a proposal changes, with the hash of what it holds once the
@@ -23,6 +23,32 @@ impl ChangedFile {
             path: change.path.clone(),
             hash: (change.change_type != ChangeType::Delete)
                 .then(|| content_hash(&change.new_content)),
+        }
+    }
+}
+
+impl From<crate::snapshot_pins::CommittedFile> for ChangedFile {
+    fn from(file: crate::snapshot_pins::CommittedFile) -> Self {
+        Self {
+            path: file.path,
+            hash: file.hash,
+        }
+    }
+}
+
+/// Whose commit made a running task's reads stale.
+#[derive(Debug, Clone)]
+pub(super) enum StaleBy {
+    Task(TaskId),
+    /// A turn of this chat session.
+    Chat(String),
+}
+
+impl std::fmt::Display for StaleBy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Task(task_id) => write!(f, "task {task_id}"),
+            Self::Chat(session) => write!(f, "chat {session}"),
         }
     }
 }
@@ -406,7 +432,8 @@ impl Runtime {
             None,
         )
         .await;
-        self.notify_stale_reads(task_id, changed).await;
+        self.notify_stale_reads(StaleBy::Task(task_id), changed)
+            .await;
         self.publish_event(Event::TaskCompleted(task_id, Ok(())), Some(agent_id), None)
             .await;
         self.resume_parent_after(task_id).await;
@@ -414,13 +441,14 @@ impl Runtime {
     }
 
     /// Tell the agent of every other task still at work that read a file
-    /// `by_task`'s commit changed, at a version the commit replaced, which
-    /// files went stale, and which files it read depend on a changed one:
-    /// in its mailbox, on its running attempt, and as [`Event::TaskStale`].
+    /// `by`'s commit changed, at a version the commit replaced, which files
+    /// went stale, and which files it read depend on a changed one: in its
+    /// mailbox, on its running attempt, and as [`Event::TaskStale`] (a
+    /// task's commit) or [`Event::TaskStaleByChat`] (a chat turn's).
     ///
     /// WHY at once: told only by its own commit failing `reads_unchanged`,
     /// the task spends a whole attempt reasoning from what is gone.
-    async fn notify_stale_reads(&self, by_task: TaskId, changed: &[ChangedFile]) {
+    pub(super) async fn notify_stale_reads(&self, by: StaleBy, changed: &[ChangedFile]) {
         if changed.is_empty() {
             return;
         }
@@ -439,7 +467,9 @@ impl Runtime {
             };
             // WHY not a committing task: its agent is done; its own commit
             // checks its reads.
-            if task_id == by_task || self.committing_tasks.contains(&task_id) {
+            if matches!(&by, StaleBy::Task(by_task) if *by_task == task_id)
+                || self.committing_tasks.contains(&task_id)
+            {
                 continue;
             }
             let checked = stale_paths(&reads, changed)
@@ -454,43 +484,65 @@ impl Runtime {
             };
             info!(
                 task = %task_id,
-                by = %by_task,
+                by = %by,
                 files = ?paths,
                 dependents = ?affected.iter().map(|edge| &edge.path).collect::<Vec<_>>(),
                 "a commit made the task's reads stale"
             );
-            let stale = StaleRead {
-                by_task,
-                paths,
-                affected,
+            let (message, event) = match &by {
+                StaleBy::Task(by_task) => {
+                    let stale = StaleRead {
+                        by_task: *by_task,
+                        paths,
+                        affected,
+                    };
+                    if let Some(attempt) = self
+                        .task_timing
+                        .write()
+                        .await
+                        .get_mut(&task_id)
+                        .and_then(TaskTiming::running)
+                    {
+                        attempt.stale.push(stale.clone());
+                    }
+                    let event = Event::TaskStale {
+                        task_id,
+                        agent_id,
+                        by_task: *by_task,
+                        paths: stale.paths.clone(),
+                        affected: stale.affected.clone(),
+                    };
+                    (Message::StaleReads(stale), event)
+                }
+                StaleBy::Chat(session) => {
+                    let stale = ChatStaleRead {
+                        by_session: session.clone(),
+                        paths,
+                        affected,
+                    };
+                    if let Some(attempt) = self
+                        .task_timing
+                        .write()
+                        .await
+                        .get_mut(&task_id)
+                        .and_then(TaskTiming::running)
+                    {
+                        attempt.chat_stale.push(stale.clone());
+                    }
+                    let event = Event::TaskStaleByChat {
+                        task_id,
+                        agent_id,
+                        by_session: session.clone(),
+                        paths: stale.paths.clone(),
+                        affected: stale.affected.clone(),
+                    };
+                    (Message::ChatStaleReads(stale), event)
+                }
             };
-            if let Some(attempt) = self
-                .task_timing
-                .write()
-                .await
-                .get_mut(&task_id)
-                .and_then(TaskTiming::running)
-            {
-                attempt.stale.push(stale.clone());
-            }
-            if let Err(error) = self
-                .deliver_agent_message(agent_id, Message::StaleReads(stale.clone()))
-                .await
-            {
+            if let Err(error) = self.deliver_agent_message(agent_id, message).await {
                 warn!(task = %task_id, agent = %agent_id, "stale read notice not delivered: {error}");
             }
-            self.publish_event(
-                Event::TaskStale {
-                    task_id,
-                    agent_id,
-                    by_task,
-                    paths: stale.paths,
-                    affected: stale.affected,
-                },
-                Some(agent_id),
-                None,
-            )
-            .await;
+            self.publish_event(event, Some(agent_id), None).await;
         }
     }
 

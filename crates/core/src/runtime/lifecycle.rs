@@ -160,6 +160,11 @@ impl Runtime {
                             let _ =
                                 reply.send(self.deliver_agent_message(agent_id, *message).await);
                         }
+                        Some(RuntimeCommand::ChatCommitted { session, files }) => {
+                            let changed: Vec<ChangedFile> =
+                                files.into_iter().map(ChangedFile::from).collect();
+                            self.notify_stale_reads(StaleBy::Chat(session), &changed).await;
+                        }
                         Some(RuntimeCommand::Shutdown { reply }) => {
                             info!("koteli runtime shutting down");
                             self.shutdown_runtime().await;

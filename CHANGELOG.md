@@ -124,6 +124,14 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **A chat turn's commit no longer changes files under a running task worker mid-turn**: under
+  `kotelid` (project mode), a chat turn commits through the same snapshot pins as a task, so a
+  running worker keeps reading the versions the chat commit replaced until its next model turn, and
+  is told at once which files it had read went stale, naming the chat session. Additive: a new
+  `TaskStaleByChat` event (older clients skip it), an optional `chat_stale` list in an attempt's
+  persisted record and in `task.get`/`task.list` timing, and `stale: … (changed by chat <session>)`
+  in `koteli-cli task status`. Chat undo and edits outside the daemon are still read live
+  ([stable snapshot reads](docs/core/consistency-model.md#current-behavior)).
 - **A task worker reads one version of the project per model turn**: under `kotelid`, another
   task's commit no longer changes what a running worker reads mid-turn. Before writing, the commit
   pins the versions it replaces (a created file stays absent, a deleted one present) into each

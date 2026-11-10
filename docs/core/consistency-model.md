@@ -10,7 +10,7 @@ reading_order: 5
 # Consistency model
 
 Status: **Current file-level behavior with per-turn stable reads for task
-workers; Future semantic design and chat-turn pins
+workers, held against task and chat-turn commits; Future semantic design
 ([stable snapshot reads design](#stable-snapshot-reads-design))** as of
 2026-11-10.
 
@@ -36,6 +36,15 @@ versions per worker; a pin past that drops the worker's pins, so it sees the
 current files early. `reads_unchanged` still checks every read at commit: a
 worker that read a pinned version and did not read the file again after the
 notice fails it and retries, as before.
+
+A chat turn under `kotelid` commits through the same registry: the daemon
+wraps each turn's base repository in `PinningRepository::for_chat` with the
+turn's root relative to the task repository's root, so a chat commit pins
+what it replaces into running task workers exactly as a task commit does,
+under the paths the workers use. Once a chat commit lands, the repository
+hands its files (path and new-content hash) to the runtime, which sends the
+stale-read notice described below, naming the chat session instead of a
+task. A daemon in memory mode, and chat outside the daemon, do not pin.
 
 A chat turn's overlay commits its own staged changes. Each change is based on
 the version of its file the overlay last read from the base; a file the turn
@@ -78,7 +87,10 @@ version other than the one committed. Each such worker gets the files and the
 committing task in its mailbox, and they join its next model turn (or keep it
 working if it was about to finish) with an instruction to read them again; its
 running attempt records them, which `task status` shows as `stale:`, and the
-runtime publishes `TaskStale`. A worker that reads them again bases its change
+runtime publishes `TaskStale`. A chat turn's commit is handled the same way:
+the notice names the chat session, the attempt records it in `chat_stale`
+(`stale: … (changed by chat <session>)` in `task status`), and the runtime
+publishes `TaskStaleByChat`. A worker that reads them again bases its change
 on the newer version and passes `reads_unchanged`; one that does not still
 fails it.
 
@@ -117,20 +129,21 @@ handled errors, not a durable cross-process transaction log.
 
 - pins hold a task worker's reads for one model turn, not its attempt: a
   stale read is still detected at its commit and retried, not rebased;
-- only task commits pin: a chat turn commits through a repository of its
-  own, and edits outside the daemon are seen live mid-turn (both are caught
-  by `reads_unchanged` at the worker's commit);
+- task and chat-turn commits pin; a chat turn's undo, which writes through a
+  repository of its own, and edits outside the daemon do not: they are seen
+  live mid-turn and caught by `reads_unchanged` at the worker's commit;
 - the code graph and code map answer from the live index, not the pin;
 - a resumed worker's reads from before the restart are not checked, nor are
   files read only by a command in its private copy;
-- only a task's commit tells running tasks that their reads went stale: a
-  chat turn's commit or an edit outside the daemon does not;
+- only task and chat-turn commits tell running tasks that their reads went
+  stale: a chat turn's undo or an edit outside the daemon does not;
 - dependents are one hop of the Rust module graph, at file level, from the
   index as it stands when the commit lands (it is not refreshed first):
   files that depend through another file, through traits or macros, or that
   are not Rust, and an index not built yet, give no notice;
-- a chat turn's commit, or an edit outside the daemon, can land between the
-  last read check and a task's commit;
+- an edit outside the daemon can land between the last read check and a
+  task's commit, and so can a chat turn's commit: it pins, but does not take
+  the workflow's commit lock;
 - a chat turn's change is checked against the last version the turn read, not
   the version its model reasoned from: a later read moves that version
   forward;
@@ -303,7 +316,9 @@ Open after acceptance: chat turns commit through a per-turn
 `FilesystemRepository` of their own (`crates/application/src/chat_tools/mod.rs`),
 not the daemon's shared one, so a hook in the shared repository's commit
 does not see them; the user chose to build task commits first (S2)
-and leave chat-turn commits and their notices to a later slice.
+and leave chat-turn commits and their notices to a later slice. That slice
+(I-007) wraps each daemon turn's repository over the same registry and adds
+`TaskStaleByChat`; chat undo stays uncovered.
 
 ## Related documents
 
