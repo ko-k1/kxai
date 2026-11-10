@@ -178,6 +178,19 @@ class LoopTest(unittest.TestCase):
         self.assertNotIn("P1:", self.repo.read(".agents/pending.md"))
         self.assertIn("| review | approve change P1, applied by hand |", self.repo.journal_entries()[-1])
 
+    def test_approving_a_change_restarts_the_counts_of_what_it_names(self) -> None:
+        self.repo.set_journal(entry(2, "task", "followed a wrong step", used="debug-issue", misled="debug-issue"))
+        self.repo.add_proposals("- P1: .agents/skills/debug-issue/SKILL.md: fix step 2; rules/rust.md: add a line.")
+        self.assertIn("misled 1", line_for(self.assert_ok(self.repo.loop("status")), "debug-issue"))
+        self.assert_ok(self.repo.loop("approve", "P1"))
+        self.assertTrue(self.repo.journal_entries()[-1].endswith("| changed: P1, debug-issue, rules/rust"))
+        self.assertIn("misled 0", line_for(self.assert_ok(self.repo.loop("status")), "debug-issue"))
+
+    def test_approving_a_change_ignores_names_inside_longer_words(self) -> None:
+        self.repo.add_proposals("- P1: a note about debug-issues and rules/rusty in general.")
+        self.assert_ok(self.repo.loop("approve", "P1"))
+        self.assertTrue(self.repo.journal_entries()[-1].endswith("| changed: P1"))
+
     def test_rejecting_drops_a_proposal(self) -> None:
         self.repo.add_proposals("- L1: A lesson nobody wants.")
         self.assert_ok(self.repo.loop("reject", "L1"))

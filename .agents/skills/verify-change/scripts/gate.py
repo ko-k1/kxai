@@ -22,6 +22,9 @@ def gate_steps(exclude_gui: bool) -> list[list[str]]:
     return [
         ["cargo", "fmt", "--all", "--", "--check"],
         ["cargo", "check", "--workspace", "--all-targets", *exclude],
+        # WHY: the TUI benchmark library compiles only with this feature, so
+        # the workspace check above never builds it.
+        ["cargo", "check", "-p", "koteli", "--features", "phase0-bench", "--benches"],
         ["cargo", "clippy", "--workspace", "--all-targets", *exclude, "--", "-D", "warnings"],
         ["cargo", "test", "--workspace", "--all-targets", *exclude],
         # WHY: `--all-targets` skips doctests; only `--doc` runs them.

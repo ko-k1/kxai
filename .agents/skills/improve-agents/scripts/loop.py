@@ -9,6 +9,7 @@ instruction until `approve` moves it into place.
     loop.py propose change "<change>"    queue an edit to a lesson, rule, or skill
     loop.py pending                      list what waits for approval
     loop.py approve ID                   apply a lesson or skill draft; clear an applied change
+                                         and restart the counts of the items it names
     loop.py reject ID                    drop a proposal
     loop.py status                       usage of every lesson, skill, and rule
     loop.py nudge                        the reminder gate.py prints after a passing gate
@@ -234,6 +235,19 @@ def known_items() -> dict[str, Item]:
     return items
 
 
+def items_named_in(text: str) -> frozenset[str]:
+    """The lessons, skills, and rules a change proposal names, as the journal spells them."""
+    # WHY: an applied change resets what its target has to prove. Listing the
+    # target under `changed` restarts its counts, so marks from before the fix
+    # stop asking for another revision.
+    return frozenset(
+        item.name
+        for item in known_items().values()
+        # A whole name only: "rules/rust" inside ".agents/rules/rust.md", not inside "rules/rusty".
+        if re.search(rf"(?<![\w-]){re.escape(item.name)}(?![\w-])", text)
+    )
+
+
 def next_id(prefix: str) -> str:
     """One past every ID ever used, so a retired ID is never reused.
 
@@ -417,6 +431,7 @@ def command_pending(_: argparse.Namespace) -> int:
 
 def command_approve(args: argparse.Namespace) -> int:
     target = args.id
+    changed = frozenset({target})
     if re.fullmatch(r"L\d+", target):
         agents = read(AGENTS_MD)
         if len(learned_ids(agents)) >= MAX_LEARNED_ENTRIES:
@@ -428,7 +443,7 @@ def command_approve(args: argparse.Namespace) -> int:
         write(AGENTS_MD, agents[: bounds[1]] + f"- {target}: {lesson}\n" + agents[bounds[1] :])
         outcome = f"approve lesson {target}"
     elif re.fullmatch(r"P\d+", target):
-        remove_proposal(target)
+        changed |= items_named_in(remove_proposal(target))
         outcome = f"approve change {target}, applied by hand"
     else:
         draft = draft_path(target)
@@ -438,7 +453,7 @@ def command_approve(args: argparse.Namespace) -> int:
         shutil.move(str(draft), str(destination))
         outcome = f"approve skill {target}"
         print(f"loop: add a row for {target} to the routing table in AGENTS.md")
-    print(f"loop: logged {append_journal('review', outcome, changed=frozenset({target}))}")
+    print(f"loop: logged {append_journal('review', outcome, changed=changed)}")
     print("loop: run python scripts/check_agent_files.py")
     return 0
 

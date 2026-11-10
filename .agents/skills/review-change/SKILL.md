@@ -10,6 +10,7 @@ description: Reviews a koteli diff or pull request. Use when asked to review cod
    - boundary drift the boundary script misses — logic in thin `kotelid` controllers, I/O in pure layers outside the checked TUI and GUI modules ([architecture](../../rules/architecture.md));
    - a behavior change without direct success and failure checks where it happens ([tests](../../rules/rust.md#tests)), or a verification claim wider than the checks that ran;
    - unbounded channels outside the TUI and GUI (CI checks only those), and silently discarded or defaulted errors ([rust](../../rules/rust.md));
+   - a project path or process workdir built by an ad-hoc join instead of the path policy, a durable file replaced without temp file → sync → rename, or a secret reaching a log or public DTO ([I/O and security](../../rules/rust.md#io-and-security));
    - `Mock*` types in production code outside `crates/infrastructure` (CI checks only there), secrets, or personal data;
    - a wire, persisted, or public API break without its migration ([compatibility](../../rules/compatibility.md));
    - docs that describe unshipped behavior as Current.

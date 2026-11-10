@@ -17,6 +17,12 @@ cargo run -p koteli-cli -- agent list
 cargo run -p koteli-cli -- --output json trace <task-id>  # a task's events as NDJSON; `log <task-id>` too
 ```
 
+## Driving the clients by hand
+
+- TUI: send keys with `tmux send-keys`, one key per call, about 150 ms apart. Text and Enter within 50 ms count as a paste, so Enter inserts a newline instead of sending.
+- GUI on Linux without the user's desktop: run a headless sway (`WLR_BACKENDS=headless`) and start the GUI through `nix develop` as an X11 client of that sway's Xwayland, then click with `xdotool` and capture with `grim`. `wlrctl` clicks and sway seat-cursor commands never reach a GPUI Wayland window there.
+- Timings: compare `render_probe` runs by alternating saved base and feature test binaries; back-to-back batches per branch drift by more than the 10% budget.
+
 ## Logs
 
 | Process | Where | Default level |
@@ -29,6 +35,12 @@ cargo run -p koteli-cli -- --output json trace <task-id>  # a task's events as N
 
 ## Traps
 
+Read these before starting any real process by hand.
+
+- A test `kotelid` rewrites `~/.koteli/daemon.json` even on `--port` overrides, and clients then find it instead of the user's daemon: stop it with SIGTERM so it removes the file.
+- Start a manual test `kotelid` and TUI from a launcher script with `HOME` set to a scratch dir whose `.koteli/agents.toml` names only a fake model. The daemon reads agent profiles only from `HOME/.koteli`, so a project `agents.toml` routes nothing and the user's real profiles would answer the turns; the scratch `HOME` also keeps the endpoint record out of the user's home.
+- Daemon cleanup, such as cancelling a dropped turn's delegated task, runs asynchronously: before writing a live finding into `dev/gaps.md` or docs, confirm it in the test daemon's log and list the task states again a few seconds later.
+- Stop a test process by the PID saved at launch (`$!`), never `pkill -f` with a pattern that also appears in the same command line: it matches the invoking shell and kills it.
 - On Windows a running `kotelid` or `koteli` locks its `.exe`: stop it before `cargo build` and restart it after — otherwise the build fails or clients keep talking to the old binary.
 - `RepoError::InterruptedTransaction` at startup means retained state under `.koteli/store/transactions/`; inspect it before anything else ([security model](../../docs/core/security-model.md)).
 - Never delete `.koteli/` or `~/.koteli/` state to make an error go away — it is the evidence.

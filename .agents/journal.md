@@ -265,3 +265,33 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-10 | task | proposed I-009 (chat undo pins and notifies) via select-work; awaiting approval | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-10 | task | I-009 S1: chat undo commits through the daemon pins; unit test seen failing, gate passed, live TaskStaleByChat and chat_stale shown via RPC | used: live-check-delegation, plan-change, select-work, verify-change | helped: - | misled: - | changed: -
 - 2026-11-10 | task | I-009 closed on user feedback (notice says enough without marking an undo) | used: select-work, update-docs | helped: - | misled: - | changed: -
+- 2026-11-11 | task | agent instructions re-engineered: the ask-first list is complete and has one owner, routing follows task order, L1 L13 L23 moved to the reference pages that own them, L22 retired by fixing the validator journal false positive, README records the skill architecture, context loading, and tool layers | used: improve-agents | helped: - | misled: - | changed: L1, L13, L22, L23, improve-agents, plan-change, refactor-safely, review-change, rules/architecture, rules/compatibility, rules/docs, rules/rust, select-work, verify-change
+- 2026-11-11 | review | approve change P7, applied by hand | used: - | helped: - | misled: - | changed: P7
+- 2026-11-11 | review | approve change P8, applied by hand | used: - | helped: - | misled: - | changed: P8
+- 2026-11-11 | review | approve change P14, applied by hand | used: - | helped: - | misled: - | changed: P14
+- 2026-11-11 | review | approve change P17, applied by hand | used: - | helped: - | misled: - | changed: P17
+- 2026-11-11 | review | approve change P18, applied by hand | used: - | helped: - | misled: - | changed: P18
+- 2026-11-11 | review | approve change P15, applied by hand | used: - | helped: - | misled: - | changed: P15, improve-agents, live-check-delegation, rules/rust
+- 2026-11-11 | review | reject P5 | used: - | helped: - | misled: - | changed: P5
+- 2026-11-11 | review | approve change P2, applied by hand | used: - | helped: - | misled: - | changed: P2, verify-change
+- 2026-11-11 | review | approve change P6, applied by hand | used: - | helped: - | misled: - | changed: P6, run-terminal-acceptance
+- 2026-11-11 | review | approve change P10, applied by hand | used: - | helped: - | misled: - | changed: P10, live-check-delegation
+- 2026-11-11 | review | approve change P12, applied by hand | used: - | helped: - | misled: - | changed: P12, live-check-delegation
+- 2026-11-11 | review | approve change P16, applied by hand | used: - | helped: - | misled: - | changed: P16, live-check-delegation
+- 2026-11-11 | review | approve lesson L2 | used: - | helped: - | misled: - | changed: L2
+- 2026-11-11 | review | approve lesson L6 | used: - | helped: - | misled: - | changed: L6
+- 2026-11-11 | review | approve lesson L7 | used: - | helped: - | misled: - | changed: L7
+- 2026-11-11 | review | approve lesson L8 | used: - | helped: - | misled: - | changed: L8
+- 2026-11-11 | review | approve lesson L9 | used: - | helped: - | misled: - | changed: L9
+- 2026-11-11 | review | approve lesson L10 | used: - | helped: - | misled: - | changed: L10
+- 2026-11-11 | review | approve lesson L11 | used: - | helped: - | misled: - | changed: L11
+- 2026-11-11 | review | approve lesson L12 | used: - | helped: - | misled: - | changed: L12
+- 2026-11-11 | review | approve lesson L17 | used: - | helped: - | misled: - | changed: L17
+- 2026-11-11 | review | approve lesson L18 | used: - | helped: - | misled: - | changed: L18
+- 2026-11-11 | review | approve lesson L19 | used: - | helped: - | misled: - | changed: L19
+- 2026-11-11 | review | approve lesson L20 | used: - | helped: - | misled: - | changed: L20
+- 2026-11-11 | review | approve lesson L25 | used: - | helped: - | misled: - | changed: L25
+- 2026-11-11 | review | approve lesson L5 | used: - | helped: - | misled: - | changed: L5
+- 2026-11-11 | review | approve lesson L16 | used: - | helped: - | misled: - | changed: L16
+- 2026-11-11 | task | approved backlog applied: gate checks the phase0-bench benchmarks, the live-check stub answers the policy gateway, sends acceptance criteria, and edits Markdown targets (shown live: task merged, both markers written), terminal acceptance has a Linux path, approve restarts the counts of what a change names, thirteen lessons placed with their owners | used: improve-agents, live-check-delegation, verify-change | helped: live-check-delegation | misled: - | changed: L24, improve-agents, live-check-delegation, rules/rust, run-terminal-acceptance, verify-change
+- 2026-11-11 | curate | curation: every pending proposal decided by the user; L5 and L16 join Learned on trial, thirteen lessons went to rules/rust, the runtime reference, improve-agents, and live-check-delegation; P5 rejected because L3 has no scoped owner; L24 reworded | used: - | helped: - | misled: - | changed: L24

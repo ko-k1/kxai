@@ -376,6 +376,16 @@ def journal_errors() -> list[str]:
     return [f"{display(JOURNAL)}: {problem}" for problem in problems]
 
 
+def checked_parts(path: Path, line: str) -> list[str]:
+    """The pieces of one line that the content tripwires read."""
+    # WHY: loop.py joins a journal entry's fields with " | " and replaces any
+    # pipe inside the outcome, so a pipe there is never shell syntax. Read
+    # whole, "| task | Bash output ..." looks like a pipe into bash.
+    if path == JOURNAL and line.startswith("- "):
+        return line.split(" | ")
+    return [line]
+
+
 def content_errors(files: list[Path]) -> list[str]:
     errors: list[str] = []
     checks = (
@@ -386,8 +396,9 @@ def content_errors(files: list[Path]) -> list[str]:
     )
     for path in files:
         for number, line in enumerate(read(path).splitlines(), start=1):
+            parts = checked_parts(path, line)
             for pattern, problem in checks:
-                if pattern.search(line):
+                if any(pattern.search(part) for part in parts):
                     # WHY: report the location only, so a leaked secret is
                     # not copied into CI logs.
                     errors.append(f"{display(path)}:{number}: {problem}")

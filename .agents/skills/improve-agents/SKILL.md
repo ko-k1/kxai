@@ -10,9 +10,10 @@ Agents propose; the user approves. Never edit `AGENTS.md`, `.agents/rules/`, or 
 1. Did the task have a user correction, a costly mistake, a new multi-step workflow, or an instruction that misled you? If not, go to step 5.
 2. Recall before proposing anything:
    ```powershell
-   git grep -n -i --untracked "<term>" -- AGENTS.md .agents
+   git grep -n -i --untracked "<term>" -- AGENTS.md .agents ':!.agents/plans'
    git log --oneline -i --grep="<term>"
    ```
+   The journal's `review` lines show what was already rejected; completed plans are left out because they are history, not instructions.
 3. Propose — `loop.py` numbers each proposal and queues it in [`pending.md`](../../pending.md):
 
    | What happened | Proposal |
@@ -40,4 +41,5 @@ When the gate prints `curation due`, follow [references/curation.md](references/
 
 - An approved lesson loads into every session, so a vague or wrong lesson costs every future task. No proposal beats a weak one.
 - Approved changes take effect next session; the current session keeps the instructions it started with.
+- Quote `loop.py propose` text in single quotes: backticks and `$!` inside double quotes expand in the shell first, so the stored proposal loses its code and a backtick can run the command it wraps.
 - `loop.py` refuses unknown names and multi-line or invisible-character text; `python .agents/skills/improve-agents/scripts/loop.py status` lists the names it knows.

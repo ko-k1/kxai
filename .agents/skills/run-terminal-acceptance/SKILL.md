@@ -1,7 +1,7 @@
 ---
 name: run-terminal-acceptance
 description: Runs koteli's Windows-only ConPTY terminal acceptance suite (apps/tui/tests/terminal_acceptance.rs) against a real, isolated daemon. Use only after changing TUI terminal handling or daemon wiring, or before a release that touched them — never as a routine test.
-compatibility: Windows only (ConPTY and Windows PowerShell); needs a built kotelid.
+compatibility: Windows (ConPTY and Windows PowerShell); on Linux only through the temporary target in step 4. Needs a built kotelid.
 ---
 
 # Run terminal acceptance
@@ -18,6 +18,7 @@ The suite drives the real `koteli` binary through ConPTY against an isolated `ko
    ```
    To run one scenario, append its name: `disconnected_chat_theme_resize_and_terminal_restoration`, `daemon_tasks_chat_sessions_compaction_shell_and_reconnect`, or `controlled_provider_cancellation_confirmation_and_interrupt`.
 3. A failure prints the text it waited for and the screen it saw. Fix it with [debug-issue](../debug-issue/SKILL.md); never loosen a wait to make it pass.
+4. No Windows host: the harness also runs on Linux through `portable-pty`. Copy `apps/tui/tests/terminal_acceptance.rs` to a temporary test target beside it without the `#![cfg(windows)]` line, run that target with the flags of step 2 and `KOTELI_TEST_DAEMON_EXE=target/debug/kotelid`, and delete the target afterwards. Windows-only shell paths cannot pass there: report them as NOT RUN, not as failures of the change.
 
 ## Gotchas
 
