@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-003
-- **Status**: proposed
+- **Status**: approved (2026-11-10)
 - **Outcome**: a design, accepted by the user, for a durable event journal behind the existing `EventJournal` port: what is kept, where, for how long, how it is read back after a restart, and what it must never hold. Then a first slice that keeps one day's events across a daemon restart, so `koteli-cli trace` and `task status` history survive it.
 - **Why now**: no Design-class gap is actionable (skipped candidates below), so the next class is Not Yet Documented. Among its four rows, the durable journal unblocks the most: the security audit trail, the causal graph, and replaying a task's history after a restart all need events that outlive the process, and [ADR-0001](../docs/adr/0001-event-driven-runtime.md) already allows one behind `EventJournal` without picking a technology. The other three are narrower: rate limiting is one boundary, and domain resource limits and priority scoring have no consumer yet.
 - **Source gaps**: [Durable or distributed event journal](gaps.md#event-system-aspirational-docscoreevent-systemmd); owning page [event system](../docs/core/event-system.md#future-work).
@@ -29,7 +29,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Feedback checkpoint**: after S1, you accept, change, or drop the design before any code.
 - **Exit criteria**: the design accepted, S2 verified where it happens, and feedback recorded.
 - **Skipped candidates**: spawn conditions (the design leaves it to the adaptive-orchestration policy with no rule for using complexity, so it needs your call); ordered plan steps (waits on evidence of long coupled chains, and plans are not kept in task records to read it from); semantic conflict detection and semantic locking ([ADR-0003](../docs/adr/0003-semantic-locking.md) is deferred and authorizes nothing); deadlock detection (no locks); the audit trail (no design beyond the gap, and it needs this journal first); world versions, entities, cognitive transactions, evidence and causal graphs, semantic memory, and interaction routing (proposed designs with no bounded first slice); Domain Lead and Reviewer/Planner/Tester agents (no slice-level design); OpenTelemetry (a new production dependency); sandbox, signed grants, MCP nodes, A2A, distributed log store, log-driven context, and ADR-0014's later phases (distributed or unplanned).
-- **Plan**: written by plan-change on approval.
+- **Plan**: S1 is the design itself, in [event system](../docs/core/event-system.md#durable-journal-proposed-design); S2's plan follows its acceptance.
 
 ## Last closed
 
@@ -46,7 +46,7 @@ gap rows.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | `docs/core/event-system.md` holds a durable-journal design with evidence, options, constraints, and unknowns, and you accept it. | to create | pending |
+| S1 | `docs/core/event-system.md` holds a durable-journal design with evidence, options, constraints, and unknowns, and you accept it. | T-083 | in_progress |
 | S2 | A scratch daemon restarted mid-session still shows the earlier task's events in `koteli-cli trace`, with nothing redacted by the design in the file. | to create | pending |
 
 ## Deferred

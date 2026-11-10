@@ -18,7 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None. No Initiative is active.
+### T-083 onward: I-003 durable event journal
+
+#### T-083: I-003 S1 — a durable event journal design, accepted
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: docs
+- **Desc**: Research the event journal and write its durable design in `docs/core/event-system.md`: evidence (wiring, readers, measured volume, sensitive content), options, a recommended shape, constraints, unknowns, and the decisions to accept. No production code.
 
 ## Backlog
 
