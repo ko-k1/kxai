@@ -245,3 +245,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-10 | task | closed I-003 on user feedback and proposed I-004, the audit trail design, in dev/now.md | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-10 | task | drafted the I-004 audit trail design in docs/core/security-model.md; the merge gate was found only on a second pass over ConfirmationAction uses | used: select-work, update-docs | helped: - | misled: - | changed: -
 - 2026-11-10 | task | built I-004 S2: SecurityDecision events and koteli-cli audit; the live check found the worker write tools refuse out-of-scope writes before the capability enforcer | used: live-check-delegation, plan-change, select-work, verify-change | helped: - | misled: - | changed: -
+- 2026-11-10 | task | closed I-004 on user feedback; dev/now.md back to None | used: select-work | helped: - | misled: - | changed: -
