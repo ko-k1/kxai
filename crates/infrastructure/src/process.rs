@@ -159,6 +159,35 @@ pub enum ProcessError {
     OutputLimitExceeded { stream: &'static str, limit: usize },
 }
 
+impl ProcessError {
+    /// The audit reason when the shell or command policy refused the run
+    /// before any process started, or `None` for every other failure.
+    ///
+    /// WHY fixed text: the audit trail never holds a command line or an
+    /// argument value, which can carry a secret the model read
+    /// (`docs/core/security-model.md#audit-trail`). A blocked pattern is the
+    /// policy's own text, so it may be named.
+    pub fn policy_refusal(&self) -> Option<String> {
+        match self {
+            Self::ExecutionDenied => Some("process execution is not authorized".into()),
+            Self::ShellDenied => Some("shell execution is not authorized".into()),
+            Self::ProgramDenied(_) => Some("the program is not allowed by command policy".into()),
+            Self::BlockedCommand(pattern) => {
+                Some(format!("the command contains blocked pattern: {pattern}"))
+            }
+            Self::UnsafeArgument(_) => {
+                Some("an argument may address content outside the project".into())
+            }
+            Self::InvalidWorkdir(_)
+            | Self::Io(_)
+            | Self::Timeout(_)
+            | Self::SandboxRuntimeUnavailable(_)
+            | Self::SandboxImageUnavailable(_)
+            | Self::OutputLimitExceeded { .. } => None,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct ProcessOutput {
     pub exit_code: i32,
@@ -901,6 +930,45 @@ mod tests {
             .unwrap_err();
 
         assert!(matches!(error, ProcessError::BlockedCommand(_)));
+    }
+
+    /// Every policy refusal gives an audit reason, every other failure none,
+    /// and no reason repeats the refused program, argument, or path.
+    #[test]
+    fn policy_refusals_name_the_policy_never_the_value() {
+        let secret = "sk-not-a-real-key-0000";
+        let refusals = [
+            ProcessError::ExecutionDenied,
+            ProcessError::ShellDenied,
+            ProcessError::ProgramDenied(secret.into()),
+            ProcessError::BlockedCommand("mkfs".into()),
+            ProcessError::UnsafeArgument(format!("../{secret}")),
+        ];
+        for error in &refusals {
+            let reason = error.policy_refusal().expect("a policy refusal");
+            assert!(!reason.contains(secret), "{reason}");
+        }
+        assert_eq!(
+            refusals[3].policy_refusal().as_deref(),
+            Some("the command contains blocked pattern: mkfs")
+        );
+
+        let others = [
+            ProcessError::InvalidWorkdir(super::ProjectPathError::EscapesRoot {
+                path: secret.into(),
+            }),
+            ProcessError::Io("spawn failed".into()),
+            ProcessError::Timeout(Duration::from_secs(1)),
+            ProcessError::SandboxRuntimeUnavailable("podman".into()),
+            ProcessError::SandboxImageUnavailable("image".into()),
+            ProcessError::OutputLimitExceeded {
+                stream: "stdout",
+                limit: 1,
+            },
+        ];
+        for error in &others {
+            assert_eq!(error.policy_refusal(), None, "{error}");
+        }
     }
 
     #[tokio::test]

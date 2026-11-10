@@ -4,11 +4,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use koteli_core::audit::DecisionRecorder;
 use koteli_core::repository::{Repository, WorkspaceRepository};
 use koteli_core::tool::{Tool, ToolCall, ToolDef, ToolOutputSink, ToolResult};
+use koteli_shared::event::{
+    DecidedBy, DecisionAction, DecisionOutcome, DecisionPoint, SecurityDecision,
+};
 use serde_json::{Value, json};
 
-use crate::process::{CommandPolicy, OciSandboxRunner, ProcessOutput, ProcessRunner, ShellPolicy};
+use crate::process::{
+    CommandPolicy, OciSandboxRunner, ProcessError, ProcessOutput, ProcessRunner, ShellPolicy,
+};
 use crate::project_path::ProjectPathResolver;
 
 use super::AgentIgnorePolicy;
@@ -40,6 +46,9 @@ pub struct WorkspaceExecutor {
     workspace: Arc<WorkspaceRepository>,
     policy: Arc<AgentIgnorePolicy>,
     runner: WorkspaceShellRunner,
+    /// Where policy refusals are recorded for the audit trail, when the
+    /// caller knows whom the run serves.
+    recorder: Option<DecisionRecorder>,
 }
 
 enum WorkspaceShellRunner {
@@ -91,6 +100,12 @@ impl WorkspaceBash {
             interactive: Some(interactive),
         }
     }
+
+    /// Record this tool's policy refusals with `recorder`.
+    pub fn with_recorder(mut self, recorder: DecisionRecorder) -> Self {
+        self.executor = self.executor.with_recorder(recorder);
+        self
+    }
 }
 
 impl WorkspaceExecutor {
@@ -104,6 +119,7 @@ impl WorkspaceExecutor {
             workspace,
             policy,
             runner: WorkspaceShellRunner::Oci(runner),
+            recorder: None,
         }
     }
 
@@ -116,7 +132,33 @@ impl WorkspaceExecutor {
             workspace,
             policy,
             runner: WorkspaceShellRunner::UntrustedHost,
+            recorder: None,
         }
+    }
+
+    /// Record policy refusals with `recorder` as `shell_policy` decisions.
+    pub fn with_recorder(mut self, recorder: DecisionRecorder) -> Self {
+        self.recorder = Some(recorder);
+        self
+    }
+
+    /// Record `error` when the policy refused the run before it started.
+    ///
+    /// WHY the subject is `bash` or the program name: the command line and
+    /// argument values never enter the audit trail.
+    async fn record_refusal(&self, subject: &str, error: &ProcessError) {
+        let (Some(recorder), Some(reason)) = (&self.recorder, error.policy_refusal()) else {
+            return;
+        };
+        let decision = SecurityDecision::new(
+            DecisionOutcome::Denied,
+            DecisionPoint::ShellPolicy,
+            DecidedBy::Policy,
+            subject,
+            DecisionAction::Run,
+        )
+        .with_reason(reason);
+        recorder.record(decision).await;
     }
 
     /// Whether processes run in the OCI sandbox rather than on the host.
@@ -169,9 +211,13 @@ impl WorkspaceExecutor {
         sink: Option<Arc<dyn ToolOutputSink>>,
         input: Option<std::sync::mpsc::Receiver<String>>,
     ) -> Result<Executed, String> {
+        let subject = match &invocation {
+            Invocation::Shell(_) => "bash".to_owned(),
+            Invocation::Program { program, .. } => program.clone(),
+        };
         let materialization = tempfile::tempdir().map_err(|error| error.to_string())?;
         let baseline = self.materialize(materialization.path()).await?;
-        let output = match (&self.runner, invocation) {
+        let result = match (&self.runner, invocation) {
             (WorkspaceShellRunner::Oci(runner), Invocation::Shell(command)) => {
                 if input.is_some() {
                     return Err("interactive bash is not available in OCI mode yet".into());
@@ -233,8 +279,14 @@ impl WorkspaceExecutor {
                     }
                 }
             }
-        }
-        .map_err(|error| error.to_string())?;
+        };
+        let output = match result {
+            Ok(output) => output,
+            Err(error) => {
+                self.record_refusal(&subject, &error).await;
+                return Err(error.to_string());
+            }
+        };
         let staging_warnings = match self.reconcile(materialization.path(), baseline).await {
             Ok(warnings) => warnings,
             Err(error) => vec![format!("failed to stage sandbox changes: {error}")],
@@ -650,6 +702,104 @@ mod tests {
         let policy = Arc::new(AgentIgnorePolicy::load(root.path()).unwrap());
         let bash = WorkspaceBash::untrusted_host(workspace.clone(), policy);
         (root, workspace, bash)
+    }
+
+    /// The security decisions `bus` holds, oldest first.
+    async fn decisions(bus: &koteli_core::event::EventBus) -> Vec<SecurityDecision> {
+        bus.replay(koteli_core::event::EventCursor::new(0))
+            .await
+            .unwrap()
+            .records
+            .into_iter()
+            .filter_map(|record| match record.event {
+                koteli_shared::event::Event::SecurityDecision(decision) => Some(decision),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_the_shell_policy_refuses_is_recorded_without_its_text() {
+        let bus = Arc::new(koteli_core::event::EventBus::new());
+        let (_root, _workspace, bash) = host_bash();
+        let bash = bash.with_recorder(DecisionRecorder::new(bus.clone()).for_session("conv-1"));
+
+        let result = bash
+            .call(json!({ "command": "echo sk-not-a-real-key; mkfs /dev/null" }))
+            .await;
+
+        let ToolResult::Error(error) = result else {
+            panic!("a blocked command is refused: {result:?}");
+        };
+        assert!(error.contains("blocked pattern: mkfs"), "{error}");
+        let recorded = decisions(&bus).await;
+        assert_eq!(recorded.len(), 1, "{recorded:?}");
+        let decision = &recorded[0];
+        assert_eq!(decision.outcome, DecisionOutcome::Denied);
+        assert_eq!(decision.point, DecisionPoint::ShellPolicy);
+        assert_eq!(decision.by, DecidedBy::Policy);
+        assert_eq!(decision.action, DecisionAction::Run);
+        assert_eq!(decision.subject, "bash");
+        assert_eq!(decision.session.as_deref(), Some("conv-1"));
+        assert_eq!(
+            decision.reason,
+            "the command contains blocked pattern: mkfs"
+        );
+        let wire = serde_json::to_string(decision).unwrap();
+        assert!(!wire.contains("sk-not-a-real-key"), "{wire}");
+
+        let allowed = bash.call(json!({ "command": "echo fine" })).await;
+        assert!(matches!(allowed, ToolResult::Text(_)), "{allowed:?}");
+        assert_eq!(decisions(&bus).await.len(), 1, "an allowed run adds none");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_tool_argument_the_policy_refuses_names_the_program_only() {
+        let bus = Arc::new(koteli_core::event::EventBus::new());
+        let root = tempfile::tempdir().unwrap();
+        let base = Arc::new(WorkingTreeRepository::new(root.path().to_path_buf()));
+        let workspace = Arc::new(WorkspaceRepository::new(base));
+        let policy = Arc::new(AgentIgnorePolicy::load(root.path()).unwrap());
+        let executor = WorkspaceExecutor::untrusted_host(workspace, policy)
+            .with_recorder(DecisionRecorder::new(bus.clone()).for_session("conv-1"));
+
+        let error = executor
+            .execute(
+                Invocation::Program {
+                    program: "cat".into(),
+                    args: vec!["../sk-not-a-real-key".into()],
+                },
+                None,
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap_err();
+
+        assert!(error.contains("outside the project"), "{error}");
+        let recorded = decisions(&bus).await;
+        assert_eq!(recorded.len(), 1, "{recorded:?}");
+        assert_eq!(recorded[0].subject, "cat");
+        assert_eq!(
+            recorded[0].reason,
+            "an argument may address content outside the project"
+        );
+        let wire = serde_json::to_string(&recorded[0]).unwrap();
+        assert!(!wire.contains("sk-not-a-real-key"), "{wire}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn without_a_recorder_a_refused_command_is_refused_the_same_way() {
+        let (_root, _workspace, bash) = host_bash();
+
+        let result = bash.call(json!({ "command": "mkfs /dev/null" })).await;
+
+        let ToolResult::Error(error) = result else {
+            panic!("a blocked command is refused: {result:?}");
+        };
+        assert!(error.contains("blocked pattern: mkfs"), "{error}");
     }
 
     #[cfg(unix)]

@@ -632,6 +632,9 @@ pub enum DecisionPoint {
     WorkerApproval,
     /// The merge of an unverified high-risk change.
     MergeGate,
+    /// A command or program refused by the shell or command policy before
+    /// its process started.
+    ShellPolicy,
 }
 
 impl DecisionPoint {
@@ -643,6 +646,7 @@ impl DecisionPoint {
             Self::Confirmation => "confirmation",
             Self::WorkerApproval => "worker_approval",
             Self::MergeGate => "merge_gate",
+            Self::ShellPolicy => "shell_policy",
         }
     }
 }
@@ -873,7 +877,9 @@ pub fn event_line_tone(line: &str) -> EventLineTone {
 
 #[cfg(test)]
 mod tests {
-    use super::{AgentControlMode, AgentMessageRole, ApprovalState, ChatTurnOutcome, Event};
+    use super::{
+        AgentControlMode, AgentMessageRole, ApprovalState, ChatTurnOutcome, DecisionPoint, Event,
+    };
     use crate::error::SystemError;
     use crate::id::{AgentId, TaskId};
 
@@ -962,6 +968,26 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// Pins every decision point's wire spelling, which the audit trail and
+    /// `koteli-cli audit --output json` expose, to its `as_str`.
+    #[test]
+    fn decision_points_keep_their_wire_spelling() {
+        for (point, wire) in [
+            (DecisionPoint::Capability, "capability"),
+            (DecisionPoint::Handoff, "handoff"),
+            (DecisionPoint::ChildAuthority, "child_authority"),
+            (DecisionPoint::Confirmation, "confirmation"),
+            (DecisionPoint::WorkerApproval, "worker_approval"),
+            (DecisionPoint::MergeGate, "merge_gate"),
+            (DecisionPoint::ShellPolicy, "shell_policy"),
+        ] {
+            assert_eq!(serde_json::to_value(point).unwrap(), wire);
+            assert_eq!(point.as_str(), wire);
+            let back: DecisionPoint = serde_json::from_value(wire.into()).unwrap();
+            assert_eq!(back, point);
+        }
     }
 
     /// Pins the chat-turn wire shape: ids only, a snake_case outcome, and no
