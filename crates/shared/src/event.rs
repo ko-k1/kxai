@@ -638,6 +638,8 @@ pub enum DecisionPoint {
     /// A value the model gave an operator command tool's parameter, refused
     /// before the program ran.
     CommandValue,
+    /// A path an agent gave a tool, refused as not a project path.
+    ProjectPath,
 }
 
 impl DecisionPoint {
@@ -651,6 +653,7 @@ impl DecisionPoint {
             Self::MergeGate => "merge_gate",
             Self::ShellPolicy => "shell_policy",
             Self::CommandValue => "command_value",
+            Self::ProjectPath => "project_path",
         }
     }
 }
@@ -987,6 +990,7 @@ mod tests {
             (DecisionPoint::MergeGate, "merge_gate"),
             (DecisionPoint::ShellPolicy, "shell_policy"),
             (DecisionPoint::CommandValue, "command_value"),
+            (DecisionPoint::ProjectPath, "project_path"),
         ] {
             assert_eq!(serde_json::to_value(point).unwrap(), wire);
             assert_eq!(point.as_str(), wire);

@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use koteli_core::audit::DecisionRecorder;
-use koteli_core::repository::Repository;
+use koteli_core::repository::{Repository, validate_workspace_path};
 use koteli_core::tool::{Tool, ToolConcurrency, ToolDef, ToolResult};
 use koteli_shared::context::truncate_chars;
+use koteli_shared::error::RepoError;
 use koteli_shared::event::{
     DecidedBy, DecisionAction, DecisionOutcome, DecisionPoint, SecurityDecision,
 };
@@ -38,11 +39,15 @@ pub fn code_repository_tools_recorded(
 ) -> Vec<Arc<dyn Tool>> {
     let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
     if allow_read {
+        let mut read = RepositoryReadFile::new(repo.clone());
+        let mut analyze = RepositoryDataAnalyze::new(repo.clone());
+        read.recorder = recorder.clone();
+        analyze.recorder = recorder.clone();
         tools.extend([
-            Arc::new(RepositoryReadFile::new(repo.clone())) as Arc<dyn Tool>,
+            Arc::new(read) as Arc<dyn Tool>,
             Arc::new(RepositorySearchFiles::new(repo.clone())) as Arc<dyn Tool>,
             Arc::new(RepositoryGrepCode::new(repo.clone())) as Arc<dyn Tool>,
-            Arc::new(RepositoryDataAnalyze::new(repo.clone())) as Arc<dyn Tool>,
+            Arc::new(analyze) as Arc<dyn Tool>,
         ]);
     }
     if !writable_paths.is_empty() {
@@ -80,13 +85,45 @@ async fn refuse_unwritable(recorder: Option<&DecisionRecorder>, path: &Path) -> 
     ToolResult::Error(format!("path '{}' is {reason}", path.display()))
 }
 
+/// The answer to a path that is not a project path (absolute, traversing
+/// out, repository-internal, or not portable), recorded for the audit trail
+/// as `project_path` when a recorder is given; `None` for a valid path.
+///
+/// WHY at the tool: the path is the agent's own argument here, so a refusal
+/// is a decision about what the agent asked for; the repository's internal
+/// resolutions are never recorded. The error text is the repository's.
+async fn refuse_invalid_path(
+    recorder: Option<&DecisionRecorder>,
+    tool: &str,
+    action: DecisionAction,
+    path: &Path,
+) -> Option<ToolResult> {
+    let error = validate_workspace_path(path).err()?;
+    if let (Some(recorder), RepoError::InvalidPath { reason, .. }) = (recorder, &error) {
+        let decision = SecurityDecision::new(
+            DecisionOutcome::Denied,
+            DecisionPoint::ProjectPath,
+            DecidedBy::Policy,
+            path.to_string_lossy(),
+            action,
+        )
+        .with_reason(reason);
+        recorder.record(decision).await;
+    }
+    Some(ToolResult::Error(format!("{tool} error: {error}")))
+}
+
 pub struct RepositoryReadFile {
     repo: Arc<dyn Repository>,
+    recorder: Option<DecisionRecorder>,
 }
 
 impl RepositoryReadFile {
     pub fn new(repo: Arc<dyn Repository>) -> Self {
-        Self { repo }
+        Self {
+            repo,
+            recorder: None,
+        }
     }
 }
 
@@ -117,6 +154,16 @@ impl Tool for RepositoryReadFile {
         let Some(path) = path_arg(&args) else {
             return ToolResult::Error("missing 'path' argument".into());
         };
+        if let Some(refused) = refuse_invalid_path(
+            self.recorder.as_ref(),
+            "read_file",
+            DecisionAction::Read,
+            &path,
+        )
+        .await
+        {
+            return refused;
+        }
         let window = LineWindow::new(
             args.get("offset").and_then(Value::as_u64),
             args.get("limit").and_then(Value::as_u64),
@@ -182,6 +229,18 @@ impl Tool for RepositoryEditFile {
         let Some(new_text) = args.get("new_text").and_then(Value::as_str) else {
             return ToolResult::Error("missing 'new_text' argument".into());
         };
+        // WHY before the scope check: a path that is not a project path is
+        // refused as such, whatever the task's writable scope.
+        if let Some(refused) = refuse_invalid_path(
+            self.recorder.as_ref(),
+            "edit_file",
+            DecisionAction::Write,
+            &path,
+        )
+        .await
+        {
+            return refused;
+        }
         if old_text.is_empty() {
             return ToolResult::Error("'old_text' must not be empty".into());
         }
@@ -322,6 +381,16 @@ impl Tool for RepositoryWriteFile {
         let Some(content) = args.get("content").and_then(|value| value.as_str()) else {
             return ToolResult::Error("missing 'content' argument".into());
         };
+        if let Some(refused) = refuse_invalid_path(
+            self.recorder.as_ref(),
+            "write_file",
+            DecisionAction::Write,
+            &path,
+        )
+        .await
+        {
+            return refused;
+        }
         if content.len() > MAX_REPOSITORY_TOOL_FILE_BYTES {
             return ToolResult::Error(format!(
                 "write_file error: {} exceeds the {}-byte tool limit",
@@ -541,12 +610,16 @@ impl Tool for RepositoryGrepCode {
 /// caller) and never touches the filesystem, network, or environment.
 pub struct RepositoryDataAnalyze {
     repo: Arc<dyn Repository>,
+    recorder: Option<DecisionRecorder>,
 }
 
 impl RepositoryDataAnalyze {
     /// Build the tool over `repo`.
     pub fn new(repo: Arc<dyn Repository>) -> Self {
-        Self { repo }
+        Self {
+            repo,
+            recorder: None,
+        }
     }
 }
 
@@ -602,6 +675,16 @@ impl Tool for RepositoryDataAnalyze {
         let Some(path) = path_arg(&args) else {
             return ToolResult::Error("missing 'path' argument".into());
         };
+        if let Some(refused) = refuse_invalid_path(
+            self.recorder.as_ref(),
+            "data_analyze",
+            DecisionAction::Read,
+            &path,
+        )
+        .await
+        {
+            return refused;
+        }
         let output_format = args
             .get("format")
             .and_then(Value::as_str)
@@ -1607,6 +1690,113 @@ mod tests {
             subjects,
             ["src/b.rs", "src/c.rs"],
             "the allowed write records nothing"
+        );
+    }
+
+    /// A path the agent gives that is not a project path is refused with the
+    /// repository's error and recorded as `project_path`, before the write
+    /// scope is checked; a valid path that does not exist records nothing.
+    #[tokio::test]
+    async fn an_invalid_agent_path_is_recorded_as_a_project_path_refusal() {
+        let bus = Arc::new(koteli_core::event::EventBus::new());
+        let task = koteli_shared::id::TaskId::new();
+        let recorder = DecisionRecorder::new(bus.clone()).for_task(task);
+        let tools = code_repository_tools_recorded(
+            Arc::new(TestRepository::new()),
+            true,
+            vec![Path::new("src/a.rs").to_path_buf()],
+            Some(recorder),
+        );
+        let tool = |name: &str| {
+            tools
+                .iter()
+                .find(|tool| tool.def().name == name)
+                .unwrap()
+                .clone()
+        };
+        let cases = [
+            (
+                "read_file",
+                serde_json::json!({ "path": "../outside.rs" }),
+                DecisionAction::Read,
+            ),
+            (
+                "read_file",
+                serde_json::json!({ "path": "/etc/passwd" }),
+                DecisionAction::Read,
+            ),
+            (
+                "data_analyze",
+                serde_json::json!({ "path": "../data.csv" }),
+                DecisionAction::Read,
+            ),
+            (
+                "write_file",
+                serde_json::json!({ "path": "../src/a.rs", "content": "x" }),
+                DecisionAction::Write,
+            ),
+            (
+                "edit_file",
+                serde_json::json!({ "path": "/tmp/a.rs", "old_text": "a", "new_text": "b" }),
+                DecisionAction::Write,
+            ),
+        ];
+
+        for (name, args, _) in &cases {
+            let result = tool(name).call(args.clone()).await;
+            let ToolResult::Error(message) = result else {
+                panic!("{name} must refuse {args}: {result:?}");
+            };
+            assert!(
+                message.starts_with(&format!("{name} error: Invalid repository path")),
+                "{message}"
+            );
+        }
+        tool("read_file")
+            .call(serde_json::json!({ "path": "src/missing.rs" }))
+            .await;
+
+        let decisions: Vec<_> = bus
+            .events_for_task(task)
+            .await
+            .into_iter()
+            .filter_map(|record| match record.event {
+                koteli_shared::event::Event::SecurityDecision(decision) => Some(decision),
+                _ => None,
+            })
+            .collect();
+        let seen: Vec<_> = decisions
+            .iter()
+            .map(|decision| (decision.subject.as_str(), decision.action))
+            .collect();
+        let expected: Vec<_> = cases
+            .iter()
+            .map(|(_, args, action)| (args["path"].as_str().unwrap(), *action))
+            .collect();
+        assert_eq!(
+            seen, expected,
+            "one record per refused path, none for a missing file"
+        );
+        for decision in &decisions {
+            assert_eq!(decision.point, DecisionPoint::ProjectPath);
+            assert_eq!(decision.outcome, super::DecisionOutcome::Denied);
+            assert_eq!(decision.by, super::DecidedBy::Policy);
+            assert!(!decision.reason.is_empty());
+        }
+    }
+
+    /// Without a recorder an invalid path is refused the same way.
+    #[tokio::test]
+    async fn an_invalid_agent_path_is_refused_without_a_recorder() {
+        let tool = RepositoryReadFile::new(Arc::new(TestRepository::new()));
+
+        let result = tool
+            .call(serde_json::json!({ "path": "../outside.rs" }))
+            .await;
+
+        assert!(
+            matches!(&result, ToolResult::Error(message) if message.contains("path traversal is not allowed")),
+            "{result:?}"
         );
     }
 

@@ -153,7 +153,26 @@ impl WorkspaceExecutor {
     /// WHY the subject is `bash` or the program name: the command line and
     /// argument values never enter the audit trail.
     async fn record_refusal(&self, subject: &str, error: &ProcessError) {
-        let (Some(recorder), Some(reason)) = (&self.recorder, error.policy_refusal()) else {
+        let Some(recorder) = &self.recorder else {
+            return;
+        };
+        // WHY a path point: the workdir is a path the model gave; the
+        // record names it, as every `project_path` record names its path.
+        if let ProcessError::InvalidWorkdir(path_error) = error {
+            if let Some((path, reason)) = path_error.policy_refusal() {
+                let decision = SecurityDecision::new(
+                    DecisionOutcome::Denied,
+                    DecisionPoint::ProjectPath,
+                    DecidedBy::Policy,
+                    path.to_string_lossy(),
+                    DecisionAction::Run,
+                )
+                .with_reason(reason);
+                recorder.record(decision).await;
+            }
+            return;
+        }
+        let Some(reason) = error.policy_refusal() else {
             return;
         };
         let decision = SecurityDecision::new(
@@ -793,6 +812,32 @@ mod tests {
         );
         let wire = serde_json::to_string(&recorded[0]).unwrap();
         assert!(!wire.contains("sk-not-a-real-key"), "{wire}");
+    }
+
+    /// A workdir the model gives that leaves the workspace is recorded as
+    /// `project_path`; one that simply does not exist records nothing.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_workdir_outside_the_workspace_is_recorded_as_a_project_path_refusal() {
+        let bus = Arc::new(koteli_core::event::EventBus::new());
+        let (_root, _workspace, bash) = host_bash();
+        let bash = bash.with_recorder(DecisionRecorder::new(bus.clone()).for_session("conv-1"));
+
+        let refused = bash
+            .call(json!({ "command": "echo hi", "workdir": "../elsewhere" }))
+            .await;
+        let missing = bash
+            .call(json!({ "command": "echo hi", "workdir": "no_such_dir" }))
+            .await;
+
+        assert!(matches!(refused, ToolResult::Error(_)), "{refused:?}");
+        assert!(matches!(missing, ToolResult::Error(_)), "{missing:?}");
+        let recorded = decisions(&bus).await;
+        assert_eq!(recorded.len(), 1, "{recorded:?}");
+        assert_eq!(recorded[0].point, DecisionPoint::ProjectPath);
+        assert_eq!(recorded[0].subject, "../elsewhere");
+        assert_eq!(recorded[0].action, DecisionAction::Run);
+        assert_eq!(recorded[0].session.as_deref(), Some("conv-1"));
     }
 
     #[cfg(unix)]

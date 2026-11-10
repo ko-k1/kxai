@@ -219,6 +219,22 @@ fn normalize_relative(path: &Path) -> Result<PathBuf, ProjectPathError> {
     })
 }
 
+impl ProjectPathError {
+    /// The refused path and the audit reason when the path policy refused
+    /// it (invalid, or escaping the root through a link), or `None` when
+    /// the path was valid but unavailable, oversized, or the root broken.
+    ///
+    /// WHY only these two: they are decisions about what a project path may
+    /// be; the others are the state of the filesystem.
+    pub fn policy_refusal(&self) -> Option<(&Path, String)> {
+        match self {
+            Self::InvalidPath { path, reason } => Some((path, reason.clone())),
+            Self::EscapesRoot { path } => Some((path, "the path escapes the project root".into())),
+            Self::InvalidRoot { .. } | Self::Unavailable { .. } | Self::Oversized { .. } => None,
+        }
+    }
+}
+
 impl From<ProjectPathError> for koteli_shared::error::RepoError {
     /// Every resolver failure surfaces to repository callers as an invalid
     /// path carrying the offending path and the resolver's reason.
