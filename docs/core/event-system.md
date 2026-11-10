@@ -9,8 +9,8 @@ reading_order: 4
 
 # Event system
 
-Status: **Current single-process observation behavior; a durable journal is a
-proposed Future design ([durable journal](#durable-journal-proposed-design));
+Status: **Current single-process observation behavior; a durable journal is an
+accepted Future design ([durable journal](#durable-journal-design));
 distributed streams are Future** as of 2026-11-10.
 
 ## Contract
@@ -173,17 +173,16 @@ event names it does not handle.
 
 Not implemented:
 
-- durable journal recovery after process restart (proposed:
-  [durable journal](#durable-journal-proposed-design));
+- durable journal recovery after process restart (accepted design:
+  [durable journal](#durable-journal-design));
 - consumer groups or distributed stream ownership;
 - exactly-once or at-least-once durable delivery;
 - using the event journal to reconstruct runtime state or repository history;
 - a separate version on every event variant.
 
-## Durable journal (proposed design)
+## Durable journal design
 
-**Future, proposed 2026-11-10 (I-003 S1); not accepted, nothing of it is
-built.** It keeps events across a daemon restart behind the existing
+**Future, accepted by the user 2026-11-10 (I-003 S1); not built yet.** It keeps events across a daemon restart behind the existing
 `EventJournal` port, so `koteli-cli trace`, `koteli-cli log`, and a
 reconnecting client's replay still reach a task's story after a restart.
 
@@ -295,7 +294,7 @@ journal, and it keeps full content, hardened.
 - Encryption at rest was not chosen: it needs key management, and an
   attacker who can read the user's files can usually read the key too.
 
-### Decisions for acceptance
+### Decisions (accepted 2026-11-10)
 
 1. Option A (JSON Lines segments, no new dependency), with the file as the
    journal and memory as a read cache.

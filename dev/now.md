@@ -26,10 +26,10 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **First Vertical Slice**: S1.
 - **Dependencies**: S1 none. S2 may need a production dependency or a persisted schema, both ask-first.
 - **Verification**: S1, the design page with links that pass the checks and your acceptance. S2, a scratch daemon restarted mid-session whose `trace` still shows the earlier task's events.
-- **Feedback checkpoint**: after S1, you accept, change, or drop the design before any code.
+- **Feedback checkpoint**: after S1, you accept, change, or drop the design before any code. Status: 2026-11-10 the user set the direction (storage replaces memory; full content, hardened) and accepted the revised design.
 - **Exit criteria**: the design accepted, S2 verified where it happens, and feedback recorded.
 - **Skipped candidates**: spawn conditions (the design leaves it to the adaptive-orchestration policy with no rule for using complexity, so it needs your call); ordered plan steps (waits on evidence of long coupled chains, and plans are not kept in task records to read it from); semantic conflict detection and semantic locking ([ADR-0003](../docs/adr/0003-semantic-locking.md) is deferred and authorizes nothing); deadlock detection (no locks); the audit trail (no design beyond the gap, and it needs this journal first); world versions, entities, cognitive transactions, evidence and causal graphs, semantic memory, and interaction routing (proposed designs with no bounded first slice); Domain Lead and Reviewer/Planner/Tester agents (no slice-level design); OpenTelemetry (a new production dependency); sandbox, signed grants, MCP nodes, A2A, distributed log store, log-driven context, and ADR-0014's later phases (distributed or unplanned).
-- **Plan**: S1 is the design itself, in [event system](../docs/core/event-system.md#durable-journal-proposed-design); S2's plan follows its acceptance.
+- **Plan**: S1 is the design itself, in [event system](../docs/core/event-system.md#durable-journal-design); S2 in [file event journal](../.agents/plans/2026-11-10-file-event-journal.md).
 
 ## Last closed
 
@@ -46,8 +46,8 @@ gap rows.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | `docs/core/event-system.md` holds a durable-journal design with evidence, options, constraints, and unknowns, and you accept it. | T-083 | in_progress |
-| S2 | A scratch daemon restarted mid-session still shows the earlier task's events in `koteli-cli trace`, with nothing redacted by the design in the file. | to create | pending |
+| S1 | `docs/core/event-system.md` holds a durable-journal design with evidence, options, constraints, and unknowns, and you accept it. | T-083 | done |
+| S2 | A scratch daemon restarted mid-session still shows the earlier task's events in `koteli-cli trace`, with known secret shapes masked in the file. | T-084 | in_progress |
 
 ## Deferred
 

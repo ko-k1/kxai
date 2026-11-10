@@ -205,7 +205,7 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | TCP/SSE event streaming | 🟢 Done | Cursor frames, retained replay, explicit gaps, and snapshot-resync contract. |
 | Application event service | 🟢 Done | Connection-owned filtered subscriptions; no global socket fan-out registry. |
 | In-process event filters | 🟢 Done | Exact/task/agent/failure filters are observational; runtime correctness uses reliable outcomes. |
-| Durable or distributed event journal | ❌ Not Yet Documented | Not implemented; [ADR-0001](../docs/adr/0001-event-driven-runtime.md) allows one behind `EventJournal` and selects no technology (NATS JetStream is not selected). |
+| Durable or distributed event journal | ⚪ Design | Not implemented. A single-process durable journal is designed and accepted ([durable journal](../docs/core/event-system.md#durable-journal-design)): JSON Lines segments under the project's runtime directory as the journal, memory as a read cache, full content with secret masking, owner-only files, and age/size retention. Distributed journals stay out of scope ([ADR-0001](../docs/adr/0001-event-driven-runtime.md)). |
 
 ## Repository (aspirational: docs/core/repository-model.md)
 
