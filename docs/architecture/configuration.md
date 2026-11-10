@@ -299,7 +299,7 @@ fallback's model: in the task's usage (`task status` shows e.g. `3 by
 backup-model`), in `task cost`, and in the task and chat series by model of
 `GET /metrics`.
 
-Five optional profile names have a system role, and examples are commented
+Eight optional profile names have a system role, and examples are commented
 out in the seeded `agents.toml`: `compactor` summarizes chat history for
 [smart compaction](smart-compaction.md), and `reviewer` runs the independent
 review of high-risk changes ([adaptive orchestration](../core/adaptive-orchestration.md#what-exists-today)).
@@ -323,12 +323,25 @@ that risk's profile. The model that ran is in the task's usage (`task
 status`, `task cost`, the metrics by model), and a review on a routed model
 is reported as `reviewed by profile high-risk (<model>)`.
 
+`fast`, `balanced`, and `powerful` route delegated tasks by the tier of
+their complexity score ([model router](../operations/model-router.md#what-exists-today)):
+below 0.30 `fast`, below 0.60 `balanced`, else `powerful`. As with the risk
+profiles, only the provider, model, `fallback` chain, and context window are
+used. A declared risk profile for the task's risk wins over its tier, so a
+high-risk change keeps its safety routing; without the profile for its tier
+a task runs on its own profile. Each attempt is scored when its plan is
+compiled, and each sub-task of a split task has its own plan and so its own
+tier. The first attempt's coupling question is asked before its plan is
+scored, so it runs on the risk profile or the task's own; a retry's uses the
+last attempt's tier. A tier profile that cannot be built fails the attempt.
+The daemon logs the tier with `task model routed`.
+
 A profile may name `escalate = "<profile>"`: after an attempt on its model
 was rejected (failed checks or review), the task's retry runs on the
 named profile's provider, model, and context window, again with the task
 profile's prompt and tools. Each rejected attempt follows one more link, from
 the profile the task started on (its risk profile when declared, else its
-own); the last profile in the chain keeps the remaining retries, and a chain
+tier profile when declared, else its own); the last profile in the chain keeps the remaining retries, and a chain
 that loops stops before it would repeat a profile. A name that no profile
 declares, or the profile's own, is dropped with a warning. A `task retry`
 starts a new task from the start of the chain. The daemon logs `task model

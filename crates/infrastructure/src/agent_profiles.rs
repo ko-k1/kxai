@@ -554,6 +554,16 @@ tools = { write = false, read = true, bash = false }
 # model = "claude-opus-4-20250514"
 # api-key = "$env:ANTHROPIC_API_KEY"
 # description = "Run high-risk tasks on a stronger model"
+
+# Optional profiles that run delegated tasks by the tier of their complexity
+# score: `fast` (below 0.30), `balanced` (below 0.60), `powerful`. A declared
+# risk profile above wins over the tier. Only provider, model, and context
+# window are used.
+# [agent.fast]
+# provider = "anthropic"
+# model = "claude-haiku-4-20250514"
+# api-key = "$env:ANTHROPIC_API_KEY"
+# description = "Run simple tasks on a cheaper model"
 "#;
         match std::fs::write(&agents_path, agents_contents) {
             Ok(_) => tracing::info!(
