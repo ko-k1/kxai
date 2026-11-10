@@ -22,6 +22,7 @@ CI enforces the table below with `scripts/check_dependency_boundaries.py`. Run i
 | `koteli` (TUI) | do filesystem I/O, import infrastructure, or hold frame state outside `RenderState` in `model`/`update`/`view`; read `SessionStore`/`ShellSession` in views; use unbounded chat/event channels (they freeze the terminal under load) |
 | `koteli-gui` | use GPUI, client, tokio, fs, or env in `model.rs`, or `koteli_client` in `app.rs` |
 | `koteli-semantic` | depend on workspace crates or do I/O |
+| `koteli-graph` | depend on anything but `koteli-shared` and `koteli-protocol`, or use I/O, env, an async runtime, or a UI toolkit (`gpui`, `ratatui`, `crossterm`) |
 
 Not checked by CI:
 

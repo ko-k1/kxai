@@ -11,7 +11,7 @@ Run when the gate prints `curation due` (every 7 days or 10 tasks) or `Learned` 
    | Suggestion | Proposal |
    |---|---|
    | `propose a revision or removal` — misled since its last change | fix the wording or the fact, or remove it |
-   | `propose promotion` — a lesson that helped twice | move it into its owning rule file — or the AGENTS.md hard rules, if every task needs it — with a `Reason:` that names the evidence, and remove it from `Learned` |
+   | `propose promotion` — a lesson that helped twice | move it to its owner with its `Reason:` and remove it from `Learned`: a constraint on code goes to the rule for its paths, a trap inside a procedure to that skill's `## Gotchas`, a fact about commands, hosts, or the running system to `reference/`, and only what every task needs to the AGENTS.md hard rules. A lesson that fits none of these stays in `Learned`; say so instead of proposing a poor fit |
    | `propose retirement` — unused for 30 days and 20 tasks | remove the lesson, or the agent-made skill and its routing row; git history keeps both |
    | no suggestion, but two lessons or agent-made skills overlap | merge them into one; a merged skill keeps every `references/`, `scripts/`, or `assets/` file it needs |
 
@@ -22,4 +22,4 @@ Run when the gate prints `curation due` (every 7 days or 10 tasks) or `Learned` 
    ```
 5. `python scripts/check_agent_files.py` must pass, and your final message lists every proposal with its ID.
 
-When the user approves a change proposal, apply exactly that change, then clear it with `loop.py approve P<n>`; the journal records the review.
+When the user approves a change proposal, apply exactly that change, then clear it with `loop.py approve P<n>`; the journal records the review and restarts the counts of every lesson, skill, and rule the proposal names.

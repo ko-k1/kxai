@@ -19,21 +19,22 @@ Every step below runs, or is reported as NOT RUN with its reason. "Small change"
    python .agents/skills/verify-change/scripts/gate.py --list   # prints the steps without running them
    ```
    For a Markdown-only change, the checks marked for it in the [AGENTS.md commands](../../../AGENTS.md#commands) are the whole gate. Steps and flags: [commands](../../reference/commands.md).
-4. When a behavior's check needs the real binaries, run them: [run-terminal-acceptance](../run-terminal-acceptance/SKILL.md) for terminal handling or daemon wiring, [live-check-delegation](../live-check-delegation/SKILL.md) for routing, workers, the coordinator, or `run_coding_task`, otherwise drive them yourself ([runtime](../../reference/runtime.md)). A behavior you could not exercise where it happens is UNVERIFIED.
+4. When a behavior's check needs the real binaries, run them: [run-terminal-acceptance](../run-terminal-acceptance/SKILL.md) for terminal handling or daemon wiring, [live-check-delegation](../live-check-delegation/SKILL.md) for routing, workers, the coordinator, or `run_coding_task`, otherwise drive them yourself, after reading the [runtime traps](../../reference/runtime.md#traps). A behavior you could not exercise where it happens is UNVERIFIED.
 5. Any failure blocks the change: fix it with [debug-issue](../debug-issue/SKILL.md), then rerun the whole gate, not just the failed step or one package.
 6. Walk the Definition of Done and report each item with its evidence.
 
 ## Gotchas
 
 - Windows locks a running binary: stop `kotelid` and `koteli` before the gate, or its build steps fail ([runtime traps](../../reference/runtime.md#traps)).
-- `--exclude-gui` exists only to reproduce Linux CI; the local Windows gate includes the GUI.
+- `--exclude-gui` exists only to reproduce Linux CI; the local gate includes the GUI.
+- A `cargo` that fails before it compiles anything may be the host, not the change: [host notes](../../reference/commands.md#host-notes).
 
 ## Definition of Done
 
 - [ ] Focused `check` + `test -p <package>` green for what you touched.
 - [ ] Each behavior change is shown where it happens by direct success and failure checks ([tests](../../rules/rust.md#tests)), or reported UNVERIFIED with what is missing and why — an open gap for the user to accept, not a pass.
 - [ ] `cargo fmt` and strict Clippy clean — fix the lint, no new `#[allow]`.
-- [ ] Full gate green on Windows; any step not run is reported as NOT RUN with its reason.
+- [ ] Full gate green on the host you work on, GUI included; any step not run is reported as NOT RUN with its reason.
 - [ ] Behavior change has its `CHANGELOG.md` entry ([git rules](../../rules/git.md)).
 - [ ] Reviewed `git diff`/`git status` against the [hard rules](../../../AGENTS.md#hard-rules), the rules for the touched paths, the [security model](../../../docs/core/security-model.md), the [coding-restriction policy](../../../docs/quality/coding-restriction.md), and the [document manifest](../../../docs/document-manifest.md). Reason: diff review is the only cheap catch for boundary drift CI misses.
-- [ ] The task is journaled with [improve-agents](../improve-agents/SKILL.md); if it had a user correction, a costly mistake, a new multi-step workflow, or an instruction that misled you, the whole skill ran and your final message lists each proposal by ID.
+- [ ] The task is journaled with [improve-agents](../improve-agents/SKILL.md); if one of its triggers applied, the whole skill ran and your final message lists each proposal by ID.

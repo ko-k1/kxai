@@ -36,4 +36,4 @@ Every break needs agreement first ([hard rules](../../AGENTS.md#hard-rules)) and
 | Config | accept old keys with a warning |
 | CLI | keep aliases for renamed options for one release unless safety requires rejecting them |
 
-Worked example: the [0.1.0 compatibility migration guide](../../docs/migrations/phase-12-compatibility-release.md), produced under the [package refactoring plan](../plans/package-by-package-refactoring-plan.md).
+Worked example: the [0.1.0 compatibility migration guide](../../docs/migrations/phase-12-compatibility-release.md).

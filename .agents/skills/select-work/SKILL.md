@@ -21,5 +21,5 @@ The policy behind each step, and the definitions of actionable, override, and Sl
 
 - An override is only security or integrity, a defect blocking the Initiative, a needed dependency, or the user. Record it in `now.md` or the task. "Easy", "almost done", and "the Partial list is long" are not overrides.
 - A Design row can wait on evidence (for example "only if the data shows …"): that is not actionable yet; skip it with the reason.
-- Hard-rule approvals (dependencies, persisted schemas, deletions or renames, migration guides, security boundaries) still apply inside an approved Initiative, and so does a material scope change.
+- The hard rules' [ask-first list](../../../AGENTS.md#hard-rules) still applies inside an approved Initiative, and so does a material scope change.
 - `python scripts/check_agent_files.py` checks `now.md` against `tasks.md`; run it after editing either.

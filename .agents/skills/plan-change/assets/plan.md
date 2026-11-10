@@ -37,8 +37,8 @@ Status: {draft | agreed | in progress | complete} — {YYYY-MM-DD}
 
 ## Approvals needed
 
-{New production dependencies, file deletions or renames, persisted schemas, migration guides — or "none".}
+{Every item on the AGENTS.md ask-first list that this plan touches — or "none".}
 
 ## Progress log
 
-- {YYYY-MM-DD} — {what was done, verification result, what is next}
+- {YYYY-MM-DD} — {what was done, decisions made and why, verification result or UNVERIFIED, what is next or still open}
