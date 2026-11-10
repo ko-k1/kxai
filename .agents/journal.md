@@ -243,3 +243,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-10 | task | I-003 S1 drafted: durable event journal design with measured event volume and a content-omitting default, awaiting user acceptance | used: select-work, update-docs | helped: - | misled: - | changed: -
 - 2026-11-10 | task | I-003 S2 shipped: kotelid journals events to masked owner-only JSON Lines segments that survive a restart; verified live with SIGTERM and restart | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-10 | task | closed I-003 on user feedback and proposed I-004, the audit trail design, in dev/now.md | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-10 | task | drafted the I-004 audit trail design in docs/core/security-model.md; the merge gate was found only on a second pass over ConfirmationAction uses | used: select-work, update-docs | helped: - | misled: - | changed: -
