@@ -124,6 +124,13 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **A task worker reads one version of the project per model turn**: under `kotelid`, another
+  task's commit no longer changes what a running worker reads mid-turn. Before writing, the commit
+  pins the versions it replaces (a created file stays absent, a deleted one present) into each
+  running task worker's overlay; the worker drops its pins before its next model turn, together with
+  the stale-read notice it already gets, and is told which files it read at the pinned version. `reads_unchanged` still guards the worker's commit. Chat-turn
+  commits and edits outside the daemon are still read live. No wire or persisted change
+  ([stable snapshot reads](docs/core/consistency-model.md#current-behavior)).
 - **A flood of local connections can no longer exhaust the daemon**: `kotelid` keeps at most 64 TCP
   connections waiting to authenticate and closes the oldest when a new one arrives; authenticated
   connections are never closed. Before, 300 idle connections under a 256-file limit made the daemon

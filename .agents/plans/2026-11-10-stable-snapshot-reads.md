@@ -73,3 +73,8 @@ None: no new dependency, no persisted schema, no deletion or rename.
 ## Progress log
 
 - 2026-11-10: plan written; chat turns out of scope by user choice (A).
+- 2026-11-10: built; planning the live check found that a worker reading a
+  pinned file after the commit gets no stale notice (the notice is decided
+  at commit from earlier reads). Added: the overlay records pinned reads,
+  `advance` returns them, and the worker's next turn is told
+  (`a_worker_that_read_a_pinned_version_is_told_at_its_next_turn`).

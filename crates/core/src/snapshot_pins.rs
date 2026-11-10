@@ -397,7 +397,10 @@ mod tests {
         assert!(!overlay.exists(Path::new("src/new.rs")).await.unwrap());
         assert_eq!(glob(&overlay).await, ["src/a.rs", "src/gone.rs"]);
 
-        assert_eq!(overlay.advance().unwrap(), 3);
+        let advanced = overlay.advance().unwrap();
+        assert_eq!(advanced.dropped, 3);
+        // Only the pinned files it read after the commit are named.
+        assert_eq!(advanced.read, ["src/a.rs", "src/gone.rs"]);
         assert_eq!(read(&overlay, "src/a.rs").await.as_deref(), Some("a2"));
         assert_eq!(read(&overlay, "src/gone.rs").await, None);
         assert_eq!(read(&overlay, "src/new.rs").await.as_deref(), Some("n2"));
@@ -464,7 +467,7 @@ mod tests {
         let refused = commit(&shared, vec![change("src/a.rs", Some("stale"), Some("a2"))]).await;
         assert!(refused.is_err());
 
-        assert_eq!(overlay.advance().unwrap(), 0);
+        assert_eq!(overlay.advance().unwrap(), Default::default());
         base.write_file(Path::new("src/a.rs"), b"outside")
             .await
             .unwrap();

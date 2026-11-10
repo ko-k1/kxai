@@ -61,6 +61,19 @@ pub const PIN_BYTES_CAP: usize = 32 * 1024 * 1024;
 struct Pins {
     files: HashMap<PathBuf, Pin>,
     bytes: usize,
+    /// Pinned files the worker read, which no stale-read notice names: the
+    /// commit's notice was decided before these reads.
+    read: HashSet<PathBuf>,
+}
+
+/// What [`WorkspaceRepository::advance`] dropped.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Advanced {
+    /// How many pins it dropped.
+    pub dropped: usize,
+    /// The pinned files the worker read since it last advanced, sorted and
+    /// `/`-separated: what it read of them is now out of date.
+    pub read: Vec<String>,
 }
 
 struct Pin {
@@ -116,7 +129,10 @@ impl WorkspaceRepository {
                 bytes = pins.bytes,
                 "pinned versions pass the cap; the worker sees the current files early"
             );
-            *pins = Pins::default();
+            // WHY keep `read`: what the worker read of them is still out of
+            // date, and its next turn must be told.
+            pins.files.clear();
+            pins.bytes = 0;
             if pin.len() > PIN_BYTES_CAP {
                 return Ok(false);
             }
@@ -130,25 +146,45 @@ impl WorkspaceRepository {
     pub fn unpin(&self, commit: u64) -> Result<(), RepoError> {
         let mut pins = self.pins.write().map_err(workspace_lock("unpin write"))?;
         let mut freed = 0;
-        pins.files.retain(|_, pin| {
+        let mut unpinned = Vec::new();
+        pins.files.retain(|path, pin| {
             let keep = pin.commit != commit;
             if !keep {
                 freed += pin.len();
+                unpinned.push(path.clone());
             }
             keep
         });
         pins.bytes -= freed;
+        // WHY: those bytes are still the files' current version.
+        for path in unpinned {
+            pins.read.remove(&path);
+        }
         Ok(())
     }
 
     /// Drop every pin, so reads see the files as they are now: the
-    /// worker's next model turn starts on the current version. Returns how
-    /// many pins it dropped.
-    pub fn advance(&self) -> Result<usize, RepoError> {
+    /// worker's next model turn starts on the current version.
+    pub fn advance(&self) -> Result<Advanced, RepoError> {
         let mut pins = self.pins.write().map_err(workspace_lock("advance write"))?;
+        let mut read: Vec<String> = pins
+            .read
+            .iter()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect();
+        read.sort();
         let dropped = pins.files.len();
         *pins = Pins::default();
-        Ok(dropped)
+        Ok(Advanced { dropped, read })
+    }
+
+    /// Note that the worker read the pinned version of `path`.
+    fn served_pin(&self, path: &Path) -> Result<(), RepoError> {
+        let mut pins = self.pins.write().map_err(workspace_lock("served pin"))?;
+        if pins.files.contains_key(path) {
+            pins.read.insert(path.to_path_buf());
+        }
+        Ok(())
     }
 
     /// The pinned version of `path`: `Some(None)` when it was pinned as
@@ -273,7 +309,12 @@ impl WorkspaceRepository {
             return Ok(content);
         }
         let content = match self.pinned(&path)? {
-            Some(Some(pinned)) => pinned.to_vec(),
+            Some(Some(pinned)) => {
+                if record {
+                    self.served_pin(&path)?;
+                }
+                pinned.to_vec()
+            }
             Some(None) => return Err(RepoError::FileNotFound(path)),
             None => self.base.read_file(&path).await?,
         };

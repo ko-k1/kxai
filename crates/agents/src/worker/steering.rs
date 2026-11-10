@@ -332,6 +332,11 @@ impl Steering {
         Ok(())
     }
 
+    /// Adds the system's `notice` to the model turn about to run.
+    pub(super) fn add_notice(&mut self, notice: String) {
+        self.pending.push(notice);
+    }
+
     /// Human messages to add before the model turn about to run.
     pub(super) fn take_pending(&mut self) -> Vec<String> {
         std::mem::take(&mut self.pending)

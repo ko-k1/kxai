@@ -19,6 +19,21 @@ use super::changes::ChangeTracker;
 use super::context::Checkpointing;
 use super::steering::Steering;
 
+/// What the worker is told when files it read in its last turn were the
+/// versions another task's commit had already replaced.
+///
+/// WHY its own notice: the commit's stale-read notice names only files read
+/// before the commit; these were read after it, from the pin.
+fn pinned_read_notice(paths: &[String]) -> String {
+    format!(
+        "Another task committed changes to files you read in your last turn: {}. \
+         You were shown the version from before that commit, so what you read is \
+         out of date. Read them again before you finish; your change is checked \
+         against what you last read.",
+        paths.join(", ")
+    )
+}
+
 pub struct WorkerLoopObserver {
     agent_id: AgentId,
     task_id: TaskId,
@@ -107,9 +122,12 @@ impl ToolLoopObserver for WorkerLoopObserver {
         // commits this advance reveals, so the turn sees both together.
         if let Some(overlay) = &self.pinned_reads {
             match overlay.advance() {
-                Ok(0) => {}
-                Ok(dropped) => {
-                    info!(agent = %self.agent_id, task = %self.task_id, turn, dropped, "pinned reads advanced")
+                Ok(advanced) if advanced.dropped == 0 && advanced.read.is_empty() => {}
+                Ok(advanced) => {
+                    info!(agent = %self.agent_id, task = %self.task_id, turn, dropped = advanced.dropped, read = ?advanced.read, "pinned reads advanced");
+                    if !advanced.read.is_empty() {
+                        self.steering.add_notice(pinned_read_notice(&advanced.read));
+                    }
                 }
                 Err(error) => {
                     warn!(agent = %self.agent_id, task = %self.task_id, "pinned reads did not advance: {error}")

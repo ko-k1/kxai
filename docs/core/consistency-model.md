@@ -29,7 +29,9 @@ already. Reads, `exists`, `glob`, and the version a write is based on prefer
 the pin, so for the rest of that turn a modified or deleted file reads as it
 was and a created one is absent. Before each model turn, after its stale-read
 notices are applied, the worker drops its pins and sees the files as they are
-then. A failed commit removes the pins it set. At most 32 MiB of pinned
+then; if it read a pinned version, which the commit's own notice cannot name
+(it is decided before those reads), the turn is told those files are out of
+date. A failed commit removes the pins it set. At most 32 MiB of pinned
 versions per worker; a pin past that drops the worker's pins, so it sees the
 current files early. `reads_unchanged` still checks every read at commit: a
 worker that read a pinned version and did not read the file again after the
