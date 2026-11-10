@@ -9,8 +9,10 @@ reading_order: 5
 
 # Consistency model
 
-Status: **Current file-level behavior with Future semantic design** as of
-2026-11-05.
+Status: **Current file-level behavior with Future semantic design, and a
+proposed design for stable snapshot reads
+([stable snapshot reads design](#stable-snapshot-reads-design))** as of
+2026-11-10.
 
 ## Current behavior
 
@@ -144,6 +146,136 @@ supplies none of these capabilities.
 
 See [Repository Model](repository-model.md), [Security Model](security-model.md),
 and [Semantic Indexing](../operations/semantic-indexing.md).
+
+## Stable snapshot reads design
+
+**Future. Proposed 2026-11-10 (I-006 S1), not yet accepted; nothing below
+is built.** A task worker's reads come from one version of the project for
+the length of a model turn, instead of each read seeing whatever the base
+holds at that moment. It does not add rebase, locks, or consistency levels,
+and it leaves chat turns as they are.
+
+### Evidence
+
+- **Reads fall through live.** `WorkspaceRepository::read`
+  (`crates/core/src/repository.rs`) serves a staged file from the overlay
+  and reads every other file from the base on every call; `exists` and
+  `glob` merge the live base too. Nothing is cached, so two reads of one
+  file in a turn can return different bytes.
+- **What is recorded is the last read.** `remember_read` overwrites the
+  stored hash on every read, so `unstaged_reads` is "the version last
+  read", and a worker that read file A, then its dependent B after another
+  task changed both, holds B new and A old with no record of the mix.
+- **The commit check is serializable.** `stale_reads`
+  (`crates/infrastructure/src/workflow.rs`) re-hashes every unstaged read
+  against the base at commit and fails `reads_unchanged` (hard, retried)
+  for any that moved; a retry that failed only that check continues from
+  its checkpoint (`continue_behavior`, `crates/core/src/agent.rs`).
+- **Notices already arrive between turns.** On a task's commit,
+  `notify_stale_reads` (`crates/core/src/runtime/outcome.rs`) walks the
+  running agents' overlays (`agent_reads`), finds reads the commit replaced
+  and reads that depend on a changed file, and delivers `StaleReads` before
+  the agent's next model turn, plus `Event::TaskStale`. Chat-turn commits
+  and outside edits send none.
+- **Old bytes are in hand at commit.** `FilesystemRepository::commit`
+  (`crates/infrastructure/src/repository/filesystem/implementation.rs`)
+  reads each modified or deleted file under its mutation lock for the
+  conflict check, before writing; `FileChange` itself carries only
+  `old_hash`. Task and chat-turn commits both pass through it; edits made
+  outside the daemon do not.
+- **Who collides.** Overlapping writable targets already wait for each
+  other (`TaskBlocked`), so a stale read is a file one task reads while
+  another writes it: typically coordinator siblings whose steps are split
+  by coupling and read each other's targets.
+- **How often.** Unknown. The offline benchmark has no concurrent-commit
+  scenario, and the only durable journal on the development machine
+  (19 events) holds no `TaskStale` and no `reads_unchanged` failure.
+
+### Options
+
+| Option | For | Against |
+|---|---|---|
+| A. Per-file read cache: a file reads back the bytes of its first read for the attempt | Smallest change; repeat reads stable | No cross-file consistency (A old, B new still mixes); a file first read after a commit is new |
+| B. Pinned version through commit pre-images: at attempt start a worker pins the project version; a commit hands each running worker the old bytes of files it changes (or "absent" for a create), and the worker's reads prefer them | One consistent version for daemon commits, files read or not; memory only for files committed during an attempt, shared by `Arc` across workers; no copy at start | Outside edits stay visible live; needs a hook inside the commit that runs before the write |
+| C. Private copy at attempt start, as the shell's private copy does | Stable against outside edits too | Copies the project per attempt (time and disk); a worker could no longer pick up a sibling's commit at all |
+| D. Pin a git commit or tree | Cheap, content-addressed | Needs a git repository and a clean or stashed tree; dirty, untracked, and ignored files break it; shelling out or a new dependency |
+
+**What the commit accepts** is a second, separate choice:
+
+| Commit rule | For | Against |
+|---|---|---|
+| S. Keep `reads_unchanged` (serializable) | No write skew: a change is never built on a version that is gone | The pin prevents mixed reasoning but not the retry; a worker still re-reads after a notice |
+| SI. Check only written files (snapshot isolation) | A task whose read file moved on still commits, so no retry | Write skew: two tasks each correct alone can commit a broken pair (a renamed function and a caller written against the old name), caught only by validation if at all |
+
+### Recommended shape (option B, rule S)
+
+1. **Pin at attempt start.** Each worker overlay records the base as it is
+   when its attempt starts; it has no copy, only a map of pre-images.
+2. **Pre-images at commit.** A pin registry inside the daemon's repository
+   wrapper captures, under the commit's mutation lock and before the write,
+   the old bytes (or absence) of every path the commit changes, and gives
+   them to every running worker overlay that has not staged that path and
+   has no pre-image for it yet. A file the worker already read keeps the
+   bytes it read either way.
+3. **Reads prefer the pin.** `read`, `exists`, and `glob` consult the
+   overlay, then the pre-images, then the base. A file a commit created is
+   absent to the pinned worker; a file it deleted is still there.
+4. **Advance with the notice.** When `StaleReads` is delivered before the
+   worker's next model turn, its pin moves forward: the pre-images for that
+   commit are dropped at once, so the worker sees the whole commit together
+   and is told which files changed. A chat-turn commit advances the pin the
+   same way at the next turn, with a notice that names its files. WHY at
+   the turn boundary: within one turn the model reasons over one version;
+   between turns it is told what moved, so nothing changes under it unseen.
+5. **Commit rule S.** `reads_unchanged` stays as it is, as the guarantee
+   and as the backstop for outside edits, which the pin cannot see.
+6. **Memory only.** Pre-images live in memory and die with the attempt; a
+   resumed worker pins afresh at resume (its earlier reads stay unchecked,
+   as today). No persisted format.
+7. **Bounded.** Pre-images are shared per commit and freed when the last
+   pinned worker advances or ends; a cap on their total bytes, past which a
+   worker is advanced early with a notice, keeps a long attempt during a
+   large commit from holding memory.
+
+What this buys: a worker never reasons over a mix of versions inside a
+turn, and a chat-turn commit no longer changes files under a task worker
+without a notice. What it does not buy: fewer retries. That needs rule SI
+or rebase, both decisions for later.
+
+### Constraints
+
+- No new dependency and no persisted schema under the recommendation.
+- The pre-image hook must run inside the repository's mutation lock, or a
+  worker can read the new bytes before it holds the old ones.
+- `TaskStale` gains no required field; a chat-turn notice is a new event or
+  an additive field ([compatibility](../../.agents/rules/compatibility.md)).
+- The code graph and code map answer from the live index, not the pin;
+  they can still describe newer code than the worker's reads.
+- `kotelid` runs on Linux and Windows; nothing may depend on file-system
+  snapshots or copy-on-write file systems.
+
+### Unknowns
+
+- How often stale reads happen with real models; S2 should add a benchmark
+  scenario with two concurrent siblings to count them.
+- Whether a turn with many tool calls is long enough for mixed reads to
+  matter, or whether the existing between-turn notice already covers most
+  of the risk.
+- The right pre-image cap; S2 should measure a large commit during a long
+  attempt.
+- Whether the code map should be built from the pin, which would need a
+  per-version index.
+
+### Decisions to accept
+
+1. Option B (pins through commit pre-images), not a read cache, copy, or
+   git pin.
+2. Commit rule S: keep `reads_unchanged`; no write skew. (Rule SI would
+   change the S2 acceptance to "commits without a retry".)
+3. Pins advance at the worker's next turn, together with the notice, and
+   chat-turn commits notify too.
+4. Memory only, with a byte cap; no persisted format, and resume pins
+   afresh.
 
 ## Related documents
 
