@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### T-089 onward: I-006 stable snapshot reads, done slices
+### T-089 to T-090: I-006 stable snapshot reads (closed 2026-11-10, feedback: accepted)
 
 #### T-090: I-006 S2 — a task worker reads one version of the project per model turn
 - **Status**: ✅ done | **Priority**: high | **Area**: core/application/agents/docs
