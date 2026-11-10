@@ -114,6 +114,12 @@ impl EventStream {
         &self.endpoint
     }
 
+    /// The cursor this subscription started at. Opened without a cursor, it
+    /// is the daemon's next cursor at that moment: where history ended.
+    pub fn start_cursor(&self) -> u64 {
+        self.start_cursor
+    }
+
     pub fn last_cursor(&self) -> Option<u64> {
         self.last_cursor
     }

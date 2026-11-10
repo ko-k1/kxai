@@ -53,6 +53,9 @@ pub enum Command {
     /// Show log for a task
     Log(commands::trace::LogCommand),
 
+    /// List recorded security decisions (the audit trail)
+    Audit(commands::audit::AuditCommand),
+
     /// Show metrics
     Metrics,
 
@@ -78,6 +81,7 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         Some(Command::Dashboard) => commands::dashboard::handle_dashboard(output).await,
         Some(Command::Trace(command)) => commands::trace::handle_trace(command, output).await,
         Some(Command::Log(command)) => commands::trace::handle_log(command, output).await,
+        Some(Command::Audit(command)) => commands::audit::handle_audit(command, output).await,
         Some(Command::Metrics) => commands::status::handle_metrics(output).await,
         Some(Command::Config(command)) => commands::config::handle_config(command, output).await,
         None => {

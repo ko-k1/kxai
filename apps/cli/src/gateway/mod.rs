@@ -114,6 +114,14 @@ pub trait EventSubscription: Send {
     async fn recv(&mut self) -> CliResult<Option<EventRecord>>;
 }
 
+/// Reads the audit trail.
+#[async_trait]
+pub trait AuditGateway: Send {
+    /// Every retained `SecurityDecision` record, oldest first, up to the
+    /// newest event when asked; it does not wait for later ones.
+    async fn security_decisions(&self) -> CliResult<Vec<EventRecord>>;
+}
+
 #[async_trait]
 pub trait EventGateway: Send {
     async fn subscribe_task(&self, task_id: TaskId)
