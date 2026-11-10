@@ -262,11 +262,11 @@ mod tests {
 
     use super::*;
     use crate::test_support;
-    use crate::waiting::WaitingConnections;
+    use crate::waiting::{ListenerKind, WaitingConnections};
 
     /// A slot in a set of its own, which nothing else can fill.
     fn slot() -> WaitingSlot {
-        WaitingConnections::new(1).admit()
+        WaitingConnections::new(ListenerKind::Tcp, 1).admit()
     }
 
     #[tokio::test]
@@ -275,7 +275,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let (_shutdown_tx, shutdown_rx) = watch::channel(false);
-        let waiting = WaitingConnections::new(1);
+        let waiting = WaitingConnections::new(ListenerKind::Tcp, 1);
         let set = waiting.clone();
         let _server = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {

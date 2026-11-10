@@ -1,20 +1,27 @@
-//! The TCP connections waiting to authenticate, bounded.
+//! The connections waiting to authenticate, bounded, one set per listener.
 //!
 //! WHY: every client starts unauthenticated, and an idle peer may hold its
-//! socket until the authentication deadline. Unbounded, a local flood of such
-//! peers exhausted the daemon's file descriptors (measured in the security
-//! model's throttling design). At the bound the *oldest* waiting connection
+//! socket until the TCP authentication deadline, or for ever on HTTP, where
+//! hyper never closes a connection that sends nothing. Unbounded, a local
+//! flood of such peers exhausted the daemon's file descriptors on either
+//! listener (measured in the security model's throttling design). At the bound the *oldest* waiting connection
 //! is closed, not the new one: a real client authenticates within
 //! milliseconds of connecting, so it is never the oldest for long, while an
 //! idle flood socket is.
 
 use std::collections::BTreeMap;
+use std::future::{Future, poll_fn};
+use std::io;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
-use tracing::warn;
+use tracing::{error, warn};
 
 /// How many connections may wait to authenticate at once.
 pub const DEFAULT_WAITING_CONNECTIONS: usize = 64;
@@ -22,8 +29,28 @@ pub const DEFAULT_WAITING_CONNECTIONS: usize = 64;
 /// The least time between two eviction warnings in the log.
 const WARNING_INTERVAL: Duration = Duration::from_secs(60);
 
+/// Which listener a set bounds; the `listener` label of its metrics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListenerKind {
+    /// The framed TCP API.
+    Tcp,
+    /// The loopback HTTP API and dashboard.
+    Http,
+}
+
+impl ListenerKind {
+    /// The label value: `tcp` or `http`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tcp => "tcp",
+            Self::Http => "http",
+        }
+    }
+}
+
 /// The connections that have not authenticated yet, oldest first.
 pub struct WaitingConnections {
+    listener: ListenerKind,
     capacity: usize,
     state: Mutex<State>,
     evicted: AtomicU64,
@@ -38,9 +65,11 @@ struct State {
 }
 
 impl WaitingConnections {
-    /// A set of at most `capacity` waiting connections (at least one).
-    pub fn new(capacity: usize) -> Arc<Self> {
+    /// A set of at most `capacity` waiting connections (at least one) on
+    /// `listener`.
+    pub fn new(listener: ListenerKind, capacity: usize) -> Arc<Self> {
         Arc::new(Self {
+            listener,
             capacity: capacity.max(1),
             state: Mutex::default(),
             evicted: AtomicU64::new(0),
@@ -65,6 +94,7 @@ impl WaitingConnections {
             {
                 state.last_warning = Some(now);
                 warn!(
+                    listener = self.listener.as_str(),
                     capacity = self.capacity,
                     evicted_total = evicted,
                     "too many connections waiting to authenticate; closing the oldest"
@@ -80,6 +110,11 @@ impl WaitingConnections {
             id,
             evicted: Some(receiver),
         }
+    }
+
+    /// The listener this set bounds.
+    pub fn listener(&self) -> ListenerKind {
+        self.listener
     }
 
     /// Connections waiting to authenticate now.
@@ -101,6 +136,32 @@ impl WaitingConnections {
     }
 }
 
+/// The daemon's two waiting sets. WHY two: a flood on one listener must
+/// never evict the other's clients.
+#[derive(Clone)]
+pub struct Connections {
+    /// The framed TCP API's set.
+    pub tcp: Arc<WaitingConnections>,
+    /// The HTTP API's and dashboard's set.
+    pub http: Arc<WaitingConnections>,
+}
+
+impl Connections {
+    /// One set per listener, each of at most `capacity`.
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            tcp: WaitingConnections::new(ListenerKind::Tcp, capacity),
+            http: WaitingConnections::new(ListenerKind::Http, capacity),
+        }
+    }
+
+    /// Each set's listener label, waiting count, and evictions, for
+    /// [`crate::metrics::render_connections`].
+    pub fn counts(&self) -> [(&'static str, usize, u64); 2] {
+        [&self.tcp, &self.http].map(|set| (set.listener().as_str(), set.waiting(), set.evicted()))
+    }
+}
+
 /// One connection's place in [`WaitingConnections`]; dropping it leaves.
 pub struct WaitingSlot {
     set: Arc<WaitingConnections>,
@@ -112,14 +173,37 @@ impl WaitingSlot {
     /// Resolves when a newer connection evicted this one; never resolves
     /// after [`Self::release`].
     pub async fn evicted(&mut self) {
-        if let Some(receiver) = &mut self.evicted
-            && receiver.await.is_ok()
-        {
-            self.evicted = None;
-            return;
+        poll_fn(|cx| self.poll_evicted(cx)).await;
+    }
+
+    /// Ready once, when a newer connection evicted this one; pending for
+    /// ever after that, and after a release.
+    pub fn poll_evicted(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        let Some(receiver) = &mut self.evicted else {
+            return Poll::Pending;
+        };
+        match Pin::new(receiver).poll(cx) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(outcome) => {
+                self.evicted = None;
+                // WHY: a release drops the sender, which reads as an error
+                // here; only a sent value means evicted.
+                if outcome.is_ok() {
+                    Poll::Ready(())
+                } else {
+                    Poll::Pending
+                }
+            }
         }
-        self.evicted = None;
-        std::future::pending::<()>().await;
+    }
+
+    /// A handle that releases this slot from elsewhere, such as the HTTP
+    /// request that authenticated its connection.
+    pub fn release_handle(&self) -> SlotRelease {
+        SlotRelease {
+            set: self.set.clone(),
+            id: self.id,
+        }
     }
 
     /// Leave the set: the connection authenticated and can no longer be
@@ -130,9 +214,138 @@ impl WaitingSlot {
     }
 }
 
+/// Releases one [`WaitingSlot`]; cloneable, so a connection's requests can
+/// each carry it.
+#[derive(Clone)]
+pub struct SlotRelease {
+    set: Arc<WaitingConnections>,
+    id: u64,
+}
+
+impl SlotRelease {
+    /// Take the slot out of its set, so it is never evicted. Idempotent.
+    pub fn release(&self) {
+        self.set.lock().slots.remove(&self.id);
+    }
+}
+
 impl Drop for WaitingSlot {
     fn drop(&mut self) {
         self.release();
+    }
+}
+
+/// A TCP listener whose every accepted connection holds a slot in a
+/// [`WaitingConnections`] set until something releases it: the HTTP
+/// listener's bound, as an axum [`axum::serve::Listener`].
+pub struct WaitingListener {
+    inner: TcpListener,
+    waiting: Arc<WaitingConnections>,
+}
+
+impl WaitingListener {
+    /// Bound `inner`'s connections by `waiting`.
+    pub fn new(inner: TcpListener, waiting: Arc<WaitingConnections>) -> Self {
+        Self { inner, waiting }
+    }
+}
+
+impl axum::serve::Listener for WaitingListener {
+    type Io = WaitingStream;
+    type Addr = std::net::SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            match self.inner.accept().await {
+                Ok((stream, peer)) => {
+                    let slot = self.waiting.admit();
+                    return (WaitingStream::new(stream, slot), peer);
+                }
+                Err(accept_error) => {
+                    // WHY the TCP listener's policy: exhausted descriptors
+                    // clear as connections close, so retry after a pause
+                    // rather than spin or stop serving.
+                    if let Some(delay) = crate::server::accept_retry_delay(&accept_error) {
+                        error!(
+                            listener = self.waiting.listener().as_str(),
+                            error = %accept_error,
+                            "accept failed; retrying"
+                        );
+                        tokio::time::sleep(delay).await;
+                    }
+                }
+            }
+        }
+    }
+
+    fn local_addr(&self) -> io::Result<Self::Addr> {
+        self.inner.local_addr()
+    }
+}
+
+/// An accepted connection holding its [`WaitingSlot`]. Once evicted it reads
+/// as closed and refuses writes, so the server drops it and its descriptor.
+pub struct WaitingStream {
+    inner: TcpStream,
+    slot: WaitingSlot,
+    evicted: bool,
+}
+
+impl WaitingStream {
+    fn new(inner: TcpStream, slot: WaitingSlot) -> Self {
+        Self {
+            inner,
+            slot,
+            evicted: false,
+        }
+    }
+
+    /// Releases this connection's slot once a request authenticates.
+    pub fn release_handle(&self) -> SlotRelease {
+        self.slot.release_handle()
+    }
+
+    fn check_evicted(&mut self, cx: &mut Context<'_>) -> bool {
+        if !self.evicted && self.slot.poll_evicted(cx).is_ready() {
+            self.evicted = true;
+        }
+        self.evicted
+    }
+}
+
+impl AsyncRead for WaitingStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        if self.check_evicted(cx) {
+            // WHY end of stream: an idle HTTP/1 connection that reads EOF is
+            // closed cleanly, as the TCP listener closes an evicted peer.
+            return Poll::Ready(Ok(()));
+        }
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for WaitingStream {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        if self.check_evicted(cx) {
+            return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
+        }
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
     }
 }
 
@@ -152,7 +365,7 @@ mod tests {
 
     #[tokio::test]
     async fn past_the_capacity_the_oldest_waiting_slot_is_evicted() {
-        let set = WaitingConnections::new(2);
+        let set = WaitingConnections::new(ListenerKind::Tcp, 2);
         let mut first = set.admit();
         let mut second = set.admit();
 
@@ -166,7 +379,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_released_slot_leaves_and_is_never_evicted() {
-        let set = WaitingConnections::new(1);
+        let set = WaitingConnections::new(ListenerKind::Tcp, 1);
         let mut authenticated = set.admit();
         authenticated.release();
 
@@ -183,7 +396,7 @@ mod tests {
 
     #[test]
     fn a_dropped_slot_leaves_the_set() {
-        let set = WaitingConnections::new(4);
+        let set = WaitingConnections::new(ListenerKind::Tcp, 4);
         let slot = set.admit();
         assert_eq!(set.waiting(), 1);
 

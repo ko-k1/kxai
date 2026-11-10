@@ -171,8 +171,12 @@
 - **A flood of local connections can no longer exhaust the daemon**: `kotelid` keeps at most 64 TCP
   connections waiting to authenticate and closes the oldest when a new one arrives; authenticated
   connections are never closed. Before, 300 idle connections under a 256-file limit made the daemon
-  unreachable and left its agents without file descriptors. `GET /metrics` adds
-  `koteli_connections_waiting` and `koteli_connections_evicted_total`. No wire change.
+  unreachable and left its agents without file descriptors. The HTTP listener keeps its own 64
+  connections that have not made an authenticated request (a valid token, session cookie, or
+  dashboard login link): hyper never closed an idle HTTP connection, and the same flood against the
+  HTTP port took down both listeners. `GET /metrics` adds `koteli_connections_waiting` and
+  `koteli_connections_evicted_total`, labelled `listener="tcp"` and `listener="http"`. No wire
+  change.
 - **An audit trail of security decisions**: denials and the allows a human gives are journaled as a
   new `SecurityDecision` event (outcome, point, who decided, task, agent or chat session, subject,
   action, reason; never file content or tool arguments): out-of-scope and out-of-grant writes,

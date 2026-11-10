@@ -1,7 +1,7 @@
 ---
 title: Implementation Gaps
 subtitle: What the docs describe vs. what actually exists
-last_updated: 2026-11-10
+last_updated: 2026-11-11
 ---
 
 # Implementation Gaps
@@ -271,7 +271,7 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Chat → task delegation | 🟢 Done | `run_coding_task` submits a scoped coding task, streams its progress into the turn as display-only `ToolProgress` lines, and returns its outcome (ADR-0006). |
 | HTTP origin guard | 🟢 Done | Non-loopback `Host` or foreign `Origin` is refused with 403; no CORS headers. |
 | Authentication | 🟢 Done | A per-start client token readable by the daemon's user only; TCP connections authenticate first, HTTP takes a bearer token or a session cookie from a `koteli dashboard` link (ADR-0009). |
-| Rate limiting | 🟡 Partial | At most 64 TCP connections wait to authenticate; a new one closes the oldest, and `GET /metrics` counts it ([daemon throttling](../docs/core/security-model.md#daemon-throttling)). Missing: the same bound on HTTP connections, a config key, a per-connection request rate, and a cap on authenticated connections. |
+| Rate limiting | 🟡 Partial | At most 64 TCP connections wait to authenticate, and 64 HTTP connections that have not made an authenticated request; on each listener a new one closes the oldest, and `GET /metrics` counts it per listener ([daemon throttling](../docs/core/security-model.md#daemon-throttling)). Missing: a config key, a per-connection request rate, and a cap on authenticated connections. |
 
 ## CLI (koteli)
 

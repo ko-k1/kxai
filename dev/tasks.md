@@ -28,6 +28,12 @@ None.
 
 ### I-010 HTTP connection bound (in progress)
 
+#### T-097: I-010 S2 — a flood of idle HTTP connections cannot exhaust the daemon
+- **Status**: ✅ done | **Priority**: high | **Area**: kotelid/docs
+- **Desc**: the HTTP listener keeps at most 64 connections that have not made an authenticated request and closes the oldest at the cap; the connection metrics gain a `listener` label. Plan: `.agents/plans/2026-11-11-http-waiting-connections.md`.
+- **Acceptance passed** (2026-11-11, live flood, 62,846 opened in 20 s; gate passed): under `ulimit -n 256` and 300 idle HTTP connections, an authenticated `GET /api/status` and `koteli-cli status` answer, the daemon's descriptors stay bounded, and `/metrics` counts HTTP evictions.
+  Also seen: dashboard login and page answered in about 2 ms, an event stream opened before the flood stayed open, 77–79 descriptors, no `Too many open files`.
+
 #### T-096: I-010 S1 — measure whether the HTTP listener closes idle connections
 - **Status**: ✅ done | **Priority**: high | **Area**: kotelid/docs
 - **Desc**: hold idle, never-requesting connections against `kotelid`'s HTTP listener under `ulimit -n 256`, as I-005 did for TCP, and record in the daemon throttling design's Unknowns whether and when hyper closes them, the daemon's descriptor count, and whether an authenticated request still answers.
