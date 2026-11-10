@@ -15,10 +15,12 @@ use koteli_core::scheduler::Scheduler;
 use koteli_core::validation::{ChangeCheck, ValidationPipeline};
 use koteli_core::workflow::WorkflowDriver;
 use koteli_infrastructure::checkpoint_store::FileCheckpointStore;
+use koteli_infrastructure::event_journal::FileEventJournal;
 use koteli_infrastructure::execution_store::{FileExecutionStore, project_runtime_dir};
 use koteli_infrastructure::model::provider;
 use koteli_infrastructure::process::{AgentShellMode, OciSandboxRunner};
 use koteli_infrastructure::repository::{FilesystemRepository, InMemoryRepository};
+use koteli_infrastructure::secret_mask::SecretMasker;
 use koteli_infrastructure::task_record_store::FileTaskRecordStore;
 use koteli_infrastructure::tools::{AgentIgnorePolicy, AgentIgnoreRepository};
 use koteli_infrastructure::undo_journal::FileUndoJournal;
@@ -52,6 +54,9 @@ pub struct DaemonRuntime {
     runtime_task: Option<JoinHandle<()>>,
     /// Each distinct code graph, closed at shutdown so no parse outlives it.
     code_graphs: Vec<CodeGraphService>,
+    /// The durable event journal, closed at shutdown so its lock is free
+    /// for the next daemon.
+    event_journal: Option<Arc<FileEventJournal>>,
 }
 
 impl DaemonRuntime {
@@ -72,10 +77,17 @@ impl DaemonRuntime {
         if let Err(error) = self.application.shutdown().await {
             runtime_task.abort();
             let _ = runtime_task.await;
+            if let Some(journal) = &self.event_journal {
+                journal.close();
+            }
             return Err(DaemonRuntimeShutdownError::Request(error.to_string()));
         }
 
-        match tokio::time::timeout(Duration::from_secs(5), &mut runtime_task).await {
+        let stopped = tokio::time::timeout(Duration::from_secs(5), &mut runtime_task).await;
+        if let Some(journal) = &self.event_journal {
+            journal.close();
+        }
+        match stopped {
             Ok(join) => join.map_err(DaemonRuntimeShutdownError::Join),
             Err(_) => {
                 runtime_task.abort();
@@ -97,6 +109,9 @@ impl Drop for DaemonRuntime {
         self.close_code_graphs();
         if let Some(task) = &self.runtime_task {
             task.abort();
+        }
+        if let Some(journal) = &self.event_journal {
+            journal.close();
         }
     }
 }
@@ -123,6 +138,48 @@ pub enum DaemonBootstrapError {
     RuntimeInstall(#[from] RuntimeInstallError),
     #[error("failed to set up image generation: {0}")]
     ImageGeneration(String),
+    #[error("failed to open the event journal: {0}")]
+    EventJournal(#[from] koteli_infrastructure::event_journal::FileEventJournalError),
+}
+
+/// The daemon's event bus: journaled to files under the runtime home when
+/// the daemon binary set one (I-003), else in memory; secrets masked either
+/// way ([durable journal](../../../../docs/core/event-system.md#durable-journal-design)).
+fn event_bus(
+    config: &ResolvedDaemonConfig,
+) -> Result<(EventBus, Option<Arc<FileEventJournal>>), DaemonBootstrapError> {
+    let (bus, journal) = match &config.execution_home {
+        Some(home) => {
+            let dir = FileEventJournal::dir_for_project(home, &config.project_root);
+            let journal = Arc::new(FileEventJournal::open(&dir, config.events)?);
+            info!(dir = %dir.display(), "event journal opened");
+            (EventBus::with_journal(journal.clone()), Some(journal))
+        }
+        None => (EventBus::new(), None),
+    };
+    let masker = SecretMasker::new(known_secrets(config));
+    Ok((
+        bus.with_record_mask(Arc::new(move |record| masker.mask_record(record))),
+        journal,
+    ))
+}
+
+/// The API keys this daemon is configured with, to mask by exact value.
+fn known_secrets(config: &ResolvedDaemonConfig) -> Vec<String> {
+    let mut keys: Vec<String> = [
+        config.llm_api_key.clone(),
+        provider::resolve_api_key(&config.llm_provider, config.llm_api_key.clone()),
+        std::env::var("KOTELI_LLM_API_KEY").ok(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    keys.extend(
+        koteli_infrastructure::agent_profiles::load_user_agent_profiles()
+            .values()
+            .filter_map(|profile| provider::resolve_api_key_reference(&profile.api_key)),
+    );
+    keys
 }
 
 pub async fn bootstrap_daemon_runtime(
@@ -140,7 +197,8 @@ pub async fn bootstrap_daemon_runtime(
                 .map_err(DaemonBootstrapError::ImageGeneration)
         })
         .transpose()?;
-    let event_bus = Arc::new(EventBus::new());
+    let (event_bus, event_journal) = event_bus(config)?;
+    let event_bus = Arc::new(event_bus);
     let scheduler = Arc::new(RwLock::new(Scheduler::new(config.workers)));
 
     let configured_model = config
@@ -420,6 +478,7 @@ pub async fn bootstrap_daemon_runtime(
         application,
         runtime_task: Some(runtime_task),
         code_graphs,
+        event_journal,
     })
 }
 

@@ -18,13 +18,25 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None. No Initiative is active.
+None. I-003 waits on S2 feedback.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### T-083 onward: I-003 durable event journal, done slices
+
+#### T-084: I-003 S2 — events survive a daemon restart
+- **Status**: ✅ done | **Priority**: high | **Area**: core/infrastructure/application/docs
+- **Desc**: `FileEventJournal` (JSON Lines segments under the project's runtime directory, memory as a 4096-record cache, cursor continuity, batched sync, rotation, age/size pruning, a lock) becomes `kotelid`'s journal; `EventBus` masks known secret shapes before append and broadcast; `[events]` config. Plan: `.agents/plans/2026-11-10-file-event-journal.md`.
+- **Acceptance passed**: unit tests, three hand mutants, and a live restart through a scratch daemon (see the plan's progress log).
+
+#### T-083: I-003 S1 — a durable event journal design, accepted
+- **Status**: ✅ done | **Priority**: high | **Area**: docs
+- **Desc**: Research the event journal and write its durable design in `docs/core/event-system.md`: evidence (wiring, readers, measured volume, sensitive content), options, a recommended shape, constraints, unknowns, and the decisions to accept. No production code.
+- **Acceptance passed**: the user accepted the revised design on 2026-11-10.
 
 ### T-081 to T-082: I-002 complexity-scored model tiers (closed 2026-11-10, feedback: approved)
 

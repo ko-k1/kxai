@@ -12,11 +12,16 @@ use tokio::sync::broadcast;
 const CHANNEL_CAPACITY: usize = 256;
 const DEFAULT_JOURNAL_RETENTION: usize = 4096;
 
+/// A change applied to every record before it is journaled or broadcast,
+/// such as masking secrets.
+pub type RecordMask = Arc<dyn Fn(&mut EventRecord) + Send + Sync>;
+
 #[derive(Clone)]
 pub struct EventBus {
     tx: broadcast::Sender<Event>,
     notification_tx: broadcast::Sender<EventNotification>,
     journal: Arc<dyn EventJournal>,
+    mask: Option<RecordMask>,
 }
 
 #[derive(Debug, Clone)]
@@ -257,7 +262,17 @@ impl EventBus {
             tx,
             notification_tx,
             journal,
+            mask: None,
         }
+    }
+
+    /// Apply `mask` to every record before it is journaled or broadcast.
+    ///
+    /// WHY before both: the journal's replay and a live subscriber must see
+    /// the same record, or a reconnect would show what the live view hid.
+    pub fn with_record_mask(mut self, mask: RecordMask) -> Self {
+        self.mask = Some(mask);
+        self
     }
 
     pub fn subscribe_notifications(&self) -> broadcast::Receiver<EventNotification> {
@@ -278,14 +293,17 @@ impl EventBus {
         reasoning: Option<String>,
         parent_id: Option<EventId>,
     ) -> Result<(), SystemError> {
-        let record = EventRecord {
+        let mut record = EventRecord {
             id: EventId::new(),
             timestamp: Utc::now(),
             agent_id,
-            event: event.clone(),
+            event,
             reasoning,
             parent_id,
         };
+        if let Some(mask) = &self.mask {
+            mask(&mut record);
+        }
 
         let cursor = self
             .journal
@@ -293,7 +311,7 @@ impl EventBus {
             .await
             .map_err(|error| SystemError::Internal(error.to_string()))?;
 
-        let _ = self.tx.send(event);
+        let _ = self.tx.send(record.event.clone());
         let _ = self
             .notification_tx
             .send(EventNotification { cursor, record });
@@ -331,6 +349,51 @@ mod tests {
     use koteli_shared::id::TaskId;
 
     use super::*;
+
+    #[tokio::test]
+    async fn a_record_mask_applies_to_the_journal_and_every_broadcast() {
+        let bus = EventBus::new().with_record_mask(Arc::new(|record: &mut EventRecord| {
+            if let Some(reasoning) = &mut record.reasoning {
+                *reasoning = reasoning.replace("secret", "[masked]");
+            }
+            if let Event::AgentNodeOutput { summary, .. } = &mut record.event {
+                *summary = summary.replace("secret", "[masked]");
+            }
+        }));
+        let mut events = bus.subscribe(EventFilter::All);
+        let mut notifications = bus.subscribe_notifications();
+        let task_id = TaskId::new();
+        let agent_id = AgentId::new();
+
+        bus.publish(
+            Event::AgentNodeOutput {
+                id: agent_id,
+                task_id,
+                summary: "the secret is here".into(),
+            },
+            None,
+            Some("a secret thought".into()),
+            None,
+        )
+        .await
+        .unwrap();
+
+        let masked = |event: &Event| match event {
+            Event::AgentNodeOutput { summary, .. } => summary.clone(),
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(
+            masked(&events.recv().await.unwrap()),
+            "the [masked] is here"
+        );
+        let notification = notifications.recv().await.unwrap();
+        assert_eq!(
+            notification.record.reasoning.as_deref(),
+            Some("a [masked] thought")
+        );
+        let journaled = bus.replay(EventCursor::START).await.unwrap().records;
+        assert_eq!(masked(&journaled[0].event), "the [masked] is here");
+    }
 
     #[tokio::test]
     async fn publish_without_event_subscribers_still_sends_notifications() {

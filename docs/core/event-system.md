@@ -9,8 +9,9 @@ reading_order: 4
 
 # Event system
 
-Status: **Current single-process observation behavior; durable and distributed
-streams are Future** as of 2026-11-05.
+Status: **Current single-process observation behavior with a durable file
+journal under `kotelid` ([durable journal](#durable-journal)); distributed
+streams are Future** as of 2026-11-10.
 
 ## Contract
 
@@ -21,9 +22,11 @@ disconnected event consumer cannot determine a task transition.
 Publishing performs these steps in order:
 
 1. create an `EventRecord`;
-2. append it to the configured `EventJournal`;
-3. broadcast the plain `Event` to filtered in-process observers;
-4. broadcast the cursor-bearing `EventNotification` used by daemon
+2. apply the bus's record mask, if one is set (`kotelid` masks known secret
+   shapes, [durable journal](#durable-journal));
+3. append it to the configured `EventJournal`;
+4. broadcast the plain `Event` to filtered in-process observers;
+5. broadcast the cursor-bearing `EventNotification` used by daemon
    subscriptions.
 
 A journal append error makes `publish` fail. Having no live receivers is not
@@ -103,9 +106,56 @@ configured retention. Replay returns:
 - `HistoryGap` when the requested cursor predates retained history;
 - `CursorAhead` when the request is beyond the next cursor.
 
-The journal is volatile. It is not event sourcing for state reconstruction,
-an audit log, a rollback log, a durable queue, or an exactly/at-least-once
-delivery guarantee.
+`InMemoryEventJournal` is volatile; tests and an embedded daemon without a
+runtime home use it. `kotelid` uses the durable journal below. Neither is
+event sourcing for state reconstruction, an audit log, a rollback log, a
+durable queue, or an exactly/at-least-once delivery guarantee.
+
+## Durable journal
+
+**Current** since 2026-11-10 (I-003 S2). `kotelid` journals events with
+`koteli_infrastructure::event_journal::FileEventJournal` under
+`~/.koteli/runtime/<project-hash>/events/`; memory caches the newest 4096
+records.
+
+- **Format.** One line per record, `{"v":1,"cursor":<u64>,"record":<EventRecord>}`,
+  in `events-<first cursor, 20 digits>.jsonl`. A new segment starts when the
+  daemon starts, past 8 MiB, and at local midnight. Writes are buffered, then
+  flushed and synced at most every 200 ms, so a crash loses at most that
+  window.
+- **Restart.** At open the journal drops a torn last line, continues from the
+  cursor after the last record, and deletes segments past retention. A
+  client's cursor from before the restart still replays, and `koteli-cli
+  trace` and `log` show a task from before the restart.
+- **Reading back.** Replay and the task and agent lookups read the cache
+  first and the segments for older cursors. Replay from the segments returns
+  at most 4096 records at a time; a subscription still behind the journal,
+  with nothing live buffered, reads the next chunk. A line whose event this
+  daemon cannot decode replays as `Tick` with its id and timestamp, so
+  cursors stay contiguous. A cursor older than the oldest kept segment is a
+  `HistoryGap`.
+- **Failures.** A failed write fails the publish without consuming the
+  cursor, and is logged and counted (`FileEventJournal::failed_appends`). A
+  journal that cannot be opened, or that another daemon holds (its
+  `journal.lock` names the PID), stops `kotelid` from starting. Shutdown
+  closes the journal: it syncs, releases the lock, and refuses later appends.
+- **Retention.** `[events] max_age_days` (7) and `max_bytes` (256 MiB per
+  project) ([configuration](../architecture/configuration.md)).
+- **Content and hardening.** Events keep full content: conversation text,
+  tool arguments and results, reasoning, and streamed reasoning deltas.
+  Before a record is journaled or broadcast, `SecretMasker` replaces the
+  configured provider API keys (the daemon's and every agent profile's, by
+  exact value, 8 characters or longer) and common shapes (`sk-`, `ghp_` and
+  its siblings, `github_pat_`, Slack `xox?-`, `AKIA…`, bearer tokens, PEM
+  private keys) with `[masked: <kind>]`, so live clients, replay, and the
+  file see the same record. On Unix the directory is 0700 and its files
+  0600; on Windows they inherit the user profile's permissions.
+
+Limits: masking misses secrets in shapes it does not know, and personal
+data, so the files are as private as the checkpoints and must not be shared;
+a task or agent whose first event left the cache is looked up by scanning
+every segment; failed appends are not on `GET /metrics` yet; a slow disk
+slows `publish`.
 
 ## In-process filters
 
@@ -172,11 +222,138 @@ event names it does not handle.
 
 Not implemented:
 
-- durable journal recovery after process restart;
+- a durable journal shared by several processes or hosts;
 - consumer groups or distributed stream ownership;
 - exactly-once or at-least-once durable delivery;
 - using the event journal to reconstruct runtime state or repository history;
 - a separate version on every event variant.
+
+## Durable journal design
+
+**Accepted by the user 2026-11-10 (I-003 S1) and built in S2 as the
+[durable journal](#durable-journal); kept as the design record.** It keeps events across a daemon restart behind the existing
+`EventJournal` port, so `koteli-cli trace`, `koteli-cli log`, and a
+reconnecting client's replay still reach a task's story after a restart.
+
+### Evidence
+
+- `kotelid` builds its bus with `EventBus::new()`
+  (`crates/application/src/daemon/bootstrap.rs`), an `InMemoryEventJournal`
+  of 4096 records; nothing reads events from disk.
+- Consumers of history: daemon subscriptions replay by cursor; `trace` and
+  `log` subscribe from the start and print the retained records of one task;
+  `EventService::task_history` reads `events_for_task` after a delegation
+  ends. All of them lose everything at a restart; task records, checkpoints,
+  and the usage log already survive one under
+  `~/.koteli/runtime/<project-hash>/`.
+- Volume, measured 2026-11-10 against the stub model through a scratch
+  daemon: a one-file task published 19 task-related events (13 KB as JSON
+  records), an eight-file task 33 (24 KB). About 0.7 KB per event; the
+  largest were `LLMCallCompleted` (its context manifest: labels, roles,
+  trust, hashes, token counts, no message text) and `AgentNodeMessage`.
+  At 4096 records the in-memory journal holds roughly 120–200 such tasks.
+- Content: `AgentNodeMessage.content` is a worker's conversation (task
+  prompt, model turns, human messages); `AgentNodeToolCall` carries tool
+  arguments and results; `AIThinkToken` carries reasoning deltas, one event
+  per streamed chunk; `EventRecord.reasoning` is free text. Any of these can
+  hold file contents a worker read, which may include secrets or personal
+  data. Checkpoints already store a conversation on disk, but only until the
+  task ends; a journal would keep it for the retention period.
+- `publish` fails when the journal append fails ([contract](#contract)), and
+  `EventCursor` is a process-local counter starting at zero.
+- Nothing masks secrets in events today; `SecretString` hides provider keys
+  only from `Debug` and `Display` in the provider code.
+
+### Options
+
+| Option | For | Against |
+|---|---|---|
+| A. Append-only JSON Lines segments under `~/.koteli/runtime/<project-hash>/events/` | No new dependency; matches `usage.jsonl` and the task records; readable with standard tools; a torn last line is easy to drop | Per-task lookup scans segments; retention deletes whole segments |
+| B. An embedded database (SQLite or redb) | Indexed task and agent lookups; transactions | A new production dependency (ask-first); a binary file; more failure modes on Windows and network drives |
+| C. Write the in-memory journal out at shutdown | Smallest change | Lost on a crash, which is when history matters most |
+
+### Recommended shape (option A)
+
+Direction set by the user on 2026-11-10: storage replaces the in-memory
+journal, and it keeps full content, hardened.
+
+1. **The file is the journal.** A `FileEventJournal` in
+   `koteli-infrastructure` implements `EventJournal` and is what `kotelid`
+   gives `EventBus::with_journal`. `append` writes the record to the
+   current segment and assigns its cursor; memory holds only a read cache of
+   the newest records (4096, today's bound) for live replay. Because
+   `publish` fails when the append fails ([contract](#contract)), a disk
+   error now means the event is neither stored nor broadcast: the writer
+   logs it, counts it on `GET /metrics`, and retries on the next append.
+2. **Format.** One line per record: `{"v":1,"cursor":<u64>,"record":<EventRecord>}`.
+   Files are `events-<first cursor>.jsonl`, rotated at 8 MiB or at local
+   midnight. Appends go to a buffered writer that is flushed and synced in
+   batches, at most every 200 ms, so a crash loses at most that window.
+3. **Cursor continuity.** At start the journal reads the newest segment's
+   last cursor and continues from the next one, so a client's cursor from
+   before the restart still replays. A store that cannot be opened stops
+   `kotelid` from starting, with the path and the reason.
+4. **Reading back.** `replay`, `events_for_task`, and `events_for_agent`
+   read the cache first and the segments for older cursors, so a gap
+   happens only past retention. A line that does not parse (a torn last
+   line, or a variant from a newer daemon) is skipped and counted, as the
+   typed client does ([versioning](#versioning)).
+5. **Retention.** Whole segments are deleted at start and at each rotation
+   when older than `max_age_days` or past `max_bytes` per project, oldest
+   first. Proposed defaults: 7 days and 256 MiB, under a new `[events]`
+   table in `koteli.toml` (a config key, so compatibility rules apply).
+6. **Full content, hardened.** Every event is kept as memory holds it,
+   `AIThinkToken` deltas, message text, tool arguments and results, and
+   `reasoning` included. Hardening:
+   - before a record is appended, known secret shapes are masked in every
+     string field: the configured provider API keys by exact value, common
+     key prefixes (`sk-`, `ghp_`, `github_pat_`, `xox`, `AKIA`), bearer
+     tokens, and PEM private-key blocks, each replaced by
+     `[masked: <kind>]`. Masking happens in `append`, so the cache, the file,
+     and every client see the same record;
+   - the events directory is created owner-only (0700, files 0600) on Unix;
+     on Windows it inherits the user profile's ACL, which is owner-only by
+     default;
+   - retention bounds how long content stays on disk.
+7. **One writer per project.** The journal takes an exclusive lock file in
+   the events directory; a second daemon on the same project fails to start
+   with the lock holder's PID.
+
+### Constraints
+
+- The on-disk line is a persisted schema: versioned (`v`), additive changes
+  only, and an older daemon skips what it cannot read
+  ([compatibility](../../.agents/rules/compatibility.md)).
+- Masking reduces, not removes, exposure: a secret in a shape the patterns do
+  not know, and personal data, reach the file. The file must be treated
+  like the checkpoints: private to the user, never committed or shared.
+- `kotelid` runs on Linux and Windows: rotation and deletion must not depend
+  on deleting an open file.
+- A slow or failing disk now affects event delivery, not only history.
+
+### Unknowns
+
+- Volume with real models: reasoning streams (one `AIThinkToken` per chunk),
+  long conversations, and tool output make events larger and more numerous
+  than the stub's; the size defaults should be checked against a real day's
+  run.
+- Append latency on the publish path with batched syncs, and whether the
+  read cache needs to be larger than 4096 once the file holds history.
+- Whether chat-turn events (session-level, no task) need their own reader.
+- Encryption at rest was not chosen: it needs key management, and an
+  attacker who can read the user's files can usually read the key too.
+
+### Decisions (accepted 2026-11-10)
+
+1. Option A (JSON Lines segments, no new dependency), with the file as the
+   journal and memory as a read cache.
+2. Retention by both age and size, at 7 days and 256 MiB.
+3. Full content kept, with masking of known secret shapes, owner-only files,
+   and retention as the hardening.
+4. Batched syncs, at most 200 ms of events lost to a crash; a disk error
+   fails the publish, as the contract already says.
+5. A store that cannot be opened, or is locked by another daemon, stops
+   `kotelid` from starting.
 
 ## Related documents
 

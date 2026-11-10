@@ -124,6 +124,13 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Events survive a daemon restart**: `kotelid` journals events as JSON Lines segments under
+  `~/.koteli/runtime/<project-hash>/events/` (memory caches the newest 4096), so `koteli-cli trace`
+  and `log` show tasks from before a restart and a reconnecting client's cursor still replays. Known
+  secret shapes and the configured API keys are masked as `[masked: <kind>]` before an event is
+  stored or sent to any client; files are owner-only. New `[events] max_age_days` (7) and
+  `max_bytes` (256 MiB) in `koteli.toml`. A journal another daemon holds, or that cannot be opened,
+  stops `kotelid` from starting; a failed write now fails the publish.
 - **A task runs on the model of its complexity tier**: optional `fast`, `balanced`, and `powerful`
   profiles in `agents.toml` run delegated tasks whose complexity score selects that tier, with the
   task profile's prompt and tools. A declared `low-risk`/`elevated-risk`/`high-risk` profile wins
