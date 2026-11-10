@@ -18,7 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### T-089 onward: I-006 stable snapshot reads
+
+#### T-089: I-006 S1 — a stable snapshot read design, accepted
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: docs
+- **Desc**: Research a task worker's read path, the `reads_unchanged` commit check, impact notices, and resume, and write a stable-snapshot-read design in `docs/core/consistency-model.md`: evidence, options, a recommended shape, constraints, unknowns, and the decisions to accept. No production code.
 
 ## Backlog
 

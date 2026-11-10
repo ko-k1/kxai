@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-006
-- **Status**: proposed (2026-11-10)
+- **Status**: approved (2026-11-10)
 - **Outcome**: a design, accepted by the user, for stable snapshot reads in task workers: what a worker's reads are pinned to (the base at attempt start, per file at first read, or a project-wide version), how that fits the impact notices that today tell a running worker to re-read, what a resumed worker reads, and what it costs in memory and disk. Then a first slice in which a task worker keeps reading the version it started from while another task commits to that file, so a stale read is prevented rather than caught at commit and retried.
 - **Why now**: no Design or Not Yet Documented gap is actionable (skipped candidates below), so the next class is Partial. Among Partial rows, file-level snapshot isolation enables the most: [consistency model](../docs/core/consistency-model.md#current-limits) names stable snapshot reads as the missing base for automatic rebase, consistency levels, and later semantic locking, and its absence is an integrity gap. Uncached reads fall through to the live base, so a worker can reason over a mix of versions, and the `reads_unchanged` check finds that only at commit, after the model run is spent. The runner-up, the audit trail's tool-level decision points, has direct security value but unblocks nothing else.
 - **Source gaps**: [File-level snapshot isolation](gaps.md#consistency-model-aspirational-docscoreconsistency-modelmd); owning page [consistency model](../docs/core/consistency-model.md#future-design), which lists stable snapshot reads as Future with no design.
@@ -45,7 +45,7 @@ connections) stay in the
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | `docs/core/consistency-model.md` holds a stable-snapshot-read design with evidence, options, constraints, and unknowns, and you accept it. | to create | pending |
+| S1 | `docs/core/consistency-model.md` holds a stable-snapshot-read design with evidence, options, constraints, and unknowns, and you accept it. | T-089 | in_progress |
 | S2 | A scratch daemon running two tasks, one committing to a file the other already read, shows the second task reading its pinned version and committing without a `reads_unchanged` failure for that file. | to create | pending |
 
 ## Deferred
