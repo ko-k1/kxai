@@ -14,6 +14,7 @@ use crate::auth::{AuthToken, AuthTokenFile};
 use crate::config::Cli;
 use crate::endpoint::{EndpointFiles, build_daemon_endpoint};
 use crate::handler::handle_connection;
+use crate::waiting::{DEFAULT_WAITING_CONNECTIONS, WaitingConnections};
 
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
     let project_root = std::env::current_dir().context("failed to determine current directory")?;
@@ -57,17 +58,21 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     };
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    // One set: the TCP listener fills it, `GET /metrics` reports it.
+    let waiting = WaitingConnections::new(DEFAULT_WAITING_CONNECTIONS);
     let mut tcp_server = tokio::spawn(serve_tcp(
         tcp_listener,
         application.clone(),
         token.clone(),
         shutdown_rx.clone(),
+        waiting.clone(),
     ));
-    let mut http_server = tokio::spawn(crate::http::serve_http(
+    let mut http_server = tokio::spawn(crate::http::serve_http_with(
         http_listener,
         application,
         token,
         shutdown_rx,
+        waiting,
     ));
 
     enum FirstExit {
@@ -159,6 +164,7 @@ pub(crate) async fn serve_tcp(
     application: Arc<DaemonApplication>,
     token: AuthToken,
     mut shutdown: watch::Receiver<bool>,
+    waiting: Arc<WaitingConnections>,
 ) -> std::io::Result<()> {
     let mut connections = JoinSet::new();
     let result = loop {
@@ -177,6 +183,7 @@ pub(crate) async fn serve_tcp(
                             application.clone(),
                             token.clone(),
                             shutdown.clone(),
+                            waiting.admit(),
                         ));
                     }
                     Err(error) => {
@@ -336,6 +343,7 @@ mod tests {
             application.clone(),
             test_support::token(),
             shutdown_rx,
+            WaitingConnections::new(DEFAULT_WAITING_CONNECTIONS),
         ));
         let mut client = TcpStream::connect(address).await.unwrap();
         test_support::authenticate(&mut client).await;

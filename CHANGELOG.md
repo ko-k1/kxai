@@ -124,6 +124,11 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **A flood of local connections can no longer exhaust the daemon**: `kotelid` keeps at most 64 TCP
+  connections waiting to authenticate and closes the oldest when a new one arrives; authenticated
+  connections are never closed. Before, 300 idle connections under a 256-file limit made the daemon
+  unreachable and left its agents without file descriptors. `GET /metrics` adds
+  `koteli_connections_waiting` and `koteli_connections_evicted_total`. No wire change.
 - **An audit trail of security decisions**: denials and the allows a human gives are journaled as a
   new `SecurityDecision` event (outcome, point, who decided, task, agent or chat session, subject,
   action, reason; never file content or tool arguments): out-of-scope and out-of-grant writes,
