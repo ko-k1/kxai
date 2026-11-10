@@ -413,8 +413,18 @@ authenticated client may do.
 
 ### Unknowns
 
-- Whether hyper closes an idle HTTP connection that never sends a request,
-  and after how long; that decides how urgent the HTTP slice is.
+- Whether hyper closes an idle HTTP connection that never sends a request:
+  **measured 2026-11-11 (I-010 S1), it does not.** `axum::serve` (axum
+  0.8.9, hyper 1.11) sets no header-read timeout, so five connections that
+  sent nothing were all still open after 120 s (the TCP listener closed its
+  five at the 10 s deadline). Under `ulimit -n 256`, a debug `kotelid` and
+  300 held idle connections to the HTTP port: the daemon reached 256
+  descriptors within 4 s; an authenticated `GET /api/status` timed out (5 s)
+  and `koteli-cli status` failed with exit 3 at every sample for the 20 s
+  held; the TCP listener logged `TCP accept failed … Too many open files`
+  17 times. Both answered again (200, exit 0, 12 descriptors) a second after
+  the flood closed. So the HTTP listener is the open route to the exhaustion
+  the TCP bound closed, and it takes the TCP clients down with it.
 - How fast a local flood must connect to crowd out a real client under A;
   the slice should measure it against the 256-descriptor case above.
 - Whether 64 suits a machine running several TUIs and GUIs at once; each

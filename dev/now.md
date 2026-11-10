@@ -34,7 +34,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The design's Unknowns record whether and when the HTTP listener closes a connection that never sends a request, measured with the I-005 flood under `ulimit -n 256`, with the daemon's descriptor count and `status` latency. | T-096 | in_progress |
+| S1 | The design's Unknowns record whether and when the HTTP listener closes a connection that never sends a request, measured with the I-005 flood under `ulimit -n 256`, with the daemon's descriptor count and `status` latency. | T-096 | done |
 | S2 | Under the same flood against `:42138`, an authenticated `GET /api/status` and the dashboard keep answering, the daemon holds a bounded number of descriptors, and `GET /metrics` counts the HTTP evictions. | to create | pending |
 
 ## Deferred

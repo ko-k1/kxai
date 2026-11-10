@@ -18,16 +18,20 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-096: I-010 S1 — measure whether the HTTP listener closes idle connections
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: kotelid/docs
-- **Desc**: hold idle, never-requesting connections against `kotelid`'s HTTP listener under `ulimit -n 256`, as I-005 did for TCP, and record in the daemon throttling design's Unknowns whether and when hyper closes them, the daemon's descriptor count, and whether an authenticated request still answers.
-- **Acceptance**: the design's Unknowns hold the measured answer, with the commands and numbers.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-010 HTTP connection bound (in progress)
+
+#### T-096: I-010 S1 — measure whether the HTTP listener closes idle connections
+- **Status**: ✅ done | **Priority**: high | **Area**: kotelid/docs
+- **Desc**: hold idle, never-requesting connections against `kotelid`'s HTTP listener under `ulimit -n 256`, as I-005 did for TCP, and record in the daemon throttling design's Unknowns whether and when hyper closes them, the daemon's descriptor count, and whether an authenticated request still answers.
+- **Acceptance passed** (2026-11-11, measured live, recorded in the design's Unknowns): hyper keeps idle HTTP connections open (0/5 closed in 120 s); 300 held ones exhausted a 256-descriptor daemon in 4 s, timing out authenticated HTTP requests and failing `koteli-cli status` (exit 3) until the flood closed.
 
 ### I-009 chat undo pins (closed 2026-11-10, feedback: accepted)
 
