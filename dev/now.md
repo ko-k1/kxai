@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-005
-- **Status**: proposed (2026-11-10)
+- **Status**: approved (2026-11-10)
 - **Outcome**: a design, accepted by the user, for throttling at the daemon's TCP and HTTP boundaries: what is limited (connections waiting to authenticate, open connections per listener, request rate per authenticated connection or per method), what a limited client sees, where limits are configured, and how they show on `GET /metrics`. Then a first slice that builds the limit the design ranks first, so a flood of local connections cannot exhaust the daemon.
 - **Why now**: no Design-class gap is actionable (skipped candidates below), so the next class is Not Yet Documented. Of its three rows only rate limiting has a boundary and a present risk: `serve_tcp` spawns a task for every accepted connection with no cap, and HTTP has none either. The token boundary itself is already hardened (one answer and a deadline for an unauthenticated peer, a constant-time comparison, a random token), so the gap is resource exhaustion, not guessing. Domain resource limits need a domain model that does not exist, and priority scoring has no consumer: every delegated task is submitted at priority 100.
 - **Source gaps**: [Rate limiting](gaps.md#daemon-kotelid); owning page [security model](../docs/core/security-model.md#scope-and-trust-assumptions) (the daemon-client boundary), which names no limit.
@@ -46,7 +46,7 @@ audit-trail row.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The owning `docs/` page holds a throttling design with evidence, options, constraints, and unknowns, and you accept it. | to create | pending |
+| S1 | The owning `docs/` page holds a throttling design with evidence, options, constraints, and unknowns, and you accept it. | T-087 | in_progress |
 | S2 | A scratch daemon flooded with local connections past the limit still answers an authenticated `koteli-cli status`, and `GET /metrics` counts the refusals. | to create | pending |
 
 ## Deferred

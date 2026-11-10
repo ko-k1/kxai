@@ -18,7 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### T-087 onward: I-005 daemon throttling
+
+#### T-087: I-005 S1 — a daemon throttling design, accepted
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: docs
+- **Desc**: Research the daemon's TCP and HTTP connection handling and write a throttling design in `docs/core/security-model.md`: evidence (connection and request handling, a measured local flood, client behavior on refusal), options, a recommended shape, constraints, unknowns, and the decisions to accept. No production code.
 
 ## Backlog
 
