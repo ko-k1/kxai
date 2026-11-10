@@ -257,3 +257,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-10 | task | Closed I-006 stable snapshot reads on user feedback; deferred chat-turn pins stay in the consistency gaps row | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-10 | task | I-007 S1: chat-turn commits pin and send TaskStaleByChat; gate green, live check passed with a scenario stub; first ask raced the daemon start (wait for daemon.json) | used: live-check-delegation, plan-change, select-work, verify-change | helped: - | misled: - | changed: -
 - 2026-11-10 | task | I-007 closed: user accepted S1 (chat-turn commit pins) | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-10 | task | Proposed I-008 (audit tool-level points) after select-work found no actionable Design or Not Yet Documented gap; awaiting approval | used: select-work | helped: - | misled: - | changed: -
