@@ -1,6 +1,6 @@
 # Audit trail S2: security decisions are recorded and readable
 
-Status: in progress — 2026-11-10
+Status: complete — 2026-11-10
 
 Initiative I-004 Slice S2 ([now](../../dev/now.md)), task T-086. Design:
 [audit trail](../../docs/core/security-model.md#audit-trail-design),
@@ -91,3 +91,16 @@ them; after SIGTERM and restart it shows the same lines.
 ## Progress log
 
 - 2026-11-10 — drafted under I-004's approval and the accepted design.
+- 2026-11-10 — implemented. Deviation: the live check found that a worker's
+  out-of-scope write is refused by the `write_file`/`edit_file` scope check
+  before the `CapabilityEnforcer` sees it, so those tools record too
+  (`code_repository_tools_recorded`), as the same `capability` point; the
+  design's evidence table gained that row. `Action::Execute` maps to a new
+  `run` action. Decisions are not a state delta for the root (`classify`
+  returns none), so orchestration is unchanged. Live: a stub whose worker
+  also writes `src/outside.rs`; `ask --yes` merged and `audit` showed
+  `pre_allow` and `denied capability by policy: write src/outside.rs`; `ask`
+  without `--yes` showed `denied confirmation by human: deny
+  run_coding_task`; after SIGTERM and restart `audit --denied`, `audit
+  --task`, and `trace` showed the same; 4 `SecurityDecision` lines on disk.
+  Full gate passed (10 steps).

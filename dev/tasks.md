@@ -18,11 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### T-085 onward: I-004 durable audit trail
-
-#### T-086: I-004 S2 — security decisions are recorded and readable
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: shared/core/infrastructure/agents/application/client/cli/docs
-- **Desc**: `Event::SecurityDecision` published by repository capability checks, handed-off writes, child authority refusals, chat confirmations, pre-allowed turns, worker approvals, and the merge gate; `koteli-cli audit` lists them from the journal. Plan: `.agents/plans/2026-11-10-audit-trail-decisions.md`.
+None. I-004 waits on S2 feedback.
 
 ## Backlog
 
@@ -31,6 +27,11 @@ None.
 ## Completed
 
 ### T-085 onward: I-004 durable audit trail, done slices
+
+#### T-086: I-004 S2 — security decisions are recorded and readable
+- **Status**: ✅ done | **Priority**: high | **Area**: shared/core/infrastructure/agents/application/client/cli/docs
+- **Desc**: `Event::SecurityDecision` published by worker write-scope checks, repository capability checks, handed-off writes, child authority refusals, chat confirmations, pre-allowed turns, worker approvals, and the merge gate; `koteli-cli audit` lists them from the journal. Plan: `.agents/plans/2026-11-10-audit-trail-decisions.md`.
+- **Acceptance passed**: unit tests per point, the full gate, and a live scratch daemon whose `audit` showed an out-of-scope write denial and a declined confirmation before and after a restart (see the plan's progress log).
 
 #### T-085: I-004 S1 — a durable audit trail design, accepted
 - **Status**: ✅ done | **Priority**: high | **Area**: docs

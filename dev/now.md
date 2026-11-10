@@ -49,7 +49,7 @@ audit-trail row; replaying runtime state stays out of scope.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | `docs/core/security-model.md` holds an audit-trail design with evidence, options, constraints, and unknowns, and you accept it. | T-085 | done |
-| S2 | In a scratch daemon, a denied out-of-grant write and a declined destructive-tool call both appear in the audit trail with task, agent, resource, and reason, and still do after a restart. | T-086 | in_progress |
+| S2 | In a scratch daemon, a denied out-of-grant write and a declined destructive-tool call both appear in the audit trail with task, agent, resource, and reason, and still do after a restart. | T-086 | done |
 
 ## Deferred
 
