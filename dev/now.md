@@ -15,45 +15,48 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-008
-- **Status**: approved (2026-11-10; the user approved the additive `DecisionPoint` values and chose agent-supplied paths only for `project_path`)
-- **Outcome**: the three tool-level refusals the accepted [audit trail design](../docs/core/security-model.md#audit-trail-design) names but S2 left out are recorded as `SecurityDecision` events: a command the shell policy refuses (`shell_policy`), a value an operator command tool refuses (`command_value`), and an agent-supplied path the project path resolver refuses (`project_path`). An operator then sees every policy refusal of a task or chat session in `koteli-cli audit --denied`, not only the repository, handoff, authority, confirmation, approval, and merge-gate ones.
-- **Why now**: no Design or Not Yet Documented gap is actionable (skipped candidates below), so the next class is Partial. The audit trail's tool-level points have been the Partial runner-up twice. Their design is accepted, so the first slice needs no design round, and they close a security gap: today a refused shell command or command value leaves only the tool result, which `audit` cannot find. The I-007 consistency leftovers (chat-undo pins, outside edits) are narrower, and rebase has no design. The HTTP connection bound and merge conflict resolution unblock nothing more.
-- **Source gaps**: [Audit trail (security events)](gaps.md#security-model-aspirational-docscoresecurity-modelmd); owning page [security model](../docs/core/security-model.md#audit-trail-design), whose design says S2 built every point "except the tool-level points (`command_value`, `shell_policy`, `project_path`)".
-- **Scope**: three new lower-case `DecisionPoint` values (an additive wire and persisted change in `koteli-shared`, under the [compatibility](../.agents/rules/compatibility.md) rule); publishing from `CommandPolicy` (`crates/infrastructure/src/process.rs`), the operator command tool (`crates/infrastructure/src/tools/command_tool.rs`), and the agent-facing uses of `ProjectPathResolver`, through `koteli_core::audit::publish_decision` with whichever task, agent, or session the caller knows; the audit section of the security model and the gaps row.
-- **Non-goals**: the design's other open items (retention longer than the journal's, a per-task cap on repeated denials, tamper evidence, approver identity); recording allowed calls; changing what any policy allows.
-- **Decisions**: `project_path` records only refusals of paths an agent supplied to a tool, not the repository's internal resolutions (user, 2026-11-10). The design already decides that a record never holds a refused command value, shell command text, or tool arguments: the subject is the tool and argument name or program name, and the reason is the policy's text, masked like every record.
-- **First Vertical Slice**: S1, `shell_policy`.
-- **Plan**: S1 in [audit shell policy](../.agents/plans/2026-11-10-audit-shell-policy.md); S2 in [audit command value](../.agents/plans/2026-11-10-audit-command-value.md); S3 in [audit project path](../.agents/plans/2026-11-10-audit-project-path.md).
-- **Dependencies**: none; no new production dependency. The `DecisionPoint` addition needs your ask-first approval for a persisted schema, given with this Initiative.
-- **Verification**: per slice, a scratch `kotelid` (mock provider) where a worker or chat tool hits the refusal, then `koteli-cli audit --denied` output showing the record with its point, task or session, subject, and reason, and no refused value in it; focused `cargo test` for each publishing point; the full gate.
-- **Feedback checkpoint**: after S1, you check the `audit` output and whether the subject and reason say enough without the command text.
-- **Exit criteria**: all three points recorded and verified live, the audit section and gaps row updated, and feedback recorded.
-- **Skipped candidates**: spawn conditions (needs your call on using complexity, per the adaptive-orchestration policy; the gaps row's "no complexity scoring" is out of date since I-002); ordered plan steps (waits on evidence of long coupled chains); semantic conflict detection and semantic locking ([ADR-0003](../docs/adr/0003-semantic-locking.md) is deferred and authorizes nothing); deadlock detection (no locks); world versions, entities, cognitive transactions, evidence and causal graphs, semantic memory, interaction routing, MVCC rebase, and consistency levels (proposed designs with no bounded first slice); Domain Lead and Reviewer/Planner/Tester agents (no slice-level design); OpenTelemetry (a new production dependency); microVM sandbox, signed grants, MCP nodes, A2A, distributed log store, log-driven context, input messages and mailboxes, and ADR-0014's later phases (distributed or unplanned); domain resource limits (no domain model) and complex priority scoring (no consumer: every delegated task is still submitted at priority 100). Partial runners-up: the I-007 consistency leftovers, the HTTP connection bound, and merge conflict resolution.
+- **ID**: I-009
+- **Status**: proposed (2026-11-10)
+- **Outcome**: under `kotelid`, taking back a chat turn (`chat_agent.undo`, which the TUI's `/undo` calls) is treated like a chat turn's commit: running task workers keep reading the versions the undo replaced until their next model turn, and each worker that read a reverted file, or a file that depends on one, is told through the existing stale-read notice (`TaskStaleByChat`, `chat_stale` in `task status`).
+- **Why now**: no Design or Not Yet Documented gap is actionable (I-008's skipped candidates still hold; rechecked 2026-11-10), so the next class is Partial. Chat undo is the last daemon write that bypasses the stable snapshot reads I-006 and I-007 built: today an undo during a task worker's turn is read live mid-turn and only caught as a retry at the worker's commit, and nobody is told. Its design is the accepted pins-plus-notice of I-007, so the slice needs no design round. Runners-up: edits outside the daemon (need a file watcher, which would be a new production dependency), the HTTP connection bound (narrow, loopback only), validation in OCI (no design), resuming from execution snapshots (ADR-0014 later phase, unplanned), and merge conflict resolution (no design).
+- **Source gaps**: [File-level snapshot isolation](gaps.md#consistency-model-aspirational-docscoreconsistency-modelmd) ("Chat undo and outside edits are still read live"); owning page [consistency model](../docs/core/consistency-model.md#current-limits), which lists chat undo as uncovered.
+- **Scope**: the undo's commit (`crates/application/src/chat_undo.rs`, which opens its own `FilesystemRepository`) goes through the same `PinningRepository` and `ChatPins` a daemon turn uses (`crates/application/src/daemon/chat.rs`), so it pins and notifies exactly as a turn's commit does; the consistency model's limits, the gaps row, and CHANGELOG.
+- **Non-goals**: edits outside the daemon; `koteli-cli chat`'s in-process undo (no task workers share it); pins across a whole attempt; rebase; TUI/GUI task-detail rows for chat stale reads.
+- **Decisions to make**: the notice reuses `TaskStaleByChat` with `by_session` naming the conversation whose turn was taken back, so no wire or persisted schema changes (recommended); the alternative, a distinct undo variant or field, is an additive schema change that needs your ask-first approval.
+- **First Vertical Slice**: S1, chat undo pins and notifies.
+- **Dependencies**: none; no new production dependency.
+- **Verification**: a focused test where a running worker's turn holds its read across a chat undo and gets the notice, seen failing without the change; a scratch `kotelid` (stub model) where a task worker reads a file, a chat turn changes it and is taken back during the worker's run, and the journal shows `TaskStaleByChat` for the undo; the full gate.
+- **Feedback checkpoint**: after S1, you check `task status` for the task (its `chat_stale` line) and whether the notice says enough without saying it was an undo.
+- **Exit criteria**: S1 verified live, the consistency model and gaps row updated, feedback recorded.
+- **Skipped candidates**: as recorded for I-008 (spawn conditions need your call on complexity; ordered plan steps wait on evidence; semantic conflict detection, semantic locking, deadlock detection, the semantic-world family, Domain Lead and Reviewer/Planner/Tester agents, OpenTelemetry, microVM, signed grants, MCP nodes, A2A, the distributed log store, log-driven context, mailboxes and ADR-0014's later phases, domain resource limits, complex priority scoring), plus the Partial runners-up above.
 
 ## Queue
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | In a scratch daemon, a command the shell policy refuses appears in `koteli-cli audit --denied` as `shell_policy` with its task or session, the program or tool name, and the policy's reason, and the command text appears nowhere in the record. | T-092 | done |
-| S2 | A value an operator command tool refuses appears in `audit --denied` as `command_value` with the tool and argument name, never the value. | T-093 | done |
-| S3 | An agent-supplied path the resolver refuses (escapes the root, invalid) appears in `audit --denied` as `project_path` with the path and reason, and routine repository resolutions add no records. | T-094 | done |
+| S1 | Under `kotelid`, a chat undo during a task worker's run leaves the worker reading the replaced version for the rest of its model turn, and the journal and `task status` show `TaskStaleByChat` for each reverted file it read. | to create | pending |
 
 ## Deferred
 
-- The audit design's other open items: retention longer than the journal's (option B), a per-task cap on repeated denials, tamper evidence, and authenticated approver identity.
+- Edits outside the daemon (a file watcher), and the other items in the snapshot-isolation row.
 
 ## Last closed
 
-I-007 (chat-turn commits) closed 2026-11-10 on its exit criteria. S1 (T-091,
-a chat turn's commit under `kotelid` pins what it replaces into running task
-workers and sends the stale-read notice, `TaskStaleByChat`) verified live;
-the user chose pins plus an additive notice, and feedback 2026-11-10: the
-user accepted S1. Deferred: chat undo pins, TUI/GUI task-detail rows for
-chat stale reads, and the items I-006 left (pins across a whole attempt,
-rebase, rule SI) in the
-[Consistency Model](gaps.md#consistency-model-aspirational-docscoreconsistency-modelmd)
-snapshot-isolation row.
+I-008 (audit tool-level points) closed 2026-11-10 on its exit criteria. A
+daemon chat turn's refusals are now recorded as `SecurityDecision` events:
+a command the shell policy refuses (`shell_policy`, S1, T-092), a value an
+operator command tool refuses (`command_value`, S2, T-093), and an
+agent-supplied path a file tool or `bash` workdir refuses (`project_path`,
+S3, T-094). Each was verified live in a scratch `kotelid`, and the daemon's
+event replay that `koteli-cli audit` reads returned all three denials with
+their session, subject, and reason and no refused value; the CLI's text
+listing itself was not run live (unit-tested). Feedback 2026-11-10: the
+user said the records say enough without the values. Deferred: retention
+longer than the journal's, a per-task cap on repeated denials, tamper
+evidence, authenticated approver identity, and recording link escapes
+through file tools, in the
+[Audit trail](gaps.md#security-model-aspirational-docscoresecurity-modelmd)
+row.
 
 ## Overrides in force
 
