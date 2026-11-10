@@ -10,8 +10,8 @@ reading_order: 5
 # Security Model
 
 Status: **Current transactional workspace with risk-based confirmation and
-optional OCI shell isolation; a durable audit trail is a proposed Future
-design ([audit trail](#audit-trail-proposed-design))** as of 2026-11-10.
+optional OCI shell isolation; a durable audit trail is an accepted Future
+design ([audit trail](#audit-trail-design))** as of 2026-11-10.
 
 ## Scope and trust assumptions
 
@@ -296,7 +296,7 @@ remote models with sensitive code.
 
 Capability denials and important repository failures are traced, and runtime
 events provide operational history. There is not yet a durable audit record
-of security decisions (proposed: [audit trail](#audit-trail-proposed-design)),
+of security decisions (accepted design: [audit trail](#audit-trail-design)),
 and none is tamper-evident.
 
 Not currently implemented:
@@ -311,10 +311,9 @@ Not currently implemented:
 These are limits of the current implementation, not properties supplied by
 confirmation prompts or the content-addressed store.
 
-## Audit trail (proposed design)
+## Audit trail design
 
-**Future, proposed 2026-11-10 (I-004 S1); not accepted, nothing of it is
-built.** A durable record of the security decisions koteli makes, so an
+**Future, accepted by the user 2026-11-10 (I-004 S1); not built yet.** A durable record of the security decisions koteli makes, so an
 operator can answer "what was refused, what a human allowed, and why" for a
 task or a chat session, after a daemon restart too. It builds on the
 [durable journal](event-system.md#durable-journal) and does not change what
@@ -426,7 +425,7 @@ Other facts:
 - Whether chat-session decisions need a `session` filter on the
   subscription, or the client-side filter is enough.
 
-### Decisions for acceptance
+### Decisions (accepted 2026-11-10)
 
 1. Option A for S2, with B left for when longer retention is asked for.
 2. The recorded set in step 2: all denials and human-mediated allows, not

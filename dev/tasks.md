@@ -20,15 +20,22 @@ Task execution and history. Which capability to work on comes from
 
 ### T-085 onward: I-004 durable audit trail
 
-#### T-085: I-004 S1 — a durable audit trail design, accepted
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: docs
-- **Desc**: Research the security decision points and write the audit trail design in `docs/core/security-model.md`: evidence (decision points, how often each fires, what each knows, sensitive content), options, a recommended shape, constraints, unknowns, and the decisions to accept. No production code.
+#### T-086: I-004 S2 — security decisions are recorded and readable
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: shared/core/infrastructure/agents/application/client/cli/docs
+- **Desc**: `Event::SecurityDecision` published by repository capability checks, handed-off writes, child authority refusals, chat confirmations, pre-allowed turns, worker approvals, and the merge gate; `koteli-cli audit` lists them from the journal. Plan: `.agents/plans/2026-11-10-audit-trail-decisions.md`.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### T-085 onward: I-004 durable audit trail, done slices
+
+#### T-085: I-004 S1 — a durable audit trail design, accepted
+- **Status**: ✅ done | **Priority**: high | **Area**: docs
+- **Desc**: Research the security decision points and write the audit trail design in `docs/core/security-model.md`: evidence (decision points, how often each fires, what each knows, sensitive content), options, a recommended shape, constraints, unknowns, and the decisions to accept. No production code.
+- **Acceptance passed**: the user accepted all four decisions on 2026-11-10.
 
 ### T-083 to T-084: I-003 durable event journal (closed 2026-11-10, feedback: accepted)
 

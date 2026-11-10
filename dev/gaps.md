@@ -238,7 +238,7 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Sandbox (Firecracker microVM) | ⚪ Design | Not implemented. |
 | Capability-based agent permissions | 🟢 Done | `CapabilityEnforcer` wraps worker overlays, denies empty grants by default, and checks proposal actions according to task file scopes. |
 | Signed capability grants | ⚪ Design | Not implemented. |
-| Audit trail (security events) | ⚪ Design | Not implemented beyond EventBus log; proposed design in [audit trail](../docs/core/security-model.md#audit-trail-proposed-design), not accepted. |
+| Audit trail (security events) | ⚪ Design | Not implemented beyond EventBus log; accepted design in [audit trail](../docs/core/security-model.md#audit-trail-design), not built. |
 
 ## MCP / Distributed Protocol (aspirational: docs/mcp/architecture.md)
 
