@@ -124,6 +124,12 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **A chat undo no longer changes files under a running task worker mid-turn**: under `kotelid`
+  (project mode), `chat_agent.undo` (the TUI's `/undo`) commits through the same snapshot pins as a
+  chat turn, so a running worker keeps reading the versions the undo replaced until its next model
+  turn and is told which files it had read went stale, by the existing `TaskStaleByChat` notice
+  naming the conversation. No wire or persisted change. Edits outside the daemon are still read live
+  ([stable snapshot reads](docs/core/consistency-model.md#current-behavior)).
 - **The audit trail records agent paths it refuses**: `read_file`, `data_analyze`, `write_file`,
   and `edit_file` given an absolute, traversing, repository-internal, or non-portable path, and a
   daemon turn's `bash` given a `workdir` outside the workspace, journal a `SecurityDecision` with

@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-009 chat undo pins (active)
+
+#### T-095: I-009 S1 — a chat undo pins what it reverts and notifies running task workers
+- **Status**: ✅ done | **Priority**: high | **Area**: application/docs
+- **Desc**: under `kotelid`, `chat_agent.undo` commits through the same `PinningRepository` and `ChatPins` a daemon turn uses, so running task workers keep reading the replaced versions until their next model turn and get `TaskStaleByChat` (reused, `by_session` the conversation; user decision). Plan: `.agents/plans/2026-11-10-chat-undo-pins.md`.
+- **Acceptance passed** (2026-11-10, journal and `get_task` shown live; the TUI's `/undo` and `koteli-cli task status` text not run live, see plan): a scratch daemon where a chat undo lands during a task worker's run; the journal shows `TaskStaleByChat` for the reverted file it read.
+
 ### I-008 audit tool-level points (closed 2026-11-10, feedback: accepted)
 
 #### T-094: I-008 S3 — agent paths a tool refuses are recorded in the audit trail
