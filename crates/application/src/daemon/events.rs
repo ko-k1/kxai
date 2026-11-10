@@ -87,6 +87,12 @@ impl EventService {
         }
     }
 
+    /// The daemon's event bus, for a decision point that records through a
+    /// [`koteli_core::audit::DecisionRecorder`].
+    pub(crate) fn bus(&self) -> Arc<EventBus> {
+        self.event_bus.clone()
+    }
+
     pub fn active_subscriber_count(&self) -> usize {
         self.active_subscribers.load(Ordering::Acquire)
     }

@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use koteli_core::audit::DecisionRecorder;
 use koteli_core::chat::{
     CHAT_STREAM_CHANNEL_CAPACITY, ChatBackend, ChatFailure, ChatResponse, ChatStreamDelta,
 };
@@ -495,6 +496,12 @@ impl ChatService {
             TurnBase {
                 store: ChatWorkspaceStore::Project,
                 pins: self.turn_pins(&root, &params.conversation_id),
+                // WHY the conversation id: it is the session `audit` and the
+                // turn's own decisions (confirmations) name.
+                audit: Some(
+                    DecisionRecorder::new(self.events.bus())
+                        .for_session(params.conversation_id.clone()),
+                ),
             },
             Some(&web_cache_dir),
             interactive,

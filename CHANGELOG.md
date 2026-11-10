@@ -124,6 +124,14 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **The audit trail records commands the shell policy refuses**: under `kotelid`, a chat turn's
+  `bash` or operator command tool that the shell or command policy refuses before its process starts
+  (a blocked pattern, a command tool's program or argument outside the project, an OCI workdir
+  outside the workspace) is journaled as a `SecurityDecision` with the new point `shell_policy`,
+  naming the conversation, so `koteli-cli audit --denied` lists it. The record names `bash` or the
+  program and the policy's reason, never the command line or an argument. The refusal the model sees
+  is unchanged. Additive: a client older than the daemon skips a decision whose point it does not
+  know ([audit trail](docs/core/security-model.md#audit-trail)).
 - **A chat turn's commit no longer changes files under a running task worker mid-turn**: under
   `kotelid` (project mode), a chat turn commits through the same snapshot pins as a task, so a
   running worker keeps reading the versions the chat commit replaced until its next model turn, and

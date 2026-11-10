@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use koteli_core::audit::DecisionRecorder;
 use koteli_core::repository::{Repository, WorkspaceRepository, WorkspaceTurnTransaction};
 use koteli_core::snapshot_pins::{PinRegistry, PinningRepository};
 use koteli_core::tool::{AgentToolRuntime, Tool, ToolDef, TurnTransaction};
@@ -67,11 +68,18 @@ pub(crate) struct ChatPins {
 pub(crate) struct TurnBase {
     pub store: ChatWorkspaceStore,
     pub pins: Option<ChatPins>,
+    /// Where the turn's shell and command tools record policy refusals,
+    /// when a daemon runs the turn and keeps the audit trail.
+    pub audit: Option<DecisionRecorder>,
 }
 
 impl From<ChatWorkspaceStore> for TurnBase {
     fn from(store: ChatWorkspaceStore) -> Self {
-        Self { store, pins: None }
+        Self {
+            store,
+            pins: None,
+            audit: None,
+        }
     }
 }
 
@@ -266,6 +274,22 @@ pub(crate) fn planned_turn_tools(
     planned
 }
 
+/// `executor`, recording its policy refusals with `audit` when there is one.
+fn with_audit(executor: WorkspaceExecutor, audit: &Option<DecisionRecorder>) -> WorkspaceExecutor {
+    match audit {
+        Some(recorder) => executor.with_recorder(recorder.clone()),
+        None => executor,
+    }
+}
+
+/// `bash`, recording its policy refusals with `audit` when there is one.
+fn bash_with_audit(bash: WorkspaceBash, audit: &Option<DecisionRecorder>) -> WorkspaceBash {
+    match audit {
+        Some(recorder) => bash.with_recorder(recorder.clone()),
+        None => bash,
+    }
+}
+
 /// Compose one turn's workspace without sealing it; see
 /// [`per_agent_runtime_with_shell`] for the rules.
 pub(crate) fn turn_workspace(
@@ -277,7 +301,7 @@ pub(crate) fn turn_workspace(
     web_cache_dir: Option<&Path>,
     interactive: Option<koteli_infrastructure::tools::InteractiveTurn>,
 ) -> Result<TurnWorkspace, ToolSetupError> {
-    let TurnBase { store, pins } = base;
+    let TurnBase { store, pins, audit } = base;
     let base: Arc<dyn Repository> = match store {
         ChatWorkspaceStore::Project => Arc::new(
             FilesystemRepository::try_create(root_dir.into(), None)
@@ -337,37 +361,38 @@ pub(crate) fn turn_workspace(
                 })?;
                 let runner = OciSandboxRunner::detect(config)
                     .map_err(|error| ToolSetupError::Sandbox(error.to_string()))?;
-                shell = Some(WorkspaceExecutor::oci(
-                    workspace.clone(),
-                    policy.clone(),
-                    runner.clone(),
+                shell = Some(with_audit(
+                    WorkspaceExecutor::oci(workspace.clone(), policy.clone(), runner.clone()),
+                    &audit,
                 ));
-                tools.push(Arc::new(WorkspaceBash::new(
-                    workspace.clone(),
-                    policy.clone(),
-                    runner,
+                tools.push(Arc::new(bash_with_audit(
+                    WorkspaceBash::new(workspace.clone(), policy.clone(), runner),
+                    &audit,
                 )));
             }
             AgentShellMode::TransactionalHost => match &interactive {
                 Some(turn) => {
-                    shell = Some(WorkspaceExecutor::untrusted_host(
-                        workspace.clone(),
-                        policy.clone(),
+                    shell = Some(with_audit(
+                        WorkspaceExecutor::untrusted_host(workspace.clone(), policy.clone()),
+                        &audit,
                     ));
-                    tools.push(Arc::new(WorkspaceBash::untrusted_host_interactive(
-                        workspace.clone(),
-                        policy.clone(),
-                        turn.clone(),
+                    tools.push(Arc::new(bash_with_audit(
+                        WorkspaceBash::untrusted_host_interactive(
+                            workspace.clone(),
+                            policy.clone(),
+                            turn.clone(),
+                        ),
+                        &audit,
                     )));
                 }
                 None => {
-                    shell = Some(WorkspaceExecutor::untrusted_host(
-                        workspace.clone(),
-                        policy.clone(),
+                    shell = Some(with_audit(
+                        WorkspaceExecutor::untrusted_host(workspace.clone(), policy.clone()),
+                        &audit,
                     ));
-                    tools.push(Arc::new(WorkspaceBash::untrusted_host(
-                        workspace.clone(),
-                        policy.clone(),
+                    tools.push(Arc::new(bash_with_audit(
+                        WorkspaceBash::untrusted_host(workspace.clone(), policy.clone()),
+                        &audit,
                     )));
                 }
             },
@@ -975,6 +1000,7 @@ mod tests {
                     session: "chat-1".into(),
                     prefix: PathBuf::from("sub"),
                 }),
+                audit: None,
             },
             None,
             None,
@@ -1001,6 +1027,109 @@ mod tests {
             *heard.0.lock().unwrap(),
             [("chat-1".to_string(), vec!["sub/notes.md".to_string()])]
         );
+    }
+
+    /// A daemon turn's `bash` and the executor its command tools share both
+    /// record policy refusals with the turn's recorder; a turn without one
+    /// records nothing.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_turns_shell_and_command_tools_record_policy_refusals() {
+        use koteli_shared::event::{DecisionPoint, Event};
+
+        let bus = Arc::new(koteli_core::event::EventBus::new());
+        let decisions = |bus: Arc<koteli_core::event::EventBus>| async move {
+            bus.replay(koteli_core::event::EventCursor::new(0))
+                .await
+                .unwrap()
+                .records
+                .into_iter()
+                .filter_map(|record| match record.event {
+                    Event::SecurityDecision(decision) => Some(decision),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let compose = |root: &Path, audit: Option<DecisionRecorder>| {
+            turn_workspace(
+                &root.to_string_lossy(),
+                ToolPermissions {
+                    read: true,
+                    write: true,
+                    bash: true,
+                    web: false,
+                },
+                AgentShellMode::TransactionalHost,
+                None,
+                TurnBase {
+                    store: ChatWorkspaceStore::WorkingTreeOnly,
+                    pins: None,
+                    audit,
+                },
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        let root = tempfile::tempdir().unwrap();
+        let recorder = DecisionRecorder::new(bus.clone()).for_session("conv-1");
+        let workspace = compose(root.path(), Some(recorder));
+        let bash = workspace
+            .tools
+            .iter()
+            .find(|tool| tool.def().name == "bash")
+            .unwrap()
+            .clone();
+
+        let refused = bash
+            .call(serde_json::json!({ "command": "mkfs /dev/null" }))
+            .await;
+        assert!(
+            matches!(refused, koteli_core::tool::ToolResult::Error(_)),
+            "{refused:?}"
+        );
+        workspace
+            .shell()
+            .unwrap()
+            .execute(
+                koteli_infrastructure::tools::Invocation::Program {
+                    program: "cat".into(),
+                    args: vec!["../outside".into()],
+                },
+                None,
+                std::time::Duration::from_secs(5),
+            )
+            .await
+            .unwrap_err();
+
+        let recorded = decisions(bus.clone()).await;
+        let subjects: Vec<_> = recorded
+            .iter()
+            .map(|decision| (decision.point, decision.subject.as_str()))
+            .collect();
+        assert_eq!(
+            subjects,
+            [
+                (DecisionPoint::ShellPolicy, "bash"),
+                (DecisionPoint::ShellPolicy, "cat")
+            ]
+        );
+        assert!(
+            recorded
+                .iter()
+                .all(|decision| decision.session.as_deref() == Some("conv-1"))
+        );
+
+        let unrecorded = compose(root.path(), None);
+        let bash = unrecorded
+            .tools
+            .iter()
+            .find(|tool| tool.def().name == "bash")
+            .unwrap()
+            .clone();
+        bash.call(serde_json::json!({ "command": "mkfs /dev/null" }))
+            .await;
+        assert_eq!(decisions(bus).await.len(), 2, "no recorder, no record");
     }
 
     #[tokio::test]

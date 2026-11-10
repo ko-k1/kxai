@@ -19,6 +19,7 @@ pub struct DecisionRecorder {
     bus: Arc<EventBus>,
     task_id: Option<TaskId>,
     agent: Option<AgentId>,
+    session: Option<String>,
 }
 
 impl DecisionRecorder {
@@ -27,6 +28,7 @@ impl DecisionRecorder {
             bus,
             task_id: None,
             agent: None,
+            session: None,
         }
     }
 
@@ -42,9 +44,17 @@ impl DecisionRecorder {
         self
     }
 
+    /// Decisions without a chat session are about `session`, the
+    /// conversation a chat turn belongs to.
+    pub fn for_session(mut self, session: impl Into<String>) -> Self {
+        self.session = Some(session.into());
+        self
+    }
+
     pub async fn record(&self, mut decision: SecurityDecision) {
         decision.task_id = decision.task_id.or(self.task_id);
         decision.agent = decision.agent.or(self.agent);
+        decision.session = decision.session.or_else(|| self.session.clone());
         publish_decision(&self.bus, decision).await;
     }
 }
@@ -97,6 +107,31 @@ mod tests {
         assert_eq!(decision.task_id, Some(task));
         assert_eq!(decision.agent, Some(agent));
         assert_eq!(decision.subject, "src/other.rs");
+    }
+
+    #[tokio::test]
+    async fn a_recorded_decision_names_the_recorders_session_unless_it_has_one() {
+        let bus = Arc::new(EventBus::new());
+        let recorder = DecisionRecorder::new(bus.clone()).for_session("conv-1");
+        let mut subscription = bus.subscribe(crate::event::EventFilter::All);
+
+        recorder.record(denied_write("a.rs")).await;
+        recorder
+            .record(denied_write("b.rs").with_session("conv-2"))
+            .await;
+
+        let mut sessions = Vec::new();
+        for _ in 0..2 {
+            let event = subscription.recv().await.unwrap();
+            let Event::SecurityDecision(decision) = event else {
+                panic!("expected a security decision, got {event:?}");
+            };
+            sessions.push(decision.session);
+        }
+        assert_eq!(
+            sessions,
+            vec![Some("conv-1".to_owned()), Some("conv-2".to_owned())]
+        );
     }
 
     #[tokio::test]
