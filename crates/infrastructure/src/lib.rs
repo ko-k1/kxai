@@ -1,10 +1,12 @@
 pub mod agent_profiles;
 pub mod checkpoint_store;
+pub mod event_journal;
 pub mod execution_store;
 pub mod model;
 pub mod process;
 pub mod project_path;
 pub mod repository;
+pub mod secret_mask;
 pub mod task_record_store;
 pub mod tools;
 pub mod undo_journal;

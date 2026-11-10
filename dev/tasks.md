@@ -18,11 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### T-083 onward: I-003 durable event journal
-
-#### T-084: I-003 S2 — events survive a daemon restart
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: core/infrastructure/application/docs
-- **Desc**: `FileEventJournal` (JSON Lines segments under the project's runtime directory, memory as a 4096-record cache, cursor continuity, batched sync, rotation, age/size pruning, a lock) becomes `kotelid`'s journal; `EventBus` masks known secret shapes before append and broadcast; `[events]` config. Plan: `.agents/plans/2026-11-10-file-event-journal.md`.
+None. I-003 waits on S2 feedback.
 
 ## Backlog
 
@@ -31,6 +27,11 @@ None.
 ## Completed
 
 ### T-083 onward: I-003 durable event journal, done slices
+
+#### T-084: I-003 S2 — events survive a daemon restart
+- **Status**: ✅ done | **Priority**: high | **Area**: core/infrastructure/application/docs
+- **Desc**: `FileEventJournal` (JSON Lines segments under the project's runtime directory, memory as a 4096-record cache, cursor continuity, batched sync, rotation, age/size pruning, a lock) becomes `kotelid`'s journal; `EventBus` masks known secret shapes before append and broadcast; `[events]` config. Plan: `.agents/plans/2026-11-10-file-event-journal.md`.
+- **Acceptance passed**: unit tests, three hand mutants, and a live restart through a scratch daemon (see the plan's progress log).
 
 #### T-083: I-003 S1 — a durable event journal design, accepted
 - **Status**: ✅ done | **Priority**: high | **Area**: docs

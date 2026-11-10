@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 pub use koteli_core::authority::SpawnLimits;
 pub use koteli_core::usage::{ModelPrice, PriceTable};
+use koteli_infrastructure::event_journal::EventJournalSettings;
 pub use koteli_infrastructure::model::image::ImageGenerationConfig;
 use koteli_infrastructure::model::provider;
 pub use koteli_infrastructure::process::{AgentSandboxConfig, AgentShellConfig};
@@ -44,6 +45,17 @@ pub struct ValidationFileConfig {
     pub cold_timeout_secs: Option<u64>,
     /// Delete slots unused this many days at start (default 14; 0 keeps them).
     pub idle_slot_days: Option<u64>,
+}
+
+/// `[events]`: how long the durable event journal keeps events.
+#[derive(Debug, Clone, Copy, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct EventsFileConfig {
+    /// Delete event segments older than this many days (default 7).
+    pub max_age_days: Option<u64>,
+    /// Delete the oldest segments past this many bytes per project
+    /// (default 268435456, 256 MiB).
+    pub max_bytes: Option<u64>,
 }
 
 /// `[prices]`: what models cost, for costing tasks' usage. Like every daemon
@@ -107,6 +119,8 @@ pub struct DaemonFileConfig {
     pub validation: Option<ValidationFileConfig>,
     /// What models cost; without it tasks show tokens only.
     pub prices: Option<PricesFileConfig>,
+    /// How long the durable event journal keeps events.
+    pub events: Option<EventsFileConfig>,
 }
 
 impl fmt::Debug for DaemonFileConfig {
@@ -136,6 +150,7 @@ impl fmt::Debug for DaemonFileConfig {
             .field("command_tool", &self.command_tool)
             .field("orchestration", &self.orchestration)
             .field("validation", &self.validation)
+            .field("events", &self.events)
             .field("prices", &self.prices)
             .finish()
     }
@@ -211,6 +226,9 @@ pub struct ResolvedDaemonConfig {
     pub validation: ValidationSettings,
     /// What models cost; empty when the user priced none.
     pub prices: PriceTable,
+    /// Retention of the durable event journal, which also needs
+    /// `execution_home`.
+    pub events: EventJournalSettings,
 }
 
 impl fmt::Debug for ResolvedDaemonConfig {
@@ -242,6 +260,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("spawn_limits", &self.spawn_limits)
             .field("execution_home", &self.execution_home)
             .field("validation", &self.validation)
+            .field("events", &self.events)
             .field("prices", &self.prices)
             .finish()
     }
@@ -452,6 +471,7 @@ pub fn resolve_daemon_config(
     let spawn_limits = spawn_limits(file.orchestration.unwrap_or_default())?;
     let validation = validation_settings(file.validation.unwrap_or_default())?;
     let prices = price_table(file.prices.unwrap_or_default())?;
+    let events = event_settings(file.events.unwrap_or_default())?;
 
     let repository_mode = overrides
         .repository_mode
@@ -499,7 +519,31 @@ pub fn resolve_daemon_config(
         execution_home: None,
         validation,
         prices,
+        events,
     })
+}
+
+fn event_settings(config: EventsFileConfig) -> Result<EventJournalSettings, DaemonConfigError> {
+    let defaults = EventJournalSettings::default();
+    let max_age = match config.max_age_days {
+        Some(0) => {
+            return Err(DaemonConfigError::Invalid(
+                "events.max_age_days must be greater than zero".into(),
+            ));
+        }
+        Some(days) => std::time::Duration::from_secs(days.saturating_mul(24 * 60 * 60)),
+        None => defaults.max_age,
+    };
+    let max_bytes = match config.max_bytes {
+        Some(0) => {
+            return Err(DaemonConfigError::Invalid(
+                "events.max_bytes must be greater than zero".into(),
+            ));
+        }
+        Some(bytes) => bytes,
+        None => defaults.max_bytes,
+    };
+    Ok(EventJournalSettings { max_age, max_bytes })
 }
 
 pub(super) fn price_table(config: PricesFileConfig) -> Result<PriceTable, DaemonConfigError> {
@@ -772,6 +816,53 @@ mod tests {
 
         assert!(resolve_with("[validation]\ncold_timeout_secs = 0").is_err());
         assert!(resolve_with("[validation]\nslots = 2").is_err());
+    }
+
+    #[test]
+    fn the_events_section_sets_the_journal_retention() {
+        let resolve_with = |section: &str| {
+            let file: DaemonFileConfig = toml::from_str(section).map_err(|_| ())?;
+            resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
+                .map_err(|_| ())
+        };
+        assert_eq!(
+            resolve_with("").unwrap().events,
+            EventJournalSettings::default()
+        );
+        let set = resolve_with(
+            "[events]
+max_age_days = 2
+max_bytes = 1048576",
+        )
+        .unwrap()
+        .events;
+        assert_eq!(
+            set.max_age,
+            std::time::Duration::from_secs(2 * 24 * 60 * 60)
+        );
+        assert_eq!(set.max_bytes, 1_048_576);
+
+        assert!(
+            resolve_with(
+                "[events]
+max_age_days = 0"
+            )
+            .is_err()
+        );
+        assert!(
+            resolve_with(
+                "[events]
+max_bytes = 0"
+            )
+            .is_err()
+        );
+        assert!(
+            resolve_with(
+                "[events]
+keep = true"
+            )
+            .is_err()
+        );
     }
 
     #[test]

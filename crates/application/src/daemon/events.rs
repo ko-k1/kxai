@@ -195,6 +195,17 @@ impl EventStream {
                 }
                 continue;
             }
+            // WHY: a durable journal replays its history in chunks; a stream
+            // still behind the journal, with nothing live buffered, reads the
+            // next chunk instead of waiting for a live event that may never
+            // come. Buffered notifications come first: the journal may
+            // already have dropped what they carry.
+            if self.receiver.is_empty() && self.next_cursor < self.event_bus.next_cursor().await {
+                self.recover_from_journal().await?;
+                if !self.pending.is_empty() {
+                    continue;
+                }
+            }
 
             match self.receiver.recv().await {
                 Ok(notification) if notification.cursor < self.next_cursor => continue,
@@ -357,6 +368,63 @@ mod tests {
         assert_eq!(first_event.record.event.task_id(), Some(first));
         assert_eq!(second_event.cursor, 1);
         assert_eq!(second_event.record.event.task_id(), Some(second));
+    }
+
+    /// A journal that replays one record at a time, as a durable journal
+    /// replays long histories in chunks.
+    struct OneAtATime(koteli_core::event::InMemoryEventJournal);
+
+    #[async_trait::async_trait]
+    impl koteli_core::event::EventJournal for OneAtATime {
+        async fn append(&self, record: EventRecord) -> Result<EventCursor, EventJournalError> {
+            self.0.append(record).await
+        }
+        async fn replay(&self, cursor: EventCursor) -> Result<EventReplay, EventJournalError> {
+            let mut replay = self.0.replay(cursor).await?;
+            replay.records.truncate(1);
+            replay.next_cursor = EventCursor::new(cursor.value() + replay.records.len() as u64);
+            Ok(replay)
+        }
+        async fn oldest_cursor(&self) -> EventCursor {
+            self.0.oldest_cursor().await
+        }
+        async fn event_count(&self) -> u64 {
+            self.0.event_count().await
+        }
+        async fn events_for_task(&self, task_id: TaskId) -> Vec<EventRecord> {
+            self.0.events_for_task(task_id).await
+        }
+        async fn events_for_agent(&self, agent_id: AgentId) -> Vec<EventRecord> {
+            self.0.events_for_agent(agent_id).await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stream_reads_a_chunked_history_to_the_end_without_live_events() {
+        let bus = Arc::new(EventBus::with_journal(Arc::new(OneAtATime(
+            koteli_core::event::InMemoryEventJournal::new(16),
+        ))));
+        let tasks: Vec<TaskId> = (0..3).map(|_| TaskId::new()).collect();
+        for task in &tasks {
+            publish(&bus, *task).await;
+        }
+        let service = EventService::new(bus.clone());
+        let mut stream = service
+            .subscribe(EventStreamFilter::All, Some(0))
+            .await
+            .unwrap();
+
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            let event = tokio::time::timeout(std::time::Duration::from_secs(2), stream.recv())
+                .await
+                .expect("the next chunk is read without a live event")
+                .unwrap()
+                .unwrap();
+            seen.push((event.cursor, event.record.event.task_id().unwrap()));
+        }
+
+        assert_eq!(seen, vec![(0, tasks[0]), (1, tasks[1]), (2, tasks[2])]);
     }
 
     #[tokio::test]

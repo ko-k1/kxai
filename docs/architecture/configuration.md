@@ -162,6 +162,11 @@ auto_compact_threshold = 80
 # cold_timeout_secs = 900     # limit per check for that directory's first build
 # idle_slot_days = 14         # delete slots unused this long at start; 0 keeps them
 
+# How long the durable event journal keeps events.
+# [events]
+# max_age_days = 7            # delete event segments older than this
+# max_bytes = 268435456       # past this per project (256 MiB), delete the oldest
+
 # What models cost, in USD per million tokens, for task status.
 # [prices]
 # as_of = "2026-11-03"        # when you took the prices; shown beside every cost
@@ -179,7 +184,7 @@ port, http_port, workers, repository_mode, repo_path,
 llm_provider, llm_api_key, llm_model, llm_base_url,
 llm_temperature, context_window, auto_compact, auto_compact_threshold,
 sandbox, agent_shell, agent_sandbox, image, command_tool, orchestration,
-allow_destructive, validation, prices
+allow_destructive, validation, events, prices
 ```
 
 `[image]` accepts `provider` (`openai_compat` or `mock`, required),
@@ -221,6 +226,13 @@ check until that directory has finished one build; after that the normal
 starts, every project's slot unused for that many days (`0` keeps them all);
 a deleted slot costs its project one cold build. Daemons started by tests
 never get a slot.
+
+`[events]` sets how long the durable event journal keeps events under
+`~/.koteli/runtime/<project-hash>/events/`: segments older than
+`max_age_days` (default 7) or past `max_bytes` per project (default 256 MiB),
+oldest first, are deleted when the daemon starts and when it begins a new
+segment. Both must be greater than zero
+([event system](../core/event-system.md#durable-journal)).
 
 `[prices]` costs each task attempt's recorded model usage in `task status`
 and `task.get`. Each `[prices.models."<model>"]` table is keyed by the model

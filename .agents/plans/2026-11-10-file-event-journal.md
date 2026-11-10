@@ -1,6 +1,6 @@
 # Durable journal S2: events survive a daemon restart
 
-Status: in progress — 2026-11-10
+Status: complete — 2026-11-10
 
 Initiative I-003 Slice S2 ([now](../../dev/now.md)), task T-084. Design:
 [durable journal](../../docs/core/event-system.md#durable-journal-design),
@@ -80,3 +80,17 @@ Covered by the accepted design: the persisted line format and the
 ## Progress log
 
 - 2026-11-10 — drafted under I-003's approval and the accepted design.
+- 2026-11-10 — implemented. Deviation: `FileEventJournal::close`, called at
+  `DaemonRuntime` shutdown and drop, syncs, releases the lock, and refuses
+  later appends, because tasks holding the bus outlive an in-process
+  shutdown (the restart test found the lock still held). The stream reads
+  the next chunk only when nothing live is buffered (the graph test found
+  buffered notifications the in-memory journal had already dropped).
+  Focused tests green (infrastructure journal 11 and masker 4, core event,
+  application 337). Mutants killed: no chunk fetch (stream test times
+  out), mask skipped (core test), torn line not truncated (journal test).
+  Live: scratch daemon, `TARGETS: src/note.rs` holding a planted `sk-` key:
+  `trace --output json` 19 events, 2 `[masked: api key]`, raw key 0; files
+  `0600` in a `0700` directory; SIGTERM, restart: `trace` 19 events,
+  identical; the next task's segment `events-…41.jsonl` starts at cursor 41
+  after 40.
