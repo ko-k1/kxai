@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-009 chat undo pins (active)
+### I-009 chat undo pins (closed 2026-11-10, feedback: accepted)
 
 #### T-095: I-009 S1 — a chat undo pins what it reverts and notifies running task workers
 - **Status**: ✅ done | **Priority**: high | **Area**: application/docs
