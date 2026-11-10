@@ -166,6 +166,8 @@ Daemon Control:
 System:
   koteli-cli status | koteli-cli trace <task-id> | koteli-cli log <task-id>
                                        # a task's retained events, then live ones, until it ends
+  koteli-cli audit [--task <task-id>] [--denied]
+                                       # recorded security decisions, oldest first, then exits
   koteli-cli dashboard                 # login link for the web dashboard
   koteli-cli config show | koteli-cli config validate | koteli-cli metrics
 
@@ -195,7 +197,7 @@ agent re-delegated after a failure still counts as failed.
 
 
 JSON list/status/config/result commands emit one document; `trace`/`log`
-emit NDJSON. Interactive `chat`/`start` reject JSON. Exits: `0` success,
+and `audit` emit NDJSON. Interactive `chat`/`start` reject JSON. Exits: `0` success,
 `1` internal, `2` invalid input, `3` unavailable, `4` unsupported,
 `5` operation failed.
 

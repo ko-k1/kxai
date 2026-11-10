@@ -9,9 +9,9 @@ reading_order: 5
 
 # Security Model
 
-Status: **Current transactional workspace with risk-based confirmation and
-optional OCI shell isolation; a durable audit trail is an accepted Future
-design ([audit trail](#audit-trail-design))** as of 2026-11-10.
+Status: **Current transactional workspace with risk-based confirmation,
+optional OCI shell isolation, and a durable audit trail of security decisions
+([audit trail](#audit-trail))** as of 2026-11-10.
 
 ## Scope and trust assumptions
 
@@ -294,10 +294,9 @@ remote models with sensitive code.
 
 ## Audit and known gaps
 
-Capability denials and important repository failures are traced, and runtime
-events provide operational history. There is not yet a durable audit record
-of security decisions (accepted design: [audit trail](#audit-trail-design)),
-and none is tamper-evident.
+Capability denials and important repository failures are traced, runtime
+events provide operational history, and security decisions are journaled as
+the [audit trail](#audit-trail). The trail is not tamper-evident.
 
 Not currently implemented:
 
@@ -311,9 +310,54 @@ Not currently implemented:
 These are limits of the current implementation, not properties supplied by
 confirmation prompts or the content-addressed store.
 
+## Audit trail
+
+**Current** since 2026-11-10 (I-004 S2), built from the
+[design](#audit-trail-design) below. Each decision is an
+`Event::SecurityDecision` on the event bus, so the
+[durable journal](event-system.md#durable-journal) keeps it, masked like
+every record, for the journal's retention (`[events]`, 7 days and 256 MiB by
+default), and live clients see it as it happens.
+
+- **Recorded.** Denials by policy: a worker's write or edit outside its
+  task's writable scope (the `write_file`/`edit_file` tools, which check
+  before the repository does) and a read, write, delete, or commit the
+  `CapabilityEnforcer` refuses behind them (`capability`); a write to a file
+  handed to a child (`handoff`); a child task outside its parent's authority
+  (`child_authority`); a merge with no one to approve it (`merge_gate`).
+  Human decisions: a destructive chat tool's confirmation, answered or left
+  unanswered until it expired or the turn stopped (`confirmation`, `by:
+  unanswered`); a turn started with destructive tools allowed (`ask --yes`,
+  `chat --allow-destructive`), recorded once as `pre_allow`; a controlled
+  worker's approve, deny with its reason, or release (`worker_approval`); and
+  the merge gate's answer.
+- **Not recorded.** Allowed routine reads and writes (worker tool calls are
+  already journaled), `glob` filtering, and the tool-level refusals of
+  operator command values, shell policy, and project paths.
+- **A record** names the outcome, point, who decided (`policy`, `human`,
+  `unanswered`), the task, agent, or chat session it knows, the subject (a
+  path, tool name, or task), the action, and a reason of at most 512
+  characters. It never holds file content, tool arguments, or what a human
+  told the agent instead of answering.
+- **Reading.** `koteli-cli audit [--task <id>] [--denied]` lists the retained
+  decisions, oldest first, and exits; `--output json` prints the records as
+  NDJSON. It replays the journal from its oldest event up to the newest one
+  at the moment it asked. `trace` shows a task's decisions among its events.
+- **Failures.** Recording happens before the decision takes effect and never
+  changes it: a failed publish is logged, and the check returns what it
+  always did.
+
+Limits: retention is the journal's, so a busy week can prune decisions by
+size before their age; `audit` scans the whole journal; with a newer daemon
+whose last event this client does not know, `audit` waits for the next
+event; and `by: human` means an authenticated daemon client answered, not a
+named person.
+
 ## Audit trail design
 
-**Future, accepted by the user 2026-11-10 (I-004 S1); not built yet.** A durable record of the security decisions koteli makes, so an
+**Accepted by the user 2026-11-10 (I-004 S1); built by S2 except the
+tool-level points (`command_value`, `shell_policy`, `project_path`); the
+Current behavior is [audit trail](#audit-trail).** A durable record of the security decisions koteli makes, so an
 operator can answer "what was refused, what a human allowed, and why" for a
 task or a chat session, after a daemon restart too. It builds on the
 [durable journal](event-system.md#durable-journal) and does not change what
@@ -325,6 +369,7 @@ Where decisions are made today, and what each leaves behind:
 
 | Decision point | Where | What it knows | What survives today |
 |---|---|---|---|
+| Worker write scope (found while building S2) | `write_file`/`edit_file` in `crates/agents/src/repository_tools.rs`, before the repository | path, the task's writable scope | the tool result only; a worker's out-of-scope write is refused here and never reaches the enforcer below |
 | Repository capability (read, write, delete, proposal commit binding) | `CapabilityEnforcer` (`crates/infrastructure/src/repository/capability.rs`) | agent, path, action; not the task, though the task is at hand where the enforcer is built (`crates/application/src/agent/repository_scope.rs`) | a `warn!` line; the worker's `AgentNodeToolCall` result holds the error text. A refused read is reported as `RepoError::WriteDenied`; `glob` silently drops paths outside the grant |
 | Handed-off file write | `HandoffRepository` (`crates/core/src/handoff.rs`) | agent, path | a `warn!` line and the tool result |
 | Child task outside authority (no spawn grant, grant or deadline exceeded, too deep, too many children) | `crates/core/src/runtime/submit.rs` | parent agent, child task, `AuthorityError` | `TaskFailed` with the reason as `Internal` error text |

@@ -124,6 +124,14 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **An audit trail of security decisions**: denials and the allows a human gives are journaled as a
+  new `SecurityDecision` event (outcome, point, who decided, task, agent or chat session, subject,
+  action, reason; never file content or tool arguments): out-of-scope and out-of-grant writes,
+  handed-off writes, child tasks outside their parent's authority, chat confirmations (answered or
+  unanswered), turns that allow destructive tools unasked, worker tool approvals (a release is no
+  longer indistinguishable from an approval), and the merge gate. New `koteli-cli audit [--task <id>]
+  [--denied]` lists them, after a restart too; `trace` shows a task's. Older clients skip the event.
+  Recording never changes a decision.
 - **Events survive a daemon restart**: `kotelid` journals events as JSON Lines segments under
   `~/.koteli/runtime/<project-hash>/events/` (memory caches the newest 4096), so `koteli-cli trace`
   and `log` show tasks from before a restart and a reconnecting client's cursor still replays. Known
