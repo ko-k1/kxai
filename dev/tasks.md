@@ -28,6 +28,11 @@ None.
 
 ### I-008 audit tool-level points (active)
 
+#### T-094: I-008 S3 — agent paths a tool refuses are recorded in the audit trail
+- **Status**: ✅ done | **Priority**: high | **Area**: shared/agents/infrastructure/application/docs
+- **Desc**: `read_file`, `data_analyze`, `write_file`, `edit_file` given a path that is not a project path, and a daemon turn's `bash` given a `workdir` outside the workspace, publish a `SecurityDecision` with the new point `project_path` naming the path as given; repository-internal resolutions are not recorded (user decision). Chat turns' file tools get the turn's recorder. Plan: `.agents/plans/2026-11-10-audit-project-path.md`.
+- **Acceptance passed** (2026-11-10, journal record shown live; the `audit --denied` listing UNVERIFIED live, see plan): a scratch daemon where a turn's file tool is given an escaping path; the journaled decision shows `project_path`, the session, the path, and the reason, and a valid missing file adds none.
+
 #### T-093: I-008 S2 — command tool values the tool refuses are recorded in the audit trail
 - **Status**: ✅ done | **Priority**: high | **Area**: shared/infrastructure/docs
 - **Desc**: Under `kotelid`, a value an operator command tool refuses before running (NUL, leading `-` or `@`, absolute or parent path, over 4096 characters) publishes a `SecurityDecision` with the new point `command_value`, subject `<tool>.<parameter>`, and the failed check as reason, never the value; malformed calls are not recorded. Plan: `.agents/plans/2026-11-10-audit-command-value.md`.

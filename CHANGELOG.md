@@ -124,6 +124,14 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **The audit trail records agent paths it refuses**: `read_file`, `data_analyze`, `write_file`,
+  and `edit_file` given an absolute, traversing, repository-internal, or non-portable path, and a
+  daemon turn's `bash` given a `workdir` outside the workspace, journal a `SecurityDecision` with
+  the new point `project_path`, naming the path as given and the policy's reason. Chat turns under
+  `kotelid` now record these too. A write to such a path is checked before the write scope, so it
+  records `project_path` instead of `capability` and answers with the repository's path error
+  instead of "not in the writable scope". Additive
+  ([audit trail](docs/core/security-model.md#audit-trail)).
 - **The audit trail records command tool values it refuses**: under `kotelid`, a value the model
   gives an operator command tool's parameter that the tool refuses before running (a NUL, a leading
   `-` or `@`, an absolute or parent path, more than 4096 characters) is journaled as a

@@ -336,10 +336,13 @@ pub(crate) fn turn_workspace(
     } else {
         Vec::new()
     };
-    let mut tools = koteli_agents::code_repository_tools(
+    // WHY recorded: a daemon turn's file tools record the agent paths they
+    // refuse (`project_path`) to the same trail as its shell.
+    let mut tools = koteli_agents::code_repository_tools_recorded(
         tool_repository,
         has(TurnTool::ReadFile),
         writable_paths,
+        audit.clone(),
     );
     if has(TurnTool::WebSearch) {
         tools.extend(web_tools(true, web_cache_dir));

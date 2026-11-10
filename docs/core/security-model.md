@@ -470,8 +470,15 @@ default), and live clients see it as it happens.
   tool's parameter that the tool refuses before the program runs (a NUL, a
   leading `-` or `@`, an absolute or parent path, or more than 4096
   characters: `command_value`), with subject `<tool>.<parameter>`, action
-  `run`, and the check that failed as the reason, never the value. Human
-  decisions: a destructive chat tool's confirmation, answered or left
+  `run`, and the check that failed as the reason, never the value; and, since
+  I-008 S3, a path an agent gave a tool that is not a project path
+  (`project_path`): `read_file`, `data_analyze`, `write_file`, or `edit_file`
+  given an absolute, traversing, repository-internal, or non-portable path
+  (checked before the write scope, so such a write records `project_path`,
+  not `capability`), or a daemon turn's `bash` given a `workdir` that is
+  invalid or leaves the workspace, also through a link, with the path as
+  given as the subject, action `read`, `write`, or `run`, and the path
+  policy's reason. Human decisions: a destructive chat tool's confirmation, answered or left
   unanswered until it expired or the turn stopped (`confirmation`, `by:
   unanswered`); a turn started with destructive tools allowed (`ask --yes`,
   `chat --allow-destructive`), recorded once as `pre_allow`; a controlled
@@ -479,8 +486,11 @@ default), and live clients see it as it happens.
   the merge gate's answer.
 - **Not recorded.** Allowed routine reads and writes (worker tool calls are
   already journaled), `glob` filtering, a command tool call that is
-  malformed (a parameter missing or not a string), and the tool-level
-  refusals of project paths (I-008 S3). A command
+  malformed (a parameter missing or not a string), a valid path that does
+  not exist, the repository's own path resolutions (a file tool's path that
+  is valid but leaves the project through a link is refused by the
+  repository and not recorded), and the paths of tools that take patterns
+  rather than a path (`search_files`, `grep_code`). A command
   that runs and fails is output, not a refusal; in OCI mode the container,
   not a shell policy, bounds the command, so only a workdir is refused there.
 - **A record** names the outcome, point, who decided (`policy`, `human`,
@@ -501,14 +511,15 @@ size before their age; `audit` scans the whole journal; with a newer daemon
 whose last event this client does not know, `audit` waits for the next
 event; `by: human` means an authenticated daemon client answered, not a
 named person; and a client older than the daemon skips a decision whose
-point it does not know (`shell_policy` and `command_value` before I-008), since the typed client
+point it does not know (`shell_policy`, `command_value`, and `project_path` before I-008), since the typed client
 drops an event frame it cannot decode.
 
 ## Audit trail design
 
 **Accepted by the user 2026-11-10 (I-004 S1); built by S2 except the
 tool-level points (`command_value`, `shell_policy`, `project_path`), of which
-I-008 S1 built `shell_policy` and S2 `command_value`; the
+I-008 S1 built `shell_policy`, S2 `command_value`, and S3 `project_path`
+(agent-supplied paths only, user decision 2026-11-10); the
 Current behavior is [audit trail](#audit-trail).** A durable record of the security decisions koteli makes, so an
 operator can answer "what was refused, what a human allowed, and why" for a
 task or a chat session, after a daemon restart too. It builds on the

@@ -238,7 +238,7 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Sandbox (Firecracker microVM) | ⚪ Design | Not implemented. |
 | Capability-based agent permissions | 🟢 Done | `CapabilityEnforcer` wraps worker overlays, denies empty grants by default, and checks proposal actions according to task file scopes. |
 | Signed capability grants | ⚪ Design | Not implemented. |
-| Audit trail (security events) | 🟡 Partial | Denials and human-mediated allows are journaled as `SecurityDecision` events and listed by `koteli-cli audit` ([audit trail](../docs/core/security-model.md#audit-trail)), including a daemon chat turn's shell or command tool refused by policy (`shell_policy`, I-008 S1) and a command tool value it refuses (`command_value`, I-008 S2). Missing: the tool-level point for project paths, retention longer than the journal's, a per-task cap on repeated denials, tamper evidence, and authenticated approver identity. |
+| Audit trail (security events) | 🟡 Partial | Denials and human-mediated allows are journaled as `SecurityDecision` events and listed by `koteli-cli audit` ([audit trail](../docs/core/security-model.md#audit-trail)), including a daemon chat turn's shell or command tool refused by policy (`shell_policy`, I-008 S1), a command tool value it refuses (`command_value`, I-008 S2), and an agent-supplied path a file tool or `bash` workdir refuses (`project_path`, I-008 S3). Missing: retention longer than the journal's, a per-task cap on repeated denials, tamper evidence, and authenticated approver identity. |
 
 ## MCP / Distributed Protocol (aspirational: docs/mcp/architecture.md)
 
