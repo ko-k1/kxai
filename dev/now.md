@@ -26,10 +26,10 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **First Vertical Slice**: S1.
 - **Dependencies**: none new. The score on the task is a persisted and wire change ([compatibility](../.agents/rules/compatibility.md)): an optional field, approved per hard rule.
 - **Verification**: unit tests of the score per factor and threshold. Live: two delegations on a scratch daemon, one single-file and one multi-target coupled, show different scores in `task status` and, with tier profiles, different models in the task's usage ([live-check-delegation](../.agents/skills/live-check-delegation/SKILL.md)).
-- **Feedback checkpoint**: after S1, the user judges whether the score and its factors match their sense of the task before any routing uses them. Status: S1 delivered 2026-11-10; feedback not yet given.
+- **Feedback checkpoint**: after S1, the user judges whether the score and its factors match their sense of the task before any routing uses them. Status: S1 delivered 2026-11-10; feedback 2026-11-10: the user approved the weights as they are.
 - **Exit criteria**: S1 and S2 verified where they happen, and feedback recorded.
 - **Skipped candidates**: semantic conflict detection and semantic locking ([ADR-0003](../docs/adr/0003-semantic-locking.md) is deferred and authorizes nothing, so it needs your decision); deadlock detection (no locks exist to deadlock); ordered plan steps (waits on timing data); world versions, entities, cognitive transactions, evidence and causal graphs, semantic memory, and interaction routing (proposed designs with open decisions and no bounded first slice); Domain Lead and Reviewer/Planner/Tester agents (no slice-level design); OpenTelemetry (a new production dependency); sandbox, signed grants, MCP nodes, A2A, and the distributed log store (distributed or infrastructure-sized, with no first slice).
-- **Plan**: S1 in [task complexity score](../.agents/plans/2026-11-10-task-complexity-score.md).
+- **Plan**: S1 in [task complexity score](../.agents/plans/2026-11-10-task-complexity-score.md); S2 in [tier routing](../.agents/plans/2026-11-10-tier-routing.md).
 
 ## Last closed
 
@@ -46,7 +46,7 @@ gap row.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | Delegating a one-file task and a multi-target coupled task shows two different complexity scores in `task status`, each listing its factors; routing is unchanged. | T-081 | done |
-| S2 | With `fast` and `powerful` profiles in `agents.toml`, those two tasks run on different models (task usage names each one); a task whose risk has a declared risk profile still runs on that profile. | to create | pending |
+| S2 | With `fast` and `powerful` profiles in `agents.toml`, those two tasks run on different models (task usage names each one); a task whose risk has a declared risk profile still runs on that profile. | T-082 | done |
 
 ## Deferred
 

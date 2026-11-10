@@ -124,11 +124,17 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **A task runs on the model of its complexity tier**: optional `fast`, `balanced`, and `powerful`
+  profiles in `agents.toml` run delegated tasks whose complexity score selects that tier, with the
+  task profile's prompt and tools. A declared `low-risk`/`elevated-risk`/`high-risk` profile wins
+  over the tier, and `escalate` chains start from the routed profile. Without tier profiles routing
+  is unchanged; an existing profile already named `fast`, `balanced`, or `powerful` now also routes
+  tasks of that tier.
 - **Each delegated task gets a complexity score** (model router): when its plan is compiled, a
   rule-based score from 0.00 to 1.00 over its targets, code-graph dependents and coupling, risk
   factors, areas, and kind selects a tier (`fast`, `balanced`, `powerful`). `koteli-cli task status`
   shows it as a `Complexity` row with each factor's share, and task summaries carry it as an optional
-  `plan.complexity` (additive wire field). Nothing routes by it yet.
+  `plan.complexity` (additive wire field).
 - **A running `bash` call shows a live output tail in the TUI**: the block starts as one heading
   line and grows into at most four rows of the newest output, with a hidden-row hint and
   expand/collapse to the full log; a finished call keeps a four-row preview instead of dumping a

@@ -9,15 +9,16 @@ reading_order: 7
 
 # Cost-Aware Model Router
 
-Status: **Future design with a Current complexity score** as of 2026-11-10.
-Each delegated task's plan carries a rule-based complexity score and the tier
-it selects ([what exists today](#what-exists-today)); nothing routes by it
-yet. Current provider/model selection is explicit configuration plus named
-profiles; there is no cost/complexity router or automatic escalation. A profile's `fallback` profiles
+Status: **Future design with a Current complexity score and tier routing**
+as of 2026-11-10. Each delegated task's plan carries a rule-based complexity
+score and the tier it selects, and optional `fast`, `balanced`, and
+`powerful` profiles run tasks of that tier
+([what exists today](#what-exists-today)). There is no cost-driven router or
+confidence-driven escalation. A profile's `fallback` profiles
 answer the calls its provider could not serve
 ([configuration](../architecture/configuration.md#agentstoml-and-prompts));
-that chain is static, not a tier fallback. All sections below describe a
-proposal. (`Task.kind` is a free-form string, so any `match` on
+that chain is static, not a tier fallback. Every section but
+[what exists today](#what-exists-today) describes a proposal. (`Task.kind` is a free-form string, so any `match` on
 kinds below is sketch notation, not a real enum.)
 
 ## Design Principle
@@ -113,11 +114,22 @@ tier, factors), and `koteli-cli task status` shows it as a `Complexity` row:
 `0.16 fast: files 2 (+0.06), dependents 1 (+0.02), coupling 1 (+0.03), new
 work 1 (+0.05)`.
 
+When `agents.toml` declares the profile named for a task's tier (`fast`,
+`balanced`, `powerful`), the task's calls run on that profile's provider and
+model, with the task profile's prompt and tools; a declared risk profile
+(`low-risk`, `elevated-risk`, `high-risk`) for the task's risk wins over the
+tier, and `escalate` chains start from whichever profile the task started on
+([configuration](../architecture/configuration.md#agentstoml-and-prompts)).
+The daemon logs `task model routed` with the tier, and the model that ran is
+in the task's usage.
+
 Limits: the design's lines-changed, architecture-decision, public-API, and
 coverage-gap factors are not measured, since they need the finished change
 or judgment; dependents come from the index as it stands, so an index not
-built yet counts none; non-Rust dependents are not counted; the tier selects
-no model yet, and the TUI and GUI do not show the score.
+built yet counts none; non-Rust dependents are not counted; the first
+attempt's coupling question runs before the score exists; there is no
+`Specialized` tier, no confidence- or spend-driven escalation, and the TUI
+and GUI do not show the score.
 
 ## Related documents
 

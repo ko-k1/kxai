@@ -18,7 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None. I-002 waits on the S1 feedback checkpoint.
+None. I-002 waits on its exit: S1 and S2 verified; feedback on S2 not yet given.
 
 ## Backlog
 
@@ -27,6 +27,11 @@ None.
 ## Completed
 
 ### T-081 onward: I-002 complexity-scored model tiers
+
+#### T-082: I-002 S2 — a task runs on the model of its complexity tier
+- **Status**: ✅ done | **Priority**: high | **Area**: application/infrastructure/docs
+- **Desc**: `model_profile` starts at the task's declared risk profile, else at the `fast`/`balanced`/`powerful` profile its plan's complexity tier names when `agents.toml` declares it, else at the task's own profile; escalation follows from there. Plan: `.agents/plans/2026-11-10-tier-routing.md`.
+- **Acceptance passed**: factory tests and a live run through a scratch daemon (see the plan's progress log).
 
 #### T-081: I-002 S1 — each delegated task gets a complexity score
 - **Status**: ✅ done | **Priority**: high | **Area**: core/application/protocol/cli/docs

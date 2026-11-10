@@ -22,7 +22,7 @@ use koteli_core::model::SamplingBackend;
 use koteli_core::reference_coupling::{self, RustCrate};
 use koteli_core::repository::Repository;
 use koteli_core::runtime::RuntimeHandle;
-use koteli_core::task_complexity::{self, Complexity, ComplexityInputs};
+use koteli_core::task_complexity::{self, Complexity, ComplexityInputs, ModelTier};
 use koteli_core::task_policy::{CallEdge, Coupling, ExecutionShape, GatewayAnswer};
 use koteli_core::tool_loop::TokenMeter;
 use koteli_core::usage::{AttemptUsage, Cost, ModelCall, ModelPrice, PriceTable};
@@ -361,14 +361,23 @@ impl ApplicationBehaviorFactory {
 
     /// The profile whose model a task's own calls run on when it is not the
     /// task's own: start at the profile named for its risk
-    /// ([`risk_profile`]) when one is declared, else at the task's profile,
-    /// then follow `escalate` one link per rejected attempt (one
+    /// ([`risk_profile`]) when one is declared, else at the profile named
+    /// for the tier its latest plan's complexity selects (`fast`,
+    /// `balanced`, `powerful`) when one is declared, else at the task's
+    /// profile, then follow `escalate` one link per rejected attempt (one
     /// `retry_feedback` entry each), stopping at the end of the chain or
     /// where it would loop.
+    ///
+    /// WHY risk first: a high-risk task keeps the model its risk routes it
+    /// to however simple its structure looks (I-002, approved boundary).
     pub(crate) fn model_profile<'a>(&'a self, task: &'a Task) -> Option<&'a str> {
         let profiles = self.profiles();
-        let routed = risk_profile(task.brief.risk.level);
-        let start = match profiles.get_key_value(routed) {
+        let risk = risk_profile(task.brief.risk.level);
+        let tier = self.tier(task).map(ModelTier::as_str);
+        let start = match profiles
+            .get_key_value(risk)
+            .or_else(|| tier.and_then(|tier| profiles.get_key_value(tier)))
+        {
             Some((name, _)) => name.as_str(),
             None => task.agent_profile.as_deref()?,
         };
@@ -394,6 +403,15 @@ impl ApplicationBehaviorFactory {
         }
         let last = chain[chain.len() - 1];
         (Some(last) != task.agent_profile.as_deref()).then_some(last)
+    }
+
+    /// The tier the complexity of `task`'s latest plan selects, once the
+    /// factory compiled one.
+    fn tier(&self, task: &Task) -> Option<ModelTier> {
+        self.plans
+            .get(task.id)
+            .and_then(|plan| plan.complexity)
+            .map(|complexity| complexity.tier)
     }
 
     /// The model a task's own calls run on: its [`model_profile`]'s
@@ -422,6 +440,7 @@ impl ApplicationBehaviorFactory {
         info!(
             task = %task.id,
             risk = task.brief.risk.level.as_str(),
+            tier = self.tier(task).map_or("none", ModelTier::as_str),
             rejected_attempts = task.retry_feedback.len(),
             profile = routed,
             model = %backend.model,
@@ -3166,6 +3185,101 @@ fn helper() {}
             "no low-risk profile: the task's own"
         );
         assert_eq!(own.context_window, Some(32_000));
+    }
+
+    #[tokio::test]
+    async fn a_task_runs_on_the_model_of_its_complexity_tier_unless_a_risk_profile_is_declared() {
+        let profiles = |risk: bool| {
+            let mut profiles = HashMap::from([
+                (
+                    "build".into(),
+                    openai_profile("build", "build prompt", None),
+                ),
+                ("fast".into(), openai_profile("fast", "", None)),
+                ("powerful".into(), openai_profile("powerful", "", None)),
+            ]);
+            if risk {
+                profiles.insert(
+                    risk_profile(RiskLevel::High).into(),
+                    openai_profile("high-risk", "", None),
+                );
+            }
+            profiles
+        };
+        let planned = |factory: &ApplicationBehaviorFactory, task: &Task, inputs| {
+            factory.plans.record(
+                task.id,
+                PlanRecord {
+                    mode: "single".into(),
+                    runs_as: "worker".into(),
+                    steps: Vec::new(),
+                    reasons: Vec::new(),
+                    unresolved: Vec::new(),
+                    gateway: "not asked".into(),
+                    gateway_tokens: 0,
+                    references: Vec::new(),
+                    complexity: Some(task_complexity::score(task, &inputs)),
+                },
+            );
+        };
+        let factory = factory(Arc::new(InMemoryRepository::new()), profiles(false));
+
+        let simple = assessed(&["src/lib.rs"], "build");
+        assert_eq!(
+            factory.resolve_task_backend(&simple).await.unwrap().model,
+            "build-model",
+            "no plan compiled yet: the task's own"
+        );
+        planned(&factory, &simple, ComplexityInputs::default());
+        let routed = factory.resolve_task_backend(&simple).await.unwrap();
+        assert_eq!(routed.model, "fast-model");
+        assert_eq!(
+            routed.prompt.as_deref(),
+            Some("build prompt"),
+            "the prompt stays the task profile's"
+        );
+
+        // A security directory with dependents scores powerful.
+        let broad = assessed(&["src/auth/"], "build");
+        let heavy = ComplexityInputs {
+            dependents: 10,
+            coupled_pairs: 0,
+        };
+        planned(&factory, &broad, heavy);
+        assert_eq!(
+            factory.resolve_task_backend(&broad).await.unwrap().model,
+            "powerful-model"
+        );
+
+        // A balanced task with no balanced profile keeps its own.
+        let middle = assessed(
+            &["src/a.rs", "lib/b.rs", "tools/c.rs", "docs/d.rs"],
+            "build",
+        );
+        let coupled = ComplexityInputs {
+            dependents: 5,
+            coupled_pairs: 3,
+        };
+        planned(&factory, &middle, coupled);
+        assert_eq!(factory.tier(&middle), Some(ModelTier::Balanced));
+        assert_eq!(
+            factory.resolve_task_backend(&middle).await.unwrap().model,
+            "build-model"
+        );
+
+        let guarded = self::factory(Arc::new(InMemoryRepository::new()), profiles(true));
+        planned(&guarded, &broad, heavy);
+        assert_eq!(
+            guarded.resolve_task_backend(&broad).await.unwrap().model,
+            "high-risk-model",
+            "a declared risk profile wins over the tier"
+        );
+        planned(&guarded, &simple, ComplexityInputs::default());
+        assert_eq!(
+            guarded.resolve_task_backend(&simple).await.unwrap().model,
+            "fast-model",
+            "no low-risk profile: the tier still routes"
+        );
     }
 
     #[test]
