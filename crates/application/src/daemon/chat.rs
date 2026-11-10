@@ -582,6 +582,22 @@ impl ChatService {
         if let Err(error) = self.events.publish(started).await {
             warn!(turn = %session.id, %error, "could not announce the chat turn's start");
         }
+        // WHY recorded once here: with `allow_destructive` the turn's
+        // destructive calls run unasked, so no confirmation records them.
+        if params.allow_destructive {
+            use koteli_shared::event::{
+                DecidedBy, DecisionAction, DecisionOutcome, DecisionPoint, SecurityDecision,
+            };
+            session
+                .announce_decision(SecurityDecision::new(
+                    DecisionOutcome::Allowed,
+                    DecisionPoint::Confirmation,
+                    DecidedBy::Human,
+                    "destructive tools",
+                    DecisionAction::PreAllow,
+                ))
+                .await;
+        }
         self.conversation_interrupted
             .lock()
             .await
@@ -1044,6 +1060,55 @@ mod tests {
             .await
             .expect("a finished turn frees the conversation");
         assert_ne!(started.session_id, running.id);
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    /// A turn whose destructive tools run unasked records that once, with
+    /// its conversation; a turn that asks records nothing at its start.
+    #[tokio::test]
+    async fn a_turn_that_allows_destructive_tools_records_it_once() {
+        let project = tempfile::tempdir().unwrap();
+        let config = crate::daemon::resolve_daemon_config(
+            crate::daemon::DaemonConfigOverrides::default(),
+            crate::daemon::DaemonFileConfig::default(),
+            project.path().to_path_buf(),
+        )
+        .unwrap();
+        let runtime = crate::daemon::bootstrap_daemon_runtime(&config)
+            .await
+            .unwrap();
+        let application = runtime.application();
+        let chat = application.chat();
+        let mut events = application
+            .events()
+            .subscribe(crate::daemon::EventStreamFilter::All, Some(0))
+            .await
+            .unwrap();
+        let mut params = start_params(project.path());
+        params.allow_destructive = true;
+
+        chat.start_agent_turn(params).await.unwrap();
+
+        let mut decisions = Vec::new();
+        loop {
+            let next = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the turn ends")
+                .unwrap()
+                .expect("the stream stays open");
+            match next.record.event {
+                Event::SecurityDecision(decision) => decisions.push(decision),
+                Event::ChatTurnEnded { .. } => break,
+                _ => {}
+            }
+        }
+        assert_eq!(decisions.len(), 1, "{decisions:?}");
+        assert_eq!(
+            decisions[0].action,
+            koteli_shared::event::DecisionAction::PreAllow
+        );
+        assert_eq!(decisions[0].session.as_deref(), Some("conversation"));
 
         runtime.shutdown().await.unwrap();
     }

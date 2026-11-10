@@ -1,12 +1,16 @@
 //! Repository-backed tools used by code workers.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use koteli_core::audit::DecisionRecorder;
 use koteli_core::repository::Repository;
 use koteli_core::tool::{Tool, ToolConcurrency, ToolDef, ToolResult};
 use koteli_shared::context::truncate_chars;
+use koteli_shared::event::{
+    DecidedBy, DecisionAction, DecisionOutcome, DecisionPoint, SecurityDecision,
+};
 use koteli_shared::task::target_includes_path;
 use koteli_shared::text_window::{DEFAULT_LINE_LIMIT, LineWindow, MAX_LINE_LIMIT};
 use serde_json::{Value, json};
@@ -21,6 +25,17 @@ pub fn code_repository_tools(
     allow_read: bool,
     writable_paths: Vec<PathBuf>,
 ) -> Vec<Arc<dyn Tool>> {
+    code_repository_tools_recorded(repo, allow_read, writable_paths, None)
+}
+
+/// [`code_repository_tools`] whose write tools record each write they
+/// refuse as outside the task's scope through `recorder`.
+pub fn code_repository_tools_recorded(
+    repo: Arc<dyn Repository>,
+    allow_read: bool,
+    writable_paths: Vec<PathBuf>,
+    recorder: Option<DecisionRecorder>,
+) -> Vec<Arc<dyn Tool>> {
     let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
     if allow_read {
         tools.extend([
@@ -31,13 +46,38 @@ pub fn code_repository_tools(
         ]);
     }
     if !writable_paths.is_empty() {
-        tools.push(Arc::new(RepositoryEditFile::new(
-            repo.clone(),
-            writable_paths.clone(),
-        )));
-        tools.push(Arc::new(RepositoryWriteFile::new(repo, writable_paths)));
+        let mut edit = RepositoryEditFile::new(repo.clone(), writable_paths.clone());
+        let mut write = RepositoryWriteFile::new(repo, writable_paths);
+        if let Some(recorder) = recorder {
+            edit.recorder = Some(recorder.clone());
+            write.recorder = Some(recorder);
+        }
+        tools.push(Arc::new(edit));
+        tools.push(Arc::new(write));
     }
     tools
+}
+
+/// The answer to a write outside the task's writable scope, recorded for the
+/// audit trail when a recorder is given.
+///
+/// WHY here: these tools check the scope before the repository sees the
+/// write, so a worker's out-of-scope write never reaches the capability
+/// enforcer behind them.
+async fn refuse_unwritable(recorder: Option<&DecisionRecorder>, path: &Path) -> ToolResult {
+    let reason = "not in the writable scope of this task";
+    if let Some(recorder) = recorder {
+        let decision = SecurityDecision::new(
+            DecisionOutcome::Denied,
+            DecisionPoint::Capability,
+            DecidedBy::Policy,
+            path.to_string_lossy(),
+            DecisionAction::Write,
+        )
+        .with_reason(reason);
+        recorder.record(decision).await;
+    }
+    ToolResult::Error(format!("path '{}' is {reason}", path.display()))
 }
 
 pub struct RepositoryReadFile {
@@ -99,6 +139,7 @@ impl Tool for RepositoryReadFile {
 pub struct RepositoryEditFile {
     repo: Arc<dyn Repository>,
     writable_paths: Vec<PathBuf>,
+    recorder: Option<DecisionRecorder>,
 }
 
 impl RepositoryEditFile {
@@ -106,6 +147,7 @@ impl RepositoryEditFile {
         Self {
             repo,
             writable_paths,
+            recorder: None,
         }
     }
 }
@@ -149,10 +191,7 @@ impl Tool for RepositoryEditFile {
             .unwrap_or(false);
 
         if !path_is_writable(&self.writable_paths, &path) {
-            return ToolResult::Error(format!(
-                "path '{}' is not in the writable scope of this task",
-                path.display()
-            ));
+            return refuse_unwritable(self.recorder.as_ref(), &path).await;
         }
 
         let data = match self.repo.read_file(&path).await {
@@ -245,6 +284,7 @@ impl Tool for RepositoryEditFile {
 pub struct RepositoryWriteFile {
     repo: Arc<dyn Repository>,
     writable_paths: Vec<PathBuf>,
+    recorder: Option<DecisionRecorder>,
 }
 
 impl RepositoryWriteFile {
@@ -252,6 +292,7 @@ impl RepositoryWriteFile {
         Self {
             repo,
             writable_paths,
+            recorder: None,
         }
     }
 }
@@ -290,10 +331,7 @@ impl Tool for RepositoryWriteFile {
         }
 
         if !path_is_writable(&self.writable_paths, &path) {
-            return ToolResult::Error(format!(
-                "path '{}' is not in the writable scope of this task",
-                path.display()
-            ));
+            return refuse_unwritable(self.recorder.as_ref(), &path).await;
         }
 
         match self.repo.write_file(&path, content.as_bytes()).await {
@@ -1059,8 +1097,9 @@ mod tests {
     use crate::test_support::TestRepository;
 
     use super::{
-        RepositoryDataAnalyze, RepositoryEditFile, RepositoryGrepCode, RepositoryReadFile,
-        RepositorySearchFiles, RepositoryWriteFile, code_repository_tools,
+        DecisionAction, DecisionPoint, DecisionRecorder, RepositoryDataAnalyze, RepositoryEditFile,
+        RepositoryGrepCode, RepositoryReadFile, RepositorySearchFiles, RepositoryWriteFile,
+        code_repository_tools, code_repository_tools_recorded,
     };
 
     #[test]
@@ -1516,6 +1555,59 @@ mod tests {
             "got: {message}"
         );
         assert!(message.contains("offset=201"), "got: {message}");
+    }
+
+    #[tokio::test]
+    async fn an_out_of_scope_write_or_edit_is_recorded_and_still_refused() {
+        let bus = Arc::new(koteli_core::event::EventBus::new());
+        let task = koteli_shared::id::TaskId::new();
+        let recorder = DecisionRecorder::new(bus.clone()).for_task(task);
+        let tools = code_repository_tools_recorded(
+            Arc::new(TestRepository::new()),
+            true,
+            vec![Path::new("src/a.rs").to_path_buf()],
+            Some(recorder),
+        );
+        let tool = |name: &str| {
+            tools
+                .iter()
+                .find(|tool| tool.def().name == name)
+                .unwrap()
+                .clone()
+        };
+
+        let written = tool("write_file")
+            .call(serde_json::json!({ "path": "src/b.rs", "content": "x" }))
+            .await;
+        let edited = tool("edit_file")
+            .call(serde_json::json!({ "path": "src/c.rs", "old_text": "a", "new_text": "b" }))
+            .await;
+        tool("write_file")
+            .call(serde_json::json!({ "path": "src/a.rs", "content": "ok" }))
+            .await;
+
+        assert!(
+            matches!(written, ToolResult::Error(message) if message.contains("writable scope"))
+        );
+        assert!(matches!(edited, ToolResult::Error(message) if message.contains("writable scope")));
+        let subjects: Vec<_> = bus
+            .events_for_task(task)
+            .await
+            .into_iter()
+            .filter_map(|record| match record.event {
+                koteli_shared::event::Event::SecurityDecision(decision) => {
+                    assert_eq!(decision.point, DecisionPoint::Capability);
+                    assert_eq!(decision.action, DecisionAction::Write);
+                    Some(decision.subject)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            subjects,
+            ["src/b.rs", "src/c.rs"],
+            "the allowed write records nothing"
+        );
     }
 
     #[tokio::test]

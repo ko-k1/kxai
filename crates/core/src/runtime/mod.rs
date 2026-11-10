@@ -2756,7 +2756,8 @@ mod tests {
         ] {
             let scheduler = Arc::new(RwLock::new(Scheduler::new(2)));
             let workflow = Arc::new(ScriptedWorkflow::committed());
-            let mut runtime = Runtime::new(Arc::new(EventBus::new()), scheduler, workflow, factory);
+            let bus = Arc::new(EventBus::new());
+            let mut runtime = Runtime::new(bus.clone(), scheduler, workflow, factory);
             let runtime_api = runtime.handle();
             let runtime_handle = tokio::spawn(async move { runtime.run().await });
             let executes = (parent == "manager").then_some(&*executing);
@@ -2785,6 +2786,22 @@ mod tests {
                 } else {
                     assert!(matches!(source, AuthorityError::Widens { .. }), "{source}");
                 }
+                let decisions: Vec<_> = bus
+                    .events_for_task(child_id)
+                    .await
+                    .into_iter()
+                    .filter_map(|record| match record.event {
+                        Event::SecurityDecision(decision) => Some(decision),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(decisions.len(), 1, "{parent}: {decisions:?}");
+                assert_eq!(
+                    decisions[0].point,
+                    koteli_shared::event::DecisionPoint::ChildAuthority
+                );
+                assert_eq!(decisions[0].agent, Some(parent_agent));
+                assert_eq!(decisions[0].reason, source.to_string());
                 assert!(
                     !runtime_api
                         .snapshot()

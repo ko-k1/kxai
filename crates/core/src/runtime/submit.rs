@@ -79,6 +79,21 @@ impl Runtime {
                 None => Err(AuthorityError::NoSpawnGrant(parent_agent)),
             };
             if let Err(source) = admitted {
+                use koteli_shared::event::{
+                    DecidedBy, DecisionAction, DecisionOutcome, DecisionPoint, SecurityDecision,
+                };
+                let decision = SecurityDecision::new(
+                    DecisionOutcome::Denied,
+                    DecisionPoint::ChildAuthority,
+                    DecidedBy::Policy,
+                    task_id.to_string(),
+                    DecisionAction::Spawn,
+                )
+                .with_task(task_id)
+                .with_agent(parent_agent)
+                .with_reason(source.to_string());
+                self.publish_event(Event::SecurityDecision(decision), Some(parent_agent), None)
+                    .await;
                 let error = RuntimeError::ChildOutsideAuthority { task_id, source };
                 warn!(task = %task_id, parent = %parent_agent, %error, "child task refused");
                 self.publish_submission_failure(task_id, error.to_string())

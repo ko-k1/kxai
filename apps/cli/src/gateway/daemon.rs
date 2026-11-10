@@ -13,8 +13,8 @@ use koteli_shared::id::{AgentId, TaskId};
 use crate::error::{CliError, CliResult};
 
 use super::{
-    AgentGateway, ChatAgentGateway, EventGateway, EventSubscription, SessionTaskGateway,
-    StatusGateway, TaskGateway,
+    AgentGateway, AuditGateway, ChatAgentGateway, EventGateway, EventSubscription,
+    SessionTaskGateway, StatusGateway, TaskGateway,
 };
 
 /// Daemon-backed implementation used by non-self-contained commands.
@@ -237,6 +237,66 @@ impl EventSubscription for DaemonEventSubscription {
                         .map(|frame| frame.map(|frame| frame.event))
                         .map_err(map_request_error);
                 }
+            }
+        }
+    }
+}
+
+#[async_trait]
+impl AuditGateway for DaemonGateway {
+    async fn security_decisions(&self) -> CliResult<Vec<koteli_shared::event::EventRecord>> {
+        // WHY a probe: opened without a cursor, a subscription starts at the
+        // daemon's next cursor, which is where the history to read ends.
+        let mut probe = self
+            .client
+            .subscribe_events(SubscribeFilter::all())
+            .await
+            .map_err(map_request_error)?;
+        let head = probe.start_cursor();
+        let _ = probe.close().await;
+        let mut decisions = Vec::new();
+        if head == 0 {
+            return Ok(decisions);
+        }
+        let mut stream = self
+            .client
+            .subscribe_events_from(SubscribeFilter::all(), Some(0))
+            .await
+            .map_err(map_request_error)?;
+        loop {
+            match stream.recv().await {
+                Ok(Some(frame)) => {
+                    let cursor = frame.cursor;
+                    if matches!(
+                        frame.event.event,
+                        koteli_shared::event::Event::SecurityDecision(_)
+                    ) {
+                        decisions.push(frame.event);
+                    }
+                    if cursor.saturating_add(1) >= head {
+                        return Ok(decisions);
+                    }
+                }
+                Ok(None) => return Ok(decisions),
+                // A pruned start: read from the oldest retained event, or
+                // stop when nothing older than the head is left.
+                Err(ClientError::EventGap(gap))
+                    if gap.reason == EventGapReason::HistoryUnavailable
+                        && stream.last_cursor().is_none() =>
+                {
+                    if gap.oldest_available_cursor >= head {
+                        return Ok(decisions);
+                    }
+                    stream = self
+                        .client
+                        .resume_events(SubscriptionCheckpoint {
+                            filter: SubscribeFilter::all(),
+                            next_cursor: gap.oldest_available_cursor,
+                        })
+                        .await
+                        .map_err(map_request_error)?;
+                }
+                Err(error) => return Err(map_request_error(error)),
             }
         }
     }

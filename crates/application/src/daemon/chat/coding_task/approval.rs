@@ -9,11 +9,16 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use koteli_core::audit::publish_decision;
 use koteli_core::chat::{ChatEvent, ConfirmationAction};
 use koteli_core::completion_gate::{Approver, CompletionGate, GateDecision, NO_APPROVER};
 use koteli_core::dispute::DISPUTE_CHECK;
+use koteli_core::event::EventBus;
 use koteli_core::validation::ValidationResult;
 use koteli_core::verification::Verification;
+use koteli_shared::event::{
+    DecidedBy, DecisionAction, DecisionOutcome, DecisionPoint, SecurityDecision,
+};
 use koteli_shared::id::TaskId;
 use koteli_shared::task::Task;
 use tracing::info;
@@ -26,12 +31,19 @@ pub(crate) const GATE_CONFIRMATION: &str = "merge_unverified";
 /// Who may approve each delegated task's merge: the human of the chat turn
 /// that delegated it, while that delegation runs.
 #[derive(Clone, Default)]
-pub struct ChatApprovals(Arc<Mutex<HashMap<TaskId, Asker>>>);
+pub struct ChatApprovals {
+    askers: Arc<Mutex<HashMap<TaskId, Asker>>>,
+    /// Where each decision is recorded for the audit trail; none records
+    /// nothing.
+    events: Option<Arc<EventBus>>,
+}
 
 #[derive(Clone)]
 struct Asker {
     approver: Approver,
     turn: ProgressSink,
+    /// The conversation whose turn asks.
+    session: String,
 }
 
 /// Keeps a delegation's approver registered; dropping it forgets the
@@ -48,11 +60,24 @@ impl Drop for Registration {
 }
 
 impl ChatApprovals {
+    /// Record each gate decision on `events`.
+    pub fn with_events(mut self, events: Arc<EventBus>) -> Self {
+        self.events = Some(events);
+        self
+    }
+
     /// Ask through `turn` for `root` and its sub-tasks until the returned
     /// registration drops.
     pub(super) fn register(&self, root: TaskId, session: &str, turn: ProgressSink) -> Registration {
         let approver = Approver::human(format!("the human in chat session {session}"));
-        self.lock().insert(root, Asker { approver, turn });
+        self.lock().insert(
+            root,
+            Asker {
+                approver,
+                turn,
+                session: session.to_owned(),
+            },
+        );
         Registration {
             approvals: self.clone(),
             root,
@@ -71,10 +96,82 @@ impl ChatApprovals {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<TaskId, Asker>> {
         // WHY recover: the map holds plain values, and a panic elsewhere
         // must not wedge every later merge.
-        self.0
+        self.askers
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+
+    /// Ask the asker of `task`, if one may approve: the decision, who made
+    /// it, and the conversation that was asked.
+    async fn ask(
+        &self,
+        task: &Task,
+        verification: &Verification,
+        checks: &[ValidationResult],
+    ) -> (GateDecision, DecidedBy, Option<String>) {
+        let Some(asker) = self
+            .asker(task)
+            .filter(|asker| asker.approver.may_approve_merge())
+        else {
+            let refused = GateDecision::Refused {
+                reason: NO_APPROVER.into(),
+            };
+            return (refused, DecidedBy::Policy, None);
+        };
+        info!(task = %task.id, state = %verification.state, "asking the delegating chat to approve a merge");
+        let id = format!("{GATE_CONFIRMATION}-{}", task.id);
+        let (decision, by) = match asker
+            .turn
+            .ask(id, question(task, verification, checks))
+            .await
+        {
+            Some(true) => (
+                GateDecision::Approved {
+                    by: asker.approver.name,
+                },
+                DecidedBy::Human,
+            ),
+            Some(false) => (
+                GateDecision::Refused {
+                    reason: "the human declined".into(),
+                },
+                DecidedBy::Human,
+            ),
+            None => (
+                GateDecision::Refused {
+                    reason: "no client answered".into(),
+                },
+                DecidedBy::Unanswered,
+            ),
+        };
+        (decision, by, Some(asker.session))
+    }
+}
+
+/// The audit record of a gate `decision` on `task`.
+fn gate_decision(
+    task: &Task,
+    decision: &GateDecision,
+    by: DecidedBy,
+    session: Option<String>,
+) -> SecurityDecision {
+    let (outcome, reason) = match decision {
+        GateDecision::Approved { .. } => (DecisionOutcome::Allowed, ""),
+        GateDecision::Refused { reason } => (DecisionOutcome::Denied, reason.as_str()),
+    };
+    let mut recorded = SecurityDecision::new(
+        outcome,
+        DecisionPoint::MergeGate,
+        by,
+        task.id.to_string(),
+        DecisionAction::Merge,
+    )
+    .with_task(task.id)
+    .with_reason(reason);
+    if let Some(session) = session {
+        recorded = recorded.with_session(session);
+    }
+    recorded
 }
 
 #[async_trait]
@@ -85,31 +182,11 @@ impl CompletionGate for ChatApprovals {
         verification: &Verification,
         checks: &[ValidationResult],
     ) -> GateDecision {
-        let Some(asker) = self
-            .asker(task)
-            .filter(|asker| asker.approver.may_approve_merge())
-        else {
-            return GateDecision::Refused {
-                reason: NO_APPROVER.into(),
-            };
-        };
-        info!(task = %task.id, state = %verification.state, "asking the delegating chat to approve a merge");
-        let id = format!("{GATE_CONFIRMATION}-{}", task.id);
-        match asker
-            .turn
-            .ask(id, question(task, verification, checks))
-            .await
-        {
-            Some(true) => GateDecision::Approved {
-                by: asker.approver.name,
-            },
-            Some(false) => GateDecision::Refused {
-                reason: "the human declined".into(),
-            },
-            None => GateDecision::Refused {
-                reason: "no client answered".into(),
-            },
+        let (decision, by, session) = self.ask(task, verification, checks).await;
+        if let Some(events) = &self.events {
+            publish_decision(events, gate_decision(task, &decision, by, session)).await;
         }
+        decision
     }
 }
 
@@ -381,5 +458,83 @@ mod tests {
         let (turn, _receiver) = listening().await;
         drop(approvals.register(task.id, "session-1", turn));
         assert_eq!(approvals.decide(&task, &partial(), &[]).await, refused);
+    }
+
+    #[tokio::test]
+    async fn every_gate_decision_is_recorded_with_who_made_it() {
+        let bus = Arc::new(EventBus::new());
+        let approvals = ChatApprovals::default().with_events(bus.clone());
+        let mut tasks = Vec::new();
+        for answer_with in [
+            Some(ConfirmationAction::AllowOnce),
+            Some(ConfirmationAction::Deny),
+            None,
+        ] {
+            let (turn, mut receiver) = listening().await;
+            let task = high_risk();
+            let _registered = approvals.register(task.id, "session-1", turn);
+            let verification = partial();
+            tokio::join!(
+                approvals.decide(&task, &verification, &[]),
+                answer(&mut receiver, answer_with)
+            );
+            tasks.push(task);
+        }
+        let unregistered = high_risk();
+        approvals.decide(&unregistered, &partial(), &[]).await;
+        tasks.push(unregistered);
+
+        let mut recorded = Vec::new();
+        for task in &tasks {
+            let decisions: Vec<_> = bus
+                .events_for_task(task.id)
+                .await
+                .into_iter()
+                .filter_map(|record| match record.event {
+                    koteli_shared::event::Event::SecurityDecision(decision) => Some(decision),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(decisions.len(), 1, "{decisions:?}");
+            let decision = &decisions[0];
+            assert_eq!(decision.point, DecisionPoint::MergeGate);
+            assert_eq!(decision.action, DecisionAction::Merge);
+            recorded.push((
+                decision.outcome,
+                decision.by,
+                decision.reason.clone(),
+                decision.session.clone(),
+            ));
+        }
+        let asked = Some("session-1".to_string());
+        assert_eq!(
+            recorded,
+            [
+                (
+                    DecisionOutcome::Allowed,
+                    DecidedBy::Human,
+                    String::new(),
+                    asked.clone()
+                ),
+                (
+                    DecisionOutcome::Denied,
+                    DecidedBy::Human,
+                    "the human declined".into(),
+                    asked.clone()
+                ),
+                (
+                    DecisionOutcome::Denied,
+                    DecidedBy::Unanswered,
+                    "no client answered".into(),
+                    asked
+                ),
+                (
+                    DecisionOutcome::Denied,
+                    DecidedBy::Policy,
+                    NO_APPROVER.into(),
+                    None
+                ),
+            ]
+        );
     }
 }

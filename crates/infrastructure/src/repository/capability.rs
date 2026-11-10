@@ -5,12 +5,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use koteli_core::audit::DecisionRecorder;
 use koteli_core::repository::Repository;
 use koteli_shared::capability::{Action, Capability};
 use koteli_shared::error::RepoError;
 
 use crate::repository::poisoned;
-use koteli_shared::event::{ChangeProposal, FileChange, RepoSnapshot};
+use koteli_shared::event::{
+    ChangeProposal, DecidedBy, DecisionAction, DecisionOutcome, DecisionPoint, FileChange,
+    RepoSnapshot, SecurityDecision,
+};
 use koteli_shared::id::{AgentId, CommitId, ProposalId, SnapshotId};
 use tracing::warn;
 
@@ -19,6 +23,8 @@ pub struct CapabilityEnforcer {
     agent_id: AgentId,
     capabilities: Vec<Capability>,
     authorized_proposals: Mutex<HashSet<ProposalId>>,
+    /// Where denials are recorded for the audit trail; none records nothing.
+    recorder: Option<DecisionRecorder>,
 }
 
 impl CapabilityEnforcer {
@@ -32,6 +38,28 @@ impl CapabilityEnforcer {
             agent_id,
             capabilities,
             authorized_proposals: Mutex::new(HashSet::new()),
+            recorder: None,
+        }
+    }
+
+    /// Record each denial through `recorder`.
+    pub fn with_recorder(mut self, recorder: DecisionRecorder) -> Self {
+        self.recorder = Some(recorder);
+        self
+    }
+
+    async fn record_denial(&self, subject: &str, action: DecisionAction, reason: &str) {
+        if let Some(recorder) = &self.recorder {
+            let decision = SecurityDecision::new(
+                DecisionOutcome::Denied,
+                DecisionPoint::Capability,
+                DecidedBy::Policy,
+                subject,
+                action,
+            )
+            .with_agent(self.agent_id)
+            .with_reason(reason);
+            recorder.record(decision).await;
         }
     }
 
@@ -42,11 +70,19 @@ impl CapabilityEnforcer {
             .any(|cap| cap.actions.contains(&action) && cap.resource.matches(&path_str))
     }
 
-    fn check_capability(&self, path: &Path, action: Action) -> Result<(), RepoError> {
+    async fn check_capability(&self, path: &Path, action: Action) -> Result<(), RepoError> {
         if self.is_allowed(path, action) {
             return Ok(());
         }
         let path_str = path.to_string_lossy();
+        let recorded = match action {
+            Action::Read => DecisionAction::Read,
+            Action::Write => DecisionAction::Write,
+            Action::Delete => DecisionAction::Delete,
+            Action::Execute => DecisionAction::Run,
+        };
+        self.record_denial(&path_str, recorded, "outside the agent's capability grants")
+            .await;
         let denied = Capability {
             resource: koteli_shared::capability::ResourcePattern("*".into()),
             actions: vec![action],
@@ -68,12 +104,12 @@ impl CapabilityEnforcer {
 #[async_trait]
 impl Repository for CapabilityEnforcer {
     async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError> {
-        self.check_capability(path, Action::Read)?;
+        self.check_capability(path, Action::Read).await?;
         self.inner.read_file(path).await
     }
 
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
-        self.check_capability(path, Action::Write)?;
+        self.check_capability(path, Action::Write).await?;
         self.inner.write_file(path, content).await
     }
 
@@ -94,7 +130,8 @@ impl Repository for CapabilityEnforcer {
                     });
                 }
             };
-            self.check_capability(Path::new(&change.path), action)?;
+            self.check_capability(Path::new(&change.path), action)
+                .await?;
         }
         let proposal_id = proposal.id;
         self.inner.propose_change(proposal).await?;
@@ -115,8 +152,15 @@ impl Repository for CapabilityEnforcer {
             .map_err(poisoned("authorized proposal"))?
             .contains(&proposal_id);
         if !authorized {
+            let subject = format!("<proposal:{proposal_id}>");
+            self.record_denial(
+                &subject,
+                DecisionAction::Commit,
+                "the proposal did not pass this agent's capability checks",
+            )
+            .await;
             return Err(RepoError::WriteDenied {
-                path: PathBuf::from(format!("<proposal:{proposal_id}>")),
+                path: PathBuf::from(subject),
                 agent: self.agent_id,
                 capability: Capability {
                     resource: koteli_shared::capability::ResourcePattern("*".into()),
@@ -138,7 +182,7 @@ impl Repository for CapabilityEnforcer {
     }
 
     async fn exists(&self, path: &Path) -> Result<bool, RepoError> {
-        self.check_capability(path, Action::Read)?;
+        self.check_capability(path, Action::Read).await?;
         self.inner.exists(path).await
     }
 
@@ -311,5 +355,102 @@ mod tests {
         let error = enforcer.commit(proposal_id).await.unwrap_err();
 
         assert!(matches!(error, RepoError::WriteDenied { .. }));
+    }
+
+    /// An enforcer that may write only `src/a.rs`, recording into a bus.
+    fn recorded_enforcer(
+        task: TaskId,
+        agent: AgentId,
+    ) -> (CapabilityEnforcer, Arc<koteli_core::event::EventBus>) {
+        let bus = Arc::new(koteli_core::event::EventBus::new());
+        let enforcer = CapabilityEnforcer::new(
+            Arc::new(InMemoryRepository::new()),
+            agent,
+            vec![Capability {
+                resource: ResourcePattern("src/a.rs".into()),
+                actions: vec![Action::Read, Action::Write],
+            }],
+        )
+        .with_recorder(DecisionRecorder::new(bus.clone()).for_task(task));
+        (enforcer, bus)
+    }
+
+    async fn decisions(bus: &koteli_core::event::EventBus, task: TaskId) -> Vec<SecurityDecision> {
+        bus.events_for_task(task)
+            .await
+            .into_iter()
+            .filter_map(|record| match record.event {
+                koteli_shared::event::Event::SecurityDecision(decision) => Some(decision),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_denied_write_is_recorded_with_task_agent_path_and_action() {
+        let (task, agent) = (TaskId::new(), AgentId::new());
+        let (enforcer, bus) = recorded_enforcer(task, agent);
+
+        let refused = enforcer.write_file(Path::new("src/b.rs"), b"x").await;
+
+        assert!(
+            matches!(refused, Err(RepoError::WriteDenied { .. })),
+            "still refused"
+        );
+        let recorded = decisions(&bus, task).await;
+        assert_eq!(recorded.len(), 1, "{recorded:?}");
+        let decision = &recorded[0];
+        assert_eq!(decision.outcome, DecisionOutcome::Denied);
+        assert_eq!(decision.point, DecisionPoint::Capability);
+        assert_eq!(decision.by, DecidedBy::Policy);
+        assert_eq!(decision.action, DecisionAction::Write);
+        assert_eq!(decision.subject, "src/b.rs");
+        assert_eq!(
+            (decision.task_id, decision.agent),
+            (Some(task), Some(agent))
+        );
+        assert!(!decision.reason.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_denied_delete_and_an_unauthorized_commit_are_recorded() {
+        let (task, agent) = (TaskId::new(), AgentId::new());
+        let (enforcer, bus) = recorded_enforcer(task, agent);
+        let proposal = ChangeProposal {
+            id: ProposalId::new(),
+            task_id: task,
+            agent_id: agent,
+            based_on_snapshot: SnapshotId::new(),
+            changes: vec![FileChange {
+                path: "src/a.rs".into(),
+                old_hash: None,
+                new_content: Vec::new(),
+                change_type: ChangeType::Delete,
+            }],
+            reasoning: "test".into(),
+        };
+
+        assert!(enforcer.propose_change(proposal).await.is_err());
+        assert!(enforcer.commit(ProposalId::new()).await.is_err());
+
+        let actions: Vec<_> = decisions(&bus, task)
+            .await
+            .iter()
+            .map(|decision| decision.action)
+            .collect();
+        assert_eq!(actions, [DecisionAction::Delete, DecisionAction::Commit]);
+    }
+
+    #[tokio::test]
+    async fn an_allowed_write_records_nothing() {
+        let task = TaskId::new();
+        let (enforcer, bus) = recorded_enforcer(task, AgentId::new());
+
+        enforcer
+            .write_file(Path::new("src/a.rs"), b"x")
+            .await
+            .unwrap();
+
+        assert!(decisions(&bus, task).await.is_empty());
     }
 }

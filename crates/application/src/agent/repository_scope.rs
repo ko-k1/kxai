@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use koteli_core::audit::DecisionRecorder;
 use koteli_core::authority::{Authority, Grant, Role};
 use koteli_core::handoff::{HandoffLedger, HandoffRepository};
 use koteli_core::repository::{Repository, WorkspaceRepository};
@@ -21,37 +22,48 @@ pub(crate) struct PreparedCodeRepository {
 
 /// The worker's repository, checked against the file grants of the
 /// `authority` the system compiled for it and, when it may spawn, against
-/// the files it handed off.
+/// the files it handed off. With `recorder`, both record their refusals
+/// for the audit trail, naming `task` and the authority's agent.
 pub(crate) fn prepare_code_repository(
     base: Arc<dyn Repository>,
     task: &Task,
     authority: &Authority,
+    recorder: Option<DecisionRecorder>,
 ) -> PreparedCodeRepository {
     let permissions = task.tool_permissions;
     let workspace = Arc::new(WorkspaceRepository::new(base));
-    let mut repository: Arc<dyn Repository> = Arc::new(CapabilityEnforcer::new(
+    let recorder = recorder.map(|recorder| recorder.for_task(task.id).for_agent(authority.agent));
+    let mut enforcer = CapabilityEnforcer::new(
         workspace.clone() as Arc<dyn Repository>,
         authority.agent,
         authority.file_capabilities(),
-    ));
+    );
+    if let Some(recorder) = &recorder {
+        enforcer = enforcer.with_recorder(recorder.clone());
+    }
+    let mut repository: Arc<dyn Repository> = Arc::new(enforcer);
     let handoff = authority
         .grants
         .contains(&Grant::Spawn(Role::Implementer))
         .then(|| Arc::new(HandoffLedger::default()));
     if let Some(ledger) = &handoff {
-        repository = Arc::new(HandoffRepository::new(
-            repository,
-            authority.agent,
-            ledger.clone(),
-        ));
+        let mut handing_off = HandoffRepository::new(repository, authority.agent, ledger.clone());
+        if let Some(recorder) = &recorder {
+            handing_off = handing_off.with_recorder(recorder.clone());
+        }
+        repository = Arc::new(handing_off);
     }
     let writable_paths = if permissions.write {
         task.writable_paths()
     } else {
         Vec::new()
     };
-    let tools =
-        koteli_agents::code_repository_tools(repository.clone(), permissions.read, writable_paths);
+    let tools = koteli_agents::code_repository_tools_recorded(
+        repository.clone(),
+        permissions.read,
+        writable_paths,
+        recorder,
+    );
     PreparedCodeRepository {
         repository,
         tools,
@@ -119,6 +131,7 @@ mod tests {
             base,
             &task,
             &Authority::compile(&task, &plan, AgentId::new()),
+            None,
         );
 
         assert!(
@@ -147,6 +160,7 @@ mod tests {
             Arc::new(InMemoryRepository::new()),
             &task,
             &Authority::compile(&task, &plan, AgentId::new()),
+            None,
         );
         let ledger = prepared.handoff.expect("a directory worker may spawn");
 

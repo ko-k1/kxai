@@ -54,6 +54,10 @@ pub fn classify(event: &Event) -> Option<(DeltaKind, Option<EvidenceRef>)> {
         | Event::Tick
         | Event::TaskCreated(_)
         | Event::TaskStarted(_) => return None,
+        // WHY not a delta: the audit trail records what the events below
+        // already report (a refused child's `TaskFailed`, a denied
+        // approval, a tool error); classifying it too would repeat them.
+        Event::SecurityDecision(_) => return None,
 
         Event::TaskFailed(..)
         | Event::TaskCompleted(_, Err(_))

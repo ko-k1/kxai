@@ -42,6 +42,7 @@ use crate::daemon::{
     build_task, clone_for_retry,
 };
 pub use approval::ChatApprovals;
+pub(super) use approval::GATE_CONFIRMATION;
 use report::{Settled, TaskStory, render, risk_factors};
 
 /// How long a delegation waits before resuming a task that failed because

@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod audit;
 pub mod authority;
 pub mod chat;
 pub mod completion_gate;

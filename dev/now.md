@@ -25,9 +25,10 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Key decisions the design will put to you**: which decision points are recorded (candidates: `CapabilityEnforcer` read/write/proposal checks, `RuntimeError::ChildOutsideAuthority`, `CommandPolicy` and `[[command_tool]]` value refusals, destructive-tool confirmations, commit binding); denials only, or allowed decisions too, given that allowed reads are frequent; audit events in the existing journal or a separate file with its own retention (the journal keeps 7 days by default); and the record shape, which is a persisted and wire schema.
 - **First Vertical Slice**: S1.
 - **Dependencies**: S1 none. S2 builds on the durable journal; new event kinds or a separate file are a persisted schema, ask-first.
-- **Verification**: S1, the design page with links that pass the checks and your acceptance. S2, a scratch daemon where a task is denied a read outside its grant and a destructive tool call is declined, then restarted, and the trail still shows both decisions with the task, agent, resource, and reason.
-- **Feedback checkpoint**: after S1, you accept, change, or drop the design before any code.
+- **Verification**: S1, the design page with links that pass the checks and your acceptance. S2, a scratch daemon where a task is denied a write outside its grant and a destructive tool call is declined, then restarted, and the trail still shows both decisions with the task, agent, resource, and reason.
+- **Feedback checkpoint**: after S1, you accept, change, or drop the design before any code. Status: 2026-11-10 the user accepted all four decisions as written.
 - **Exit criteria**: the design accepted, S2 verified where it happens, and feedback recorded.
+- **Plan**: S1 is the design itself, in [security model](../docs/core/security-model.md#audit-trail-design); S2 in [audit trail decisions](../.agents/plans/2026-11-10-audit-trail-decisions.md).
 - **Skipped candidates**: spawn conditions (needs your call on using complexity, per the adaptive-orchestration policy); ordered plan steps (waits on evidence of long coupled chains); semantic conflict detection and semantic locking ([ADR-0003](../docs/adr/0003-semantic-locking.md) is deferred and authorizes nothing); deadlock detection (no locks); world versions, entities, cognitive transactions, evidence and causal graphs, semantic memory, interaction routing, MVCC rebase, and consistency levels (proposed designs with no bounded first slice); Domain Lead and Reviewer/Planner/Tester agents (no slice-level design); OpenTelemetry (a new production dependency); microVM sandbox, signed grants, MCP nodes, A2A, distributed log store, log-driven context, and ADR-0014's later phases (distributed or unplanned). The Not Yet Documented rows (rate limiting, domain resource limits, priority scoring) rank below any actionable Design row.
 
 ## Last closed
@@ -47,13 +48,14 @@ audit-trail row; replaying runtime state stays out of scope.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | `docs/core/security-model.md` holds an audit-trail design with evidence, options, constraints, and unknowns, and you accept it. | T-085 | in_progress |
-| S2 | In a scratch daemon, a denied out-of-grant read and a declined destructive-tool call both appear in the audit trail with task, agent, resource, and reason, and still do after a restart. | to create | pending |
+| S1 | `docs/core/security-model.md` holds an audit-trail design with evidence, options, constraints, and unknowns, and you accept it. | T-085 | done |
+| S2 | In a scratch daemon, a denied out-of-grant write and a declined destructive-tool call both appear in the audit trail with task, agent, resource, and reason, and still do after a restart. | T-086 | done |
 
 ## Deferred
 
 - Tamper evidence for the trail and authenticated approver identity.
-- Recording the decision points the design leaves for later slices.
+- The tool-level decision points (`command_value`, `shell_policy`, `project_path`), which need the bus in tool runtimes.
+- A per-task cap on repeated denials, if a denial loop shows up.
 
 ## Overrides in force
 
