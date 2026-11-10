@@ -232,6 +232,25 @@ pub fn render(
     out.0
 }
 
+/// The TCP listener's waiting-connection bound: how many connections wait
+/// to authenticate now, and how many were closed to make room.
+pub fn render_connections(waiting: usize, evicted: u64) -> String {
+    let mut out = Metrics::default();
+    out.family(
+        "koteli_connections_waiting",
+        "gauge",
+        "TCP connections waiting to authenticate.",
+    );
+    out.sample("koteli_connections_waiting", &[], waiting as u64);
+    out.family(
+        "koteli_connections_evicted_total",
+        "counter",
+        "Waiting TCP connections closed to make room for newer ones.",
+    );
+    out.sample("koteli_connections_evicted_total", &[], evicted);
+    out.0
+}
+
 /// Histograms of where the daemon's tasks spent their time, from the timing
 /// each task records; an attempt still running has no agent or workflow
 /// time yet and is left out.
@@ -467,6 +486,19 @@ mod tests {
     use koteli_protocol::{TaskAttempt, TaskCheckRun, TaskCost, TaskTiming, TaskUsage};
 
     use super::*;
+
+    #[test]
+    fn connection_metrics_report_waiting_and_evicted() {
+        assert_eq!(
+            render_connections(3, 41),
+            "# HELP koteli_connections_waiting TCP connections waiting to authenticate.\n\
+             # TYPE koteli_connections_waiting gauge\n\
+             koteli_connections_waiting 3\n\
+             # HELP koteli_connections_evicted_total Waiting TCP connections closed to make room for newer ones.\n\
+             # TYPE koteli_connections_evicted_total counter\n\
+             koteli_connections_evicted_total 41\n"
+        );
+    }
 
     fn task(state: &str, attempts: Vec<TaskAttempt>, cost: Option<TaskCost>) -> TaskSummary {
         TaskSummary {

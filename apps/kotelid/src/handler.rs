@@ -21,6 +21,7 @@ use tracing::{info, warn};
 use self::response::{method_not_found_response, send_response, unsupported_version_response};
 use self::subscription::SubscriptionSet;
 use crate::auth::AuthToken;
+use crate::waiting::WaitingSlot;
 
 pub(crate) type SharedWriter = Arc<Mutex<tokio::net::tcp::OwnedWriteHalf>>;
 
@@ -40,14 +41,24 @@ const AUTHENTICATION_DEADLINE: Duration = Duration::from_secs(10);
 /// Serve one TCP client until it disconnects or daemon shutdown is requested.
 ///
 /// The first request must authenticate with `token`, within
-/// [`AUTHENTICATION_DEADLINE`]; see [`authenticate`].
+/// [`AUTHENTICATION_DEADLINE`]; see [`authenticate`]. Until it does, the
+/// connection holds `waiting`, and is closed if a newer connection evicts it.
 pub async fn handle_connection(
     stream: TcpStream,
     state: Arc<DaemonApplication>,
     token: AuthToken,
     shutdown: watch::Receiver<bool>,
+    waiting: WaitingSlot,
 ) {
-    serve_connection(stream, state, token, shutdown, AUTHENTICATION_DEADLINE).await;
+    serve_connection(
+        stream,
+        state,
+        token,
+        shutdown,
+        AUTHENTICATION_DEADLINE,
+        waiting,
+    )
+    .await;
 }
 
 async fn serve_connection(
@@ -56,6 +67,7 @@ async fn serve_connection(
     token: AuthToken,
     mut shutdown: watch::Receiver<bool>,
     authentication_deadline: Duration,
+    mut waiting: WaitingSlot,
 ) {
     let mut authenticated = false;
     let authenticate_by = tokio::time::Instant::now() + authentication_deadline;
@@ -77,6 +89,9 @@ async fn serve_connection(
                 warn!("closing client connection that did not authenticate in time");
                 break;
             }
+            // Logged once a minute by the waiting set, not per connection: a
+            // flood would otherwise flood the log.
+            () = waiting.evicted(), if !authenticated => break,
             frame = transport::recv_frame(&mut reader) => frame,
         };
 
@@ -119,6 +134,7 @@ async fn serve_connection(
             match authenticate(&request, &token) {
                 Authentication::Accepted(response) => {
                     authenticated = true;
+                    waiting.release();
                     if send_response(&writer, &response).await.is_err() {
                         break;
                     }
@@ -246,6 +262,76 @@ mod tests {
 
     use super::*;
     use crate::test_support;
+    use crate::waiting::WaitingConnections;
+
+    /// A slot in a set of its own, which nothing else can fill.
+    fn slot() -> WaitingSlot {
+        WaitingConnections::new(1).admit()
+    }
+
+    #[tokio::test]
+    async fn a_newer_connection_evicts_the_oldest_waiting_one_but_never_an_authenticated_one() {
+        let (_project_root, _runtime, application) = test_support::daemon().await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+        let waiting = WaitingConnections::new(1);
+        let set = waiting.clone();
+        let _server = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(handle_connection(
+                    stream,
+                    application.clone(),
+                    test_support::token(),
+                    shutdown_rx.clone(),
+                    set.admit(),
+                ));
+            }
+        });
+        async fn closed(client: &mut TcpStream) -> bool {
+            let next = tokio::time::timeout(Duration::from_secs(2), frame::recv_frame(client));
+            matches!(next.await, Ok(Ok(None) | Err(_)))
+        }
+        async fn wait_for(waiting: &WaitingConnections, count: usize) {
+            for _ in 0..200 {
+                if waiting.waiting() == count {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            panic!("expected {count} waiting, have {}", waiting.waiting());
+        }
+
+        let mut authenticated = TcpStream::connect(address).await.unwrap();
+        test_support::authenticate(&mut authenticated).await;
+        let mut idle = TcpStream::connect(address).await.unwrap();
+        wait_for(&waiting, 1).await;
+
+        let _newer = TcpStream::connect(address).await.unwrap();
+
+        assert!(closed(&mut idle).await, "the oldest waiting peer is closed");
+        wait_for(&waiting, 1).await;
+        assert_eq!(waiting.evicted(), 1);
+        let status = RequestEnvelope::new(
+            1,
+            RpcMethod::DaemonStatus.to_string(),
+            serde_json::Value::Null,
+        );
+        frame::send_frame(&mut authenticated, &status)
+            .await
+            .unwrap();
+        let answer: ResponseEnvelope = serde_json::from_value(
+            frame::recv_frame(&mut authenticated)
+                .await
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            answer.error.is_none(),
+            "the authenticated client still works"
+        );
+    }
 
     #[tokio::test]
     async fn unauthenticated_peers_get_one_answer_and_a_deadline() {
@@ -261,6 +347,7 @@ mod tests {
                     test_support::token(),
                     shutdown_rx.clone(),
                     Duration::from_millis(200),
+                    slot(),
                 ));
             }
         });
@@ -337,6 +424,7 @@ mod tests {
                         application.clone(),
                         test_support::token(),
                         shutdown_rx.clone(),
+                        slot(),
                     )
                     .await;
                 }
@@ -423,7 +511,14 @@ mod tests {
             let application = application.clone();
             async move {
                 let (stream, _) = listener.accept().await.unwrap();
-                handle_connection(stream, application, test_support::token(), shutdown_rx).await;
+                handle_connection(
+                    stream,
+                    application,
+                    test_support::token(),
+                    shutdown_rx,
+                    slot(),
+                )
+                .await;
             }
         });
         let mut client = TcpStream::connect(address).await.unwrap();
@@ -485,6 +580,7 @@ mod tests {
                         application.clone(),
                         test_support::token(),
                         shutdown_rx.clone(),
+                        slot(),
                     )));
                 }
                 for connection in connections {

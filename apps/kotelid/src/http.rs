@@ -38,6 +38,7 @@ use tokio::sync::watch;
 use tracing::error;
 
 use crate::auth::AuthToken;
+use crate::waiting::{DEFAULT_WAITING_CONNECTIONS, WaitingConnections};
 
 /// Name prefix of the cookie a browser holds after opening a dashboard login
 /// link; the daemon's HTTP port completes it.
@@ -80,6 +81,8 @@ struct HttpState {
     token: AuthToken,
     cookie: SessionCookie,
     shutdown: watch::Receiver<bool>,
+    /// The TCP listener's waiting connections, for `GET /metrics`.
+    waiting: Arc<WaitingConnections>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,12 +125,26 @@ pub async fn serve_http(
     token: AuthToken,
     shutdown: watch::Receiver<bool>,
 ) -> std::io::Result<()> {
+    let waiting = WaitingConnections::new(DEFAULT_WAITING_CONNECTIONS);
+    serve_http_with(listener, application, token, shutdown, waiting).await
+}
+
+/// [`serve_http`], reporting the TCP listener's `waiting` connections on
+/// `GET /metrics`.
+pub async fn serve_http_with(
+    listener: TcpListener,
+    application: Arc<DaemonApplication>,
+    token: AuthToken,
+    shutdown: watch::Receiver<bool>,
+    waiting: Arc<WaitingConnections>,
+) -> std::io::Result<()> {
     let cookie = SessionCookie::for_port(listener.local_addr()?.port())?;
     let state = HttpState {
         application,
         token,
         cookie,
         shutdown: shutdown.clone(),
+        waiting,
     };
     axum::serve(listener, router(state))
         .with_graceful_shutdown(wait_for_shutdown(shutdown))
@@ -495,7 +512,7 @@ async fn metrics_handler(State(state): State<HttpState>) -> Result<Response, Api
             &graph,
             &application.chat().usage(),
             &application.chat().turn_times(),
-        ),
+        ) + &crate::metrics::render_connections(state.waiting.waiting(), state.waiting.evicted()),
     )
         .into_response())
 }
@@ -700,6 +717,7 @@ mod tests {
             token: test_support::token(),
             cookie: test_cookie(),
             shutdown,
+            waiting: WaitingConnections::new(DEFAULT_WAITING_CONNECTIONS),
         };
 
         let tcp_status = dispatch_request(
@@ -757,6 +775,7 @@ mod tests {
             token: test_support::token(),
             cookie: test_cookie(),
             shutdown,
+            waiting: WaitingConnections::new(DEFAULT_WAITING_CONNECTIONS),
         };
         let request = |id: u64, method: RpcMethod, params: serde_json::Value| {
             RequestEnvelope::new(id, method.to_string(), params)
@@ -809,6 +828,7 @@ mod tests {
             token: test_support::token(),
             cookie: test_cookie(),
             shutdown,
+            waiting: WaitingConnections::new(DEFAULT_WAITING_CONNECTIONS),
         };
         let tcp = dispatch_request(
             &RequestEnvelope::new(

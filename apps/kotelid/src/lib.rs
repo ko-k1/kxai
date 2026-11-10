@@ -5,6 +5,7 @@ pub mod handler;
 pub mod http;
 pub mod metrics;
 pub mod server;
+pub mod waiting;
 
 pub(crate) mod endpoint;
 
