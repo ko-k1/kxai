@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-11-10
+last_updated: 2026-11-11
 ---
 
 # Project Tasks
@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-010 HTTP connection bound (in progress)
+### I-010 HTTP connection bound (closed 2026-11-11, feedback: approved)
 
 #### T-097: I-010 S2 — a flood of idle HTTP connections cannot exhaust the daemon
 - **Status**: ✅ done | **Priority**: high | **Area**: kotelid/docs
