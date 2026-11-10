@@ -714,7 +714,9 @@ impl ChatService {
         }
         let outcome = self
             .undo
-            .undo(&params.conversation_id, &params.session_id)
+            .undo_pinned(&params.conversation_id, &params.session_id, |root| {
+                self.turn_pins(root, &params.conversation_id)
+            })
             .await?;
         drop(bindings);
         Ok(ChatAgentUndoResult {

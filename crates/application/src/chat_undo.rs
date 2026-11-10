@@ -11,10 +11,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use koteli_core::repository::Repository;
+use koteli_core::snapshot_pins::PinningRepository;
 use koteli_infrastructure::repository::FilesystemRepository;
 use koteli_infrastructure::undo_journal::{FileUndoJournal, UndoEntry};
 use koteli_shared::event::{ChangeProposal, FileChange};
 use koteli_shared::id::{AgentId, ProposalId, TaskId};
+
+use crate::chat_tools::ChatPins;
 
 /// Records kept per conversation; older turns cannot be undone.
 const MAX_RECORDS_PER_CONVERSATION: usize = 20;
@@ -240,6 +243,18 @@ impl UndoStore {
         conversation_id: &str,
         turn_id: &str,
     ) -> Result<UndoOutcome, UndoError> {
+        self.undo_pinned(conversation_id, turn_id, |_| None).await
+    }
+
+    /// [`Self::undo`], where `pins` maps the turn's root to the daemon's
+    /// snapshot pins, so the undo's commit is pinned and noticed like the
+    /// turn's own commit.
+    pub(crate) async fn undo_pinned(
+        &self,
+        conversation_id: &str,
+        turn_id: &str,
+        pins: impl FnOnce(&Path) -> Option<ChatPins>,
+    ) -> Result<UndoOutcome, UndoError> {
         let record = {
             let state = self.state();
             let Some(records) = state.conversations.get(conversation_id) else {
@@ -254,7 +269,7 @@ impl UndoStore {
             records[at].clone()
         };
         if !record.inverse.is_empty() {
-            apply(&record.root, record.inverse.clone())
+            apply(&record.root, record.inverse.clone(), pins(&record.root))
                 .await
                 .map_err(UndoError::Apply)?;
         }
@@ -289,10 +304,26 @@ impl UndoStore {
     }
 }
 
-/// Commit `inverse` to the project store at `root`, all or nothing.
-async fn apply(root: &Path, inverse: Vec<FileChange>) -> Result<(), String> {
-    let repository = FilesystemRepository::try_create(root.to_path_buf(), None)
-        .map_err(|error| error.to_string())?;
+/// Commit `inverse` to the project store at `root`, all or nothing, through
+/// `pins` when a daemon keeps them.
+async fn apply(
+    root: &Path,
+    inverse: Vec<FileChange>,
+    pins: Option<ChatPins>,
+) -> Result<(), String> {
+    let repository: Arc<dyn Repository> = Arc::new(
+        FilesystemRepository::try_create(root.to_path_buf(), None)
+            .map_err(|error| error.to_string())?,
+    );
+    let repository: Arc<dyn Repository> = match pins {
+        Some(pins) => Arc::new(PinningRepository::for_chat(
+            repository,
+            pins.registry,
+            pins.session,
+            pins.prefix,
+        )),
+        None => repository,
+    };
     let snapshot = repository
         .snapshot(&[])
         .await
@@ -525,6 +556,85 @@ mod tests {
         assert!(
             !state.conversations.contains_key("c"),
             "older small records went first"
+        );
+    }
+
+    /// Records the chat commits it is told of.
+    #[derive(Default)]
+    struct HeardCommits(Mutex<Vec<(String, Vec<String>)>>);
+
+    #[async_trait::async_trait]
+    impl koteli_core::snapshot_pins::CommitListener for HeardCommits {
+        async fn chat_committed(
+            &self,
+            session: String,
+            files: Vec<koteli_core::snapshot_pins::CommittedFile>,
+        ) {
+            let paths = files.into_iter().map(|file| file.path).collect();
+            self.0.lock().unwrap().push((session, paths));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pinned_undo_holds_a_running_workers_reads_and_is_noticed() {
+        use koteli_core::repository::WorkspaceRepository;
+        use koteli_core::snapshot_pins::PinRegistry;
+        use koteli_infrastructure::repository::WorkingTreeRepository;
+
+        let project = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(project.path().join("sub")).unwrap();
+        std::fs::write(project.path().join("sub/notes.md"), b"turn").unwrap();
+        let registry = PinRegistry::new();
+        let heard = Arc::new(HeardCommits::default());
+        assert!(registry.set_listener(heard.clone()));
+        // A task worker reading the project from its root.
+        let worker = Arc::new(WorkspaceRepository::new(Arc::new(
+            WorkingTreeRepository::new(project.path().to_path_buf()),
+        )));
+        registry
+            .overlays()
+            .write()
+            .await
+            .insert(AgentId::new(), worker.clone());
+        let read = |overlay: Arc<WorkspaceRepository>| async move {
+            String::from_utf8(overlay.read_file(Path::new("sub/notes.md")).await.unwrap()).unwrap()
+        };
+        assert_eq!(read(worker.clone()).await, "turn");
+        let store = UndoStore::default();
+        let turn_root = project.path().join("sub");
+        store
+            .record(
+                "chat-1",
+                "t1",
+                &turn_root,
+                vec![modify("notes.md", b"turn", b"before")],
+                false,
+            )
+            .await;
+
+        let outcome = store
+            .undo_pinned("chat-1", "t1", |root| {
+                assert_eq!(root, turn_root);
+                Some(ChatPins {
+                    registry,
+                    session: "chat-1".into(),
+                    prefix: PathBuf::from("sub"),
+                })
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(outcome.reverted, ["notes.md"]);
+        assert_eq!(
+            std::fs::read(project.path().join("sub/notes.md")).unwrap(),
+            b"before"
+        );
+        assert_eq!(read(worker.clone()).await, "turn", "pinned for the turn");
+        assert_eq!(worker.advance().unwrap().read, ["sub/notes.md"]);
+        assert_eq!(read(worker).await, "before");
+        assert_eq!(
+            *heard.0.lock().unwrap(),
+            [("chat-1".to_string(), vec!["sub/notes.md".to_string()])]
         );
     }
 }
