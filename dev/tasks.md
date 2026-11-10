@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### T-083 onward: I-003 durable event journal, done slices
+### T-083 to T-084: I-003 durable event journal (closed 2026-11-10, feedback: accepted)
 
 #### T-084: I-003 S2 — events survive a daemon restart
 - **Status**: ✅ done | **Priority**: high | **Area**: core/infrastructure/application/docs
