@@ -124,6 +124,13 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **The audit trail records command tool values it refuses**: under `kotelid`, a value the model
+  gives an operator command tool's parameter that the tool refuses before running (a NUL, a leading
+  `-` or `@`, an absolute or parent path, more than 4096 characters) is journaled as a
+  `SecurityDecision` with the new point `command_value`, naming `<tool>.<parameter>` and the check
+  that failed, never the value. The refusal the model sees is unchanged; a malformed call (a missing
+  or non-string parameter) is not recorded. Additive, like `shell_policy`
+  ([audit trail](docs/core/security-model.md#audit-trail)).
 - **The audit trail records commands the shell policy refuses**: under `kotelid`, a chat turn's
   `bash` or operator command tool that the shell or command policy refuses before its process starts
   (a blocked pattern, a command tool's program or argument outside the project, an OCI workdir

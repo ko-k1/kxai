@@ -466,15 +466,21 @@ default), and live clients see it as it happens.
   program or argument the command policy refuses; in OCI mode a workdir
   outside the workspace), with subject `bash` or the program name,
   action `run`, and the policy's fixed reason, never the command line or an
-  argument. Human decisions: a destructive chat tool's confirmation, answered or left
+  argument; and, since I-008 S2, a value the model gave an operator command
+  tool's parameter that the tool refuses before the program runs (a NUL, a
+  leading `-` or `@`, an absolute or parent path, or more than 4096
+  characters: `command_value`), with subject `<tool>.<parameter>`, action
+  `run`, and the check that failed as the reason, never the value. Human
+  decisions: a destructive chat tool's confirmation, answered or left
   unanswered until it expired or the turn stopped (`confirmation`, `by:
   unanswered`); a turn started with destructive tools allowed (`ask --yes`,
   `chat --allow-destructive`), recorded once as `pre_allow`; a controlled
   worker's approve, deny with its reason, or release (`worker_approval`); and
   the merge gate's answer.
 - **Not recorded.** Allowed routine reads and writes (worker tool calls are
-  already journaled), `glob` filtering, and the tool-level refusals of
-  operator command values and project paths (I-008 S2 and S3). A command
+  already journaled), `glob` filtering, a command tool call that is
+  malformed (a parameter missing or not a string), and the tool-level
+  refusals of project paths (I-008 S3). A command
   that runs and fails is output, not a refusal; in OCI mode the container,
   not a shell policy, bounds the command, so only a workdir is refused there.
 - **A record** names the outcome, point, who decided (`policy`, `human`,
@@ -495,14 +501,14 @@ size before their age; `audit` scans the whole journal; with a newer daemon
 whose last event this client does not know, `audit` waits for the next
 event; `by: human` means an authenticated daemon client answered, not a
 named person; and a client older than the daemon skips a decision whose
-point it does not know (`shell_policy` before I-008), since the typed client
+point it does not know (`shell_policy` and `command_value` before I-008), since the typed client
 drops an event frame it cannot decode.
 
 ## Audit trail design
 
 **Accepted by the user 2026-11-10 (I-004 S1); built by S2 except the
 tool-level points (`command_value`, `shell_policy`, `project_path`), of which
-I-008 S1 built `shell_policy`; the
+I-008 S1 built `shell_policy` and S2 `command_value`; the
 Current behavior is [audit trail](#audit-trail).** A durable record of the security decisions koteli makes, so an
 operator can answer "what was refused, what a human allowed, and why" for a
 task or a chat session, after a daemon restart too. It builds on the

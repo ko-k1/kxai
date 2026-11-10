@@ -24,7 +24,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Non-goals**: the design's other open items (retention longer than the journal's, a per-task cap on repeated denials, tamper evidence, approver identity); recording allowed calls; changing what any policy allows.
 - **Decisions**: `project_path` records only refusals of paths an agent supplied to a tool, not the repository's internal resolutions (user, 2026-11-10). The design already decides that a record never holds a refused command value, shell command text, or tool arguments: the subject is the tool and argument name or program name, and the reason is the policy's text, masked like every record.
 - **First Vertical Slice**: S1, `shell_policy`.
-- **Plan**: S1 in [audit shell policy](../.agents/plans/2026-11-10-audit-shell-policy.md).
+- **Plan**: S1 in [audit shell policy](../.agents/plans/2026-11-10-audit-shell-policy.md); S2 in [audit command value](../.agents/plans/2026-11-10-audit-command-value.md).
 - **Dependencies**: none; no new production dependency. The `DecisionPoint` addition needs your ask-first approval for a persisted schema, given with this Initiative.
 - **Verification**: per slice, a scratch `kotelid` (mock provider) where a worker or chat tool hits the refusal, then `koteli-cli audit --denied` output showing the record with its point, task or session, subject, and reason, and no refused value in it; focused `cargo test` for each publishing point; the full gate.
 - **Feedback checkpoint**: after S1, you check the `audit` output and whether the subject and reason say enough without the command text.
@@ -36,7 +36,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | In a scratch daemon, a command the shell policy refuses appears in `koteli-cli audit --denied` as `shell_policy` with its task or session, the program or tool name, and the policy's reason, and the command text appears nowhere in the record. | T-092 | done |
-| S2 | A value an operator command tool refuses appears in `audit --denied` as `command_value` with the tool and argument name, never the value. | to create | pending |
+| S2 | A value an operator command tool refuses appears in `audit --denied` as `command_value` with the tool and argument name, never the value. | T-093 | done |
 | S3 | An agent-supplied path the resolver refuses (escapes the root, invalid) appears in `audit --denied` as `project_path` with the path and reason, and routine repository resolutions add no records. | to create | pending |
 
 ## Deferred

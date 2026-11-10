@@ -635,6 +635,9 @@ pub enum DecisionPoint {
     /// A command or program refused by the shell or command policy before
     /// its process started.
     ShellPolicy,
+    /// A value the model gave an operator command tool's parameter, refused
+    /// before the program ran.
+    CommandValue,
 }
 
 impl DecisionPoint {
@@ -647,6 +650,7 @@ impl DecisionPoint {
             Self::WorkerApproval => "worker_approval",
             Self::MergeGate => "merge_gate",
             Self::ShellPolicy => "shell_policy",
+            Self::CommandValue => "command_value",
         }
     }
 }
@@ -982,6 +986,7 @@ mod tests {
             (DecisionPoint::WorkerApproval, "worker_approval"),
             (DecisionPoint::MergeGate, "merge_gate"),
             (DecisionPoint::ShellPolicy, "shell_policy"),
+            (DecisionPoint::CommandValue, "command_value"),
         ] {
             assert_eq!(serde_json::to_value(point).unwrap(), wire);
             assert_eq!(point.as_str(), wire);
