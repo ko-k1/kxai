@@ -80,6 +80,18 @@ impl Runtime {
         self
     }
 
+    /// Register each task worker's overlay in `registry` while it runs, so
+    /// a commit through the registry's repository pins the versions it
+    /// replaces into it.
+    ///
+    /// WHY the same map: the overlays this runtime already tracks for
+    /// stale-read notices are exactly the ones to pin, added and removed at
+    /// the same points.
+    pub fn with_pin_registry(mut self, registry: &crate::snapshot_pins::PinRegistry) -> Self {
+        self.agent_reads = registry.overlays();
+        self
+    }
+
     /// Restore the task `records` a previous run left when the runtime
     /// starts: finished tasks as they ended, unfinished ones as failed with
     /// [`TaskError::Interrupted`].

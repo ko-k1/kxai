@@ -125,7 +125,8 @@ impl AgentBehavior for CodeWorkerAgent {
         let mut observer =
             WorkerLoopObserver::new(agent_id, task.id, bus.clone(), tracker, steering)
                 .with_checkpoints(self.context.checkpoints.clone(), turns, earlier_tokens)
-                .with_usage(mailbox.usage(), self.context.model_name.clone());
+                .with_usage(mailbox.usage(), self.context.model_name.clone())
+                .with_pinned_reads(self.context.pinned_reads.clone());
         let prompts: Vec<String> = conversation
             .messages
             .iter()

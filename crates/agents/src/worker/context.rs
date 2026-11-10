@@ -8,7 +8,7 @@ use koteli_core::dispute::DisputeLedger;
 use koteli_core::execution::{CheckpointStore, WorkerCheckpoint};
 use koteli_core::handoff::HandoffLedger;
 use koteli_core::model::SamplingBackend;
-use koteli_core::repository::Repository;
+use koteli_core::repository::{Repository, WorkspaceRepository};
 use koteli_core::tool::{ChatMessage, Tool};
 use koteli_core::tool_loop::{TokenMeter, ToolLoopConfig};
 use koteli_shared::error::RepoError;
@@ -63,6 +63,7 @@ pub struct CodeWorkerInput {
     /// Whether `resume` continues an attempt whose reads went stale, not an
     /// interrupted one.
     after_stale_reads: bool,
+    pinned_reads: Option<Arc<WorkspaceRepository>>,
 }
 
 /// Where a worker saves its checkpoint after each completed turn.
@@ -94,7 +95,17 @@ impl CodeWorkerInput {
             checkpoints: None,
             resume: None,
             after_stale_reads: false,
+            pinned_reads: None,
         }
+    }
+
+    /// Advance `overlay`, the worker's private overlay beneath its
+    /// repository, before each model turn, so the turn reads the files as
+    /// they are then and keeps reading that version while other tasks
+    /// commit ([`WorkspaceRepository::advance`]).
+    pub fn with_pinned_reads(mut self, overlay: Arc<WorkspaceRepository>) -> Self {
+        self.pinned_reads = Some(overlay);
+        self
     }
 
     /// Save a checkpoint in `store` after each completed turn, with the
@@ -207,6 +218,8 @@ pub struct WorkerContext {
     /// What a resumed worker continues from: its earlier edits, turns, and
     /// tokens.
     pub(super) resumed: Option<Resumed>,
+    /// The overlay whose pinned versions advance before each model turn.
+    pub(super) pinned_reads: Option<Arc<WorkspaceRepository>>,
 }
 
 /// The parts of a checkpoint a resumed worker carries on with.
@@ -286,6 +299,7 @@ impl WorkerContext {
             clock,
             checkpoints: input.checkpoints,
             resumed,
+            pinned_reads: input.pinned_reads,
         })
     }
 }

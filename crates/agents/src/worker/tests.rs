@@ -1757,6 +1757,169 @@ async fn a_worker_continuing_after_stale_reads_is_told_what_to_read_again() {
     );
 }
 
+/// What a worker's `read_file` of `src/lib.rs` returned, when the file is
+/// `pub fn new() {}` but its overlay holds `pub fn old() {}` pinned from
+/// an earlier commit, and whether the worker advances that overlay.
+async fn read_through_a_pin(advances: bool) -> String {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn new() {}")
+        .await
+        .unwrap();
+    let overlay = Arc::new(WorkspaceRepository::new(repo.clone()));
+    assert!(
+        overlay
+            .pin(
+                1,
+                &PathBuf::from("src/lib.rs"),
+                Some(Arc::from(&b"pub fn old() {}"[..]))
+            )
+            .unwrap()
+    );
+    let task = task("src/lib.rs");
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response(
+            "checking",
+            5,
+            vec![tool_call("read_file", json!({"path": "src/lib.rs"}))],
+        ),
+        response("read done", 3, vec![]),
+    ]));
+    let agent_id = AgentId::new();
+    let repository: Arc<dyn Repository> = overlay.clone();
+    let tools = code_repository_tools(repository.clone(), true, task.writable_paths());
+    let model = CodeModelContext::new(
+        backend.clone(),
+        "test-model".into(),
+        build_code_system_prompt(&task.target_paths()),
+        None,
+    );
+    let mut input = CodeWorkerInput::new(task, agent_id, repository, tools, model);
+    if advances {
+        input = input.with_pinned_reads(overlay);
+    }
+    let agent = CodeBehaviorFactory::default().create(input).await.unwrap();
+    let bus = EventBus::new();
+    agent
+        .execute(&mut Mailbox::new(agent_id), &bus)
+        .await
+        .unwrap();
+    bus.replay(EventCursor::START)
+        .await
+        .unwrap()
+        .records
+        .into_iter()
+        .find_map(|record| match record.event {
+            Event::AgentNodeToolCall { tool, result, .. } if tool == "read_file" => Some(result),
+            _ => None,
+        })
+        .expect("the worker read the file")
+}
+
+#[tokio::test]
+async fn a_worker_with_pinned_reads_advances_them_before_each_model_turn() {
+    // The pin from before the turn is dropped, so the turn reads the file
+    // as it is when the turn starts.
+    let read = read_through_a_pin(true).await;
+    assert!(read.contains("pub fn new"), "{read}");
+
+    // Without the advance, the pinned version stays.
+    let read = read_through_a_pin(false).await;
+    assert!(read.contains("pub fn old"), "{read}");
+}
+
+/// A scripted backend during whose first call another task commits
+/// `pub fn new() {}` to `src/lib.rs`, pinning the old version into
+/// `overlay` first, as the shared repository does.
+struct CommitDuringFirstCall {
+    inner: ScriptedBackend,
+    base: Arc<TestRepository>,
+    overlay: Arc<WorkspaceRepository>,
+    committed: Mutex<bool>,
+}
+
+#[async_trait]
+impl SamplingBackend for CommitDuringFirstCall {
+    async fn think(&self, conversation: Conversation) -> Result<Response, LLMError> {
+        let first = !std::mem::replace(&mut *self.committed.lock().unwrap(), true);
+        if first {
+            let path = PathBuf::from("src/lib.rs");
+            let old = self.base.read_file(&path).await.unwrap();
+            self.overlay.pin(1, &path, Some(Arc::from(old))).unwrap();
+            self.base
+                .write_file(&path, b"pub fn new() {}")
+                .await
+                .unwrap();
+        }
+        self.inner.think(conversation).await
+    }
+}
+
+#[tokio::test]
+async fn a_worker_that_read_a_pinned_version_is_told_at_its_next_turn() {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    let overlay = Arc::new(WorkspaceRepository::new(repo.clone()));
+    let task = task("src/lib.rs");
+    let backend = Arc::new(CommitDuringFirstCall {
+        inner: ScriptedBackend::new(vec![
+            response(
+                "checking",
+                5,
+                vec![tool_call("read_file", json!({"path": "src/lib.rs"}))],
+            ),
+            response("read done", 3, vec![]),
+        ]),
+        base: repo.clone(),
+        overlay: overlay.clone(),
+        committed: Mutex::new(false),
+    });
+    let agent_id = AgentId::new();
+    let repository: Arc<dyn Repository> = overlay.clone();
+    let tools = code_repository_tools(repository.clone(), true, task.writable_paths());
+    let model = CodeModelContext::new(
+        backend.clone(),
+        "test-model".into(),
+        build_code_system_prompt(&task.target_paths()),
+        None,
+    );
+    let agent = CodeBehaviorFactory::default()
+        .create(
+            CodeWorkerInput::new(task, agent_id, repository, tools, model)
+                .with_pinned_reads(overlay.clone()),
+        )
+        .await
+        .unwrap();
+    agent
+        .execute(&mut Mailbox::new(agent_id), &EventBus::new())
+        .await
+        .unwrap();
+
+    let sent = backend.inner.conversations.lock().unwrap().clone();
+    assert_eq!(sent.len(), 2);
+    // The turn that started before the commit read the version it started on.
+    let tool_result = sent[1]
+        .messages
+        .iter()
+        .find(|message| message.role == koteli_core::tool::ChatRole::Tool)
+        .expect("the read's result");
+    assert!(
+        tool_result.content.contains("pub fn old"),
+        "{}",
+        tool_result.content
+    );
+    // The next turn is told that what it read is out of date.
+    let notice = sent[1].messages.last().unwrap();
+    assert_eq!(notice.role, koteli_core::tool::ChatRole::User);
+    assert!(notice.content.contains("src/lib.rs"), "{}", notice.content);
+    assert!(
+        notice.content.contains("before that commit"),
+        "{}",
+        notice.content
+    );
+}
+
 #[tokio::test]
 async fn a_resumed_worker_that_fails_at_once_keeps_its_checkpoint() {
     use koteli_core::execution::{CHECKPOINT_VERSION, CheckpointFile, WorkerCheckpoint};

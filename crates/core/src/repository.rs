@@ -33,7 +33,9 @@ pub trait Repository: Send + Sync {
 }
 
 /// A per-worker write overlay. Reads fall through to the shared repository,
-/// while writes remain private until the workflow validates and commits them.
+/// except for files pinned at the version another task's commit replaced
+/// (see [`Self::pin`]), while writes remain private until the workflow
+/// validates and commits them.
 /// Each staged change is based on the version of its file the overlay last
 /// read from the base, or, for a file never read, the version at its first
 /// write; [`Self::pending_changes`] carries that version's hash.
@@ -42,6 +44,49 @@ pub struct WorkspaceRepository {
     files: RwLock<HashMap<PathBuf, Vec<u8>>>,
     tombstones: RwLock<HashSet<PathBuf>>,
     originals: RwLock<HashMap<PathBuf, Option<String>>>,
+    pins: RwLock<Pins>,
+}
+
+/// At most this many bytes of pinned versions per overlay; a pin that would
+/// pass it drops the overlay's pins first.
+///
+/// WHY drop rather than refuse: a long attempt during a large commit must
+/// not hold memory without bound, and dropping all pins at once keeps the
+/// view whole (the current base) instead of half pinned.
+pub const PIN_BYTES_CAP: usize = 32 * 1024 * 1024;
+
+/// The versions files held before commits made while this overlay's worker
+/// ran, by path, so its reads stay on one version until it advances.
+#[derive(Default)]
+struct Pins {
+    files: HashMap<PathBuf, Pin>,
+    bytes: usize,
+    /// Pinned files the worker read, which no stale-read notice names: the
+    /// commit's notice was decided before these reads.
+    read: HashSet<PathBuf>,
+}
+
+/// What [`WorkspaceRepository::advance`] dropped.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Advanced {
+    /// How many pins it dropped.
+    pub dropped: usize,
+    /// The pinned files the worker read since it last advanced, sorted and
+    /// `/`-separated: what it read of them is now out of date.
+    pub read: Vec<String>,
+}
+
+struct Pin {
+    /// The commit whose change replaced this version.
+    commit: u64,
+    /// `None` when the file did not exist before the commit.
+    content: Option<Arc<[u8]>>,
+}
+
+impl Pin {
+    fn len(&self) -> usize {
+        self.content.as_ref().map_or(0, |content| content.len())
+    }
 }
 
 impl WorkspaceRepository {
@@ -51,7 +96,120 @@ impl WorkspaceRepository {
             files: RwLock::new(HashMap::new()),
             tombstones: RwLock::new(HashSet::new()),
             originals: RwLock::new(HashMap::new()),
+            pins: RwLock::new(Pins::default()),
         }
+    }
+
+    /// Keep `content`, what `path` holds before `commit` replaces it
+    /// (`None`: it does not exist yet), as the version this overlay reads
+    /// until [`Self::advance`]. Returns whether it was pinned: a path this
+    /// overlay staged, or already pinned by an earlier commit, keeps what
+    /// it has.
+    ///
+    /// INVARIANT: called before the commit writes `path`, so no read of
+    /// this overlay sees the new version first.
+    pub fn pin(
+        &self,
+        commit: u64,
+        path: &Path,
+        content: Option<Arc<[u8]>>,
+    ) -> Result<bool, RepoError> {
+        let path = validate_workspace_path(path)?;
+        if self.is_staged(&path)? {
+            return Ok(false);
+        }
+        let mut pins = self.pins.write().map_err(workspace_lock("pin write"))?;
+        if pins.files.contains_key(&path) {
+            return Ok(false);
+        }
+        let pin = Pin { commit, content };
+        if pins.bytes + pin.len() > PIN_BYTES_CAP {
+            tracing::warn!(
+                pinned = pins.files.len(),
+                bytes = pins.bytes,
+                "pinned versions pass the cap; the worker sees the current files early"
+            );
+            // WHY keep `read`: what the worker read of them is still out of
+            // date, and its next turn must be told.
+            pins.files.clear();
+            pins.bytes = 0;
+            if pin.len() > PIN_BYTES_CAP {
+                return Ok(false);
+            }
+        }
+        pins.bytes += pin.len();
+        pins.files.insert(path, pin);
+        Ok(true)
+    }
+
+    /// Drop the pins `commit` set: it failed, so the files still hold them.
+    pub fn unpin(&self, commit: u64) -> Result<(), RepoError> {
+        let mut pins = self.pins.write().map_err(workspace_lock("unpin write"))?;
+        let mut freed = 0;
+        let mut unpinned = Vec::new();
+        pins.files.retain(|path, pin| {
+            let keep = pin.commit != commit;
+            if !keep {
+                freed += pin.len();
+                unpinned.push(path.clone());
+            }
+            keep
+        });
+        pins.bytes -= freed;
+        // WHY: those bytes are still the files' current version.
+        for path in unpinned {
+            pins.read.remove(&path);
+        }
+        Ok(())
+    }
+
+    /// Drop every pin, so reads see the files as they are now: the
+    /// worker's next model turn starts on the current version.
+    pub fn advance(&self) -> Result<Advanced, RepoError> {
+        let mut pins = self.pins.write().map_err(workspace_lock("advance write"))?;
+        let mut read: Vec<String> = pins
+            .read
+            .iter()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect();
+        read.sort();
+        let dropped = pins.files.len();
+        *pins = Pins::default();
+        Ok(Advanced { dropped, read })
+    }
+
+    /// Note that the worker read the pinned version of `path`.
+    fn served_pin(&self, path: &Path) -> Result<(), RepoError> {
+        let mut pins = self.pins.write().map_err(workspace_lock("served pin"))?;
+        if pins.files.contains_key(path) {
+            pins.read.insert(path.to_path_buf());
+        }
+        Ok(())
+    }
+
+    /// The pinned version of `path`: `Some(None)` when it was pinned as
+    /// absent, `None` when it is not pinned.
+    fn pinned(&self, path: &Path) -> Result<Option<Option<Arc<[u8]>>>, RepoError> {
+        Ok(self
+            .pins
+            .read()
+            .map_err(workspace_lock("pin read"))?
+            .files
+            .get(path)
+            .map(|pin| pin.content.clone()))
+    }
+
+    fn is_staged(&self, path: &Path) -> Result<bool, RepoError> {
+        Ok(self
+            .files
+            .read()
+            .map_err(workspace_lock("staged check"))?
+            .contains_key(path)
+            || self
+                .tombstones
+                .read()
+                .map_err(workspace_lock("staged tombstone check"))?
+                .contains(path))
     }
 
     async fn remember_original(&self, path: &Path) -> Result<(), RepoError> {
@@ -63,10 +221,14 @@ impl WorkspaceRepository {
         {
             return Ok(());
         }
-        let original = if self.base.exists(path).await? {
-            Some(content_hash(&self.base.read_file(path).await?))
-        } else {
-            None
+        // WHY the pin first: a write is based on the version the worker
+        // sees, and the commit check then refuses it if the file moved on.
+        let original = match self.pinned(path)? {
+            Some(pinned) => pinned.map(|content| content_hash(&content)),
+            None if self.base.exists(path).await? => {
+                Some(content_hash(&self.base.read_file(path).await?))
+            }
+            None => None,
         };
         self.originals
             .write()
@@ -146,7 +308,16 @@ impl WorkspaceRepository {
         {
             return Ok(content);
         }
-        let content = self.base.read_file(&path).await?;
+        let content = match self.pinned(&path)? {
+            Some(Some(pinned)) => {
+                if record {
+                    self.served_pin(&path)?;
+                }
+                pinned.to_vec()
+            }
+            Some(None) => return Err(RepoError::FileNotFound(path)),
+            None => self.base.read_file(&path).await?,
+        };
         if record {
             self.remember_read(&path, &content)?;
         }
@@ -535,6 +706,9 @@ impl Repository for WorkspaceRepository {
         {
             return Ok(true);
         }
+        if let Some(pinned) = self.pinned(&path)? {
+            return Ok(pinned.is_some());
+        }
         self.base.exists(&path).await
     }
 
@@ -543,6 +717,16 @@ impl Repository for WorkspaceRepository {
             .map_err(|error| RepoError::InvalidGlobPattern(error.to_string()))?
             .compile_matcher();
         let mut paths: HashSet<PathBuf> = self.base.glob(pattern).await?.into_iter().collect();
+        {
+            let pins = self.pins.read().map_err(workspace_lock("glob pins"))?;
+            for (path, pin) in &pins.files {
+                if pin.content.is_none() {
+                    paths.remove(path);
+                } else if matcher.is_match(path) {
+                    paths.insert(path.clone());
+                }
+            }
+        }
         let files = self.files.read().map_err(|error| {
             RepoError::LockPoisoned(format!("workspace glob lock poisoned: {error:?}"))
         })?;
