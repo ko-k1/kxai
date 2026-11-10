@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-004
-- **Status**: proposed (2026-11-10)
+- **Status**: approved (2026-11-10)
 - **Outcome**: a design, accepted by the user, for a durable audit trail of security decisions: which allowed and denied decisions are recorded, what each record holds and must never hold, where it lives and for how long, and how an operator reads it. Then a first slice where a denied repository access and a declined destructive-tool confirmation in a scratch daemon both show up in the trail after a restart.
 - **Why now**: the audit trail is a Design-class row, the highest class, and its blocker is gone: I-003 skipped it because it needed events that outlive the process, and the durable journal now provides them. The other Design rows are still skipped for the reasons below. The journal's own page says it is not an audit log, and today denials reach only `tracing` logs, with no event type, scattered across `agents` and `application`, so nothing durable answers "what was refused, and what was allowed, for this task".
 - **Source gaps**: [Audit trail (security events)](gaps.md#security-model-aspirational-docscoresecurity-modelmd); owning page [security model](../docs/core/security-model.md#audit-and-known-gaps), which names the trail in one sentence and so has no design yet.
@@ -47,7 +47,7 @@ audit-trail row; replaying runtime state stays out of scope.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | `docs/core/security-model.md` holds an audit-trail design with evidence, options, constraints, and unknowns, and you accept it. | to create | pending |
+| S1 | `docs/core/security-model.md` holds an audit-trail design with evidence, options, constraints, and unknowns, and you accept it. | T-085 | in_progress |
 | S2 | In a scratch daemon, a denied out-of-grant read and a declined destructive-tool call both appear in the audit trail with task, agent, resource, and reason, and still do after a restart. | to create | pending |
 
 ## Deferred
