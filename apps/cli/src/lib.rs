@@ -129,6 +129,7 @@ mod tests {
                 "dashboard",
                 "trace",
                 "log",
+                "audit",
                 "metrics",
                 "config"
             ]
@@ -205,6 +206,8 @@ mod tests {
             vec!["koteli", "--output", "json", "status"],
             vec!["koteli", "trace", "task-placeholder"],
             vec!["koteli", "log", "task-placeholder"],
+            vec!["koteli", "audit"],
+            vec!["koteli", "audit", "--task", "task-placeholder", "--denied"],
             vec!["koteli", "metrics"],
             vec!["koteli", "config", "show"],
             vec!["koteli", "config", "validate"],
