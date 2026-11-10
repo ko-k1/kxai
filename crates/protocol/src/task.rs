@@ -56,6 +56,7 @@ mod tests {
             usage: None,
             cost: None,
             stale: Vec::new(),
+            chat_stale: Vec::new(),
         }
     }
 
@@ -102,6 +103,52 @@ mod tests {
         assert!(attempt["checks"][0].get("timed_out").is_none());
         assert_eq!(attempt["checks"][3]["timed_out"], true);
         assert_eq!(serde_json::from_value::<TaskTiming>(value).unwrap(), timing);
+    }
+
+    #[test]
+    fn an_attempt_names_the_files_chat_turns_made_stale_after_other_tasks() {
+        let attempt = TaskAttempt {
+            outcome: "running".into(),
+            stale: vec![TaskStaleRead {
+                by_task: "task-a".into(),
+                paths: vec!["src/a.rs".into()],
+                affected: Vec::new(),
+            }],
+            chat_stale: vec![TaskChatStaleRead {
+                by_session: "chat-1".into(),
+                paths: vec!["src/b.rs".into()],
+                affected: Vec::new(),
+            }],
+            ..TaskAttempt::default()
+        };
+        assert_eq!(
+            attempt.line(),
+            "running; stale: src/a.rs (changed by task task-a); \
+             stale: src/b.rs (changed by chat chat-1)"
+        );
+        let value = serde_json::to_value(&attempt).unwrap();
+        assert_eq!(
+            value["chat_stale"],
+            serde_json::json!([{"by_session": "chat-1", "paths": ["src/b.rs"]}])
+        );
+        assert_eq!(
+            serde_json::from_value::<TaskAttempt>(value).unwrap(),
+            attempt
+        );
+        let older = serde_json::json!({"outcome": "running"});
+        assert!(
+            serde_json::from_value::<TaskAttempt>(older)
+                .unwrap()
+                .chat_stale
+                .is_empty()
+        );
+        assert!(
+            serde_json::to_value(retried_attempt())
+                .unwrap()
+                .get("chat_stale")
+                .is_none(),
+            "absent when no chat turn made a read stale"
+        );
     }
 
     #[test]
@@ -778,6 +825,26 @@ pub struct TaskAttempt {
     /// older.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stale: Vec<TaskStaleRead>,
+    /// Files the attempt read that chat turns' commits then changed, one
+    /// entry per commit in order; absent when none did or the daemon is
+    /// older.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chat_stale: Vec<TaskChatStaleRead>,
+}
+
+/// Files an attempt read that a chat turn's commit then changed, or that
+/// depend on files it changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskChatStaleRead {
+    /// The chat session whose turn committed them.
+    pub by_session: String,
+    /// Repository-relative, `/`-separated, sorted; empty when only
+    /// `affected` is set.
+    pub paths: Vec<String>,
+    /// Files the attempt read, unchanged, that name a changed file; absent
+    /// when none did.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub affected: Vec<TaskReadDependency>,
 }
 
 /// Files an attempt read that another task's commit then changed, or that
@@ -1031,25 +1098,30 @@ impl TaskAttempt {
             }
             parts.push(part);
         }
-        for stale in &self.stale {
-            if !stale.paths.is_empty() {
-                parts.push(format!(
-                    "stale: {} (changed by task {})",
-                    stale.paths.join(", "),
-                    stale.by_task
-                ));
+        let stale_by_task = self.stale.iter().map(|stale| {
+            (
+                format!("task {}", stale.by_task),
+                &stale.paths,
+                &stale.affected,
+            )
+        });
+        let stale_by_chat = self.chat_stale.iter().map(|stale| {
+            (
+                format!("chat {}", stale.by_session),
+                &stale.paths,
+                &stale.affected,
+            )
+        });
+        for (by, paths, affected) in stale_by_task.chain(stale_by_chat) {
+            if !paths.is_empty() {
+                parts.push(format!("stale: {} (changed by {by})", paths.join(", ")));
             }
-            if !stale.affected.is_empty() {
-                let edges: Vec<String> = stale
-                    .affected
+            if !affected.is_empty() {
+                let edges: Vec<String> = affected
                     .iter()
                     .map(|edge| format!("{}:{} uses {}", edge.path, edge.line, edge.depends_on))
                     .collect();
-                parts.push(format!(
-                    "affected: {} (changed by task {})",
-                    edges.join(", "),
-                    stale.by_task
-                ));
+                parts.push(format!("affected: {} (changed by {by})", edges.join(", ")));
             }
         }
         if let Some(used) = self.change_checks.filter(|used| used.calls > 0) {

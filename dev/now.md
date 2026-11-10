@@ -19,13 +19,13 @@ None
 
 ## Last closed
 
-I-006 (stable snapshot reads) closed 2026-11-10 on its exit criteria. S1
-(T-089, the design) accepted with all four decisions; the user then kept S2
-to task commits. S2 (T-090, a task worker reads one version of the project
-per model turn, and is told which pinned files it read) verified live with a
-commit landing inside a worker's turn; feedback 2026-11-10: the user accepted
-S2. Its deferred items (chat-turn commits pinned and noticed, pins across a
-whole attempt, rebase, and rule SI) stay in the
+I-007 (chat-turn commits) closed 2026-11-10 on its exit criteria. S1 (T-091,
+a chat turn's commit under `kotelid` pins what it replaces into running task
+workers and sends the stale-read notice, `TaskStaleByChat`) verified live;
+the user chose pins plus an additive notice, and feedback 2026-11-10: the
+user accepted S1. Deferred: chat undo pins, TUI/GUI task-detail rows for
+chat stale reads, and the items I-006 left (pins across a whole attempt,
+rebase, rule SI) in the
 [Consistency Model](gaps.md#consistency-model-aspirational-docscoreconsistency-modelmd)
 snapshot-isolation row.
 

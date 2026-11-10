@@ -16,7 +16,7 @@ use koteli_core::tool_loop::ToolDecision;
 use koteli_shared::context::truncate_chars;
 use koteli_shared::event::{
     AgentControlMode, AgentMessageRole, ApprovalState, DecidedBy, DecisionAction, DecisionOutcome,
-    DecisionPoint, Event, ReadDependency, SecurityDecision, StaleRead,
+    DecisionPoint, Event, ReadDependency, SecurityDecision,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::{AgentSteer, Message as MailboxMessage};
@@ -179,7 +179,16 @@ impl Steering {
         // a pause nor answers a human wait; it joins the next model turn.
         if let MailboxMessage::StaleReads(stale) = &message {
             info!(agent = %self.agent_id, task = %self.task_id, by = %stale.by_task, files = ?stale.paths, dependents = stale.affected.len(), "stale reads received");
-            self.pending.push(stale_notice(stale));
+            let by = format!("Task {}", stale.by_task);
+            self.pending
+                .push(stale_notice(&by, &stale.paths, &stale.affected));
+            return Ok(Applied::Other);
+        }
+        if let MailboxMessage::ChatStaleReads(stale) = &message {
+            info!(agent = %self.agent_id, task = %self.task_id, by_session = %stale.by_session, files = ?stale.paths, dependents = stale.affected.len(), "stale reads received from a chat turn");
+            let by = format!("A turn of chat {}", stale.by_session);
+            self.pending
+                .push(stale_notice(&by, &stale.paths, &stale.affected));
             return Ok(Applied::Other);
         }
         let MailboxMessage::Steer(steer) = message else {
@@ -463,25 +472,26 @@ impl Steering {
 
 /// What the worker is told when another task's commit changed files it
 /// read, or files that files it read depend on.
-fn stale_notice(stale: &StaleRead) -> String {
+/// What the worker is told when `by` (`Task …` or `A turn of chat …`)
+/// committed changes to files it read, `paths`, or to files those it read
+/// depend on, `affected`.
+fn stale_notice(by: &str, paths: &[String], affected: &[ReadDependency]) -> String {
     let mut notice = Vec::new();
-    if !stale.paths.is_empty() {
+    if !paths.is_empty() {
         notice.push(format!(
-            "Task {} just committed changes to files you read: {}. What you \
+            "{by} just committed changes to files you read: {}. What you \
              read of them is out of date. Read them again before you finish; \
              your change is checked against what you last read.",
-            stale.by_task,
-            stale.paths.join(", ")
+            paths.join(", ")
         ));
     }
-    if !stale.affected.is_empty() {
+    if !affected.is_empty() {
         notice.push(format!(
-            "Task {} just committed changes to files that files you read \
+            "{by} just committed changes to files that files you read \
              depend on: {}. What those files rely on may have changed. Read \
              the changed files before you finish, and check that your change \
              still fits them.",
-            stale.by_task,
-            ReadDependency::list(&stale.affected)
+            ReadDependency::list(affected)
         ));
     }
     notice.join("\n\n")
@@ -490,6 +500,7 @@ fn stale_notice(stale: &StaleRead) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use koteli_shared::event::{ChatStaleRead, StaleRead};
 
     #[tokio::test]
     async fn a_wait_ends_at_its_limit_and_stops_the_clock() {
@@ -538,15 +549,15 @@ mod tests {
     #[test]
     fn a_notice_names_each_read_file_and_what_it_depends_on() {
         let by_task = TaskId::new();
-        let notice = stale_notice(&StaleRead {
-            by_task,
-            paths: Vec::new(),
-            affected: vec![ReadDependency {
+        let notice = stale_notice(
+            &format!("Task {by_task}"),
+            &[],
+            &[ReadDependency {
                 path: "src/y.rs".into(),
                 depends_on: "src/x.rs".into(),
                 line: 3,
             }],
-        });
+        );
 
         assert!(notice.contains(&by_task.to_string()), "{notice}");
         assert!(
@@ -580,6 +591,37 @@ mod tests {
         assert!(pending[0].contains(&by_task.to_string()), "{}", pending[0]);
         assert!(pending[0].contains("src/a.rs, src/b.rs"), "{}", pending[0]);
         assert!(pending[0].contains("Read them again"), "{}", pending[0]);
+    }
+
+    #[tokio::test]
+    async fn a_chat_turn_commit_joins_the_next_model_turn_naming_its_chat() {
+        let (tx, rx) = mpsc::channel(4);
+        let mut steering = Steering::new(
+            AgentId::new(),
+            TaskId::new(),
+            EventBus::new(),
+            Some(rx),
+            WaitClock::default(),
+        );
+        tx.send(MailboxMessage::ChatStaleReads(ChatStaleRead {
+            by_session: "chat-1".into(),
+            paths: vec!["src/a.rs".into()],
+            affected: Vec::new(),
+        }))
+        .await
+        .unwrap();
+
+        steering.before_model_turn().await.unwrap();
+        let pending = steering.take_pending();
+
+        assert_eq!(pending.len(), 1, "{pending:?}");
+        assert!(
+            pending[0].starts_with(
+                "A turn of chat chat-1 just committed changes to files you read: src/a.rs."
+            ),
+            "{}",
+            pending[0]
+        );
     }
 
     /// WHY: a worker that finished from stale reads would only fail its

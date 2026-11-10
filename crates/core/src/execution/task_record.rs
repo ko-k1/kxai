@@ -261,6 +261,11 @@ pub(crate) mod tests {
                         line: 3,
                     }],
                 }],
+                chat_stale: vec![koteli_shared::event::ChatStaleRead {
+                    by_session: "chat-1".into(),
+                    paths: vec!["src/lib.rs".into()],
+                    affected: Vec::new(),
+                }],
             }],
         };
         let record = TaskRecord::finished(task, checks.clone(), Some(timing.clone()));

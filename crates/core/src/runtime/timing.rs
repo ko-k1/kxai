@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use koteli_shared::error::{SystemError, TaskError};
-use koteli_shared::event::StaleRead;
+use koteli_shared::event::{ChatStaleRead, StaleRead};
 
 use crate::agent::ChangeCheckUse;
 use crate::usage::AttemptUsage;
@@ -46,6 +46,10 @@ pub struct AttemptTiming {
     /// entry per commit, in order; empty in records older than it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stale: Vec<StaleRead>,
+    /// Files the attempt read that chat turns' commits then changed, one
+    /// entry per commit, in order; empty in records older than it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chat_stale: Vec<ChatStaleRead>,
 }
 
 /// How an attempt ended.
@@ -122,6 +126,7 @@ impl TaskTiming {
                     change_checks: None,
                     usage: None,
                     stale: Vec::new(),
+                    chat_stale: Vec::new(),
                 })
                 .into_iter()
                 .collect(),
@@ -156,6 +161,7 @@ impl TaskTiming {
             change_checks: None,
             usage: None,
             stale: Vec::new(),
+            chat_stale: Vec::new(),
         });
     }
 

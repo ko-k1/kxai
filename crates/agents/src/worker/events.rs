@@ -20,13 +20,13 @@ use super::context::Checkpointing;
 use super::steering::Steering;
 
 /// What the worker is told when files it read in its last turn were the
-/// versions another task's commit had already replaced.
+/// versions another task's or a chat turn's commit had already replaced.
 ///
 /// WHY its own notice: the commit's stale-read notice names only files read
 /// before the commit; these were read after it, from the pin.
 fn pinned_read_notice(paths: &[String]) -> String {
     format!(
-        "Another task committed changes to files you read in your last turn: {}. \
+        "Another task or a chat turn committed changes to files you read in your last turn: {}. \
          You were shown the version from before that commit, so what you read is \
          out of date. Read them again before you finish; your change is checked \
          against what you last read.",

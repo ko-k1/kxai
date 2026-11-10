@@ -37,7 +37,8 @@ use tracing::warn;
 use crate::ApplicationBehaviorFactory;
 use crate::chat_tools::image;
 use crate::chat_tools::{
-    ChatWorkspaceStore, TurnWorkspace, UndoTarget, command_turn_tools, turn_workspace,
+    ChatPins, ChatWorkspaceStore, TurnBase, TurnWorkspace, UndoTarget, command_turn_tools,
+    turn_workspace,
 };
 use crate::chat_undo::UndoStore;
 use crate::code_graph::{self, CodeGraphService};
@@ -214,6 +215,9 @@ pub struct ChatService {
     usage: usage::ChatUsageTotals,
     /// How long agent turns took.
     turn_times: usage::ChatTurnTimes,
+    /// The daemon's snapshot pins, which each turn's commit pins into the
+    /// running task workers; `None` where no task repository runs on disk.
+    pins: Option<Arc<koteli_core::snapshot_pins::PinRegistry>>,
 }
 
 /// Why `chat_agent.undo` took nothing back.
@@ -256,6 +260,44 @@ impl ChatService {
             events,
             usage: usage::ChatUsageTotals::default(),
             turn_times: usage::ChatTurnTimes::default(),
+            pins: None,
+        }
+    }
+
+    /// Commit each turn through `pins`, so running task workers keep
+    /// reading what a turn's commit replaced until their next model turn
+    /// and are told what went stale.
+    pub fn with_snapshot_pins(
+        mut self,
+        pins: Arc<koteli_core::snapshot_pins::PinRegistry>,
+    ) -> Self {
+        self.pins = Some(pins);
+        self
+    }
+
+    /// The pins for a turn rooted at `root` in chat `session`: `None`
+    /// without a registry, or when `root` is not inside the task workers'
+    /// repository, whose paths the pins are named by.
+    fn turn_pins(&self, root: &Path, session: &str) -> Option<ChatPins> {
+        let registry = self.pins.clone()?;
+        let repository = self.workspace.task_repository_root.as_ref()?;
+        let prefix = std::fs::canonicalize(repository)
+            .map_err(|error| error.to_string())
+            .and_then(|repository| {
+                root.strip_prefix(&repository)
+                    .map(Path::to_path_buf)
+                    .map_err(|_| format!("outside {}", repository.display()))
+            });
+        match prefix {
+            Ok(prefix) => Some(ChatPins {
+                registry,
+                session: session.to_owned(),
+                prefix,
+            }),
+            Err(error) => {
+                warn!(root = %root.display(), "turn commits are not pinned: {error}");
+                None
+            }
         }
     }
 
@@ -450,7 +492,10 @@ impl ChatService {
             permissions,
             self.workspace.shell_mode,
             self.workspace.sandbox.as_ref(),
-            ChatWorkspaceStore::Project,
+            TurnBase {
+                store: ChatWorkspaceStore::Project,
+                pins: self.turn_pins(&root, &params.conversation_id),
+            },
             Some(&web_cache_dir),
             interactive,
         )
@@ -1291,6 +1336,60 @@ mod tests {
                 delegates,
                 "{mode:?}: an in-memory task would commit where no turn can see it"
             );
+            runtime.shutdown().await.unwrap();
+        }
+    }
+
+    /// A listener that ignores what it is told.
+    struct Unheard;
+
+    #[async_trait::async_trait]
+    impl koteli_core::snapshot_pins::CommitListener for Unheard {
+        async fn chat_committed(
+            &self,
+            _session: String,
+            _files: Vec<koteli_core::snapshot_pins::CommittedFile>,
+        ) {
+        }
+    }
+
+    /// WHY: task workers read the project on disk, so only a daemon whose
+    /// tasks commit there pins its turns' commits, named from its root.
+    #[tokio::test]
+    async fn only_a_daemon_committing_to_the_project_pins_its_turns() {
+        use crate::daemon::RepositoryMode;
+
+        for mode in [RepositoryMode::Project, RepositoryMode::Memory] {
+            let project = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(project.path().join("src")).unwrap();
+            let config = crate::daemon::resolve_daemon_config(
+                crate::daemon::DaemonConfigOverrides {
+                    repository_mode: Some(mode),
+                    ..crate::daemon::DaemonConfigOverrides::default()
+                },
+                crate::daemon::DaemonFileConfig::default(),
+                project.path().to_path_buf(),
+            )
+            .unwrap();
+            let runtime = crate::daemon::bootstrap_daemon_runtime(&config)
+                .await
+                .unwrap();
+            let application = runtime.application();
+            let root = confined_turn_root(project.path(), "src").unwrap();
+
+            let pins = application.chat().turn_pins(&root, "chat-1");
+            match mode {
+                RepositoryMode::Project => {
+                    let pins = pins.expect("a project daemon pins its turns");
+                    assert_eq!(pins.prefix, PathBuf::from("src"));
+                    assert_eq!(pins.session, "chat-1");
+                    assert!(
+                        !pins.registry.set_listener(Arc::new(Unheard)),
+                        "the runtime already hears chat commits"
+                    );
+                }
+                RepositoryMode::Memory => assert!(pins.is_none(), "{mode:?}"),
+            }
             runtime.shutdown().await.unwrap();
         }
     }

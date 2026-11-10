@@ -407,6 +407,9 @@ pub async fn bootstrap_daemon_runtime(
             .with_previous_tasks(previous);
     }
     let runtime_handle = runtime.handle();
+    // WHY: a chat turn's commit has no task outcome to reach the runtime
+    // by; the registry hands it over so running workers hear of it.
+    pins.set_listener(Arc::new(runtime_handle.clone()));
     behaviors.install_runtime(runtime_handle.clone())?;
     let runtime_task = tokio::spawn(async move { runtime.run().await });
     let events = EventService::new(event_bus);
@@ -447,6 +450,12 @@ pub async fn bootstrap_daemon_runtime(
             ))
             .await,
         ),
+        None => chat,
+    };
+    // WHY only with a repository on disk: in memory mode task workers read
+    // no files a chat turn writes.
+    let chat = match &config.repo_path {
+        Some(_) => chat.with_snapshot_pins(pins.clone()),
         None => chat,
     };
     // WHY only with `execution_home`: only the real daemon writes under the

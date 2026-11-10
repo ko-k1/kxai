@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-007 chat-turn commits (closed 2026-11-10, feedback: accepted)
+
+#### T-091: I-007 S1 — a chat turn's commit pins what it replaces into running task workers
+- **Status**: ✅ done | **Priority**: high | **Area**: core/application/agents/docs
+- **Desc**: Under `kotelid`, chat turns commit through the daemon's `PinRegistry`, so a running task worker keeps reading the versions a chat commit replaced for the rest of its model turn and is told at its next turn. Pin cap, advance-at-next-turn, and `reads_unchanged` unchanged; standalone chat unchanged. Plan: `.agents/plans/2026-11-10-chat-commit-pins.md`.
+- **Acceptance passed**: a scratch daemon where a chat turn commits a file a running worker reads mid-turn: the worker reads the old bytes, its next turn names the file, and `reads_unchanged` still guards its commit. Shown live 2026-11-10 (plan progress log); gate green.
+
 ### T-089 to T-090: I-006 stable snapshot reads (closed 2026-11-10, feedback: accepted)
 
 #### T-090: I-006 S2 — a task worker reads one version of the project per model turn

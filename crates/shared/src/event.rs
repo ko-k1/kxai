@@ -97,6 +97,22 @@ pub enum Event {
         affected: Vec<ReadDependency>,
     },
 
+    /// A chat turn's commit changed files the agent of `task_id` read, from
+    /// the version it read, or files that what it read depends on: the
+    /// chat-turn counterpart of [`Event::TaskStale`].
+    TaskStaleByChat {
+        task_id: TaskId,
+        agent_id: AgentId,
+        /// The chat session whose turn committed them.
+        by_session: String,
+        /// Repository-relative, `/`-separated, sorted; empty when only
+        /// `affected` is set.
+        paths: Vec<String>,
+        /// Files it read that depend on a changed file.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        affected: Vec<ReadDependency>,
+    },
+
     /// A chat session's agent turn started: the session's root card
     /// (ADR-0012) is busy. Carries ids only, never chat content.
     ChatTurnStarted {
@@ -193,6 +209,7 @@ impl Event {
             | Event::AgentNodeApproval { task_id, .. }
             | Event::AgentLifecycleChanged { task_id, .. }
             | Event::TaskStale { task_id, .. }
+            | Event::TaskStaleByChat { task_id, .. }
             | Event::AIThinkStarted { task_id, .. }
             | Event::AIThinkCompleted { task_id, .. }
             | Event::AIThinkToken { task_id, .. }
@@ -220,7 +237,8 @@ impl Event {
             | Event::AIThinkCompleted { agent_id, .. }
             | Event::AIThinkToken { agent_id, .. }
             | Event::LLMCallCompleted { agent_id, .. }
-            | Event::TaskStale { agent_id, .. } => Some(*agent_id),
+            | Event::TaskStale { agent_id, .. }
+            | Event::TaskStaleByChat { agent_id, .. } => Some(*agent_id),
             Event::SecurityDecision(decision) => decision.agent,
             _ => None,
         }
@@ -341,6 +359,23 @@ impl Event {
                 ..
             } => {
                 let mut line = format!("⚠ Task {task_id} read files task {by_task} changed");
+                if !paths.is_empty() {
+                    line.push_str(&format!(": {}", paths.join(", ")));
+                }
+                if !affected.is_empty() {
+                    line.push_str(&format!("; may affect {}", ReadDependency::list(affected)));
+                }
+                line
+            }
+            Event::TaskStaleByChat {
+                task_id,
+                by_session,
+                paths,
+                affected,
+                ..
+            } => {
+                let mut line =
+                    format!("⚠ Task {task_id} read files a turn of chat {by_session} changed");
                 if !paths.is_empty() {
                     line.push_str(&format!(": {}", paths.join(", ")));
                 }
@@ -723,6 +758,23 @@ pub struct StaleRead {
     pub affected: Vec<ReadDependency>,
 }
 
+/// Files an attempt read that a chat turn's commit then changed, or that
+/// depend on files it changed: the chat-turn counterpart of [`StaleRead`].
+///
+/// WHY its own type: `StaleRead::by_task` is required in records and on the
+/// wire, and a chat turn has no task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatStaleRead {
+    /// The chat session whose turn committed them.
+    pub by_session: String,
+    /// Repository-relative, `/`-separated, sorted; empty when only
+    /// `affected` is set.
+    pub paths: Vec<String>,
+    /// Files the attempt read, unchanged, that name a changed file. Sorted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub affected: Vec<ReadDependency>,
+}
+
 /// A code-graph edge: `path` names `depends_on` (a `use` declaration or a
 /// qualified path) at `line`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -1023,5 +1075,37 @@ mod tests {
             line.ends_with("changed; may affect src/y.rs (uses src/x.rs at line 3)"),
             "{line}"
         );
+    }
+
+    #[test]
+    fn a_chat_stale_read_names_its_session_and_pins_its_wire_shape() {
+        let task_id = TaskId::new();
+        let agent_id = AgentId::new();
+        let event = Event::TaskStaleByChat {
+            task_id,
+            agent_id,
+            by_session: "chat-1".into(),
+            paths: vec!["src/a.rs".into()],
+            affected: Vec::new(),
+        };
+        let wire = serde_json::to_value(&event).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({"TaskStaleByChat": {
+                "task_id": task_id, "agent_id": agent_id,
+                "by_session": "chat-1", "paths": ["src/a.rs"]
+            }})
+        );
+        assert_eq!(event.task_id(), Some(task_id));
+        assert_eq!(event.agent_id(), Some(agent_id));
+        assert_eq!(
+            event.format_readable(),
+            format!("⚠ Task {task_id} read files a turn of chat chat-1 changed: src/a.rs")
+        );
+
+        let record = serde_json::json!({"by_session": "chat-1", "paths": ["src/a.rs"]});
+        let decoded: super::ChatStaleRead = serde_json::from_value(record.clone()).unwrap();
+        assert!(decoded.affected.is_empty());
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), record);
     }
 }

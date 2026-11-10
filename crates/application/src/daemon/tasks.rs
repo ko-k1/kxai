@@ -13,10 +13,10 @@ use koteli_core::usage::PriceTable;
 use koteli_core::validation::{ValidationResult, ValidationStatus};
 use koteli_core::verification::assess;
 use koteli_protocol::{
-    TaskAttempt as WireAttempt, TaskChangeChecks as WireChangeChecks, TaskCheckRun as WireCheckRun,
-    TaskCost as WireCost, TaskFallbackCalls as WireFallbackCalls,
-    TaskReadDependency as WireReadDependency, TaskStaleRead as WireStaleRead,
-    TaskTiming as WireTiming, TaskUsage as WireUsage,
+    TaskAttempt as WireAttempt, TaskChangeChecks as WireChangeChecks,
+    TaskChatStaleRead as WireChatStaleRead, TaskCheckRun as WireCheckRun, TaskCost as WireCost,
+    TaskFallbackCalls as WireFallbackCalls, TaskReadDependency as WireReadDependency,
+    TaskStaleRead as WireStaleRead, TaskTiming as WireTiming, TaskUsage as WireUsage,
 };
 use koteli_protocol::{TaskCheck, TaskComplexity, TaskPlan, TaskSummary};
 use koteli_shared::id::TaskId;
@@ -599,18 +599,30 @@ fn task_attempt(attempt: &AttemptTiming, prices: &PriceTable) -> WireAttempt {
             .map(|stale| WireStaleRead {
                 by_task: stale.by_task.to_string(),
                 paths: stale.paths.clone(),
-                affected: stale
-                    .affected
-                    .iter()
-                    .map(|edge| WireReadDependency {
-                        path: edge.path.clone(),
-                        depends_on: edge.depends_on.clone(),
-                        line: edge.line,
-                    })
-                    .collect(),
+                affected: wire_dependencies(&stale.affected),
+            })
+            .collect(),
+        chat_stale: attempt
+            .chat_stale
+            .iter()
+            .map(|stale| WireChatStaleRead {
+                by_session: stale.by_session.clone(),
+                paths: stale.paths.clone(),
+                affected: wire_dependencies(&stale.affected),
             })
             .collect(),
     }
+}
+
+fn wire_dependencies(edges: &[koteli_shared::event::ReadDependency]) -> Vec<WireReadDependency> {
+    edges
+        .iter()
+        .map(|edge| WireReadDependency {
+            path: edge.path.clone(),
+            depends_on: edge.depends_on.clone(),
+            line: edge.line,
+        })
+        .collect()
 }
 
 /// Whole milliseconds, saturating only past half a billion years.
@@ -924,6 +936,7 @@ mod tests {
                 ..Default::default()
             }),
             stale: Vec::new(),
+            chat_stale: Vec::new(),
         };
         let timing = TaskTiming {
             queued: None,
@@ -992,6 +1005,7 @@ mod tests {
                     ..Default::default()
                 }),
                 stale: Vec::new(),
+                chat_stale: Vec::new(),
             }],
         };
         let reading = |parent: Option<TaskId>, timing: Option<TaskTiming>| TaskReading {
@@ -1072,6 +1086,11 @@ mod tests {
                             line: 2,
                         }],
                     }],
+                    chat_stale: vec![koteli_shared::event::ChatStaleRead {
+                        by_session: "chat-1".into(),
+                        paths: vec!["src/c.rs".into()],
+                        affected: Vec::new(),
+                    }],
                 },
                 AttemptTiming {
                     agent: Some(Duration::from_secs(2)),
@@ -1103,6 +1122,7 @@ mod tests {
                         ..Default::default()
                     }),
                     stale: Vec::new(),
+                    chat_stale: Vec::new(),
                 },
             ],
         };
@@ -1133,6 +1153,14 @@ mod tests {
                     depends_on: "src/a.rs".into(),
                     line: 2,
                 }],
+            }]
+        );
+        assert_eq!(
+            retried.chat_stale,
+            vec![WireChatStaleRead {
+                by_session: "chat-1".into(),
+                paths: vec!["src/c.rs".into()],
+                affected: Vec::new(),
             }]
         );
         let failed = &wire.attempts[1];

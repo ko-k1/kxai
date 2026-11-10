@@ -4,11 +4,12 @@ pub(crate) mod coding_task;
 pub mod image;
 pub(crate) mod paths;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use koteli_core::repository::{Repository, WorkspaceRepository, WorkspaceTurnTransaction};
+use koteli_core::snapshot_pins::{PinRegistry, PinningRepository};
 use koteli_core::tool::{AgentToolRuntime, Tool, ToolDef, TurnTransaction};
 use koteli_infrastructure::process::{AgentSandboxConfig, AgentShellMode, OciSandboxRunner};
 use koteli_infrastructure::repository::{FilesystemRepository, WorkingTreeRepository};
@@ -49,6 +50,31 @@ pub enum ChatWorkspaceStore {
     WorkingTreeOnly,
 }
 
+/// The daemon's snapshot pins, for a turn whose commit running task workers
+/// must not see mid-turn ([stable snapshot reads]).
+///
+/// [stable snapshot reads]: ../../../docs/core/consistency-model.md
+pub(crate) struct ChatPins {
+    pub registry: Arc<PinRegistry>,
+    /// The chat session the turn belongs to.
+    pub session: String,
+    /// The turn's root relative to the task workers' repository root.
+    pub prefix: PathBuf,
+}
+
+/// What a turn's workspace commits to: the store, and the daemon's pins
+/// when a daemon runs the turn.
+pub(crate) struct TurnBase {
+    pub store: ChatWorkspaceStore,
+    pub pins: Option<ChatPins>,
+}
+
+impl From<ChatWorkspaceStore> for TurnBase {
+    fn from(store: ChatWorkspaceStore) -> Self {
+        Self { store, pins: None }
+    }
+}
+
 /// Build a transactional interactive workspace. File tools and the optional
 /// shell tool share one overlay and commit only when the agent turn succeeds.
 ///
@@ -69,7 +95,7 @@ pub fn per_agent_runtime_with_shell(
         permissions,
         shell_mode,
         sandbox,
-        store,
+        store.into(),
         web_cache_dir,
         interactive,
     )
@@ -247,10 +273,11 @@ pub(crate) fn turn_workspace(
     permissions: ToolPermissions,
     shell_mode: AgentShellMode,
     sandbox: Option<&AgentSandboxConfig>,
-    store: ChatWorkspaceStore,
+    base: TurnBase,
     web_cache_dir: Option<&Path>,
     interactive: Option<koteli_infrastructure::tools::InteractiveTurn>,
 ) -> Result<TurnWorkspace, ToolSetupError> {
+    let TurnBase { store, pins } = base;
     let base: Arc<dyn Repository> = match store {
         ChatWorkspaceStore::Project => Arc::new(
             FilesystemRepository::try_create(root_dir.into(), None)
@@ -259,6 +286,17 @@ pub(crate) fn turn_workspace(
         ChatWorkspaceStore::WorkingTreeOnly => {
             Arc::new(WorkingTreeRepository::new(root_dir.into()))
         }
+    };
+    // WHY under the ignore filter: the pins must hold every byte the commit
+    // replaces, and the filter only narrows what the turn may touch.
+    let base: Arc<dyn Repository> = match pins {
+        Some(pins) => Arc::new(PinningRepository::for_chat(
+            base,
+            pins.registry,
+            pins.session,
+            pins.prefix,
+        )),
+        None => base,
     };
     let policy = Arc::new(
         AgentIgnorePolicy::load(std::path::Path::new(root_dir))
@@ -737,7 +775,7 @@ mod tests {
                 },
                 AgentShellMode::TransactionalHost,
                 None,
-                ChatWorkspaceStore::WorkingTreeOnly,
+                ChatWorkspaceStore::WorkingTreeOnly.into(),
                 None,
                 None,
             )
@@ -867,7 +905,7 @@ mod tests {
             ToolPermissions::default(),
             AgentShellMode::Disabled,
             None,
-            ChatWorkspaceStore::Project,
+            ChatWorkspaceStore::Project.into(),
             None,
             None,
         )
@@ -881,6 +919,88 @@ mod tests {
             delegated: Box::new(move || delegated),
         });
         (overlay, runtime)
+    }
+
+    /// Records the chat-turn commits it is told of.
+    #[derive(Default)]
+    struct HeardCommits(std::sync::Mutex<Vec<(String, Vec<String>)>>);
+
+    #[async_trait]
+    impl koteli_core::snapshot_pins::CommitListener for HeardCommits {
+        async fn chat_committed(
+            &self,
+            session: String,
+            files: Vec<koteli_core::snapshot_pins::CommittedFile>,
+        ) {
+            let paths = files.into_iter().map(|file| file.path).collect();
+            self.0.lock().unwrap().push((session, paths));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pinned_turn_in_a_subdirectory_holds_a_running_workers_reads_until_it_advances() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(project.path().join("sub")).unwrap();
+        std::fs::write(project.path().join("sub/notes.md"), b"before").unwrap();
+        let registry = PinRegistry::new();
+        let heard = Arc::new(HeardCommits::default());
+        assert!(registry.set_listener(heard.clone()));
+        // A task worker reading the project from its root.
+        let worker = Arc::new(WorkspaceRepository::new(Arc::new(
+            WorkingTreeRepository::new(project.path().to_path_buf()),
+        )));
+        registry
+            .overlays()
+            .write()
+            .await
+            .insert(AgentId::new(), worker.clone());
+        let read = |overlay: Arc<WorkspaceRepository>| async move {
+            overlay
+                .read_file(Path::new("sub/notes.md"))
+                .await
+                .map(|bytes| String::from_utf8(bytes).unwrap())
+                .unwrap()
+        };
+        assert_eq!(read(worker.clone()).await, "before");
+
+        let workspace = turn_workspace(
+            &project.path().join("sub").to_string_lossy(),
+            ToolPermissions::default(),
+            AgentShellMode::Disabled,
+            None,
+            TurnBase {
+                store: ChatWorkspaceStore::WorkingTreeOnly,
+                pins: Some(ChatPins {
+                    registry,
+                    session: "chat-1".into(),
+                    prefix: PathBuf::from("sub"),
+                }),
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        let overlay = workspace.overlay().clone();
+        let runtime = workspace.into_runtime();
+        let transaction = runtime.transaction().unwrap();
+        transaction.begin().await.unwrap();
+        overlay
+            .write_file(Path::new("notes.md"), b"after")
+            .await
+            .unwrap();
+        transaction.commit().await.unwrap();
+
+        assert_eq!(
+            std::fs::read(project.path().join("sub/notes.md")).unwrap(),
+            b"after"
+        );
+        assert_eq!(read(worker.clone()).await, "before", "pinned for the turn");
+        assert_eq!(worker.advance().unwrap().read, ["sub/notes.md"]);
+        assert_eq!(read(worker).await, "after");
+        assert_eq!(
+            *heard.0.lock().unwrap(),
+            [("chat-1".to_string(), vec!["sub/notes.md".to_string()])]
+        );
     }
 
     #[tokio::test]
