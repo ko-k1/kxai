@@ -18,7 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None. I-005 waits on S2 feedback.
+None.
 
 ## Backlog
 
@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### T-087 onward: I-005 daemon throttling, done slices
+### T-087 to T-088: I-005 daemon throttling (closed 2026-11-10, feedback: accepted)
 
 #### T-088: I-005 S2 — a flood of waiting connections cannot exhaust the daemon
 - **Status**: ✅ done | **Priority**: high | **Area**: kotelid/docs
