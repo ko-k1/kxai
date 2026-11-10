@@ -18,9 +18,12 @@ use koteli_protocol::{
     ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentEvent, ChatAgentStartParams,
     ChatCompletionResult,
 };
+use koteli_shared::event::{
+    DecidedBy, DecisionAction, DecisionOutcome, DecisionPoint, SecurityDecision,
+};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
-use super::coding_task::{DelegatedWork, ProgressSink};
+use super::coding_task::{DelegatedWork, GATE_CONFIRMATION, ProgressSink};
 use super::session::ChatSession;
 use super::usage::ChatUsageTotals;
 use crate::protocol_conversion::{
@@ -179,10 +182,17 @@ pub(super) async fn run_turn(
                 }
                 // Park the reply channel *before* publishing, so a client that
                 // answers the instant it sees the request finds it waiting.
-                if let (ChatAgentEvent::ConfirmRequest { id, .. }, Some(response)) =
+                if let (ChatAgentEvent::ConfirmRequest { id, name, .. }, Some(response)) =
                     (&wire, response)
                 {
                     let key = (session.id.clone(), id.clone());
+                    // WHY not the gate's question: the merge gate records
+                    // its own decision, with the task it is about.
+                    let response = if name == GATE_CONFIRMATION {
+                        response
+                    } else {
+                        park_recorded(session.clone(), name.clone(), response)
+                    };
                     pending.lock().await.insert(key.clone(), response);
                     expire_confirmation(pending.clone(), key, confirmation_timeout);
                 }
@@ -308,6 +318,71 @@ fn final_result(agent: &ConversationalAgent) -> ChatCompletionResult {
         token_usage: agent.token_usage,
         telemetry: None,
     }
+}
+
+/// A reply channel that records the answer to a confirmation of `tool`, or
+/// its absence, before passing it on to `response`.
+///
+/// INVARIANT: the decision is published before the turn sees the answer, so
+/// the trail never shows a tool running ahead of the allow that let it.
+/// Dropping the returned sender (expiry, a stopped turn) drops `response`,
+/// which the turn reads as a denial, as before.
+fn park_recorded(
+    session: Arc<ChatSession>,
+    tool: String,
+    response: oneshot::Sender<ConfirmationAction>,
+) -> oneshot::Sender<ConfirmationAction> {
+    let (parked, answered) = oneshot::channel();
+    tokio::spawn(async move {
+        let answer = answered.await.ok();
+        session
+            .announce_decision(confirmation_decision(&tool, answer.as_ref()))
+            .await;
+        if let Some(answer) = answer {
+            let _ = response.send(answer);
+        }
+    });
+    parked
+}
+
+/// The decision a confirmation of `tool` made: the human's `answer`, or, with
+/// none, the denial an unanswered question becomes.
+fn confirmation_decision(tool: &str, answer: Option<&ConfirmationAction>) -> SecurityDecision {
+    let (outcome, by, action) = match answer {
+        Some(ConfirmationAction::AllowOnce) => (
+            DecisionOutcome::Allowed,
+            DecidedBy::Human,
+            DecisionAction::AllowOnce,
+        ),
+        Some(ConfirmationAction::AllowSession) => (
+            DecisionOutcome::Allowed,
+            DecidedBy::Human,
+            DecisionAction::AllowSession,
+        ),
+        Some(ConfirmationAction::AllowDir) => (
+            DecisionOutcome::Allowed,
+            DecidedBy::Human,
+            DecisionAction::AllowDir,
+        ),
+        // WHY no message: what the human told the agent is conversation, not
+        // a reason, and may hold anything.
+        Some(ConfirmationAction::AskAgent(_)) => (
+            DecisionOutcome::Denied,
+            DecidedBy::Human,
+            DecisionAction::AskAgent,
+        ),
+        Some(ConfirmationAction::Deny) => (
+            DecisionOutcome::Denied,
+            DecidedBy::Human,
+            DecisionAction::Deny,
+        ),
+        None => (
+            DecisionOutcome::Denied,
+            DecidedBy::Unanswered,
+            DecisionAction::Deny,
+        ),
+    };
+    SecurityDecision::new(outcome, DecisionPoint::Confirmation, by, tool, action)
 }
 
 /// Deliver one client's answer to a parked confirmation.
@@ -882,6 +957,104 @@ mod tests {
             })
             .collect();
         assert_eq!(waits, [Some("write_file".to_string()), None]);
+        let decisions = decisions(&bus).await;
+        assert_eq!(decisions.len(), 1, "{decisions:?}");
+        assert_eq!(
+            (decisions[0].outcome, decisions[0].by, decisions[0].action),
+            (
+                DecisionOutcome::Denied,
+                DecidedBy::Unanswered,
+                DecisionAction::Deny
+            )
+        );
+        assert_eq!(decisions[0].subject, "write_file");
+        assert_eq!(decisions[0].session.as_deref(), Some("conversation"));
+    }
+
+    async fn decisions(bus: &koteli_core::event::EventBus) -> Vec<SecurityDecision> {
+        bus.replay(koteli_core::event::EventCursor::START)
+            .await
+            .unwrap()
+            .records
+            .into_iter()
+            .filter_map(|record| match record.event {
+                koteli_shared::event::Event::SecurityDecision(decision) => Some(decision),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn an_answered_confirmation_is_recorded_before_the_tool_runs() {
+        let root = tempfile::tempdir().unwrap();
+        let bus = Arc::new(koteli_core::event::EventBus::new());
+        let session = Arc::new(
+            ChatSession::new(
+                "session-1".into(),
+                ChatCompletionParams {
+                    profile_name: None,
+                    messages: Vec::new(),
+                    system_prompt: None,
+                    tools: Vec::new(),
+                    request_context: LlmRequestContext::default(),
+                },
+            )
+            .announcing(super::super::session::TurnAnnouncer {
+                events: crate::daemon::EventService::new(bus.clone()),
+                session: "conversation".into(),
+                turn_times: super::super::usage::ChatTurnTimes::default(),
+            }),
+        );
+        let pending: PendingConfirmations = Arc::new(Mutex::new(HashMap::new()));
+        let prepared = turn(&root, false);
+        let running = tokio::spawn({
+            let session = session.clone();
+            let pending = pending.clone();
+            async move { run_turn(prepared, session, pending, CONFIRMATION_TIMEOUT).await }
+        });
+        let confirmation_id = loop {
+            tokio::task::yield_now().await;
+            let parked = pending.lock().await.keys().next().cloned();
+            if let Some((_, id)) = parked {
+                break id;
+            }
+        };
+
+        let answer = confirm(
+            &pending,
+            ChatAgentConfirmParams {
+                session_id: session.id.clone(),
+                confirmation_id,
+                action: ChatConfirmationAction::AllowOnce,
+            },
+        )
+        .await;
+        running.await.unwrap();
+
+        assert!(answer.delivered);
+        assert!(root.path().join("notes.txt").exists(), "the allowed call ran");
+        let decisions = decisions(&bus).await;
+        assert_eq!(decisions.len(), 1, "{decisions:?}");
+        assert_eq!(
+            (decisions[0].outcome, decisions[0].by, decisions[0].action),
+            (
+                DecisionOutcome::Allowed,
+                DecidedBy::Human,
+                DecisionAction::AllowOnce
+            )
+        );
+    }
+
+    #[test]
+    fn asking_the_agent_instead_is_a_denial_without_the_message() {
+        let decision = confirmation_decision(
+            "write_file",
+            Some(&ConfirmationAction::AskAgent("my secret plan".into())),
+        );
+        assert_eq!(decision.outcome, DecisionOutcome::Denied);
+        assert_eq!(decision.action, DecisionAction::AskAgent);
+        assert!(decision.reason.is_empty());
+        assert!(!format!("{decision:?}").contains("secret"));
     }
 
     #[tokio::test]

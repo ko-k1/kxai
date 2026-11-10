@@ -8,7 +8,7 @@ use koteli_protocol::{
     ChatAgentEvent, ChatCompletionParams, ChatCompletionResult, ChatFailure, ChatSessionDelta,
     ChatSessionStatus, ChatStreamDelta,
 };
-use koteli_shared::event::{ChatTurnOutcome, Event};
+use koteli_shared::event::{ChatTurnOutcome, Event, SecurityDecision};
 use tokio::sync::{Mutex, broadcast, mpsc};
 use tokio::task::JoinHandle;
 use tracing::warn;
@@ -283,6 +283,22 @@ impl ChatSession {
         };
         if let Err(error) = announcer.events.publish(awaiting).await {
             warn!(turn = %self.id, %error, "could not announce the chat turn's approval wait");
+        }
+    }
+
+    /// Record a security decision this turn made, naming its conversation.
+    /// Only agent turns announce, so only they record.
+    pub(super) async fn announce_decision(&self, decision: SecurityDecision) {
+        let Some(announcer) = &self.announcer else {
+            return;
+        };
+        let decision = decision.with_session(announcer.session.clone());
+        if let Err(error) = announcer
+            .events
+            .publish(Event::SecurityDecision(decision))
+            .await
+        {
+            warn!(turn = %self.id, %error, "could not record a security decision");
         }
     }
 

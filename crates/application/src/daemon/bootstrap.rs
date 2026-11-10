@@ -303,7 +303,7 @@ pub async fn bootstrap_daemon_runtime(
     let validation: Arc<dyn ValidationPipeline> = reviewing.clone();
     // One registry: the pipeline registers each delegation's human, and the
     // workflow's completion gate asks them.
-    let approvals = ChatApprovals::default();
+    let approvals = ChatApprovals::default().with_events(event_bus.clone());
     let workflow: Arc<dyn WorkflowDriver> = Arc::new(
         TransactionalWorkflowDriver::new(repository.clone(), validation)
             .with_gate(Arc::new(approvals.clone())),
