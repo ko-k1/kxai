@@ -11,8 +11,9 @@ reading_order: 5
 
 Status: **Current transactional workspace with risk-based confirmation,
 optional OCI shell isolation, and a durable audit trail of security decisions
-([audit trail](#audit-trail)), and a bound on TCP connections waiting to
-authenticate ([daemon throttling](#daemon-throttling))** as of 2026-11-10.
+([audit trail](#audit-trail)), and a bound on TCP and HTTP connections
+waiting to authenticate ([daemon throttling](#daemon-throttling))** as of
+2026-11-11.
 
 ## Scope and trust assumptions
 
@@ -40,7 +41,7 @@ first, and the HTTP API takes it as a bearer token or a session cookie set by
 a `koteli-cli dashboard` login link. Other local users and processes without that
 file are refused. See
 [ADR-0009](../adr/0009-authenticated-daemon-clients.md). At most 64 TCP
-connections may wait to authenticate at once
+connections, and 64 HTTP connections, may wait to authenticate at once
 ([daemon throttling](#daemon-throttling)).
 
 ## Implemented authorization layers
@@ -297,36 +298,53 @@ remote models with sensitive code.
 
 ## Daemon throttling
 
-**Current** since 2026-11-10 (I-005 S2), built from the
-[design](#daemon-throttling-design) below, for TCP.
+**Current** since 2026-11-10 for TCP (I-005 S2) and since 2026-11-11 for
+HTTP (I-010 S2), built from the [design](#daemon-throttling-design) below.
 
-- **The bound.** The TCP listener keeps the connections that have not
+- **The TCP bound.** The TCP listener keeps the connections that have not
   authenticated yet in a set of at most 64 (`kotelid::waiting`). A new
   connection that would exceed it closes the oldest waiting one. A
   connection leaves the set when it authenticates, is refused, passes its
   10 s deadline, or disconnects. An authenticated connection is never closed
   by the bound.
+- **The HTTP bound.** The HTTP listener keeps a set of its own, also of at
+  most 64, so a flood on one listener never closes the other's clients. A
+  connection leaves it on its first request with a valid bearer token,
+  session cookie, or dashboard login link, or when it disconnects; there is
+  no deadline, because hyper never closes a connection that sends nothing.
+  A connection whose requests carried no credential (only `/healthz`, or
+  refused ones) stays in the set and can be closed. An authenticated
+  connection, an open event stream included, is never closed by the bound.
 - **What a closed peer sees.** Its socket closes, as an unauthenticated
   peer's does; no new error code, so every client version reports
-  `daemon unavailable`.
+  `daemon unavailable`, and a browser retries on a new connection.
 - **Metrics.** `GET /metrics` reports `koteli_connections_waiting` and
-  `koteli_connections_evicted_total`. Evictions are not audit-trail
-  decisions; the daemon logs at most one warning a minute while it evicts.
-- **Measured** with the flood from the design's evidence (a debug build,
-  `ulimit -n 256`, 300 idle connections held for 20 s, 9,035 opened):
-  `koteli-cli status` answered in about 0.19 s throughout, the daemon held 76
-  descriptors, and nothing logged `Too many open files`. Before the bound
-  the same flood made the daemon unreachable.
+  `koteli_connections_evicted_total`, one sample per listener
+  (`listener="tcp"`, `listener="http"`). Evictions are not audit-trail
+  decisions; the daemon logs at most one warning a minute per listener
+  while it evicts.
+- **Measured, TCP,** with the flood from the design's evidence (a debug
+  build, `ulimit -n 256`, 300 idle connections held for 20 s, 9,035
+  opened): `koteli-cli status` answered in about 0.19 s throughout, the
+  daemon held 76 descriptors, and nothing logged `Too many open files`.
+  Before the bound the same flood made the daemon unreachable.
+- **Measured, HTTP,** 2026-11-11, the same flood against the HTTP port
+  (62,846 connections opened in 20 s): an authenticated `GET /api/status`
+  answered in under 0.01 s and `koteli-cli status` in about 0.19 s at every
+  sample, a dashboard login and page load answered (303, 200) in about 2 ms,
+  an event stream opened before the flood stayed open, the daemon held 77 to
+  79 descriptors, `/metrics` showed `koteli_connections_waiting{listener="http"} 64`,
+  and nothing logged `Too many open files`. Before the bound the same flood
+  took both listeners down ([unknowns](#unknowns)).
 
-Limits: HTTP connections are not bounded yet; a flood that connects faster
-than a real client authenticates can still crowd that client out; the
-bound and deadline are fixed (no config key); authenticated connections
-are uncapped.
+Limits: a flood that connects faster than a real client authenticates can
+still crowd that client out; the bounds and the TCP deadline are fixed (no
+config key); authenticated connections are uncapped.
 
 ## Daemon throttling design
 
-**Accepted by the user 2026-11-10 (I-005 S1); built by S2 for TCP, HTTP
-left for a later slice; the Current behavior is
+**Accepted by the user 2026-11-10 (I-005 S1); built for TCP by I-005 S2
+and for HTTP by I-010 S2; the Current behavior is
 [daemon throttling](#daemon-throttling).** Bounds on what local peers can hold open at the daemon's TCP and
 HTTP listeners, so a flood of connections cannot take the daemon, and the
 agents it runs, down. It does not change authentication or what an
@@ -413,8 +431,18 @@ authenticated client may do.
 
 ### Unknowns
 
-- Whether hyper closes an idle HTTP connection that never sends a request,
-  and after how long; that decides how urgent the HTTP slice is.
+- Whether hyper closes an idle HTTP connection that never sends a request:
+  **measured 2026-11-11 (I-010 S1), it does not.** `axum::serve` (axum
+  0.8.9, hyper 1.11) sets no header-read timeout, so five connections that
+  sent nothing were all still open after 120 s (the TCP listener closed its
+  five at the 10 s deadline). Under `ulimit -n 256`, a debug `kotelid` and
+  300 held idle connections to the HTTP port: the daemon reached 256
+  descriptors within 4 s; an authenticated `GET /api/status` timed out (5 s)
+  and `koteli-cli status` failed with exit 3 at every sample for the 20 s
+  held; the TCP listener logged `TCP accept failed … Too many open files`
+  17 times. Both answered again (200, exit 0, 12 descriptors) a second after
+  the flood closed. So the HTTP listener is the open route to the exhaustion
+  the TCP bound closed, and it takes the TCP clients down with it.
 - How fast a local flood must connect to crowd out a real client under A;
   the slice should measure it against the 256-descriptor case above.
 - Whether 64 suits a machine running several TUIs and GUIs at once; each

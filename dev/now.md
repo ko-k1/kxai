@@ -1,7 +1,7 @@
 ---
 title: Now
 description: The single active development Initiative and its slice queue, or None.
-last_updated: 2026-11-10
+last_updated: 2026-11-11
 ---
 
 # Now
@@ -19,19 +19,18 @@ None
 
 ## Last closed
 
-I-009 (chat undo pins) closed 2026-11-10 on its exit criteria. S1 (T-095,
-a daemon chat undo, `chat_agent.undo`, commits through the same snapshot
-pins as a chat turn, so running task workers keep reading what it reverted
-until their next model turn and get `TaskStaleByChat` naming the
-conversation; no schema change, user decision) verified live: the journal
-showed the undo's `TaskStaleByChat` and `get_task` its `chat_stale`; the
-mid-turn pinned read is unit-tested, and the TUI's `/undo` and the
-`koteli-cli task status` text were not run live. Feedback 2026-11-10: the
-user said the notice says enough without marking an undo. Deferred: edits
-outside the daemon (a file watcher), pins across a whole attempt, rebase,
-and TUI/GUI task-detail rows for chat stale reads, in the
-[Consistency Model](gaps.md#consistency-model-aspirational-docscoreconsistency-modelmd)
-snapshot-isolation row.
+I-010 (HTTP connection bound) closed 2026-11-11 on its exit criteria. S1
+(T-096) measured that hyper never closes an idle HTTP connection and that
+300 of them exhausted a 256-descriptor `kotelid`, taking the TCP clients
+down too. S2 (T-097): the HTTP listener keeps its own set of at most 64
+connections that have not made an authenticated request and closes the
+oldest at the cap; the connection metrics are labelled by listener.
+Verified live under the same flood (62,846 connections in 20 s): HTTP,
+`koteli-cli status`, the dashboard (by `curl` with its cookie), and an open
+event stream kept answering at 77 to 79 descriptors; a real browser tab
+during a flood was not run. Feedback 2026-11-11: the user approved. Deferred:
+a config key, a per-connection request rate, and a cap on authenticated
+connections, in the [Rate limiting](gaps.md#daemon-kotelid) row.
 
 ## Overrides in force
 

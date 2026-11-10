@@ -232,22 +232,35 @@ pub fn render(
     out.0
 }
 
-/// The TCP listener's waiting-connection bound: how many connections wait
-/// to authenticate now, and how many were closed to make room.
-pub fn render_connections(waiting: usize, evicted: u64) -> String {
+/// Each listener's waiting-connection bound: how many connections wait to
+/// authenticate now, and how many were closed to make room, labelled by
+/// `listener` (`tcp`, `http`).
+pub fn render_connections(listeners: &[(&str, usize, u64)]) -> String {
     let mut out = Metrics::default();
     out.family(
         "koteli_connections_waiting",
         "gauge",
-        "TCP connections waiting to authenticate.",
+        "Connections waiting to authenticate, per listener.",
     );
-    out.sample("koteli_connections_waiting", &[], waiting as u64);
+    for &(listener, waiting, _) in listeners {
+        out.sample(
+            "koteli_connections_waiting",
+            &[("listener", listener)],
+            waiting as u64,
+        );
+    }
     out.family(
         "koteli_connections_evicted_total",
         "counter",
-        "Waiting TCP connections closed to make room for newer ones.",
+        "Waiting connections closed to make room for newer ones, per listener.",
     );
-    out.sample("koteli_connections_evicted_total", &[], evicted);
+    for &(listener, _, evicted) in listeners {
+        out.sample(
+            "koteli_connections_evicted_total",
+            &[("listener", listener)],
+            evicted,
+        );
+    }
     out.0
 }
 
@@ -490,13 +503,15 @@ mod tests {
     #[test]
     fn connection_metrics_report_waiting_and_evicted() {
         assert_eq!(
-            render_connections(3, 41),
-            "# HELP koteli_connections_waiting TCP connections waiting to authenticate.\n\
+            render_connections(&[("tcp", 3, 41), ("http", 64, 9000)]),
+            "# HELP koteli_connections_waiting Connections waiting to authenticate, per listener.\n\
              # TYPE koteli_connections_waiting gauge\n\
-             koteli_connections_waiting 3\n\
-             # HELP koteli_connections_evicted_total Waiting TCP connections closed to make room for newer ones.\n\
+             koteli_connections_waiting{listener=\"tcp\"} 3\n\
+             koteli_connections_waiting{listener=\"http\"} 64\n\
+             # HELP koteli_connections_evicted_total Waiting connections closed to make room for newer ones, per listener.\n\
              # TYPE koteli_connections_evicted_total counter\n\
-             koteli_connections_evicted_total 41\n"
+             koteli_connections_evicted_total{listener=\"tcp\"} 41\n\
+             koteli_connections_evicted_total{listener=\"http\"} 9000\n"
         );
     }
 

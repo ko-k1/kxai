@@ -38,7 +38,9 @@ use tokio::sync::watch;
 use tracing::error;
 
 use crate::auth::AuthToken;
-use crate::waiting::{DEFAULT_WAITING_CONNECTIONS, WaitingConnections};
+use crate::waiting::{
+    Connections, DEFAULT_WAITING_CONNECTIONS, SlotRelease, WaitingListener, WaitingStream,
+};
 
 /// Name prefix of the cookie a browser holds after opening a dashboard login
 /// link; the daemon's HTTP port completes it.
@@ -81,8 +83,21 @@ struct HttpState {
     token: AuthToken,
     cookie: SessionCookie,
     shutdown: watch::Receiver<bool>,
-    /// The TCP listener's waiting connections, for `GET /metrics`.
-    waiting: Arc<WaitingConnections>,
+    /// Both listeners' waiting connections, for `GET /metrics`.
+    connections: Connections,
+}
+
+/// What a request knows of its connection: the handle that takes it out of
+/// the HTTP waiting set once one of its requests authenticates.
+#[derive(Clone)]
+struct HttpConnection(SlotRelease);
+
+impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, WaitingListener>>
+    for HttpConnection
+{
+    fn connect_info(stream: axum::serve::IncomingStream<'_, WaitingListener>) -> Self {
+        Self(WaitingStream::release_handle(stream.io()))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,18 +140,18 @@ pub async fn serve_http(
     token: AuthToken,
     shutdown: watch::Receiver<bool>,
 ) -> std::io::Result<()> {
-    let waiting = WaitingConnections::new(DEFAULT_WAITING_CONNECTIONS);
-    serve_http_with(listener, application, token, shutdown, waiting).await
+    let connections = Connections::new(DEFAULT_WAITING_CONNECTIONS);
+    serve_http_with(listener, application, token, shutdown, connections).await
 }
 
-/// [`serve_http`], reporting the TCP listener's `waiting` connections on
-/// `GET /metrics`.
+/// [`serve_http`], bounding its connections by `connections.http` and
+/// reporting both listeners' sets on `GET /metrics`.
 pub async fn serve_http_with(
     listener: TcpListener,
     application: Arc<DaemonApplication>,
     token: AuthToken,
     shutdown: watch::Receiver<bool>,
-    waiting: Arc<WaitingConnections>,
+    connections: Connections,
 ) -> std::io::Result<()> {
     let cookie = SessionCookie::for_port(listener.local_addr()?.port())?;
     let state = HttpState {
@@ -144,11 +159,17 @@ pub async fn serve_http_with(
         token,
         cookie,
         shutdown: shutdown.clone(),
-        waiting,
+        connections: connections.clone(),
     };
-    axum::serve(listener, router(state))
-        .with_graceful_shutdown(wait_for_shutdown(shutdown))
-        .await
+    // WHY a waiting listener: hyper never closes a connection that sends no
+    // request, so unbounded idle sockets exhausted the daemon's descriptors.
+    let listener = WaitingListener::new(listener, connections.http);
+    axum::serve(
+        listener,
+        router(state).into_make_service_with_connect_info::<HttpConnection>(),
+    )
+    .with_graceful_shutdown(wait_for_shutdown(shutdown))
+    .await
 }
 
 fn router(state: HttpState) -> Router {
@@ -206,8 +227,12 @@ async fn require_session(State(state): State<HttpState>, request: Request, next:
         &state.token,
         &state.cookie,
     ) {
-        Session::Valid => next.run(request).await,
+        Session::Valid => {
+            release_waiting(&request);
+            next.run(request).await
+        }
         Session::Login => {
+            release_waiting(&request);
             let cookie = state.cookie.header();
             let mut response = StatusCode::SEE_OTHER.into_response();
             let headers = response.headers_mut();
@@ -257,6 +282,18 @@ fn session(uri: &Uri, headers: &HeaderMap, token: &AuthToken, cookie: &SessionCo
         Session::Valid
     } else {
         Session::Missing
+    }
+}
+
+/// Takes the request's connection out of the HTTP waiting set: it
+/// authenticated, so a flood can no longer evict it. Requests served without
+/// a connection (router tests) carry no handle.
+fn release_waiting(request: &Request) {
+    if let Some(axum::extract::ConnectInfo(connection)) = request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<HttpConnection>>(
+    ) {
+        connection.0.release();
     }
 }
 
@@ -512,7 +549,7 @@ async fn metrics_handler(State(state): State<HttpState>) -> Result<Response, Api
             &graph,
             &application.chat().usage(),
             &application.chat().turn_times(),
-        ) + &crate::metrics::render_connections(state.waiting.waiting(), state.waiting.evicted()),
+        ) + &crate::metrics::render_connections(&state.connections.counts()),
     )
         .into_response())
 }
@@ -717,7 +754,7 @@ mod tests {
             token: test_support::token(),
             cookie: test_cookie(),
             shutdown,
-            waiting: WaitingConnections::new(DEFAULT_WAITING_CONNECTIONS),
+            connections: Connections::new(DEFAULT_WAITING_CONNECTIONS),
         };
 
         let tcp_status = dispatch_request(
@@ -775,7 +812,7 @@ mod tests {
             token: test_support::token(),
             cookie: test_cookie(),
             shutdown,
-            waiting: WaitingConnections::new(DEFAULT_WAITING_CONNECTIONS),
+            connections: Connections::new(DEFAULT_WAITING_CONNECTIONS),
         };
         let request = |id: u64, method: RpcMethod, params: serde_json::Value| {
             RequestEnvelope::new(id, method.to_string(), params)
@@ -828,7 +865,7 @@ mod tests {
             token: test_support::token(),
             cookie: test_cookie(),
             shutdown,
-            waiting: WaitingConnections::new(DEFAULT_WAITING_CONNECTIONS),
+            connections: Connections::new(DEFAULT_WAITING_CONNECTIONS),
         };
         let tcp = dispatch_request(
             &RequestEnvelope::new(
@@ -982,6 +1019,143 @@ mod tests {
         let mut response = String::new();
         stream.read_to_string(&mut response).await.unwrap();
         response
+    }
+
+    #[tokio::test]
+    async fn a_newer_http_connection_evicts_the_oldest_idle_one_but_never_an_authenticated_one() {
+        let (_project_root, runtime, application) = test_support::daemon().await;
+        let (shutdown_tx, shutdown) = watch::channel(false);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let connections = Connections::new(1);
+        let http = connections.http.clone();
+        let server = tokio::spawn(serve_http_with(
+            listener,
+            application,
+            test_support::token(),
+            shutdown,
+            connections,
+        ));
+
+        let mut idle = connect_waiting(address, &http, 1).await;
+        let mut authenticated = tokio::net::TcpStream::connect(address).await.unwrap();
+        assert!(
+            closed(&mut idle).await,
+            "the oldest idle connection is closed"
+        );
+
+        let status = keep_alive_get(&mut authenticated, address, "/api/status", &[BEARER]).await;
+        assert!(status.starts_with("HTTP/1.1 200"), "{status}");
+        wait_for_waiting(&http, 0).await;
+
+        // WHY: `/healthz` needs no token, so a connection that made only
+        // unauthenticated requests still waits and stays evictable.
+        let mut probe = connect_waiting(address, &http, 1).await;
+        let health = keep_alive_get(&mut probe, address, "/healthz", &[]).await;
+        assert!(health.starts_with("HTTP/1.1 200"), "{health}");
+        let _flood = tokio::net::TcpStream::connect(address).await.unwrap();
+        assert!(
+            closed(&mut probe).await,
+            "an unauthenticated connection is closed"
+        );
+        let _more_flood = tokio::net::TcpStream::connect(address).await.unwrap();
+        wait_for_evicted(&http, 3).await;
+
+        let again = keep_alive_get(&mut authenticated, address, "/api/status", &[BEARER]).await;
+        assert!(
+            again.starts_with("HTTP/1.1 200"),
+            "an authenticated connection survives the flood: {again}"
+        );
+        assert_eq!((http.waiting(), http.evicted()), (1, 3));
+
+        shutdown_tx.send(true).unwrap();
+        drop((authenticated, _flood, _more_flood));
+        server.await.unwrap().unwrap();
+        runtime.shutdown().await.unwrap();
+    }
+
+    async fn connect_waiting(
+        address: std::net::SocketAddr,
+        set: &crate::waiting::WaitingConnections,
+        waiting: usize,
+    ) -> tokio::net::TcpStream {
+        let stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        wait_for_waiting(set, waiting).await;
+        stream
+    }
+
+    async fn wait_for_waiting(set: &crate::waiting::WaitingConnections, count: usize) {
+        for _ in 0..200 {
+            if set.waiting() == count {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("expected {count} waiting, have {}", set.waiting());
+    }
+
+    async fn wait_for_evicted(set: &crate::waiting::WaitingConnections, count: u64) {
+        for _ in 0..200 {
+            if set.evicted() == count {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("expected {count} evicted, have {}", set.evicted());
+    }
+
+    /// Whether the server closed `stream` within a few seconds.
+    async fn closed(stream: &mut tokio::net::TcpStream) -> bool {
+        use tokio::io::AsyncReadExt;
+
+        let mut byte = [0_u8; 1];
+        match tokio::time::timeout(Duration::from_secs(5), stream.read(&mut byte)).await {
+            Ok(Ok(0) | Err(_)) => true,
+            Ok(Ok(_)) | Err(_) => false,
+        }
+    }
+
+    /// One GET on a kept-alive connection; reads exactly its response.
+    async fn keep_alive_get(
+        stream: &mut tokio::net::TcpStream,
+        address: std::net::SocketAddr,
+        path: &str,
+        headers: &[&str],
+    ) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let headers: String = headers
+            .iter()
+            .map(|header| format!("{header}\r\n"))
+            .collect();
+        let request = format!("GET {path} HTTP/1.1\r\nHost: {address}\r\n{headers}\r\n");
+        if stream.write_all(request.as_bytes()).await.is_err() {
+            return String::from("write failed");
+        }
+        let mut response = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        loop {
+            let read = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut chunk)).await;
+            match read {
+                Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
+                Ok(Ok(n)) => response.extend_from_slice(&chunk[..n]),
+            }
+            let text = String::from_utf8_lossy(&response);
+            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                let length = head
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())?
+                    })
+                    .unwrap_or(0);
+                if body.len() >= length {
+                    break;
+                }
+            }
+        }
+        String::from_utf8_lossy(&response).into_owned()
     }
 
     async fn raw_json_post(address: std::net::SocketAddr, path: &str, body: &str) -> String {

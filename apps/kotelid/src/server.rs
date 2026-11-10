@@ -14,7 +14,7 @@ use crate::auth::{AuthToken, AuthTokenFile};
 use crate::config::Cli;
 use crate::endpoint::{EndpointFiles, build_daemon_endpoint};
 use crate::handler::handle_connection;
-use crate::waiting::{DEFAULT_WAITING_CONNECTIONS, WaitingConnections};
+use crate::waiting::{Connections, DEFAULT_WAITING_CONNECTIONS, WaitingConnections};
 
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
     let project_root = std::env::current_dir().context("failed to determine current directory")?;
@@ -58,21 +58,22 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     };
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    // One set: the TCP listener fills it, `GET /metrics` reports it.
-    let waiting = WaitingConnections::new(DEFAULT_WAITING_CONNECTIONS);
+    // One set per listener: each listener fills its own, `GET /metrics`
+    // reports both.
+    let connections = Connections::new(DEFAULT_WAITING_CONNECTIONS);
     let mut tcp_server = tokio::spawn(serve_tcp(
         tcp_listener,
         application.clone(),
         token.clone(),
         shutdown_rx.clone(),
-        waiting.clone(),
+        connections.tcp.clone(),
     ));
     let mut http_server = tokio::spawn(crate::http::serve_http_with(
         http_listener,
         application,
         token,
         shutdown_rx,
-        waiting,
+        connections,
     ));
 
     enum FirstExit {
@@ -242,7 +243,7 @@ pub(crate) async fn serve_tcp(
 /// WHY: errors about one connection (reset or aborted before the accept)
 /// say nothing about the listener. Others, like EMFILE/ENFILE, persist for a
 /// moment, so an immediate retry would spin; the pause lets them clear.
-fn accept_retry_delay(error: &std::io::Error) -> Option<Duration> {
+pub(crate) fn accept_retry_delay(error: &std::io::Error) -> Option<Duration> {
     use std::io::ErrorKind;
     match error.kind() {
         ErrorKind::ConnectionAborted
@@ -308,6 +309,7 @@ mod tests {
 
     use super::*;
     use crate::test_support;
+    use crate::waiting::ListenerKind;
 
     #[test]
     fn accept_errors_retry_instead_of_stopping_the_daemon() {
@@ -343,7 +345,7 @@ mod tests {
             application.clone(),
             test_support::token(),
             shutdown_rx,
-            WaitingConnections::new(DEFAULT_WAITING_CONNECTIONS),
+            WaitingConnections::new(ListenerKind::Tcp, DEFAULT_WAITING_CONNECTIONS),
         ));
         let mut client = TcpStream::connect(address).await.unwrap();
         test_support::authenticate(&mut client).await;
