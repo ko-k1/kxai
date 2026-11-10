@@ -1032,7 +1032,10 @@ mod tests {
         running.await.unwrap();
 
         assert!(answer.delivered);
-        assert!(root.path().join("notes.txt").exists(), "the allowed call ran");
+        assert!(
+            root.path().join("notes.txt").exists(),
+            "the allowed call ran"
+        );
         let decisions = decisions(&bus).await;
         assert_eq!(decisions.len(), 1, "{decisions:?}");
         assert_eq!(

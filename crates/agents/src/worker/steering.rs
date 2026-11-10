@@ -15,8 +15,8 @@ use koteli_core::tool::{ToolCall, ToolResult};
 use koteli_core::tool_loop::ToolDecision;
 use koteli_shared::context::truncate_chars;
 use koteli_shared::event::{
-    AgentControlMode, AgentMessageRole, ApprovalState, DecidedBy, DecisionAction,
-    DecisionOutcome, DecisionPoint, Event, ReadDependency, SecurityDecision, StaleRead,
+    AgentControlMode, AgentMessageRole, ApprovalState, DecidedBy, DecisionAction, DecisionOutcome,
+    DecisionPoint, Event, ReadDependency, SecurityDecision, StaleRead,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::{AgentSteer, Message as MailboxMessage};

@@ -92,12 +92,8 @@ impl Runtime {
                 .with_task(task_id)
                 .with_agent(parent_agent)
                 .with_reason(source.to_string());
-                self.publish_event(
-                    Event::SecurityDecision(decision),
-                    Some(parent_agent),
-                    None,
-                )
-                .await;
+                self.publish_event(Event::SecurityDecision(decision), Some(parent_agent), None)
+                    .await;
                 let error = RuntimeError::ChildOutsideAuthority { task_id, source };
                 warn!(task = %task_id, parent = %parent_agent, %error, "child task refused");
                 self.publish_submission_failure(task_id, error.to_string())

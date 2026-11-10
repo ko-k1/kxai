@@ -337,8 +337,16 @@ mod tests {
         .with_recorder(DecisionRecorder::new(bus.clone()).for_task(task));
         ledger.hand_off(&["src/a.rs".into()]).unwrap();
 
-        assert!(repository.write_file(Path::new("src/a.rs"), b"x").await.is_err());
-        repository.write_file(Path::new("src/b.rs"), b"b").await.unwrap();
+        assert!(
+            repository
+                .write_file(Path::new("src/a.rs"), b"x")
+                .await
+                .is_err()
+        );
+        repository
+            .write_file(Path::new("src/b.rs"), b"b")
+            .await
+            .unwrap();
 
         let recorded: Vec<_> = bus
             .events_for_task(task)

@@ -12,13 +12,13 @@ use async_trait::async_trait;
 use koteli_core::audit::publish_decision;
 use koteli_core::chat::{ChatEvent, ConfirmationAction};
 use koteli_core::completion_gate::{Approver, CompletionGate, GateDecision, NO_APPROVER};
+use koteli_core::dispute::DISPUTE_CHECK;
 use koteli_core::event::EventBus;
+use koteli_core::validation::ValidationResult;
+use koteli_core::verification::Verification;
 use koteli_shared::event::{
     DecidedBy, DecisionAction, DecisionOutcome, DecisionPoint, SecurityDecision,
 };
-use koteli_core::dispute::DISPUTE_CHECK;
-use koteli_core::validation::ValidationResult;
-use koteli_core::verification::Verification;
 use koteli_shared::id::TaskId;
 use koteli_shared::task::Task;
 use tracing::info;
@@ -510,7 +510,12 @@ mod tests {
         assert_eq!(
             recorded,
             [
-                (DecisionOutcome::Allowed, DecidedBy::Human, String::new(), asked.clone()),
+                (
+                    DecisionOutcome::Allowed,
+                    DecidedBy::Human,
+                    String::new(),
+                    asked.clone()
+                ),
                 (
                     DecisionOutcome::Denied,
                     DecidedBy::Human,
@@ -523,7 +528,12 @@ mod tests {
                     "no client answered".into(),
                     asked
                 ),
-                (DecisionOutcome::Denied, DecidedBy::Policy, NO_APPROVER.into(), None),
+                (
+                    DecisionOutcome::Denied,
+                    DecidedBy::Policy,
+                    NO_APPROVER.into(),
+                    None
+                ),
             ]
         );
     }

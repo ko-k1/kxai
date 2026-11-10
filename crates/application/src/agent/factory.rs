@@ -673,8 +673,7 @@ impl ApplicationBehaviorFactory {
             .events
             .clone()
             .map(koteli_core::audit::DecisionRecorder::new);
-        let prepared =
-            prepare_code_repository(self.repository.clone(), task, &authority, recorder);
+        let prepared = prepare_code_repository(self.repository.clone(), task, &authority, recorder);
         if let Some(checkpoint) = &resume {
             restore_into(&prepared, checkpoint).await?;
             // WHY before the tools: whether `dispute_review` is offered

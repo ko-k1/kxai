@@ -113,9 +113,16 @@ mod tests {
     #[test]
     fn a_long_reason_is_cut_and_the_line_reads_in_order() {
         let decision = denied_write("a.rs").with_reason("x".repeat(600));
-        assert_eq!(decision.reason.chars().count(), 513, "512 kept plus the ellipsis");
+        assert_eq!(
+            decision.reason.chars().count(),
+            513,
+            "512 kept plus the ellipsis"
+        );
 
         let line = denied_write("a.rs").with_reason("outside grant").summary();
-        assert_eq!(line, "denied capability by policy: write a.rs — outside grant");
+        assert_eq!(
+            line,
+            "denied capability by policy: write a.rs — outside grant"
+        );
     }
 }

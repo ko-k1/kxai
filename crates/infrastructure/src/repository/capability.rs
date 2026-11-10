@@ -375,10 +375,7 @@ mod tests {
         (enforcer, bus)
     }
 
-    async fn decisions(
-        bus: &koteli_core::event::EventBus,
-        task: TaskId,
-    ) -> Vec<SecurityDecision> {
+    async fn decisions(bus: &koteli_core::event::EventBus, task: TaskId) -> Vec<SecurityDecision> {
         bus.events_for_task(task)
             .await
             .into_iter()
@@ -396,7 +393,10 @@ mod tests {
 
         let refused = enforcer.write_file(Path::new("src/b.rs"), b"x").await;
 
-        assert!(matches!(refused, Err(RepoError::WriteDenied { .. })), "still refused");
+        assert!(
+            matches!(refused, Err(RepoError::WriteDenied { .. })),
+            "still refused"
+        );
         let recorded = decisions(&bus, task).await;
         assert_eq!(recorded.len(), 1, "{recorded:?}");
         let decision = &recorded[0];
@@ -405,7 +405,10 @@ mod tests {
         assert_eq!(decision.by, DecidedBy::Policy);
         assert_eq!(decision.action, DecisionAction::Write);
         assert_eq!(decision.subject, "src/b.rs");
-        assert_eq!((decision.task_id, decision.agent), (Some(task), Some(agent)));
+        assert_eq!(
+            (decision.task_id, decision.agent),
+            (Some(task), Some(agent))
+        );
         assert!(!decision.reason.is_empty());
     }
 
@@ -443,7 +446,10 @@ mod tests {
         let task = TaskId::new();
         let (enforcer, bus) = recorded_enforcer(task, AgentId::new());
 
-        enforcer.write_file(Path::new("src/a.rs"), b"x").await.unwrap();
+        enforcer
+            .write_file(Path::new("src/a.rs"), b"x")
+            .await
+            .unwrap();
 
         assert!(decisions(&bus, task).await.is_empty());
     }
