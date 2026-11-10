@@ -18,7 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None. I-002 waits on its exit: S1 and S2 verified; feedback on S2 not yet given.
+None. No Initiative is active.
 
 ## Backlog
 
@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### T-081 onward: I-002 complexity-scored model tiers
+### T-081 to T-082: I-002 complexity-scored model tiers (closed 2026-11-10, feedback: approved)
 
 #### T-082: I-002 S2 — a task runs on the model of its complexity tier
 - **Status**: ✅ done | **Priority**: high | **Area**: application/infrastructure/docs
