@@ -136,6 +136,12 @@ impl WorkspaceExecutor {
         }
     }
 
+    /// Where this executor records policy refusals, when it does; the
+    /// command tools that run through it record theirs there too.
+    pub fn recorder(&self) -> Option<&DecisionRecorder> {
+        self.recorder.as_ref()
+    }
+
     /// Record policy refusals with `recorder` as `shell_policy` decisions.
     pub fn with_recorder(mut self, recorder: DecisionRecorder) -> Self {
         self.recorder = Some(recorder);

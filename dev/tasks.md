@@ -28,6 +28,11 @@ None.
 
 ### I-008 audit tool-level points (active)
 
+#### T-093: I-008 S2 — command tool values the tool refuses are recorded in the audit trail
+- **Status**: ✅ done | **Priority**: high | **Area**: shared/infrastructure/docs
+- **Desc**: Under `kotelid`, a value an operator command tool refuses before running (NUL, leading `-` or `@`, absolute or parent path, over 4096 characters) publishes a `SecurityDecision` with the new point `command_value`, subject `<tool>.<parameter>`, and the failed check as reason, never the value; malformed calls are not recorded. Plan: `.agents/plans/2026-11-10-audit-command-value.md`.
+- **Acceptance passed** (2026-11-10, journal record shown live; the `audit --denied` listing UNVERIFIED live, see plan): a scratch daemon where a turn's command tool call is refused for its value; the journaled decision shows `command_value`, the session, `<tool>.<parameter>`, and the reason, and the value appears nowhere in it.
+
 #### T-092: I-008 S1 — shell-policy refusals are recorded in the audit trail
 - **Status**: ✅ done | **Priority**: high | **Area**: shared/core/infrastructure/application/docs
 - **Desc**: Under `kotelid`, a chat turn's `bash` or command tool refused by policy before its process starts publishes a `SecurityDecision` with the new point `shell_policy`, naming the conversation; the record holds no command text or argument value. Plan: `.agents/plans/2026-11-10-audit-shell-policy.md`.

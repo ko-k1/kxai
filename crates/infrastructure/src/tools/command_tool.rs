@@ -11,6 +11,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use koteli_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_shared::event::{
+    DecidedBy, DecisionAction, DecisionOutcome, DecisionPoint, SecurityDecision,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -127,6 +130,52 @@ pub fn validate_command_tools(
     Ok(())
 }
 
+/// Why a call's arguments were refused.
+#[derive(Debug, PartialEq, Eq)]
+enum Refusal {
+    /// The call is malformed (a parameter missing or not a string): not a
+    /// policy decision, so it is not recorded.
+    Malformed(String),
+    /// A value the policy refuses, recorded as `command_value`.
+    Value {
+        parameter: String,
+        /// Which check refused it; never the value itself.
+        reason: &'static str,
+    },
+}
+
+impl Refusal {
+    fn message(&self) -> String {
+        match self {
+            Self::Malformed(message) => message.clone(),
+            Self::Value { parameter, .. } => format!(
+                "'{parameter}' must not start with '-' or '@', name an absolute or parent path, contain NUL, or exceed {MAX_VALUE_CHARS} characters"
+            ),
+        }
+    }
+}
+
+/// The check `value` fails, if any.
+///
+/// WHY each check: NUL cannot cross argv; a leading '-' or '@' would turn the
+/// value into a flag or a response file; an absolute or parent path would
+/// reach outside the workspace.
+fn refused_value(value: &str) -> Option<&'static str> {
+    if value.contains('\0') {
+        Some("the value contains NUL")
+    } else if value.starts_with('-') {
+        Some("the value starts with '-'")
+    } else if value.starts_with('@') {
+        Some("the value starts with '@'")
+    } else if argument_escapes_root(value) {
+        Some("the value names an absolute or parent path")
+    } else if value.chars().count() > MAX_VALUE_CHARS {
+        Some("the value exceeds the length limit")
+    } else {
+        None
+    }
+}
+
 /// A declared command, run through a turn's [`WorkspaceExecutor`].
 pub struct CommandTool {
     config: CommandToolConfig,
@@ -141,29 +190,45 @@ impl CommandTool {
     }
 
     /// The value of each parameter, or why the call is refused.
-    fn values<'a>(&self, args: &'a Value) -> Result<BTreeMap<&str, &'a str>, String> {
+    fn values<'a>(&self, args: &'a Value) -> Result<BTreeMap<&str, &'a str>, Refusal> {
         let mut values = BTreeMap::new();
         for name in self.config.parameters.keys() {
             let value = args
                 .get(name)
-                .ok_or_else(|| format!("missing '{name}' argument"))?
+                .ok_or_else(|| Refusal::Malformed(format!("missing '{name}' argument")))?
                 .as_str()
-                .ok_or_else(|| format!("'{name}' must be a string"))?;
-            // WHY each check: NUL cannot cross argv; a leading '-' or '@'
-            // would turn the value into a flag or a response file; an
-            // absolute or parent path would reach outside the workspace.
-            if value.contains('\0')
-                || value.starts_with('-')
-                || argument_escapes_root(value)
-                || value.chars().count() > MAX_VALUE_CHARS
-            {
-                return Err(format!(
-                    "'{name}' must not start with '-' or '@', name an absolute or parent path, contain NUL, or exceed {MAX_VALUE_CHARS} characters"
-                ));
+                .ok_or_else(|| Refusal::Malformed(format!("'{name}' must be a string")))?;
+            if let Some(reason) = refused_value(value) {
+                return Err(Refusal::Value {
+                    parameter: name.clone(),
+                    reason,
+                });
             }
             values.insert(name.as_str(), value);
         }
         Ok(values)
+    }
+
+    /// Record `refusal` when it is a policy decision and the turn keeps an
+    /// audit trail.
+    ///
+    /// WHY the subject is `<tool>.<parameter>`: the refused value can be a
+    /// secret the model read, so it never enters the record.
+    async fn record(&self, refusal: &Refusal) {
+        let (Some(recorder), Refusal::Value { parameter, reason }) =
+            (self.executor.recorder(), refusal)
+        else {
+            return;
+        };
+        let decision = SecurityDecision::new(
+            DecisionOutcome::Denied,
+            DecisionPoint::CommandValue,
+            DecidedBy::Policy,
+            format!("{}.{parameter}", self.config.name),
+            DecisionAction::Run,
+        )
+        .with_reason(*reason);
+        recorder.record(decision).await;
     }
 }
 
@@ -196,7 +261,10 @@ impl Tool for CommandTool {
     async fn call(&self, args: Value) -> ToolResult {
         let values = match self.values(&args) {
             Ok(values) => values,
-            Err(error) => return ToolResult::Error(error),
+            Err(refusal) => {
+                self.record(&refusal).await;
+                return ToolResult::Error(refusal.message());
+            }
         };
         let invocation = Invocation::Program {
             program: self.config.program.clone(),
@@ -477,5 +545,72 @@ mod tests {
             assert!(error.contains(expected), "{expected}: {error}");
         }
         assert!(!root.path().join("ran").exists());
+    }
+
+    /// Each value the policy refuses is recorded as `command_value` with the
+    /// tool and parameter and the failed check, never the value; a malformed
+    /// call and an accepted value record nothing.
+    #[tokio::test]
+    async fn a_refused_value_is_recorded_without_the_value() {
+        use koteli_core::audit::DecisionRecorder;
+        use koteli_core::event::{EventBus, EventCursor};
+        use koteli_shared::event::Event;
+
+        let bus = Arc::new(EventBus::new());
+        let root = tempfile::tempdir().unwrap();
+        let base = Arc::new(WorkingTreeRepository::new(root.path().to_path_buf()));
+        let workspace = Arc::new(WorkspaceRepository::new(base));
+        let policy = Arc::new(AgentIgnorePolicy::load(root.path()).unwrap());
+        let executor = Arc::new(
+            WorkspaceExecutor::untrusted_host(workspace, policy)
+                .with_recorder(DecisionRecorder::new(bus.clone()).for_session("conv-1")),
+        );
+        let tool = CommandTool::new(
+            config(&["-c", "true", "argv0", "{text}"], &[("text", "Any text")]),
+            executor,
+        );
+        let secret = "sk-not-a-real-key";
+        let cases = [
+            (format!("--{secret}"), "the value starts with '-'"),
+            (format!("@{secret}"), "the value starts with '@'"),
+            (
+                format!("../{secret}"),
+                "the value names an absolute or parent path",
+            ),
+            (format!("{secret}\u{0}"), "the value contains NUL"),
+            (
+                format!("{secret}{}", "x".repeat(MAX_VALUE_CHARS)),
+                "the value exceeds the length limit",
+            ),
+        ];
+        for (value, _) in &cases {
+            let result = tool.call(json!({ "text": value })).await;
+            assert!(matches!(result, ToolResult::Error(_)), "{result:?}");
+        }
+        tool.call(json!({})).await;
+        tool.call(json!({ "text": 3 })).await;
+        tool.call(json!({ "text": "fine" })).await;
+
+        let records = bus.replay(EventCursor::new(0)).await.unwrap().records;
+        let decisions: Vec<_> = records
+            .iter()
+            .filter_map(|record| match &record.event {
+                Event::SecurityDecision(decision) => Some(decision),
+                _ => None,
+            })
+            .collect();
+        let reasons: Vec<_> = decisions.iter().map(|d| d.reason.as_str()).collect();
+        let expected: Vec<_> = cases.iter().map(|(_, reason)| *reason).collect();
+        assert_eq!(reasons, expected);
+        for decision in &decisions {
+            assert_eq!(decision.point, DecisionPoint::CommandValue);
+            assert_eq!(decision.outcome, DecisionOutcome::Denied);
+            assert_eq!(decision.by, DecidedBy::Policy);
+            assert_eq!(decision.action, DecisionAction::Run);
+            assert_eq!(decision.subject, "echo_args.text");
+            assert_eq!(decision.session.as_deref(), Some("conv-1"));
+            let wire = serde_json::to_string(decision).unwrap();
+            assert!(!wire.contains(secret), "{wire}");
+        }
     }
 }
