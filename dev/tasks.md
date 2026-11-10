@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-008 audit tool-level points (active)
+### I-008 audit tool-level points (closed 2026-11-10, feedback: accepted)
 
 #### T-094: I-008 S3 — agent paths a tool refuses are recorded in the audit trail
 - **Status**: ✅ done | **Priority**: high | **Area**: shared/agents/infrastructure/application/docs
