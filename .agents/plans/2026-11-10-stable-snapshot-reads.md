@@ -1,6 +1,6 @@
 # Stable snapshot reads S2: a task worker reads one version per model turn
 
-Status: in progress — 2026-11-10
+Status: complete — 2026-11-10
 
 Initiative I-006 Slice S2 ([now](../../dev/now.md)), task T-090. Design:
 [stable snapshot reads](../../docs/core/consistency-model.md#stable-snapshot-reads-design),
@@ -78,3 +78,11 @@ None: no new dependency, no persisted schema, no deletion or rename.
   at commit from earlier reads). Added: the overlay records pinned reads,
   `advance` returns them, and the worker's next turn is told
   (`a_worker_that_read_a_pinned_version_is_told_at_its_next_turn`).
+- 2026-11-10: full gate passed (10 steps). Live check, scratch `kotelid` with
+  a stub model: worker B (target `src/b.rs`) started its turn, the stub held
+  its answer 10 s while worker A committed `src/a.rs` (`{ 1 }` to `{ 2 }`);
+  B's read in that turn returned `pub fn a() -> u32 { 1 }`; its next turn
+  carried the pinned-read notice for `src/a.rs` and the daemon logged
+  `pinned reads advanced … turn=1 dropped=1 read=["src/a.rs"]`; B read
+  `{ 2 }`, and both tasks merged with no `reads_unchanged` failure.
+  Chat-turn commits were not exercised (out of scope).
