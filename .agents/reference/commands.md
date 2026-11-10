@@ -19,6 +19,7 @@ Package names per directory: [workspace](workspace.md).
 ```powershell
 cargo fmt --all -- --check
 cargo check --workspace --all-targets
+cargo check -p koteli --features phase0-bench --benches   # the TUI benchmarks build only with this feature
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 cargo test --workspace --doc        # --all-targets skips doctests
@@ -33,6 +34,11 @@ python -B -m unittest discover -s scripts/tests
 - CI ([`rust.yml`](../../.github/workflows/rust.yml)) runs the same steps on Linux with `--locked` and `--exclude koteli-gui`.
 - Low memory: `$env:CARGO_BUILD_JOBS=1; $env:RUSTFLAGS='-C debuginfo=0'; cargo test --workspace` (bash: `CARGO_BUILD_JOBS=1 RUSTFLAGS='-C debuginfo=0' cargo test --workspace`).
 - `terminal_acceptance` is not part of the gate: [run-terminal-acceptance](../skills/run-terminal-acceptance/SKILL.md).
+
+## Host notes
+
+- Windows: a running `kotelid` or `koteli` locks its `.exe`, so stop it before any build step ([runtime traps](runtime.md#traps)).
+- NixOS only — `which -a cargo` lists a Nix profile path: run cargo from `$HOME/.cargo/bin` with `RUSTFLAGS='-C link-arg=-fuse-ld=bfd'`, because the Nix profile's cargo and Clippy versions differ and rustup's lld wrapper is missing. On any other host use the `cargo` on `PATH`: `$HOME/.cargo/bin` may not exist there, and a missing `cargo` piped through `tail` still exits 0, which reads as a pass.
 
 ## Run the daemon and clients
 
