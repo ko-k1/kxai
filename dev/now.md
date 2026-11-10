@@ -48,7 +48,7 @@ audit-trail row.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | The owning `docs/` page holds a throttling design with evidence, options, constraints, and unknowns, and you accept it. | T-087 | done |
-| S2 | A scratch daemon flooded with local connections past the limit still answers an authenticated `koteli-cli status`, and `GET /metrics` counts the refusals. | T-088 | in_progress |
+| S2 | A scratch daemon flooded with local connections past the limit still answers an authenticated `koteli-cli status`, and `GET /metrics` counts the refusals. | T-088 | done |
 
 ## Deferred
 

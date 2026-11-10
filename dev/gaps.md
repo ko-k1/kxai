@@ -271,7 +271,7 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Chat → task delegation | 🟢 Done | `run_coding_task` submits a scoped coding task, streams its progress into the turn as display-only `ToolProgress` lines, and returns its outcome (ADR-0006). |
 | HTTP origin guard | 🟢 Done | Non-loopback `Host` or foreign `Origin` is refused with 403; no CORS headers. |
 | Authentication | 🟢 Done | A per-start client token readable by the daemon's user only; TCP connections authenticate first, HTTP takes a bearer token or a session cookie from a `koteli dashboard` link (ADR-0009). |
-| Rate limiting | ❌ Not Yet Documented | No request throttling on TCP or HTTP; accepted design in [daemon throttling](../docs/core/security-model.md#daemon-throttling-design), not built. |
+| Rate limiting | 🟡 Partial | At most 64 TCP connections wait to authenticate; a new one closes the oldest, and `GET /metrics` counts it ([daemon throttling](../docs/core/security-model.md#daemon-throttling)). Missing: the same bound on HTTP connections, a config key, a per-connection request rate, and a cap on authenticated connections. |
 
 ## CLI (koteli)
 

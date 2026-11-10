@@ -11,9 +11,8 @@ reading_order: 5
 
 Status: **Current transactional workspace with risk-based confirmation,
 optional OCI shell isolation, and a durable audit trail of security decisions
-([audit trail](#audit-trail)); daemon connection throttling is an accepted
-Future design ([daemon throttling](#daemon-throttling-design))** as
-of 2026-11-10.
+([audit trail](#audit-trail)), and a bound on TCP connections waiting to
+authenticate ([daemon throttling](#daemon-throttling))** as of 2026-11-10.
 
 ## Scope and trust assumptions
 
@@ -40,9 +39,9 @@ user can read (`~/.koteli/auth/<tcp-port>.token`): TCP connections send it
 first, and the HTTP API takes it as a bearer token or a session cookie set by
 a `koteli-cli dashboard` login link. Other local users and processes without that
 file are refused. See
-[ADR-0009](../adr/0009-authenticated-daemon-clients.md). Nothing bounds how
-many connections the daemon holds open (accepted design:
-[daemon throttling](#daemon-throttling-design)).
+[ADR-0009](../adr/0009-authenticated-daemon-clients.md). At most 64 TCP
+connections may wait to authenticate at once
+([daemon throttling](#daemon-throttling)).
 
 ## Implemented authorization layers
 
@@ -296,9 +295,39 @@ goes through the same confirmation as other destructive calls.
 Review provider, endpoint, retention, and environment policy before using
 remote models with sensitive code.
 
+## Daemon throttling
+
+**Current** since 2026-11-10 (I-005 S2), built from the
+[design](#daemon-throttling-design) below, for TCP.
+
+- **The bound.** The TCP listener keeps the connections that have not
+  authenticated yet in a set of at most 64 (`kotelid::waiting`). A new
+  connection that would exceed it closes the oldest waiting one. A
+  connection leaves the set when it authenticates, is refused, passes its
+  10 s deadline, or disconnects. An authenticated connection is never closed
+  by the bound.
+- **What a closed peer sees.** Its socket closes, as an unauthenticated
+  peer's does; no new error code, so every client version reports
+  `daemon unavailable`.
+- **Metrics.** `GET /metrics` reports `koteli_connections_waiting` and
+  `koteli_connections_evicted_total`. Evictions are not audit-trail
+  decisions; the daemon logs at most one warning a minute while it evicts.
+- **Measured** with the flood from the design's evidence (a debug build,
+  `ulimit -n 256`, 300 idle connections held for 20 s, 9,035 opened):
+  `koteli-cli status` answered in about 0.19 s throughout, the daemon held 76
+  descriptors, and nothing logged `Too many open files`. Before the bound
+  the same flood made the daemon unreachable.
+
+Limits: HTTP connections are not bounded yet; a flood that connects faster
+than a real client authenticates can still crowd that client out; the
+bound and deadline are fixed (no config key); authenticated connections
+are uncapped.
+
 ## Daemon throttling design
 
-**Future, accepted by the user 2026-11-10 (I-005 S1); not built yet.** Bounds on what local peers can hold open at the daemon's TCP and
+**Accepted by the user 2026-11-10 (I-005 S1); built by S2 for TCP, HTTP
+left for a later slice; the Current behavior is
+[daemon throttling](#daemon-throttling).** Bounds on what local peers can hold open at the daemon's TCP and
 HTTP listeners, so a flood of connections cannot take the daemon, and the
 agents it runs, down. It does not change authentication or what an
 authenticated client may do.

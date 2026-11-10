@@ -18,11 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### T-087 onward: I-005 daemon throttling
-
-#### T-088: I-005 S2 — a flood of waiting connections cannot exhaust the daemon
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: kotelid/docs
-- **Desc**: `serve_tcp` keeps at most 64 connections waiting to authenticate and closes the oldest when a new one would exceed it; authenticated connections are untouched; `GET /metrics` gains `koteli_connections_waiting` and `koteli_connections_evicted_total`. Plan: `.agents/plans/2026-11-10-waiting-connections.md`.
+None. I-005 waits on S2 feedback.
 
 ## Backlog
 
@@ -31,6 +27,11 @@ None.
 ## Completed
 
 ### T-087 onward: I-005 daemon throttling, done slices
+
+#### T-088: I-005 S2 — a flood of waiting connections cannot exhaust the daemon
+- **Status**: ✅ done | **Priority**: high | **Area**: kotelid/docs
+- **Desc**: `serve_tcp` keeps at most 64 connections waiting to authenticate and closes the oldest when a new one would exceed it; authenticated connections are untouched; `GET /metrics` gains `koteli_connections_waiting` and `koteli_connections_evicted_total`. Plan: `.agents/plans/2026-11-10-waiting-connections.md`.
+- **Acceptance passed**: unit and connection tests, the full gate, and a live flood under `ulimit -n 256` during which `status` kept answering and `/metrics` counted the evictions (see the plan's progress log).
 
 #### T-087: I-005 S1 — a daemon throttling design, accepted
 - **Status**: ✅ done | **Priority**: high | **Area**: docs

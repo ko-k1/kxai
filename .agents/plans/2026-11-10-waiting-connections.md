@@ -1,6 +1,6 @@
 # Daemon throttling S2: a flood of waiting connections cannot exhaust the daemon
 
-Status: in progress — 2026-11-10
+Status: complete — 2026-11-10
 
 Initiative I-005 Slice S2 ([now](../../dev/now.md)), task T-088. Design:
 [daemon throttling](../../docs/core/security-model.md#daemon-throttling-design),
@@ -57,3 +57,12 @@ the evictions.
 ## Progress log
 
 - 2026-11-10 — drafted under I-005's approval and the accepted design.
+- 2026-11-10 — implemented. `serve_http` keeps its signature and delegates
+  to `serve_http_with`, which takes the shared set; `metrics::render` is
+  unchanged and `render_connections` is appended. Live (debug build,
+  `ulimit -n 256`, 300 idle connections held 20 s, 9,035 opened): `status`
+  exit 0 in about 0.19 s at every sample; `/metrics` showed
+  `koteli_connections_waiting 64` and `koteli_connections_evicted_total`
+  4750, 6374, 7791, then 8971; the daemon held 76 descriptors; no `Too many
+  open files`; one eviction warning. In S1 the same flood gave exit 3
+  throughout and 16 accept failures.
