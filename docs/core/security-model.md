@@ -11,7 +11,9 @@ reading_order: 5
 
 Status: **Current transactional workspace with risk-based confirmation,
 optional OCI shell isolation, and a durable audit trail of security decisions
-([audit trail](#audit-trail))** as of 2026-11-10.
+([audit trail](#audit-trail)); daemon connection throttling is a proposed
+Future design ([daemon throttling](#daemon-throttling-proposed-design))** as
+of 2026-11-10.
 
 ## Scope and trust assumptions
 
@@ -38,7 +40,9 @@ user can read (`~/.koteli/auth/<tcp-port>.token`): TCP connections send it
 first, and the HTTP API takes it as a bearer token or a session cookie set by
 a `koteli-cli dashboard` login link. Other local users and processes without that
 file are refused. See
-[ADR-0009](../adr/0009-authenticated-daemon-clients.md).
+[ADR-0009](../adr/0009-authenticated-daemon-clients.md). Nothing bounds how
+many connections the daemon holds open (proposed:
+[daemon throttling](#daemon-throttling-proposed-design)).
 
 ## Implemented authorization layers
 
@@ -291,6 +295,109 @@ goes through the same confirmation as other destructive calls.
 
 Review provider, endpoint, retention, and environment policy before using
 remote models with sensitive code.
+
+## Daemon throttling (proposed design)
+
+**Future, proposed 2026-11-10 (I-005 S1); not accepted, nothing of it is
+built.** Bounds on what local peers can hold open at the daemon's TCP and
+HTTP listeners, so a flood of connections cannot take the daemon, and the
+agents it runs, down. It does not change authentication or what an
+authenticated client may do.
+
+### Evidence
+
+- **TCP accept.** `serve_tcp` (`apps/kotelid/src/server.rs`) spawns a task
+  into an unbounded `JoinSet` for every accepted connection. A failed accept
+  is logged and retried, never fatal.
+- **Before authentication.** A peer must authenticate with its first request
+  within `AUTHENTICATION_DEADLINE` (10 s, `apps/kotelid/src/handler.rs`); a
+  wrong token or any other first request gets one answer and is closed; the
+  token comparison is constant-time and the token comes from the operating
+  system's random source. So guessing is not the risk; holding sockets is.
+- **Frames** are capped at 16 MiB (`MAX_FRAME_BYTES`), so one peer cannot
+  make the daemon buffer more than that per connection.
+- **HTTP** is `axum::serve` on the loopback listener with an origin guard
+  and per-request token checks; nothing caps its connections either.
+- **Normal use** opens few connections: a CLI command one to three, the TUI
+  and GUI a control connection plus one per event subscription and chat
+  attachment, the dashboard one SSE stream per tab.
+- **Measured locally, 2026-11-10**, a debug `kotelid` with the offline
+  provider and a script holding idle, never-authenticating TCP connections
+  open (reopening each one the deadline closed):
+  - with the machine's limit of 524288 open files, 20,000 held connections
+    (31,582 opened in 25 s) grew the daemon from 21.5 MB to about 275 MB
+    resident, about 13 KB each, with up to 18,309 descriptors open, while
+    `koteli-cli status` still answered in about 0.2 s;
+  - under `ulimit -n 256` (many systems default to 1024), 300 held
+    connections exhausted the daemon's descriptors: `status` failed with
+    "daemon unavailable" (exit 3) for the whole flood, and the daemon logged
+    `TCP accept failed … Too many open files` 16 times. With no descriptors
+    left, its agents cannot open files or start processes either.
+- **Error codes** are a closed enum (`ProtocolErrorCode`, no catch-all
+  variant), so a client older than a new code cannot decode a response that
+  carries it.
+
+### Options
+
+| Option | For | Against |
+|---|---|---|
+| A. Cap connections waiting to authenticate; at the cap, close the oldest waiting one | Bounds descriptors and memory an unauthenticated flood can hold; a real client, which authenticates within milliseconds of connecting, still gets in; no wire change (unauthenticated peers are already closed) | A flood that connects faster than a real client authenticates can still crowd it out; authenticated connections stay unbounded |
+| B. Cap connections waiting to authenticate; at the cap, refuse new ones | Simplest bound | Every client starts unauthenticated, so a full set locks real clients out for up to the deadline: the flood still denies service, only more politely |
+| C. Cap all open connections per listener | Bounds authenticated connections too | Authenticated clients are trusted same-user processes; a cap high enough for many TUIs does not stop a flood any sooner than A |
+| D. Per-connection request rate (token bucket) with a "slow down" error | Stops a buggy authenticated client from looping on a costly method | Needs a new error code that older clients cannot decode; the measured failure is held sockets, not request rate |
+| E. Shorten the authentication deadline | One-line change | Alone, a flood just reconnects faster; it helps A only as a second bound |
+
+### Recommended shape (option A, TCP first)
+
+1. **A bounded waiting set.** `serve_tcp` keeps the connections that have
+   not yet authenticated in a set of at most 64. A new connection that would
+   exceed it closes the oldest waiting connection first. A connection leaves
+   the set when it authenticates, is refused, or passes its deadline.
+   WHY oldest: a real client authenticates within milliseconds, so it is
+   never the oldest for long; an idle flood socket is.
+2. **Authenticated connections** are not capped: they belong to trusted
+   same-user clients (the scope above), and A already bounds the waiting
+   ones a flood can hold.
+3. **What a closed peer sees.** Its socket closes, as an unauthenticated
+   peer's does today; no new error code, so every client version behaves as
+   it would against a stopped daemon (`daemon unavailable`).
+4. **Metrics, not audit records.** `GET /metrics` gains
+   `koteli_connections_waiting` (a gauge) and
+   `koteli_connections_evicted_total` (a counter). Evictions are not audit
+   trail decisions: a flood would flood the journal. The daemon logs at most
+   one warning per minute while it evicts.
+5. **Fixed defaults first.** 64 waiting connections and the existing 10 s
+   deadline, with no config key until someone needs another value. 64 stays
+   far below the common 1024-descriptor limit.
+6. **HTTP next.** The HTTP listener gets the same bound on idle
+   connections in a later slice, once the TCP one is measured.
+
+### Constraints
+
+- No wire change and no new dependency: closing an unauthenticated socket is
+  existing behavior, and the bound is a plain set in `serve_tcp`.
+- A new metric name is additive; renaming one later is a compatibility
+  change ([compatibility](../../.agents/rules/compatibility.md)).
+- The bound must never close an authenticated connection.
+- `kotelid` runs on Linux and Windows; the design must not depend on
+  descriptor limits, which Windows does not have in this form (there the
+  memory growth measured above is the cost).
+
+### Unknowns
+
+- Whether hyper closes an idle HTTP connection that never sends a request,
+  and after how long; that decides how urgent the HTTP slice is.
+- How fast a local flood must connect to crowd out a real client under A;
+  the slice should measure it against the 256-descriptor case above.
+- Whether 64 suits a machine running several TUIs and GUIs at once; each
+  holds a waiting slot only for the milliseconds before it authenticates.
+
+### Decisions for acceptance
+
+1. Option A for TCP in S2, with HTTP in a later slice.
+2. Fixed defaults (64 waiting, 10 s deadline), no config key yet.
+3. Metrics only: no audit-trail records for evictions.
+4. Authenticated connections stay uncapped.
 
 ## Audit and known gaps
 
