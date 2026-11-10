@@ -18,7 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-096: I-010 S1 — measure whether the HTTP listener closes idle connections
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: kotelid/docs
+- **Desc**: hold idle, never-requesting connections against `kotelid`'s HTTP listener under `ulimit -n 256`, as I-005 did for TCP, and record in the daemon throttling design's Unknowns whether and when hyper closes them, the daemon's descriptor count, and whether an authenticated request still answers.
+- **Acceptance**: the design's Unknowns hold the measured answer, with the commands and numbers.
 
 ## Backlog
 
