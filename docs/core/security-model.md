@@ -10,7 +10,8 @@ reading_order: 5
 # Security Model
 
 Status: **Current transactional workspace with risk-based confirmation and
-optional OCI shell isolation** as of 2026-07-28.
+optional OCI shell isolation; a durable audit trail is a proposed Future
+design ([audit trail](#audit-trail-proposed-design))** as of 2026-11-10.
 
 ## Scope and trust assumptions
 
@@ -294,8 +295,9 @@ remote models with sensitive code.
 ## Audit and known gaps
 
 Capability denials and important repository failures are traced, and runtime
-events provide operational history. There is not yet a durable,
-tamper-evident audit record of every allowed and denied operation.
+events provide operational history. There is not yet a durable audit record
+of security decisions (proposed: [audit trail](#audit-trail-proposed-design)),
+and none is tamper-evident.
 
 Not currently implemented:
 
@@ -308,6 +310,129 @@ Not currently implemented:
 
 These are limits of the current implementation, not properties supplied by
 confirmation prompts or the content-addressed store.
+
+## Audit trail (proposed design)
+
+**Future, proposed 2026-11-10 (I-004 S1); not accepted, nothing of it is
+built.** A durable record of the security decisions koteli makes, so an
+operator can answer "what was refused, what a human allowed, and why" for a
+task or a chat session, after a daemon restart too. It builds on the
+[durable journal](event-system.md#durable-journal) and does not change what
+is allowed or denied.
+
+### Evidence
+
+Where decisions are made today, and what each leaves behind:
+
+| Decision point | Where | What it knows | What survives today |
+|---|---|---|---|
+| Repository capability (read, write, delete, proposal commit binding) | `CapabilityEnforcer` (`crates/infrastructure/src/repository/capability.rs`) | agent, path, action; not the task, though the task is at hand where the enforcer is built (`crates/application/src/agent/repository_scope.rs`) | a `warn!` line; the worker's `AgentNodeToolCall` result holds the error text. A refused read is reported as `RepoError::WriteDenied`; `glob` silently drops paths outside the grant |
+| Handed-off file write | `HandoffRepository` (`crates/core/src/handoff.rs`) | agent, path | a `warn!` line and the tool result |
+| Child task outside authority (no spawn grant, grant or deadline exceeded, too deep, too many children) | `crates/core/src/runtime/submit.rs` | parent agent, child task, `AuthorityError` | `TaskFailed` with the reason as `Internal` error text |
+| Destructive chat tool confirmation | `before_tool_call` in `crates/core/src/chat.rs`; answer delivered by `confirm` in `crates/application/src/daemon/chat/agent.rs` | session, turn, tool, arguments, the answer (`AllowOnce`, `AllowSession`, `AllowDir`, `AskAgent`, `Deny`) | `ChatTurnAwaiting` names the tool while the turn waits; the answer is not published. A dropped answer channel is treated as `Deny`, and `AllowDir` behaves as `AllowOnce`. With `allow_destructive` set, destructive tools run with no record that they were pre-allowed |
+| Worker tool approval (controlled mode) | `approval` in `crates/agents/src/worker/steering.rs` | agent, task, tool, arguments, approve or deny, the human's reason | `AgentNodeApproval` with `Pending`, `Approved`, or `Denied` is journaled. A release ("go on alone") is recorded as `Approved`, and the denial reason is not in the event |
+| Merge of an unverified high-risk change | `CompletionGate` (`crates/core/src/completion_gate.rs`), asked by `crates/application/src/daemon/chat/coding_task/approval.rs`, applied in `crates/infrastructure/src/workflow.rs` | task, verification state, the approver's name or the refusal reason ("the human declined", "no client answered") | a hard validation check in the task's results and a `tracing` line; not an event |
+| Operator command tool value | `crates/infrastructure/src/tools/command_tool.rs` | tool, argument name, refused value | the tool result only |
+| Shell policy and project paths | `CommandPolicy` (`crates/infrastructure/src/process.rs`), `ProjectPathResolver` (`crates/infrastructure/src/project_path.rs`) | command or path, reason | the tool result only |
+
+Other facts:
+
+- Allowed worker tool calls are already journaled as `AgentNodeToolCall`
+  (tool, arguments, result), so routine allowed reads and writes are
+  recoverable for the journal's retention without a second record. Chat-turn
+  tool calls are not on the bus; only turn started, awaiting, and ended are.
+- The journal masks known secret shapes before storing
+  ([content and hardening](event-system.md#durable-journal)) and keeps 7
+  days or 256 MiB per project by default; size pruning deletes the oldest
+  segments, whatever they hold.
+- Clients that meet an unknown event variant replay it as `Tick` (the
+  journal) or skip it (the typed client), so a new variant is additive.
+- No journal from a real day's run exists on this machine, so how often
+  each decision fires is not measured.
+
+### Options
+
+| Option | For | Against |
+|---|---|---|
+| A. A typed `SecurityDecision` event in the existing journal | One write path, one schema change, the same masking and failure semantics; `trace` shows decisions beside the task's story; no new store | Shares the journal's retention: a chatty week can prune decisions by size before their age |
+| B. A. plus a separate `audit/` segment set under the runtime directory with its own retention (for example 90 days), written by the journal in the same append | Decisions outlive chatty events; small records make long retention cheap | A second persisted file layout and retention config; the journal learns about one event kind |
+| C. Structured `tracing` output to a log file | No schema | Logs are not a contract, are not masked by `SecretMasker`, and have no reader |
+
+### Recommended shape (option A now, B when retention needs it)
+
+1. **One event.** `Event::SecurityDecision { outcome, point, by, task_id,
+   agent, session, subject, action, reason }`:
+   - `outcome`: `allowed` or `denied`;
+   - `point`: `capability`, `handoff`, `child_authority`, `confirmation`,
+     `worker_approval`, `merge_gate`, `command_value`, `shell_policy`,
+     `project_path`;
+   - `by`: `policy`, `human`, or `unanswered` (a dropped confirmation or a
+     stopped turn);
+   - `task_id`, `agent`, `session`: whichever the decision point knows, so
+     the existing task and agent filters find it;
+   - `subject`: the path, tool name, or child task, never file content or
+     tool argument values;
+   - `action`: `read`, `write`, `delete`, `commit`, `spawn`, `run`, or the
+     confirmation answer (`allow_once`, `allow_session`, `allow_dir`,
+     `ask_agent`, `deny`);
+   - `reason`: the policy's error text, or the human's denial reason,
+     bounded to 512 characters.
+2. **What is recorded.** Every denial at the points above, by policy or by a
+   human. Every human-mediated allow: a confirmation answered with an allow,
+   a worker approval, an approved merge gate, and a worker released to go on alone (recorded as its
+   own `action`, so it is no longer read as an approval). One record per
+   turn that starts with `allow_destructive`, since its destructive calls
+   then run unasked. Not recorded: routine allowed reads and writes (already
+   in `AgentNodeToolCall`) and `glob` filtering (every read grant is
+   `read:**` today, so it would only add noise).
+3. **Publishing.** The decision point publishes through the `EventBus` it
+   is given: `CapabilityEnforcer` and `HandoffRepository` get the bus and
+   the task when the worker's repository is built, the runtime publishes
+   child refusals next to its `TaskFailed`, the chat session publishes the
+   answer where `confirm` delivers it, steering publishes beside its
+   `AgentNodeApproval`, and the workflow publishes the merge gate's decision
+   where it records the gate check. A failed publish is logged and never changes the
+   decision, as for other observational events (ADR-0001).
+4. **Reading.** `koteli-cli audit` replays from the start of the journal,
+   keeps `SecurityDecision` records, and prints one line per decision (time,
+   outcome, point, task or session, subject, action, reason), with
+   `--task`, `--denied`, and `--output json`. It uses today's `all`
+   subscription and filters on the client; a server-side kind filter is a
+   later wire addition if the scan is slow.
+5. **Retention.** Option A keeps the journal's 7 days and 256 MiB. Option B,
+   if accepted now or later, adds `[audit] max_age_days` (proposed 90) and
+   an `audit/` segment set written in the same append as the journal line.
+
+### Constraints
+
+- The event is a persisted and wire schema: additive, with a stable
+  lower-case `point`, `by`, and `action` vocabulary
+  ([compatibility](../../.agents/rules/compatibility.md)).
+- A record never holds file content, tool argument values, or a refused
+  command tool value: those can be secrets the model read. The subject and
+  reason pass through `SecretMasker` like every journaled record.
+- Recording must not slow or change a decision: a denial still returns the
+  same error to the agent, and a full disk fails the publish, not the check.
+- `by: human` means "answered through an authenticated daemon client"; it
+  does not name a person (approver identity is a non-goal).
+
+### Unknowns
+
+- How often each point fires with real models; a denial loop (a model
+  retrying a refused path) could write many records. A per-task cap with a
+  "suppressed N similar" record is the fallback if it does.
+- Whether 7 days is long enough for the people who would read the trail, or
+  option B is wanted from the start.
+- Whether chat-session decisions need a `session` filter on the
+  subscription, or the client-side filter is enough.
+
+### Decisions for acceptance
+
+1. Option A for S2, with B left for when longer retention is asked for.
+2. The recorded set in step 2: all denials and human-mediated allows, not
+   routine allowed operations.
+3. Subjects and reasons only, never content or argument values.
+4. A new `koteli-cli audit` command as the reader (a public CLI surface).
 
 ## Related documents
 

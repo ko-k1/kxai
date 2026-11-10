@@ -18,7 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None. I-003 waits on S2 feedback.
+### T-085 onward: I-004 durable audit trail
+
+#### T-085: I-004 S1 — a durable audit trail design, accepted
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: docs
+- **Desc**: Research the security decision points and write the audit trail design in `docs/core/security-model.md`: evidence (decision points, how often each fires, what each knows, sensitive content), options, a recommended shape, constraints, unknowns, and the decisions to accept. No production code.
 
 ## Backlog
 
@@ -26,7 +30,7 @@ None.
 
 ## Completed
 
-### T-083 onward: I-003 durable event journal, done slices
+### T-083 to T-084: I-003 durable event journal (closed 2026-11-10, feedback: accepted)
 
 #### T-084: I-003 S2 — events survive a daemon restart
 - **Status**: ✅ done | **Priority**: high | **Area**: core/infrastructure/application/docs
