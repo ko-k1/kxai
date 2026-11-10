@@ -9,8 +9,8 @@ reading_order: 5
 
 # Consistency model
 
-Status: **Current file-level behavior with Future semantic design, and an
-accepted design for stable snapshot reads
+Status: **Current file-level behavior with per-turn stable reads for task
+workers; Future semantic design and chat-turn pins
 ([stable snapshot reads design](#stable-snapshot-reads-design))** as of
 2026-11-10.
 
@@ -19,6 +19,21 @@ accepted design for stable snapshot reads
 Workers receive a `WorkspaceRepository` with a private in-memory write overlay.
 Tool writes do not mutate the base repository immediately. Reads first consult
 the overlay, then fall through to the live base repository.
+
+A task worker under `kotelid` reads one version of the project per model turn.
+The daemon's shared repository is wrapped in a `PinningRepository`
+(`crates/core/src/snapshot_pins.rs`): before a task's commit writes, it reads
+what each changed file holds and pins that version, or its absence, into every
+running task worker's overlay that has not staged the file or pinned it
+already. Reads, `exists`, `glob`, and the version a write is based on prefer
+the pin, so for the rest of that turn a modified or deleted file reads as it
+was and a created one is absent. Before each model turn, after its stale-read
+notices are applied, the worker drops its pins and sees the files as they are
+then. A failed commit removes the pins it set. At most 32 MiB of pinned
+versions per worker; a pin past that drops the worker's pins, so it sees the
+current files early. `reads_unchanged` still checks every read at commit: a
+worker that read a pinned version and did not read the file again after the
+notice fails it and retries, as before.
 
 A chat turn's overlay commits its own staged changes. Each change is based on
 the version of its file the overlay last read from the base; a file the turn
@@ -98,8 +113,12 @@ handled errors, not a durable cross-process transaction log.
 
 ## Current limits
 
-- fallback reads are not a stable MVCC snapshot: a task worker's stale reads
-  are detected at its commit and retried, not prevented;
+- pins hold a task worker's reads for one model turn, not its attempt: a
+  stale read is still detected at its commit and retried, not rebased;
+- only task commits pin: a chat turn commits through a repository of its
+  own, and edits outside the daemon are seen live mid-turn (both are caught
+  by `reads_unchanged` at the worker's commit);
+- the code graph and code map answer from the live index, not the pin;
 - a resumed worker's reads from before the restart are not checked, nor are
   files read only by a command in its private copy;
 - only a task's commit tells running tasks that their reads went stale: a
@@ -149,8 +168,9 @@ and [Semantic Indexing](../operations/semantic-indexing.md).
 
 ## Stable snapshot reads design
 
-**Future. Accepted by the user 2026-11-10 (I-006 S1); nothing below is
-built yet.** A task worker's reads come from one version of the project for
+**Accepted by the user 2026-11-10 (I-006 S1); S2 built it for task commits
+(Current behavior above); chat-turn commits and their notices remain
+Future.** A task worker's reads come from one version of the project for
 the length of a model turn, instead of each read seeing whatever the base
 holds at that moment. It does not add rebase, locks, or consistency levels,
 and it leaves chat turns as they are.

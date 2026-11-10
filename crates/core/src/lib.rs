@@ -18,6 +18,7 @@ pub mod repository;
 pub mod review;
 pub mod runtime;
 pub mod scheduler;
+pub mod snapshot_pins;
 pub mod state_delta;
 pub mod task;
 pub mod task_complexity;

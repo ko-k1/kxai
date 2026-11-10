@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -6,6 +7,7 @@ use koteli_core::chat::ChatFailure;
 use koteli_core::chat::{ChatResponse, Conversation};
 use koteli_core::event::EventBus;
 use koteli_core::execution::{CHECKPOINT_VERSION, CheckpointFile, WorkerCheckpoint};
+use koteli_core::repository::WorkspaceRepository;
 use koteli_core::tool::{ToolCall, ToolDef, ToolResult};
 use koteli_core::tool_loop::{ToolDecision, ToolLoopObserver, tool_result_message};
 use koteli_core::usage::UsageTally;
@@ -30,6 +32,8 @@ pub struct WorkerLoopObserver {
     earlier_tokens: u64,
     /// The attempt's usage the runtime records, and the model it goes to.
     usage: Option<(UsageTally, String)>,
+    /// The overlay whose pinned versions advance before each model turn.
+    pinned_reads: Option<Arc<WorkspaceRepository>>,
 }
 
 impl WorkerLoopObserver {
@@ -50,7 +54,14 @@ impl WorkerLoopObserver {
             turns: 0,
             earlier_tokens: 0,
             usage: None,
+            pinned_reads: None,
         }
+    }
+
+    /// Advance `overlay`'s pinned versions before each model turn.
+    pub(super) fn with_pinned_reads(mut self, overlay: Option<Arc<WorkspaceRepository>>) -> Self {
+        self.pinned_reads = overlay;
+        self
     }
 
     /// Add each model call, as a call to `model`, to `usage`.
@@ -92,6 +103,19 @@ impl WorkerLoopObserver {
 impl ToolLoopObserver for WorkerLoopObserver {
     async fn before_model_turn(&mut self, turn: u32) -> Result<(), ChatFailure> {
         self.steering.before_model_turn().await?;
+        // WHY after the mailbox: the stale notices it applied name the
+        // commits this advance reveals, so the turn sees both together.
+        if let Some(overlay) = &self.pinned_reads {
+            match overlay.advance() {
+                Ok(0) => {}
+                Ok(dropped) => {
+                    info!(agent = %self.agent_id, task = %self.task_id, turn, dropped, "pinned reads advanced")
+                }
+                Err(error) => {
+                    warn!(agent = %self.agent_id, task = %self.task_id, "pinned reads did not advance: {error}")
+                }
+            }
+        }
         info!(
             agent = %self.agent_id,
             task = %self.task_id,

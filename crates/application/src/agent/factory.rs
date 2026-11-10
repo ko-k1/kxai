@@ -730,7 +730,8 @@ impl ApplicationBehaviorFactory {
         let workspace = prepared.workspace.clone();
         let mut input =
             CodeWorkerInput::new(task.clone(), agent_id, prepared.repository, tools, model)
-                .with_meter(meter);
+                .with_meter(meter)
+                .with_pinned_reads(workspace.clone());
         if let Some(store) = self.resumes.store() {
             input = input.with_checkpoints(
                 store,

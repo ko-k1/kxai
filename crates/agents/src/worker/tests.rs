@@ -1757,6 +1757,76 @@ async fn a_worker_continuing_after_stale_reads_is_told_what_to_read_again() {
     );
 }
 
+/// What a worker's `read_file` of `src/lib.rs` returned, when the file is
+/// `pub fn new() {}` but its overlay holds `pub fn old() {}` pinned from
+/// an earlier commit, and whether the worker advances that overlay.
+async fn read_through_a_pin(advances: bool) -> String {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn new() {}")
+        .await
+        .unwrap();
+    let overlay = Arc::new(WorkspaceRepository::new(repo.clone()));
+    assert!(
+        overlay
+            .pin(
+                1,
+                &PathBuf::from("src/lib.rs"),
+                Some(Arc::from(&b"pub fn old() {}"[..]))
+            )
+            .unwrap()
+    );
+    let task = task("src/lib.rs");
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response(
+            "checking",
+            5,
+            vec![tool_call("read_file", json!({"path": "src/lib.rs"}))],
+        ),
+        response("read done", 3, vec![]),
+    ]));
+    let agent_id = AgentId::new();
+    let repository: Arc<dyn Repository> = overlay.clone();
+    let tools = code_repository_tools(repository.clone(), true, task.writable_paths());
+    let model = CodeModelContext::new(
+        backend.clone(),
+        "test-model".into(),
+        build_code_system_prompt(&task.target_paths()),
+        None,
+    );
+    let mut input = CodeWorkerInput::new(task, agent_id, repository, tools, model);
+    if advances {
+        input = input.with_pinned_reads(overlay);
+    }
+    let agent = CodeBehaviorFactory::default().create(input).await.unwrap();
+    let bus = EventBus::new();
+    agent
+        .execute(&mut Mailbox::new(agent_id), &bus)
+        .await
+        .unwrap();
+    bus.replay(EventCursor::START)
+        .await
+        .unwrap()
+        .records
+        .into_iter()
+        .find_map(|record| match record.event {
+            Event::AgentNodeToolCall { tool, result, .. } if tool == "read_file" => Some(result),
+            _ => None,
+        })
+        .expect("the worker read the file")
+}
+
+#[tokio::test]
+async fn a_worker_with_pinned_reads_advances_them_before_each_model_turn() {
+    // The pin from before the turn is dropped, so the turn reads the file
+    // as it is when the turn starts.
+    let read = read_through_a_pin(true).await;
+    assert!(read.contains("pub fn new"), "{read}");
+
+    // Without the advance, the pinned version stays.
+    let read = read_through_a_pin(false).await;
+    assert!(read.contains("pub fn old"), "{read}");
+}
+
 #[tokio::test]
 async fn a_resumed_worker_that_fails_at_once_keeps_its_checkpoint() {
     use koteli_core::execution::{CHECKPOINT_VERSION, CheckpointFile, WorkerCheckpoint};

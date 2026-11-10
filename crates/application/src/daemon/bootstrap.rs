@@ -12,6 +12,7 @@ use koteli_core::model::SamplingBackend;
 use koteli_core::repository::Repository;
 use koteli_core::runtime::Runtime;
 use koteli_core::scheduler::Scheduler;
+use koteli_core::snapshot_pins::{PinRegistry, PinningRepository};
 use koteli_core::validation::{ChangeCheck, ValidationPipeline};
 use koteli_core::workflow::WorkflowDriver;
 use koteli_infrastructure::checkpoint_store::FileCheckpointStore;
@@ -257,6 +258,12 @@ pub async fn bootstrap_daemon_runtime(
             Arc::new(InMemoryRepository::new())
         }
     };
+    // WHY wrapped here, under everything that commits a task's change:
+    // each commit pins what it replaces into the running task workers'
+    // overlays first, so their reads stay on one version per model turn.
+    let pins = PinRegistry::new();
+    let repository: Arc<dyn Repository> =
+        Arc::new(PinningRepository::new(repository, pins.clone()));
     let mut change_check: Option<Arc<dyn ChangeCheck>> = None;
     let validation: Arc<dyn ValidationPipeline> = match config.repository_mode {
         super::RepositoryMode::Project => {
@@ -379,7 +386,8 @@ pub async fn bootstrap_daemon_runtime(
     let workspaces = WorkspaceService::new(repository);
 
     let mut runtime = Runtime::new(event_bus.clone(), scheduler, workflow, behaviors.clone())
-        .with_spawn_limits(config.spawn_limits);
+        .with_spawn_limits(config.spawn_limits)
+        .with_pin_registry(&pins);
     if let Some(home) = &config.execution_home {
         let store = FileExecutionStore::for_project(home, &config.project_root);
         clear_leftover_snapshots(&store).await;
