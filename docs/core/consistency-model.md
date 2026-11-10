@@ -9,8 +9,8 @@ reading_order: 5
 
 # Consistency model
 
-Status: **Current file-level behavior with Future semantic design, and a
-proposed design for stable snapshot reads
+Status: **Current file-level behavior with Future semantic design, and an
+accepted design for stable snapshot reads
 ([stable snapshot reads design](#stable-snapshot-reads-design))** as of
 2026-11-10.
 
@@ -149,8 +149,8 @@ and [Semantic Indexing](../operations/semantic-indexing.md).
 
 ## Stable snapshot reads design
 
-**Future. Proposed 2026-11-10 (I-006 S1), not yet accepted; nothing below
-is built.** A task worker's reads come from one version of the project for
+**Future. Accepted by the user 2026-11-10 (I-006 S1); nothing below is
+built yet.** A task worker's reads come from one version of the project for
 the length of a model turn, instead of each read seeing whatever the base
 holds at that moment. It does not add rebase, locks, or consistency levels,
 and it leaves chat turns as they are.
@@ -266,7 +266,7 @@ or rebase, both decisions for later.
 - Whether the code map should be built from the pin, which would need a
   per-version index.
 
-### Decisions to accept
+### Decisions (accepted 2026-11-10)
 
 1. Option B (pins through commit pre-images), not a read cache, copy, or
    git pin.
@@ -276,6 +276,12 @@ or rebase, both decisions for later.
    chat-turn commits notify too.
 4. Memory only, with a byte cap; no persisted format, and resume pins
    afresh.
+
+Open after acceptance: chat turns commit through a per-turn
+`FilesystemRepository` of their own (`crates/application/src/chat_tools/mod.rs`),
+not the daemon's shared one, so a hook in the shared repository's commit
+does not see them; decision 3's chat-turn part waits on how S2 reaches
+them.
 
 ## Related documents
 

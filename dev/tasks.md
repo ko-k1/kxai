@@ -20,15 +20,22 @@ Task execution and history. Which capability to work on comes from
 
 ### T-089 onward: I-006 stable snapshot reads
 
-#### T-089: I-006 S1 — a stable snapshot read design, accepted
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: docs
-- **Desc**: Research a task worker's read path, the `reads_unchanged` commit check, impact notices, and resume, and write a stable-snapshot-read design in `docs/core/consistency-model.md`: evidence, options, a recommended shape, constraints, unknowns, and the decisions to accept. No production code.
+#### T-090: I-006 S2 — a task worker reads one version of the project per model turn
+- **Status**: blocked | **Priority**: high | **Area**: core/application/agents/docs
+- **Desc**: Build the accepted stable-snapshot-read design: commit pre-images pinned into running task-worker overlays, reads that prefer them, the pin advancing at the worker's next model turn with its notice, a byte cap, `reads_unchanged` unchanged. Blocked: chat turns commit through their own per-turn repository, so whether S2 covers chat-turn commits is a user decision.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### T-089 onward: I-006 stable snapshot reads, done slices
+
+#### T-089: I-006 S1 — a stable snapshot read design, accepted
+- **Status**: ✅ done | **Priority**: high | **Area**: docs
+- **Desc**: Research a task worker's read path, the `reads_unchanged` commit check, impact notices, and resume, and write a stable-snapshot-read design in `docs/core/consistency-model.md`: evidence, options, a recommended shape, constraints, unknowns, and the decisions to accept. No production code.
+- **Acceptance passed**: the user accepted all four decisions on 2026-11-10.
 
 ### T-087 to T-088: I-005 daemon throttling (closed 2026-11-10, feedback: accepted)
 
