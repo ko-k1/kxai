@@ -248,3 +248,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-10 | task | closed I-004 on user feedback; dev/now.md back to None | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-10 | task | drafted the I-005 throttling design with a measured local flood: 300 idle sockets under a 256-descriptor limit made kotelid unreachable | used: select-work, update-docs | helped: - | misled: - | changed: -
 - 2026-11-10 | task | built I-005 S2: at most 64 TCP connections wait to authenticate, oldest evicted; the 256-descriptor flood that made kotelid unreachable now leaves status answering | used: plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-11-10 | task | closed I-005 on user feedback; dev/now.md back to None | used: select-work | helped: - | misled: - | changed: -
