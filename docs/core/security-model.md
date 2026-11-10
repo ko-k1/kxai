@@ -11,8 +11,8 @@ reading_order: 5
 
 Status: **Current transactional workspace with risk-based confirmation,
 optional OCI shell isolation, and a durable audit trail of security decisions
-([audit trail](#audit-trail)); daemon connection throttling is a proposed
-Future design ([daemon throttling](#daemon-throttling-proposed-design))** as
+([audit trail](#audit-trail)); daemon connection throttling is an accepted
+Future design ([daemon throttling](#daemon-throttling-design))** as
 of 2026-11-10.
 
 ## Scope and trust assumptions
@@ -41,8 +41,8 @@ first, and the HTTP API takes it as a bearer token or a session cookie set by
 a `koteli-cli dashboard` login link. Other local users and processes without that
 file are refused. See
 [ADR-0009](../adr/0009-authenticated-daemon-clients.md). Nothing bounds how
-many connections the daemon holds open (proposed:
-[daemon throttling](#daemon-throttling-proposed-design)).
+many connections the daemon holds open (accepted design:
+[daemon throttling](#daemon-throttling-design)).
 
 ## Implemented authorization layers
 
@@ -296,10 +296,9 @@ goes through the same confirmation as other destructive calls.
 Review provider, endpoint, retention, and environment policy before using
 remote models with sensitive code.
 
-## Daemon throttling (proposed design)
+## Daemon throttling design
 
-**Future, proposed 2026-11-10 (I-005 S1); not accepted, nothing of it is
-built.** Bounds on what local peers can hold open at the daemon's TCP and
+**Future, accepted by the user 2026-11-10 (I-005 S1); not built yet.** Bounds on what local peers can hold open at the daemon's TCP and
 HTTP listeners, so a flood of connections cannot take the daemon, and the
 agents it runs, down. It does not change authentication or what an
 authenticated client may do.
@@ -392,7 +391,7 @@ authenticated client may do.
 - Whether 64 suits a machine running several TUIs and GUIs at once; each
   holds a waiting slot only for the milliseconds before it authenticates.
 
-### Decisions for acceptance
+### Decisions (accepted 2026-11-10)
 
 1. Option A for TCP in S2, with HTTP in a later slice.
 2. Fixed defaults (64 waiting, 10 s deadline), no config key yet.

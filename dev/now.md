@@ -26,8 +26,9 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **First Vertical Slice**: S1.
 - **Dependencies**: S1 none. S2 may need a new error code (a wire change) or a config key, both under the compatibility rule; no new dependency is expected.
 - **Verification**: S1, the design page with links that pass the checks and your acceptance. S2, a scratch daemon flooded with local connections past the limit still answers an authenticated `koteli-cli status`, and `GET /metrics` counts the refusals.
-- **Feedback checkpoint**: after S1, you accept, change, or drop the design before any code.
+- **Feedback checkpoint**: after S1, you accept, change, or drop the design before any code. Status: 2026-11-10 the user accepted all four decisions as written.
 - **Exit criteria**: the design accepted, S2 verified where it happens, and feedback recorded.
+- **Plan**: S1 is the design itself, in [security model](../docs/core/security-model.md#daemon-throttling-design); S2 in [waiting connections](../.agents/plans/2026-11-10-waiting-connections.md).
 - **Skipped candidates**: spawn conditions (needs your call on using complexity, per the adaptive-orchestration policy); ordered plan steps (waits on evidence of long coupled chains); semantic conflict detection and semantic locking ([ADR-0003](../docs/adr/0003-semantic-locking.md) is deferred and authorizes nothing); deadlock detection (no locks); world versions, entities, cognitive transactions, evidence and causal graphs, semantic memory, interaction routing, MVCC rebase, and consistency levels (proposed designs with no bounded first slice); Domain Lead and Reviewer/Planner/Tester agents (no slice-level design); OpenTelemetry (a new production dependency); microVM sandbox, signed grants, MCP nodes, A2A, distributed log store, log-driven context, input messages and mailboxes, and ADR-0014's later phases (distributed or unplanned); domain resource limits (no domain model) and complex priority scoring (no consumer).
 
 ## Last closed
@@ -46,12 +47,13 @@ audit-trail row.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The owning `docs/` page holds a throttling design with evidence, options, constraints, and unknowns, and you accept it. | T-087 | in_progress |
-| S2 | A scratch daemon flooded with local connections past the limit still answers an authenticated `koteli-cli status`, and `GET /metrics` counts the refusals. | to create | pending |
+| S1 | The owning `docs/` page holds a throttling design with evidence, options, constraints, and unknowns, and you accept it. | T-087 | done |
+| S2 | A scratch daemon flooded with local connections past the limit still answers an authenticated `koteli-cli status`, and `GET /metrics` counts the refusals. | T-088 | in_progress |
 
 ## Deferred
 
-- Limits the design ranks after the first one.
+- The same bound on idle HTTP connections.
+- A config key for the limits, a per-connection request rate, and a cap on authenticated connections, if a need shows up.
 
 ## Overrides in force
 

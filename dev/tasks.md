@@ -20,15 +20,22 @@ Task execution and history. Which capability to work on comes from
 
 ### T-087 onward: I-005 daemon throttling
 
-#### T-087: I-005 S1 — a daemon throttling design, accepted
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: docs
-- **Desc**: Research the daemon's TCP and HTTP connection handling and write a throttling design in `docs/core/security-model.md`: evidence (connection and request handling, a measured local flood, client behavior on refusal), options, a recommended shape, constraints, unknowns, and the decisions to accept. No production code.
+#### T-088: I-005 S2 — a flood of waiting connections cannot exhaust the daemon
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: kotelid/docs
+- **Desc**: `serve_tcp` keeps at most 64 connections waiting to authenticate and closes the oldest when a new one would exceed it; authenticated connections are untouched; `GET /metrics` gains `koteli_connections_waiting` and `koteli_connections_evicted_total`. Plan: `.agents/plans/2026-11-10-waiting-connections.md`.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### T-087 onward: I-005 daemon throttling, done slices
+
+#### T-087: I-005 S1 — a daemon throttling design, accepted
+- **Status**: ✅ done | **Priority**: high | **Area**: docs
+- **Desc**: Research the daemon's TCP and HTTP connection handling and write a throttling design in `docs/core/security-model.md`: evidence (connection and request handling, a measured local flood, client behavior on refusal), options, a recommended shape, constraints, unknowns, and the decisions to accept. No production code.
+- **Acceptance passed**: the user accepted all four decisions on 2026-11-10.
 
 ### T-085 to T-086: I-004 durable audit trail (closed 2026-11-10, feedback: accepted)
 
