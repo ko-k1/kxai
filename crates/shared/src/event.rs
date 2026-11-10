@@ -170,6 +170,9 @@ pub enum Event {
     LockReleased(ResourceId),
     ConflictDetected(Conflict),
     ResourceWarning(crate::error::ResourceError),
+    /// A security decision koteli made: a denial, or an allow a human gave
+    /// (the audit trail of `docs/core/security-model.md`).
+    SecurityDecision(SecurityDecision),
     Tick,
 }
 
@@ -194,6 +197,7 @@ impl Event {
             | Event::AIThinkCompleted { task_id, .. }
             | Event::AIThinkToken { task_id, .. }
             | Event::LLMCallCompleted { task_id, .. } => Some(*task_id),
+            Event::SecurityDecision(decision) => decision.task_id,
             _ => None,
         }
     }
@@ -217,6 +221,7 @@ impl Event {
             | Event::AIThinkToken { agent_id, .. }
             | Event::LLMCallCompleted { agent_id, .. }
             | Event::TaskStale { agent_id, .. } => Some(*agent_id),
+            Event::SecurityDecision(decision) => decision.agent,
             _ => None,
         }
     }
@@ -360,6 +365,7 @@ impl Event {
             Event::LockReleased(res) => format!("🔓 Lock released: {res}"),
             Event::ConflictDetected(c) => format!("⚠ Conflict: {}", c.description),
             Event::ResourceWarning(err) => format!("⚠ Resource warning: {err}"),
+            Event::SecurityDecision(decision) => format!("🛡 {}", decision.summary()),
             Event::Tick => String::new(),
         }
     }
@@ -463,6 +469,218 @@ impl ApprovalState {
             Self::Pending => "pending",
             Self::Approved => "approved",
             Self::Denied => "denied",
+        }
+    }
+}
+
+/// The longest `reason` a [`SecurityDecision`] keeps, in characters.
+pub const MAX_DECISION_REASON_CHARS: usize = 512;
+
+/// One security decision, as the audit trail keeps it.
+///
+/// INVARIANT: never holds file content or tool argument values; `subject`
+/// names what was decided on and `reason` says why, both masked like every
+/// journaled record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityDecision {
+    pub outcome: DecisionOutcome,
+    pub point: DecisionPoint,
+    pub by: DecidedBy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<TaskId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentId>,
+    /// The chat conversation the decision belongs to, for chat turns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// The path, tool name, or task decided on.
+    pub subject: String,
+    pub action: DecisionAction,
+    /// The policy's error text or the human's reason; empty when none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+}
+
+impl SecurityDecision {
+    /// A decision with no task, agent, session, or reason yet.
+    pub fn new(
+        outcome: DecisionOutcome,
+        point: DecisionPoint,
+        by: DecidedBy,
+        subject: impl Into<String>,
+        action: DecisionAction,
+    ) -> Self {
+        Self {
+            outcome,
+            point,
+            by,
+            task_id: None,
+            agent: None,
+            session: None,
+            subject: subject.into(),
+            action,
+            reason: String::new(),
+        }
+    }
+
+    pub fn with_task(mut self, task_id: TaskId) -> Self {
+        self.task_id = Some(task_id);
+        self
+    }
+
+    pub fn with_agent(mut self, agent: AgentId) -> Self {
+        self.agent = Some(agent);
+        self
+    }
+
+    pub fn with_session(mut self, session: impl Into<String>) -> Self {
+        self.session = Some(session.into());
+        self
+    }
+
+    /// Keep `reason`, cut to [`MAX_DECISION_REASON_CHARS`].
+    pub fn with_reason(mut self, reason: impl AsRef<str>) -> Self {
+        let reason = reason.as_ref().trim();
+        self.reason = match reason.char_indices().nth(MAX_DECISION_REASON_CHARS) {
+            Some((end, _)) => format!("{}…", &reason[..end]),
+            None => reason.to_owned(),
+        };
+        self
+    }
+
+    /// One line: outcome, point, who decided, action, subject, and reason.
+    pub fn summary(&self) -> String {
+        let mut line = format!(
+            "{} {} by {}: {} {}",
+            self.outcome.as_str(),
+            self.point.as_str(),
+            self.by.as_str(),
+            self.action.as_str(),
+            self.subject
+        );
+        if !self.reason.is_empty() {
+            line.push_str(&format!(" — {}", self.reason));
+        }
+        line
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionOutcome {
+    Allowed,
+    Denied,
+}
+
+impl DecisionOutcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Allowed => "allowed",
+            Self::Denied => "denied",
+        }
+    }
+}
+
+/// Where a decision was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionPoint {
+    /// A repository capability check.
+    Capability,
+    /// A write to a file handed off to a child task.
+    Handoff,
+    /// A child task checked against its parent's authority.
+    ChildAuthority,
+    /// A destructive chat tool confirmation.
+    Confirmation,
+    /// A controlled worker's tool call.
+    WorkerApproval,
+    /// The merge of an unverified high-risk change.
+    MergeGate,
+}
+
+impl DecisionPoint {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Capability => "capability",
+            Self::Handoff => "handoff",
+            Self::ChildAuthority => "child_authority",
+            Self::Confirmation => "confirmation",
+            Self::WorkerApproval => "worker_approval",
+            Self::MergeGate => "merge_gate",
+        }
+    }
+}
+
+/// Who made a decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecidedBy {
+    /// A rule, with no one asked.
+    Policy,
+    /// A human answering through an authenticated daemon client; it does not
+    /// name a person.
+    Human,
+    /// A human was asked and no answer came: it expired or the turn stopped.
+    Unanswered,
+}
+
+impl DecidedBy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Policy => "policy",
+            Self::Human => "human",
+            Self::Unanswered => "unanswered",
+        }
+    }
+}
+
+/// What was decided on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionAction {
+    Read,
+    Write,
+    Delete,
+    Commit,
+    Spawn,
+    Run,
+    Merge,
+    /// A confirmation answered "allow once".
+    AllowOnce,
+    /// A confirmation answered "allow for the session".
+    AllowSession,
+    /// A confirmation answered "allow in this directory".
+    AllowDir,
+    /// A confirmation answered with a message to the agent instead.
+    AskAgent,
+    Deny,
+    /// A worker's tool call approved.
+    Approve,
+    /// A worker released to go on alone; its pending call runs.
+    Release,
+    /// A turn started with destructive tools allowed without asking.
+    PreAllow,
+}
+
+impl DecisionAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::Delete => "delete",
+            Self::Commit => "commit",
+            Self::Spawn => "spawn",
+            Self::Run => "run",
+            Self::Merge => "merge",
+            Self::AllowOnce => "allow_once",
+            Self::AllowSession => "allow_session",
+            Self::AllowDir => "allow_dir",
+            Self::AskAgent => "ask_agent",
+            Self::Deny => "deny",
+            Self::Approve => "approve",
+            Self::Release => "release",
+            Self::PreAllow => "pre_allow",
         }
     }
 }

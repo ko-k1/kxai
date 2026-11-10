@@ -372,6 +372,7 @@ pub async fn bootstrap_daemon_runtime(
         WorkerServices {
             change_check,
             resumes,
+            events: event_bus.clone(),
         },
     );
     reviewing.install(behaviors.clone(), behaviors.reviews(), behaviors.disputes());
@@ -540,6 +541,8 @@ struct WorkerServices {
     change_check: Option<Arc<dyn ChangeCheck>>,
     /// Their checkpoints, and the ones retries resume.
     resumes: Resumes,
+    /// Where their repositories record refused operations (audit trail).
+    events: Arc<EventBus>,
 }
 
 fn create_behavior_factory(
@@ -561,7 +564,8 @@ fn create_behavior_factory(
         profiles,
     )
     .with_resumes(workers.resumes)
-    .with_prices(Arc::new(config.prices.clone()));
+    .with_prices(Arc::new(config.prices.clone()))
+    .with_events(workers.events);
     if let Some(checker) = workers.change_check {
         factory = factory.with_change_check(checker);
     }

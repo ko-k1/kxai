@@ -1356,6 +1356,14 @@ async fn a_controlled_worker_waits_for_each_tool_decision() {
         tool_result.contains("A human denied this tool call: not that file"),
         "{tool_result}"
     );
+    assert_eq!(
+        decisions(&run.events),
+        vec![(
+            koteli_shared::event::DecisionAction::Deny,
+            "read_file".to_string(),
+            "not that file".to_string()
+        )]
+    );
     assert!(run.waited >= Duration::from_millis(40), "{:?}", run.waited);
     assert!(!run.events.iter().any(|event| matches!(
         event,
@@ -1397,6 +1405,63 @@ async fn an_approved_call_runs() {
             ..
         }
     )));
+    assert_eq!(
+        decisions(&run.events),
+        vec![(
+            koteli_shared::event::DecisionAction::Approve,
+            "read_file".to_string(),
+            String::new()
+        )]
+    );
+}
+
+/// The security decisions among `events`: action, subject, and reason.
+fn decisions(events: &[Event]) -> Vec<(koteli_shared::event::DecisionAction, String, String)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            Event::SecurityDecision(decision) => {
+                assert_eq!(
+                    decision.point,
+                    koteli_shared::event::DecisionPoint::WorkerApproval
+                );
+                assert!(decision.task_id.is_some() && decision.agent.is_some());
+                Some((
+                    decision.action,
+                    decision.subject.clone(),
+                    decision.reason.clone(),
+                ))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_release_while_a_call_waits_is_recorded_as_a_release() {
+    let run = run_steered(
+        vec![
+            response(
+                "reading",
+                3,
+                vec![tool_call("read_file", json!({"path": "src/lib.rs"}))],
+            ),
+            response("done", 3, vec![]),
+        ],
+        vec![steer(AgentSteer::TakeControl)],
+        vec![vec![], vec![]],
+        Some((Duration::from_millis(60), vec![steer(AgentSteer::Release)])),
+    )
+    .await;
+    assert!(run.result.is_ok());
+    assert_eq!(
+        decisions(&run.events),
+        vec![(
+            koteli_shared::event::DecisionAction::Release,
+            "read_file".to_string(),
+            String::new()
+        )]
+    );
 }
 
 #[tokio::test]

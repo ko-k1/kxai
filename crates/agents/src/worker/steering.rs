@@ -15,7 +15,8 @@ use koteli_core::tool::{ToolCall, ToolResult};
 use koteli_core::tool_loop::ToolDecision;
 use koteli_shared::context::truncate_chars;
 use koteli_shared::event::{
-    AgentControlMode, AgentMessageRole, ApprovalState, Event, ReadDependency, StaleRead,
+    AgentControlMode, AgentMessageRole, ApprovalState, DecidedBy, DecisionAction,
+    DecisionOutcome, DecisionPoint, Event, ReadDependency, SecurityDecision, StaleRead,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::{AgentSteer, Message as MailboxMessage};
@@ -122,6 +123,29 @@ impl Steering {
                 None,
             )
             .await;
+    }
+
+    /// Record a human's decision on `call` for the audit trail. WHY beside
+    /// `AgentNodeApproval`: that event reads a release as an approval and
+    /// drops the denial's reason; the decision keeps both.
+    async fn record_decision(&self, call: &ToolCall, action: DecisionAction, reason: Option<&str>) {
+        let outcome = match action {
+            DecisionAction::Deny => DecisionOutcome::Denied,
+            _ => DecisionOutcome::Allowed,
+        };
+        let mut decision = SecurityDecision::new(
+            outcome,
+            DecisionPoint::WorkerApproval,
+            DecidedBy::Human,
+            call.name.clone(),
+            action,
+        )
+        .with_task(self.task_id)
+        .with_agent(self.agent_id);
+        if let Some(reason) = reason {
+            decision = decision.with_reason(reason);
+        }
+        koteli_core::audit::publish_decision(&self.bus, decision).await;
     }
 
     async fn publish_approval(&self, call: &ToolCall, state: ApprovalState) {
@@ -372,15 +396,21 @@ impl Steering {
         match decision {
             None => {
                 self.publish_approval(call, ApprovalState::Approved).await;
+                self.record_decision(call, DecisionAction::Release, None)
+                    .await;
                 Ok(None)
             }
             Some((true, _)) => {
                 self.publish_approval(call, ApprovalState::Approved).await;
+                self.record_decision(call, DecisionAction::Approve, None)
+                    .await;
                 self.set_mode(AgentControlMode::Controlled).await;
                 Ok(None)
             }
             Some((false, reason)) => {
                 self.publish_approval(call, ApprovalState::Denied).await;
+                self.record_decision(call, DecisionAction::Deny, reason.as_deref())
+                    .await;
                 self.set_mode(AgentControlMode::Controlled).await;
                 Ok(Some(match reason {
                     Some(reason) if !reason.trim().is_empty() => {

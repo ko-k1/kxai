@@ -188,6 +188,9 @@ pub struct ApplicationBehaviorFactory {
     spend: TaskSpend,
     /// The prices a profile's `budget-usd` is measured at.
     prices: Arc<PriceTable>,
+    /// Where workers' repositories record refused operations for the audit
+    /// trail; none records nothing.
+    events: Option<Arc<EventBus>>,
 }
 
 impl ApplicationBehaviorFactory {
@@ -261,6 +264,7 @@ impl ApplicationBehaviorFactory {
             spend: TaskSpend::new(reviews.clone()),
             reviews,
             prices: Arc::default(),
+            events: None,
             disputes: Arc::new(DisputeLedger::new(PLAN_LOG_CAPACITY)),
         }
     }
@@ -307,6 +311,12 @@ impl ApplicationBehaviorFactory {
     /// Measure each profile's `budget-usd` at `prices`.
     pub fn with_prices(mut self, prices: Arc<PriceTable>) -> Self {
         self.prices = prices;
+        self
+    }
+
+    /// Record each worker's refused repository operations on `events`.
+    pub fn with_events(mut self, events: Arc<EventBus>) -> Self {
+        self.events = Some(events);
         self
     }
 
@@ -659,7 +669,12 @@ impl ApplicationBehaviorFactory {
         }
 
         let resolved = self.resolve_task_backend(task).await?;
-        let prepared = prepare_code_repository(self.repository.clone(), task, &authority);
+        let recorder = self
+            .events
+            .clone()
+            .map(koteli_core::audit::DecisionRecorder::new);
+        let prepared =
+            prepare_code_repository(self.repository.clone(), task, &authority, recorder);
         if let Some(checkpoint) = &resume {
             restore_into(&prepared, checkpoint).await?;
             // WHY before the tools: whether `dispute_review` is offered
@@ -2838,7 +2853,8 @@ sys = { package = "demo-sys", path = "../sys" }
         .with_code_graph(CodeGraphService::new(root.path().to_path_buf()));
         let task = task(&["src/lib.rs"]);
 
-        let prepared = prepare_code_repository(repository.clone(), &task, &authority_of(&task));
+        let prepared =
+            prepare_code_repository(repository.clone(), &task, &authority_of(&task), None);
         // WHY staged, not on disk: a worker's edits stay in its private
         // overlay until the task merges, and its queries must still see them.
         prepared
@@ -2864,7 +2880,7 @@ fn helper() {}
         let mut blind = task.clone();
         blind.tool_permissions.read = false;
         let blind_prepared =
-            prepare_code_repository(repository.clone(), &blind, &authority_of(&blind));
+            prepare_code_repository(repository.clone(), &blind, &authority_of(&blind), None);
         let names = |tools: Vec<Arc<dyn koteli_core::tool::Tool>>| {
             tools.iter().map(|tool| tool.def().name).collect::<Vec<_>>()
         };
@@ -2946,7 +2962,8 @@ fn helper() {}
         .with_change_check(Arc::new(Never));
         let plain = factory(repository.clone(), HashMap::new());
         let offered = |factory: &ApplicationBehaviorFactory, task: &Task| {
-            let prepared = prepare_code_repository(repository.clone(), task, &authority_of(task));
+            let prepared =
+                prepare_code_repository(repository.clone(), task, &authority_of(task), None);
             factory
                 .change_check_tool(task, &prepared)
                 .is_some_and(|tool| {

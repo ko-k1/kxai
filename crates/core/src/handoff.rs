@@ -13,10 +13,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use koteli_shared::capability::{Action, Capability, ResourcePattern};
 use koteli_shared::error::RepoError;
-use koteli_shared::event::{ChangeProposal, ChangeType, FileChange, RepoSnapshot};
+use koteli_shared::event::{
+    ChangeProposal, ChangeType, DecidedBy, DecisionAction, DecisionOutcome, DecisionPoint,
+    FileChange, RepoSnapshot, SecurityDecision,
+};
 use koteli_shared::id::{AgentId, CommitId, ProposalId, SnapshotId};
 use tracing::warn;
 
+use crate::audit::DecisionRecorder;
 use crate::repository::Repository;
 
 /// Why files cannot be handed to a child.
@@ -104,6 +108,8 @@ pub struct HandoffRepository {
     inner: Arc<dyn Repository>,
     agent: AgentId,
     ledger: Arc<HandoffLedger>,
+    /// Where refusals are recorded for the audit trail; none records nothing.
+    recorder: Option<DecisionRecorder>,
 }
 
 impl HandoffRepository {
@@ -112,20 +118,44 @@ impl HandoffRepository {
             inner,
             agent,
             ledger,
+            recorder: None,
         }
     }
 
-    fn check_write(&self, path: &Path, action: Action) -> Result<(), RepoError> {
-        self.ledger.record_write(path).map_err(|handed_off| {
-            warn!(agent = %self.agent, path = %handed_off, "write to a handed-off file refused");
-            RepoError::WriteDenied {
-                path: path.to_path_buf(),
-                agent: self.agent,
-                capability: Capability {
-                    resource: ResourcePattern(handed_off),
-                    actions: vec![action],
-                },
-            }
+    /// Record each refused write through `recorder`.
+    pub fn with_recorder(mut self, recorder: DecisionRecorder) -> Self {
+        self.recorder = Some(recorder);
+        self
+    }
+
+    async fn check_write(&self, path: &Path, action: Action) -> Result<(), RepoError> {
+        let Err(handed_off) = self.ledger.record_write(path) else {
+            return Ok(());
+        };
+        warn!(agent = %self.agent, path = %handed_off, "write to a handed-off file refused");
+        if let Some(recorder) = &self.recorder {
+            let recorded = match action {
+                Action::Delete => DecisionAction::Delete,
+                _ => DecisionAction::Write,
+            };
+            let decision = SecurityDecision::new(
+                DecisionOutcome::Denied,
+                DecisionPoint::Handoff,
+                DecidedBy::Policy,
+                path.to_string_lossy(),
+                recorded,
+            )
+            .with_agent(self.agent)
+            .with_reason(format!("{handed_off} was handed off to a child task"));
+            recorder.record(decision).await;
+        }
+        Err(RepoError::WriteDenied {
+            path: path.to_path_buf(),
+            agent: self.agent,
+            capability: Capability {
+                resource: ResourcePattern(handed_off),
+                actions: vec![action],
+            },
         })
     }
 }
@@ -137,7 +167,7 @@ impl Repository for HandoffRepository {
     }
 
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
-        self.check_write(path, Action::Write)?;
+        self.check_write(path, Action::Write).await?;
         self.inner.write_file(path, content).await
     }
 
@@ -151,7 +181,7 @@ impl Repository for HandoffRepository {
                 ChangeType::Delete => Action::Delete,
                 _ => Action::Write,
             };
-            self.check_write(Path::new(&change.path), action)?;
+            self.check_write(Path::new(&change.path), action).await?;
         }
         self.inner.propose_change(proposal).await
     }
@@ -292,5 +322,36 @@ mod tests {
             .write_file(Path::new("src/b.rs"), b"b")
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_refused_handed_off_write_is_recorded() {
+        let bus = Arc::new(crate::event::EventBus::new());
+        let task = koteli_shared::id::TaskId::new();
+        let ledger = Arc::new(HandoffLedger::default());
+        let repository = HandoffRepository::new(
+            Arc::new(FilesInMemory::default()),
+            AgentId::new(),
+            ledger.clone(),
+        )
+        .with_recorder(DecisionRecorder::new(bus.clone()).for_task(task));
+        ledger.hand_off(&["src/a.rs".into()]).unwrap();
+
+        assert!(repository.write_file(Path::new("src/a.rs"), b"x").await.is_err());
+        repository.write_file(Path::new("src/b.rs"), b"b").await.unwrap();
+
+        let recorded: Vec<_> = bus
+            .events_for_task(task)
+            .await
+            .into_iter()
+            .filter_map(|record| match record.event {
+                koteli_shared::event::Event::SecurityDecision(decision) => Some(decision),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(recorded.len(), 1, "only the refused write: {recorded:?}");
+        assert_eq!(recorded[0].point, DecisionPoint::Handoff);
+        assert_eq!(recorded[0].action, DecisionAction::Write);
+        assert_eq!(recorded[0].subject, "src/a.rs");
     }
 }
