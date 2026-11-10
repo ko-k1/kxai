@@ -18,7 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None. I-004 waits on S2 feedback.
+None.
 
 ## Backlog
 
@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### T-085 onward: I-004 durable audit trail, done slices
+### T-085 to T-086: I-004 durable audit trail (closed 2026-11-10, feedback: accepted)
 
 #### T-086: I-004 S2 — security decisions are recorded and readable
 - **Status**: ✅ done | **Priority**: high | **Area**: shared/core/infrastructure/agents/application/client/cli/docs
