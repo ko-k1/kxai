@@ -7,7 +7,7 @@ mod test_support;
 pub mod worker;
 
 pub use check_change::{CHECK_CHANGE_TOOL, CheckChange, MAX_CHECKS_PER_ATTEMPT};
-pub use repository_tools::code_repository_tools;
+pub use repository_tools::{code_repository_tools, code_repository_tools_recorded};
 pub use worker::{
     ChildSpend, CodeBehaviorFactory, CodeModelContext, CodeWorkerAgent, CodeWorkerBuildError,
     CodeWorkerInput, DisputeReview, SpawnSubtask, SystemWorkerClock, WorkerClock,

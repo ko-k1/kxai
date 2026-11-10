@@ -48,8 +48,8 @@ pub(crate) fn prepare_code_repository(
         .then(|| Arc::new(HandoffLedger::default()));
     if let Some(ledger) = &handoff {
         let mut handing_off = HandoffRepository::new(repository, authority.agent, ledger.clone());
-        if let Some(recorder) = recorder {
-            handing_off = handing_off.with_recorder(recorder);
+        if let Some(recorder) = &recorder {
+            handing_off = handing_off.with_recorder(recorder.clone());
         }
         repository = Arc::new(handing_off);
     }
@@ -58,8 +58,12 @@ pub(crate) fn prepare_code_repository(
     } else {
         Vec::new()
     };
-    let tools =
-        koteli_agents::code_repository_tools(repository.clone(), permissions.read, writable_paths);
+    let tools = koteli_agents::code_repository_tools_recorded(
+        repository.clone(),
+        permissions.read,
+        writable_paths,
+        recorder,
+    );
     PreparedCodeRepository {
         repository,
         tools,
