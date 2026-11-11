@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-012 One commit per split task (open)
+### I-012 One commit per split task (closed 2026-11-11, feedback: approved)
 
 #### T-101: I-012 S3 — a coordinator's steps land as one commit
 - **Status**: ✅ done | **Priority**: high | **Area**: agents/application/docs
