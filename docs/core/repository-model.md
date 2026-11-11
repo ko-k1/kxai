@@ -11,7 +11,7 @@ reading_order: 6
 
 Status: **Current** as of 2026-07-26. Recovering a commit interrupted by a
 crash is **Future**: a [design](#recovering-an-interrupted-commit-design) is
-proposed (I-013), not built.
+accepted (I-013), not built yet.
 
 ## Ownership
 
@@ -179,7 +179,7 @@ process or machine interruption. Any non-empty transaction directory causes
 repository construction to return `RepoError::InterruptedTransaction`, and
 the residue is retained for inspection, and `kotelid` refuses to start.
 Automatic recovery/replay is not implemented; its
-[design](#recovering-an-interrupted-commit-design) is proposed.
+[design](#recovering-an-interrupted-commit-design) is accepted.
 
 ## Snapshot and rollback
 
@@ -206,7 +206,7 @@ independently scoped agent operations. See the
 
 ## Recovering an interrupted commit (design)
 
-**Proposed 2026-11-11 (I-013 S1); not built.** A commit or rollback
+**Accepted by the user 2026-11-11 (I-013 S1), with the three recommended decisions; not built yet.** A commit or rollback
 stopped by a crash, a kill, or a power loss leaves the project either fully
 before or fully after the change once `kotelid` starts again. The daemon
 then serves the project and logs what it recovered. Today the leftover
@@ -357,14 +357,13 @@ and a delegated task commits normally afterwards.
   needs a different undo (its "old" side is the current tree, not a
   backup of the snapshot).
 
-### Decisions (open)
+### Decisions (accepted 2026-11-11)
 
-1. Which option to build (recommended: A).
-2. The manifest's shape, as above (a persisted format, so approval is
-   needed).
-3. Whether recovery is announced beyond the log: a startup event clients
-   show, an audit record, or both (recommended: the log only in the first
-   slice).
+1. Build option A.
+2. The manifest's shape as in [Recommended shape](#recommended-shape-option-a),
+   with a schema version and pinned field names.
+3. Recovery is announced in the log only in the first build slice; a
+   client event or audit record waits for a need.
 
 ## Related documents
 
