@@ -9,7 +9,7 @@ reading_order: 7
 
 # ADR-0007: A Syntactic Code Graph for Chat Turns
 
-Status: **Current accepted decision** as of 2026-09-22.
+Status: **Current — accepted decision** as of 2026-09-22.
 
 **Date:** 2026-09-22
 

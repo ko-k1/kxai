@@ -9,7 +9,7 @@ reading_order: 7
 
 # Knowledge Compression
 
-Status: **Future compression-pipeline design; no production implementation** as of 2026-07-26. Current bounded eager context lives in the [worker agent](../agents/worker-agent.md) and [workflow](../core/workflow.md).
+Status: **Future — compression-pipeline design; no production implementation** as of 2026-07-26. Current bounded eager context lives in the [worker agent](../agents/worker-agent.md) and [workflow](../core/workflow.md).
 
 ## Scope
 

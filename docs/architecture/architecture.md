@@ -9,7 +9,7 @@ reading_order: 2
 
 # Architecture
 
-Status: **Current runtime, with the Future semantic direction mapped onto it** as of
+Status: **Current — runtime, with the Future semantic direction mapped onto it** as of
 2026-09-24.
 
 ## Running forms

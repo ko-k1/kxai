@@ -9,7 +9,7 @@ reading_order: 9
 
 # ADR-0009: Authenticated Daemon Clients
 
-Status: **Current accepted decision** as of 2026-09-24.
+Status: **Current — accepted decision** as of 2026-09-24.
 
 **Date:** 2026-09-24
 

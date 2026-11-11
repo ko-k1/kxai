@@ -9,7 +9,8 @@ reading_order: 1
 
 # Semantic architecture overview
 
-Status: **Future architecture direction, proposed; built so far: the syntactic code graph and the worker code map** as of 2026-09-24.
+Status: **Partial — architecture direction, proposed; built so far: the
+syntactic code graph and the worker code map** as of 2026-11-11.
 
 The architectural direction recorded by
 [ADR-0010](../adr/0010-semantic-world-direction.md). It extends the current

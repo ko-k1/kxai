@@ -9,7 +9,7 @@ reading_order: 3
 
 # ADR-0001: Event-Driven Runtime
 
-Status: **Current accepted decision; reliability model amended 2026-07-26** as of 2026-09-21.
+Status: **Current — accepted decision; reliability model amended 2026-07-26** as of 2026-09-21.
 
 **Date:** 2026-05-11
 

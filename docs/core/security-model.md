@@ -9,7 +9,7 @@ reading_order: 5
 
 # Security Model
 
-Status: **Current transactional workspace with risk-based confirmation,
+Status: **Current — transactional workspace with risk-based confirmation,
 optional OCI shell isolation, and a durable audit trail of security decisions
 ([audit trail](#audit-trail)), and a bound on TCP and HTTP connections
 waiting to authenticate ([daemon throttling](#daemon-throttling))** as of

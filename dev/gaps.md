@@ -6,11 +6,17 @@ last_updated: 2026-11-11
 
 # Implementation Gaps
 
-Required/current documents now label Current, Partial, Experimental, and
-Future behavior explicitly. This ledger records the **current implementation
+This ledger is the one place that records the **current implementation
 reality** of each component, grouped by subsystem. It is not a work queue or a
 completion checklist: work is chosen through [`now.md`](now.md) and the
 [agent development flow](../docs/quality/agent-development-flow.md).
+
+Each section starts with a `Pages:` line linking the `docs/` pages that own
+its design, and a component has one row: a fact that belongs to another
+section is linked, not repeated. `python scripts/check_docs.py` holds the rows
+against those pages' `Status` labels
+([status labels](../docs/document-manifest.md#status-labels)): a page labelled
+Future cannot own a Done row, and any other label needs a Partial or Done row.
 
 **Classes** (the only Status values; `scripts/check_agent_files.py` checks them):
 - ⚪ **Design** — an accepted design exists in an owning document; the behavior is not implemented
@@ -29,7 +35,9 @@ out of this ledger; superseded rows are removed with a note.
 
 ---
 
-## Agent Hierarchy (aspirational: docs/agents/agent-model.md)
+## Agent Hierarchy
+
+Pages: [Agent Model](../docs/agents/agent-model.md)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
@@ -41,7 +49,9 @@ out of this ledger; superseded rows are removed with a note.
 | Suspension mechanism | 🟡 Partial | A human can pause a code worker (`agent.steer` interrupt) and resume it; the wait is off the task deadline and bounded at 30 minutes. The runtime never suspends agents itself, and `Suspended` states stay unused. |
 | Spawn conditions (complexity, impact) | ⚪ Design | All tasks are treated equally; no complexity scoring. |
 
-## Memory (design: docs/semantic/semantic-memory.md)
+## Memory
+
+Pages: [Semantic memory](../docs/semantic/semantic-memory.md)
 
 The earlier memory hierarchy (Global/Domain/Task/Ephemeral layers, L1–L3
 cache, 7-step context assembly) was superseded by semantic memory in ADR-0010
@@ -53,7 +63,9 @@ and is no longer tracked.
 | Structural memory (tree-sitter) | 🟡 Partial | The syntactic code graph (ADR-0007) answers chat-tool and worker queries and projects a code map into each task worker's context (ADR-0008). |
 | Semantic memory (blocks, entities, evidence, decisions, failures, unknowns) | ⚪ Design | Not implemented. |
 
-## Semantic World (design: docs/semantic/, ADR-0010)
+## Semantic World
+
+Pages: [Semantic architecture overview](../docs/semantic/overview.md), [ADR-0010](../docs/adr/0010-semantic-world-direction.md)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
@@ -65,7 +77,9 @@ and is no longer tracked.
 | Causal graph | ⚪ Design | Event records can name a parent event; no typed causal edges. |
 | Interaction routing | ⚪ Design | Chat turns delegate coding tasks by model choice; no deterministic router. |
 
-## Semantic Analysis (partial: docs/operations/semantic-indexing.md)
+## Semantic Analysis
+
+Pages: [Semantic indexing](../docs/operations/semantic-indexing.md)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
@@ -77,7 +91,9 @@ and is no longer tracked.
 | Impact Analysis Engine | 🟡 Partial | File level: a task's commit tells every running task whose worker read a changed file, or read a file that names a changed `.rs` file (one hop of `module_graph` dependents, with the edge), before its next model turn, and records it (`TaskStale`, `task status`) ([consistency model](../docs/core/consistency-model.md#current-behavior)). Not built: transitive and symbol-level impact, `invalid` and `affected plan` branches ([world state](../docs/semantic/world-state.md#impact-analysis)). |
 | Semantic Index Cache | 🟢 Done | Built in the background at daemon start and refreshed by file stamp; kept between runs in `~/.koteli/runtime/<project-hash>/code-graph.json` (versioned, rebuilt when stale), so a restart parses only changed files ([semantic indexing](../docs/operations/semantic-indexing.md#stored-index)). |
 
-## Model Router (aspirational: docs/operations/model-router.md)
+## Model Router
+
+Pages: [Model router](../docs/operations/model-router.md)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
@@ -87,11 +103,13 @@ and is no longer tracked.
 | Cost tracking + escalation | 🟡 Partial | Each task attempt records its model usage, priced at the configured prices; finished tasks go to a usage log, and `koteli-cli task cost` reports cost per task over it. A profile's `escalate` names the profile whose model a task retries on after a rejected attempt, one link per rejection. A profile's `budget-usd` caps what a task and the sub-tasks under it cost across their attempts: an attempt is refused once a budget that covers it is spent, and otherwise capped at the tokens the least rest buys ([configuration](../docs/architecture/configuration.md)). Missing: escalation driven by spend, and back down to a cheaper model. |
 | Multi-provider routing | 🟡 Partial | A profile's `fallback` profiles answer, in order, a call its provider could not serve (rate limit, quota, network, timeout, server, not ready), after one brief retry (the chain's last profile keeps the full retries), announced in the stream (discarding a partly streamed answer); an unavailable profile is passed over for a minute. Fallback calls are priced at their own model. Task status and the task and chat metrics by model count them under it too. Missing: routing by task, tier, or cost. |
 
-## Node Graph (aspirational: docs/operations/node-graph.md)
+## Node Graph
+
+Pages: [Node graph](../docs/operations/node-graph.md)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| `AgentNodeSpawned` event | 🟢 Done | Added in this session — includes `id`, `parent_id`, `label`, `task_id`. |
+| `AgentNodeSpawned` event | 🟢 Done | Carries `id`, `parent_id`, `label`, and `task_id`. |
 | `AgentNodeThinking` event | 🟢 Done | Published after each AI think turn and carries `task_id` for task filters. |
 | `AgentNodeToolCall` event | 🟢 Done | Published per tool execution and carries `task_id` for task filters. |
 | `AgentNodeOutput` event | 🟢 Done | Published on agent completion and carries `task_id` for task filters. |
@@ -103,7 +121,9 @@ and is no longer tracked.
 | Expandable detail panels | 🟢 Done | TUI, web, and GUI cards collapse and open an agent pane. |
 | Live arrow-key navigation | 🟢 Done | TUI selects with j/k and moves cards with H/J/K/L; web and GUI cards are reached with Tab, opened with Enter, and moved with arrow keys. |
 
-## Sessions and Task Ownership (ADR-0012)
+## Sessions and Task Ownership
+
+Pages: [ADR-0012](../docs/adr/0012-sessions-own-orchestration.md)
 
 The owner's intent, verbatim in [ADR-0012](../docs/adr/0012-sessions-own-orchestration.md):
 the graph is a session's orchestration, shown and controlled per session; a
@@ -124,10 +144,11 @@ task is a unit of work inside a session; only agents create tasks. Planned in
 | Reporting an asked turn's tasks | 🟢 Done | `ask` lists the tasks its turn delegated and exits 5 when one failed. Cancelling the turn (`ask --timeout`, Ctrl+C, a TUI interrupt) cancels the task it was waiting on. |
 | Removed-path guidance | 🟢 Done | The guidance errors last one migration release: a version-pinned test in `koteli-protocol` fails at the release that ships them until it is recorded, and at the next bump lists the code to remove ([migration guide](../docs/migrations/2026-10-session-owned-tasks.md#what-was-removed-and-what-old-callers-see)). |
 
-## Adaptive Orchestration (ADR-0013)
+## Adaptive Orchestration
 
-Design: [Adaptive Orchestration](../docs/core/adaptive-orchestration.md); the
-owner's decision is quoted in [ADR-0013](../docs/adr/0013-adaptive-orchestration.md).
+Pages: [Adaptive Orchestration](../docs/core/adaptive-orchestration.md), [ADR-0013](../docs/adr/0013-adaptive-orchestration.md)
+
+The owner's decision is quoted in the ADR.
 
 | Component | Status | Reality |
 |-----------|--------|---------|
@@ -140,10 +161,11 @@ owner's decision is quoted in [ADR-0013](../docs/adr/0013-adaptive-orchestration
 | Full Orchestrated specialists (AO7) | 🟡 Partial | High-risk changes, and elevated-risk changes that state acceptance criteria (I-011), get an independent review after every validation check passed: the task profile's model sees only the task's words, criteria, constraints, and the changed files (never the implementer's reasoning) and rates each criterion; an unmet criterion counts only when it quotes a line of a changed file, and then sends the change back to its implementer as a soft `Review` failure. A review never raises the verification state. An optional `reviewer` profile in `agents.toml` runs the review on its own model, and the report names which model reviewed. The review adds system-written `[security]` and `[persisted format]` checks for the risk factors present. After a review found criteria unmet, the implementer's next attempt may dispute each once with a quoted line of its change (`dispute_review`, Roadmap 4.2); the system drops a dispute that quotes no line of the change, the next review sees the rest, and a finding the reviewer still grounds becomes a skipped `ReviewDispute` check quoting both sides, so the completion gate asks the delegating human of a high-risk change; an elevated-risk one merges `PARTIAL` and the check says no human is asked. Missing: specialist implementers and contexts, a model or prompt per specialist, prover/falsifier pairs, other conflict resolution (voting, an LLM judge, sibling sub-tasks). A resumed worker keeps the dispute state its checkpoint saved. |
 | Evaluation (AO8) | 🟡 Partial | An offline benchmark of twelve scripted scenarios runs end to end through delegation, policy, coordinator, workflow, review, gate, and re-plan, and scores outcome, mode, verification, retries, re-plans, model calls, human questions, quality, missed critical errors, and cost in money at test prices from the tokens the scripted models bill for what they were sent, checked against what they billed (`orchestration_benchmark`). `koteli-cli task stats` sums the real tasks the daemon keeps: modes, failed attempts by class and check, split tasks and re-plans, parents that failed after a sub-task passed, time, and cost (I-015 S2). Plans are not kept across a restart, so split-task numbers cover only tasks since the last start (keeping them in the task record is deferred: a persisted format change). Missing: real-model benchmarks, trends across runs, tuning thresholds against it. |
 
-## Durable Execution Runtime (ADR-0014)
+## Durable Execution Runtime
 
-Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's request is quoted in
-[ADR-0014](../docs/adr/0014-durable-execution-runtime.md).
+Pages: [Execution Runtime](../docs/core/execution-runtime.md), [ADR-0014](../docs/adr/0014-durable-execution-runtime.md)
+
+The owner's request is quoted in the ADR.
 
 | Component | Status | Reality |
 |-----------|--------|---------|
@@ -163,7 +185,9 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Resume an interrupted worker (S7b) | 🟢 Done | Code workers under `kotelid` checkpoint after each completed turn; `task retry` resumes an interrupted one when its edited files are unchanged, else starts over and says why. Coordinators re-plan; a model or tool call in flight at the stop runs again. Agents are still in-memory futures between turns (no execution slices). |
 | Input messages, deduplication, async tool dispatch, mailboxes, distributed runtime | ⚪ Design | Not planned yet. |
 
-## Workflow Pipeline (aspirational: docs/core/workflow.md)
+## Workflow Pipeline
+
+Pages: [Workflow](../docs/core/workflow.md)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
@@ -175,7 +199,9 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Rollback | 🟢 Done | `RollbackInitiated` event exists. Rollback path works via snapshot restore. |
 | Container sandbox | 🟡 Partial | The `bash` tool can run in an OCI container (`[agent_shell].mode = "oci"`, see `docs/core/security-model.md`); repositories and validation do not. |
 
-## Scheduler (aspirational: docs/core/scheduler.md)
+## Scheduler
+
+Pages: [Scheduler](../docs/core/scheduler.md)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
@@ -187,7 +213,9 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Complex priority scoring (deadline urgency, depth, etc.) | ❌ Not Yet Documented | Simple u8 priority only; the [scheduler](../docs/core/scheduler.md#current-limits) lists the absence, with no design. |
 | Deadlock detection | ⚪ Design | Not implemented. |
 
-## Consistency Model (aspirational: docs/core/consistency-model.md)
+## Consistency Model
+
+Pages: [Consistency model](../docs/core/consistency-model.md)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
@@ -196,18 +224,22 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | MVCC semantics with rebase | ⚪ Design | Snapshots are flat copies; no rebase. |
 | Consistency levels (Strong/Eventual/Causal) | ⚪ Design | Not implemented. |
 
-## Event System (aspirational: docs/core/event-system.md)
+## Event System
+
+Pages: [Event system](../docs/core/event-system.md)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
 | EventBus (in-process broadcast) | 🟢 Done | Bounded cursor journal plus observational broadcasts. |
-| EventRecord with timestamp + reasoning | 🟢 Done | Bounded volatile observation journal; it is not durable event sourcing. |
+| EventRecord with timestamp + reasoning | 🟢 Done | Each record carries its id, timestamp, agent, optional reasoning, and parent event. Where records are kept is the journal row below. |
 | TCP/SSE event streaming | 🟢 Done | Cursor frames, retained replay, explicit gaps, and snapshot-resync contract. |
 | Application event service | 🟢 Done | Connection-owned filtered subscriptions; no global socket fan-out registry. |
 | In-process event filters | 🟢 Done | Exact/task/agent/failure filters are observational; runtime correctness uses reliable outcomes. |
 | Durable or distributed event journal | 🟡 Partial | `kotelid` journals events in JSON Lines segments under the project's runtime directory, with memory as a 4096-record cache: cursors continue across a restart, `trace`/`log` and replay reach events from before it, retention by age and size, known secrets masked before storing or sending, owner-only files, one daemon per journal ([durable journal](../docs/core/event-system.md#durable-journal)). Missing: a failed-append counter on `GET /metrics`, task lookups without a scan once a task left the cache, distributed or shared journals ([ADR-0001](../docs/adr/0001-event-driven-runtime.md)). |
 
-## Repository (aspirational: docs/core/repository-model.md)
+## Repository
+
+Pages: [Repository model](../docs/core/repository-model.md)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
@@ -216,7 +248,9 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Per-worker write overlay | 🟢 Done | `WorkspaceRepository` keeps tool writes private until validation and workflow commit. |
 | Tree store | 🟢 Done | Content-addressed blob store with path→hash mapping. |
 
-## Observability (aspirational: docs/operations/observability.md)
+## Observability
+
+Pages: [Observability](../docs/operations/observability.md)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
@@ -228,7 +262,9 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Distributed tracing (OpenTelemetry) | ⚪ Design | Not implemented. |
 | Prometheus/metrics endpoint | 🟡 Partial | `kotelid` serves `GET /metrics` (Prometheus text format, bearer token): uptime, events, subscribers, tasks by state, the tasks' model calls, tool calls, tokens and cost, chat turns' own calls and tokens, and agents by state ([observability](../docs/operations/observability.md#metrics-endpoint)). Histograms of the tasks' queue waits, agent runs, workflows, and checks; task and chat calls and tokens per model. Chat turns timed by outcome. Chat totals and turn times restart at zero with the daemon. |
 
-## Security Model (aspirational: docs/core/security-model.md)
+## Security Model
+
+Pages: [Security model](../docs/core/security-model.md)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
@@ -240,12 +276,12 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Signed capability grants | ⚪ Design | Not implemented. |
 | Audit trail (security events) | 🟡 Partial | Denials and human-mediated allows are journaled as `SecurityDecision` events and listed by `koteli-cli audit` ([audit trail](../docs/core/security-model.md#audit-trail)), including a daemon chat turn's shell or command tool refused by policy (`shell_policy`, I-008 S1), a command tool value it refuses (`command_value`, I-008 S2), and an agent-supplied path a file tool or `bash` workdir refuses (`project_path`, I-008 S3). Missing: retention longer than the journal's, a per-task cap on repeated denials, tamper evidence, authenticated approver identity, and records of task workers' file-tool refusals. A daemon chat turn's file-tool path refused through a link is recorded (I-014 S2). |
 
-## MCP / Distributed Protocol (aspirational: docs/mcp/architecture.md)
+## MCP / Distributed Protocol
+
+Pages: [MCP architecture](../docs/mcp/architecture.md)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| TCP IPC protocol | 🟢 Done | Versioned length-prefixed JSON frames with bounded bodies and typed methods/results. |
-| HTTP REST + SSE | 🟢 Done | Axum server on `--http-port`. |
 | MCP Node hierarchy (NodeId/Rank) | ⚪ Design | Not implemented. |
 | Signed Capability/CapabilityGrant | ⚪ Design | Not implemented. |
 | A2A peer connections | ⚪ Design | Not implemented. |
@@ -254,10 +290,13 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 
 ## Daemon (kotelid)
 
+Pages: [Interaction model](../docs/agents/interaction-model.md)
+
 | Component | Status | Reality |
 |-----------|--------|---------|
+| TCP IPC protocol | 🟢 Done | Versioned length-prefixed JSON frames with bounded bodies and typed methods/results. |
+| HTTP REST + SSE | 🟢 Done | Axum server on `--http-port`. |
 | TCP listener + connection handler | 🟢 Done | Focused connection/dispatch/chat/subscription/response adapters. |
-| Task submission via RPC | 🟢 Done | Creates Task, dispatches to Runtime. |
 | Task/agent listing RPCs | 🟢 Done | Calls immutable application services. |
 | Cancel/retry (TCP + HTTP) | 🟢 Done | Sends real CancelTask / re-submit. |
 | SSE event stream | 🟢 Done | Cursor replay, Last-Event-ID, and explicit resync gaps. |
@@ -273,21 +312,24 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Authentication | 🟢 Done | A per-start client token readable by the daemon's user only; TCP connections authenticate first, HTTP takes a bearer token or a session cookie from a `koteli dashboard` link (ADR-0009). |
 | Rate limiting | 🟡 Partial | At most 64 TCP connections wait to authenticate, and 64 HTTP connections that have not made an authenticated request; on each listener a new one closes the oldest, and `GET /metrics` counts it per listener ([daemon throttling](../docs/core/security-model.md#daemon-throttling)). Missing: a config key, a per-connection request rate, and a cap on authenticated connections. |
 
-## CLI (koteli)
+## CLI (koteli-cli)
+
+Pages: [Interaction model](../docs/agents/interaction-model.md)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| `koteli` (default — chat) | 🟢 Done | Opens interactive chat with mock provider. |
-| `koteli task create` | 🟢 Done | Removed by ADR-0012; old invocations print guidance and exit 2 for one release. |
-| `koteli chat` (explicit) | 🟢 Done | Interactive readline session. |
-| `koteli start` (daemon mode) | 🟢 Done | Loop with heartbeat + ctrl-c. |
-| `koteli task list/status/cancel/retry` | 🟢 Done | Typed gateway operations with validated IDs and text/JSON output. |
-| `koteli config/trace/log/metrics` | 🟢 Done | Strict config plus text/JSON or NDJSON contracts. |
-| `koteli agent list/kill` | 🟢 Done | Typed daemon operations. |
+| `koteli-cli` (default — chat) | 🟢 Done | Opens interactive chat with mock provider. |
+| `koteli-cli chat` (explicit) | 🟢 Done | Interactive readline session. |
+| `koteli-cli start` (daemon mode) | 🟢 Done | Loop with heartbeat + ctrl-c. |
+| `koteli-cli task list/status/cancel/retry` | 🟢 Done | Typed gateway operations with validated IDs and text/JSON output. |
+| `koteli-cli config/trace/log/metrics` | 🟢 Done | Strict config plus text/JSON or NDJSON contracts. |
+| `koteli-cli agent list/kill` | 🟢 Done | Typed daemon operations. |
 | `/undo` command | 🟡 Partial | The TUI takes back the last daemon turn (files through `chat_agent.undo`, then the transcript); `koteli-cli chat` has `/undo` too (files, then history); undo records survive a daemon restart under `~/.koteli/runtime/<project-hash>/undo/` (not for `koteli-cli chat`, whose in-process daemon has no koteli home and whose conversation id is new per process). |
-| `koteli agent inspect` | 🟢 Done | Prints the agent's card and timeline from the daemon's graph (`graph.node`); `--output json` gives the detail unchanged; an agent the graph does not hold exits 2. |
+| `koteli-cli agent inspect` | 🟢 Done | Prints the agent's card and timeline from the daemon's graph (`graph.node`); `--output json` gives the detail unchanged; an agent the graph does not hold exits 2. |
 
 ## Compaction
+
+Pages: [Chat compaction](../docs/architecture/smart-compaction.md)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
@@ -297,6 +339,8 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 
 ## TUI (koteli)
 
+Pages: [Interaction model](../docs/agents/interaction-model.md)
+
 | Component | Status | Reality |
 |-----------|--------|---------|
 | State/effect ownership | 🟢 Done | Grouped App state and reducer tests cover disconnected/manual/task/graph/submit input without a terminal or daemon. |
@@ -305,7 +349,6 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Task detail view | 🟢 Done | Info pane + 100-event log. |
 | Chat mode | 🟢 Done | Conversation pane + collapsible tool log. |
 | Node graph view (`Mode::Graph`) | 🟢 Done | Per-session, per-task, and overview graphs started from the daemon's graph snapshot, with an agent pane that loads the agent's history and steers workers. |
-| Submit form | 🟢 Done | Description/target editing produces a typed submit effect and surfaces queue errors. |
 | Session persistence | 🟢 Done | Versioned dual-read migration, multi-file transactions, Windows atomic replacement, and startup recovery fixtures. |
 | Shell ownership | 🟢 Done | Bounded input queue and retained/joined PTY workers. |
 | Chat render/domain split | 🟢 Done | Transcript/tool caches, overlay/detail/input geometry, and workspace tab/pane hit areas live in `RenderState`; session and shell views use immutable snapshots. |
@@ -313,35 +356,6 @@ Design: [Execution Runtime](../docs/core/execution-runtime.md); the owner's requ
 | Automatic compaction | 🟢 Done | Cuts to half its trigger, so it is not due again on the next turn, and is skipped with a one-time notice when the request's fixed part leaves compaction nothing to gain. |
 | Keyboard navigation | 🟢 Done | j/k, Enter, Esc, r, c, t, q. |
 | Auto-refresh | 🟢 Done | 5-second timer. |
-
----
-
-## Documents with Future Scope
-
-These documents intentionally contain substantial Future sections. Their
-status headers and Current/Experimental/Future labels are authoritative; this
-table identifies the main unimplemented boundary without assigning
-unverifiable percentages.
-
-| Document | Main future boundary |
-|----------|----------------------|
-| `docs/agents/agent-model.md` | Generic hierarchy, specialized domain/reviewer/planner/tester behavior, suspension |
-| `docs/agents/memory-model.md` | Persistent memory layers, retrieval, context assembly, cache strategy |
-| `docs/operations/semantic-indexing.md` | Parser-backed symbols, call/ownership graphs, impact analysis, production integration |
-| `docs/operations/model-router.md` | Tiering, complexity scoring, cost-aware fallback and escalation |
-| `docs/operations/node-graph.md` | Shared daemon-side graph service |
-| `docs/operations/observability.md` | Aggregated metrics, reasoning viewer, OpenTelemetry, Prometheus |
-| `docs/operations/knowledge-compression.md` | Semantic/memory-backed knowledge compression |
-| `docs/operations/project-manager.md` | Conventions for future specialized agent hierarchy |
-| `docs/mcp/architecture.md` | MCP node model, signed grants, A2A, distributed log store |
-| `docs/core/workflow.md` | OS/container sandboxing and merge-conflict resolution |
-| `docs/core/scheduler.md` | Semantic conflicts, richer scoring, deadlock analysis |
-| `docs/core/consistency-model.md` | Stable snapshot/rebase, semantic locking, MVCC |
-| `docs/core/event-system.md` | Durable/distributed event storage |
-| `docs/core/security-model.md` | Signed grants, OS/container/microVM isolation, durable audit trail |
-| `docs/quality/coding-restriction.md` | Rules for future specialized agent types |
-| `docs/quality/error-handling.md` | Future hierarchy-wide escalation and recovery |
-| `docs/quality/failure-mode.md` | Detection/recovery requiring future subsystems |
 
 ---
 
@@ -358,13 +372,9 @@ only with an accepted need.
 | `GitRepository`, `VirtualRepository`, container sandbox repository | The [repository model](../docs/core/repository-model.md) is Current and plans no such adapters. |
 | Sandbox (git worktree), in Workflow and Security | Superseded: workers write to a private `WorkspaceRepository` overlay and `bash` can run in OCI ([security model](../docs/core/security-model.md)). |
 
----
+Removed on 2026-11-11 because another row or file already owns the fact.
 
-## What Is Actually Working
-
-For a positive view of what's real and tested, see:
-
-- `docs/architecture/architecture.md` — has an honest "Notable Absences" section
-- `docs/glossary.md` — many entries marked "(Design / not yet implemented)"
-- `dev/status.md` — current build and test status
-- `dev/progress.md` — per-component completion tracking
+| Row | Why |
+|-----|-----|
+| Task submission via RPC (Daemon), `task create` (CLI), Submit form (TUI) | They described the human task-creation paths as working. ADR-0012 removed those paths; the "Only agents create tasks" row under [Sessions and Task Ownership](#sessions-and-task-ownership) records it. |
+| The "Documents with Future Scope" table | It restated each page's `Status` line and had drifted from them; the [documentation index](../docs/INDEX.md) lists every page's label. |

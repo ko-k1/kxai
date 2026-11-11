@@ -9,10 +9,10 @@ reading_order: 13
 
 # ADR-0013: Adaptive Orchestration Chooses How Each Task Runs
 
-Status: **Accepted decision; Future behavior** as of 2026-10-28. Nothing of
-it is built. The design lives in
-[Adaptive Orchestration](../core/adaptive-orchestration.md), and
-[`dev/gaps.md`](../../dev/gaps.md#adaptive-orchestration-adr-0013) tracks each
+Status: **Partial — accepted decision** as of 2026-11-11.
+[Adaptive Orchestration](../core/adaptive-orchestration.md) holds the design
+and says what is built, and
+[`dev/gaps.md`](../../dev/gaps.md#adaptive-orchestration) tracks each
 slice until it ships.
 
 **Date:** 2026-10-28

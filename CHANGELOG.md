@@ -65,6 +65,19 @@
   `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
+- **Documents have one owner per fact, and the gate checks it** (`scripts/check_docs.py`, a new gate
+  and CI step; [document manifest](docs/document-manifest.md#one-owner-per-fact)): every page's
+  `Status` line now reads `**<label> — <detail>** as of <date>` with the label first and one of
+  `Current`, `Partial`, `Experimental`, `Future`, whose meanings the manifest defines; an ADR's label
+  describes the behavior it decides. Pages whose label contradicted the code were relabelled
+  (ADR-0013 and the roadmap's Phase 4 said Future while slices were built; "Future … with a Current
+  subset" pages are Partial). `docs/INDEX.md` lists every page with its label and date in tables
+  generated from the pages (`python scripts/check_docs.py --write-index`). Each `dev/gaps.md`
+  section names the pages that own its design, and the check fails when a page labelled Future owns
+  a Done row or any other label owns no Partial or Done row; rows that contradicted another row
+  (human task creation listed as working) are removed with a note. The check also fails on a
+  missing skeleton part, a `related` path that is not a file, a `docs/` directory the manifest does
+  not place, and an index that differs from the pages.
 - **`scripts/check_markdown_links.py` checks `#heading` fragments**: a link to a heading that was
   renamed or removed now fails, in the linking file or another one; before, only the target file's
   existence was checked, though the manifest said header renames were enforced.

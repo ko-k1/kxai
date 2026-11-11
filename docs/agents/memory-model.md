@@ -9,7 +9,7 @@ reading_order: 5
 
 # Memory Model
 
-Status: **Future design, superseded by semantic memory; no memory layer is
+Status: **Future — design, superseded by semantic memory; no memory layer is
 built** as of 2026-09-24.
 
 ## What exists

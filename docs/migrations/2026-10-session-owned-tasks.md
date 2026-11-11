@@ -8,7 +8,7 @@ reading_order: 10
 
 # Session-owned tasks migration
 
-Status: **Current migration for the release that removes human task
+Status: **Current — migration for the release that removes human task
 creation** as of 2026-10-26.
 
 [ADR-0012](../adr/0012-sessions-own-orchestration.md) decides that only
@@ -30,7 +30,7 @@ list, and the GUI).
 
 There is no non-interactive replacement yet: `koteli-cli chat` is interactive
 and runs self-contained, not through the daemon, so a script cannot ask the
-daemon's chat for work. [`dev/gaps.md`](../../dev/gaps.md#sessions-and-task-ownership-adr-0012)
+daemon's chat for work. [`dev/gaps.md`](../../dev/gaps.md#sessions-and-task-ownership)
 tracks this.
 
 ## What was removed, and what old callers see
@@ -75,3 +75,9 @@ scripted provider delegates it with `run_coding_task`. The mock-provider
 scenario no longer creates a task, since the offline mock never delegates.
 Its task-merge, detail, and graph steps have no terminal replacement; unit
 tests cover them.
+
+## Related documents
+
+- [ADR-0012](../adr/0012-sessions-own-orchestration.md)
+- [Interaction model](../agents/interaction-model.md)
+- [Task system](../core/task-system.md)

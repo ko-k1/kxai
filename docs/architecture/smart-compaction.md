@@ -9,7 +9,7 @@ reading_order: 3
 
 # Chat Compaction Architecture
 
-Status: **Current production path; removed prototypes are not capabilities** as
+Status: **Current — production path; removed prototypes are not capabilities** as
 of 2026-07-26.
 
 The production TUI has one bounded-purpose conversation compaction path. The

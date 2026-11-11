@@ -9,7 +9,7 @@ reading_order: 6
 
 # Observability
 
-Status: **Partial: limited Current telemetry with a Future observability design** as of
+Status: **Partial — limited Current telemetry with a Future observability design** as of
 2026-07-26. Unless explicitly identified as current, the architecture and
 examples below are future requirements.
 

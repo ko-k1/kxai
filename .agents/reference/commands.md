@@ -26,6 +26,7 @@ cargo test --workspace --doc        # --all-targets skips doctests
 python scripts/check_dependency_boundaries.py
 python scripts/generate_dependency_graph.py --check
 python scripts/check_markdown_links.py
+python scripts/check_docs.py        # docs/ pages, the generated index, dev/gaps.md against Status labels
 python scripts/check_agent_files.py
 python -B -m unittest discover -s scripts/tests
 ```

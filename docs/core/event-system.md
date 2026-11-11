@@ -9,7 +9,7 @@ reading_order: 4
 
 # Event system
 
-Status: **Current single-process observation behavior with a durable file
+Status: **Current — single-process observation behavior with a durable file
 journal under `kotelid` ([durable journal](#durable-journal)); distributed
 streams are Future** as of 2026-11-10.
 

@@ -9,8 +9,8 @@ reading_order: 3
 
 # Coding Restrictions
 
-Status: **Future normative policy with a limited Current enforcement subset**
-as of 2026-07-26. The current enforceable boundary is documented in
+Status: **Partial — normative policy with a limited Current enforcement
+subset** as of 2026-11-11. The current enforceable boundary is documented in
 [Security Model](../core/security-model.md). Unless a section is explicitly
 marked Current, matrices and roles below are target policy rather than runtime
 behavior.

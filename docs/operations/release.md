@@ -8,7 +8,7 @@ reading_order: 8
 
 # Release
 
-Status: **Partial: binaries build on demand; no published releases yet** as of 2026-10-13.
+Status: **Partial — binaries build on demand; no published releases yet** as of 2026-10-13.
 
 ## Goal
 

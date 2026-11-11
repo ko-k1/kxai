@@ -9,10 +9,10 @@ reading_order: 14
 
 # ADR-0014: Agents Run as Durable, Event-Driven Executions
 
-Status: **Accepted decision; Partial behavior** as of 2026-11-02. Only the
-lifecycle model and the snapshot store exist; the runtime does not use them
-yet. [Execution Runtime](../core/execution-runtime.md) holds the design and
-[`dev/gaps.md`](../../dev/gaps.md#durable-execution-runtime-adr-0014) tracks
+Status: **Partial — accepted decision** as of 2026-11-11.
+[Execution Runtime](../core/execution-runtime.md) holds the design and says
+what is built, and
+[`dev/gaps.md`](../../dev/gaps.md#durable-execution-runtime) tracks
 each slice.
 
 **Date:** 2026-11-02

@@ -9,7 +9,7 @@ reading_order: 9
 
 # Future Directions
 
-Status: **Future directions; not implemented** as of 2026-07-26.
+Status: **Future — directions; not implemented** as of 2026-07-26.
 
 Longer-term concepts that would fundamentally expand the AI cluster. None is
 scheduled; none constrains current architecture.

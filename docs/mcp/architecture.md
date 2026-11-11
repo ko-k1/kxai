@@ -9,7 +9,7 @@ reading_order: 5
 
 # MCP Architecture
 
-Status: **Future design; no MCP server, client, node hierarchy, or durable log
+Status: **Future — design; no MCP server, client, node hierarchy, or durable log
 store is implemented** as of 2026-07-26. Unless a section explicitly says
 Current, the architecture below is a proposal.
 

@@ -8,11 +8,12 @@ reading_order: 1
 
 # Document Manifest
 
-Status: **Current documentation standard** as of 2026-09-10.
+Status: **Current — documentation standard** as of 2026-11-11.
 
 This manifest defines how to write documents in this repository so that LLMs
 and humans can consume them with minimal context. When creating or modifying
-any document, follow this manifest.
+any document, follow this manifest. `python scripts/check_docs.py` checks the
+parts of it a script can decide ([checks](#index-and-checks)).
 
 ## Where a document lives
 
@@ -28,8 +29,26 @@ any document, follow this manifest.
 | `semantic/` | The Future Semantic World design (ADR-0010); every page labelled Future or Partial |
 | `adr/` | Architecture Decision Records (immutable once accepted) |
 | `migrations/` | Breaking-change migration contracts (consolidated guides only; remove once superseded) |
-| `generated/` | Script output (`crate-dependencies.md`) and frozen evidence artifacts — never edit by hand; generated files are exempt from the skeleton below |
+| `generated/` | Script output (`crate-dependencies.md`) and frozen evidence artifacts — never edit by hand; exempt from the required skeleton |
 | `plans/` | Point-in-time plans (historical once complete — update links, never rewrite history) |
+
+## One owner per fact
+
+A fact that is written in two places will sooner or later be written two
+ways. Each kind of fact below has one owner; every other file links to the
+owner and does not restate it.
+
+| Fact | Owner |
+|------|-------|
+| A page's title, tags, priority, and reading order | the page's frontmatter |
+| How much of what a page describes is built | the page's `Status` line ([labels](#status-labels)) |
+| What exists per component | [`dev/gaps.md`](../dev/gaps.md), whose sections link the pages they belong to |
+| Which product phase is done | the [roadmap](vision/roadmap.md) |
+| The list of pages | [`INDEX.md`](INDEX.md), generated from the pages |
+| Build and test results | the gate's output, never a document |
+
+A `Status` paragraph speaks for its own page only. It does not list what is
+built or unbuilt in other pages; it links them.
 
 ## One-file rule
 
@@ -50,12 +69,53 @@ Every document has, in this order:
    paths), `priority` (`required`, `recommended`, or `optional`), and
    `reading_order`. Add `glossary` when the document defines new terms.
 2. An `# H1` title matching the frontmatter `title`.
-3. A `Status: **<label> ...** as of YYYY-MM-DD.` line. The label is one of
-   `Current`, `Partial`, `Experimental`, or `Future`. Required architecture
-   pages never describe future behavior in the present tense.
+3. A `Status` line directly under the title: `Status: **<label>** as of
+   YYYY-MM-DD.`, or with a detail, `Status: **<label> — <detail>** as of
+   YYYY-MM-DD.` The label is one of the four [status labels](#status-labels)
+   and comes first; sentences may follow the date.
 4. Body sections ordered for flow: goal and context first, details second,
    verification and limits last.
 5. A `## Related documents` section with repository-local relative links.
+
+## Status labels
+
+The label says how much of what the page describes is built. It is the first
+word of the `Status` line, so a reader and a script find it in the same place.
+
+| Label | Means |
+|-------|-------|
+| `Current` | The page describes shipped behavior. Anything unbuilt sits in a section or sentence marked Future. |
+| `Partial` | The page is a design of which part is built. The detail or the page says which part; the rest is read as a proposal. |
+| `Experimental` | Built, but it may change or go away without a migration. |
+| `Future` | Nothing the page describes is built. |
+
+- An ADR's label describes the behavior it decides, with `accepted decision`
+  in the detail: `Status: **Partial — accepted decision** as of ...`. The
+  decision text stays immutable; the `Status` line follows the code.
+- The date is the day the label was last checked against the code. Change it
+  when you change the label or re-verify the page, not on every edit.
+- A page labelled `Future` cannot own a `Done` row in
+  [`dev/gaps.md`](../dev/gaps.md), and any other label needs at least one
+  `Partial` or `Done` row there, when a section of the ledger names the page.
+
+## Index and checks
+
+[`INDEX.md`](INDEX.md) lists every page with its label, date, priority,
+reading order, and tags. Its tables are generated: after adding, moving, or
+relabelling a page, run
+
+```bash
+python scripts/check_docs.py --write-index
+```
+
+`python scripts/check_docs.py` is a gate step. It fails when a page lacks a
+part of the [skeleton](#required-skeleton), when a `Status` line does not
+start with one of the four labels or has no date, when a `related` path is
+not a file, when a directory under `docs/` is missing from the
+[placement table](#where-a-document-lives), when the index differs from the
+pages, or when [`dev/gaps.md`](../dev/gaps.md) disagrees with a page's label.
+It cannot tell whether a label is true: that is checked by the author against
+the code and by the reviewer.
 
 ## Section checklist per kind
 
@@ -98,7 +158,7 @@ reading_order: 1
 
 # <Title>
 
-Status: **Current ...** as of YYYY-MM-DD.
+Status: **Current — <what the page covers>** as of YYYY-MM-DD.
 
 ## Goal
 

@@ -9,7 +9,7 @@ reading_order: 6
 
 # Web tools
 
-Status: **Current web_search/web_fetch behavior** as of 2026-09-21.
+Status: **Current — web_search/web_fetch behavior** as of 2026-09-21.
 
 `web_search` and `web_fetch` are the only tools that reach outside the project.
 Both are read-only, neither is destructive, and neither requires confirmation.

@@ -9,8 +9,9 @@ reading_order: 10
 
 # ADR-0010: Semantic World as the Architectural Direction
 
-Status: **Current accepted decision about a Future architecture** as of
-2026-09-24.
+Status: **Partial — accepted decision; most of the architecture it chooses is
+not built** as of 2026-11-11. The [overview](../semantic/overview.md) says
+what is built.
 
 **Date:** 2026-09-24
 

@@ -9,7 +9,7 @@ reading_order: 7
 
 # Testing Strategy
 
-Status: **Current repository policy** as of 2026-11-04.
+Status: **Current — repository policy** as of 2026-11-04.
 
 ## Design Principle
 
@@ -143,7 +143,7 @@ cargo test -p koteli --test terminal_acceptance -- --ignored --nocapture --test-
 
 Per-commit CI (`.github/workflows/rust.yml`, Linux, GUI excluded) runs the
 [full gate](../../.agents/reference/commands.md): fmt, the boundary, graph,
-link, and agent-file scripts, the tests in `scripts/tests/`, all-target check,
+link, docs, and agent-file scripts, the tests in `scripts/tests/`, all-target check,
 the feature-gated benchmark check, strict Clippy, all-target tests, and
 doctests.
 Criterion pairs, sizes, memory, and coverage are manual; their evidence lives

@@ -9,7 +9,7 @@ reading_order: 5
 
 # Semantic indexing
 
-Status: **Current syntactic code graph for Rust, kept between daemon runs;
+Status: **Current — syntactic code graph for Rust, kept between daemon runs;
 resolved edges and impact analysis are Future** as of 2026-11-05.
 
 ## Goal

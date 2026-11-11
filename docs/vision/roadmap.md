@@ -9,7 +9,7 @@ reading_order: 1
 
 # Roadmap
 
-Status: **Current product roadmap with explicit implementation labels** as of
+Status: **Current — product roadmap with explicit implementation labels** as of
 2026-09-24.
 
 The numbered product phases on this page predate the separate
@@ -27,8 +27,8 @@ labels describe product scope, not release promises:
 | Phase 1: Chat-First | Done |
 | Phase 2: Node Graph | Done; TUI, web, and GUI graphs per session from a daemon-owned graph; the GUI canvas is not exposed to screen readers |
 | Phase 3: General Tools | Partial; web tools, data summaries/charts, writing recipes, image tools, and command tools; email and calendar are Future |
-| Phase 4: Advanced Orchestration | Future |
-| Semantic World track (S1–S5) | Future; first Context Compiler slice built |
+| Phase 4: Advanced Orchestration | Partial; adaptive orchestration slices, bounded recursive spawning, and review disputes; voting, persistent memory, and multi-user support are Future |
+| Semantic World track (S1–S5) | Partial; only the syntactic code graph and the first Context Compiler projection are built |
 
 ## Refactoring status
 
@@ -190,10 +190,11 @@ workspace image, and `create_image` generates one through a configured
 
 ## Phase 4: Advanced Orchestration
 
-Status: **Future**. The orchestration direction is
-[ADR-0013](../adr/0013-adaptive-orchestration.md): the system chooses how
-each task runs. Its slices lead this phase; they depend on the Semantic World
-state, the agent-to-agent permission model, and the cognition model as the
+Status: **Partial**; the checked items below are built. The orchestration
+direction is [ADR-0013](../adr/0013-adaptive-orchestration.md): the system
+chooses how each task runs. Its slices lead this phase; they depend on the
+Semantic World state, the agent-to-agent permission model, and the cognition
+model as the
 [design](../core/adaptive-orchestration.md#dependencies-and-delivery-order)
 lists.
 
@@ -236,7 +237,8 @@ The first negotiation is between an implementer and the independent review
 
 ## Semantic World track
 
-Status: **Future**, the architectural direction accepted by
+Status: **Partial**; only the checked items below are built. The
+architectural direction is accepted by
 [ADR-0010](../adr/0010-semantic-world-direction.md); design in
 [`docs/semantic/`](../semantic/overview.md). It runs beside the product phases
 above: they decide what koteli does, this track decides how it knows.

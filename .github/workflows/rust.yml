@@ -23,9 +23,11 @@ jobs:
       run: python3 scripts/generate_dependency_graph.py --check
     - name: Check Markdown links
       run: python3 scripts/check_markdown_links.py
+    - name: Check docs pages and the generated index
+      run: python3 scripts/check_docs.py
     - name: Check agent instruction files
       run: python3 scripts/check_agent_files.py
-    - name: Test the agent-file checks and the self-improvement loop
+    - name: Test the repository checks and the self-improvement loop
       run: python3 -B -m unittest discover -s scripts/tests
     - name: Check all targets
       run: cargo check --workspace --all-targets --locked --exclude koteli-gui

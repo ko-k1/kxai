@@ -9,7 +9,7 @@ reading_order: 16
 
 # Semantic Memory
 
-Status: **Future design, proposed; supersedes the earlier memory hierarchy design; nothing of it is built** as of 2026-09-24.
+Status: **Future — design, proposed; supersedes the earlier memory hierarchy design; nothing of it is built** as of 2026-09-24.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 

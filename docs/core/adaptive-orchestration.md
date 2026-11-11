@@ -16,7 +16,7 @@ execution plans on today's worker and coordinator, AO4's typed grants
 for files, tools, and spawning and its `approve:unverified-merge` grant,
 AO5's first state deltas to a delegating chat and check evidence, and AO6's
 verification states, completion gate, plan re-evaluation, and re-assessment of risk from changed files, and AO7's independent review of high-risk changes and the implementer's disputes of its findings are built** as of 2026-10-29. [What exists today](#what-exists-today)
-lists the substrate it builds on, and [`dev/gaps.md`](../../dev/gaps.md#adaptive-orchestration-adr-0013)
+lists the substrate it builds on, and [`dev/gaps.md`](../../dev/gaps.md#adaptive-orchestration)
 tracks each slice.
 
 ## Goal

@@ -9,8 +9,8 @@ reading_order: 1
 
 # Agent Model
 
-Status: **Future general-agent design with a limited Current code-worker and
-coordinator subset** as of 2026-09-24.
+Status: **Partial — general-agent design with a limited Current code-worker
+and coordinator subset** as of 2026-11-11.
 
 > **⚠️ Aspirational design document.** The full agent hierarchy (Coordinator, Domain Lead),
 > lifecycle FSM with 8 states, and suspension mechanism described here are **not yet implemented**.
