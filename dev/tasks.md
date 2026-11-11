@@ -18,7 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-102: I-013 S1 — design recovering an interrupted commit
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: docs
+- **Desc**: in the repository model page, design recovering a filesystem commit, rollback, or snapshot apply stopped by a crash: what a stop at each step leaves, with code citations; how `kotelid` and the CLI react to `InterruptedTransaction` today; options (manifest rolled back on open; rolled forward on open; refuse with a `koteli-cli` recovery command), constraints, unknowns, and a recommended build slice with observable acceptance; update the AO4 gaps row. No production code.
+- **Acceptance**: the design holds each of the above, and `python scripts/check_markdown_links.py` passes.
 
 ## Backlog
 
