@@ -26,6 +26,14 @@ None.
 
 ## Completed
 
+### I-011 Elevated-risk criteria review (open)
+
+#### T-098: I-011 S1 — elevated-risk tasks with criteria are reviewed before they merge
+- **Status**: ✅ done | **Priority**: high | **Area**: application/core/agents/docs
+- **Desc**: widen the independent review's gate in `ReviewingPipeline` from high-risk tasks to elevated-risk tasks that state acceptance criteria; a grounded unmet criterion sends the change back; a dispute the reviewer still grounds stays a skipped `ReviewDispute` check that no longer says a human decides when none is asked; one benchmark scenario; design page, gaps rows, CHANGELOG.
+- **Acceptance passed** (2026-11-11, live delegation against the stub model; benchmark; gate passed): a delegated elevated-risk task with criteria gets one independent review call before it merges; a criterion found unmet on a quoted line sends it back for another attempt; the report shows the review's verdict instead of "not checked by the system"; low-risk tasks and tasks without criteria make no review call.
+  Seen live: `build.rs` (elevated) made one reviewer call, `Review` passed (1 of 1 criteria met), report line "The acceptance criteria were reviewed by an independent model", no raised-risk claim; `src/lib.rs` (low) made none and kept "not checked by the system". The benchmark's elevated-risk scenario merged after one review-driven retry with no human question.
+
 ### I-010 HTTP connection bound (closed 2026-11-11, feedback: approved)
 
 #### T-097: I-010 S2 — a flood of idle HTTP connections cannot exhaust the daemon
