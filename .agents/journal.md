@@ -308,3 +308,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-11 | task | I-012 S3: coordinator steps stage and land in the coordinator's one commit; verified live and gate | used: live-check-delegation, plan-change, select-work, verify-change | helped: live-check-delegation | misled: - | changed: -
 - 2026-11-11 | curate | curation: L3 promotion suggested again but stays in Learned (P5 rejected 2026-11-11: no scoped owner); no other suggestions; no new proposals | used: - | helped: - | misled: - | changed: -
 - 2026-11-11 | task | closed I-012 on user approval | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-11 | task | I-013 proposed and approved; S1 design for recovering an interrupted commit written (option A recommended), kotelid startup refusal seen live | used: plan-change, select-work | helped: - | misled: - | changed: -

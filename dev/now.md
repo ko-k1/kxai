@@ -27,7 +27,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Dependencies**: none.
 - **Verification**: `python scripts/check_markdown_links.py`; the design cites code lines for each claim about today's behavior.
 - **Feedback checkpoint**: after S1, you choose the option to build.
-- **Feedback**: none yet.
+- **Feedback**: S1 done 2026-11-11; awaiting your choice of option and manifest shape.
 - **Exit criteria**: a commit stopped between two file installs (fault injection, and a killed `kotelid` shown live) leaves, after the next start, the project either fully before or fully after the change, with the daemon serving it and the recovery logged; design page and gaps row updated; feedback recorded.
 - **Skipped candidates**: I-008's Design and Not Yet Documented candidates, as recorded there. Partial runners-up: keeping a parent's staged work across its retry (cost, not integrity), chat stale reads in the TUI and GUI task details (clear, small user value), the audit record for a link escape (narrow), outside edits (a file watcher needs a new production dependency), merge conflict resolution (no design), runtime mode escalation (AO6c, prose only), routing by cost (no design), a failed-append counter and journal task lookups without a scan (low user value), and the rate-limiting leftovers (deferred by I-010).
 
@@ -35,7 +35,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The repository model page holds a design for recovering an interrupted commit: today's behavior per commit step with code citations, at least three options with trade-offs, unknowns, and a recommended build slice with observable acceptance. | T-102 | in_progress |
+| S1 | The repository model page holds a design for recovering an interrupted commit: today's behavior per commit step with code citations, at least three options with trade-offs, unknowns, and a recommended build slice with observable acceptance. | T-102 | done |
 
 ## Last closed
 
