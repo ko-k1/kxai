@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-015 Statistics over recorded tasks (active)
+### I-015 Statistics over recorded tasks (closed 2026-11-11, feedback: closed by the user)
 
 #### T-107: I-015 S2 — `koteli-cli task stats`
 - **Status**: ✅ done | **Priority**: high | **Area**: protocol/cli/docs
