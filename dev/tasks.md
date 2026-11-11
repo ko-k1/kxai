@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-013 Recover an interrupted commit (active)
+### I-013 Recover an interrupted commit (closed 2026-11-11, feedback: approved)
 
 #### T-103: I-013 S2 — recover an interrupted commit at daemon start
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure/application/docs
