@@ -22,12 +22,12 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Source gaps**: [AO4 authority protocol](gaps.md#adaptive-orchestration-adr-0013) ("one commit for a parent and its children"); owning page [adaptive orchestration](../docs/core/adaptive-orchestration.md#what-exists-today), with the [repository model](../docs/core/repository-model.md) and [consistency model](../docs/core/consistency-model.md) for commits and overlays.
 - **Scope**: S1, design only: evidence (how children commit today, the parent's overlay, the warm validation slot, stale-read checks, the report), options (children commit into the parent's overlay; children stage and the parent commits; keep per-child commits and roll back on parent failure), constraints, unknowns, and a recommended First Vertical Slice with observable acceptance, in the adaptive orchestration page; the gaps row.
 - **Non-goals**: crash-atomic multi-file commits; merge conflict resolution; coordinator steps' commits (separate steps today) unless the design shows they need the same answer; any code in S1.
-- **Decisions to make**: after S1, which option to build (user decision on the design).
+- **Decisions**: accepted 2026-11-11 by the user, all as recommended: option B for implementer sub-tasks first, coordinator steps in a later slice; a staged sub-task ends `Merged` with a line saying it was staged; a failed parent's retry re-runs its children ([decisions](../docs/core/adaptive-orchestration.md#decisions-accepted-2026-11-11)).
 - **First Vertical Slice**: S1, the design with a recommended option and the build slice's acceptance.
 - **Dependencies**: none.
 - **Verification**: `python scripts/check_markdown_links.py`; the design cites code lines for each claim about today's behavior.
 - **Feedback checkpoint**: after S1, you choose the option to build.
-- **Feedback**: S1 written 2026-11-11 ([design](../docs/core/adaptive-orchestration.md#one-commit-per-split-task-design)); awaiting your choice of option and the three decisions it lists. S2 verified live 2026-11-11 (T-100). Feedback 2026-11-11: the user approved S2 as built (report line and `Merged` label included); S3 is next.
+- **Feedback**: S1 written 2026-11-11 ([design](../docs/core/adaptive-orchestration.md#one-commit-per-split-task-design)); the user approved option B and the three recommended decisions on 2026-11-11. S2 verified live 2026-11-11 (T-100); the user approved S2 as built (report line and `Merged` label included); S3 is next.
 - **Exit criteria**: a delegated task with a sub-agent that fails after its child passed leaves the repository unchanged, shown live; design page and gaps row updated; feedback recorded.
 - **Skipped candidates**: I-008's Design and Not Yet Documented candidates, as recorded there. Partial runners-up: chat stale reads in the TUI and GUI task details (clear, small user value), the audit record for a link escape (narrow), outside edits (a file watcher needs a new production dependency), merge conflict resolution (no design), runtime mode escalation (AO6c, prose only), routing by cost (no design), a failed-append counter and journal task lookups without a scan (low user value), and the rate-limiting leftovers (deferred by I-010).
 
@@ -36,6 +36,8 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | The adaptive orchestration page holds a design for one commit per split task: today's behavior with code citations, at least three options with trade-offs, unknowns, and a recommended build slice with observable acceptance. | T-099 | done |
+| S2 | A scratch daemon where an implementer's sub-task passes and the parent then fails validation on its own file: the project's files are unchanged, the journal has no `CommitAccepted` for the sub-task, and the report says nothing landed; with a passing parent, both files land in one commit. | to create | pending |
+| S3 | Coordinator steps land as one commit: a split task whose later step fails leaves the project unchanged. | to create | pending |
 
 ## Last closed
 

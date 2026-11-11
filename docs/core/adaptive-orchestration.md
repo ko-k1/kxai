@@ -645,7 +645,7 @@ not model quality. Run it with
 
 ## One commit per split task (design)
 
-**Proposed 2026-11-11 (I-012 S1); not built.** A delegated task that
+**Accepted by the user 2026-11-11 (I-012 S1), with the three recommended decisions; built for implementer sub-tasks by I-012 S2, not yet for coordinator steps.** A delegated task that
 splits lands all at once or not at all: no sub-task's change reaches the
 project unless the task it belongs to commits. Today the authority
 protocol leaves this out ([What exists today](#what-exists-today):
@@ -761,7 +761,7 @@ one commit.
   edits; that is a separate defect today, and B neither fixes nor worsens
   it.
 
-### Decisions to make
+### Decisions (accepted 2026-11-11)
 
 1. Option B for implementer sub-tasks first, coordinator steps in a
    later slice (recommended), or A, or both kinds at once.
