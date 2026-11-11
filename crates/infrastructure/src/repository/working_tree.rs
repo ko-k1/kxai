@@ -19,6 +19,7 @@ use std::sync::RwLock;
 
 use async_trait::async_trait;
 
+use crate::project_path::ProjectPathResolver;
 use crate::repository::io_error;
 use koteli_core::repository::{
     Repository, content_hash, is_reserved_repository_path, validate_workspace_path,
@@ -62,6 +63,17 @@ impl WorkingTreeRepository {
     /// The working-tree root this adapter reads and writes.
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// `path` under the root, refused as `PathRefused` when a component is a
+    /// symbolic link or reparse point.
+    ///
+    /// WHY: following a link would read or write outside the working tree,
+    /// which the project path policy forbids for every repository adapter.
+    fn resolve(&self, path: &Path) -> Result<PathBuf, RepoError> {
+        ProjectPathResolver::new(&self.root)
+            .and_then(|resolver| resolver.resolve_without_links(path))
+            .map_err(RepoError::from)
     }
 
     fn is_pruned(relative: &Path) -> bool {
@@ -124,7 +136,7 @@ impl WorkingTreeRepository {
 impl Repository for WorkingTreeRepository {
     async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError> {
         let path = validate_workspace_path(path)?;
-        let full = self.root.join(&path);
+        let full = self.resolve(&path)?;
         // WHY: Windows reports reading a directory as "Access is denied", which
         // misleads the model into retrying a path that can never succeed.
         if full.is_dir() {
@@ -147,7 +159,7 @@ impl Repository for WorkingTreeRepository {
 
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
         let path = validate_workspace_path(path)?;
-        let full = self.root.join(&path);
+        let full = self.resolve(&path)?;
         if let Some(parent) = full.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|error| io_error("write_file", &full, error))?;
@@ -247,7 +259,7 @@ impl Repository for WorkingTreeRepository {
                 });
             }
             let path = validate_workspace_path(&path)?;
-            let full = self.root.join(&path);
+            let full = self.resolve(&path)?;
             match change.change_type {
                 ChangeType::Create => {
                     // `symlink_metadata`: a dangling symlink still occupies the
@@ -340,7 +352,7 @@ impl Repository for WorkingTreeRepository {
 
     async fn exists(&self, path: &Path) -> Result<bool, RepoError> {
         let path = validate_workspace_path(path)?;
-        Ok(self.root.join(&path).exists())
+        Ok(self.resolve(&path)?.exists())
     }
 
     async fn glob(&self, pattern: &str) -> Result<Vec<PathBuf>, RepoError> {
@@ -378,6 +390,75 @@ impl Repository for WorkingTreeRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A path through a link to outside the working tree is refused as
+    /// `PathRefused` for reads, writes, existence checks, and commits, and
+    /// nothing outside changes; a plain path still works.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_path_through_a_link_is_refused_and_nothing_outside_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("proj");
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret"), b"outside bytes").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+        let repository = WorkingTreeRepository::new(root.clone());
+        let refused = |result: Result<(), RepoError>, what: &str| {
+            assert!(
+                matches!(&result, Err(RepoError::PathRefused { reason, .. }) if reason.contains("symbolic links")),
+                "{what}: {result:?}"
+            );
+        };
+
+        refused(
+            repository
+                .read_file(Path::new("link/secret"))
+                .await
+                .map(drop),
+            "read",
+        );
+        refused(
+            repository.write_file(Path::new("link/planted"), b"x").await,
+            "write",
+        );
+        refused(
+            repository.exists(Path::new("link/secret")).await.map(drop),
+            "exists",
+        );
+        let snapshot = repository.snapshot(&[]).await.unwrap();
+        let proposal = ChangeProposal {
+            id: ProposalId::new(),
+            task_id: koteli_shared::id::TaskId::new(),
+            agent_id: koteli_shared::id::AgentId::new(),
+            based_on_snapshot: snapshot.id,
+            changes: vec![FileChange {
+                path: "link/planted".into(),
+                old_hash: None,
+                new_content: b"x".to_vec(),
+                change_type: ChangeType::Create,
+            }],
+            reasoning: "write through a link".into(),
+        };
+        let id = proposal.id;
+        repository.propose_change(proposal).await.unwrap();
+        refused(repository.commit(id).await.map(drop), "commit");
+
+        assert!(!outside.join("planted").exists());
+        assert_eq!(
+            std::fs::read(outside.join("secret")).unwrap(),
+            b"outside bytes"
+        );
+        repository
+            .write_file(Path::new("plain.txt"), b"ok")
+            .await
+            .unwrap();
+        assert_eq!(
+            repository.read_file(Path::new("plain.txt")).await.unwrap(),
+            b"ok"
+        );
+    }
     use koteli_shared::id::{AgentId, TaskId};
     use tempfile::TempDir;
 

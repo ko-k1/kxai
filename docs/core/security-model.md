@@ -13,8 +13,8 @@ Status: **Current transactional workspace with risk-based confirmation,
 optional OCI shell isolation, and a durable audit trail of security decisions
 ([audit trail](#audit-trail)), and a bound on TCP and HTTP connections
 waiting to authenticate ([daemon throttling](#daemon-throttling))** as of
-2026-11-11. Recording a file tool's link refusal is **Future**: a
-[design](#recording-a-file-tools-link-refusal-design) is accepted (I-014).
+2026-11-11. A file tool's path the repository refuses through a link is
+recorded too ([design](#recording-a-file-tools-link-refusal-design), I-014 S2).
 
 ## Scope and trust assumptions
 
@@ -506,7 +506,10 @@ default), and live clients see it as it happens.
   (`project_path`): `read_file`, `data_analyze`, `write_file`, or `edit_file`
   given an absolute, traversing, repository-internal, or non-portable path
   (checked before the write scope, so such a write records `project_path`,
-  not `capability`), or a daemon turn's `bash` given a `workdir` that is
+  not `capability`), and, since I-014 S2, the same tools given a path the
+  repository's path policy refuses while resolving it (a symbolic-link or
+  reparse-point component, inside or outside the project:
+  `RepoError::PathRefused`), or a daemon turn's `bash` given a `workdir` that is
   invalid or leaves the workspace, also through a link, with the path as
   given as the subject, action `read`, `write`, or `run`, and the path
   policy's reason. Human decisions: a destructive chat tool's confirmation, answered or left
@@ -518,10 +521,9 @@ default), and live clients see it as it happens.
 - **Not recorded.** Allowed routine reads and writes (worker tool calls are
   already journaled), `glob` filtering, a command tool call that is
   malformed (a parameter missing or not a string), a valid path that does
-  not exist, the repository's own path resolutions (a file tool's path that
-  is valid but leaves the project through a link is refused by the
-  repository and not recorded; [design](#recording-a-file-tools-link-refusal-design)
-  accepted), and the paths of tools that take patterns
+  not exist or is too large, the repository's own internal path
+  resolutions, a task worker's file-tool refusals (its tools have no
+  recorder; they stay in its tool results), and the paths of tools that take patterns
   rather than a path (`search_files`, `grep_code`). A command
   that runs and fails is output, not a refusal; in OCI mode the container,
   not a shell policy, bounds the command, so only a workdir is refused there.
@@ -675,7 +677,7 @@ Other facts:
 
 ## Recording a file tool's link refusal (design)
 
-**Accepted by the user 2026-11-11 (I-014 S1), with the three recommended decisions; not built yet.** When the repository refuses
+**Accepted by the user 2026-11-11 (I-014 S1), with the three recommended decisions; built by I-014 S2. The Current behavior is [audit trail](#audit-trail); where Evidence describes the code, it describes it before S2.** When the repository refuses
 an agent's file-tool path because a component is a symbolic link or
 reparse point, the tool records a `project_path` denial, as it already does
 for an invalid path and as `bash` does for its `workdir`. What is allowed

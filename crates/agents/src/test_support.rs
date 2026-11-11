@@ -13,11 +13,36 @@ pub struct TestRepository {
     files: RwLock<HashMap<PathBuf, Vec<u8>>>,
     proposals: RwLock<HashMap<ProposalId, ChangeProposal>>,
     snapshots: RwLock<HashMap<SnapshotId, HashMap<PathBuf, Vec<u8>>>>,
+    /// Paths under this prefix are refused as the filesystem adapter
+    /// refuses a link component: `PathRefused`.
+    refused_prefix: Option<PathBuf>,
 }
 
 impl TestRepository {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Refuse reads and writes under `prefix` with `PathRefused`, as the
+    /// project path policy refuses a path through a symbolic link.
+    pub fn with_refused_prefix(prefix: impl Into<PathBuf>) -> Self {
+        Self {
+            refused_prefix: Some(prefix.into()),
+            ..Self::default()
+        }
+    }
+
+    fn refuse(&self, path: &Path) -> Result<(), RepoError> {
+        match &self.refused_prefix {
+            Some(prefix) if path.starts_with(prefix) => Err(RepoError::PathRefused {
+                path: path.to_path_buf(),
+                reason: format!(
+                    "symbolic links and reparse points are not allowed ({})",
+                    prefix.display()
+                ),
+            }),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -25,6 +50,7 @@ impl TestRepository {
 impl Repository for TestRepository {
     async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError> {
         let path = validate_workspace_path(path)?;
+        self.refuse(&path)?;
         self.files
             .read()
             .map_err(|error| RepoError::LockPoisoned(error.to_string()))?
@@ -35,6 +61,7 @@ impl Repository for TestRepository {
 
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
         let path = validate_workspace_path(path)?;
+        self.refuse(&path)?;
         self.files
             .write()
             .map_err(|error| RepoError::LockPoisoned(error.to_string()))?

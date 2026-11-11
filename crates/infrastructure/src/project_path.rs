@@ -236,9 +236,16 @@ impl ProjectPathError {
 }
 
 impl From<ProjectPathError> for koteli_shared::error::RepoError {
-    /// Every resolver failure surfaces to repository callers as an invalid
-    /// path carrying the offending path and the resolver's reason.
+    /// A policy refusal surfaces as `PathRefused` with the policy's reason;
+    /// every other resolver failure as an invalid path carrying the
+    /// offending path and the resolver's message.
     fn from(error: ProjectPathError) -> Self {
+        if let Some((path, reason)) = error.policy_refusal() {
+            return Self::PathRefused {
+                path: path.to_path_buf(),
+                reason,
+            };
+        }
         let path = match &error {
             ProjectPathError::InvalidRoot { path, .. }
             | ProjectPathError::InvalidPath { path, .. }
@@ -271,6 +278,61 @@ pub(crate) fn is_reparse_point(_metadata: &std::fs::Metadata) -> bool {
 #[cfg(test)]
 mod tests {
     use std::fs;
+
+    /// Policy refusals reach repository callers as `PathRefused` with the
+    /// policy's reason; the state of the filesystem stays `InvalidPath`.
+    #[test]
+    fn policy_refusals_become_path_refused_and_the_rest_invalid_path() {
+        use koteli_shared::error::RepoError;
+        use std::path::PathBuf;
+        let path = PathBuf::from("docs/link/secret");
+        let cases = [
+            (
+                ProjectPathError::InvalidPath {
+                    path: path.clone(),
+                    reason: "symbolic links and reparse points are not allowed (x)".into(),
+                },
+                true,
+            ),
+            (ProjectPathError::EscapesRoot { path: path.clone() }, true),
+            (
+                ProjectPathError::Unavailable {
+                    path: path.clone(),
+                    reason: "gone".into(),
+                },
+                false,
+            ),
+            (
+                ProjectPathError::Oversized {
+                    path: path.clone(),
+                    limit: 1,
+                },
+                false,
+            ),
+            (
+                ProjectPathError::InvalidRoot {
+                    path: path.clone(),
+                    reason: "missing".into(),
+                },
+                false,
+            ),
+        ];
+        for (error, refused) in cases {
+            let expected_reason = error.policy_refusal().map(|(_, reason)| reason);
+            let shown = error.to_string();
+            match (RepoError::from(error), refused) {
+                (RepoError::PathRefused { path: got, reason }, true) => {
+                    assert_eq!(got, path);
+                    assert_eq!(Some(reason), expected_reason);
+                }
+                (RepoError::InvalidPath { path: got, reason }, false) => {
+                    assert_eq!(got, path);
+                    assert_eq!(reason, shown);
+                }
+                (other, refused) => panic!("refused={refused}: {other:?}"),
+            }
+        }
+    }
 
     use super::{ProjectPathError, ProjectPathResolver};
 

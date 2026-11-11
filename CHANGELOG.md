@@ -18,6 +18,10 @@
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **The working-tree repository no longer follows a link outside its root**: `WorkingTreeRepository`
+  read and wrote through a symbolic link to outside the working tree; it now refuses a link
+  component with `PathRefused`, as the project store does. Only tool definitions used it in
+  production, so no daemon turn was exposed.
 - **A command behind `sudo` keeps its output in the `bash` result**: `pam_systemd` wraps a sudo
   session's output in OSC 3008 markers ended by `ESC \`, and the PTY output sanitizer stripped
   everything from the first such sequence to the last one, so the model and the saved session saw
@@ -150,6 +154,12 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **The audit trail records a file tool's path refused through a link**: a daemon chat turn's
+  `read_file`, `write_file`, `edit_file`, or `data_analyze` given a path with a symbolic-link or
+  reparse-point component is now listed by `koteli-cli audit` as a `project_path` denial with the
+  path as given and the policy's reason. `koteli_shared::error::RepoError` gains `PathRefused` for
+  the project path policy's refusals while resolving a path; filesystem-state failures stay
+  `InvalidPath`. A `CommitRejected` event carrying it is skipped by an older client.
 - **A crash mid-commit no longer leaves the project half-written or stops `kotelid` from starting**:
   a commit writes a manifest into its transaction directory before it changes any file, and the
   next `kotelid` start undoes an unfinished commit from it (or keeps one already recorded in

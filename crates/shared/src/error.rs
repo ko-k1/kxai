@@ -138,6 +138,16 @@ pub enum RepoError {
     #[error("Invalid repository path {path}: {reason}")]
     InvalidPath { path: PathBuf, reason: String },
 
+    /// The project path policy refused `path` while resolving it on disk:
+    /// a symbolic-link or reparse-point component, an escape from the
+    /// project root, or a path the resolver does not accept.
+    ///
+    /// WHY apart from `InvalidPath`: a tool records this refusal in the
+    /// audit trail, and it must not parse text to tell a policy decision
+    /// from the state of the filesystem.
+    #[error("Invalid repository path {path}: {reason}")]
+    PathRefused { path: PathBuf, reason: String },
+
     #[error("Repository I/O failed while {operation} at {path}: {reason}")]
     Io {
         operation: String,

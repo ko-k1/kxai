@@ -110,8 +110,9 @@ all prior `RepoSnapshot` handles for rollback.
 
 ### `WorkingTreeRepository`
 
-`WorkingTreeRepository` reads and writes the working tree directly and keeps no
-object store, so it never creates a project-local `.koteli`. Interactive chat
+`WorkingTreeRepository` reads and writes the working tree directly, refusing a
+path with a symbolic-link or reparse-point component as `PathRefused` (I-014
+S2), and keeps no object store, so it never creates a project-local `.koteli`. Interactive chat
 started in an arbitrary directory uses it: opening a conversation somewhere is
 not a request to take ownership of that directory.
 
