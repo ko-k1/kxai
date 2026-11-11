@@ -12,11 +12,12 @@ completion checklist: work is chosen through [`now.md`](now.md) and the
 [agent development flow](../docs/quality/agent-development-flow.md).
 
 Each section starts with a `Pages:` line linking the `docs/` pages that own
-its design, and a component has one row: a fact that belongs to another
-section is linked, not repeated. `python scripts/check_docs.py` holds the rows
-against those pages' `Status` labels
-([status labels](../docs/document-manifest.md#status-labels)): a page labelled
-Future cannot own a Done row, and any other label needs a Partial or Done row.
+its design. `python scripts/check_docs.py` holds the rows against those pages'
+`Status` labels ([status labels](../docs/document-manifest.md#status-labels)):
+a page labelled Future cannot own a Done row, and any other label needs a
+Partial or Done row. That is all the check decides; whether a row is true is
+checked against the code. When adding a row, link a fact that another section
+already records instead of repeating it.
 
 **Classes** (the only Status values; `scripts/check_agent_files.py` checks them):
 - ⚪ **Design** — an accepted design exists in an owning document; the behavior is not implemented

@@ -127,8 +127,8 @@ One owner per fact; the others link to it.
 `dev/gaps.md` uses exactly the four class names. Speculative ideas stay out of
 it; an obsolete or superseded row is removed with a note, never marked Done to
 clear the ledger. Each of its sections links the `docs/` pages that own its
-design, and `python scripts/check_docs.py` fails when a section's rows and a
-page's `Status` label disagree
+design, and `python scripts/check_docs.py` fails when a page labelled Future
+owns a Done row or a page with any other label owns no Partial or Done row
 ([status labels](../document-manifest.md#status-labels)). No tracker holds a
 second status snapshot: the
 [manifest](../document-manifest.md#one-owner-per-fact) names the owner of

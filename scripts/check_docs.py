@@ -157,9 +157,9 @@ def load_page(path: Path) -> Page:
     if data is None:
         page.errors.append(f"{name}: needs YAML frontmatter with {', '.join(REQUIRED_KEYS)}")
         data = {}
-    for key in REQUIRED_KEYS:
-        if data and key not in data:
-            page.errors.append(f"{name}: frontmatter is missing {key!r}")
+    else:
+        # WHY: an empty `---` block is frontmatter too, and it is missing every key.
+        page.errors.extend(f"{name}: frontmatter is missing {key!r}" for key in REQUIRED_KEYS if key not in data)
 
     title = data.get("title", "")
     page.title = title if isinstance(title, str) else ""
@@ -182,8 +182,10 @@ def load_page(path: Path) -> Page:
         page.errors.append(f"{name}: frontmatter 'related' must be a list of relative paths")
         related = []
     for target in related:
-        if not (path.parent / target.split("#", 1)[0]).is_file():
-            page.errors.append(f"{name}: related {target!r} is not a file")
+        linked = (path.parent / target.split("#", 1)[0]).resolve()
+        # WHY: a path that leaves the repository exists on one machine only.
+        if ROOT not in linked.parents or not linked.is_file():
+            page.errors.append(f"{name}: related {target!r} is not a file in this repository")
 
     prose = without_code(body)
     heading = H1.search(prose)

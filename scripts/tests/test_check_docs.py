@@ -128,6 +128,10 @@ class CheckDocsTest(unittest.TestCase):
         self.write("docs/core/tasks.md", page("Tasks", frontmatter="title: Tasks\ntags: [a]\nrelated: []\nreading_order: 1\n"))
         self.assert_fails_with("docs/core/tasks.md: frontmatter is missing 'priority'")
 
+    def test_rejects_empty_frontmatter(self) -> None:
+        self.write("docs/core/tasks.md", page("Tasks", frontmatter=""))
+        self.assert_fails_with("docs/core/tasks.md: frontmatter is missing 'title'")
+
     def test_rejects_unknown_priority(self) -> None:
         self.write("docs/core/tasks.md", page("Tasks", frontmatter="title: Tasks\ntags: [a]\nrelated: []\npriority: urgent\nreading_order: 1\n"))
         self.assert_fails_with("priority 'urgent' is not one of required, recommended, optional")
@@ -139,6 +143,11 @@ class CheckDocsTest(unittest.TestCase):
     def test_rejects_related_path_that_is_not_a_file(self) -> None:
         self.write("docs/core/tasks.md", page("Tasks", frontmatter="title: Tasks\ntags: [a]\nrelated: [planner.md, gone.md]\npriority: optional\nreading_order: 1\n"))
         self.assert_fails_with("docs/core/tasks.md: related 'gone.md' is not a file")
+
+    def test_rejects_related_path_that_leaves_the_repository(self) -> None:
+        (self.root.parent / "outside.md").write_text("# Outside\n", encoding="utf-8")
+        self.write("docs/core/tasks.md", page("Tasks", frontmatter="title: Tasks\ntags: [a]\nrelated: [../../../outside.md]\npriority: optional\nreading_order: 1\n"))
+        self.assert_fails_with("related '../../../outside.md' is not a file in this repository")
 
     def test_accepts_related_written_as_a_list_of_lines(self) -> None:
         self.write("docs/core/tasks.md", page("Tasks", frontmatter='title: "Tasks"\ntags:\n  - a\nrelated:\n  - planner.md\n  - ../../dev/gaps.md\npriority: optional\nreading_order: 1\n'))

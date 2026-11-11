@@ -45,7 +45,7 @@ owner and does not restate it.
 | What exists per component | [`dev/gaps.md`](../dev/gaps.md), whose sections link the pages they belong to |
 | Which product phase is done | the [roadmap](vision/roadmap.md) |
 | The list of pages | [`INDEX.md`](INDEX.md), generated from the pages |
-| Build and test results | the gate's output, never a document |
+| Build and test results | the gate's output; a page records them only as dated release evidence |
 
 A `Status` paragraph speaks for its own page only. It does not list what is
 built or unbuilt in other pages; it links them.
@@ -101,8 +101,8 @@ word of the `Status` line, so a reader and a script find it in the same place.
 ## Index and checks
 
 [`INDEX.md`](INDEX.md) lists every page with its label, date, priority,
-reading order, and tags. Its tables are generated: after adding, moving, or
-relabelling a page, run
+reading order, and tags. Its tables are generated: after adding or moving a
+page, or changing its frontmatter or `Status` line, run
 
 ```bash
 python scripts/check_docs.py --write-index
@@ -113,9 +113,10 @@ part of the [skeleton](#required-skeleton), when a `Status` line does not
 start with one of the four labels or has no date, when a `related` path is
 not a file, when a directory under `docs/` is missing from the
 [placement table](#where-a-document-lives), when the index differs from the
-pages, or when [`dev/gaps.md`](../dev/gaps.md) disagrees with a page's label.
-It cannot tell whether a label is true: that is checked by the author against
-the code and by the reviewer.
+pages, or when a [`dev/gaps.md`](../dev/gaps.md) section breaks the two-way
+rule under [status labels](#status-labels). It cannot tell whether a label or
+a ledger row is true: that is checked by the author against the code and by
+the reviewer.
 
 ## Section checklist per kind
 
