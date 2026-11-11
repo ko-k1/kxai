@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-015 Statistics over recorded tasks (active)
+
+#### T-106: I-015 S1 — design statistics over recorded tasks
+- **Status**: ✅ done | **Priority**: high | **Area**: docs
+- **Desc**: in the adaptive orchestration page's evaluation section, design `koteli-cli task stats`: what task records, the usage log, and `task.list` hold today with code citations; what is missing; the numbers ordered plan steps (S6) and the staged-work decision need; options (CLI over `task.list`; a daemon RPC; an offline record reader), constraints, unknowns, and a recommended build slice with observable acceptance; the gaps row. No production code.
+- **Acceptance passed** (2026-11-11): the [design](../docs/core/adaptive-orchestration.md#statistics-over-recorded-tasks-design) holds evidence with code citations, the numbers S6 and the staged-work decision need, three options, a recommended build slice with observable acceptance, constraints, an unknown, and the accepted decisions; `python scripts/check_markdown_links.py` passes.
+
 ### I-014 Audit a file tool's link escape (closed 2026-11-11, feedback: approved)
 
 #### T-105: I-014 S2 — record a file tool's link refusal, and refuse links in the working-tree store
