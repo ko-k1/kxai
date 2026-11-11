@@ -438,7 +438,7 @@ def slug(heading: str) -> str:
 
 
 def anchor_errors(markdown_files: list[Path]) -> list[str]:
-    """check_markdown_links.py ignores #fragments; check them for agent files."""
+    """A #fragment must be a heading. check_markdown_links.py checks this for every file; this copy keeps the agent files' check complete on its own."""
     errors: list[str] = []
     for source in markdown_files:
         for target, fragment in LINK_WITH_FRAGMENT.findall(FENCE.sub("", read(source))):

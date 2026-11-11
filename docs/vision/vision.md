@@ -9,11 +9,10 @@ reading_order: 1
 
 # Vision
 
-Status: **Future: product vision, not a Current capability matrix** as of 2026-07-26.
-Current behavior is defined by the architecture, package, interaction, and
-roadmap pages. Research/creative tools, general AI decomposition, Web/GUI
-graphs, persistent memory, a durable reasoning-log audit trail, and OS
-sandboxing remain Future.
+Status: **Future — product vision, not a Current capability matrix** as of
+2026-11-11. Current behavior is defined by the architecture, package, and
+interaction pages; the [roadmap](roadmap.md) says which parts of this vision
+are built.
 
 ## Core Principle
 

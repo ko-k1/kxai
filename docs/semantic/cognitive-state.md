@@ -9,7 +9,7 @@ reading_order: 6
 
 # Cognitive State
 
-Status: **Future design, proposed; nothing of it is built** as of 2026-09-24.
+Status: **Future — design, proposed; nothing of it is built** as of 2026-09-24.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 

@@ -9,7 +9,7 @@ reading_order: 8
 
 # ADR-0008: Graph-Projected Context for Task Workers
 
-Status: **Current accepted decision** as of 2026-09-23.
+Status: **Current — accepted decision** as of 2026-09-23.
 
 **Date:** 2026-09-23
 

@@ -18,7 +18,7 @@ reading_order: 2
 
 # Agent Development Flow
 
-Status: **Current repository policy** as of 2026-11-05.
+Status: **Current — repository policy** as of 2026-11-05.
 
 ## Goal
 
@@ -122,12 +122,17 @@ One owner per fact; the others link to it.
 | [`dev/now.md`](../../dev/now.md) | Focus: at most one active Initiative, its slice queue, and the overrides in force. |
 | [`dev/gaps.md`](../../dev/gaps.md) | Implementation reality: one of the four classes per component, with evidence. Not a work queue. |
 | [`dev/tasks.md`](../../dev/tasks.md) | Execution: `Active` tasks for the Initiative, `Backlog`, and history. |
-| [`dev/progress.md`](../../dev/progress.md) | A broad status snapshot per work stream. |
 | `.agents/plans/` | The full plan of an Initiative that spans sessions; `now.md` points to it. |
 
 `dev/gaps.md` uses exactly the four class names. Speculative ideas stay out of
 it; an obsolete or superseded row is removed with a note, never marked Done to
-clear the ledger.
+clear the ledger. Each of its sections links the `docs/` pages that own its
+design, and `python scripts/check_docs.py` fails when a page labelled Future
+owns a Done row or a page with any other label owns no Partial or Done row
+([status labels](../document-manifest.md#status-labels)). No tracker holds a
+second status snapshot: the
+[manifest](../document-manifest.md#one-owner-per-fact) names the owner of
+each kind of fact.
 
 ## Work selection algorithm
 

@@ -9,7 +9,7 @@ reading_order: 3
 
 # ADR-0002: Actor Model for Agents
 
-Status: **Current accepted decision (Phase 1)** as of 2026-09-21.
+Status: **Current — accepted decision (Phase 1)** as of 2026-09-21.
 
 **Date:** 2026-05-11
 

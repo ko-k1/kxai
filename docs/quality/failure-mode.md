@@ -9,7 +9,7 @@ reading_order: 6
 
 # Failure Mode Catalog
 
-Status: **Future risk catalog with a Current tested subset** as of 2026-07-26.
+Status: **Partial — risk catalog with a Current tested subset** as of 2026-11-11.
 Detection, recovery, and prevention text below is proposed unless it explicitly
 links to a current implementation or test. In particular, semantic locking,
 semantic indexing, rebase, deadlock detection, tree-sitter conflict analysis,

@@ -9,8 +9,8 @@ reading_order: 7
 
 # Error Handling
 
-Status: **Current shared error types with Future recovery/escalation design** as
-of 2026-07-26. The type hierarchy is source-backed (`crates/shared/src/error.rs`);
+Status: **Partial — Current shared error types with a Future recovery and
+escalation design** as of 2026-11-11. The type hierarchy is source-backed (`crates/shared/src/error.rs`);
 unless explicitly marked Current, recovery tables and escalation flows below are
 target policy rather than implemented automation.
 

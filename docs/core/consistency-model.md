@@ -9,7 +9,7 @@ reading_order: 5
 
 # Consistency model
 
-Status: **Current file-level behavior with per-turn stable reads for task
+Status: **Current — file-level behavior with per-turn stable reads for task
 workers, held against task commits, chat-turn commits, and chat undo; Future
 semantic design
 ([stable snapshot reads design](#stable-snapshot-reads-design))** as of

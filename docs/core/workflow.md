@@ -9,7 +9,7 @@ reading_order: 3
 
 # Workflow
 
-Status: **Current code-task validation and commit workflow** as of 2026-09-29.
+Status: **Current — code-task validation and commit workflow** as of 2026-09-29.
 
 ## Current execution path
 

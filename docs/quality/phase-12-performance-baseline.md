@@ -8,8 +8,8 @@ reading_order: 8
 
 # Phase 0/12 performance and release evidence
 
-Status: **Current 0.1.0 compatibility-release evidence**, measured on
-2026-07-26 against baseline commit
+Status: **Current — 0.1.0 compatibility-release evidence** as of 2026-07-26,
+measured that day against baseline commit
 `fb0b4738b914d0acf8aa97910e83a906630371c7`.
 
 The machine-readable values are in

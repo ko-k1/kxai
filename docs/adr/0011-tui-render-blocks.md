@@ -9,8 +9,8 @@ reading_order: 11
 
 # ADR-0011: TUI Transcript as Render Blocks with Selection, Copy, and Search
 
-Status: **Current accepted decision about a Future renderer** as of
-2026-10-21. Accepted on the spike in
+Status: **Current — accepted decision; the renderer is built** as of
+2026-11-11. Accepted on the spike in
 [`.agents/plans/2026-10-20-tui-render-blocks-spike.md`](../../.agents/plans/2026-10-20-tui-render-blocks-spike.md):
 frame times within budget and the projection, copy, search, and replay
 checks passing. Two checks were open at acceptance: the terminal width probe

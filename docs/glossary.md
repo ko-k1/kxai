@@ -9,7 +9,7 @@ reading_order: 0
 
 # Glossary
 
-Status: **Partial: mixed Current and Future terminology** as of 2026-09-22. Entries
+Status: **Partial — mixed Current and Future terminology** as of 2026-09-22. Entries
 marked Design, Planned, Future, or Not implemented are not capability claims.
 
 ## A

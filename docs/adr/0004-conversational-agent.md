@@ -9,7 +9,7 @@ reading_order: 4
 
 # ADR-0004: Conversational Agent with Tool-Use
 
-Status: **Current accepted decision (Phase 2)** as of 2026-09-21.
+Status: **Current — accepted decision (Phase 2)** as of 2026-09-21.
 
 > Key Design Choice 2 below describes a loop owned by each UI. That half is
 > superseded by [ADR-0005](0005-daemon-owned-agent-loop.md), which moves the

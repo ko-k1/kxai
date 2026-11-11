@@ -56,8 +56,9 @@ python .agents/skills/verify-change/scripts/gate.py
 
 The gate runs `cargo fmt --check`, `cargo check`, strict Clippy
 (`-D warnings`), all tests and doctests, and the repository checks (dependency
-boundaries, generated dependency graph, Markdown links, agent files, script
-tests). A Markdown-only change needs only `python scripts/check_markdown_links.py`.
+boundaries, generated dependency graph, Markdown links, docs pages and their
+index, agent files, script tests). A Markdown-only change needs only
+`python scripts/check_markdown_links.py` and `python scripts/check_docs.py`.
 Fix lints instead of adding `#[allow]`.
 
 The gate proves only what its checks execute, so also show each behavior change

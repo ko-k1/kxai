@@ -32,6 +32,7 @@ def gate_steps(exclude_gui: bool) -> list[list[str]]:
         ["python", "scripts/check_dependency_boundaries.py"],
         ["python", "scripts/generate_dependency_graph.py", "--check"],
         ["python", "scripts/check_markdown_links.py"],
+        ["python", "scripts/check_docs.py"],
         ["python", "scripts/check_agent_files.py"],
         ["python", "-B", "-m", "unittest", "discover", "-s", "scripts/tests"],
     ]

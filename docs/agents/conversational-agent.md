@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current CLI/TUI chat behavior** as of 2026-09-29.
+Status: **Current — CLI/TUI chat behavior** as of 2026-09-29.
 
 ## Current implementation
 

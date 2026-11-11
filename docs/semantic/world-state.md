@@ -9,8 +9,8 @@ reading_order: 5
 
 # World State
 
-Status: **Future design, proposed; only file-level stale impact analysis is
-built** ([what exists today](#what-exists-today)) as of 2026-11-05.
+Status: **Partial — design, proposed; only file-level stale impact analysis is
+built ([what exists today](#what-exists-today))** as of 2026-11-11.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 

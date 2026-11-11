@@ -9,7 +9,7 @@ reading_order: 2
 
 # Self-contained operation
 
-Status: **Current scoped behavior with platform evidence stated explicitly** as
+Status: **Current — scoped behavior with platform evidence stated explicitly** as
 of 2026-10-17.
 
 Core, CLI, daemon, and TUI paths can build, test, and run in offline/mock mode

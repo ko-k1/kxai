@@ -9,7 +9,7 @@ reading_order: 6
 
 # ADR 0003: Semantic Locking over File-Level Locking
 
-Status: **Future deferred design; not implemented** as of 2026-09-21.
+Status: **Future — deferred design; not implemented** as of 2026-09-21.
 
 **Date:** 2026-05-11
 

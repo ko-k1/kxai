@@ -9,8 +9,8 @@ reading_order: 7
 
 # Cost-Aware Model Router
 
-Status: **Future design with a Current complexity score and tier routing**
-as of 2026-11-10. Each delegated task's plan carries a rule-based complexity
+Status: **Partial — router design with a Current complexity score and tier
+routing** as of 2026-11-11. Each delegated task's plan carries a rule-based complexity
 score and the tier it selects, and optional `fast`, `balanced`, and
 `powerful` profiles run tasks of that tier
 ([what exists today](#what-exists-today)). There is no cost-driven router or

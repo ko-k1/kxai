@@ -37,9 +37,10 @@ koteli/
 └── scripts/
     ├── check_dependency_boundaries.py   CI: layer and symbol boundaries
     ├── generate_dependency_graph.py     CI: docs/generated/crate-dependencies.md
-    ├── check_markdown_links.py          CI: repository-local links
+    ├── check_markdown_links.py          CI: repository-local links and the headings they name
+    ├── check_docs.py                    CI: docs/ page skeleton and Status labels, the generated docs/INDEX.md, dev/gaps.md against the labels
     ├── check_agent_files.py             CI: agent instructions (AGENTS.md, .agents/)
-    ├── tests/                           CI: tests for check_agent_files.py and the self-improvement loop
+    ├── tests/                           CI: tests for the check scripts and the self-improvement loop
     ├── measure_daemon_memory.ps1        manual: daemon memory baseline (Windows)
     └── seed_tui_markdown_session.py     manual: seed a TUI session for markdown rendering checks
 ```

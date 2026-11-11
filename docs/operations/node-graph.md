@@ -9,7 +9,7 @@ reading_order: 4
 
 # Node graph — live agent orchestration visualization
 
-Status: **Current bounded TUI, web dashboard, and GUI graphs with steering,
+Status: **Current — bounded TUI, web dashboard, and GUI graphs with steering,
 per session ([ADR-0012](../adr/0012-sessions-own-orchestration.md)), and a
 daemon-owned graph served as snapshots that every client starts from** as of
 2026-10-27.

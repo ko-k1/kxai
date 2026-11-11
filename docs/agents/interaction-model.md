@@ -9,7 +9,7 @@ reading_order: 8
 
 # Interaction Model
 
-Status: **Current daemon, CLI, TUI, GUI chat and task, TCP, and HTTP
+Status: **Current — daemon, CLI, TUI, GUI chat and task, TCP, and HTTP
 boundaries** as of 2026-11-06. GUI conversation persistence is Future.
 
 ## Design Principle

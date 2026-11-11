@@ -9,7 +9,7 @@ reading_order: 5
 
 # ADR-0005: Daemon-Owned Agent Loop
 
-Status: **Current accepted decision** as of 2026-09-22.
+Status: **Current — accepted decision** as of 2026-09-22.
 
 > Amended the same day, after acceptance: see
 > [Amendment (2026-09-22)](#amendment-2026-09-22). The accepted text below is

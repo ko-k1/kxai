@@ -111,59 +111,21 @@ ConPTY acceptance suite starts its own isolated daemon
 
 ## Documentation
 
-[`docs/`](docs/INDEX.md) is the architecture source of truth; trust each page's
-`Status` line, since many pages describe Future work. AI agents start at
+[`docs/`](docs/INDEX.md) is the architecture source of truth. Many pages are
+designs that are only partly built, so each page's `Status` line carries one
+of four labels (`Current`, `Partial`, `Experimental`, `Future`), and the
+[documentation index](docs/INDEX.md) lists every page with its label.
+[`dev/gaps.md`](dev/gaps.md) says what exists per component. AI agents start at
 [AGENTS.md](AGENTS.md), which routes into [`.agents/`](.agents/README.md); docs follow
 the [Document Manifest](docs/document-manifest.md), and the [Glossary](docs/glossary.md)
 defines terms (Design/Future entries are not capability claims).
 
-<details>
-<summary>All documents</summary>
-
-| Document | Description |
-|----------|-------------|
-| [Vision](docs/vision/vision.md) | Core philosophy and design principles |
-| [Architecture](docs/architecture/architecture.md) | System structure and layer boundaries |
-| [Project Structure](docs/architecture/project-structure.md) | Crate layout and dependency rules |
-| [Generated Dependency Graph](docs/generated/crate-dependencies.md) | Direct workspace dependencies from `cargo metadata` |
-| [Configuration](docs/architecture/configuration.md) | Config file, env vars, CLI flags, validation |
-| [Smart Compaction](docs/architecture/smart-compaction.md) | Chat `/compact` behavior and session persistence |
-| [Agent Model](docs/agents/agent-model.md) | Agent lifecycle, capabilities, communication (code worker is Current) |
-| [Worker Agent](docs/agents/worker-agent.md) | File-scoped worker/coordinator behavior |
-| [Conversational Agent](docs/agents/conversational-agent.md) | CLI/TUI chat loop, tools, authorization boundaries |
-| [Interaction Model](docs/agents/interaction-model.md) | CLI, TUI, GUI, web dashboard, TCP/HTTP API |
-| [Memory Model](docs/agents/memory-model.md) | Multi-layer memory hierarchy (Future) |
-| [Event System](docs/core/event-system.md) | Event types, bus, bounded journal, subscriptions |
-| [Task System](docs/core/task-system.md) | Task model, state machine, dependency graph |
-| [Scheduler](docs/core/scheduler.md) | Task graph processing, resource allocation |
-| [Workflow](docs/core/workflow.md) | End-to-end execution flow |
-| [Consistency Model](docs/core/consistency-model.md) | File-level consistency and transactions (semantic locking is Future) |
-| [Repository Model](docs/core/repository-model.md) | Source control abstraction |
-| [Security Model](docs/core/security-model.md) | Capability security, isolation limits, prompt injection stance |
-| [MCP Architecture](docs/mcp/architecture.md) | MCP tools, resources, sampling, distributed nodes (Future) |
-| [Node Graph](docs/operations/node-graph.md) | Live orchestration visualization (TUI Current; web/GUI Future) |
-| [Model Router](docs/operations/model-router.md) | Cost-aware model selection and escalation (planned) |
-| [Observability](docs/operations/observability.md) | Current telemetry plus Future design |
-| [Semantic Indexing](docs/operations/semantic-indexing.md) | Code understanding design (experimental contracts) |
-| [Knowledge Compression](docs/operations/knowledge-compression.md) | Context reduction for AI invocations |
-| [Project Manager](docs/operations/project-manager.md) | Decomposition, handoff, escalation conventions |
-| [Self-Contained](docs/operations/self-contained.md) | Zero-external-dependency design and isolation |
-| [Error Handling](docs/quality/error-handling.md) | Error hierarchy, propagation, recovery |
-| [Failure Mode](docs/quality/failure-mode.md) | Failure catalog, detection, recovery |
-| [Testing Strategy](docs/quality/testing-strategy.md) | Mock-first, multi-level testing |
-| [Coding Restrictions](docs/quality/coding-restriction.md) | Agent scope, budgets, gates, forbidden patterns |
-| [Phase 0/12 Release Evidence](docs/quality/phase-12-performance-baseline.md) | Benchmarks, binaries, memory, coverage, reproduction |
-| [0.1.0 Compatibility Migration](docs/migrations/phase-12-compatibility-release.md) | API, runtime, protocol, endpoint, config, and session migration |
-| [Roadmap](docs/vision/roadmap.md) | Implementation phases and milestones |
-| [Future Directions](docs/vision/future-directions.md) | Self-improving scheduler, negotiation, CRDT, recursive agents |
-| [Documentation Index](docs/INDEX.md) | Machine-parseable manifest of every doc |
-| [ADR-0001](docs/adr/0001-event-driven-runtime.md) | Event-driven architecture |
-| [ADR-0002](docs/adr/0002-actor-model.md) | Actor model for agents |
-| [ADR-0003](docs/adr/0003-semantic-locking.md) | Semantic locking over file-level locking (deferred) |
-| [ADR-0004](docs/adr/0004-conversational-agent.md) | Conversational agent with tool use |
-| [ADR-0005](docs/adr/0005-daemon-owned-agent-loop.md) | Daemon-owned agent loop and tool execution |
-
-</details>
+Good first pages: [Vision](docs/vision/vision.md),
+[Architecture](docs/architecture/architecture.md),
+[Interaction Model](docs/agents/interaction-model.md),
+[Configuration](docs/architecture/configuration.md),
+[Security Model](docs/core/security-model.md), and the
+[Roadmap](docs/vision/roadmap.md).
 
 ## Contributing
 

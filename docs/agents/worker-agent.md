@@ -9,7 +9,7 @@ last_updated: 2026-09-29
 
 # Worker Agent
 
-Status: **Current file-scoped worker/coordinator behavior** as of 2026-11-05.
+Status: **Current — file-scoped worker/coordinator behavior** as of 2026-11-05.
 
 ## Current Implementation
 
