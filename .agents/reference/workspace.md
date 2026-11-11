@@ -24,9 +24,9 @@ Layering between them: [architecture rules](../rules/architecture.md); details: 
 
 | Path | Holds |
 |---|---|
-| `docs/` | architecture source of truth — start at [`docs/INDEX.md`](../../docs/INDEX.md); `docs/generated/` is script output |
-| `dev/` | trackers: `tasks.md`, `status.md`, `progress.md`, and [`gaps.md`](../../dev/gaps.md) (what docs claim vs. what exists) |
-| `scripts/` | CI checks (dependency boundaries, generated graph, Markdown links) and manual helpers |
+| `docs/` | architecture source of truth — start at [`docs/INDEX.md`](../../docs/INDEX.md), whose page tables are generated; `docs/generated/` is script output |
+| `dev/` | trackers: `now.md` (the active Initiative), `tasks.md`, and [`gaps.md`](../../dev/gaps.md) (what exists per component) |
+| `scripts/` | CI checks (dependency boundaries, generated graph, Markdown links, docs pages and index, agent files) and manual helpers |
 | `.agents/` | agent rules, skills, references, and plans ([map](../README.md)) |
 | `.github/workflows/` | `rust.yml` (Linux CI gate) and `macos-binaries.yml` (release binaries) |
 | `rust-toolchain.toml` | the stable toolchain |

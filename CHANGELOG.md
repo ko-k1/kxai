@@ -3,6 +3,12 @@
 ## [Unreleased]
 
 ### Removed
+- **`dev/status.md` and `dev/progress.md`**: both restated facts other files own (component state,
+  product phases, packages, commands, test counts) and had drifted from them, e.g. "No rate
+  limiting" beside a ledger row for the built connection bounds. Component state is in
+  `dev/gaps.md`, phases in the roadmap, and each page's label in the generated documentation index.
+  The hand-written per-page blocks of `docs/INDEX.md` (`concepts`, `depends_on`, `referenced_by`)
+  and the README's document table are gone for the same reason.
 - **0.1.0 discovery aliases**: `koteli_client::discovery::{default_daemon_info, daemon_port_path,
   read_port_file}`, deprecated in 0.1.0, its migration release. Use `default_daemon_endpoint`,
   `daemon_endpoint_path`, and `read_endpoint_file`

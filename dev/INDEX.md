@@ -1,7 +1,7 @@
 ---
 title: Dev Index
 description: AI-friendly manifest of all tracking files in dev/. Machine-parseable metadata.
-last_updated: 2026-11-05
+last_updated: 2026-11-11
 ---
 
 # Dev Index
@@ -12,13 +12,13 @@ last_updated: 2026-11-05
 |------|---------|--------------------|
 | now.md | The single active Initiative and its slice queue, or `None` | you need to know what to work on |
 | tasks.md | Task execution: `Active` (the Initiative's tasks), `Backlog`, `Completed`, `Cancelled` | you need a task's detail or history |
-| status.md | Live project snapshot: build state, known gaps, consumer app status | starting a new session after a gap |
-| progress.md | Per-component completion tracking by work stream | checking delivery status of a specific component |
-| gaps.md | Implementation reality per component in four classes: Design, Not Yet Documented, Partial, Done | you're reading aspirational docs and need reality check, or ranking candidates |
+| gaps.md | Implementation reality per component in four classes: Design, Not Yet Documented, Partial, Done | you need to know what exists, or are ranking candidates |
 
 ## How they relate
 
-One owner per fact ([agent development flow](../docs/quality/agent-development-flow.md#tracker-ownership)): `now.md` is the current focus and queue, `gaps.md` is implementation reality (not a work queue), `tasks.md` is task execution and history, and `progress.md` and `status.md` are broader snapshots. A Slice in `now.md` names its task in `tasks.md`; finishing it updates its row in `gaps.md`. `python scripts/check_agent_files.py` checks these links between them.
+One owner per fact ([agent development flow](../docs/quality/agent-development-flow.md#tracker-ownership)): `now.md` is the current focus and queue, `gaps.md` is implementation reality (not a work queue), and `tasks.md` is task execution and history. A Slice in `now.md` names its task in `tasks.md`; finishing it updates its row in `gaps.md`. `python scripts/check_agent_files.py` checks these links between them.
+
+Nothing here restates a fact another file owns ([one owner per fact](../docs/document-manifest.md#one-owner-per-fact)). How much of a page is built is that page's `Status` line, listed for every page in the [documentation index](../docs/INDEX.md); product phases are in the [roadmap](../docs/vision/roadmap.md); packages and commands are in the [workspace](../.agents/reference/workspace.md) and [commands](../.agents/reference/commands.md) references; build and test results are the gate's output. `python scripts/check_docs.py` holds each `gaps.md` section against the `Status` label of the pages it names.
 
 ## Conventions
 
