@@ -36,7 +36,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | The adaptive orchestration page holds a design for one commit per split task: today's behavior with code citations, at least three options with trade-offs, unknowns, and a recommended build slice with observable acceptance. | T-099 | done |
-| S2 | A scratch daemon where an implementer's sub-task passes and the parent then fails validation on its own file: the project's files are unchanged, the journal has no `CommitAccepted` for the sub-task, and the report says nothing landed; with a passing parent, both files land in one commit. | to create | pending |
+| S2 | A scratch daemon where an implementer's sub-task passes and the parent then fails validation on its own file: the project's files are unchanged, the journal has no `CommitAccepted` for the sub-task, and the report says nothing landed; with a passing parent, both files land in one commit. | T-100 | done |
 | S3 | Coordinator steps land as one commit: a split task whose later step fails leaves the project unchanged. | to create | pending |
 
 ## Last closed
