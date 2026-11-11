@@ -249,8 +249,8 @@ not model quality. Run it with
 ## Statistics over recorded tasks (design)
 
 **Accepted by the user 2026-11-11 (I-015, "approve all": the
-recommendations below were accepted with the Initiative); not built
-yet.** `koteli-cli task stats` summarizes the tasks the daemon keeps for a
+recommendations below were accepted with the Initiative); built by I-015
+S2.** Where Evidence describes the code, it describes it before S2. `koteli-cli task stats` summarizes the tasks the daemon keeps for a
 project, so the [evaluation](#evaluation) numbers come from real
 delegations, not only the offline benchmark. Two waiting decisions read
 these numbers: ordered plan steps ([S6](execution-runtime.md#delivery-slices),

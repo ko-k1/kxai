@@ -28,6 +28,12 @@ None.
 
 ### I-015 Statistics over recorded tasks (active)
 
+#### T-107: I-015 S2 — `koteli-cli task stats`
+- **Status**: ✅ done | **Priority**: high | **Area**: protocol/cli/docs
+- **Desc**: `koteli_protocol::TaskStats::from_tasks` and `lines()` compute statistics over `task.list`; `koteli-cli task stats` prints them as text or JSON, `No tasks.` when empty.
+- **Acceptance passed** (2026-11-11): unit tests over a fixture with a single-file task, a split task with a coupled step, a re-planned split task, a parent that failed after a sub-task merged, and a task rejected once then committed assert each count and line; the CLI test covers text, JSON, empty, and an unavailable daemon; each was seen failing against a deliberately broken implementation.
+  Seen live: a scratch daemon ran `TARGETS: src/a.rs` and `TARGETS: src/a.rs src/b.rs src/c.rs`; `task stats` printed `Tasks: 5 (2 top-level, 3 sub-tasks); 5 Merged`, `Modes: 1 single, 1 small-multi-agent`, and `Split tasks: 1 coordinators, 3 steps (most 3), …`. After a daemon restart it printed `Modes: 2 plan not kept (from before a daemon restart)` and no split tasks: the split numbers cover only tasks since the last start.
+
 #### T-106: I-015 S1 — design statistics over recorded tasks
 - **Status**: ✅ done | **Priority**: high | **Area**: docs
 - **Desc**: in the adaptive orchestration page's evaluation section, design `koteli-cli task stats`: what task records, the usage log, and `task.list` hold today with code citations; what is missing; the numbers ordered plan steps (S6) and the staged-work decision need; options (CLI over `task.list`; a daemon RPC; an offline record reader), constraints, unknowns, and a recommended build slice with observable acceptance; the gaps row. No production code.

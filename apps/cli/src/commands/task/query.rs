@@ -16,6 +16,21 @@ pub(super) async fn list_tasks(
     }
 }
 
+/// Statistics over the tasks the daemon serving this project lists
+/// ([design](../../../../../docs/core/adaptive-orchestration.md#statistics-over-recorded-tasks-design)).
+pub(super) async fn task_stats(
+    gateway: &mut impl TaskGateway,
+    output: OutputFormat,
+) -> CliResult<String> {
+    let tasks = gateway.list_tasks().await?;
+    let stats = koteli_protocol::TaskStats::from_tasks(&tasks);
+    match output {
+        OutputFormat::Text if tasks.is_empty() => Ok("No tasks.\n".into()),
+        OutputFormat::Text => Ok(stats.lines().into_iter().map(|line| line + "\n").collect()),
+        OutputFormat::Json => format::render_json(&stats),
+    }
+}
+
 fn render_task_list(tasks: Vec<TaskSummary>) -> CliResult<String> {
     if tasks.is_empty() {
         return Ok("No tasks.\n".into());
@@ -427,6 +442,34 @@ mod tests {
                 gateway.retry_as
             )
         );
+    }
+
+    #[tokio::test]
+    async fn task_stats_counts_the_listed_tasks_as_text_and_json() {
+        let task_id = TaskId::new();
+        let mut gateway = fake_gateway(task_id);
+
+        let text = task_stats(&mut gateway, OutputFormat::Text).await.unwrap();
+        let json = task_stats(&mut gateway, OutputFormat::Json).await.unwrap();
+
+        assert!(
+            text.starts_with("Tasks: 1 (1 top-level, 0 sub-tasks); 1 Running\n"),
+            "{text}"
+        );
+        assert!(text.contains("\nCost: "), "{text}");
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["tasks"], 1);
+        assert_eq!(value["by_state"]["Running"], 1);
+
+        gateway.tasks.clear();
+        assert_eq!(
+            task_stats(&mut gateway, OutputFormat::Text).await.unwrap(),
+            "No tasks.\n"
+        );
+        assert!(matches!(
+            task_stats(&mut FailingTaskGateway, OutputFormat::Text).await,
+            Err(CliError::Unavailable(_))
+        ));
     }
 
     #[tokio::test]

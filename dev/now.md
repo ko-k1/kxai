@@ -36,7 +36,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | The adaptive orchestration page's evaluation section holds a design for statistics over recorded tasks: today's records with code citations, the numbers S6 and the staged-work decision need, at least three options with trade-offs, unknowns, and a recommended build slice with observable acceptance. | T-106 | done |
-| S2 | Unit tests compute `TaskStats` for a fixture with a single-file task, a split task with a coupled step, a re-planned split task, a parent that failed after a sub-task merged, and a task rejected once then committed, asserting each count, seen failing first. Live: a scratch daemon runs a single-file and a split delegation against the stub, and `koteli-cli task stats` counts them. | to create | pending |
+| S2 | Unit tests compute `TaskStats` for a fixture with a single-file task, a split task with a coupled step, a re-planned split task, a parent that failed after a sub-task merged, and a task rejected once then committed, asserting each count, seen failing first. Live: a scratch daemon runs a single-file and a split delegation against the stub, and `koteli-cli task stats` counts them. | T-107 | done |
 
 ## Last closed
 

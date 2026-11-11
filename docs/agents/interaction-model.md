@@ -146,7 +146,7 @@ Scripted and interactive use:
 Task Management (tasks come from agents; `task create` was removed):
   koteli-cli task list | koteli-cli task status <task-id>
   koteli-cli task cancel <task-id> | koteli-cli task retry <task-id> [--fresh]
-  koteli-cli task cost
+  koteli-cli task cost | koteli-cli task stats
 
 Agent Management:
   koteli-cli agent list | koteli-cli agent kill <agent-id>
@@ -201,9 +201,14 @@ and `audit` emit NDJSON. Interactive `chat`/`start` reject JSON. Exits: `0` succ
 `1` internal, `2` invalid input, `3` unavailable, `4` unsupported,
 `5` operation failed.
 
-The task commands (`task list`, `status`, `cancel`, `retry`) talk to the
+The task commands (`task list`, `status`, `cancel`, `retry`, `stats`) talk to the
 daemon serving the current directory (`DaemonGateway`) and exit `3` when none
-answers; `task cost` reads the project's usage log and needs no daemon. A
+answers; `task stats` sums what `task list` holds
+([statistics over recorded tasks](../core/adaptive-orchestration.md#statistics-over-recorded-tasks-design)):
+modes, attempts and why they failed, split tasks and re-plans, parents that
+failed after a sub-task passed, time, and cost, as text or JSON. Plans are
+not kept across a daemon restart, so it counts those tasks as `plan not
+kept`; `task cost` reads the project's usage log and needs no daemon. A
 daemon restart keeps its tasks: the next start lists an unfinished one as
 failed, interrupted, and `task retry` runs it again
 ([task records](../core/execution-runtime.md#task-records-and-restart)).
