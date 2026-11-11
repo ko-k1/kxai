@@ -26,6 +26,14 @@ None.
 
 ## Completed
 
+### I-014 Audit a file tool's link escape (active)
+
+#### T-104: I-014 S1 — design recording a file tool's link escape
+- **Status**: ✅ done | **Priority**: high | **Area**: docs
+- **Desc**: in the security model page, design how a file tool learns, as typed data, that the repository refused its path because it leaves the project through a link, so it records a `project_path` denial: today's path flow with code citations; options (a typed `RepoError` variant; a repository port method checking an agent path; a core-level path-policy port the tool resolves through), constraints, unknowns, and a recommended build slice with observable acceptance; update the audit trail gaps row. No production code.
+- **Acceptance passed** (2026-11-11): the [design](../docs/core/security-model.md#recording-a-file-tools-link-refusal-design) holds evidence with code citations, four options, a recommended build slice with observable acceptance, constraints, unknowns, and open decisions; `python scripts/check_markdown_links.py` passes.
+  Seen in a throwaway unit test (reverted): `WorkingTreeRepository` read `link/secret` and wrote `link/planted` through a link to outside its root.
+
 ### I-013 Recover an interrupted commit (closed 2026-11-11, feedback: approved)
 
 #### T-103: I-013 S2 — recover an interrupted commit at daemon start
