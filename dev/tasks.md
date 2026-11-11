@@ -28,6 +28,12 @@ None.
 
 ### I-012 One commit per split task (open)
 
+#### T-100: I-012 S2 — implementer sub-tasks land with their parent's commit
+- **Status**: ✅ done | **Priority**: high | **Area**: core/infrastructure/agents/application/docs
+- **Desc**: a `spawn_subtask` child's validated change is staged into its parent's overlay and change list instead of committed; the parent's single commit lands both; a failed parent lands nothing; the report stops listing staged children as committed. Plan: `.agents/plans/2026-11-11-split-task-one-commit.md`.
+- **Acceptance passed** (2026-11-11, live against the stub model with real cargo validation; gate passed): a scratch daemon where an implementer's sub-task passes and the parent then fails validation on its own file: the project's files are unchanged, the journal has no `CommitAccepted` for the sub-task, and the report says nothing landed; with a passing parent, both files land in one commit.
+  Seen live: with a broken `src/b.rs` the sub-task merged with `Staged` passed, the parent failed `TypeCheck`, `git status` stayed clean, the journal held no `CommitAccepted`, and the report said the staged changes were discarded; with a valid one both files changed under one `CommitAccepted` and the report said `VERIFIED`.
+
 #### T-099: I-012 S1 — design one commit per split task
 - **Status**: ✅ done | **Priority**: high | **Area**: docs
 - **Desc**: in the adaptive orchestration page, design landing a parent's change and its sub-tasks' as one commit: today's behavior with code citations, options (children commit into the parent's overlay; children stage and the parent commits; per-child commits rolled back on parent failure), constraints, unknowns, and a recommended build slice with observable acceptance; update the AO4 gaps row. No production code.

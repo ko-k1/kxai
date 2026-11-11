@@ -11,6 +11,8 @@ use koteli_core::model::SamplingBackend;
 use koteli_core::repository::{Repository, WorkspaceRepository};
 use koteli_core::tool::{ChatMessage, Tool};
 use koteli_core::tool_loop::{TokenMeter, ToolLoopConfig};
+
+use super::StagedWrites;
 use koteli_shared::error::RepoError;
 use koteli_shared::id::AgentId;
 use koteli_shared::task::{ContextKind, Scope, Task};
@@ -64,6 +66,7 @@ pub struct CodeWorkerInput {
     /// interrupted one.
     after_stale_reads: bool,
     pinned_reads: Option<Arc<WorkspaceRepository>>,
+    staged_writes: Option<Arc<StagedWrites>>,
 }
 
 /// Where a worker saves its checkpoint after each completed turn.
@@ -96,7 +99,16 @@ impl CodeWorkerInput {
             resume: None,
             after_stale_reads: false,
             pinned_reads: None,
+            staged_writes: None,
         }
+    }
+
+    /// Take the sub-task changes `writes` receives into the worker's change
+    /// list after each `spawn_subtask` call, so they land with its commit
+    /// and are saved with its checkpoint (I-012).
+    pub fn with_staged_writes(mut self, writes: Arc<StagedWrites>) -> Self {
+        self.staged_writes = Some(writes);
+        self
     }
 
     /// Advance `overlay`, the worker's private overlay beneath its
@@ -220,6 +232,8 @@ pub struct WorkerContext {
     pub(super) resumed: Option<Resumed>,
     /// The overlay whose pinned versions advance before each model turn.
     pub(super) pinned_reads: Option<Arc<WorkspaceRepository>>,
+    /// Sub-task changes staged for the worker's change list.
+    pub(super) staged_writes: Option<Arc<StagedWrites>>,
 }
 
 /// The parts of a checkpoint a resumed worker carries on with.
@@ -300,6 +314,7 @@ impl WorkerContext {
             checkpoints: input.checkpoints,
             resumed,
             pinned_reads: input.pinned_reads,
+            staged_writes: input.staged_writes,
         })
     }
 }

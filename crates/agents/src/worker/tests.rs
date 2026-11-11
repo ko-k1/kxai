@@ -1992,3 +1992,82 @@ async fn a_resumed_worker_that_fails_at_once_keeps_its_checkpoint() {
     assert_eq!(kept.files[0].content, "pub fn new() {}");
     assert_eq!(kept.messages[0].content, "the earlier prompt");
 }
+
+/// Stands in for `spawn_subtask`: stages a sub-task's new `src/child.rs`
+/// as the real tool does once the child merged.
+struct StagesAChild(Arc<super::StagedWrites>);
+
+#[async_trait]
+impl koteli_core::tool::Tool for StagesAChild {
+    fn def(&self) -> koteli_core::tool::ToolDef {
+        koteli_core::tool::ToolDef {
+            name: "spawn_subtask".into(),
+            description: "test".into(),
+            input_schema: json!({"type": "object"}),
+            is_destructive: true,
+        }
+    }
+
+    async fn call(&self, _: serde_json::Value) -> koteli_core::tool::ToolResult {
+        self.0.push(vec![koteli_shared::event::FileChange {
+            path: "src/child.rs".into(),
+            old_hash: None,
+            new_content: b"pub fn child() {}\n".to_vec(),
+            change_type: ChangeType::Create,
+        }]);
+        koteli_core::tool::ToolResult::Text("sub-task merged; staged".into())
+    }
+}
+
+/// The files a worker that calls `spawn_subtask` once proposes, with or
+/// without taking the staged writes into its change list.
+async fn changes_after_a_staged_sub_task(takes_staged: bool) -> Vec<String> {
+    let repo = Arc::new(TestRepository::new());
+    let task = task("src/");
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response(
+            "handing off",
+            5,
+            vec![tool_call(
+                "spawn_subtask",
+                json!({"description": "x", "targets": ["src/child.rs"]}),
+            )],
+        ),
+        response("done", 3, vec![]),
+    ]));
+    let agent_id = AgentId::new();
+    let repository: Arc<dyn Repository> = repo;
+    let writes = Arc::new(super::StagedWrites::default());
+    let mut tools = code_repository_tools(repository.clone(), true, task.writable_paths());
+    tools.push(Arc::new(StagesAChild(writes.clone())));
+    let model = CodeModelContext::new(
+        backend,
+        "test-model".into(),
+        build_code_system_prompt(&task.target_paths()),
+        None,
+    );
+    let mut input = CodeWorkerInput::new(task, agent_id, repository, tools, model);
+    if takes_staged {
+        input = input.with_staged_writes(writes);
+    }
+    let agent = CodeBehaviorFactory::default().create(input).await.unwrap();
+    let output = agent
+        .execute(&mut Mailbox::new(agent_id), &EventBus::new())
+        .await
+        .unwrap();
+    output
+        .changes
+        .into_iter()
+        .map(|change| change.path)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_worker_proposes_a_staged_sub_task_change_with_its_own() {
+    assert_eq!(
+        changes_after_a_staged_sub_task(true).await,
+        vec!["src/child.rs".to_owned()]
+    );
+    // Without the queue the staged change never reaches its commit.
+    assert!(changes_after_a_staged_sub_task(false).await.is_empty());
+}

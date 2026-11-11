@@ -7,6 +7,7 @@ use koteli_core::completion_gate::{
 };
 use koteli_core::message::WaitClock;
 use koteli_core::repository::{FileRead, Repository, content_hash, enforce_task_scope};
+use koteli_core::staging::{STAGED_CHECK, StagingRegistry};
 use koteli_core::task_risk::assess_changes;
 use koteli_core::validation::{
     CheckRun, ValidationPipeline, ValidationResult, ValidationStatus, WorkspaceView,
@@ -36,6 +37,9 @@ pub struct TransactionalWorkflowDriver {
     commit_lock: Arc<Mutex<()>>,
     /// Asked before a high-risk change below `VERIFIED` commits.
     completion: Arc<dyn CompletionGate>,
+    /// Sub-tasks whose accepted change goes to their parent, not the
+    /// project (I-012).
+    staging: Option<Arc<StagingRegistry>>,
 }
 
 impl TransactionalWorkflowDriver {
@@ -47,6 +51,7 @@ impl TransactionalWorkflowDriver {
             commit_gate: Arc::new(RwLock::new(false)),
             commit_lock: Arc::new(Mutex::new(())),
             completion: Arc::new(RefuseAll),
+            staging: None,
         }
     }
 
@@ -62,6 +67,7 @@ impl TransactionalWorkflowDriver {
             commit_gate: Arc::new(RwLock::new(false)),
             commit_lock: Arc::new(Mutex::new(())),
             completion: Arc::new(RefuseAll),
+            staging: None,
         }
     }
 
@@ -71,6 +77,13 @@ impl TransactionalWorkflowDriver {
     /// the system could not verify must not merge on an agent's word.
     pub fn with_gate(mut self, gate: Arc<dyn CompletionGate>) -> Self {
         self.completion = gate;
+        self
+    }
+
+    /// Stage, rather than commit, the accepted change of each task
+    /// `registry` expects (I-012).
+    pub fn with_staging(mut self, registry: Arc<StagingRegistry>) -> Self {
+        self.staging = Some(registry);
         self
     }
 
@@ -205,6 +218,24 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         }
 
         let changes = workspace.changes().to_vec();
+        // WHY after every check, the review, and the gate: a staged change
+        // is one its parent may land without checking it again on its own;
+        // the parent's checks then cover it with the parent's files.
+        if let Some(staging) = &self.staging
+            && staging.stage(task.id, changes.clone())
+        {
+            tracing::info!(task = %task.id, files = changes.len(), "change staged for the parent task");
+            checks.push(ValidationResult {
+                check_name: STAGED_CHECK.into(),
+                status: ValidationStatus::Passed,
+                is_hard: false,
+                message: Some(
+                    "staged in the parent task's work; it lands with the parent's commit".into(),
+                ),
+                run: None,
+            });
+            return Ok(WorkflowResult::Staged { checks });
+        }
         let proposal_id = ProposalId::new();
         let proposal = ChangeProposal {
             id: proposal_id,
@@ -542,6 +573,139 @@ mod tests {
         assert_eq!(
             repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
             b"content"
+        );
+    }
+
+    /// Fails a hard check, as a type error would.
+    struct FailingValidation;
+
+    #[async_trait]
+    impl ValidationPipeline for FailingValidation {
+        async fn validate(
+            &self,
+            workspace: &WorkspaceView,
+            _task: &Task,
+            _waits: &WaitClock,
+        ) -> Result<ValidationReport, SystemError> {
+            Ok(ValidationReport {
+                results: vec![ValidationResult::failed("TypeCheck", true, "type error")],
+                validated_hashes: workspace.expected_hashes().clone(),
+            })
+        }
+    }
+
+    async fn staged_fixture() -> (Arc<InMemoryRepository>, FileChange) {
+        let repo = Arc::new(InMemoryRepository::new());
+        repo.write_file(Path::new("src/lib.rs"), b"before")
+            .await
+            .unwrap();
+        let change = FileChange {
+            path: "src/lib.rs".into(),
+            old_hash: Some(content_hash(b"before")),
+            new_content: b"from the sub-task".to_vec(),
+            change_type: ChangeType::Modify,
+        };
+        (repo, change)
+    }
+
+    #[tokio::test]
+    async fn an_expected_sub_task_change_is_staged_and_the_project_is_unchanged() {
+        let (repo, change) = staged_fixture().await;
+        let staging = Arc::new(koteli_core::staging::StagingRegistry::default());
+        let child = task();
+        staging.expect(child.id);
+        let driver =
+            TransactionalWorkflowDriver::new(repo.clone(), Arc::new(BaselineValidationPipeline))
+                .with_staging(staging.clone());
+
+        let result = driver
+            .complete_task(
+                &child,
+                AgentId::new(),
+                SnapshotId::new(),
+                vec![change.clone()].into(),
+                "reason".into(),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+
+        let WorkflowResult::Staged { checks } = result else {
+            panic!("an expected sub-task stages: {result:?}");
+        };
+        let staged = checks.last().unwrap();
+        assert_eq!(staged.check_name, koteli_core::staging::STAGED_CHECK);
+        assert_eq!(staged.status, ValidationStatus::Passed);
+        assert!(!staged.is_hard);
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            b"before"
+        );
+        let taken = staging.take(child.id).expect("the staged change");
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].new_content, change.new_content);
+        assert_eq!(taken[0].old_hash, change.old_hash);
+    }
+
+    #[tokio::test]
+    async fn a_task_nobody_expects_commits_with_staging_on() {
+        let (repo, change) = staged_fixture().await;
+        let staging = Arc::new(koteli_core::staging::StagingRegistry::default());
+        let driver =
+            TransactionalWorkflowDriver::new(repo.clone(), Arc::new(BaselineValidationPipeline))
+                .with_staging(staging);
+
+        let result = driver
+            .complete_task(
+                &task(),
+                AgentId::new(),
+                SnapshotId::new(),
+                vec![change].into(),
+                "reason".into(),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+
+        assert!(
+            matches!(result, WorkflowResult::Committed { .. }),
+            "{result:?}"
+        );
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            b"from the sub-task"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_expected_sub_task_that_fails_a_check_stages_nothing() {
+        let (repo, change) = staged_fixture().await;
+        let staging = Arc::new(koteli_core::staging::StagingRegistry::default());
+        let child = task();
+        staging.expect(child.id);
+        let driver = TransactionalWorkflowDriver::new(repo.clone(), Arc::new(FailingValidation))
+            .with_staging(staging.clone());
+
+        let result = driver
+            .complete_task(
+                &child,
+                AgentId::new(),
+                SnapshotId::new(),
+                vec![change].into(),
+                "reason".into(),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+
+        assert!(
+            matches!(result, WorkflowResult::ValidationFailed { .. }),
+            "{result:?}"
+        );
+        assert!(staging.take(child.id).is_none());
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            b"before"
         );
     }
 
@@ -1126,7 +1290,9 @@ mod tests {
                     .collect(),
                 *is_fatal,
             ),
-            WorkflowResult::Committed { .. } => panic!("committed: {result:?}"),
+            WorkflowResult::Committed { .. } | WorkflowResult::Staged { .. } => {
+                panic!("accepted: {result:?}")
+            }
         }
     }
 

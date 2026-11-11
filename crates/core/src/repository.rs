@@ -348,6 +348,40 @@ impl WorkspaceRepository {
         Ok(())
     }
 
+    /// Put a sub-task's validated `changes` in this overlay, each based on
+    /// the version the sub-task changed (I-012).
+    ///
+    /// WHY its hash, not the base's now: the sub-task's checks ran on the
+    /// version it read; if the project moved on since, this overlay's
+    /// commit must conflict rather than land the sub-task's edit over a
+    /// version nobody checked.
+    pub fn stage(&self, changes: &[FileChange]) -> Result<(), RepoError> {
+        let mut paths = Vec::with_capacity(changes.len());
+        for change in changes {
+            paths.push(validate_workspace_path(Path::new(&change.path))?);
+        }
+        let mut files = self.files.write().map_err(workspace_lock("stage files"))?;
+        let mut tombstones = self
+            .tombstones
+            .write()
+            .map_err(workspace_lock("stage tombstones"))?;
+        let mut originals = self
+            .originals
+            .write()
+            .map_err(workspace_lock("stage originals"))?;
+        for (path, change) in paths.into_iter().zip(changes) {
+            originals.insert(path.clone(), change.old_hash.clone());
+            if change.change_type == ChangeType::Delete {
+                files.remove(&path);
+                tombstones.insert(path);
+            } else {
+                tombstones.remove(&path);
+                files.insert(path, change.new_content.clone());
+            }
+        }
+        Ok(())
+    }
+
     /// Return staged create, modify, and delete operations with the
     /// optimistic hash of the base version each change is based on.
     pub fn pending_changes(&self) -> Result<Vec<FileChange>, RepoError> {

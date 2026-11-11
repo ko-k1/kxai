@@ -31,7 +31,7 @@ pub use context::{CodeModelContext, CodeWorkerBuildError, CodeWorkerInput};
 pub use dispute::DisputeReview;
 pub use factory::CodeBehaviorFactory;
 pub use prompt::{build_code_system_prompt, build_generic_system_prompt, is_code_target};
-pub use spawn::{ChildSpend, SpawnSubtask};
+pub use spawn::{ChildSpend, SpawnSubtask, StagedWrites};
 
 /// File-scoped code behavior with a complete immutable execution context.
 pub struct CodeWorkerAgent {
@@ -126,7 +126,8 @@ impl AgentBehavior for CodeWorkerAgent {
             WorkerLoopObserver::new(agent_id, task.id, bus.clone(), tracker, steering)
                 .with_checkpoints(self.context.checkpoints.clone(), turns, earlier_tokens)
                 .with_usage(mailbox.usage(), self.context.model_name.clone())
-                .with_pinned_reads(self.context.pinned_reads.clone());
+                .with_pinned_reads(self.context.pinned_reads.clone())
+                .with_staged_writes(self.context.staged_writes.clone());
         let prompts: Vec<String> = conversation
             .messages
             .iter()

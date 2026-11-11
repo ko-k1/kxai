@@ -469,14 +469,22 @@ not model quality. Run it with
   parent's attempt: cancelling the parent, and any attempt that ends
   without a commit (an agent error, a timeout, a failed validation, a
   retry, an exhausted retry budget), cancels its unfinished children and
-  theirs. A child that already merged keeps its commit, so the delegation
-  report of a task that did not merge names the files its sub-tasks
-  committed (`Committed by sub-tasks: …; nothing else of this task
-  landed.`). The report reads every descendant through `Task.parent`, so a
-  sub-agent's own children count too. Not covered: subtracting the tokens
-  the parent has already spent from what its children may take, and
-  landing a parent's change and its children's as one commit (children
-  commit to the base repository on their own).
+  theirs. A sub-agent's change does not commit on its own (I-012 S2,
+  [one commit per split task](#one-commit-per-split-task-design)): once it
+  passes every check, the review, and the completion gate, the workflow
+  stages it (`koteli_core::staging::StagingRegistry`) and `spawn_subtask`
+  writes it into the parent's overlay and change list, based on the
+  versions the sub-agent changed. The sub-task ends `Merged` with a passed
+  soft `Staged` check, publishes no `CommitAccepted`, and sends no
+  stale-read notice; the parent's one commit lands both changes, validated
+  and reviewed together, and a parent that fails lands neither, so its
+  report says the staged changes were discarded. A coordinator's step
+  still commits on its own, so the report of a task that did not merge
+  names the files its steps committed (`Committed by sub-tasks: …;
+  nothing else of this task landed.`). The report reads every descendant
+  through `Task.parent`, so a sub-agent's own children count too. Not
+  covered: subtracting the tokens the parent has already spent from what
+  its children may take, and one commit for a coordinator's steps.
 - **Messages** — agents exchange no messages; a chat delegates through
   `run_coding_task` and receives the outcome. Humans steer workers with
   `agent.steer`.
@@ -637,7 +645,7 @@ not model quality. Run it with
 
 ## One commit per split task (design)
 
-**Proposed 2026-11-11 (I-012 S1); not built.** A delegated task that
+**Accepted by the user 2026-11-11 (I-012 S1), with the three recommended decisions; built for implementer sub-tasks by I-012 S2, not yet for coordinator steps.** A delegated task that
 splits lands all at once or not at all: no sub-task's change reaches the
 project unless the task it belongs to commits. Today the authority
 protocol leaves this out ([What exists today](#what-exists-today):
@@ -753,7 +761,7 @@ one commit.
   edits; that is a separate defect today, and B neither fixes nor worsens
   it.
 
-### Decisions to make
+### Decisions (accepted 2026-11-11)
 
 1. Option B for implementer sub-tasks first, coordinator steps in a
    later slice (recommended), or A, or both kinds at once.

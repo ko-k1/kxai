@@ -544,6 +544,70 @@ async fn only_a_provider_failure_is_resumed() {
     assert!(!text.contains("Resumed by the system"), "{text}");
 }
 
+/// I-012: an implementer's sub-task staged its change in the implementer's
+/// work, so when the implementer fails nothing of it landed.
+#[tokio::test]
+async fn a_failed_task_whose_merged_sub_task_was_staged_says_nothing_landed() {
+    let staged = TaskId::new();
+    let running = TaskReading {
+        state: TaskState::Running,
+        agents: vec![AgentId::new()],
+        children: Vec::new(),
+        checks: Vec::new(),
+    };
+    let finished = TaskReading {
+        state: TaskState::Failed,
+        agents: Vec::new(),
+        children: vec![ChildReading {
+            id: staged,
+            targets: vec!["src/a.rs".into()],
+            state: TaskState::Merged,
+            checks: vec![
+                check("TypeCheck", ValidationStatus::Passed, None),
+                check(
+                    koteli_core::staging::STAGED_CHECK,
+                    ValidationStatus::Passed,
+                    Some("staged in the parent task's work"),
+                ),
+            ],
+        }],
+        checks: vec![check(
+            "TypeCheck",
+            ValidationStatus::Failed,
+            Some("b: type error"),
+        )],
+    };
+    let harness = harness(vec![running, finished], move |task_id| {
+        vec![(
+            Event::TaskFailed(
+                task_id,
+                SystemError::Task(TaskError::ValidationFailed {
+                    reasons: vec!["b: type error".into()],
+                    is_fatal: true,
+                }),
+            ),
+            None,
+        )]
+    });
+
+    let result = harness
+        .tool
+        .call(call_args(json!(["src/a.rs", "src/b.rs"])))
+        .await;
+
+    let ToolResult::Error(text) = result else {
+        panic!("a failed task is an error: {result:?}");
+    };
+    assert!(!text.contains("Committed by sub-tasks"), "{text}");
+    assert!(
+        text.contains(
+            "Sub-tasks' changes were staged in this task's work and discarded with it, \
+             so nothing was committed."
+        ),
+        "{text}"
+    );
+}
+
 #[tokio::test]
 async fn a_failed_split_task_names_the_sub_tasks_that_merged_with_all_their_targets() {
     let (merged, failed) = (TaskId::new(), TaskId::new());

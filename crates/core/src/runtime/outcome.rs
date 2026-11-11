@@ -141,7 +141,10 @@ impl Runtime {
             } => {
                 self.committing_tasks.remove(&task_id);
                 let checks = match &result {
-                    Ok(WorkflowResult::Committed { checks, .. }) => checks.clone(),
+                    Ok(
+                        WorkflowResult::Committed { checks, .. }
+                        | WorkflowResult::Staged { checks },
+                    ) => checks.clone(),
                     Ok(WorkflowResult::ValidationFailed { results, .. }) => results.clone(),
                     Err(_) => Vec::new(),
                 };
@@ -151,6 +154,10 @@ impl Runtime {
                         self.record_checks(task_id, checks).await;
                         self.handle_committed(task_id, agent_id, commit, &changed)
                             .await
+                    }
+                    Ok(WorkflowResult::Staged { checks }) => {
+                        self.record_checks(task_id, checks).await;
+                        self.handle_staged(task_id, agent_id).await
                     }
                     Ok(WorkflowResult::ValidationFailed {
                         results,
@@ -415,13 +422,7 @@ impl Runtime {
         commit_id: CommitId,
         changed: &[ChangedFile],
     ) -> Result<(), SystemError> {
-        self.transition_task(task_id, TaskState::Passed).await?;
-        self.transition_task(task_id, TaskState::Merged).await?;
-        self.end_attempt(task_id, AttemptOutcome::Committed).await;
-        self.scheduler.write().await.complete_task(task_id);
-        self.retry_counts.write().await.remove(&task_id);
-        self.task_started_at.remove(&task_id);
-        self.remove_agents_for_task(task_id).await;
+        self.merge_task(task_id).await?;
 
         self.publish_event(
             Event::CommitAccepted {
@@ -438,6 +439,37 @@ impl Runtime {
             .await;
         self.resume_parent_after(task_id).await;
         self.release_dependents(task_id).await
+    }
+
+    /// `task_id`'s change was staged for the task that started it: the task
+    /// is merged as a committed one is, but nothing reached the project.
+    ///
+    /// WHY no `CommitAccepted` and no stale-read notices: no file changed
+    /// for anyone else; the parent's own commit announces both when the
+    /// change lands (I-012).
+    async fn handle_staged(
+        &mut self,
+        task_id: TaskId,
+        agent_id: AgentId,
+    ) -> Result<(), SystemError> {
+        self.merge_task(task_id).await?;
+        self.publish_event(Event::TaskCompleted(task_id, Ok(())), Some(agent_id), None)
+            .await;
+        self.resume_parent_after(task_id).await;
+        self.release_dependents(task_id).await
+    }
+
+    /// Move `task_id` through `Passed` to `Merged` and end its attempt and
+    /// its bookkeeping.
+    async fn merge_task(&mut self, task_id: TaskId) -> Result<(), SystemError> {
+        self.transition_task(task_id, TaskState::Passed).await?;
+        self.transition_task(task_id, TaskState::Merged).await?;
+        self.end_attempt(task_id, AttemptOutcome::Committed).await;
+        self.scheduler.write().await.complete_task(task_id);
+        self.retry_counts.write().await.remove(&task_id);
+        self.task_started_at.remove(&task_id);
+        self.remove_agents_for_task(task_id).await;
+        Ok(())
     }
 
     /// Tell the agent of every other task still at work that read a file

@@ -60,6 +60,11 @@ pub enum WorkflowResult {
         is_fatal: bool,
         raised_risk: Option<RiskAssessment>,
     },
+    /// The change passed as `Committed` would, but was staged for the task
+    /// that started it instead of committed (I-012,
+    /// [`crate::staging::StagingRegistry`]): nothing reached the project,
+    /// so no commit is announced and no reader is told a file changed.
+    Staged { checks: Vec<ValidationResult> },
 }
 
 #[async_trait]
