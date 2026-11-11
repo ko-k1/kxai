@@ -307,3 +307,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-11 | task | live-check-delegation: RUSTUP_HOME/CARGO_HOME note added at the user's request; S2 feedback recorded | used: improve-agents | helped: - | misled: - | changed: live-check-delegation
 - 2026-11-11 | task | I-012 S3: coordinator steps stage and land in the coordinator's one commit; verified live and gate | used: live-check-delegation, plan-change, select-work, verify-change | helped: live-check-delegation | misled: - | changed: -
 - 2026-11-11 | curate | curation: L3 promotion suggested again but stays in Learned (P5 rejected 2026-11-11: no scoped owner); no other suggestions; no new proposals | used: - | helped: - | misled: - | changed: -
+- 2026-11-11 | task | closed I-012 on user approval | used: select-work | helped: - | misled: - | changed: -
