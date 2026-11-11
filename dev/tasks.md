@@ -18,7 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-099: I-012 S1 — design one commit per split task
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: docs
+- **Desc**: in the adaptive orchestration page, design landing a parent's change and its sub-tasks' as one commit: today's behavior with code citations, options (children commit into the parent's overlay; children stage and the parent commits; per-child commits rolled back on parent failure), constraints, unknowns, and a recommended build slice with observable acceptance; update the AO4 gaps row. No production code.
+- **Acceptance**: the design holds each of the above, and `python scripts/check_markdown_links.py` passes.
 
 ## Backlog
 

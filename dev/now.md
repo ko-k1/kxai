@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-012
-- **Status**: proposed
+- **Status**: approved (2026-11-11)
 - **Outcome**: a split task lands all at once or not at all. Today a sub-task's change commits to the project as soon as it passes, so a parent that fails later leaves part of the change behind ("Committed by sub-tasks: …; nothing else of this task landed."). The first slice writes the design for landing a parent's change and its children's as one commit; later slices build it.
 - **Why now**: no Design or Not Yet Documented gap is actionable (I-008's skipped candidates still hold; rechecked 2026-11-11: the Spawn conditions row is stale, AO2 owns that decision). Among Partial gaps this is the one with an integrity cost: a failed delegation can still change the repository, and the user is told only afterwards. It sits under AO4 and blocks a clean answer for AO6's completion (a task is complete only when its criteria and verification hold, yet part of it lands before it is complete). The design page names the gap but not a mechanism, so the first slice is design, with no production code.
 - **Source gaps**: [AO4 authority protocol](gaps.md#adaptive-orchestration-adr-0013) ("one commit for a parent and its children"); owning page [adaptive orchestration](../docs/core/adaptive-orchestration.md#what-exists-today), with the [repository model](../docs/core/repository-model.md) and [consistency model](../docs/core/consistency-model.md) for commits and overlays.
@@ -35,7 +35,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The adaptive orchestration page holds a design for one commit per split task: today's behavior with code citations, at least three options with trade-offs, unknowns, and a recommended build slice with observable acceptance. | to create | pending |
+| S1 | The adaptive orchestration page holds a design for one commit per split task: today's behavior with code citations, at least three options with trade-offs, unknowns, and a recommended build slice with observable acceptance. | T-099 | in_progress |
 
 ## Last closed
 
