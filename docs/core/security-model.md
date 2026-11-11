@@ -14,7 +14,7 @@ optional OCI shell isolation, and a durable audit trail of security decisions
 ([audit trail](#audit-trail)), and a bound on TCP and HTTP connections
 waiting to authenticate ([daemon throttling](#daemon-throttling))** as of
 2026-11-11. Recording a file tool's link refusal is **Future**: a
-[design](#recording-a-file-tools-link-refusal-design) is proposed (I-014).
+[design](#recording-a-file-tools-link-refusal-design) is accepted (I-014).
 
 ## Scope and trust assumptions
 
@@ -521,7 +521,7 @@ default), and live clients see it as it happens.
   not exist, the repository's own path resolutions (a file tool's path that
   is valid but leaves the project through a link is refused by the
   repository and not recorded; [design](#recording-a-file-tools-link-refusal-design)
-  proposed), and the paths of tools that take patterns
+  accepted), and the paths of tools that take patterns
   rather than a path (`search_files`, `grep_code`). A command
   that runs and fails is output, not a refusal; in OCI mode the container,
   not a shell policy, bounds the command, so only a workdir is refused there.
@@ -675,7 +675,7 @@ Other facts:
 
 ## Recording a file tool's link refusal (design)
 
-**Proposed 2026-11-11 (I-014 S1); not built.** When the repository refuses
+**Accepted by the user 2026-11-11 (I-014 S1), with the three recommended decisions; not built yet.** When the repository refuses
 an agent's file-tool path because a component is a symbolic link or
 reparse point, the tool records a `project_path` denial, as it already does
 for an invalid path and as `bash` does for its `workdir`. What is allowed
@@ -796,14 +796,13 @@ mapping and each tool's record, and each was seen failing first.
   would refuse with the same variant) or as its own task. It is unreachable
   in production today, but a later caller would inherit it.
 
-### Decisions (open)
+### Decisions (accepted 2026-11-11)
 
-1. Which option to build (recommended: A).
-2. The variant's name and shape, as above (public API, so approval is
-   needed).
-3. The working-tree link escape: fix it in the build slice, or track it as
-   its own task (recommended: fix it in the build slice, since it uses the
-   same variant and is small).
+1. Build option A.
+2. `RepoError::PathRefused { path, reason }`, as in
+   [Recommended shape](#recommended-shape-option-a).
+3. Fix the working-tree link escape in the build slice: it refuses a link
+   component with the same variant.
 
 ## Related documents
 
