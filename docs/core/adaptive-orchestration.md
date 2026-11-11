@@ -635,6 +635,134 @@ not model quality. Run it with
   criterion already disputed. Not covered: voting among more than two
   agents, an LLM judge, and disputes between sibling sub-tasks.
 
+## One commit per split task (design)
+
+**Proposed 2026-11-11 (I-012 S1); not built.** A delegated task that
+splits lands all at once or not at all: no sub-task's change reaches the
+project unless the task it belongs to commits. Today the authority
+protocol leaves this out ([What exists today](#what-exists-today):
+"children commit to the base repository on their own").
+
+### Evidence
+
+- **Each sub-task commits to the project on its own.** A worker's
+  overlay is a `WorkspaceRepository` over the project
+  (`crates/application/src/agent/repository_scope.rs:34`); its
+  `commit` forwards to the base (`crates/core/src/repository.rs:681`).
+  The workflow driver checks the attempt's reads against the project
+  (`crates/infrastructure/src/workflow.rs:133`), validates, and commits
+  to it (`workflow.rs:243`). A sub-task's attempt takes the same path,
+  so its change lands when it passes, before its parent has finished.
+- **The parent is told so.** `spawn_subtask` returns "its changes are
+  committed and readable now" (`crates/agents/src/worker/spawn.rs:263`);
+  the parent reads them through its overlay from the project.
+- **A failed parent leaves them behind.** A parent attempt that ends
+  without a commit cancels its unfinished children, but a merged child
+  keeps its commit; the report says "Committed by sub-tasks: …; nothing
+  else of this task landed."
+  (`crates/application/src/daemon/chat/coding_task/report.rs:527`).
+  A parent's retry starts from a project that already holds the
+  children's work.
+- **The parent's checks never see the whole change.** The parent's
+  validation and independent review cover only the files it wrote; each
+  child was validated against the project without the parent's
+  uncommitted edits, so a child that depends on them is validated
+  against a tree that never exists.
+- **Commits notify readers at once.** Each commit publishes
+  `CommitAccepted` and `TaskStale` notices to running tasks that read a
+  changed file (`crates/core/src/runtime/outcome.rs:427`, `:451`), so a
+  child's commit already reaches other tasks while its parent may still
+  fail.
+- **Coordinator steps behave the same.** A coordinator's steps are
+  child tasks (`crates/agents/src/coordinator.rs:235`) that commit one by
+  one; the coordinator has no overlay of its own.
+- **What stays safe today.** A queued task whose targets overlap a
+  running task's, outside its own ancestry, waits for it
+  (`crates/core/src/scheduler.rs:298`), so no other task writes a
+  handed-off file meanwhile; chat turns still can.
+- **A worker checkpoint stores its staged files.** `save_checkpoint`
+  writes the change tracker's current changes and the handed-off paths
+  (`crates/agents/src/worker/events.rs:316`); the checkpoint denies
+  unknown fields (`crates/core/src/execution/checkpoint.rs:23`).
+
+### Options
+
+| Option | For | Against |
+|---|---|---|
+| A. A sub-task's overlay sits on its parent's overlay; its commit lands in the parent's overlay | Children read the parent's uncommitted edits and are validated on the tree that will land; nests to any depth; the parent's commit validates and reviews the whole change | Reads checks, pins, and validation must run against the parent's overlay instead of the project; the most code; a child's view moves while the parent writes other files |
+| B. A sub-task's accepted change is staged: the workflow validates it as today but does not commit; `spawn_subtask` writes it into the parent's overlay | Closes the gap with the least change: the child's path is today's up to the commit; the parent's commit validates and reviews the whole change; a checkpoint keeps staged files with no schema change | Children still validate without the parent's uncommitted edits (as today); a parent that fails throws its children's work away, and its retry runs them again |
+| C. Keep per-child commits; on parent failure, restore the files its children committed | No change to how work flows | The project holds a half-change while the parent runs, visible to the user, chat turns, and other tasks, which were already told; a restore can erase a later chat edit to the same file, or must refuse and leave the half-change; a crash between the two leaves it for good |
+| D. Leave it; say it more loudly in the report | Nothing to build | The integrity gap stays |
+
+### Recommended shape (option B, implementer sub-tasks first)
+
+1. **Staging.** The workflow driver gains a mode for a sub-task whose
+   parent is a worker: every check, the review, and the completion gate
+   run as today, then it returns the validated changes instead of
+   committing them. No `CommitAccepted` and no stale-read notices: nothing
+   reached the project.
+2. **Into the parent's overlay.** `spawn_subtask` writes the staged
+   changes into the parent's overlay, past its hand-off refusal (the
+   system writes them, not the parent), and tells the parent "its changes
+   are staged in your work and land with your commit". The files stay
+   handed off: the parent still may not write them.
+3. **The parent's commit is the task's.** The parent's workflow sees its
+   own and its children's files together: one stale-read check, one
+   validation, one review, one completion gate, one commit. The risk
+   re-assessment covers the children's files too, so a child that wrote a
+   security-sensitive file makes the whole change high-risk.
+4. **A failed parent lands nothing.** Its overlay, with the staged
+   children's work, is discarded; the report says nothing of the task
+   landed, and the "Committed by sub-tasks" line goes away for staged
+   children. A retry starts from the project as it was.
+5. **Task states stay.** The sub-task ends `Merged` as today, with a
+   check or report line saying it was staged into its parent, so no
+   persisted or wire state changes. Whether `Merged` should read
+   differently is a decision below.
+6. **Coordinator steps later.** They need an overlay for the
+   coordinator and a final validation of every step together; a second
+   slice, once the first is measured.
+
+First build slice, observable acceptance: a scratch daemon where an
+implementer hands a file to a sub-task that passes, then the parent fails
+validation on its own file. The project's files are unchanged, the
+journal holds no `CommitAccepted` for the sub-task, and the report says
+nothing landed. The same task with a passing parent lands both files in
+one commit.
+
+### Constraints
+
+- No new dependency, no persisted schema change: staged files enter the
+  checkpoint as the parent's staged files, which it already stores.
+- An added event variant, if one is needed, is additive: clients skip
+  variants they do not know ([event system](event-system.md#versioning)).
+- The parent's authority already covers what it handed off, so its
+  commit stays inside its grants.
+- Atomic means "lands all or nothing" within a running daemon; a commit
+  is not crash-atomic across files today
+  ([security model](security-model.md)), and this does not change that.
+
+### Unknowns
+
+- How often a parent fails after a child passed, and what re-running
+  children costs on a retry; the offline benchmark can count it.
+- Whether a parent resumed from a checkpoint after a restart keeps its
+  staged children's files and their hand-off as the evidence above
+  suggests; the build slice must show it.
+- Whether children need option A's view of the parent's uncommitted
+  edits; that is a separate defect today, and B neither fixes nor worsens
+  it.
+
+### Decisions to make
+
+1. Option B for implementer sub-tasks first, coordinator steps in a
+   later slice (recommended), or A, or both kinds at once.
+2. A staged sub-task ends `Merged` with a line saying it was staged
+   (recommended, no state change), or a new state, which is a wire and
+   persisted change.
+3. A failed parent's retry re-runs its children (recommended, simple), or
+   keeps staged work whose reads still hold.
+
 ## Open questions
 
 - The root of a delegated task's subtree: the session's chat agent for the

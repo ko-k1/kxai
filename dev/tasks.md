@@ -18,16 +18,20 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-099: I-012 S1 — design one commit per split task
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: docs
-- **Desc**: in the adaptive orchestration page, design landing a parent's change and its sub-tasks' as one commit: today's behavior with code citations, options (children commit into the parent's overlay; children stage and the parent commits; per-child commits rolled back on parent failure), constraints, unknowns, and a recommended build slice with observable acceptance; update the AO4 gaps row. No production code.
-- **Acceptance**: the design holds each of the above, and `python scripts/check_markdown_links.py` passes.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-012 One commit per split task (open)
+
+#### T-099: I-012 S1 — design one commit per split task
+- **Status**: ✅ done | **Priority**: high | **Area**: docs
+- **Desc**: in the adaptive orchestration page, design landing a parent's change and its sub-tasks' as one commit: today's behavior with code citations, options (children commit into the parent's overlay; children stage and the parent commits; per-child commits rolled back on parent failure), constraints, unknowns, and a recommended build slice with observable acceptance; update the AO4 gaps row. No production code.
+- **Acceptance passed** (2026-11-11, links checked): the design holds each of the above, and `python scripts/check_markdown_links.py` passes.
 
 ### I-011 Elevated-risk criteria review (closed 2026-11-11, feedback: approved)
 
