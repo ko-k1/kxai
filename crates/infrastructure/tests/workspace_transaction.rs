@@ -439,3 +439,88 @@ async fn unstaged_reads_are_the_files_read_and_left_unchanged_at_their_last_read
         ]
     );
 }
+
+fn staged(path: &str, old: Option<&[u8]>, new: &[u8]) -> koteli_shared::event::FileChange {
+    koteli_shared::event::FileChange {
+        path: path.into(),
+        old_hash: old.map(content_hash),
+        new_content: new.to_vec(),
+        change_type: if old.is_some() {
+            koteli_shared::event::ChangeType::Modify
+        } else {
+            koteli_shared::event::ChangeType::Create
+        },
+    }
+}
+
+#[tokio::test]
+async fn a_staged_sub_task_change_reads_back_and_lands_with_the_overlay_commit() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("a.txt"), b"before").unwrap();
+    let (base, workspace, transaction) = workspace(root.path());
+    transaction.begin().await.unwrap();
+
+    workspace
+        .stage(&[
+            staged("a.txt", Some(b"before"), b"from child"),
+            staged("b.txt", None, b"new from child"),
+        ])
+        .unwrap();
+
+    assert_eq!(
+        workspace.read_file(Path::new("a.txt")).await.unwrap(),
+        b"from child"
+    );
+    assert_eq!(std::fs::read(root.path().join("a.txt")).unwrap(), b"before");
+    assert!(!root.path().join("b.txt").exists());
+    let pending = workspace.pending_changes().unwrap();
+    assert_eq!(pending.len(), 2);
+    assert_eq!(pending[0].old_hash, Some(content_hash(b"before")));
+
+    transaction.commit().await.unwrap();
+
+    assert_eq!(
+        base.read_file(Path::new("a.txt")).await.unwrap(),
+        b"from child"
+    );
+    assert_eq!(
+        base.read_file(Path::new("b.txt")).await.unwrap(),
+        b"new from child"
+    );
+}
+
+#[tokio::test]
+async fn a_staged_change_keeps_the_version_the_sub_task_changed_so_a_moved_file_conflicts() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("a.txt"), b"moved on").unwrap();
+    let (base, workspace, transaction) = workspace(root.path());
+    transaction.begin().await.unwrap();
+
+    // The sub-task changed "before"; the project holds "moved on" now.
+    workspace
+        .stage(&[staged("a.txt", Some(b"before"), b"from child")])
+        .unwrap();
+
+    assert_eq!(
+        workspace.pending_changes().unwrap()[0].old_hash,
+        Some(content_hash(b"before"))
+    );
+    assert!(transaction.commit().await.is_err());
+    assert_eq!(
+        base.read_file(Path::new("a.txt")).await.unwrap(),
+        b"moved on"
+    );
+}
+
+#[tokio::test]
+async fn staging_refuses_a_path_outside_the_project() {
+    let root = tempfile::tempdir().unwrap();
+    let (_base, workspace, _transaction) = workspace(root.path());
+
+    assert!(
+        workspace
+            .stage(&[staged("../escape.txt", None, b"x")])
+            .is_err()
+    );
+    assert!(workspace.pending_changes().unwrap().is_empty());
+}

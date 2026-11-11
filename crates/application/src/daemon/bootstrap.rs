@@ -13,6 +13,7 @@ use koteli_core::repository::Repository;
 use koteli_core::runtime::Runtime;
 use koteli_core::scheduler::Scheduler;
 use koteli_core::snapshot_pins::{PinRegistry, PinningRepository};
+use koteli_core::staging::StagingRegistry;
 use koteli_core::validation::{ChangeCheck, ValidationPipeline};
 use koteli_core::workflow::WorkflowDriver;
 use koteli_infrastructure::checkpoint_store::FileCheckpointStore;
@@ -311,9 +312,13 @@ pub async fn bootstrap_daemon_runtime(
     // One registry: the pipeline registers each delegation's human, and the
     // workflow's completion gate asks them.
     let approvals = ChatApprovals::default().with_events(event_bus.clone());
+    // One registry: an implementer's sub-tasks stage their change through
+    // the workflow, and the implementer takes it into its own commit.
+    let staging = Arc::new(StagingRegistry::default());
     let workflow: Arc<dyn WorkflowDriver> = Arc::new(
         TransactionalWorkflowDriver::new(repository.clone(), validation)
-            .with_gate(Arc::new(approvals.clone())),
+            .with_gate(Arc::new(approvals.clone()))
+            .with_staging(staging.clone()),
     );
 
     let mut profiles = koteli_infrastructure::agent_profiles::load_user_agent_profiles();
@@ -380,6 +385,7 @@ pub async fn bootstrap_daemon_runtime(
             change_check,
             resumes,
             events: event_bus.clone(),
+            staging,
         },
     );
     reviewing.install(behaviors.clone(), behaviors.reviews(), behaviors.disputes());
@@ -560,6 +566,8 @@ struct WorkerServices {
     resumes: Resumes,
     /// Where their repositories record refused operations (audit trail).
     events: Arc<EventBus>,
+    /// Where implementers' sub-tasks stage their change (I-012).
+    staging: Arc<StagingRegistry>,
 }
 
 fn create_behavior_factory(
@@ -582,7 +590,8 @@ fn create_behavior_factory(
     )
     .with_resumes(workers.resumes)
     .with_prices(Arc::new(config.prices.clone()))
-    .with_events(workers.events);
+    .with_events(workers.events)
+    .with_staging(workers.staging);
     if let Some(checker) = workers.change_check {
         factory = factory.with_change_check(checker);
     }

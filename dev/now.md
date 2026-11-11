@@ -27,7 +27,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Dependencies**: none.
 - **Verification**: `python scripts/check_markdown_links.py`; the design cites code lines for each claim about today's behavior.
 - **Feedback checkpoint**: after S1, you choose the option to build.
-- **Feedback**: S1 written 2026-11-11 ([design](../docs/core/adaptive-orchestration.md#one-commit-per-split-task-design)); awaiting your choice of option and the three decisions it lists.
+- **Feedback**: S1 written 2026-11-11 ([design](../docs/core/adaptive-orchestration.md#one-commit-per-split-task-design)); awaiting your choice of option and the three decisions it lists. S2 verified live 2026-11-11 (T-100); awaiting your feedback before S3.
 - **Exit criteria**: a delegated task with a sub-agent that fails after its child passed leaves the repository unchanged, shown live; design page and gaps row updated; feedback recorded.
 - **Skipped candidates**: I-008's Design and Not Yet Documented candidates, as recorded there. Partial runners-up: chat stale reads in the TUI and GUI task details (clear, small user value), the audit record for a link escape (narrow), outside edits (a file watcher needs a new production dependency), merge conflict resolution (no design), runtime mode escalation (AO6c, prose only), routing by cost (no design), a failed-append counter and journal task lookups without a scan (low user value), and the rate-limiting leftovers (deferred by I-010).
 

@@ -4062,6 +4062,76 @@ mod tests {
         stop_runtime(&runtime_api, runtime_handle).await;
     }
 
+    /// I-012: a staged change reached no file, so the task merges without a
+    /// commit announcement or a stale-read notice to a task that read it.
+    #[tokio::test]
+    async fn a_staged_change_merges_without_a_commit_or_a_stale_read_notice() {
+        let event_bus = Arc::new(EventBus::new());
+        let base = Arc::new(FixedFiles([("src/x.rs".into(), b"old".to_vec())].into()));
+        let (read_tx, mut read_rx) = mpsc::unbounded_channel();
+        let told = Arc::new(StdMutex::new(Vec::new()));
+        let staged = ValidationResult::passed(crate::staging::STAGED_CHECK, false);
+        let mut runtime = Runtime::new(
+            event_bus.clone(),
+            Arc::new(RwLock::new(Scheduler::new(2))),
+            Arc::new(ScriptedWorkflow::with_results(vec![Ok(
+                WorkflowResult::Staged {
+                    checks: vec![staged.clone()],
+                },
+            )])),
+            Arc::new(OverlapFactory {
+                base,
+                read: read_tx,
+                told: told.clone(),
+                dependents: Vec::new(),
+                told_chat: Default::default(),
+            }),
+        );
+        let runtime_api = runtime.handle();
+        let mut events = event_bus.subscribe(crate::event::EventFilter::All);
+        let runtime_handle = tokio::spawn(async move { runtime.run().await });
+        let reader = Task {
+            description: "read src/x.rs".into(),
+            ..task()
+        };
+        let writer = Task {
+            description: "write src/x.rs".into(),
+            ..task()
+        };
+        let (reader_id, writer_id) = (reader.id, writer.id);
+
+        runtime_api.submit_task(reader).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), read_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        runtime_api.submit_task(writer).await.unwrap();
+        wait_for_state(&runtime_api, writer_id, TaskState::Merged).await;
+
+        let snapshot = runtime_api.snapshot().await.unwrap();
+        assert_eq!(snapshot.checks(writer_id), &[staged][..]);
+        assert_eq!(
+            snapshot.task(reader_id).map(|task| task.state),
+            Some(TaskState::Running),
+            "the reader was not told anything changed"
+        );
+        assert!(told.lock().unwrap().is_empty());
+        let mut completed = false;
+        while let Ok(Ok(event)) =
+            tokio::time::timeout(Duration::from_millis(100), events.recv()).await
+        {
+            match event {
+                Event::CommitAccepted { .. } => panic!("a staged change announced a commit"),
+                Event::TaskStale { .. } => panic!("a staged change sent a stale-read notice"),
+                Event::TaskCompleted(id, Ok(())) if id == writer_id => completed = true,
+                _ => {}
+            }
+        }
+        assert!(completed, "the staged task completed");
+
+        stop_runtime(&runtime_api, runtime_handle).await;
+    }
+
     #[tokio::test]
     async fn a_chat_turn_commit_tells_each_running_task_that_read_a_file_it_changed() {
         let event_bus = Arc::new(EventBus::new());

@@ -6,6 +6,7 @@ use std::time::Duration;
 use koteli_core::completion_gate::GATE_CHECK;
 use koteli_core::dispute::DISPUTE_CHECK;
 use koteli_core::review::REVIEW_CHECK;
+use koteli_core::staging::STAGED_CHECK;
 use koteli_core::state_delta::EvidenceRef;
 use koteli_core::verification::{Verification, VerificationState, assess};
 
@@ -511,16 +512,31 @@ fn covered(settled: &Settled, targets: &[String]) -> bool {
 /// What landed of a task that did not merge but has sub-tasks: the files
 /// the merged ones committed.
 ///
-/// WHY name them: a sub-task commits on its own (Roadmap 4.1), so its files
-/// stay changed when the task that started it fails; the chat must know
-/// which ones to review or revert.
+/// WHY name them: a coordinator's step commits on its own (Roadmap 4.1), so
+/// its files stay changed when the task that started it fails; the chat must
+/// know which ones to review or revert. An implementer's sub-task staged its
+/// change in the implementer's work instead (I-012), so nothing of it landed.
 fn partial_output_line(children: &[ChildReading], prefix: &str) -> String {
-    let committed: Vec<String> = current(children)
+    let merged: Vec<&ChildReading> = current(children)
         .into_iter()
         .filter(|child| child.state == TaskState::Merged)
+        .collect();
+    let staged = |child: &&ChildReading| {
+        child
+            .checks
+            .iter()
+            .any(|check| check.check_name == STAGED_CHECK)
+    };
+    let committed: Vec<String> = merged
+        .iter()
+        .filter(|child| !staged(child))
         .flat_map(|child| child.targets.iter().cloned())
         .collect();
-    if committed.is_empty() {
+    if committed.is_empty() && merged.iter().any(staged) {
+        "Sub-tasks' changes were staged in this task's work and discarded with it, \
+         so nothing was committed."
+            .to_owned()
+    } else if committed.is_empty() {
         "No sub-task merged, so nothing was committed.".to_owned()
     } else {
         format!(

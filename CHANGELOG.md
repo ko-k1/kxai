@@ -61,6 +61,15 @@
   `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
+- **An implementer's sub-tasks land with its commit, or not at all** (ADR-0013 AO4, I-012;
+  `crates/core/src/staging.rs`): a sub-task started with `spawn_subtask` still runs every check,
+  the review, and the completion gate, but its accepted change is staged in the implementer's work
+  instead of committed. The implementer's one commit lands both, validated and reviewed together; an
+  implementer that fails lands nothing, where before the sub-task's files stayed changed. A staged
+  sub-task ends `Merged` with a passed `Staged` check, publishes no `CommitAccepted`, and tells no
+  running task its files changed. The report of a failed task says its sub-tasks' changes were
+  discarded instead of "Committed by sub-tasks". A retry re-runs the sub-tasks. Coordinator steps
+  still commit one by one.
 - **Elevated-risk tasks with acceptance criteria get the independent review too** (ADR-0013 AO7a,
   I-011; `crates/application/src/agent/reviewer.rs`): a delegated change to a build file, CI
   workflow, manifest, or a directory, whose brief states acceptance criteria, is reviewed against

@@ -49,6 +49,8 @@ pub struct WorkerLoopObserver {
     usage: Option<(UsageTally, String)>,
     /// The overlay whose pinned versions advance before each model turn.
     pinned_reads: Option<Arc<WorkspaceRepository>>,
+    /// Sub-task changes staged for this worker's change list (I-012).
+    staged_writes: Option<Arc<super::StagedWrites>>,
 }
 
 impl WorkerLoopObserver {
@@ -70,7 +72,15 @@ impl WorkerLoopObserver {
             earlier_tokens: 0,
             usage: None,
             pinned_reads: None,
+            staged_writes: None,
         }
+    }
+
+    /// Take what `writes` received into the change list after each
+    /// `spawn_subtask` call.
+    pub(super) fn with_staged_writes(mut self, writes: Option<Arc<super::StagedWrites>>) -> Self {
+        self.staged_writes = writes;
+        self
     }
 
     /// Advance `overlay`'s pinned versions before each model turn.
@@ -219,6 +229,17 @@ impl ToolLoopObserver for WorkerLoopObserver {
     }
 
     async fn on_tool_result(&mut self, call: &ToolCall, result: &ToolResult, elapsed: Duration) {
+        // WHY with the hashes the sub-task changed: its checks ran on those
+        // versions, so this worker's commit conflicts if the files moved on.
+        if call.name == "spawn_subtask"
+            && let Some(writes) = &self.staged_writes
+        {
+            let staged = writes.drain();
+            if !staged.is_empty() {
+                info!(agent = %self.agent_id, task = %self.task_id, files = staged.len(), "sub-task change staged into this worker's change");
+                self.change_tracker.restore(&staged);
+            }
+        }
         let result_text = tool_result_message(result);
         let _ = self
             .bus

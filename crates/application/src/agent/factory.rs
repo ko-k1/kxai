@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use koteli_agents::coordinator::{CoordinatorAgent, CoordinatorBuildError};
 use koteli_agents::{
     CodeBehaviorFactory, CodeModelContext, CodeWorkerBuildError, CodeWorkerInput, DisputeReview,
-    SpawnSubtask, build_code_system_prompt,
+    SpawnSubtask, StagedWrites, build_code_system_prompt,
 };
 use koteli_core::agent::{
     AgentBehavior, AgentProfile, BehaviorCreationError, BehaviorFactory, BudgetRefusal,
@@ -22,6 +22,7 @@ use koteli_core::model::SamplingBackend;
 use koteli_core::reference_coupling::{self, RustCrate};
 use koteli_core::repository::Repository;
 use koteli_core::runtime::RuntimeHandle;
+use koteli_core::staging::StagingRegistry;
 use koteli_core::task_complexity::{self, Complexity, ComplexityInputs, ModelTier};
 use koteli_core::task_policy::{CallEdge, Coupling, ExecutionShape, GatewayAnswer};
 use koteli_core::tool_loop::TokenMeter;
@@ -191,6 +192,10 @@ pub struct ApplicationBehaviorFactory {
     /// Where workers' repositories record refused operations for the audit
     /// trail; none records nothing.
     events: Option<Arc<EventBus>>,
+    /// Where an implementer's sub-tasks stage their change for it instead
+    /// of committing (I-012); the workflow driver must stage through the
+    /// same registry. None: sub-tasks commit on their own.
+    staging: Option<Arc<StagingRegistry>>,
 }
 
 impl ApplicationBehaviorFactory {
@@ -266,6 +271,7 @@ impl ApplicationBehaviorFactory {
             prices: Arc::default(),
             events: None,
             disputes: Arc::new(DisputeLedger::new(PLAN_LOG_CAPACITY)),
+            staging: None,
         }
     }
 
@@ -317,6 +323,14 @@ impl ApplicationBehaviorFactory {
     /// Record each worker's refused repository operations on `events`.
     pub fn with_events(mut self, events: Arc<EventBus>) -> Self {
         self.events = Some(events);
+        self
+    }
+
+    /// Have implementers' sub-tasks stage their accepted change through
+    /// `registry`, the one the workflow driver stages through, so it lands
+    /// with the implementer's commit (I-012).
+    pub fn with_staging(mut self, registry: Arc<StagingRegistry>) -> Self {
+        self.staging = Some(registry);
         self
     }
 
@@ -709,15 +723,26 @@ impl ApplicationBehaviorFactory {
         }
         // WHY only with a ledger: the repository refuses the parent's writes
         // to what it handed off only when it checks them against one.
+        let mut staged_writes = None;
         if let (Some(ledger), Some(runtime)) = (&prepared.handoff, self.runtime.get()) {
-            tools.push(Arc::new(SpawnSubtask::new(
+            let mut spawn = SpawnSubtask::new(
                 task.clone(),
                 agent_id,
                 Arc::new(runtime.clone()),
                 ledger.clone(),
                 meter.clone(),
                 Arc::new(self.spend.clone()),
-            )));
+            );
+            if let Some(registry) = &self.staging {
+                let writes = Arc::new(StagedWrites::default());
+                spawn = spawn.with_staging(
+                    registry.clone(),
+                    prepared.workspace.clone(),
+                    writes.clone(),
+                );
+                staged_writes = Some(writes);
+            }
+            tools.push(Arc::new(spawn));
         }
         // WHY only then: the tool can do nothing until a review found a
         // criterion unmet, and every other attempt would carry it for nothing.
@@ -732,6 +757,9 @@ impl ApplicationBehaviorFactory {
             CodeWorkerInput::new(task.clone(), agent_id, prepared.repository, tools, model)
                 .with_meter(meter)
                 .with_pinned_reads(workspace.clone());
+        if let Some(writes) = staged_writes {
+            input = input.with_staged_writes(writes);
+        }
         if let Some(store) = self.resumes.store() {
             input = input.with_checkpoints(
                 store,
@@ -2779,6 +2807,157 @@ sys = { package = "demo-sys", path = "../sys" }
 
         runtime_handle.shutdown().await.unwrap();
         runtime_task.await.unwrap();
+    }
+
+    /// Fails a hard check on any change that writes `src/b.rs`, the
+    /// parent's own file, when `fails_parent`; passes everything else.
+    struct FailsTheParentsFile {
+        fails_parent: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl koteli_core::validation::ValidationPipeline for FailsTheParentsFile {
+        async fn validate(
+            &self,
+            workspace: &koteli_core::validation::WorkspaceView,
+            _task: &Task,
+            _waits: &koteli_core::message::WaitClock,
+        ) -> Result<koteli_core::validation::ValidationReport, koteli_shared::error::SystemError>
+        {
+            let parents = workspace
+                .changes()
+                .iter()
+                .any(|change| change.path == "src/b.rs");
+            let result = if self.fails_parent && parents {
+                koteli_core::validation::ValidationResult::failed(
+                    "TypeCheck",
+                    true,
+                    "b: type error",
+                )
+            } else {
+                koteli_core::validation::ValidationResult::passed("TypeCheck", true)
+            };
+            Ok(koteli_core::validation::ValidationReport {
+                results: vec![result],
+                validated_hashes: workspace.expected_hashes().clone(),
+            })
+        }
+    }
+
+    /// I-012 S2: a directory worker hands `src/a.rs` to a sub-agent that
+    /// passes, then writes `src/b.rs`, which fails validation when
+    /// `fails_parent`. Returns the parent's end state, the project's two
+    /// files, the commits announced, and the sub-task's checks.
+    async fn split_task_with_staging(
+        fails_parent: bool,
+    ) -> (TaskState, [String; 2], usize, Vec<String>) {
+        let base = Arc::new(InMemoryRepository::new());
+        for path in ["src/a.rs", "src/b.rs"] {
+            base.write_file(Path::new(path), b"seed\n").await.unwrap();
+        }
+        let repository: Arc<dyn Repository> = base;
+        let staging = Arc::new(StagingRegistry::default());
+        let factory = Arc::new(
+            ApplicationBehaviorFactory::with_profiles_and_context(
+                Arc::new(SpawningWorker::default()),
+                repository.clone(),
+                "scripted".into(),
+                "scripted".into(),
+                None,
+                Some(32_000),
+                HashMap::new(),
+            )
+            .with_staging(staging.clone()),
+        );
+        let event_bus = Arc::new(EventBus::new());
+        let mut events = event_bus.subscribe(koteli_core::event::EventFilter::All);
+        let workflow = Arc::new(
+            TransactionalWorkflowDriver::new(
+                repository.clone(),
+                Arc::new(FailsTheParentsFile { fails_parent }),
+            )
+            .with_staging(staging),
+        );
+        let mut runtime = Runtime::new(
+            event_bus,
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            workflow,
+            factory.clone(),
+        );
+        let runtime_handle = runtime.handle();
+        factory.install_runtime(runtime_handle.clone()).unwrap();
+        let runtime_task = tokio::spawn(async move { runtime.run().await });
+        let mut parent = task(&["src/"]);
+        parent.budget.max_tokens = 100_000;
+        parent.budget.max_retries = 0;
+        let parent_id = parent.id;
+
+        runtime_handle.submit_task(parent).await.unwrap();
+        let snapshot = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let snapshot = runtime_handle.snapshot().await.unwrap();
+                if snapshot
+                    .task(parent_id)
+                    .is_some_and(|task| task.state.is_terminal())
+                {
+                    break snapshot;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the parent ended");
+        let child = snapshot
+            .tasks()
+            .values()
+            .find(|task| task.parent == Some(parent_id))
+            .expect("one sub-task")
+            .clone();
+        assert_eq!(child.state, TaskState::Merged);
+        let child_checks = snapshot
+            .checks(child.id)
+            .iter()
+            .map(|check| check.check_name.clone())
+            .collect();
+        let mut files = [String::new(), String::new()];
+        for (slot, path) in files.iter_mut().zip(["src/a.rs", "src/b.rs"]) {
+            *slot =
+                String::from_utf8(repository.read_file(Path::new(path)).await.unwrap()).unwrap();
+        }
+        let mut commits = 0;
+        while let Ok(Ok(event)) =
+            tokio::time::timeout(std::time::Duration::from_millis(100), events.recv()).await
+        {
+            if matches!(event, koteli_shared::event::Event::CommitAccepted { .. }) {
+                commits += 1;
+            }
+        }
+        let state = snapshot.task(parent_id).unwrap().state;
+        runtime_handle.shutdown().await.unwrap();
+        runtime_task.await.unwrap();
+        (state, files, commits, child_checks)
+    }
+
+    #[tokio::test]
+    async fn a_failed_parent_lands_nothing_of_its_staged_sub_task() {
+        let (state, files, commits, child_checks) = split_task_with_staging(true).await;
+
+        assert_eq!(state, TaskState::Failed);
+        assert_eq!(files, ["seed\n".to_owned(), "seed\n".to_owned()]);
+        assert_eq!(commits, 0, "the sub-task announced no commit");
+        assert!(
+            child_checks.contains(&koteli_core::staging::STAGED_CHECK.to_owned()),
+            "{child_checks:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_passing_parent_lands_its_staged_sub_task_in_one_commit() {
+        let (state, files, commits, _) = split_task_with_staging(false).await;
+
+        assert_eq!(state, TaskState::Merged);
+        assert_eq!(files, ["child\n".to_owned(), "parent\n".to_owned()]);
+        assert_eq!(commits, 1, "the parent's one commit landed both files");
     }
 
     #[tokio::test]

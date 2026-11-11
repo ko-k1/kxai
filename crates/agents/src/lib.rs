@@ -10,6 +10,6 @@ pub use check_change::{CHECK_CHANGE_TOOL, CheckChange, MAX_CHECKS_PER_ATTEMPT};
 pub use repository_tools::{code_repository_tools, code_repository_tools_recorded};
 pub use worker::{
     ChildSpend, CodeBehaviorFactory, CodeModelContext, CodeWorkerAgent, CodeWorkerBuildError,
-    CodeWorkerInput, DisputeReview, SpawnSubtask, SystemWorkerClock, WorkerClock,
+    CodeWorkerInput, DisputeReview, SpawnSubtask, StagedWrites, SystemWorkerClock, WorkerClock,
     build_code_system_prompt, build_generic_system_prompt, is_code_target,
 };

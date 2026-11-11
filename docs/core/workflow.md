@@ -56,7 +56,11 @@ a concurrency limit of one. Failed children cancel unfinished siblings; an
 incomplete outcome snapshot cannot be treated as success. When a parent's
 attempt ends without a commit — it fails, times out, or is retried — the
 runtime cancels the children it left unfinished, so none commits for an
-attempt that is over; children that merged keep their commits.
+attempt that is over; steps that merged keep their commits. An
+implementer's sub-agent (`spawn_subtask`) commits nothing itself: its
+accepted change is staged into the implementer's work and lands with the
+implementer's commit, or not at all
+([one commit per split task](adaptive-orchestration.md#one-commit-per-split-task-design)).
 
 ## Validation workspace
 

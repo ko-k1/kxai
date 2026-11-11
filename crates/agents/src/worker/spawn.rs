@@ -6,15 +6,18 @@
 //! against the agent's authority and the depth bound, so the agent never
 //! decides alone what a child may do.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use koteli_core::execution_plan::{PlanStep, STEP_TOKEN_FLOOR};
 use koteli_core::handoff::HandoffLedger;
+use koteli_core::repository::WorkspaceRepository;
+use koteli_core::staging::{STAGED_CHECK, StagingRegistry};
 use koteli_core::tool::{Tool, ToolDef, ToolResult};
 use koteli_core::tool_loop::TokenMeter;
 use koteli_core::validation::ValidationStatus;
+use koteli_shared::event::FileChange;
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::task::{Task, TaskState};
 use serde_json::{Value, json};
@@ -31,6 +34,52 @@ pub trait ChildSpend: Send + Sync {
     fn used(&self, task: TaskId) -> Option<u64>;
 }
 
+/// Sub-task changes staged into the agent's work, waiting for its change
+/// list to take them (I-012).
+///
+/// WHY a queue: the worker's change list, which its commit and checkpoint
+/// carry, records only its own tool calls; the worker drains this after
+/// each `spawn_subtask` call so a staged change lands with its commit.
+#[derive(Debug, Default)]
+pub struct StagedWrites {
+    changes: Mutex<Vec<FileChange>>,
+}
+
+impl StagedWrites {
+    pub(crate) fn push(&self, changes: Vec<FileChange>) {
+        self.changes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(changes);
+    }
+
+    /// Everything staged since the last drain.
+    pub fn drain(&self) -> Vec<FileChange> {
+        std::mem::take(&mut *self.changes.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// Where a sub-task's accepted change goes instead of the project.
+struct Staging {
+    registry: Arc<StagingRegistry>,
+    /// The agent's private overlay, so it reads the staged files.
+    overlay: Arc<WorkspaceRepository>,
+    writes: Arc<StagedWrites>,
+}
+
+/// Stops expecting a child's staged change when the call ends any way,
+/// including the agent's attempt being cancelled mid-wait.
+struct Expected<'a> {
+    registry: &'a StagingRegistry,
+    child: TaskId,
+}
+
+impl Drop for Expected<'_> {
+    fn drop(&mut self) {
+        self.registry.forget(self.child);
+    }
+}
+
 /// Hands named files of the agent's own write scope to a child task and
 /// waits for its outcome.
 pub struct SpawnSubtask {
@@ -43,6 +92,9 @@ pub struct SpawnSubtask {
     meter: Arc<TokenMeter>,
     /// What each sub-task used, read once it ends.
     spend: Arc<dyn ChildSpend>,
+    /// With it, a sub-task's change lands with this agent's commit instead
+    /// of on its own.
+    staging: Option<Staging>,
 }
 
 impl SpawnSubtask {
@@ -65,7 +117,41 @@ impl SpawnSubtask {
             ledger,
             meter,
             spend,
+            staging: None,
         }
+    }
+
+    /// Stage each sub-task's accepted change in `overlay`, the agent's
+    /// private overlay, and in `writes` for its change list, instead of
+    /// letting it commit to the project (I-012); `registry` is the one the
+    /// workflow stages through.
+    pub fn with_staging(
+        mut self,
+        registry: Arc<StagingRegistry>,
+        overlay: Arc<WorkspaceRepository>,
+        writes: Arc<StagedWrites>,
+    ) -> Self {
+        self.staging = Some(Staging {
+            registry,
+            overlay,
+            writes,
+        });
+        self
+    }
+
+    /// Takes `child`'s staged change into the agent's work.
+    fn take_staged(&self, staging: &Staging, child: TaskId) -> Result<usize, String> {
+        let changes = staging
+            .registry
+            .take(child)
+            .ok_or_else(|| format!("sub-task {child} merged but staged no change"))?;
+        staging
+            .overlay
+            .stage(&changes)
+            .map_err(|error| format!("could not stage sub-task {child}'s change: {error}"))?;
+        let files = changes.len();
+        staging.writes.push(changes);
+        Ok(files)
     }
 
     /// Gives back what the ended `child` left of its `share`, and says how
@@ -233,6 +319,13 @@ impl Tool for SpawnSubtask {
             budget = tokens,
             "spawning a sub-task"
         );
+        let _expected = self.staging.as_ref().map(|staging| {
+            staging.registry.expect(child.id);
+            Expected {
+                registry: &staging.registry,
+                child: child.id,
+            }
+        });
         let child_id = match self.runtime.submit_child_task(self.agent, child).await {
             Ok(child_id) => child_id,
             Err(error) => {
@@ -259,11 +352,22 @@ impl Tool for SpawnSubtask {
             "sub-task {child_id} ended {state:?} for {}",
             targets.join(", ")
         );
-        report.push_str(if state == TaskState::Merged {
-            "; its changes are committed and readable now"
-        } else {
-            "; it committed nothing, and the files stay handed off"
-        });
+        let staged = checks.iter().any(|check| check.check_name == STAGED_CHECK);
+        match (state, &self.staging) {
+            (TaskState::Merged, Some(staging)) if staged => {
+                if let Err(reason) = self.take_staged(staging, child_id) {
+                    return ToolResult::Error(format!("spawn_subtask failed: {reason}"));
+                }
+                report.push_str(
+                    "; its changes are staged in your work and readable now; \
+                     they land with your commit, and not if your change fails",
+                );
+            }
+            (TaskState::Merged, _) => {
+                report.push_str("; its changes are committed and readable now")
+            }
+            _ => report.push_str("; it committed nothing, and the files stay handed off"),
+        }
         if let Some(spent) = spent {
             report.push_str(&format!("; {spent}"));
         }
@@ -291,6 +395,7 @@ mod tests {
     use std::sync::Mutex;
 
     use chrono::Utc;
+    use koteli_core::repository::Repository;
     use koteli_core::runtime::RuntimeError;
     use koteli_core::validation::ValidationResult;
     use koteli_shared::task::{ContextKind, ContextRef, Scope, TaskBudget, ToolPermissions};
@@ -341,6 +446,141 @@ mod tests {
         async fn cancel_task(&self, _: TaskId) -> Result<(), RuntimeError> {
             Ok(())
         }
+    }
+
+    /// Ends every child `Merged`, staging a change to each of its targets
+    /// as the workflow does for an expected child, unless `stages` is off.
+    struct StagesChildren {
+        registry: Arc<StagingRegistry>,
+        stages: bool,
+    }
+
+    #[async_trait]
+    impl ChildTaskRuntime for StagesChildren {
+        async fn submit_child_task(
+            &self,
+            _parent_agent: AgentId,
+            task: Task,
+        ) -> Result<TaskId, RuntimeError> {
+            assert!(
+                self.registry.expects(task.id),
+                "a child is expected before it is submitted"
+            );
+            if self.stages {
+                let changes = task
+                    .writable_paths()
+                    .iter()
+                    .map(|path| FileChange {
+                        path: path.to_string_lossy().into_owned(),
+                        old_hash: None,
+                        new_content: b"from the sub-task\n".to_vec(),
+                        change_type: koteli_shared::event::ChangeType::Create,
+                    })
+                    .collect();
+                self.registry.stage(task.id, changes);
+            }
+            Ok(task.id)
+        }
+        async fn task_states(
+            &self,
+            task_ids: &[TaskId],
+        ) -> Result<HashMap<TaskId, TaskState>, RuntimeError> {
+            Ok(task_ids.iter().map(|id| (*id, TaskState::Merged)).collect())
+        }
+        async fn task_checks(&self, _: TaskId) -> Result<Vec<ValidationResult>, RuntimeError> {
+            Ok(vec![
+                ValidationResult::passed("cargo check", true),
+                ValidationResult::passed(STAGED_CHECK, false),
+            ])
+        }
+        async fn cancel_task(&self, _: TaskId) -> Result<(), RuntimeError> {
+            Ok(())
+        }
+    }
+
+    fn staging_tool(
+        runtime: Arc<dyn ChildTaskRuntime>,
+        registry: Arc<StagingRegistry>,
+    ) -> (SpawnSubtask, Arc<WorkspaceRepository>, Arc<StagedWrites>) {
+        let overlay = Arc::new(WorkspaceRepository::new(Arc::new(
+            crate::test_support::TestRepository::new(),
+        )));
+        let writes = Arc::new(StagedWrites::default());
+        let tool = SpawnSubtask::new(
+            parent(),
+            AgentId::new(),
+            runtime,
+            Arc::new(HandoffLedger::default()),
+            Arc::new(TokenMeter::default()),
+            Arc::new(RecordsSpend(None)),
+        )
+        .with_staging(registry, overlay.clone(), writes.clone());
+        (tool, overlay, writes)
+    }
+
+    #[tokio::test]
+    async fn a_staged_sub_task_change_enters_the_parents_work_not_the_project() {
+        let registry = Arc::new(StagingRegistry::default());
+        let runtime = Arc::new(StagesChildren {
+            registry: registry.clone(),
+            stages: true,
+        });
+        let (tool, overlay, writes) = staging_tool(runtime, registry.clone());
+
+        let report = text(
+            tool.call(json!({ "description": "x", "targets": ["src/a.rs"] }))
+                .await,
+        );
+
+        assert!(report.contains("staged in your work"), "{report}");
+        assert!(report.contains("land with your commit"), "{report}");
+        assert_eq!(
+            overlay
+                .read_file(std::path::Path::new("src/a.rs"))
+                .await
+                .unwrap(),
+            b"from the sub-task\n"
+        );
+        let staged = writes.drain();
+        assert_eq!(staged.len(), 1);
+        assert_eq!(staged[0].path, "src/a.rs");
+        assert_eq!(overlay.pending_changes().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_merged_sub_task_that_staged_nothing_fails_the_call() {
+        let registry = Arc::new(StagingRegistry::default());
+        let runtime = Arc::new(StagesChildren {
+            registry: registry.clone(),
+            stages: false,
+        });
+        let (tool, overlay, writes) = staging_tool(runtime, registry);
+
+        let failed = error(
+            tool.call(json!({ "description": "x", "targets": ["src/a.rs"] }))
+                .await,
+        );
+
+        assert!(failed.contains("staged no change"), "{failed}");
+        assert!(writes.drain().is_empty());
+        assert!(overlay.pending_changes().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_failed_sub_task_is_no_longer_expected_to_stage() {
+        let registry = Arc::new(StagingRegistry::default());
+        let runtime = EndsChildren::in_state(TaskState::Failed);
+        let (tool, _, writes) = staging_tool(runtime.clone(), registry.clone());
+
+        let report = text(
+            tool.call(json!({ "description": "x", "targets": ["src/a.rs"] }))
+                .await,
+        );
+
+        assert!(report.contains("committed nothing"), "{report}");
+        let child = runtime.submitted.lock().unwrap()[0].id;
+        assert!(!registry.expects(child));
+        assert!(writes.drain().is_empty());
     }
 
     fn parent() -> Task {
