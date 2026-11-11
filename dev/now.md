@@ -36,7 +36,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | The repository model page holds a design for recovering an interrupted commit: today's behavior per commit step with code citations, at least three options with trade-offs, unknowns, and a recommended build slice with observable acceptance. | T-102 | done |
-| S2 | Fault-injection tests stop a commit after each step and `recover_interrupted` leaves the project byte-equal to before (or, with `done`, to after); a second run is a no-op; a file edited after the crash makes it refuse unchanged. Live: a scratch `kotelid` starts on a manifest-backed residue from a commit stopped mid-install, logs the recovery, `git status` shows the original tree, and a delegated task then commits. | to create | pending |
+| S2 | Fault-injection tests stop a commit after each step and `recover_interrupted` leaves the project byte-equal to before (or, with `done`, to after); a second run is a no-op; a file edited after the crash makes it refuse unchanged. Live: a scratch `kotelid` starts on a manifest-backed residue from a commit stopped mid-install, logs the recovery, `git status` shows the original tree, and a delegated task then commits. | T-103 | done |
 
 ## Last closed
 

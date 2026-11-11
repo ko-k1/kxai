@@ -464,3 +464,298 @@ async fn reading_a_missing_file_reports_file_not_found() {
         Err(RepoError::FileNotFound(path)) if path == std::path::Path::new("src/missing.txt")
     ));
 }
+
+// ---- Recovering an interrupted commit (I-013) ----
+
+/// Every file and directory under `base` outside the internal store, with
+/// file bytes; directories end in `/`.
+fn project_tree(base: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut tree = std::collections::BTreeMap::new();
+    let mut stack = vec![base.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let relative = path
+                .strip_prefix(base)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            if relative == ".koteli" {
+                continue;
+            }
+            if path.is_dir() {
+                tree.insert(format!("{relative}/"), Vec::new());
+                stack.push(path);
+            } else {
+                tree.insert(relative, std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    tree
+}
+
+fn transactions(base: &Path) -> Vec<PathBuf> {
+    match std::fs::read_dir(base.join(".koteli/store/transactions")) {
+        Ok(entries) => entries.map(|entry| entry.unwrap().path()).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// A commit of a modify, a delete, and a create in new directories, stopped
+/// at `point` as a crash would. Returns the project and its tree before and
+/// as it would be after the commit.
+async fn interrupted_commit(
+    point: Option<&str>,
+) -> (
+    tempfile::TempDir,
+    std::collections::BTreeMap<String, Vec<u8>>,
+    std::collections::BTreeMap<String, Vec<u8>>,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = FilesystemRepository::try_create(dir.path().to_path_buf(), None).unwrap();
+    for (path, bytes) in [
+        ("a.txt", "a before"),
+        ("b.txt", "b before"),
+        ("keep.txt", "untouched"),
+    ] {
+        repo.write_file(Path::new(path), bytes.as_bytes())
+            .await
+            .unwrap();
+    }
+    let before = project_tree(repo.base_path());
+    let mut after = before.clone();
+    after.insert("a.txt".into(), b"a after".to_vec());
+    after.remove("b.txt");
+    after.insert("new/".into(), Vec::new());
+    after.insert("new/deep/".into(), Vec::new());
+    after.insert("new/deep/c.txt".into(), b"c created".to_vec());
+
+    let proposal_id = ProposalId::new();
+    repo.propose_change(ChangeProposal {
+        id: proposal_id,
+        task_id: TaskId::new(),
+        agent_id: AgentId::new(),
+        based_on_snapshot: koteli_shared::id::SnapshotId::new(),
+        changes: vec![
+            FileChange {
+                path: "a.txt".into(),
+                old_hash: Some(blake3::hash(b"a before").to_hex().to_string()),
+                new_content: b"a after".to_vec(),
+                change_type: ChangeType::Modify,
+            },
+            FileChange {
+                path: "b.txt".into(),
+                old_hash: Some(blake3::hash(b"b before").to_hex().to_string()),
+                new_content: Vec::new(),
+                change_type: ChangeType::Delete,
+            },
+            FileChange {
+                path: "new/deep/c.txt".into(),
+                old_hash: None,
+                new_content: b"c created".to_vec(),
+                change_type: ChangeType::Create,
+            },
+        ],
+        reasoning: "a commit a crash interrupts".into(),
+    })
+    .await
+    .unwrap();
+    *repo.crash_at.lock().unwrap() = point.map(str::to_owned);
+
+    let result = repo.commit(proposal_id).await;
+    match point {
+        Some(point) => assert!(
+            matches!(&result, Err(RepoError::Io { operation, reason, .. })
+                if operation == "simulated crash" && reason == point),
+            "{point}: {result:?}"
+        ),
+        None => assert!(result.is_ok(), "{result:?}"),
+    }
+    (dir, before, after)
+}
+
+#[tokio::test]
+async fn a_commit_without_a_crash_leaves_no_transaction_behind() {
+    let (dir, _, after) = interrupted_commit(None).await;
+    assert_eq!(project_tree(dir.path()), after);
+    assert!(transactions(dir.path()).is_empty());
+}
+
+#[tokio::test]
+async fn recovery_undoes_a_commit_stopped_at_any_step_before_it_was_recorded() {
+    for point in [
+        "manifest",
+        "staged",
+        "backup-0",
+        "backup-1",
+        "install-0",
+        "install-1",
+        "installed",
+    ] {
+        let (dir, before, _) = interrupted_commit(Some(point)).await;
+        assert!(
+            matches!(
+                FilesystemRepository::try_create(dir.path().to_path_buf(), None),
+                Err(RepoError::InterruptedTransaction { .. })
+            ),
+            "{point}: residue must block a plain open"
+        );
+
+        let recovered = FilesystemRepository::recover_interrupted(dir.path())
+            .await
+            .unwrap();
+
+        assert_eq!(recovered.len(), 1, "{point}");
+        assert!(
+            matches!(recovered[0].outcome, RecoveryOutcome::RolledBack { .. }),
+            "{point}: {recovered:?}"
+        );
+        assert_eq!(project_tree(dir.path()), before, "{point}");
+        assert!(transactions(dir.path()).is_empty(), "{point}");
+        assert!(
+            FilesystemRepository::recover_interrupted(dir.path())
+                .await
+                .unwrap()
+                .is_empty(),
+            "{point}: a second recovery is a no-op"
+        );
+        assert!(
+            FilesystemRepository::try_create(dir.path().to_path_buf(), None).is_ok(),
+            "{point}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn recovery_keeps_a_commit_stopped_after_it_was_recorded() {
+    for point in ["recorded", "done"] {
+        let (dir, _, after) = interrupted_commit(Some(point)).await;
+
+        let recovered = FilesystemRepository::recover_interrupted(dir.path())
+            .await
+            .unwrap();
+
+        assert!(
+            matches!(
+                recovered.as_slice(),
+                [RecoveredTransaction {
+                    outcome: RecoveryOutcome::AlreadyCommitted { .. },
+                    ..
+                }]
+            ),
+            "{point}: {recovered:?}"
+        );
+        assert_eq!(project_tree(dir.path()), after, "{point}");
+        assert!(transactions(dir.path()).is_empty(), "{point}");
+    }
+}
+
+#[tokio::test]
+async fn recovery_refuses_and_changes_nothing_when_a_file_was_edited_after_the_crash() {
+    let (dir, _, _) = interrupted_commit(Some("install-0")).await;
+    std::fs::write(dir.path().join("a.txt"), b"edited by hand").unwrap();
+    let tree = project_tree(dir.path());
+    let residue = transactions(dir.path());
+
+    let error = FilesystemRepository::recover_interrupted(dir.path())
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(&error, RepoError::Io { path, reason, .. }
+            if path == Path::new("a.txt") && reason.contains("changed after")),
+        "{error:?}"
+    );
+    assert_eq!(project_tree(dir.path()), tree);
+    assert_eq!(transactions(dir.path()), residue);
+}
+
+#[tokio::test]
+async fn recovery_refuses_residue_without_a_manifest_and_removes_an_empty_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join(".koteli/store/transactions");
+    std::fs::create_dir_all(root.join("empty")).unwrap();
+    let recovered = FilesystemRepository::recover_interrupted(dir.path())
+        .await
+        .unwrap();
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].outcome, RecoveryOutcome::Empty);
+    assert!(!root.join("empty").exists());
+
+    std::fs::create_dir_all(root.join("older")).unwrap();
+    std::fs::write(root.join("older/backup-0"), b"original").unwrap();
+    let error = FilesystemRepository::recover_interrupted(dir.path())
+        .await
+        .unwrap_err();
+    assert!(matches!(error, RepoError::InterruptedTransaction { .. }));
+    assert!(root.join("older/backup-0").exists());
+}
+
+#[tokio::test]
+async fn recovery_refuses_an_unknown_manifest_version_or_an_escaping_name() {
+    for (case, manifest) in [
+        (
+            "version",
+            r#"{"version":2,"operation":"commit","proposal":"p","entries":[],"created_dirs":[]}"#,
+        ),
+        (
+            "backup name",
+            r#"{"version":1,"operation":"commit","proposal":"p","entries":[{"path":"a.txt","change":"modify","old_hash":"x","new_hash":"y","stage":"stage-0","backup":"../../a.txt"}],"created_dirs":[]}"#,
+        ),
+        (
+            "path",
+            r#"{"version":1,"operation":"commit","proposal":"p","entries":[{"path":"../outside.txt","change":"create","old_hash":null,"new_hash":"y","stage":"stage-0","backup":null}],"created_dirs":[]}"#,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), b"kept").unwrap();
+        let transaction = dir.path().join(".koteli/store/transactions/t");
+        std::fs::create_dir_all(&transaction).unwrap();
+        std::fs::write(transaction.join("manifest.json"), manifest).unwrap();
+
+        let result = FilesystemRepository::recover_interrupted(dir.path()).await;
+
+        assert!(result.is_err(), "{case}: {result:?}");
+        assert!(transaction.join("manifest.json").exists(), "{case}");
+        assert_eq!(std::fs::read(dir.path().join("a.txt")).unwrap(), b"kept");
+    }
+}
+
+#[test]
+fn manifest_field_names_are_pinned() {
+    use super::recovery::{
+        ManifestChange, ManifestEntry, TransactionManifest, TransactionOperation,
+    };
+    let manifest = TransactionManifest {
+        version: 1,
+        operation: TransactionOperation::Commit,
+        proposal: "p".into(),
+        entries: vec![ManifestEntry {
+            path: "src/a.rs".into(),
+            change: ManifestChange::Modify,
+            old_hash: Some("old".into()),
+            new_hash: Some("new".into()),
+            stage: Some("stage-0".into()),
+            backup: Some("backup-0".into()),
+        }],
+        created_dirs: vec!["src".into()],
+    };
+    assert_eq!(
+        serde_json::to_string(&manifest).unwrap(),
+        r#"{"version":1,"operation":"commit","proposal":"p","entries":[{"path":"src/a.rs","change":"modify","old_hash":"old","new_hash":"new","stage":"stage-0","backup":"backup-0"}],"created_dirs":["src"]}"#
+    );
+    for change in [ManifestChange::Create, ManifestChange::Delete] {
+        let json = serde_json::to_string(&change).unwrap();
+        assert_eq!(
+            serde_json::from_str::<ManifestChange>(&json).unwrap(),
+            change
+        );
+    }
+    assert!(
+        serde_json::from_str::<TransactionManifest>(
+            r#"{"version":1,"operation":"commit","proposal":"p","entries":[],"created_dirs":[],"extra":1}"#
+        )
+        .is_err(),
+        "unknown fields are refused"
+    );
+}

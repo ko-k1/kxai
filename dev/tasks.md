@@ -28,6 +28,12 @@ None.
 
 ### I-013 Recover an interrupted commit (active)
 
+#### T-103: I-013 S2 — recover an interrupted commit at daemon start
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure/application/docs
+- **Desc**: a filesystem commit writes a versioned `manifest.json` before staging and a `done` marker after its `commits.jsonl` line; `FilesystemRepository::recover_interrupted`, called once in daemon bootstrap after the journal lock, undoes an unfinished commit from it (or keeps a recorded one), refusing unchanged when a file was edited after the crash, a backup is missing, the version is unknown, or no manifest exists. Rollback residue stays refused.
+- **Acceptance passed** (2026-11-11): fault-injection tests stop a commit at each of nine steps; recovery restores the tree byte-equal (before, or after once recorded), a second run is a no-op, and an edited file makes it refuse unchanged; each guard was seen failing against a deliberately broken implementation.
+  Seen live: `kotelid` under gdb was killed by SIGKILL before installing `stage-1` of a two-file delegated commit (`src/a.rs` changed, `src/b.rs` missing); a plain restart logged `undid a commit a crash interrupted … restored=["src/a.rs", "src/b.rs"]`, `git status` showed the original tree, and a second delegation committed both files.
+
 #### T-102: I-013 S1 — design recovering an interrupted commit
 - **Status**: ✅ done | **Priority**: high | **Area**: docs
 - **Desc**: in the repository model page, design recovering a filesystem commit, rollback, or snapshot apply stopped by a crash: what a stop at each step leaves, with code citations; how `kotelid` and the CLI react to `InterruptedTransaction` today; options (manifest rolled back on open; rolled forward on open; refuse with a `koteli-cli` recovery command), constraints, unknowns, and a recommended build slice with observable acceptance; update the AO4 gaps row. No production code.

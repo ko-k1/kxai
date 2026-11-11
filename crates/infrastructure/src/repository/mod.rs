@@ -14,7 +14,7 @@ mod working_tree;
 
 pub use capability::CapabilityEnforcer;
 pub use config::RepositoryStoreConfig;
-pub use filesystem::FilesystemRepository;
+pub use filesystem::{FilesystemRepository, RecoveredTransaction, RecoveryOutcome};
 pub use memory::InMemoryRepository;
 pub use working_tree::WorkingTreeRepository;
 

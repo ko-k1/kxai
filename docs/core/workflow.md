@@ -217,9 +217,11 @@ refuses new commits and waits (bounded at 30 s) for in-flight ones, before it
 aborts workflow tasks. Tasks still validating are aborted; validation writes
 nothing.
 
-A crash or kill may still leave `.koteli/store/transactions/<id>`. Repository startup
-then returns `RepoError::InterruptedTransaction` and preserves the residue
-instead of claiming a healthy tree. Automatic crash replay is not implemented.
+A crash or kill may still leave `.koteli/store/transactions/<id>`. The next
+`kotelid` start undoes an unfinished commit from its manifest, or keeps a
+recorded one, and logs it; residue it cannot prove safe still stops startup
+with `RepoError::InterruptedTransaction`
+([repository model](repository-model.md#multi-file-transaction-behavior)).
 
 ## Runtime outcome and retry
 
