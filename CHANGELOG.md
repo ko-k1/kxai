@@ -65,6 +65,9 @@
   `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
+- **`scripts/check_markdown_links.py` checks `#heading` fragments**: a link to a heading that was
+  renamed or removed now fails, in the linking file or another one; before, only the target file's
+  existence was checked, though the manifest said header renames were enforced.
 - **A coordinator's steps land as one commit, or not at all** (ADR-0013 AO4, I-012 S3;
   `crates/agents/src/coordinator.rs`): each step stages its accepted change as an implementer's
   sub-task does; once every current step merged, the coordinator proposes their changes as its own,
