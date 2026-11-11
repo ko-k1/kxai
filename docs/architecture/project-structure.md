@@ -9,7 +9,7 @@ reading_order: 3
 
 # Project structure
 
-Status: **Current** as of 2026-09-22.
+Status: **Current** as of 2026-11-12.
 
 This page describes the checked-in workspace. Future distributed workers,
 storage backends, persisted or resolved semantic indexing, and feature flags
@@ -24,7 +24,7 @@ koteli/
 │   ├── core/            deterministic runtime domain and ports
 │   ├── protocol/        RPC method IDs and neutral frame codec
 │   ├── client/          daemon client and endpoint discovery
-│   ├── graph/           pure agent graph model shared by the TUI and GUI
+│   ├── graph/           pure agent graph model: kept by the daemon, drawn by the TUI and GUI
 │   ├── infrastructure/  filesystem, model, process, validation adapters
 │   ├── agents/          worker and coordinator behavior
 │   ├── application/     provider/agent/tool composition
@@ -95,6 +95,7 @@ Owns values that genuinely cross package or process boundaries:
 
 - strongly typed identifiers;
 - task/event/context/capability values;
+- the agent lifecycle states (`lifecycle.rs`);
 - shared error categories;
 - the `.koteli` directory layout, including the daemon endpoint path that the
   daemon writes and clients read.
@@ -108,8 +109,14 @@ Owns deterministic domain behavior and ports:
 
 ```text
 agent.rs       behavior/lifecycle ports
+audit.rs       security decisions recorded on the event bus
+authority.rs   an agent's role and typed grants, compiled from its plan
 chat.rs        chat loop contracts
 event.rs       observation bus and journal
+execution/     durable execution: lifecycle, snapshots, checkpoints, task
+               records, the usage log, and their store ports
+handoff.rs, staging.rs
+               files a parent handed to sub-tasks, and their staged changes
 memory/        MemoryLayer/MemoryStore ports (trait only, no implementation)
 message.rs     shared message values
 model/         provider-neutral sampling conversation and context preparation
@@ -117,8 +124,19 @@ repository.rs  Repository port and worker overlay
 runtime/       single-writer runtime and RuntimeHandle (lifecycle/submit/
                cancel/outcome/dispatch)
 scheduler.rs   ready-queue and dependency scheduling
+snapshot_pins.rs
+               stable per-turn reads for task workers
 task.rs        state transitions and dependency graph
+task_risk.rs, task_complexity.rs, task_policy.rs, execution_plan.rs,
+reference_coupling.rs, re_evaluation.rs
+               adaptive orchestration: risk, complexity score and tier,
+               execution mode, the compiled plan, coupling, re-planning
+review.rs, dispute.rs, verification.rs, completion_gate.rs, state_delta.rs
+               the independent review and its disputes, the verification
+               state, the human gate, and the deltas a delegating chat hears
 tool*.rs       tool contracts and deterministic tool loop
+usage.rs, cost_report.rs
+               per-attempt model usage and cost per task
 validation.rs  validation port and result semantics
 workflow.rs    validation/commit workflow port
 ```
@@ -135,9 +153,11 @@ Owns transport-neutral daemon protocol mechanics:
 error.rs   frame/JSON/I/O error categories
 frame.rs   bounded four-byte-length-prefixed JSON codec
 method.rs  typed RpcMethod and stable wire spellings
-agent.rs, chat.rs, envelope.rs, profile.rs, provider.rs, status.rs,
-subscription.rs, task.rs, workspace.rs
+agent.rs, agent_loop.rs, auth.rs, chat.rs, envelope.rs, graph.rs,
+profile.rs, provider.rs, status.rs, subscription.rs, task.rs, workspace.rs
            focused DTO definitions
+task_stats.rs
+           statistics computed over a task list (`koteli-cli task stats`)
 ```
 
 This crate defines the wire DTOs; it does not forward them. They are declared
@@ -179,7 +199,13 @@ repository/    in-memory/filesystem/working-tree adapters and
                content-addressed stores
 tools/         project-scoped file, search, and structured-process adapters
 agent_profiles.rs profile/prompt loading with size limits
-process.rs     command policy and execution
+event_journal.rs, secret_mask.rs
+               the file-backed event journal and the masking before it
+checkpoint_store.rs, execution_store.rs, task_record_store.rs,
+usage_log.rs, undo_journal.rs
+               file-backed stores under ~/.koteli/runtime/<project-hash>/
+process.rs, process/
+               command policy and execution; the OCI and PTY runners
 project_path.rs canonical project path resolver
 validation.rs  materialized-workspace Cargo validation
 workflow.rs    transactional validation/commit adapter
@@ -195,11 +221,13 @@ and credentials remain private to `model`.
 Owns behavior, not composition:
 
 ```text
-coordinator.rs       multi-file child-task coordination
+check_change.rs      the worker's `check_change` tool
+coordinator.rs       one child task per plan step, reconciled from snapshots
 repository_tools.rs  repository-port-backed worker tools
 task_shape.rs        shared file-context validation for worker and coordinator
 worker/              validated context, factory, clock, prompt, observation,
-                     and deterministic change extraction
+                     deterministic change extraction, steering, and the
+                     `spawn_subtask` and `dispute_review` tools
 ```
 
 The crate accepts core ports and does not resolve provider environment
@@ -215,6 +243,13 @@ agent/
   backend_registry.rs provider construction, cache, and profile health
   repository_scope.rs workspace capabilities and explicit tool catalog
   factory.rs          ApplicationBehaviorFactory behavior routing
+  policy_gateway.rs   the routing policy's question to a model about coupling
+  plan_log.rs         compiled plans, kept for the delegation report
+  reviewer.rs         the independent review of risky changes
+  resumes.rs          resuming an interrupted worker from its checkpoint
+  spend.rs            what attempts spent, for profile budgets
+atomic_file.rs       whole-file replacement for derived state
+chat_undo.rs         undo records for daemon chat turns
 chat_tools/          the interactive workspace runtime: one transactional tool
                      catalog whose repository adapter callers pick by intent
                      (`ChatWorkspaceStore`) instead of injecting a port, and
@@ -231,12 +266,16 @@ daemon/
   tasks.rs           typed task use cases and validation
   agents.rs          typed running-agent use cases
   chat.rs            provider-neutral chat use cases
+  chat/              the daemon-owned agent turn and `run_coding_task`
+  graph.rs           the daemon's agent graph
+  usage.rs           cost per task over the usage log
   provider_health.rs provider readiness tracking
 project_context/       repository traversal, path containment, and the
                        byte-bounded file/directory reads an interactive client
                        attaches to a turn; returns plain entries and
                        attachments so no UI type crosses the boundary
 protocol_conversion.rs explicit wire/core chat conversion boundary
+workspace.rs           task-scoped transactional workspaces (`workspace.*`)
 ```
 
 `ApplicationBehaviorFactory` owns routing and one-shot runtime installation.
@@ -276,13 +315,14 @@ fallback.
 
 ## Graph package
 
-`crates/graph` is the agent graph the Rust clients draw
+`crates/graph` is the agent graph the daemon keeps and the Rust clients draw
 ([ADR-0012](../adr/0012-sessions-own-orchestration.md)): agent nodes built
 from the daemon's `AgentNode*` and task-end events (`AgentGraph::apply`),
 the chat sessions the task list names, which cards a view shows and where
 each hangs, and the tree placement in abstract slots (`tree_slots`). It is
-pure; each client keeps its own selection, canvas geometry, and panes. The
-TUI is its consumer today. See [Node graph](../operations/node-graph.md).
+pure; each client keeps its own selection, canvas geometry, and panes. Its
+consumers are `koteli-application` (the daemon's graph), the TUI, and the
+GUI. See [Node graph](../operations/node-graph.md).
 
 ## Semantic package
 

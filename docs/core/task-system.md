@@ -9,7 +9,7 @@ reading_order: 4
 
 # Task system
 
-Status: **Current** as of 2026-11-05.
+Status: **Current** as of 2026-11-12.
 
 This page describes the implemented single-process task lifecycle. Future
 distributed scheduling, semantic conflict analysis, and durable runtime state
@@ -102,8 +102,12 @@ runtime maps or locks.
 - `deadline`, when present, further shortens the remaining execution time.
 - `max_retries` controls transition to `RetryExhausted`.
 
-The runtime currently has no generalized cost budget, complexity score, or
-distributed quota service.
+Two things outside `TaskBudget` also bound a task. Each attempt's plan
+carries a rule-based complexity score that can choose its model
+([model router](../operations/model-router.md#what-exists-today)), and a
+profile's `budget-usd` caps what a task and its sub-tasks may cost
+([configuration](../architecture/configuration.md#agentstoml-and-prompts)).
+There is no distributed quota service.
 
 ## Who creates tasks
 
@@ -144,7 +148,7 @@ and decides nothing from it:
   `cancelled`. `provider` means the model provider was unavailable for now;
   such a task keeps its checkpoint, so a retry resumes it.
 
-`task.list` and `task.get` carry it as an optional `timing` field, and
+`list_tasks` and `get_task` carry it as an optional `timing` field, and
 `koteli-cli task status` shows a `Queued` row, one row per attempt, and the
 cost when priced (`TaskTiming::rows`); the TUI task detail shows the same
 rows (the latest four attempts, earlier ones counted) and the GUI task

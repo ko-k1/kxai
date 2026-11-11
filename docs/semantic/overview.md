@@ -220,6 +220,9 @@ Semantic World
 - The runtime already separates proposal from authority: workers propose
   changes, and the [workflow](../core/workflow.md) validates and commits them
   under [capability checks](../core/security-model.md).
+- File-level impact notices: a commit tells running tasks whose worker read
+  a changed file, or a file that names one
+  ([world state](world-state.md#what-exists-today)).
 
 Nothing else on these pages is built.
 

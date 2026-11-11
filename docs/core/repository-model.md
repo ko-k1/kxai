@@ -24,6 +24,8 @@ pub trait Repository: Send + Sync {
     async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError>;
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError>;
     async fn snapshot(&self, scope: &[PathBuf]) -> Result<RepoSnapshot, RepoError>;
+    // A snapshot of no files; defaults to the whole-project snapshot.
+    async fn empty_snapshot(&self) -> Result<RepoSnapshot, RepoError>;
     async fn propose_change(&self, proposal: ChangeProposal) -> Result<(), RepoError>;
     async fn commit(&self, proposal_id: ProposalId) -> Result<CommitId, RepoError>;
     async fn rollback(&self, snapshot: RepoSnapshot) -> Result<(), RepoError>;

@@ -8,12 +8,12 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current — CLI/TUI chat behavior** as of 2026-09-29.
+Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-11-12.
 
 ## Current implementation
 
-`ConversationalAgent` is the shared tool loop behind the CLI chat command and
-the TUI chat workspace (the GUI has no chat flow). Ownership split:
+`ConversationalAgent` is the shared tool loop behind the CLI chat command,
+the TUI chat workspace, and the GUI's threads. Ownership split:
 `core/chat.rs` (conversation state, confirmations, retries, telemetry, shared
 tool loop), `core/tool.rs` (transport-neutral `Tool` interface),
 `infrastructure/tools/` (file/search/process adapters),
@@ -64,8 +64,9 @@ itself follows the daemon's configured `[agent_shell].mode`.
 | `find_references` | `{ name, max_results? }` | Daemon turns only; call sites naming `name` as written, each with its enclosing function |
 | `call_graph` | `{ symbol, direction, depth?, max_nodes? }` | Daemon turns only; callers or callees 1–3 levels deep, each edge tagged with how it was matched |
 | `module_graph` | `{ module, direction, max_results? }` | Daemon turns only; `module` is a `.rs` path, a crate name, or a crate directory, `direction` is `dependencies` or `dependents`; files or crates with the lines naming each, outside crates by name |
+| `edit_file` | `{ path, old_text, new_text, replace_all? }` | Replaces exact text in an existing UTF-8 file under the project; `old_text` must occur exactly once unless `replace_all` is set |
 | `write_file` | `{ path, content }` | Bounded content under the project, creating parent directories; overwrites |
-| `bash` | `{ command, timeout_secs?, interactive? }` | Shell command in the turn workspace (transactional host or OCI sandbox per daemon config); host mode runs in a real terminal so sudo/passwd/ssh/read -p prompts work; set `interactive: true` to type an answer into the running command; risky commands need confirmation |
+| `bash` | `{ command, timeout_secs?, workdir?, interactive? }` | Shell command in the turn workspace (transactional host or OCI sandbox per daemon config); host mode runs in a real terminal so sudo/passwd/ssh/read -p prompts work; set `interactive: true` to type an answer into the running command; risky commands need confirmation |
 | `web_search` | `{ query, max_results? }` | Configured search backend; read-only, no project access |
 | `web_fetch` | `{ url, format?, max_chars?, offset? }` | Public http/https only; private, loopback, and link-local targets refused; page chrome stripped, returned as Markdown or JSON, cached in the daemon's project store |
 | `create_image` | `{ prompt, path, size? }` | Daemon turns with an `[image]` endpoint only; destructive, so each call is confirmed (each costs money); prompt at most 4,000 characters; `path` must end in `.png` and lies under the turn root; `size` is `WIDTHxHEIGHT` or `auto`; written through the turn's overlay, so `/undo` takes it back; overwrites |
@@ -77,7 +78,7 @@ wire, and stored sessions stay text, so a long chat does not resend it.
 The question is sent as untrusted data, because the turn's model wrote it,
 and the description returns as an untrusted tool result like any other.
 
-The three code-graph tools read the daemon's in-memory index of the
+The four code-graph tools read the daemon's index of the
 project's Rust files, which also sees the turn's own staged files; they are
 offered when the turn is rooted inside the project. See
 [Semantic indexing](../operations/semantic-indexing.md) for what an edge's
@@ -87,8 +88,9 @@ provenance means and where the index stops.
 return third-party content labelled as untrusted data, never instructions. See
 [Web tools](../core/web-tools.md) for backends and network boundaries.
 
-No `ask_llm`, `run_agent_task`, or GUI chat catalog exists,
-and the TUI has no `@agent` delegation mention. Old TUI sessions may render
+No `ask_llm` or `run_agent_task` tool exists, the GUI composes no catalog
+of its own (its turns use the daemon's), and the TUI has no `@agent`
+delegation mention. Old TUI sessions may render
 retired tool names — renderer compatibility never makes those tools available.
 
 ## Undo
@@ -131,10 +133,12 @@ offered only when the daemon's task repository is the project (not
 `repository_mode = "memory"`) and the turn is rooted inside it. The task runs
 the turn's profile on a delegation budget
 (200 000 tokens, 600 s), is validated and committed by the workflow like any
-task, and several targets split into one sub-task each. A target is refused
+task, and several targets split into one sub-task per group of coupled
+targets ([execution plans](../core/adaptive-orchestration.md#what-exists-today)). A target is refused
 when the turn already changed that path or anything under it. The call waits —
-streaming the task's thinking steps, tool calls, outputs, and build/test
-results into the conversation as display-only progress lines (sampled at 1 Hz
+streaming the task's thinking steps, tool calls, and outputs into the
+conversation as display-only progress lines (check results come with the
+outcome: no build or test event is published yet; sampled at 1 Hz
 with a count of folded lines; failures and rejections at once as
 `critical: …`; never into history; resynced at the oldest retained event when
 the journal gaps; [state deltas](../core/adaptive-orchestration.md#what-exists-today)) — cancels the task 30 s
@@ -267,8 +271,9 @@ task-… → task-…`) and describes the last.
 - Path checks reduce accidental escape but not a hostile same-user process
   racing entries after validation.
 - Process authorization is not an OS sandbox.
-- Crash recovery reports and preserves transaction residue; no automatic
-  manifest replay.
+- `kotelid` undoes a commit a crash interrupted at its next start; residue
+  it cannot prove safe, such as an interrupted rollback, is kept and stops
+  startup ([repository model](../core/repository-model.md#multi-file-transaction-behavior)).
 - TUI session/compaction persistence is a separate versioned boundary outside
   repository transactions.
 

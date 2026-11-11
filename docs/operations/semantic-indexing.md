@@ -10,7 +10,7 @@ reading_order: 5
 # Semantic indexing
 
 Status: **Current — syntactic code graph for Rust, kept between daemon runs;
-resolved edges and impact analysis are Future** as of 2026-11-05.
+resolved edges and symbol-level impact analysis are Future** as of 2026-11-12.
 
 ## Goal
 
@@ -234,7 +234,9 @@ about as large as the Rust source it indexes (5.7 MB for 5.9 MB here).
 ## Future
 
 - Resolved edges from a language server, tagged with their own provenance.
-- More languages and impact analysis.
+- More languages, and impact analysis beyond the file-level notices a commit
+  sends to running tasks
+  ([consistency model](../core/consistency-model.md#current-behavior)).
 
 ## Verification
 

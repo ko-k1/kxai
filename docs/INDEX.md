@@ -33,7 +33,7 @@ edit the page. Links inside a page use paths relative to that page.
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
 | [Document Manifest](document-manifest.md) | Current | 2026-11-11 | required | 1 | documentation, manifest, template, llm, writing-guide |
-| [Glossary](glossary.md) | Partial | 2026-09-22 | required | 0 | reference, terminology, glossary, definitions |
+| [Glossary](glossary.md) | Partial | 2026-11-12 | required | 0 | reference, terminology, glossary, definitions |
 
 ### vision/
 
@@ -42,7 +42,7 @@ Philosophy, roadmap, future directions
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
 | [Future Directions](vision/future-directions.md) | Future | 2026-07-26 | optional | 9 | future, roadmap, vision, orchestration, swarm |
-| [Roadmap](vision/roadmap.md) | Current | 2026-09-24 | required | 1 | roadmap, planning, phases, milestones, orchestration |
+| [Roadmap](vision/roadmap.md) | Current | 2026-11-12 | required | 1 | roadmap, planning, phases, milestones, orchestration |
 | [Vision](vision/vision.md) | Future | 2026-11-11 | required | 1 | philosophy, core, design-principle, orchestration |
 
 ### architecture/
@@ -51,9 +51,9 @@ System structure, crate layout, configuration, chat compaction
 
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
-| [Architecture](architecture/architecture.md) | Current | 2026-09-24 | required | 2 | core, system-structure, daemon, client |
-| [Configuration](architecture/configuration.md) | Current | 2026-11-05 | required | 7 | config, environment, cli, setup |
-| [Project structure](architecture/project-structure.md) | Current | 2026-09-22 | required | 3 | project, structure, crates, layout, dependencies |
+| [Architecture](architecture/architecture.md) | Current | 2026-11-12 | required | 2 | core, system-structure, daemon, client |
+| [Configuration](architecture/configuration.md) | Current | 2026-11-12 | required | 7 | config, environment, cli, setup |
+| [Project structure](architecture/project-structure.md) | Current | 2026-11-12 | required | 3 | project, structure, crates, layout, dependencies |
 | [Chat Compaction Architecture](architecture/smart-compaction.md) | Current | 2026-07-26 | required | 3 | compaction, chat, tokens, persistence |
 
 ### core/
@@ -64,14 +64,14 @@ Runtime components: tasks, scheduler, events, repository, security, consistency,
 |---|---|---|---|---|---|
 | [Adaptive Orchestration](core/adaptive-orchestration.md) | Partial | 2026-10-29 | required | 13 | orchestration, execution-mode, policy, permissions, a2a, verification, evidence |
 | [Consistency model](core/consistency-model.md) | Current | 2026-11-10 | required | 5 | consistency, transactions, conflict |
-| [Event system](core/event-system.md) | Current | 2026-11-10 | required | 4 | events, communication, journal, subscriptions, errors |
+| [Event system](core/event-system.md) | Current | 2026-11-12 | required | 4 | events, communication, journal, subscriptions, errors |
 | [Execution Runtime](core/execution-runtime.md) | Partial | 2026-11-05 | required | 14 | runtime, lifecycle, persistence, recovery, snapshots |
 | [Repository Model](core/repository-model.md) | Current | 2026-11-11 | required | 6 | repository, snapshot, proposal, transaction, rollback |
 | [Scheduler](core/scheduler.md) | Current | 2026-07-26 | required | 6 | scheduling, orchestration, resource-management, dag |
 | [Security Model](core/security-model.md) | Current | 2026-11-11 | required | 5 | security, capabilities, filesystem, process, prompt-injection |
-| [Task system](core/task-system.md) | Current | 2026-11-05 | required | 4 | tasks, lifecycle, state-machine, dependencies, validation |
+| [Task system](core/task-system.md) | Current | 2026-11-12 | required | 4 | tasks, lifecycle, state-machine, dependencies, validation |
 | [Web tools](core/web-tools.md) | Current | 2026-09-21 | recommended | 6 | tools, web, network, ssrf, cache, untrusted-content |
-| [Workflow](core/workflow.md) | Current | 2026-09-29 | required | 3 | execution, pipeline, validation, commit |
+| [Workflow](core/workflow.md) | Current | 2026-11-12 | required | 3 | execution, pipeline, validation, commit |
 
 ### agents/
 
@@ -79,11 +79,11 @@ Agent model, memory hierarchy, interaction surfaces
 
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
-| [Agent Model](agents/agent-model.md) | Partial | 2026-11-11 | required | 1 | agent, lifecycle, hierarchy, capabilities, actor-model, concurrency |
-| [Conversational Agent](agents/conversational-agent.md) | Current | 2026-09-29 | required | 4 | architecture, agent, conversational, tool-use, interactive |
-| [Interaction Model](agents/interaction-model.md) | Current | 2026-11-06 | required | 8 | cli, tui, api, daemon, protocol |
+| [Agent Model](agents/agent-model.md) | Partial | 2026-11-12 | required | 1 | agent, lifecycle, hierarchy, capabilities, actor-model, concurrency |
+| [Conversational Agent](agents/conversational-agent.md) | Current | 2026-11-12 | required | 4 | architecture, agent, conversational, tool-use, interactive |
+| [Interaction Model](agents/interaction-model.md) | Current | 2026-11-12 | required | 8 | cli, tui, api, daemon, protocol |
 | [Memory Model](agents/memory-model.md) | Future | 2026-09-24 | required | 5 | memory, context, hierarchy, cache, compression |
-| [Worker Agent](agents/worker-agent.md) | Current | 2026-11-05 | required | 5 | agent, worker, coordinator, code-task, tool-loop |
+| [Worker Agent](agents/worker-agent.md) | Current | 2026-11-12 | required | 5 | agent, worker, coordinator, code-task, tool-loop |
 
 ### quality/
 
@@ -93,8 +93,8 @@ Testing, error handling, failure modes, coding restrictions
 |---|---|---|---|---|---|
 | [Agent Development Flow](quality/agent-development-flow.md) | Current | 2026-11-05 | required | 2 | agents, development-flow, prioritization, workflow |
 | [Coding Restrictions](quality/coding-restriction.md) | Partial | 2026-11-11 | required | 3 | restrictions, coding-rules, constraints, agent-behavior, scope |
-| [Error Handling](quality/error-handling.md) | Partial | 2026-11-11 | required | 7 | errors, recovery, logging, resilience, edge-cases |
-| [Failure Mode Catalog](quality/failure-mode.md) | Partial | 2026-11-11 | required | 6 | failure, errors, recovery, resilience, fault-tolerance |
+| [Error Handling](quality/error-handling.md) | Partial | 2026-11-12 | required | 7 | errors, recovery, logging, resilience, edge-cases |
+| [Failure Mode Catalog](quality/failure-mode.md) | Partial | 2026-11-12 | required | 6 | failure, errors, recovery, resilience, fault-tolerance |
 | [Phase 0/12 performance and release evidence](quality/phase-12-performance-baseline.md) | Current | 2026-07-26 | required | 8 | performance, baseline, benchmark, release, evidence |
 | [Testing Strategy](quality/testing-strategy.md) | Current | 2026-11-04 | required | 7 | testing, quality, ci, validation |
 
@@ -107,11 +107,11 @@ Observability, model routing, deploy runbooks, indexing
 | [Knowledge Compression](operations/knowledge-compression.md) | Future | 2026-07-26 | recommended | 7 | compression, context, tokens, optimization, pruning |
 | [Cost-Aware Model Router](operations/model-router.md) | Partial | 2026-11-11 | required | 7 | llm, routing, cost, model-selection, escalation |
 | [Node graph — live agent orchestration visualization](operations/node-graph.md) | Current | 2026-10-27 | required | 4 | orchestration, visualization, agents, graph |
-| [Observability](operations/observability.md) | Partial | 2026-07-26 | required | 6 | observability, tracing, metrics, logging, monitoring |
+| [Observability](operations/observability.md) | Partial | 2026-11-12 | required | 6 | observability, tracing, metrics, logging, monitoring |
 | [Project Manager](operations/project-manager.md) | Future | 2026-07-26 | required | 3 | project-management, workflow, planning, task-organization, handoff |
 | [Release](operations/release.md) | Partial | 2026-10-13 | recommended | 8 | release, versioning, ci, binaries, changelog |
-| [Self-contained operation](operations/self-contained.md) | Current | 2026-10-17 | required | 2 | isolation, dependencies, build, cross-platform |
-| [Semantic indexing](operations/semantic-indexing.md) | Current | 2026-11-05 | required | 5 | semantic, parsing, ast, symbol, graph, tree-sitter, code-graph |
+| [Self-contained operation](operations/self-contained.md) | Current | 2026-11-12 | required | 2 | isolation, dependencies, build, cross-platform |
+| [Semantic indexing](operations/semantic-indexing.md) | Current | 2026-11-12 | required | 5 | semantic, parsing, ast, symbol, graph, tree-sitter, code-graph |
 
 ### mcp/
 

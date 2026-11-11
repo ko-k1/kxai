@@ -9,12 +9,17 @@ reading_order: 6
 
 # Failure Mode Catalog
 
-Status: **Partial — risk catalog with a Current tested subset** as of 2026-11-11.
+Status: **Partial — risk catalog with a Current tested subset** as of 2026-11-12.
 Detection, recovery, and prevention text below is proposed unless it explicitly
 links to a current implementation or test. In particular, semantic locking,
-semantic indexing, rebase, deadlock detection, tree-sitter conflict analysis,
-sandboxing, and automated human escalation are **not implemented** (marked
-"(Future)" below).
+rebase, deadlock detection, and tree-sitter conflict analysis are **not
+implemented** (marked "(Future)" below). Three things the table leans on
+exist only in part: the code graph is syntactic and detects no conflicts
+([semantic indexing](../operations/semantic-indexing.md)), the one OS sandbox
+is the optional OCI container for `bash`
+([security model](../core/security-model.md#process-execution)), and the one
+automated human escalation is the completion gate for high-risk changes
+([workflow](../core/workflow.md#current-checks)).
 
 ## Design Principle
 

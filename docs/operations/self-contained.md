@@ -10,7 +10,7 @@ reading_order: 2
 # Self-contained operation
 
 Status: **Current — scoped behavior with platform evidence stated explicitly** as
-of 2026-10-17.
+of 2026-11-12.
 
 Core, CLI, daemon, and TUI paths can build, test, and run in offline/mock mode
 without a database, message broker, daemon service, API credential, or remote
@@ -28,7 +28,8 @@ cargo build --workspace --exclude koteli-gui
 
 No project-owned C/C++ library, database client, OpenSSL binding, or external
 service is required by that command. Transitive compiler and platform
-requirements remain target-dependent. The Windows refactor gate additionally
+requirements remain target-dependent: the `tree-sitter` crates build their
+bundled C sources with the `cc` crate, so a C compiler must be installed. The Windows refactor gate additionally
 checks the complete workspace, including `koteli-gui`.
 
 ### GUI on Linux
@@ -47,24 +48,24 @@ packages.
 
 | Dependency | Current behavior |
 |---|---|
-| Database | None; runtime task state is in memory and repository storage is local |
+| Database | None; runtime task state is in memory, and what `kotelid` keeps between runs is local files ([local state](#local-state)) |
 | Message broker | None; commands, outcomes, and notifications are in-process bounded channels |
 | Remote LLM | Optional; the `mock` selector uses deterministic `OfflineBackend` |
-| Daemon | Optional; CLI self-contained task/chat paths own a local runtime |
+| Daemon | Needed by every `koteli-cli` command except `chat`, which builds a runtime in its own process, and by the TUI and GUI |
 | Host processes | Optional; authorized shell tools and configured validation may run Cargo/Git/rustc |
 | API keys | Required only by the selected real provider |
 
 The CLI and daemon share application-owned configuration and runtime bootstrap.
-Self-contained CLI paths use the same application services through a
-`LocalGateway` and explicitly shut down owned runtime work on success or error.
+`koteli-cli chat` uses the same application services through a `LocalGateway`
+and explicitly shuts down its runtime on success or error.
 
 ## Configuration
 
-`.koteli/koteli.toml` is optional. Resolution is owned by
-`koteli_application::daemon::load_daemon_config`; CLI/file/environment
-precedence is documented in [Configuration](../architecture/configuration.md).
-Connected commands do not silently apply local provider/runtime overrides to
-an already-running daemon.
+`~/.koteli/koteli.toml` is optional. Resolution is owned by
+`koteli_application::daemon::load_daemon_config`; which file applies to which
+process, and the option/file/default precedence, are documented in
+[Configuration](../architecture/configuration.md). Commands that talk to a
+running daemon take no daemon setting.
 
 ## Local state
 
@@ -74,6 +75,25 @@ an already-running daemon.
   directories appear with the first blob, tree, or commit.
 - `~/.koteli/session/` contains versioned TUI session state, which follows the
   user rather than the checkout.
+- `~/.koteli/runtime/<project-hash>/` is what `kotelid` keeps for one project
+  between runs; the hash is of the canonical project root. Each entry is
+  owned by the page it links: `events/`
+  ([durable journal](../core/event-system.md#durable-journal)), `tasks/`
+  ([task records](../core/execution-runtime.md#task-records-and-restart)),
+  `checkpoints/`
+  ([resuming a worker](../core/execution-runtime.md#resuming-an-interrupted-worker)),
+  `agent-<uuid>.json` execution snapshots
+  ([snapshot store](../core/execution-runtime.md#snapshot-store)), `undo/`
+  ([undo](../agents/conversational-agent.md#undo)), `validation/slot-0/`
+  ([`[validation]`](../architecture/configuration.md#kotelitoml)),
+  `code-graph.json`
+  ([stored index](semantic-indexing.md#stored-index)), `agent-graph.json`
+  ([the daemon's graph](node-graph.md#the-daemons-graph)), and `usage.jsonl`
+  ([configuration](../architecture/configuration.md#kotelitoml)). These files
+  hold conversation text and earlier contents of project files; do not share
+  them.
+- `~/.koteli/auth/<tcp-port>.token` is the running daemon's client token, and
+  `~/.koteli/kotelid.log` the log of a daemon started with `--daemonize`.
 - a daemon may publish one user-wide endpoint record for discovery outside the
   project.
 

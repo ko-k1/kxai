@@ -9,7 +9,7 @@ reading_order: 7
 
 # Configuration
 
-Status: **Current** as of 2026-11-05.
+Status: **Current** as of 2026-11-12.
 
 ## Resolution and ownership
 
@@ -50,10 +50,16 @@ value, and a project states only its differences. A table such as
 sandbox is never half one level's and half the other's.
 
 Configuration layers; runtime state does not. `store/` and `daemon.json` stay
-in the project's `.koteli`, because they describe that checkout. The TUI's own
-state — `tui.toml`, the theme, sessions, and the web cache — belongs to the
+in the project's `.koteli`, because they describe that checkout; the daemon's
+web cache sits in that store too ([web tools](../core/web-tools.md#cache)).
+The TUI's own state — `tui.toml`, the theme, and sessions — belongs to the
 user and lives in `~/.koteli`, which is why chatting in a directory with no
-daemon never creates a project `.koteli`.
+daemon never creates a project `.koteli`. What `kotelid` keeps between runs
+for a project (events, task records, execution snapshots, checkpoints, undo
+records, the validation slot, the code and agent graphs, the usage log)
+lives under
+`~/.koteli/runtime/<project-hash>/`
+([local state](../operations/self-contained.md#local-state)).
 
 Clap's displayed defaults are not treated as explicit overrides, so a file
 value still wins when the user did not type the corresponding option.
@@ -235,7 +241,7 @@ segment. Both must be greater than zero
 ([event system](../core/event-system.md#durable-journal)).
 
 `[prices]` costs each task attempt's recorded model usage in `task status`
-and `task.get`. Each `[prices.models."<model>"]` table is keyed by the model
+and `get_task`. Each `[prices.models."<model>"]` table is keyed by the model
 name `task status` shows and needs `input` and `output` (USD per million
 tokens, finite, at least zero); `cached_input` and `cache_write` default to
 `input`, and reasoning tokens cost `output`. Costs are worked out when a task
@@ -419,6 +425,7 @@ Usage: kotelid [OPTIONS]
       --port <PORT>
       --workers <WORKERS>
       --repo-path <REPO_PATH>
+      --repository-mode <REPOSITORY_MODE>
       --llm-provider <LLM_PROVIDER>
       --llm-api-key <LLM_API_KEY>
       --llm-model <LLM_MODEL>
@@ -431,7 +438,8 @@ Usage: kotelid [OPTIONS]
 
 The TCP and HTTP listeners are both always started on `127.0.0.1`. The
 `--http-port` option changes the always-on HTTP/REST/SSE listener; it is not an
-enable switch.
+enable switch. `--repository-mode` takes `project` (the default) or `memory`,
+as the `repository_mode` key does.
 
 `--daemonize` starts the daemon in the background with the same options: it
 detaches from the terminal, appends its output to `~/.koteli/kotelid.log`, and
@@ -490,12 +498,11 @@ locally and never pulls it implicitly.
 
 ## Other executables
 
-The CLI converts command-specific self-contained flags to
-`DaemonConfigOverrides` and calls the same application resolver/bootstrap.
-Connected task commands do not reinterpret daemon startup configuration:
-combining `--connect` with local worker/repository/provider overrides is an
-explicit unsupported error. The TUI and GUI discover a running daemon and do
-not parse the daemon config file as a second source of truth.
+`koteli-cli chat` and `koteli-cli start` build a runtime of their own: they
+convert their flags to `DaemonConfigOverrides` and call the same application
+resolver/bootstrap. Every other `koteli-cli` command talks to the running
+daemon and takes no daemon setting. The TUI and GUI discover a running daemon
+and do not parse the daemon config file as a second source of truth.
 
 ## Related documents
 

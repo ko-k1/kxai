@@ -11,7 +11,7 @@ reading_order: 4
 
 Status: **Current — single-process observation behavior with a durable file
 journal under `kotelid` ([durable journal](#durable-journal)); distributed
-streams are Future** as of 2026-11-10.
+streams are Future** as of 2026-11-12.
 
 ## Contract
 
@@ -56,9 +56,16 @@ The current `Event` enum declares these groups:
   (`affected`), and `TaskStaleByChat` when a chat turn's commit did
   ([consistency model](consistency-model.md));
 - agent lifecycle: `AgentSpawned`, `AgentReady`, `AgentCompleted`, and
-  `AgentFailed`;
+  `AgentFailed`; `AgentLifecycleChanged` for each move of the durable
+  lifecycle ([execution runtime](execution-runtime.md#lifecycle));
 - graph presentation: `AgentNodeSpawned`, `AgentNodeThinking`,
-  `AgentNodeToolCall`, and `AgentNodeOutput`;
+  `AgentNodeToolCall`, and `AgentNodeOutput`; `AgentNodeMessage`,
+  `AgentNodeControl`, and `AgentNodeApproval` for a worker's conversation
+  and a human steering it ([node graph](../operations/node-graph.md));
+- chat turns: `ChatTurnStarted`, `ChatTurnAwaiting` (the turn waits for a
+  human's approval), and `ChatTurnEnded`, published by daemon-run turns;
+- security: `SecurityDecision`, one per recorded denial or human-mediated
+  allow ([audit trail](security-model.md#audit-trail));
 - model observation: `AIThinkStarted`, `AIThinkCompleted`, `AIThinkToken`, and
   `LLMCallCompleted`;
 - repository observation: `SnapshotCreated`, `ChangeProposed`,
@@ -71,10 +78,11 @@ The current `Event` enum declares these groups:
 - `Tick`.
 
 An enum variant is a serialization contract, not proof of a producer. The
-current production tree does not construct the declared build/test,
-semantic/lock/resource, or rollback variants. Semantic locking, a build-event
-pipeline, and resource-domain scheduling must not be inferred from their
-presence.
+current production tree does not construct the declared build/test or
+semantic/lock/resource variants, nor `ChangeProposed`, `CommitRejected`, or
+`RollbackInitiated`: of the repository group only `SnapshotCreated` and
+`CommitAccepted` are published. Semantic locking, a build-event pipeline, and
+resource-domain scheduling must not be inferred from their presence.
 
 `Event::task_id()` and `Event::agent_id()` provide the current relationship
 lookup used by filters. Repository/build/semantic variants without those
@@ -95,8 +103,10 @@ The default `EventBus` uses:
 | Cursor-notification broadcast channel | 256 |
 | `InMemoryEventJournal` retention | 4096 records |
 
-`EventCursor` is a process-local `u64`. Cursor zero is the first record and
-`next_cursor` is the cursor that will be assigned to the next append.
+`EventCursor` is a `u64`. Cursor zero is the first record and
+`next_cursor` is the cursor that will be assigned to the next append. With
+the in-memory journal a cursor means nothing after the process ends; the
+[durable journal](#durable-journal) continues its cursors across a restart.
 `EventJournal` exposes append, replay, oldest cursor, total event count, and
 retained task/agent lookups.
 

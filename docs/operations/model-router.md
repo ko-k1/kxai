@@ -109,7 +109,7 @@ and weighted (weights sum to 1):
 The tier follows the thresholds above: below 0.30 `fast`, below 0.60
 `balanced`, else `powerful`. The plan log keeps the score with the plan (in
 memory, gone after a restart), the daemon logs it with `execution plan
-compiled`, `task.get` and `task.list` carry it as `plan.complexity` (score,
+compiled`, `get_task` and `list_tasks` carry it as `plan.complexity` (score,
 tier, factors), and `koteli-cli task status` shows it as a `Complexity` row:
 `0.16 fast: files 2 (+0.06), dependents 1 (+0.02), coupling 1 (+0.03), new
 work 1 (+0.05)`.

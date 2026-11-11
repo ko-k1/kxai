@@ -10,7 +10,7 @@ reading_order: 8
 # Interaction Model
 
 Status: **Current — daemon, CLI, TUI, GUI chat and task, TCP, and HTTP
-boundaries** as of 2026-11-06. GUI conversation persistence is Future.
+boundaries** as of 2026-11-12. GUI conversation persistence is Future.
 
 ## Design Principle
 
@@ -28,7 +28,7 @@ and exchange length-prefixed JSON frames.
                ┌────────────┼──────────────┐
                ▼            ▼              ▼
          ┌──────────┐ ┌──────────┐ ┌──────────────┐
-         │ koteli     │ │ koteli │ │ koteli-gui     │
+         │ koteli-cli │ │ koteli │ │ koteli-gui     │
          │ (CLI)    │ │ (TUI)    │ │ (GUI, gpui)  │
          └──────────┘ └──────────┘ └──────────────┘
 
@@ -102,11 +102,12 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `chat_session.attach` | session ID, cursor | replayed + live deltas |
 | `chat_session.get` | session ID | retained terminal state |
 | `chat_session.resolve` | conversation UUID | newest provider stream |
-| `chat_session.cancel` | session ID | `cancelled` |
+| `chat_session.cancel` | conversation ID | `cancelled` |
 | `chat_agent.start` | conversation, root, history, profile | opaque session ID; the daemon runs the agent turn |
 | `chat_agent.confirm` | session ID, confirmation ID, action | `delivered` |
+| `chat_agent.input` | conversation ID, call ID, one line of `input` for a running interactive `bash` call | `delivered`; false when the call already ended |
 | `chat_agent.undo` | conversation, the turn's session ID | `reverted` paths, `delegated_kept`; `Conflict` while a turn runs, when a later turn must be undone first, or when a file changed since |
-| `workspace.open` / `.call` / `.commit` / `.rollback` | workspace ops | receipts |
+| `workspace.open` / `workspace.call` / `workspace.commit` / `workspace.rollback` | workspace ops | receipts |
 | `daemon_status` | — | scheduler + event bus stats |
 | `subscribe` | `filter`, optional next `cursor` | `subscription_id`, `start_cursor` |
 | `unsubscribe` | `subscription_id` | — |
@@ -172,8 +173,8 @@ System:
   koteli-cli config show | koteli-cli config validate | koteli-cli metrics
 
 Output:
-  koteli --output text <command>  # default
-  koteli --output json <non-interactive-command>
+  koteli-cli --output text <command>  # default
+  koteli-cli --output json <non-interactive-command>
 ```
 
 `koteli-cli ask` runs one chat turn in the daemon, in a new chat session
@@ -339,20 +340,23 @@ highlighting is capped at 8 ms a frame and finishes on later frames.
 ## TUI (`koteli`)
 
 Ratatui dashboard over the auto-discovered daemon endpoint.
-Disconnected/manual/task/graph/submit input reduces through typed actions
+Disconnected/manual/task/graph/chat input reduces through typed actions
 and effects; connection, task, chat, session, overlay, shell, and render
 state have separate owners; daemon/shell services are bounded with UI-visible
 failures and backpressure.
 
-- **Task List** — ID, description, kind, state, created timestamp
+- **Task List** — ID, session, description, kind, state, verification
+  state, created timestamp; children sit under their parent
 - **Task Detail** — info pane + scrollable 100-event log
 - **Chat Mode** — conversation + input panes + collapsible tool-call sidebar
 - **Node Graph** (`g`) — agent cards on a canvas with ports and wires; drag
   cards and the view with the mouse; an agent pane that steers a running
   worker ([node graph](../operations/node-graph.md#tui-koteli))
 
-Keys: `j/k` navigate, `Enter` detail, `Esc` back, `r` refresh snapshot,
-`c` cancel, `t` retry, `i` chat, `q` quit. Views track
+The TUI starts on chat; `/tasks` opens the task list. Keys there: `j/k` or
+the arrows navigate, `Enter` detail, `Esc` back to chat, `r` refresh
+snapshot, `c` or `Delete` cancel, `t` retry, `g` graph, `q` quit; the list
+also refreshes every 5 s. Views track
 daemon snapshots over the supervised connection (reconnect on drop); chat
 sessions persist as versioned transactional index/message/archive records
 with startup recovery (see the [0.1.0 compatibility migration
@@ -393,12 +397,15 @@ coding agent: a thread sidebar, a transcript, and a composer.
   the composer while you type; `Up`/`Down` move the highlight, `Tab` completes
   it, and `Esc` first trims the command to `/` and then clears it instead of
   stopping a turn.
-- **Tasks.** Task list/detail/submit and the manual connection dialog remain;
-  the event log needs `--verbose`.
+- **Tasks.** The task list and detail (cancel and retry; no form creates a
+  task) and the manual connection dialog; the event log needs `--verbose`.
+- **Graph.** `/graph` opens the agent graph, drawn from the daemon's graph as
+  an overview, per session, or per task, with an agent pane that steers
+  workers ([node graph](../operations/node-graph.md)).
 
 `model.rs` owns pure state and effects, `gateway.rs` the active endpoint and
-typed ops, `input.rs` the text field, and `app.rs`/`views.rs` the GPUI
-translation. Event forwarding and agent steps are bounded to 256 and event
+typed ops, `input.rs` the text field, `graph.rs`/`graph_view.rs` the agent
+canvas, and `app.rs`/`views.rs` the GPUI translation. Event forwarding and agent steps are bounded to 256 and event
 history to 200 entries; node-graph views use the daemon's bounded graph.
 
 ## HTTP API (REST + SSE)
@@ -429,7 +436,7 @@ connection; `koteli-client` does this itself, reading the token from
 | GET | `/graph.js` | The dashboard's agent graph model |
 | GET | `/api/tasks` | List task summaries (`POST` answers 405 with guidance: only agents create tasks) |
 | GET | `/api/tasks/{id}` | One task summary |
-| POST | `/api/tasks/{id}/cancel`, `/retry` | Cancel / retry |
+| POST | `/api/tasks/{id}/cancel`, `/api/tasks/{id}/retry` | Cancel / retry |
 | POST | `/api/agents/{id}/steer` | Steer a running worker; the body is the `steer` value of `agent.steer` |
 | GET | `/api/graph` | The daemon's agent graph, as `graph.snapshot` returns it |
 | GET | `/api/graph/nodes/{id}` | One agent with its timeline, as `graph.node` returns it |

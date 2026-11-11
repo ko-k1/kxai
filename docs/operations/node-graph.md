@@ -16,13 +16,16 @@ daemon-owned graph served as snapshots that every client starts from** as of
 
 ## Concept
 
-The current TUI accumulates agent-node events into a local graph. A node
-appears when the runtime publishes `AgentNodeSpawned`; worker thinking/tool
-events and the runtime output event update that node. This is an observation
-view, not an authoritative agent registry.
+The daemon folds agent-node events into one graph, and the TUI, the
+dashboard, and the GUI start from its snapshot and follow the live events
+([the daemon's graph](#the-daemons-graph)). A node appears when the runtime
+publishes `AgentNodeSpawned`; worker thinking/tool events and the runtime
+output event update that node. This is an observation view, not an
+authoritative agent registry.
 
-The following diagram is a product-direction example, not a claim that the
-research/web tools or every depicted agent role exist:
+The following diagram is a product-direction example, not a claim that
+every depicted agent role exists: today's agents are code workers and
+coordinators, and a session's chat agent as the root.
 
 ```
 ┌─────────────────────────────────────────────────────┐
@@ -92,11 +95,10 @@ Cards show `1.2k tok · 4.1s`; an agent's pane shows `2 model calls ·
 1.2k tokens · <model> · 4.1s`. Agents that call no model (coordinators) and
 session roots show neither. Nothing aggregates metrics beyond one agent.
 
-### Future Event Types (not yet implemented)
-
-| Event | Description |
-|-------|-------------|
-| `AgentNodeStateChanged { id, from, to }` | State transitions (Running→Complete→Failed) |
+State transitions have no graph event of their own: clients read an agent's
+state from the events above and, for the durable lifecycle, from
+`AgentLifecycleChanged`
+([execution runtime](../core/execution-runtime.md#lifecycle)).
 
 For coordinator children, `AgentNodeSpawned.parent_id` is populated from the
 runtime-validated task owner.

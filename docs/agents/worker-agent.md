@@ -9,7 +9,7 @@ last_updated: 2026-09-29
 
 # Worker Agent
 
-Status: **Current — file-scoped worker/coordinator behavior** as of 2026-11-05.
+Status: **Current — file-scoped worker/coordinator behavior** as of 2026-11-12.
 
 ## Current Implementation
 
@@ -41,11 +41,12 @@ concrete adapters stay outside `koteli-agents`.
 |--------|----------------|
 | `koteli-core::tool_loop` | Generic model/tool turn loop over `ChatBackend`, `Tool`, `ToolDef`, `ToolCall`, and `ToolResult` |
 | `koteli-core::chat` | Interactive conversation state, destructive-tool confirmation, and chat UI event mapping |
-| `koteli-agents::repository_tools` | Repository-backed `read_file`, `write_file`, `search_files`, `grep_code`, and `data_analyze` tools |
+| `koteli-agents::repository_tools` | Repository-backed `read_file`, `write_file`, `edit_file`, `search_files`, `grep_code`, and `data_analyze` tools |
 | `koteli-agents::worker::context` | Task-shape/path/resource validation and immutable context assembly |
 | `koteli-agents::worker::factory` | Agent-owned `CodeBehaviorFactory` and injected monotonic clock |
-| `koteli-agents::worker` | `CodeWorkerAgent` execution, backend adapter, event observer, and deterministic change extraction |
-| `koteli-agents::coordinator` | One child per distinct writable path with runtime-snapshot outcome reconciliation |
+| `koteli-agents::worker` | `CodeWorkerAgent` execution, backend adapter, event observer, deterministic change extraction, steering, and the `spawn_subtask` and `dispute_review` tools |
+| `koteli-agents::check_change` | The `check_change` tool: a worker builds its own edits before it finishes |
+| `koteli-agents::coordinator` | One child per step of the task's plan, with runtime-snapshot outcome reconciliation |
 | `koteli-application::agent` | Profile resolution, backend cache/health, repository scope, and `ApplicationBehaviorFactory` routing |
 
 ## Boundaries
@@ -57,12 +58,18 @@ concrete adapters stay outside `koteli-agents`.
   A worker accepts any number of writable targets; whether several run on
   one worker or a coordinator is the routing policy's choice.
 - Worker tools keep the existing names and core argument schemas:
-  `read_file`, `write_file`, `search_files`, `grep_code`, and `data_analyze`
-  (CSV/JSON summary, read-gated like the other read tools). A worker
-  granted `read` in a daemon whose task repository is on disk also gets
-  `find_symbol`, `find_references`, `call_graph`, and `module_graph`, which
-  answer over its
+  `read_file`, `write_file`, `edit_file`, `search_files`, `grep_code`, and
+  `data_analyze` (CSV/JSON summary, read-gated like the other read tools). A
+  worker granted `read` in a daemon whose task repository is on disk also
+  gets `find_symbol`, `find_references`, `call_graph`, and `module_graph`,
+  which answer over its
   private overlay and so see its own unmerged edits.
+- Three more tools depend on the task: a writing worker under `kotelid` gets
+  `check_change` ([workflow](../core/workflow.md#worker-change-check)); the
+  implementer of a directory step gets `spawn_subtask`, which hands files to
+  a sub-agent ([authority](../core/adaptive-orchestration.md#what-exists-today));
+  and an implementer whose last attempt a review sent back gets
+  `dispute_review`. Workers have no shell.
 - Write enforcement stays layered: task writable paths are checked by the
   worker tool and repository capabilities are still enforced by
   `CapabilityEnforcer`.

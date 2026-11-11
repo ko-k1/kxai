@@ -24,6 +24,20 @@
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **Pages that described an earlier koteli** (`docs/`, `README.md`, `dev/gaps.md`): the pages were
+  read against the code and corrected; no behavior changed. The architecture page, glossary,
+  roadmap, and README no longer call the event journal and task state volatile, say no sandbox
+  exists, call the web and GUI graphs planned, or name the CLI binary `koteli`. The TUI, GUI, and
+  configuration pages no longer describe submitting tasks (`--connect`, submit forms, the `i`
+  key). The worker and agent pages say a worker takes any number of writable targets and list
+  `edit_file`, `check_change`, `spawn_subtask`, and `dispute_review`. `task.list` and `task.get`
+  are spelled `list_tasks` and `get_task`, as the protocol spells them. The method table gains
+  `chat_agent.input`, the event page the eight variants it lacked, the error page `Interrupted`
+  and `PathRefused`, the daemon options `--repository-mode`, and the metrics table the two
+  connection metrics. The project structure lists every module, the self-contained page lists
+  what `kotelid` keeps under `~/.koteli/runtime/<project-hash>/`, and the README says the build
+  needs a C compiler for tree-sitter. Ledger rows that named events nothing publishes
+  (`CommitProposal`, `RollbackInitiated`) now say so.
 - **The working-tree repository no longer follows a link outside its root**: `WorkingTreeRepository`
   read and wrote through a symbolic link to outside the working tree; it now refuses a link
   component with `PathRefused`, as the project store does. Only tool definitions used it in
