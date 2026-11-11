@@ -61,6 +61,14 @@
   `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
+- **A coordinator's steps land as one commit, or not at all** (ADR-0013 AO4, I-012 S3;
+  `crates/agents/src/coordinator.rs`): each step stages its accepted change as an implementer's
+  sub-task does; once every current step merged, the coordinator proposes their changes as its own,
+  so one validation, review, completion gate, and commit cover the whole task. A failed step, or a
+  combined change that fails validation (a cross-step break the step checks missed), lands nothing,
+  where before the passing steps stayed committed. A step a re-plan superseded is left out. The
+  report counts the coordinator's own checks, which now cover every step's files. Costs one more
+  validation per split task, and for an elevated or high-risk task with criteria one more review call.
 - **An implementer's sub-tasks land with its commit, or not at all** (ADR-0013 AO4, I-012;
   `crates/core/src/staging.rs`): a sub-task started with `spawn_subtask` still runs every check,
   the review, and the completion gate, but its accepted change is staged in the implementer's work
@@ -68,8 +76,7 @@
   implementer that fails lands nothing, where before the sub-task's files stayed changed. A staged
   sub-task ends `Merged` with a passed `Staged` check, publishes no `CommitAccepted`, and tells no
   running task its files changed. The report of a failed task says its sub-tasks' changes were
-  discarded instead of "Committed by sub-tasks". A retry re-runs the sub-tasks. Coordinator steps
-  still commit one by one.
+  discarded instead of "Committed by sub-tasks". A retry re-runs the sub-tasks.
 - **Elevated-risk tasks with acceptance criteria get the independent review too** (ADR-0013 AO7a,
   I-011; `crates/application/src/agent/reviewer.rs`): a delegated change to a build file, CI
   workflow, manifest, or a directory, whose brief states acceptance criteria, is reviewed against

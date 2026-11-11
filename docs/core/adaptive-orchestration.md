@@ -478,13 +478,18 @@ not model quality. Run it with
   soft `Staged` check, publishes no `CommitAccepted`, and sends no
   stale-read notice; the parent's one commit lands both changes, validated
   and reviewed together, and a parent that fails lands neither, so its
-  report says the staged changes were discarded. A coordinator's step
-  still commits on its own, so the report of a task that did not merge
-  names the files its steps committed (`Committed by sub-tasks: …;
-  nothing else of this task landed.`). The report reads every descendant
-  through `Task.parent`, so a sub-agent's own children count too. Not
-  covered: subtracting the tokens the parent has already spent from what
-  its children may take, and one commit for a coordinator's steps.
+  report says the staged changes were discarded. A coordinator's steps
+  stage the same way (I-012 S3): once every current step merged, the
+  coordinator proposes their staged changes as its own change (a step a
+  re-plan superseded is left out), so one validation, review, completion
+  gate, and commit cover the whole split task, and a failed step or a
+  combined change that fails validation lands nothing. Without a staging
+  registry (outside `kotelid`), a step commits on its own and the report
+  of a task that did not merge names its files (`Committed by sub-tasks:
+  …; nothing else of this task landed.`). The report reads every
+  descendant through `Task.parent`, so a sub-agent's own children count
+  too. Not covered: subtracting the tokens the parent has already spent
+  from what its children may take.
 - **Messages** — agents exchange no messages; a chat delegates through
   `run_coding_task` and receives the outcome. Humans steer workers with
   `agent.steer`.
@@ -532,7 +537,8 @@ not model quality. Run it with
   `UNVERIFIED`, any failed → `FAILED`, all passed → `VERIFIED`, none failed
   but some skipped → `PARTIAL`; a task with sub-tasks takes the weakest of
   every current descendant's and, unless its sub-tasks took all its
-  targets (a coordinator's steps do), its own, which the report's
+  targets (a coordinator's steps do) and none of them staged its change,
+  its own, which the report's
   `Checks` line then lists under the task's targets
   (`FAILED` < `UNVERIFIED` < `PARTIAL` < `VERIFIED`). The runtime logs
   `task verification` per validated attempt, and the delegation report
@@ -645,7 +651,7 @@ not model quality. Run it with
 
 ## One commit per split task (design)
 
-**Accepted by the user 2026-11-11 (I-012 S1), with the three recommended decisions; built for implementer sub-tasks by I-012 S2, not yet for coordinator steps.** A delegated task that
+**Accepted by the user 2026-11-11 (I-012 S1), with the three recommended decisions; built for implementer sub-tasks by I-012 S2 and for coordinator steps by I-012 S3.** A delegated task that
 splits lands all at once or not at all: no sub-task's change reaches the
 project unless the task it belongs to commits. Today the authority
 protocol leaves this out ([What exists today](#what-exists-today):

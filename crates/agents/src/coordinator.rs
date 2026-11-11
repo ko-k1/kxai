@@ -13,6 +13,7 @@ use koteli_core::execution_plan::{ExecutionPlan, PlanStep, split_tokens};
 use koteli_core::message::Mailbox;
 use koteli_core::re_evaluation::{ReEvaluation, missed_coupling};
 use koteli_core::runtime::{RuntimeError, RuntimeHandle};
+use koteli_core::staging::StagingRegistry;
 use koteli_core::validation::ValidationResult;
 use koteli_shared::error::{AgentError, RepoError, SystemError};
 use koteli_shared::id::{AgentId, TaskId};
@@ -122,6 +123,35 @@ pub struct CoordinatorAgent {
     sub_tasks: Arc<[Task]>,
     /// The plan's steps; `sub_tasks[i]` runs `steps[i]`.
     steps: Arc<[PlanStep]>,
+    /// With it, each step stages its accepted change and the coordinator
+    /// proposes them together as its own change (I-012 S3).
+    staging: Option<Arc<StagingRegistry>>,
+}
+
+/// Stops expecting every step's staged change when the coordinator's run
+/// ends any way, so a step that finishes later commits to nothing.
+struct ExpectedSteps<'a> {
+    registry: Option<&'a StagingRegistry>,
+    steps: Vec<TaskId>,
+}
+
+impl ExpectedSteps<'_> {
+    fn expect(&mut self, step: TaskId) {
+        if let Some(registry) = self.registry {
+            registry.expect(step);
+            self.steps.push(step);
+        }
+    }
+}
+
+impl Drop for ExpectedSteps<'_> {
+    fn drop(&mut self) {
+        if let Some(registry) = self.registry {
+            for step in &self.steps {
+                registry.forget(*step);
+            }
+        }
+    }
 }
 
 impl CoordinatorAgent {
@@ -147,7 +177,17 @@ impl CoordinatorAgent {
             runtime,
             sub_tasks: sub_tasks.into(),
             steps: plan.steps.clone().into(),
+            staging: None,
         })
+    }
+
+    /// Have each step stage its accepted change through `registry`, the
+    /// one the workflow driver stages through, and propose the current
+    /// steps' changes as this coordinator's own once all merged, so the
+    /// split task lands in one commit or not at all (I-012 S3).
+    pub fn with_staging(mut self, registry: Arc<StagingRegistry>) -> Self {
+        self.staging = Some(registry);
+        self
     }
 
     async fn cancel_children(&self, task_ids: &[TaskId]) {
@@ -222,6 +262,12 @@ impl CoordinatorAgent {
         let mut step_of = HashMap::new();
         let mut superseded = HashSet::new();
         let mut re_planned: Option<ReEvaluation> = None;
+        // WHY before each submit: a step that finished before it was
+        // expected would commit to the project on its own.
+        let mut expected = ExpectedSteps {
+            registry: self.staging.as_deref(),
+            steps: Vec::new(),
+        };
 
         for (step, sub_task) in self.sub_tasks.iter().enumerate() {
             info!(
@@ -230,6 +276,7 @@ impl CoordinatorAgent {
                 budget = sub_task.budget.max_tokens,
                 "coordinator submitting child task"
             );
+            expected.expect(sub_task.id);
             match self
                 .runtime
                 .submit_child_task(self.agent_id, sub_task.clone())
@@ -332,6 +379,7 @@ impl CoordinatorAgent {
                                 re_evaluation = %re_evaluation,
                                 "plan re-evaluated"
                             );
+                            expected.expect(joined.id);
                             match self.runtime.submit_child_task(self.agent_id, joined).await {
                                 Ok(task_id) => {
                                     submitted.push(task_id);
@@ -357,16 +405,28 @@ impl CoordinatorAgent {
                         .iter()
                         .all(|task_id| states[task_id] == TaskState::Merged)
                     {
-                        break live.len();
+                        break live;
                     }
                 }
             }
         };
 
+        // WHY only the current steps: a superseded step's work is redone by
+        // the joined step, so its staged change must not land too.
+        let changes: Vec<_> = match &self.staging {
+            Some(registry) => merged
+                .iter()
+                .filter_map(|step| registry.take(*step))
+                .flatten()
+                .collect(),
+            None => Vec::new(),
+        };
+        let merged = merged.len();
         info!(
             agent = %self.agent_id,
             task = %self.task.id,
             completed = merged,
+            staged_files = changes.len(),
             "coordinator reconciled all child outcomes"
         );
         let reasoning = match &re_planned {
@@ -379,7 +439,7 @@ impl CoordinatorAgent {
         Ok(AgentOutput {
             task_id: self.task.id,
             agent_id: self.agent_id,
-            changes: Vec::new(),
+            changes,
             reasoning,
             token_usage: 0,
             latency_ms: 0,
@@ -530,6 +590,9 @@ mod tests {
         /// Each child's recorded checks, keyed like `scripted`.
         checks: HashMap<Vec<String>, Vec<ValidationResult>>,
         polls: Mutex<usize>,
+        /// When set, an expected child stages one change per target whose
+        /// content names the child's targets, as the workflow would.
+        staging: Option<Arc<StagingRegistry>>,
     }
 
     impl FakeChildRuntime {
@@ -544,6 +607,7 @@ mod tests {
                 scripted: HashMap::new(),
                 checks: HashMap::new(),
                 polls: Mutex::new(0),
+                staging: None,
             }
         }
 
@@ -635,6 +699,31 @@ mod tests {
                 ));
             }
             let task_id = task.id;
+            if let Some(registry) = &self.staging {
+                assert!(
+                    registry.expects(task_id),
+                    "a step is expected before it is submitted"
+                );
+                let mut targets: Vec<String> = task
+                    .writable_paths()
+                    .iter()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect();
+                targets.sort();
+                let content = format!("step {}", targets.join("+")).into_bytes();
+                registry.stage(
+                    task_id,
+                    targets
+                        .iter()
+                        .map(|path| koteli_shared::event::FileChange {
+                            path: path.clone(),
+                            old_hash: None,
+                            new_content: content.clone(),
+                            change_type: koteli_shared::event::ChangeType::Create,
+                        })
+                        .collect(),
+                );
+            }
             self.submitted.lock().unwrap().push(task);
             Ok(task_id)
         }
@@ -726,6 +815,123 @@ mod tests {
             CoordinatorAgent::with_runtime(task, plan, AgentId::new(), runtime).unwrap();
         let mut mailbox = Mailbox::new(AgentId::new());
         coordinator.execute_inner(&mut mailbox).await
+    }
+
+    /// Runs `plan` with staging on; the proposed changes by path and
+    /// content, and the registry to inspect afterwards.
+    async fn run_staged(
+        mut runtime: FakeChildRuntime,
+        task: Task,
+        plan: &ExecutionPlan,
+    ) -> (
+        Result<Vec<(String, String)>, CoordinatorExecutionError>,
+        Arc<FakeChildRuntime>,
+        Arc<StagingRegistry>,
+    ) {
+        let registry = Arc::new(StagingRegistry::default());
+        runtime.staging = Some(registry.clone());
+        let runtime = Arc::new(runtime);
+        let coordinator =
+            CoordinatorAgent::with_runtime(task, plan, AgentId::new(), runtime.clone())
+                .unwrap()
+                .with_staging(registry.clone());
+        let output = coordinator
+            .execute_inner(&mut Mailbox::new(AgentId::new()))
+            .await
+            .map(|output| {
+                let mut changes: Vec<_> = output
+                    .changes
+                    .into_iter()
+                    .map(|change| (change.path, String::from_utf8(change.new_content).unwrap()))
+                    .collect();
+                changes.sort();
+                changes
+            });
+        (output, runtime, registry)
+    }
+
+    #[tokio::test]
+    async fn a_coordinator_proposes_every_staged_step_as_its_own_change() {
+        let task = multi_file_task();
+        let (output, runtime, registry) = run_staged(
+            FakeChildRuntime::new(TaskState::Merged),
+            task.clone(),
+            &per_file_plan(&task),
+        )
+        .await;
+
+        assert_eq!(
+            output.unwrap(),
+            vec![
+                ("src/a.rs".to_owned(), "step src/a.rs".to_owned()),
+                ("src/b.rs".to_owned(), "step src/b.rs".to_owned()),
+            ]
+        );
+        for step in runtime.submitted.lock().unwrap().iter() {
+            assert!(!registry.expects(step.id));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_step_leaves_nothing_staged_or_expected() {
+        let task = multi_file_task();
+        let (output, runtime, registry) = run_staged(
+            FakeChildRuntime::with_states(vec![TaskState::Merged, TaskState::RetryExhausted]),
+            task.clone(),
+            &per_file_plan(&task),
+        )
+        .await;
+
+        assert!(matches!(
+            output,
+            Err(CoordinatorExecutionError::ChildFailures(_))
+        ));
+        for step in runtime.submitted.lock().unwrap().iter() {
+            assert!(!registry.expects(step.id), "a later finish must not stage");
+            assert!(
+                registry.take(step.id).is_none(),
+                "the merged step's change was dropped"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_superseded_steps_change_is_not_proposed_after_a_re_plan() {
+        let failing = type_check_failed(" --> src/b.rs:3:5");
+        let runtime = FakeChildRuntime::scripted(
+            &[
+                (&["src/a.rs"], &[TaskState::Failed]),
+                (&["src/b.rs"], &[TaskState::Merged]),
+                (&["src/a.rs", "src/b.rs"], &[TaskState::Merged]),
+            ],
+            &[(&["src/a.rs"], failing)],
+        );
+        let task = multi_file_task();
+
+        let (output, _, _) = run_staged(runtime, task.clone(), &per_file_plan(&task)).await;
+
+        assert_eq!(
+            output.unwrap(),
+            vec![
+                ("src/a.rs".to_owned(), "step src/a.rs+src/b.rs".to_owned()),
+                ("src/b.rs".to_owned(), "step src/a.rs+src/b.rs".to_owned()),
+            ],
+            "only the joined step's change, not the superseded src/b.rs step's"
+        );
+    }
+
+    #[tokio::test]
+    async fn without_staging_a_coordinator_proposes_no_change() {
+        let task = multi_file_task();
+        let output = run(
+            Arc::new(FakeChildRuntime::new(TaskState::Merged)),
+            task.clone(),
+            &per_file_plan(&task),
+        )
+        .await
+        .unwrap();
+
+        assert!(output.changes.is_empty());
     }
 
     #[tokio::test]

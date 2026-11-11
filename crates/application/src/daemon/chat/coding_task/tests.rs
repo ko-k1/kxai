@@ -544,6 +544,73 @@ async fn only_a_provider_failure_is_resumed() {
     assert!(!text.contains("Resumed by the system"), "{text}");
 }
 
+/// I-012 S3: a coordinator's steps staged their changes, so its own checks
+/// ran on them together and count, though its steps covered its targets.
+#[tokio::test]
+async fn a_coordinator_whose_steps_staged_answers_for_its_own_checks() {
+    let staged = |id, target: &str| ChildReading {
+        id,
+        targets: vec![target.into()],
+        state: TaskState::Merged,
+        checks: vec![
+            check("TypeCheck", ValidationStatus::Passed, None),
+            check(
+                koteli_core::staging::STAGED_CHECK,
+                ValidationStatus::Passed,
+                Some("staged in the parent task's work"),
+            ),
+        ],
+    };
+    let running = TaskReading {
+        state: TaskState::Running,
+        agents: vec![AgentId::new()],
+        children: Vec::new(),
+        checks: Vec::new(),
+    };
+    let finished = TaskReading {
+        state: TaskState::Failed,
+        agents: Vec::new(),
+        children: vec![
+            staged(TaskId::new(), "src/a.rs"),
+            staged(TaskId::new(), "src/b.rs"),
+        ],
+        checks: vec![check(
+            "TypeCheck",
+            ValidationStatus::Failed,
+            Some("a and b disagree"),
+        )],
+    };
+    let harness = harness(vec![running, finished], move |task_id| {
+        vec![(
+            Event::TaskFailed(
+                task_id,
+                SystemError::Task(TaskError::ValidationFailed {
+                    reasons: vec!["TypeCheck: a and b disagree".into()],
+                    is_fatal: true,
+                }),
+            ),
+            None,
+        )]
+    });
+
+    let result = harness
+        .tool
+        .call(call_args(json!(["src/a.rs", "src/b.rs"])))
+        .await;
+
+    let ToolResult::Error(text) = result else {
+        panic!("a failed task is an error: {result:?}");
+    };
+    assert!(
+        text.contains("Verification (by the system): FAILED (failed: TypeCheck)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("[src/a.rs, src/b.rs] `TypeCheck` failed (a and b disagree)"),
+        "{text}"
+    );
+}
+
 /// I-012: an implementer's sub-task staged its change in the implementer's
 /// work, so when the implementer fails nothing of it landed.
 #[tokio::test]

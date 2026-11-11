@@ -28,6 +28,12 @@ None.
 
 ### I-012 One commit per split task (open)
 
+#### T-101: I-012 S3 — a coordinator's steps land as one commit
+- **Status**: ✅ done | **Priority**: high | **Area**: agents/application/docs
+- **Desc**: coordinator steps stage their change; once every current step merged, the coordinator proposes their staged changes as its own, so one validation, review, gate, and commit cover the split task; a failed step or combined change lands nothing. Plan: `.agents/plans/2026-11-11-coordinator-one-commit.md`.
+- **Acceptance passed** (2026-11-11, live against the stub model with real cargo validation; gate passed): coordinator steps land as one commit: a split task whose later step fails leaves the project unchanged.
+  Seen live: three targets ran as a coordinator of three steps; with a broken `src/c.rs`, a and b merged with `Staged`, c failed, `git status` stayed clean, and the journal held no `CommitAccepted`; with valid files all three changed under one `CommitAccepted`, reported `VERIFIED`.
+
 #### T-100: I-012 S2 — implementer sub-tasks land with their parent's commit
 - **Status**: ✅ done | **Priority**: high | **Area**: core/infrastructure/agents/application/docs
 - **Desc**: a `spawn_subtask` child's validated change is staged into its parent's overlay and change list instead of committed; the parent's single commit lands both; a failed parent lands nothing; the report stops listing staged children as committed. Plan: `.agents/plans/2026-11-11-split-task-one-commit.md`.
