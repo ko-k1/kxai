@@ -521,12 +521,7 @@ fn partial_output_line(children: &[ChildReading], prefix: &str) -> String {
         .into_iter()
         .filter(|child| child.state == TaskState::Merged)
         .collect();
-    let staged = |child: &&ChildReading| {
-        child
-            .checks
-            .iter()
-            .any(|check| check.check_name == STAGED_CHECK)
-    };
+    let staged = |child: &&ChildReading| is_staged(child);
     let committed: Vec<String> = merged
         .iter()
         .filter(|child| !staged(child))
@@ -546,6 +541,26 @@ fn partial_output_line(children: &[ChildReading], prefix: &str) -> String {
     }
 }
 
+/// Whether a task with sub-tasks answers for its own checks: when its
+/// sub-tasks leave a target to it, or when any of them staged its change.
+///
+/// WHY a staged sub-task too: its change landed only through the task's
+/// own commit, whose checks ran on every sub-task's files together (I-012),
+/// so they are the task's evidence even when its steps covered all its
+/// targets.
+fn counts_own_checks(settled: &Settled, targets: &[String]) -> bool {
+    !covered(settled, targets) || current(settled.children()).into_iter().any(is_staged)
+}
+
+/// Whether `child`'s change was staged in its parent's work instead of
+/// committed (I-012).
+fn is_staged(child: &ChildReading) -> bool {
+    child
+        .checks
+        .iter()
+        .any(|check| check.check_name == STAGED_CHECK)
+}
+
 /// The verification state the system recorded: the weakest of the task's
 /// own and each current sub-task's, at any depth.
 ///
@@ -559,7 +574,7 @@ fn verification_of(settled: &Settled, targets: &[String]) -> Verification {
         return assess(settled.checks());
     }
     let mut parts: Vec<_> = children.iter().map(|child| assess(&child.checks)).collect();
-    if !covered(settled, targets) {
+    if counts_own_checks(settled, targets) {
         parts.push(assess(settled.checks()));
     }
     Verification::weakest(&parts)
@@ -668,7 +683,7 @@ fn checks_line(settled: &Settled, targets: &[String], prefix: &str) -> Option<St
         .collect();
     // WHY: the task's own checks count toward its verification when its
     // sub-tasks leave a target to it, so the evidence must show them too.
-    if !children.is_empty() && !settled.checks().is_empty() && !covered(settled, targets) {
+    if !children.is_empty() && !settled.checks().is_empty() && counts_own_checks(settled, targets) {
         children.insert(
             0,
             format!(

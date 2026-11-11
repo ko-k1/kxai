@@ -27,7 +27,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Dependencies**: none.
 - **Verification**: `python scripts/check_markdown_links.py`; the design cites code lines for each claim about today's behavior.
 - **Feedback checkpoint**: after S1, you choose the option to build.
-- **Feedback**: S1 written 2026-11-11 ([design](../docs/core/adaptive-orchestration.md#one-commit-per-split-task-design)); the user approved option B and the three recommended decisions on 2026-11-11. S2 verified live 2026-11-11 (T-100); the user approved S2 as built (report line and `Merged` label included); S3 is next.
+- **Feedback**: S1 written 2026-11-11 ([design](../docs/core/adaptive-orchestration.md#one-commit-per-split-task-design)); the user approved option B and the three recommended decisions on 2026-11-11. S2 verified live 2026-11-11 (T-100); the user approved S2 as built (report line and `Merged` label included). S3 verified live 2026-11-11 (T-101); awaiting your feedback, the last exit criterion.
 - **Exit criteria**: a delegated task with a sub-agent that fails after its child passed leaves the repository unchanged, shown live; design page and gaps row updated; feedback recorded.
 - **Skipped candidates**: I-008's Design and Not Yet Documented candidates, as recorded there. Partial runners-up: chat stale reads in the TUI and GUI task details (clear, small user value), the audit record for a link escape (narrow), outside edits (a file watcher needs a new production dependency), merge conflict resolution (no design), runtime mode escalation (AO6c, prose only), routing by cost (no design), a failed-append counter and journal task lookups without a scan (low user value), and the rate-limiting leftovers (deferred by I-010).
 
@@ -37,7 +37,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | The adaptive orchestration page holds a design for one commit per split task: today's behavior with code citations, at least three options with trade-offs, unknowns, and a recommended build slice with observable acceptance. | T-099 | done |
 | S2 | A scratch daemon where an implementer's sub-task passes and the parent then fails validation on its own file: the project's files are unchanged, the journal has no `CommitAccepted` for the sub-task, and the report says nothing landed; with a passing parent, both files land in one commit. | T-100 | done |
-| S3 | Coordinator steps land as one commit: a split task whose later step fails leaves the project unchanged. | to create | pending |
+| S3 | Coordinator steps land as one commit: a split task whose later step fails leaves the project unchanged. | T-101 | done |
 
 ## Last closed
 

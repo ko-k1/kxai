@@ -668,7 +668,10 @@ impl ApplicationBehaviorFactory {
                 .get()
                 .cloned()
                 .ok_or(ApplicationBehaviorCreationError::RuntimeNotInstalled)?;
-            let coordinator = CoordinatorAgent::new(task.clone(), &plan, agent_id, runtime)?;
+            let mut coordinator = CoordinatorAgent::new(task.clone(), &plan, agent_id, runtime)?;
+            if let Some(registry) = &self.staging {
+                coordinator = coordinator.with_staging(registry.clone());
+            }
             // WHY recorded: a retry of the task is charged what this attempt
             // and the children it starts spend.
             self.spend.record_coordinator(task.id, gateway.tokens());
@@ -2958,6 +2961,214 @@ sys = { package = "demo-sys", path = "../sys" }
         assert_eq!(state, TaskState::Merged);
         assert_eq!(files, ["child\n".to_owned(), "parent\n".to_owned()]);
         assert_eq!(commits, 1, "the parent's one commit landed both files");
+    }
+
+    /// Plays each coordinator step's worker: writes `step` into every file
+    /// its context shows; answers the policy gateway with no groups.
+    struct WritesItsFiles;
+
+    #[async_trait::async_trait]
+    impl koteli_core::model::SamplingBackend for WritesItsFiles {
+        async fn think(
+            &self,
+            conversation: koteli_core::model::Conversation,
+        ) -> Result<koteli_core::model::Response, koteli_shared::error::LLMError> {
+            use koteli_core::model::{MessageRole, Response, ToolCall};
+
+            let gateway = conversation
+                .system_prompt
+                .as_deref()
+                .is_some_and(|prompt| prompt.contains("must change together"));
+            let answered = conversation
+                .messages
+                .iter()
+                .any(|message| message.role == MessageRole::Tool);
+            let (content, tool_calls) = if gateway {
+                (
+                    r#"{"groups": [], "uncertainty": "low", "rationale": "test", "recommended_mode": "single", "missing_information": []}"#.to_owned(),
+                    Vec::new(),
+                )
+            } else if answered {
+                ("done".to_owned(), Vec::new())
+            } else {
+                let mut calls = Vec::new();
+                for path in ["src/a.rs", "src/b.rs"] {
+                    let shown = conversation
+                        .messages
+                        .iter()
+                        .any(|message| message.content.contains(&format!("file: {path}")));
+                    if shown {
+                        calls.push(ToolCall {
+                            id: format!("call_{path}"),
+                            name: "write_file".into(),
+                            args: serde_json::json!({"path": path, "content": "step\n"}),
+                        });
+                    }
+                }
+                (String::new(), calls)
+            };
+            Ok(Response {
+                content,
+                reasoning: String::new(),
+                reasoning_signature: None,
+                provider_state: None,
+                token_usage: 10,
+                usage: Default::default(),
+                tool_calls,
+            })
+        }
+    }
+
+    /// Which change validation fails.
+    #[derive(Clone, Copy)]
+    enum Fails {
+        Nothing,
+        /// Any change to `src/b.rs`: its step fails.
+        StepB,
+        /// A change to both files: only the coordinator's combined one.
+        Together,
+    }
+
+    #[async_trait::async_trait]
+    impl koteli_core::validation::ValidationPipeline for Fails {
+        async fn validate(
+            &self,
+            workspace: &koteli_core::validation::WorkspaceView,
+            _task: &Task,
+            _waits: &koteli_core::message::WaitClock,
+        ) -> Result<koteli_core::validation::ValidationReport, koteli_shared::error::SystemError>
+        {
+            let writes = |path: &str| workspace.changes().iter().any(|change| change.path == path);
+            let failed = match self {
+                Fails::Nothing => false,
+                Fails::StepB => writes("src/b.rs"),
+                Fails::Together => writes("src/a.rs") && writes("src/b.rs"),
+            };
+            let result = if failed {
+                koteli_core::validation::ValidationResult::failed("TypeCheck", true, "type error")
+            } else {
+                koteli_core::validation::ValidationResult::passed("TypeCheck", true)
+            };
+            Ok(koteli_core::validation::ValidationReport {
+                results: vec![result],
+                validated_hashes: workspace.expected_hashes().clone(),
+            })
+        }
+    }
+
+    /// I-012 S3: a coordinator of two steps, with staging, under `fails`.
+    /// Returns the coordinator's end state, the project's two files, and
+    /// the commits announced.
+    async fn coordinated(fails: Fails) -> (TaskState, [String; 2], usize) {
+        let base = Arc::new(InMemoryRepository::new());
+        for path in ["src/a.rs", "src/b.rs"] {
+            base.write_file(Path::new(path), b"seed\n").await.unwrap();
+        }
+        let repository: Arc<dyn Repository> = base;
+        let staging = Arc::new(StagingRegistry::default());
+        let factory = Arc::new(
+            ApplicationBehaviorFactory::with_profiles_and_context(
+                Arc::new(WritesItsFiles),
+                repository.clone(),
+                "scripted".into(),
+                "scripted".into(),
+                None,
+                Some(32_000),
+                HashMap::new(),
+            )
+            .with_staging(staging.clone()),
+        );
+        let event_bus = Arc::new(EventBus::new());
+        let mut events = event_bus.subscribe(koteli_core::event::EventFilter::All);
+        let workflow = Arc::new(
+            TransactionalWorkflowDriver::new(repository.clone(), Arc::new(fails))
+                .with_staging(staging),
+        );
+        let mut runtime = Runtime::new(
+            event_bus,
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            workflow,
+            factory.clone(),
+        );
+        let runtime_handle = runtime.handle();
+        factory.install_runtime(runtime_handle.clone()).unwrap();
+        let runtime_task = tokio::spawn(async move { runtime.run().await });
+        let mut parent = task(&["src/a.rs", "src/b.rs"]);
+        parent.budget.max_tokens = 100_000;
+        parent.budget.max_retries = 0;
+        let parent_id = parent.id;
+
+        runtime_handle.submit_task(parent).await.unwrap();
+        let snapshot = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let snapshot = runtime_handle.snapshot().await.unwrap();
+                if snapshot
+                    .task(parent_id)
+                    .is_some_and(|task| task.state.is_terminal())
+                {
+                    break snapshot;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the coordinator ended");
+        let steps = snapshot
+            .tasks()
+            .values()
+            .filter(|task| task.parent == Some(parent_id))
+            .count();
+        assert_eq!(steps, 2, "the task ran as a coordinator of two steps");
+        let mut files = [String::new(), String::new()];
+        for (slot, path) in files.iter_mut().zip(["src/a.rs", "src/b.rs"]) {
+            *slot =
+                String::from_utf8(repository.read_file(Path::new(path)).await.unwrap()).unwrap();
+        }
+        let mut commits = 0;
+        while let Ok(Ok(event)) =
+            tokio::time::timeout(std::time::Duration::from_millis(100), events.recv()).await
+        {
+            if matches!(event, koteli_shared::event::Event::CommitAccepted { .. }) {
+                commits += 1;
+            }
+        }
+        let state = snapshot.task(parent_id).unwrap().state;
+        runtime_handle.shutdown().await.unwrap();
+        runtime_task.await.unwrap();
+        (state, files, commits)
+    }
+
+    #[tokio::test]
+    async fn a_coordinator_whose_later_step_fails_lands_nothing() {
+        let (state, files, commits) = coordinated(Fails::StepB).await;
+
+        assert!(
+            state.is_terminal() && state != TaskState::Merged,
+            "{state:?}"
+        );
+        assert_eq!(files, ["seed\n".to_owned(), "seed\n".to_owned()]);
+        assert_eq!(commits, 0, "the passing step committed nothing on its own");
+    }
+
+    #[tokio::test]
+    async fn a_coordinator_whose_combined_change_fails_lands_nothing() {
+        let (state, files, commits) = coordinated(Fails::Together).await;
+
+        assert!(
+            state.is_terminal() && state != TaskState::Merged,
+            "{state:?}"
+        );
+        assert_eq!(files, ["seed\n".to_owned(), "seed\n".to_owned()]);
+        assert_eq!(commits, 0);
+    }
+
+    #[tokio::test]
+    async fn a_coordinator_whose_steps_pass_lands_them_in_one_commit() {
+        let (state, files, commits) = coordinated(Fails::Nothing).await;
+
+        assert_eq!(state, TaskState::Merged);
+        assert_eq!(files, ["step\n".to_owned(), "step\n".to_owned()]);
+        assert_eq!(commits, 1, "one commit for both steps");
     }
 
     #[tokio::test]
