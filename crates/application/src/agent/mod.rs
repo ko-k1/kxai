@@ -19,6 +19,7 @@ pub(crate) use factory::{lib_name, package_name, renamed_dependencies};
 pub use plan_log::{PLAN_LOG_CAPACITY, PlanLog, PlanRecord};
 pub use profile_resolver::ProfileResolutionError;
 pub use resumes::{ResumePlan, Resumes};
+pub(crate) use reviewer::reviews;
 pub use reviewer::{
     REVIEW_WAIT, REVIEWER_PROFILE, ReviewModel, ReviewModels, ReviewSpend, ReviewingPipeline,
 };

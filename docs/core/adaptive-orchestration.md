@@ -219,7 +219,7 @@ missed critical errors, wrong mode selections, verification reliability,
 cost, completion time, communication volume, and how often work is retried
 or replanned.
 
-The first benchmark task set (AO8a) is offline: eleven scripted scenarios
+The first benchmark task set (AO8a) is offline: twelve scripted scenarios
 run end to end through the real chat delegation, policy, coordinator,
 runtime, workflow, independent review, completion gate, and re-plan —
 one low-risk file; two independent files; a high-risk change met,
@@ -228,8 +228,10 @@ denied by the human; a Rust caller that stays with the module its
 `crate::` path names; a split rename that breaks a sibling the scan could
 not see (a path through another crate) and is re-planned; two linked
 docs, and a Python module and its importer, that stay together without
-asking the gateway; and a directory change that
-writes an auth file, reviewed and gated as high-risk. Its scorecard reports outcome,
+asking the gateway; a directory change that
+writes an auth file, reviewed and gated as high-risk; and an elevated-risk CI
+change whose defect the review sends back and the retry fixes, merged with
+no human question. Its scorecard reports outcome,
 mode, verification state,
 retries, re-plans, model calls by role, cost, human questions, quality
 met, missed critical errors (a planted defect that merged), and time, and
@@ -572,7 +574,8 @@ not model quality. Run it with
   widening targets, triggers from progress or budget, and more than one
   re-plan per task.
 - **Independent review (AO7a)** — after every validation check accepted a
-  high-risk change, `ReviewingPipeline` asks the task profile's model, in a
+  high-risk change, or an elevated-risk change whose brief states
+  acceptance criteria (I-011; `reviewer::reviews`), `ReviewingPipeline` asks the task profile's model, in a
   context of its own (the task's words, numbered criteria, constraints, and
   each changed file after and before; never the implementer's reasoning),
   to rate each criterion `met`, `unmet`, or `unclear` as JSON
@@ -598,7 +601,12 @@ not model quality. Run it with
   persisted-format target a `[persisted format]` check (data written
   before stays readable). They are judged and grounded like criteria, so a
   grounded unmet one is sent back to the implementer, and a high-risk task
-  without criteria is still reviewed on them. Not covered: specialist
+  without criteria is still reviewed on them. An elevated-risk change has
+  no such factors, so its review covers its criteria alone, and one
+  without criteria is not reviewed (a skipped review would lower its
+  verification for nothing); a low-risk change is never reviewed. The
+  delegation report says "the files the change wrote made it high-risk"
+  only for a gate or a review its declared risk would not have had. Not covered: specialist
   implementers, a different model or prompt per specialist, user-defined
   checklists, prover/falsifier pairs, conflict resolution beyond review
   disputes.
@@ -615,9 +623,12 @@ not model quality. Run it with
   implementer's reasoning — and may concede. When it still finds the
   criterion unmet on a quoted line, both sides stand on the change: the
   finding no longer sends the change back; instead a skipped
-  `ReviewDispute` check quotes both lines, so the change is `PARTIAL` and
-  the completion gate asks the delegating human, whose question quotes the
-  dispute. Allow merges it, deny or no human discards it, and the gate
+  `ReviewDispute` check quotes both lines, so the change is `PARTIAL`. For
+  a high-risk change the completion gate then asks the delegating human,
+  whose question quotes the dispute. An elevated-risk change merges at
+  `PARTIAL` without a question, and the check says no human is asked, so
+  the report's quoted sides are what the delegating chat reads (I-011).
+  For a high-risk change, allow merges it, deny or no human discards it, and the gate
   check records the decision. A worker checkpoint keeps the task's dispute
   state as of its last completed turn, so a worker resumed after a daemon
   restart is offered `dispute_review` for what is still open and refused a

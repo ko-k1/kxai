@@ -1,6 +1,7 @@
-//! Independent review of high-risk changes (ADR-0013, slice AO7a).
+//! Independent review of high-risk changes, and of elevated-risk changes
+//! that state acceptance criteria (ADR-0013, slice AO7a).
 //!
-//! After every validation check passed, a high-risk change is shown to a
+//! After every validation check passed, such a change is shown to a
 //! reviewer with its own context — the task's words, criteria, and
 //! constraints, and each changed file before and after — never the
 //! implementer's reasoning. `koteli_core::review` turns the answer into the
@@ -12,7 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use koteli_core::dispute::{self, Dispute, DisputeLedger};
+use koteli_core::dispute::{self, Dispute, DisputeLedger, Settler};
 use koteli_core::message::WaitClock;
 use koteli_core::model::{Conversation, Message, SamplingBackend};
 use koteli_core::repository::Repository;
@@ -25,7 +26,7 @@ use koteli_core::validation::{
 use koteli_shared::context::{LlmUsage, truncate_chars};
 use koteli_shared::error::SystemError;
 use koteli_shared::id::TaskId;
-use koteli_shared::task::{RiskLevel, Task};
+use koteli_shared::task::{RiskLevel, Task, TaskBrief};
 use tracing::info;
 
 use super::ApplicationBehaviorFactory;
@@ -163,8 +164,8 @@ impl ReviewSpend {
     }
 }
 
-/// A validation pipeline that adds the `Review` check to a high-risk change
-/// its inner pipeline accepted.
+/// A validation pipeline that adds the `Review` check to a change its inner
+/// pipeline accepted when [`reviews`] says the change gets one.
 pub struct ReviewingPipeline {
     inner: Arc<dyn ValidationPipeline>,
     repository: Arc<dyn Repository>,
@@ -263,7 +264,10 @@ impl ReviewingPipeline {
             let message = result.message.take().unwrap_or_default();
             result.message = Some(format!("{message}; reviewed by {}", model.label));
         }
-        (result.with_run(run), dispute::check(&contests))
+        (
+            result.with_run(run),
+            dispute::check(&contests, settler(task)),
+        )
     }
 
     /// The reviewer's answer, or the skipped check when it gave none, and
@@ -363,6 +367,33 @@ impl ReviewingPipeline {
     }
 }
 
+/// Whether an accepted change under `brief` gets the independent review:
+/// every high-risk one, and an elevated-risk one that states acceptance
+/// criteria. The delegation report reads the same rule to tell a review the
+/// declared risk asked for from one the written files' raised risk did.
+///
+/// WHY not an elevated-risk change without criteria: it has nothing to be
+/// reviewed against (specialist checks come only with high-risk factors),
+/// and a skipped `Review` check would lower its verification for nothing.
+/// WHY not low risk: a model call on most delegations, for changes whose
+/// checks already say enough (I-011, the owner's decision).
+pub(crate) fn reviews(brief: &TaskBrief) -> bool {
+    match brief.risk.level {
+        RiskLevel::High => true,
+        RiskLevel::Elevated => !brief.acceptance_criteria.is_empty(),
+        RiskLevel::Low => false,
+    }
+}
+
+/// Who settles a finding the reviewer and the implementer both ground: the
+/// completion gate asks a human only about a high-risk change.
+fn settler(task: &Task) -> Settler {
+    match task.brief.risk.level {
+        RiskLevel::High => Settler::Human,
+        RiskLevel::Elevated | RiskLevel::Low => Settler::Report,
+    }
+}
+
 /// What the review checks: the delegator's acceptance criteria, then the
 /// specialist checks for what made the task high-risk, numbered in that
 /// order for the reviewer.
@@ -392,7 +423,7 @@ impl ValidationPipeline for ReviewingPipeline {
     ) -> Result<ValidationReport, SystemError> {
         let mut report = self.inner.validate(workspace, task, waits).await?;
         // WHY after the checks: a change they reject costs no model call.
-        if task.brief.risk.level != RiskLevel::High || !report.accepted() {
+        if !reviews(&task.brief) || !report.accepted() {
             return Ok(report);
         }
         let (result, contested) = self.review(workspace, task).await;
@@ -411,7 +442,8 @@ impl ValidationPipeline for ReviewingPipeline {
             info!(
                 task = %task.id,
                 message = contested.message.as_deref().unwrap_or(""),
-                "a review finding stays disputed; a human decides"
+                settler = ?settler(task),
+                "a review finding stays disputed"
             );
             report.results.push(contested);
         }
@@ -885,6 +917,103 @@ mod tests {
 
         assert!(review_of(&report).is_none());
         assert_eq!(models.asked.load(Ordering::SeqCst), 0, "no model call");
+    }
+
+    const CI: &str = ".github/workflows/ci.yml";
+    const CI_CRITERION: &str = "the tests run on every push";
+    const CI_UNMET: &str = "{\"findings\": [{\"index\": 1, \"verdict\": \"unmet\", \"file\": \
+        \".github/workflows/ci.yml\", \"quote\": \"on: workflow_dispatch\", \"reason\": \
+        \"runs only by hand\"}]}";
+
+    #[tokio::test]
+    async fn an_elevated_risk_change_with_criteria_is_reviewed_on_them_alone() {
+        let (pipeline, models) = pipeline(ScriptedBackend::answering(CI_UNMET));
+        let ci_task = task(CI, &[CI_CRITERION]);
+        assert_eq!(ci_task.brief.risk.level, RiskLevel::Elevated);
+
+        let report = pipeline
+            .validate(
+                &workspace(CI, "on: workflow_dispatch\n"),
+                &ci_task,
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(models.asked.load(Ordering::SeqCst), 1, "one review call");
+        let review = review_of(&report).expect("an elevated-risk change with criteria is reviewed");
+        assert_eq!(review.status, ValidationStatus::Failed);
+        assert!(!review.is_hard, "sent back, not ended");
+        assert!(!report.accepted());
+        let seen = models.model.seen.lock().unwrap();
+        let question = &seen[0].messages[0].content;
+        assert!(
+            question.contains("1. the tests run on every push\n") && !question.contains("2. "),
+            "no specialist checks for an elevated-risk change: {question}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_elevated_risk_change_without_criteria_is_not_reviewed() {
+        let (pipeline, models) = pipeline(ScriptedBackend::answering(CI_UNMET));
+        let ci_task = task(CI, &[]);
+        assert_eq!(ci_task.brief.risk.level, RiskLevel::Elevated);
+
+        let report = pipeline
+            .validate(
+                &workspace(CI, "on: workflow_dispatch\n"),
+                &ci_task,
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+
+        assert!(
+            review_of(&report).is_none(),
+            "no skipped review check that would lower its verification"
+        );
+        assert_eq!(models.asked.load(Ordering::SeqCst), 0, "no model call");
+        assert!(report.accepted());
+    }
+
+    #[tokio::test]
+    async fn a_contest_on_an_elevated_risk_change_says_no_human_is_asked() {
+        let (pipeline, _, _, disputes) = disputing(ScriptedBackend::answering(CI_UNMET));
+        let ci_task = task(CI, &[CI_CRITERION]);
+        let changed = workspace(CI, "on: workflow_dispatch\n");
+        pipeline
+            .validate(&changed, &ci_task, &WaitClock::default())
+            .await
+            .unwrap();
+        disputes
+            .submit(
+                ci_task.id,
+                Dispute {
+                    criterion: CI_CRITERION.into(),
+                    file: CI.into(),
+                    quote: "on: workflow_dispatch".into(),
+                    claim: "a scheduled job pushes and dispatches it".into(),
+                },
+            )
+            .unwrap();
+
+        let second = pipeline
+            .validate(&changed, &ci_task, &WaitClock::default())
+            .await
+            .unwrap();
+
+        assert!(second.accepted(), "a contest does not send the change back");
+        let contested = second
+            .results
+            .iter()
+            .find(|result| result.check_name == dispute::DISPUTE_CHECK)
+            .expect("the contest is recorded");
+        assert_eq!(contested.status, ValidationStatus::Skipped);
+        let message = contested.message.as_deref().unwrap_or_default();
+        assert!(
+            !message.contains("a human decides") && message.contains("no human is asked"),
+            "{message}"
+        );
     }
 
     #[tokio::test]

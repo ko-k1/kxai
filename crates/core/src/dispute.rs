@@ -184,7 +184,7 @@ impl DisputeLedger {
     /// they name may be disputed again.
     ///
     /// WHY once: a second round would only repeat the same two quotes, and
-    /// the human decides when they still disagree.
+    /// the `ReviewDispute` check records both when they still disagree.
     pub fn take(&self, task: TaskId) -> Vec<Dispute> {
         let mut state = self.lock();
         let Some(disputes) = state.tasks.get_mut(&task) else {
@@ -291,7 +291,7 @@ pub fn contest(findings: Vec<Finding>, disputes: &[Dispute]) -> (Vec<Finding>, V
                     });
                     Finding {
                         verdict: Verdict::Unclear,
-                        reason: Some("contested; a human decides".into()),
+                        reason: Some("contested; see the ReviewDispute check".into()),
                         ..finding
                     }
                 }
@@ -302,9 +302,20 @@ pub fn contest(findings: Vec<Finding>, disputes: &[Dispute]) -> (Vec<Finding>, V
     (findings, contests)
 }
 
+/// Who settles a contest the review leaves standing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Settler {
+    /// The completion gate asks a human (a high-risk change).
+    Human,
+    /// No human is asked: the report states both sides (an elevated-risk
+    /// change, which the completion gate never stops).
+    Report,
+}
+
 /// The [`DISPUTE_CHECK`] `contests` record: skipped with both sides' lines,
-/// so the change is `PARTIAL` and the completion gate asks a human.
-pub fn check(contests: &[Contest]) -> Option<ValidationResult> {
+/// so the change is `PARTIAL`; `settler` says who decides, so the record
+/// never promises a human the completion gate will not ask.
+pub fn check(contests: &[Contest], settler: Settler) -> Option<ValidationResult> {
     if contests.is_empty() {
         return None;
     }
@@ -328,7 +339,14 @@ pub fn check(contests: &[Contest]) -> Option<ValidationResult> {
     Some(ValidationResult::skipped(
         DISPUTE_CHECK,
         false,
-        format!("{}; a human decides", lines.join("; ")),
+        format!(
+            "{}; {}",
+            lines.join("; "),
+            match settler {
+                Settler::Human => "a human decides",
+                Settler::Report => "no human is asked; read both sides before relying on it",
+            }
+        ),
     ))
 }
 
@@ -499,7 +517,7 @@ mod tests {
         let (findings, contests) = contest(vec![unmet(TTL)], &disputes);
         assert_eq!(findings[0].verdict, Verdict::Unclear);
         assert_eq!(contests.len(), 1);
-        let check = check(&contests).unwrap();
+        let check = check(&contests, Settler::Human).unwrap();
         assert_eq!(check.check_name, DISPUTE_CHECK);
         assert_eq!(check.status, ValidationStatus::Skipped);
         assert_eq!(
@@ -515,6 +533,6 @@ mod tests {
             VerificationState::Partial,
             "a contest leaves the change short of VERIFIED, so the gate asks"
         );
-        assert!(super::check(&[]).is_none());
+        assert!(super::check(&[], Settler::Human).is_none());
     }
 }
