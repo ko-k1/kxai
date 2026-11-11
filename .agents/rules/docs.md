@@ -9,8 +9,10 @@ paths:
 # Docs rules
 
 - `docs/` is the architecture source of truth: follow the [document manifest](../../docs/document-manifest.md) for placement, the one-file rule, and the required skeleton. Procedure: [update-docs](../skills/update-docs/SKILL.md).
+- One owner per fact ([owners](../../docs/document-manifest.md#one-owner-per-fact)): NEVER restate a page's status, a component's state, a test count, or the list of pages in a second file — link the owner. Reason: every copy found here had drifted from its owner.
+- A page's `Status` line starts with one of the four [status labels](../../docs/document-manifest.md#status-labels) and says how much is built; when code changes that, change the line in the same change. `python scripts/check_docs.py` (a gate step) checks its form, the index, and `dev/gaps.md` against it.
 - Describe only shipped behavior as Current; mark aspirational work `Future`, never as shipped.
-- NEVER edit `docs/generated/` by hand: it is script output, so regenerate it (the crate graph with `python scripts/generate_dependency_graph.py`; the gate's `--check` fails on drift).
-- Keep repo-local links valid (`python scripts/check_markdown_links.py`); renaming a `##` header means updating its incoming links.
-- Accepted ADRs are immutable — supersede one with a new ADR. Completed plans are history: update their links, never their content.
-- `dev/` trackers follow the conventions in [`dev/INDEX.md`](../../dev/INDEX.md): frontmatter, `T-NNN` task IDs, fixed status and priority values.
+- NEVER edit `docs/generated/` or the page tables in `docs/INDEX.md` by hand: they are script output, so regenerate them (the crate graph with `python scripts/generate_dependency_graph.py`, the index with `python scripts/check_docs.py --write-index`; the gate fails on drift).
+- Keep repo-local links valid (`python scripts/check_markdown_links.py`, which checks `#heading` fragments too); renaming a `##` header means updating its incoming links.
+- Accepted ADRs are immutable, except the `Status` line, which follows the code — supersede a decision with a new ADR. Completed plans are history: update their links, never their content.
+- `dev/` trackers follow the conventions in [`dev/INDEX.md`](../../dev/INDEX.md): frontmatter, `T-NNN` task IDs, fixed status and priority values. Each `dev/gaps.md` section starts with a `Pages:` line linking the pages that own its design.
