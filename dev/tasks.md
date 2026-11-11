@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-014 Audit a file tool's link escape (active)
+### I-014 Audit a file tool's link escape (closed 2026-11-11, feedback: approved)
 
 #### T-105: I-014 S2 — record a file tool's link refusal, and refuse links in the working-tree store
 - **Status**: ✅ done | **Priority**: high | **Area**: shared/infrastructure/agents/docs
