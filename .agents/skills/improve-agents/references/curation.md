@@ -1,6 +1,6 @@
 # Curation
 
-Run when the gate prints `curation due` (every 7 days or 10 tasks) or `Learned` holds 10 lessons. Modeled on the Hermes curator: evidence first, only agent-made skills can be retired — and here every outcome is a proposal for the user to approve.
+Run when the gate prints `curation due` (every 7 days or 10 tasks) or `Learned` holds 5 lessons. Modeled on the Hermes curator: evidence first, only agent-made skills can be retired — and here every outcome is a proposal for the user to approve.
 
 1. Read the evidence:
    ```powershell
@@ -11,7 +11,8 @@ Run when the gate prints `curation due` (every 7 days or 10 tasks) or `Learned` 
    | Suggestion | Proposal |
    |---|---|
    | `propose a revision or removal` — misled since its last change | fix the wording or the fact, or remove it |
-   | `propose promotion` — a lesson that helped twice | move it to its owner with its `Reason:` and remove it from `Learned`: a constraint on code goes to the rule for its paths, a trap inside a procedure to that skill's `## Gotchas`, a fact about commands, hosts, or the running system to `reference/`, and only what every task needs to the AGENTS.md hard rules. A lesson that fits none of these stays in `Learned`; say so instead of proposing a poor fit |
+   | no suggestion, but a lesson in `Learned` names paths, one procedure, or one tool | move it to its owner now, without waiting for it to help: it should not load in every session |
+   | `propose promotion` — a lesson that helped twice | move it to its owner with its `Reason:` and remove it from `Learned`: a constraint on code goes to the rule for its paths, a trap inside a procedure to that skill's `## Gotchas`, a fact about commands, hosts, or the running system to `reference/`, and only what every task needs to the AGENTS.md hard rules. A constraint a script can decide becomes a gate check instead, and the lesson is removed once the check runs. A lesson that fits none of these stays in `Learned`; say so instead of proposing a poor fit |
    | `propose retirement` — unused for 30 days and 20 tasks | remove the lesson, or the agent-made skill and its routing row; git history keeps both |
    | no suggestion, but two lessons or agent-made skills overlap | merge them into one; a merged skill keeps every `references/`, `scripts/`, or `assets/` file it needs |
 

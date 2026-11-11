@@ -5,6 +5,8 @@ description: Plans a koteli change and gets agreement before any code is written
 
 # Plan a change
 
+Produces a plan the user has agreed to: it names every file, every behavior change, and the check that will prove each one. Planning ends there. It does not choose the work ([select-work](../select-work/SKILL.md)), and no code is written until the plan is agreed.
+
 1. Explore: read the target crate, its `docs/` page, and the rules for its paths ([routing table](../../../AGENTS.md#where-to-look-next)), and recall earlier work with `git log --oneline -i --grep="<term>"`. Check each doc claim you rely on against the page's `Status` line.
 2. Draft the plan with the sections of [assets/plan.md](assets/plan.md): goal, scope and non-goals, file changes, behavior and compatibility, tests, verification, risks, approvals needed.
 3. Validate it before showing it: every file exists and is in scope, every approval item from the [hard rules](../../../AGENTS.md#hard-rules) is listed, and the approach is feasible. If not, discard it and redraft. Reason: invalid plans cause out-of-scope edits and wasted retries.

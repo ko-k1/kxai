@@ -20,7 +20,8 @@ FAKE_ACCESS_KEY = "AKIA" + "ABCDEFGHIJKLMNOP"
 DEBUG_SKILL = ".agents/skills/debug-issue/SKILL.md"
 DRAFT_SKILL = (
     "---\nname: fix-port\ndescription: Fixes tests that collide on a fixed port. Use when a test fails with "
-    "address already in use.\nmetadata:\n  origin: agent\n---\n\n# Fix a port collision\n\n1. Bind port 0.\n"
+    "address already in use.\nmetadata:\n  origin: agent\n---\n\n# Fix a port collision\n\n"
+    "Done when the test binds a port the OS assigned.\n\n1. Bind port 0.\n"
 )
 
 
@@ -104,6 +105,21 @@ class CheckAgentFilesTest(unittest.TestCase):
         self.repo.write(".agents/skills/notes.md", "x\n")
         self.assert_fails_with("skill directories only")
 
+    def test_rejects_skill_that_opens_on_its_first_step(self) -> None:
+        self.repo.edit(
+            ".agents/skills/refactor-safely/SKILL.md",
+            "A refactor changes structure, not behavior, and adds no product capability.\n\n",
+            "",
+        )
+        self.assert_fails_with("refactor-safely/SKILL.md: state the outcome")
+
+    def test_rejects_skill_draft_that_opens_on_its_first_step(self) -> None:
+        self.repo.write(
+            ".agents/pending/skills/fix-port/SKILL.md",
+            DRAFT_SKILL.replace("Done when the test binds a port the OS assigned.\n\n", ""),
+        )
+        self.assert_fails_with("state the outcome")
+
     def test_rejects_overlong_skill_body(self) -> None:
         self.repo.edit(DEBUG_SKILL, "## Gotchas", "\n" * 210 + "## Gotchas")
         self.assert_fails_with("move detail into references")
@@ -141,13 +157,23 @@ class CheckAgentFilesTest(unittest.TestCase):
 
     # Learned lessons.
 
-    def test_rejects_more_than_ten_lessons(self) -> None:
-        self.repo.add_lessons(*(f"- L{i}: Topic {i} needs its own distinct lesson {i * 7919}." for i in range(1, 12)))
-        self.assert_fails_with("learned lessons (max 10)")
+    def test_accepts_five_lessons(self) -> None:
+        self.repo.add_lessons(
+            "- L1: Stop the daemon before a build on Windows.",
+            "- L2: Quote proposal text in single quotes.",
+            "- L3: Read the Status line of a design page first.",
+            "- L4: Give every spawned process its own home directory.",
+            "- L5: Name the owner of a fact before writing it down.",
+        )
+        self.assert_passes()
+
+    def test_rejects_more_than_five_lessons(self) -> None:
+        self.repo.add_lessons(*(f"- L{i}: Topic {i} needs its own distinct lesson {i * 7919}." for i in range(1, 7)))
+        self.assert_fails_with("6 learned lessons (max 5)")
 
     def test_rejects_lessons_over_the_character_budget(self) -> None:
-        self.repo.add_lessons(*(f"- L{i}: " + chr(96 + i) * 400 for i in range(1, 5)))
-        self.assert_fails_with("characters (max 1500)")
+        self.repo.add_lessons(*(f"- L{i}: " + chr(96 + i) * 400 for i in range(1, 4)))
+        self.assert_fails_with("characters (max 900)")
 
     def test_rejects_a_dated_lesson(self) -> None:
         self.repo.add_lessons("- L1: On 2026-10-16 the build broke because of X.")

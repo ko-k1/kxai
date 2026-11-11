@@ -55,7 +55,8 @@ PROMOTE_AFTER_HELPED = 2
 STALE_AFTER_DAYS = 30
 STALE_AFTER_TASKS = 20
 # WHY: mirrors check_agent_files.py, so approving never overfills Learned.
-MAX_LEARNED_ENTRIES = 10
+MAX_LEARNED_ENTRIES = 5
+MAX_LEARNED_CHARS = 900
 
 ENTRY = re.compile(
     r"- (?P<date>\d{4}-\d{2}-\d{2}) \| (?P<kind>task|curate|review) \| (?P<outcome>[^|]+?)"
@@ -435,10 +436,24 @@ def command_approve(args: argparse.Namespace) -> int:
     if re.fullmatch(r"L\d+", target):
         agents = read(AGENTS_MD)
         if len(learned_ids(agents)) >= MAX_LEARNED_ENTRIES:
-            raise LoopError("Learned already holds 10 lessons; curate before approving another")
+            raise LoopError(
+                f"Learned already holds {MAX_LEARNED_ENTRIES} lessons; curate before approving another, "
+                "or propose it as a change to the rule, skill, or reference that owns its scope"
+            )
         bounds = span(agents, LEARNED_START, LEARNED_END)
         if bounds is None:
             raise LoopError("AGENTS.md lost its learned markers")
+        # WHY: approving a long lesson must not leave AGENTS.md over the cap
+        # that check_agent_files.py enforces on the next gate run.
+        lesson = pending_proposals().get(target)
+        if lesson is not None:
+            entries = lines_between(agents, LEARNED_START, LEARNED_END)
+            characters = sum(len(entry) for entry in entries) + len(f"- {target}: {lesson}")
+            if characters > MAX_LEARNED_CHARS:
+                raise LoopError(
+                    f"Learned would use {characters} characters with {target} (max {MAX_LEARNED_CHARS}); "
+                    "shorten it or propose it as a change to the rule, skill, or reference that owns its scope"
+                )
         lesson = remove_proposal(target)
         write(AGENTS_MD, agents[: bounds[1]] + f"- {target}: {lesson}\n" + agents[bounds[1] :])
         outcome = f"approve lesson {target}"
