@@ -13,7 +13,8 @@ Status: **Current transactional workspace with risk-based confirmation,
 optional OCI shell isolation, and a durable audit trail of security decisions
 ([audit trail](#audit-trail)), and a bound on TCP and HTTP connections
 waiting to authenticate ([daemon throttling](#daemon-throttling))** as of
-2026-11-11.
+2026-11-11. Recording a file tool's link refusal is **Future**: a
+[design](#recording-a-file-tools-link-refusal-design) is accepted (I-014).
 
 ## Scope and trust assumptions
 
@@ -519,7 +520,8 @@ default), and live clients see it as it happens.
   malformed (a parameter missing or not a string), a valid path that does
   not exist, the repository's own path resolutions (a file tool's path that
   is valid but leaves the project through a link is refused by the
-  repository and not recorded), and the paths of tools that take patterns
+  repository and not recorded; [design](#recording-a-file-tools-link-refusal-design)
+  accepted), and the paths of tools that take patterns
   rather than a path (`search_files`, `grep_code`). A command
   that runs and fails is output, not a refusal; in OCI mode the container,
   not a shell policy, bounds the command, so only a workdir is refused there.
@@ -670,6 +672,137 @@ Other facts:
    routine allowed operations.
 3. Subjects and reasons only, never content or argument values.
 4. A new `koteli-cli audit` command as the reader (a public CLI surface).
+
+## Recording a file tool's link refusal (design)
+
+**Accepted by the user 2026-11-11 (I-014 S1), with the three recommended decisions; not built yet.** When the repository refuses
+an agent's file-tool path because a component is a symbolic link or
+reparse point, the tool records a `project_path` denial, as it already does
+for an invalid path and as `bash` does for its `workdir`. What is allowed
+or denied does not change. Today the refusal is in the tool result only
+([Audit trail](#audit-trail), "Not recorded").
+
+### Evidence
+
+- **The tool records only what core validation refuses.**
+  `refuse_invalid_path` (`crates/agents/src/repository_tools.rs:87-113`)
+  runs `validate_workspace_path` on the agent's path and records
+  `project_path` when it fails. `read_file` calls it first (`:157-166`),
+  then reports any repository error as text and nothing else (`:172-181`).
+  `write_file`, `edit_file`, and `data_analyze` follow the same pattern.
+- **The link refusal happens two crates away.** A daemon chat turn's file
+  tools run over `WorkspaceRepository` on `AgentIgnoreRepository`, on the
+  pinning wrapper, on `FilesystemRepository`
+  (`crates/application/src/chat_tools/mod.rs:305-331`). The filesystem
+  adapter resolves every path with `resolve_without_links`
+  (`crates/infrastructure/src/repository/filesystem/mod.rs:123`,
+  `implementation.rs:43-45`). That refuses any link or reparse-point
+  component, including one that stays inside the project, as
+  `ProjectPathError::InvalidPath` with the reason "symbolic links and
+  reparse points are not allowed (…)"
+  (`crates/infrastructure/src/project_path.rs:133-150`).
+- **The type that says "policy refused" is lost at the crate boundary.**
+  `ProjectPathError::policy_refusal` (`project_path.rs:222-235`) separates
+  policy decisions (`InvalidPath`, `EscapesRoot`) from filesystem state
+  (`Unavailable`, `Oversized`, `InvalidRoot`). However,
+  `From<ProjectPathError> for RepoError` (`:238-250`) turns all five into
+  `RepoError::InvalidPath` with the error text as the reason, so the tool
+  could only tell them apart by parsing text, which the
+  [Rust rules](../../.agents/rules/rust.md) forbid.
+- **`bash` keeps the type.** Its workdir error is
+  `ProcessError::InvalidWorkdir(ProjectPathError)`, so `record_refusal`
+  calls `policy_refusal` and records the escape
+  (`crates/infrastructure/src/tools/workspace_bash.rs:155-173`).
+- **`RepoError` is public and serialized.** It derives `Serialize` and
+  `Deserialize` (`crates/shared/src/error.rs:127-128`) and travels in
+  `Event::CommitRejected { error }` (`crates/shared/src/event.rs:169-172`),
+  so it reaches the event journal and clients. A client that cannot decode
+  an event frame skips it ([event system](event-system.md#versioning)).
+- **Only daemon chat turns record.** Chat file tools are built with the
+  turn's recorder (`chat_tools/mod.rs:338-345`). Task workers' file tools
+  are built without one (`crates/application/src/workspace.rs:118`), so
+  their refusals are journaled only as tool results.
+- **A separate defect found on the way.** `WorkingTreeRepository` joins the
+  path to its root and reads or writes it with no link check
+  (`crates/infrastructure/src/repository/working_tree.rs:125-137`). Seen
+  2026-11-11 with a throwaway unit test: with `link` pointing outside the
+  root, `read_file("link/secret")` returned the outside file's bytes, and
+  `write_file("link/planted")` created the file outside. In production,
+  that store only builds tool definitions that never run
+  (`chat_tools/mod.rs:466-475`, used by the TUI). Daemon turns use the
+  filesystem store, which refuses links. So the escape is latent, but it
+  contradicts [Project path resolution](#project-path-resolution) ("chat
+  file tools … repository adapters … use this policy").
+
+### Options
+
+| Option | For | Against |
+|---|---|---|
+| A. A typed `RepoError::PathRefused { path, reason }` for the resolver's policy refusals; filesystem-state failures stay `InvalidPath` | The record comes from the same decision that refused, so the two cannot drift; every wrapper passes errors through unchanged, so nothing has to forward it; one match arm in the tool | A public enum gains a variant (exhaustive matches outside the workspace break); an old client cannot decode a `CommitRejected` that carries it and skips that event; callers that matched `InvalidPath` for a link must match the new variant |
+| B. A `Repository::check_agent_path(path, action)` port method (default: allowed) that the filesystem adapter answers with the resolver; the tool calls it before reading or writing | Additive: the default keeps every other adapter compiling; no error type changes | Every wrapper (ignore, pinning, workspace overlay, capability) must forward it, and one that relies on the default silently allows, so the record goes missing; the path is resolved twice; the check and the refusal can disagree |
+| C. A core-level path-policy port that application injects (backed by `ProjectPathResolver`); the tool checks through it before using the repository | Agents stay free of infrastructure; additive | A second resolution that may differ from the repository's (the working-tree store follows links, the filesystem store refuses them), so it can record a denial the repository would not make, or miss one it does |
+| D. Parse the reason text | No API change | Forbidden by the Rust rules; breaks on any rewording |
+
+### Recommended shape (option A)
+
+1. **The variant.** `RepoError::PathRefused { path: PathBuf, reason:
+   String }`, documented as "the project path policy refused this path".
+   `From<ProjectPathError>` maps `policy_refusal()` cases to it, and keeps
+   the others as `InvalidPath`, as today.
+2. **Core validation too.** `validate_workspace_path` keeps returning
+   `InvalidPath`, so the tool's early check and its record stay as I-008 S3
+   built them; only the resolver's refusals move.
+3. **The tool records it.** After the repository call, `read_file`,
+   `write_file`, `edit_file`, and `data_analyze` record `project_path` for
+   `PathRefused`, with the path as the agent gave it, the action, and the
+   resolver's reason (at most 512 characters, as every record). The
+   tool-result text keeps its wording.
+4. **Existing matches.** Workspace code that matches `InvalidPath` for a
+   resolver refusal moves to the new variant; the build slice lists each
+   site, and the error's display text stays the same.
+5. **Docs.** [Audit trail](#audit-trail) moves link refusals from "Not
+   recorded" to recorded. `CHANGELOG.md` notes the variant under
+   `[Unreleased]`.
+
+First build slice, observable acceptance: in a scratch daemon project with
+`docs/link` pointing outside the project, a chat turn's `read_file` of
+`docs/link/secret` and `write_file` of `docs/link/new.txt` are refused, and
+`koteli-cli audit` lists a `project_path` denial for each, with the path as
+given, action `read` or `write`, and the link reason. A link that stays
+inside the project is also refused and recorded, because the project store
+refuses every link. A missing file and an oversized one are refused or
+reported but not recorded. Unit tests cover each `ProjectPathError` variant's
+mapping and each tool's record, and each was seen failing first.
+
+### Constraints
+
+- `koteli-agents` may not depend on `koteli-infrastructure`
+  ([architecture](../../.agents/rules/architecture.md)), so the tool sees
+  only `RepoError`.
+- No error-text parsing; retriable versus terminal stays explicit data.
+- The added variant is additive on the wire under the event system's
+  unknown-frame rule; it still needs your approval as a public API change
+  ([compatibility](../../.agents/rules/compatibility.md)).
+- A record never holds file content; the reason is the resolver's, which
+  names the link component, not its target.
+
+### Unknowns
+
+- **Workers.** Whether task workers' file tools should get a recorder too.
+  Their refusals are already in the task's tool results; recording them
+  would need the runtime to hand each worker a recorder. Left out of the
+  first slice.
+- **The working-tree store.** Whether to fix its link escape here (it
+  would refuse with the same variant) or as its own task. It is unreachable
+  in production today, but a later caller would inherit it.
+
+### Decisions (accepted 2026-11-11)
+
+1. Build option A.
+2. `RepoError::PathRefused { path, reason }`, as in
+   [Recommended shape](#recommended-shape-option-a).
+3. Fix the working-tree link escape in the build slice: it refuses a link
+   component with the same variant.
 
 ## Related documents
 

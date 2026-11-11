@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-014
-- **Status**: proposed
+- **Status**: approved (2026-11-11)
 - **Outcome**: an agent's file-tool path that leaves the project through a symbolic link is recorded in the audit trail, as every other refused agent path already is. Today `read_file`, `write_file`, `edit_file`, or `data_analyze` given `docs/link/secret` (where `docs/link` points outside the project) is refused by the repository, but `koteli-cli audit` shows nothing: every resolver failure reaches the tool as the same `RepoError::InvalidPath`, so the tool cannot tell a link escape from an I/O condition without parsing error text ([security model](../docs/core/security-model.md#audit-trail), "not recorded"). The first slice designs how the escape reaches the tool as typed data; the second builds it.
 - **Why now**: no Design or Not Yet Documented gap is actionable (I-008's skipped candidates still hold, rechecked 2026-11-11). Among Partial gaps it is a security gap with a clear First Vertical Slice: an agent probing outside the project through a link is exactly what the audit trail exists to show, and `bash`'s `workdir` already records the same escape (I-008 S3), so file tools are the one blind spot. Runners-up are below.
 - **Source gaps**: [audit trail](gaps.md#security-model-aspirational-docscoresecurity-modelmd) ("a record for a file tool's path that escapes the project through a link"); owning page [security model](../docs/core/security-model.md#audit-trail), with the [repository model](../docs/core/repository-model.md).
@@ -27,15 +27,16 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Dependencies**: none.
 - **Verification**: `python scripts/check_markdown_links.py`; the design cites code lines for each claim about today's behavior.
 - **Feedback checkpoint**: after S1, you choose the option to build.
-- **Feedback**: none yet.
-- **Exit criteria**: a daemon chat turn whose `read_file` and `write_file` name a path through a link to outside the project is refused, and `koteli-cli audit` lists a `project_path` denial for each with the path as given and the link reason, shown live; a valid path through a link inside the project is neither refused nor recorded; design page and gaps row updated; feedback recorded.
+- **Feedback**: 2026-11-11, after S1: the user accepted option A, `RepoError::PathRefused`, and fixing the working-tree link escape in S2.
+- **Exit criteria**: a daemon chat turn whose `read_file` and `write_file` name a path through a link to outside the project is refused, and `koteli-cli audit` lists a `project_path` denial for each with the path as given and the link reason, shown live; a missing or oversized file is not recorded (S1 found that the project store refuses every link, inside the project too, so an inside link is refused and recorded as well); design page and gaps row updated; feedback recorded.
 - **Skipped candidates**: I-008's Design and Not Yet Documented candidates, as recorded there. Partial: recovering an interrupted rollback (integrity, but you declined adding it to I-013 on 2026-11-11; it stays in the AO4 row); keeping a parent's staged work across its retry (waits on evidence: the I-012 design leaves how often it happens to the benchmark, and its decision 3 chose re-running); chat stale reads in the TUI and GUI task details (already shown: both render `TaskAttempt::line`, which lists them since `12633d7`; the gaps row is corrected here); outside edits (a file watcher needs a new production dependency); merge conflict resolution and routing by cost (no design); runtime mode escalation (AO6c, prose only); a failed-append counter and journal task lookups without a scan (low user value); the rate-limiting leftovers (deferred by I-010).
 
 ## Queue
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The security model page holds a design for recording a file tool's link escape: today's path flow with code citations, at least three options with trade-offs, unknowns, and a recommended build slice with observable acceptance. | to create | pending |
+| S1 | The security model page holds a design for recording a file tool's link escape: today's path flow with code citations, at least three options with trade-offs, unknowns, and a recommended build slice with observable acceptance. | T-104 | done |
+| S2 | Unit tests map each `ProjectPathError` variant and each file tool's record, seen failing first; the working-tree store refuses a link component. Live: a scratch daemon chat turn's `read_file` of `docs/link/secret` and `write_file` of `docs/link/new.txt` (link to outside) are refused and `koteli-cli audit` lists a `project_path` denial for each with the link reason; a missing file is not recorded. | to create | pending |
 
 ## Last closed
 
