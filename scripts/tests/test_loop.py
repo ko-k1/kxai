@@ -10,7 +10,8 @@ from support import TODAY, ScratchRepo, entry
 
 AGENT_SKILL = (
     "---\nname: fix-flaky-port\ndescription: Fixes tests that collide on a fixed port. Use when a test fails "
-    "with address already in use.\nmetadata:\n  origin: agent\n---\n\n# Fix a flaky port\n\n1. Bind port 0.\n"
+    "with address already in use.\nmetadata:\n  origin: agent\n---\n\n# Fix a flaky port\n\n"
+    "Done when the test binds a port the OS assigned.\n\n1. Bind port 0.\n"
 )
 ROUTING_ROW = "| a port conflict in tests | skill [fix-flaky-port](.agents/skills/fix-flaky-port/SKILL.md) |\n"
 
@@ -167,10 +168,19 @@ class LoopTest(unittest.TestCase):
         self.assert_ok(self.repo.check())
 
     def test_approve_refuses_when_learned_is_full(self) -> None:
-        self.repo.add_lessons(*(f"- L{i}: Topic {i} has its own distinct lesson {i * 7919}." for i in range(1, 11)))
-        self.repo.add_proposals("- L11: One lesson too many.")
-        self.assert_refused(self.repo.loop("approve", "L11"), "curate before approving")
-        self.assertIn("- L11: One lesson too many.", self.repo.read(".agents/pending.md"))
+        self.repo.add_lessons(*(f"- L{i}: Topic {i} has its own distinct lesson {i * 7919}." for i in range(1, 6)))
+        self.repo.add_proposals("- L6: One lesson too many.")
+        self.assert_refused(self.repo.loop("approve", "L6"), "Learned already holds 5 lessons; curate before approving")
+        self.assertIn("- L6: One lesson too many.", self.repo.read(".agents/pending.md"))
+
+    def test_approve_refuses_when_learned_would_exceed_its_character_budget(self) -> None:
+        self.repo.add_lessons("- L1: " + "x" * 880)
+        self.repo.add_proposals("- L2: " + "y" * 50)
+        self.assert_refused(
+            self.repo.loop("approve", "L2"),
+            "Learned would use 942 characters with L2 (max 900)",
+        )
+        self.assertIn("- L2: ", self.repo.read(".agents/pending.md"))
 
     def test_approving_a_change_clears_it(self) -> None:
         self.repo.add_proposals("- P1: rules/rust.md: add a lesson.")

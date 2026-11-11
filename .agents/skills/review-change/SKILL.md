@@ -5,6 +5,8 @@ description: Reviews a koteli diff or pull request. Use when asked to review cod
 
 # Review a change
 
+Produces findings the author can act on without re-deriving them: each one verified, located, and tied to a concrete failure. A review that finds nothing says so plainly; that is a complete result.
+
 1. Read the whole diff (`git diff`, or the pull request) and the rules for the touched paths.
 2. Look only for what CI cannot catch:
    - boundary drift the boundary script misses — logic in thin `kotelid` controllers, I/O in pure layers outside the checked TUI and GUI modules ([architecture](../../rules/architecture.md));

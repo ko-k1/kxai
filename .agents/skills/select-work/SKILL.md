@@ -5,7 +5,7 @@ description: Selects the next koteli development work by the Development Priorit
 
 # Select work
 
-The policy behind each step, and the definitions of actionable, override, and Slice, are in the [agent development flow](../../../docs/quality/agent-development-flow.md).
+Produces the next piece of work with the user's approval behind it: the next Slice of the active Initiative, or one new Initiative in `dev/now.md` whose queue rows each carry an observable acceptance. The policy behind each step, and the definitions of actionable, override, and Slice, are in the [agent development flow](../../../docs/quality/agent-development-flow.md).
 
 1. Explicit request wins: if the user named a task or outcome, do that and stop here.
 2. Resume: read [`dev/now.md`](../../../dev/now.md). If an Initiative is `approved`, take the first Slice in its queue that is not `done` and work it through [plan-change](../plan-change/SKILL.md) under the Initiative's approval. If it is `proposed`, ask the user to approve, change, or drop it. If the next Slice is blocked, name the blocker (design, dependency, user decision, or environment) and resolve or report it; never switch to an easier unrelated task.

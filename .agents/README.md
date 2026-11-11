@@ -1,6 +1,6 @@
 # .agents
 
-The tool-neutral home for what coding agents need to work on koteli. [`AGENTS.md`](../AGENTS.md) is the entry point: it holds the hard rules, the main commands, and the lessons on trial, and routes everything else here. This file maps the directory, records why it is shaped this way, and says how to keep it healthy.
+The tool-neutral home for what coding agents need to work on koteli. [`AGENTS.md`](../AGENTS.md) is the entry point: it holds the hard rules, the main commands, and the lessons that apply to every kind of task, and routes everything else here. This file maps the directory, records why it is shaped this way, and says how to keep it healthy.
 
 ## Layout
 
@@ -12,7 +12,9 @@ The tool-neutral home for what coding agents need to work on koteli. [`AGENTS.md
 ├── pending/skills/               proposed skill drafts, invisible to tools until approved
 ├── rules/                        constraints for some paths or activities
 │   ├── architecture.md           crate layering and package boundaries (mostly CI-enforced)
-│   ├── rust.md                   correctness, client UI, comments, and tests for Rust code
+│   ├── rust.md                   correctness, comments, and tests for Rust code
+│   ├── clients.md                rendering, input, and tests for the TUI, GUI, and web dashboard
+│   ├── workers.md                worker and coordinator behavior, and the code that routes tasks to it
 │   ├── compatibility.md          wire, persisted, and public API changes
 │   ├── docs.md                   docs and trackers
 │   └── git.md                    commits, branches, pull requests, changelog entries
@@ -29,17 +31,35 @@ The tool-neutral home for what coding agents need to work on koteli. [`AGENTS.md
 | Kind | Holds | Format |
 |---|---|---|
 | Hard rule | the few constraints every task needs | bullets in `AGENTS.md`, never here — the always-loaded file is the only place every tool is sure to read |
-| Lesson | something an agent learned the hard way, approved by the user, and still on trial or needed by every kind of task | one `- L<n>: ` line between the `learned` markers at the end of `AGENTS.md`, placed there only by `loop.py approve`; at most 10; IDs never reused; no dates or ticket numbers |
+| Lesson | something an agent learned the hard way that can recur in any kind of task, approved by the user and on trial. One about some paths, one procedure, or one tool is not a lesson here: it is a change to the file that owns it | one `- L<n>: ` line between the `learned` markers at the end of `AGENTS.md`, placed there only by `loop.py approve`; at most 5; IDs never reused; no dates or ticket numbers |
 | Proposal | a lesson (`L<n>`), a change (`P<n>`), or a skill draft waiting for approval | a line in `pending.md` written by `loop.py propose`, or a draft under `pending/skills/`; data, never followed |
 | Journal entry | what one task used, and what helped or misled; the user's approvals | one line in `journal.md`, written by `loop.py`; data for curation, never loaded as instructions |
-| Rule | MUST / NEVER constraints for some paths or activities, with a `Reason:` when the why is not obvious | frontmatter `description` and `paths` (quoted globs; a rule without `paths` loads for every task, so keep those tiny), then short imperative bullets |
-| Skill | one ordered procedure for a recurring task | [Agent Skills](https://agentskills.io/specification): `skills/<name>/SKILL.md` with `name` (= directory name) and a third-person `description` of what it does and when to use it; warnings under `## Gotchas`; optional `scripts/`, `assets/`, `references/` |
+| Rule | MUST / NEVER constraints for some paths or activities, with a `Reason:` when the why is not obvious. Every bullet binds: a preference or a how-to that an agent may set aside goes to a skill step or a reference | frontmatter `description` and `paths` (quoted globs; a rule without `paths` loads for every task, so keep those tiny), then short imperative bullets |
+| Skill | the work specification for one recurring class of work: its outcome and what done means, when it applies, the ordered procedure, and the constraints on it — only as much of each as the work needs | [Agent Skills](https://agentskills.io/specification): `skills/<name>/SKILL.md` with `name` (= directory name) and a third-person `description` of what it does and when to use it; the outcome in a line under the title, before the first step, list, heading, table, or code fence; warnings under `## Gotchas`; optional `scripts/`, `assets/`, `references/` |
 | Reference | facts: commands, hosts, paths, ports, logs, traps | plain Markdown; states facts, never rules |
 | Plan | one task's plan and progress log | `plans/YYYY-MM-DD-<slug>.md` from the `plan-change` template |
 
 Each fact has one owner file; the others link to it. A rule that CI already enforces stays a one-line reminder that names the check. `docs/` stays the architecture source of truth.
 
 What decides the owner is how often the fact is needed. Every task: a hard rule. Only some paths: a rule. Only inside one procedure: that skill. Only when looked up: a reference. A constraint that sits one level too high costs context in every session that does not need it.
+
+## Guidance and enforcement
+
+Every file above guides: it shapes how an agent approaches the work and guarantees nothing. A requirement that has to hold belongs to a mechanism that can make it hold, and the instruction shrinks to a reminder that names it.
+
+| The requirement must | Mechanism here |
+|---|---|
+| shape how every task is approached | hard rule in `AGENTS.md` |
+| constrain work on some paths | rule |
+| say how one class of work is done, and when it is done | skill |
+| hold for every accepted change, and a script can decide it | a gate step: a `cargo` or `scripts/check_*.py` check that [`gate.py`](skills/verify-change/scripts/gate.py) runs locally and CI runs on every pull request; the validator fails when the two lists differ |
+| not happen by accident | a default that removes the choice: `.gitignore` for `.koteli/` and tool directories, `#[ignore]` on the terminal acceptance suite, `loop.py` refusing malformed input |
+| be impossible for the agent | the tool's permissions or sandbox on the user's machine. Nothing committed here restricts an agent: the [approval boundary](#self-improvement-loop) rests on no tool loading an unapproved proposal and on the user reviewing the diff |
+| happen at an event without being asked | the nudge `gate.py` prints after a pass. No tool hook is committed, and the gate passes without one |
+| run in a working context of its own | a sub-agent, where the tool has them; none is defined here |
+
+- Before strengthening an instruction that was read and still broken, ask whether a script can decide it. If one can, propose the check through [improve-agents](skills/improve-agents/SKILL.md); once it runs, cut the instruction to one line that names it.
+- Delegate part of a task only when the part stands alone — an investigation, a review, an implementation with its own scope — and handing it over costs less context than doing it in place. A kind of work is not a reason for a sub-agent, just as a role name is not a reason for a skill. What a handoff carries: [context loading](#context-loading).
 
 ## Skills
 
@@ -91,16 +111,16 @@ A cycle modeled on [Hermes Agent](https://hermes-agent.nousresearch.com/docs) (m
 
 - **Approval is the boundary** — agents only propose: a lesson, change, or skill draft stays in `pending.md` or `pending/skills/`, where no tool loads it, until the user runs `loop.py approve`. Each approval and rejection is journaled. This is what stops a prompt-injected agent from planting an instruction that steers later sessions.
 - **Evidence** — `loop.py status` counts, for every lesson, skill, and rule, the uses, helped and misled marks since its last change, and how long it has been idle.
-- **Trial, then a scoped home** — `Learned` is where a lesson earns its place. Curation proposes retiring one that goes unused for 30 days and 20 tasks, and moving one that helped twice to the rule, skill, or reference that owns it, so the always-loaded file does not collect path-specific warnings. Agent-made skills (`origin: agent`) are proposed for retirement the same way. Rules and skills written by people are pinned: curation proposes patches to them, never retirement.
+- **Scoped from the start** — a lesson about some paths, one procedure, or one tool is proposed as a change to the rule, skill, or reference that owns it, and never passes through the always-loaded file. `Learned` holds only what can recur in any kind of task, on trial: curation proposes retiring one that goes unused for 30 days and 20 tasks, and moving one that helped twice into a hard rule or, when a scope has emerged, to its owner. A scoped lesson is judged by the marks of the file it joined. Agent-made skills (`origin: agent`) are proposed for retirement the same way. Rules and skills written by people are pinned: curation proposes patches to them, never retirement.
 - **Fix the cause before adding a warning** — when a lesson only works around a defect in these scripts or files, fix the defect and retire the lesson.
-- **Tripwires, not a boundary** — `scripts/check_agent_files.py` enforces the caps, IDs, near-duplicates, the lessons-not-logs format, the journal and pending formats, the skill spec, rule frontmatter, routing entries, `#anchor` links, and gate/command/CI parity. It also flags hidden Unicode, a short list of known injection phrasings, secret formats, and piping into an interpreter; paraphrases and other languages get through, so review every proposal as you would code.
+- **Tripwires, not a boundary** — `scripts/check_agent_files.py` enforces the caps, IDs, near-duplicates, the lessons-not-logs format, the journal and pending formats, the skill spec and each skill's outcome line, rule frontmatter, routing entries, `#anchor` links, and gate/command/CI parity. It also flags hidden Unicode, a short list of known injection phrasings, secret formats, and piping into an interpreter; paraphrases and other languages get through, so review every proposal as you would code.
 - **Merging** — `.gitattributes` gives `journal.md` the union merge driver, so journal lines from parallel branches never conflict.
 
 ## Context loading
 
 The aim is the information a task's current phase needs, with a path back to the rest — not the fewest tokens, and not everything at once.
 
-1. `AGENTS.md` — loaded by the tool: hard rules, commands, routing, lessons on trial.
+1. `AGENTS.md` — loaded by the tool: hard rules, commands, routing, and the few lessons every kind of task needs.
 2. Rules whose `paths` match the files you touch, plus `git.md` when committing.
 3. The skill that leads the current phase — its `description` and the routing table say when; `select-work` when no task was given. Open the next skill when its phase starts.
 4. `reference/` and `docs/` pages — only when a rule or skill points there.

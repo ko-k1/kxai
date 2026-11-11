@@ -39,8 +39,10 @@ SELECT_WORK = AGENTS_DIR / "skills" / "select-work" / "SKILL.md"
 MAX_AGENTS_LINES = 70
 # WHY: Hermes caps its always-loaded MEMORY.md at 2,200 characters; these
 # lessons sit next to the hard rules in every session, so the cap is smaller.
-MAX_LEARNED_ENTRIES = 10
-MAX_LEARNED_CHARS = 1500
+# Learned holds only lessons that can recur in any kind of task: one about
+# some paths, a procedure, or a tool goes to the file that owns it instead.
+MAX_LEARNED_ENTRIES = 5
+MAX_LEARNED_CHARS = 900
 # WHY: ACE merges playbook entries at 0.9 similarity; two lessons this close
 # say the same thing and should be merged.
 NEAR_DUPLICATE_RATIO = 0.9
@@ -55,6 +57,8 @@ PENDING_END = "<!-- pending:end -->"
 SKILL_FIELDS = {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
 RULE_FIELDS = {"description", "paths"}
 SKILL_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+# A line that starts a step, a list, a heading, a table, or a code fence: not prose.
+NOT_PROSE = re.compile(r"\d+\.\s|[-*]\s|#|\||```|~~~")
 LESSON_ENTRY = re.compile(r"- (L\d+): (\S.*)")
 PROPOSAL_ENTRY = re.compile(r"- ([LP]\d+): (\S.*)")
 TEXT_SUFFIXES = {".md", ".py", ".txt", ".yml", ".yaml", ".json", ".toml", ".ps1", ".sh"}
@@ -201,6 +205,12 @@ def between(text: str, start: str, end: str) -> list[str] | None:
     return [line.strip() for line in block.splitlines() if line.strip()]
 
 
+def states_outcome(body: str) -> bool:
+    """Whether prose follows the title before the first step, list, heading, table, or code fence."""
+    lines = [line.strip() for line in body.splitlines() if line.strip()]
+    return len(lines) > 1 and lines[0].startswith("# ") and NOT_PROSE.match(lines[1]) is None
+
+
 def check_skill(directory: Path, agents_text: str, *, draft: bool) -> list[str]:
     """Agent Skills spec plus this repo's conventions; drafts skip routing."""
     path = directory / "SKILL.md"
@@ -241,6 +251,13 @@ def check_skill(directory: Path, agents_text: str, *, draft: bool) -> list[str]:
     elif draft and metadata.get("origin") != "agent":
         errors.append(f"{where}: a skill draft must declare metadata origin: agent")
 
+    # WHY: a skill is a work specification, not only a checklist. Without the
+    # outcome an agent cannot tell which steps matter or when the work is done.
+    if not states_outcome(body):
+        errors.append(
+            f"{where}: state the outcome in a line under the '# Title', "
+            "before the first step, list, heading, table, or code fence"
+        )
     lines = body.count("\n")
     if lines > MAX_SKILL_LINES:
         errors.append(f"{where}: {lines} lines; move detail into references/ (max {MAX_SKILL_LINES})")

@@ -40,6 +40,8 @@ Rows follow a task's order: choose, plan, implement, verify, review, close. Open
 | no explicit task, choosing the next task, or prioritizing gaps | skill [select-work](.agents/skills/select-work/SKILL.md) |
 | more than two files, or a behavior change | skill [plan-change](.agents/skills/plan-change/SKILL.md) |
 | touching `crates/`, `apps/`, or any `Cargo.toml` | rules [architecture](.agents/rules/architecture.md) and [rust](.agents/rules/rust.md) |
+| touching `apps/tui/`, `apps/gui/`, or `apps/kotelid/web/` | rule [clients](.agents/rules/clients.md) |
+| touching `crates/agents/` or `crates/application/src/agent/` | rule [workers](.agents/rules/workers.md) |
 | changing a wire or persisted format, public API, config key, or CLI option | rule [compatibility](.agents/rules/compatibility.md) |
 | touching `docs/`, `dev/`, or `README.md` | rule [docs](.agents/rules/docs.md), skill [update-docs](.agents/skills/update-docs/SKILL.md) |
 | moving, renaming, or splitting code | skill [refactor-safely](.agents/skills/refactor-safely/SKILL.md) |
@@ -53,14 +55,8 @@ Rows follow a task's order: choose, plan, implement, verify, review, close. Open
 
 ## Learned
 
-Lessons agents proposed through [improve-agents](.agents/skills/improve-agents/SKILL.md) and the user approved with `loop.py approve`, as `- L<n>: <lesson>`: one line each, at most 10, checked by `scripts/check_agent_files.py`. A lesson stays here only while it is on trial or applies to every kind of task: curation proposes moving one that helped twice into the rule, skill, or reference that owns it, and revising one that misled.
+Lessons that can recur in any kind of task, approved by the user through [improve-agents](.agents/skills/improve-agents/SKILL.md) as `- L<n>: <lesson>`: one line each, at most 5, checked by `scripts/check_agent_files.py`. A lesson about some paths, one procedure, or one tool never waits here: it goes to the rule, skill, or reference that owns it.
 
 <!-- learned:start -->
 - L3: Make multi-line source edits with an exact-match edit tool, not perl -0pi: with | as the delimiter an escaped \| becomes regex alternation and rewrites matches across the whole file.
-- L4: Replay TUI test frames from the buffer Terminal::draw returns, not TestBackend::buffer(): the backend keeps stale symbols under wide glyphs that a real diff would resend.
-- L14: Before planning a change to which agent behavior runs a task, read that behavior's build-time shape checks (validate_task_shape in worker/context.rs, CoordinatorBuildError): they encode the old routing and refuse the new shape.
-- L21: Test koteli-gui key routing with small pure helpers: instantiating App under cfg(test) overflows rustc's stack even after raising recursion_limit.
-- L24: Before folding a log or command output in a client, ask whether its head or its tail stays visible: a settled command first kept its first rows where the user wanted the last.
-- L5: Apply a user's visual instruction only to the elements they named ("remove code block borders" did not cover tables), and check a redesign against the old renderer's widths before deleting it.
-- L16: Before relying on a field that carries state into an agent's next attempt (retry_feedback, brief), grep crates/agents for its readers: the runtime wrote retry_feedback and no worker read it, so AO7a's review findings never reached a retry.
 <!-- learned:end -->

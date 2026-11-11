@@ -7,7 +7,7 @@ metadata:
 
 # {Title}
 
-{One line: the outcome this procedure guarantees.}
+{One or two lines: the outcome this work produces and what done means; what it leaves to another skill, if that is easy to confuse. Required before the first step, list, heading, table, or code fence.}
 
 1. {Step: a command, a check, or a decision.}
 2. {Step}

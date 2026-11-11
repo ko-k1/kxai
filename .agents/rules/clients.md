@@ -1,0 +1,26 @@
+---
+description: Rendering, input, and test rules for the TUI, GUI, and web dashboard clients.
+paths:
+  - "apps/tui/**"
+  - "apps/gui/**"
+  - "apps/kotelid/web/**"
+---
+
+# Client rules
+
+What each client must not import or own: [architecture](architecture.md). The rules for all Rust code and tests: [rust](rust.md).
+
+## Rendering and input
+
+- TUI: dim a block with `Modifier::DIM`; replacing span foregrounds with `theme().muted` strips its syntax and markdown colours. Leave an already-muted thought rail at its default colour: `Modifier::DIM` on it makes the rail disappear.
+- TUI: `handle_key` and every per-mode `on_key` return `true` to quit the app, not to mean the key was consumed; a sub-handler's consumed flag must map to `false`.
+- GUI: a completion or command list mirrors the TUI picker — rendered above the composer, Up/Down move a wrapping highlight, Tab completes, and Esc trims the command before it stops a turn.
+- Before folding a log or command output, decide whether its head or its tail stays visible. Reason: a settled command first kept its first rows where the user wanted the last.
+- Apply a user's visual instruction only to the elements they named ("remove code block borders" does not cover tables), and check a redesign against the old renderer's widths before deleting it.
+
+## Tests
+
+- TUI: reducer tests dispatch `Action -> state + Effect` without a terminal or daemon; view tests render into ratatui test buffers. Bounded chat tests produce and receive concurrently (never fill a full turn before receiving). Test a terminal-output change by replaying frame diffs against a non-blank previous frame on both the per-cluster and the per-code-point terminal model (`runtime/terminal_model.rs`): a diff from a blank screen hides trailing-cell bugs.
+- TUI: replay test frames from the buffer `Terminal::draw` returns, not `TestBackend::buffer()`. Reason: the backend keeps stale symbols under wide glyphs that a real diff would resend.
+- GUI: test key routing with small pure helpers. Reason: instantiating `App` under `cfg(test)` overflows rustc's stack even after raising `recursion_limit`.
+- Client fixtures: build each from its source's real wire form. Graph cards send `AgentId` as `Display` (`agent-<uuid>`) but events send its serde form (a bare uuid); one id on both sides hid a dashboard that dropped every live event.
