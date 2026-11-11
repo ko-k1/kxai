@@ -15,7 +15,27 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-013
+- **Status**: approved (2026-11-11)
+- **Outcome**: a commit interrupted by a crash or kill no longer leaves the project half-written and locked. Today a filesystem commit installs files one by one; a process or machine stop in between leaves some new files installed, originals parked under `.koteli/store/transactions/<id>`, and the next repository open refuses with `InterruptedTransaction` until an operator recovers by hand ([repository model](../docs/core/repository-model.md)). The first slice writes the design for recovering on open; later slices build it.
+- **Why now**: no Design or Not Yet Documented gap is actionable (I-008's skipped candidates still hold, rechecked 2026-11-11; ordered plan steps still waits on evidence). Among Partial gaps this is the one with an integrity cost, and I-012 widened it: a split task now lands every step's files in one commit, so the crash window covers more files. It is the AO4 row's "crash-atomic commits", deferred by I-012. No page designs the recovery (the security model says "No automatic transaction-manifest replay is implemented yet"), so the first slice is design, with no production code.
+- **Source gaps**: [AO4 authority protocol](gaps.md#adaptive-orchestration-adr-0013) ("crash-atomic commits"); owning page [repository model](../docs/core/repository-model.md), with the [security model](../docs/core/security-model.md) and [consistency model](../docs/core/consistency-model.md).
+- **Scope**: S1, design only, in the repository model page: evidence (commit, rollback, and snapshot apply steps in `crates/infrastructure/src/repository/`, what a stop at each step leaves, how `kotelid` and the CLI react to `InterruptedTransaction` today), options (a manifest written before install and rolled back on open; rolled forward on open; refuse as today but with a `koteli-cli` recovery command), constraints (fsync ordering, symlinks, files changed outside after the crash, the recorded tree and snapshot store), unknowns, and a recommended build slice with observable acceptance; the gaps row.
+- **Non-goals**: keeping a parent's staged sub-task work across its retry; resuming the interrupted task itself (S7b owns resume); merge conflict resolution; any code in S1.
+- **Decisions to make**: after S1, which option to build; the manifest is a persisted format, so its shape needs your approval (ask-first).
+- **First Vertical Slice**: S1, the design with a recommended option and the build slice's acceptance.
+- **Dependencies**: none.
+- **Verification**: `python scripts/check_markdown_links.py`; the design cites code lines for each claim about today's behavior.
+- **Feedback checkpoint**: after S1, you choose the option to build.
+- **Feedback**: S1 done 2026-11-11; awaiting your choice of option and manifest shape.
+- **Exit criteria**: a commit stopped between two file installs (fault injection, and a killed `kotelid` shown live) leaves, after the next start, the project either fully before or fully after the change, with the daemon serving it and the recovery logged; design page and gaps row updated; feedback recorded.
+- **Skipped candidates**: I-008's Design and Not Yet Documented candidates, as recorded there. Partial runners-up: keeping a parent's staged work across its retry (cost, not integrity), chat stale reads in the TUI and GUI task details (clear, small user value), the audit record for a link escape (narrow), outside edits (a file watcher needs a new production dependency), merge conflict resolution (no design), runtime mode escalation (AO6c, prose only), routing by cost (no design), a failed-append counter and journal task lookups without a scan (low user value), and the rate-limiting leftovers (deferred by I-010).
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | The repository model page holds a design for recovering an interrupted commit: today's behavior per commit step with code citations, at least three options with trade-offs, unknowns, and a recommended build slice with observable acceptance. | T-102 | done |
 
 ## Last closed
 

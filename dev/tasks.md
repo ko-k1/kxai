@@ -26,6 +26,14 @@ None.
 
 ## Completed
 
+### I-013 Recover an interrupted commit (active)
+
+#### T-102: I-013 S1 — design recovering an interrupted commit
+- **Status**: ✅ done | **Priority**: high | **Area**: docs
+- **Desc**: in the repository model page, design recovering a filesystem commit, rollback, or snapshot apply stopped by a crash: what a stop at each step leaves, with code citations; how `kotelid` and the CLI react to `InterruptedTransaction` today; options (manifest rolled back on open; rolled forward on open; refuse with a `koteli-cli` recovery command), constraints, unknowns, and a recommended build slice with observable acceptance; update the AO4 gaps row. No production code.
+- **Acceptance passed** (2026-11-11): the [design](../docs/core/repository-model.md#recovering-an-interrupted-commit-design) holds evidence with code citations, four options, a recommended build slice with observable acceptance, constraints, unknowns, and open decisions; `python scripts/check_markdown_links.py` passes.
+  Seen live: a scratch project with `.koteli/store/transactions/0192-residue/stage-0` made `kotelid` exit 1 with `failed to initialize repository: Repository contains interrupted transaction state`.
+
 ### I-012 One commit per split task (closed 2026-11-11, feedback: approved)
 
 #### T-101: I-012 S3 — a coordinator's steps land as one commit

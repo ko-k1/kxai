@@ -9,7 +9,9 @@ reading_order: 6
 
 # Repository Model
 
-Status: **Current** as of 2026-07-26.
+Status: **Current** as of 2026-07-26. Recovering a commit interrupted by a
+crash is **Future**: a [design](#recovering-an-interrupted-commit-design) is
+proposed (I-013), not built.
 
 ## Ownership
 
@@ -175,8 +177,9 @@ installed.
 This is failure-atomic during a running process, not crash-atomic across a
 process or machine interruption. Any non-empty transaction directory causes
 repository construction to return `RepoError::InterruptedTransaction`, and
-the residue is retained for inspection. Automatic recovery/replay is not
-implemented.
+the residue is retained for inspection, and `kotelid` refuses to start.
+Automatic recovery/replay is not implemented; its
+[design](#recovering-an-interrupted-commit-design) is proposed.
 
 ## Snapshot and rollback
 
@@ -200,6 +203,168 @@ allows commit only for a proposal authorized through that wrapper.
 Snapshot, rollback, and diff remain workflow/system operations rather than
 independently scoped agent operations. See the
 [security model](security-model.md) for this boundary and its limitations.
+
+## Recovering an interrupted commit (design)
+
+**Proposed 2026-11-11 (I-013 S1); not built.** A commit or rollback
+stopped by a crash, a kill, or a power loss leaves the project either fully
+before or fully after the change once `kotelid` starts again. The daemon
+then serves the project and logs what it recovered. Today the leftover
+files block the daemon from starting until someone recovers them by hand
+([Multi-file transaction behavior](#multi-file-transaction-behavior)).
+
+### Evidence
+
+Code paths are in `crates/infrastructure/src/repository/`;
+`implementation.rs` is `filesystem/implementation.rs`.
+
+- **A commit's steps.** `FilesystemRepository::commit`
+  (`implementation.rs:170`) checks every hash and stores each new blob in
+  the content store (`:194-236`). It then creates
+  `.koteli/store/transactions/<id>` (`:238-251`) and writes each new file
+  there durably as `stage-<n>` (`:253-264`, `write_durable` syncs the file,
+  `mod.rs:27`). Next it renames each modified or deleted original to
+  `backup-<n>` (`:266-289`), and creates missing parent directories and
+  renames each stage file into place (`:291-359`). Finally it snapshots the
+  tree and appends a synced line to `commits.jsonl` (`:361-366`,
+  `store/snapshot.rs:424-478`), then removes the transaction directory
+  (`:392-397`).
+- **Nothing on disk says what `<n>` was.** Which project path, change
+  type, and parent directories each `stage-<n>` and `backup-<n>` belong to
+  lives only in the running commit's memory (`staged`, `backups`,
+  `created_dirs`). After a crash the residue cannot be mapped back to
+  paths, so a recovery today could only guess.
+- **What a stop leaves, step by step:**
+
+  | Stopped during | Project | Residue |
+  |---|---|---|
+  | staging | unchanged | `stage-*` only |
+  | backing up originals | some modified or deleted files are missing | `stage-*`, some `backup-*` |
+  | installing | some new files in place, other changed files still missing | some `stage-*`, every `backup-*` |
+  | snapshot or commit record | fully changed, no `commits.jsonl` line | every `backup-*` |
+  | cleanup | fully changed and recorded | some or all `backup-*` |
+
+  The last row still blocks startup, although the commit finished.
+- **Renames are not made durable.** Stage files and blobs are synced, but
+  no directory is synced after a rename. After a power loss (not a process
+  kill) a rename may be undone, so on-disk state can sit between two rows
+  of the table.
+- **Rollback writes the same residue.** `rollback` (`implementation.rs:403`)
+  backs up each affected path to `backup-<n>` and installs restored bytes
+  (`:534-630`), with the same in-memory mapping. Chat undo calls it
+  (`crates/application/src/chat_undo.rs:315`). `SnapshotStore::apply`
+  (`store/snapshot.rs:279`) writes residue too, but has no production
+  caller.
+- **The refusal stops the daemon.** `try_create` refuses with
+  `InterruptedTransaction` if `transactions/` holds any entry
+  (`filesystem/mod.rs:75-97`; test `filesystem/tests.rs:334`). Daemon
+  bootstrap opens the repository with `?`
+  (`crates/application/src/daemon/bootstrap.rs:247`). Seen 2026-11-11 with
+  a scratch project holding `.koteli/store/transactions/0192-residue/stage-0`:
+  `kotelid` printed `Error: failed to initialize repository: Repository
+  contains interrupted transaction state at …; inspect or recover it before
+  reopening` and exited with code 1. No command or document says how to
+  recover.
+- **One daemon per project already.** The event journal's `journal.lock`
+  (`std::fs::File::try_lock`, `crates/infrastructure/src/event_journal.rs:657`)
+  is taken at `bootstrap.rs:202`, before the repository opens. A second
+  daemon on the same project therefore stops before it reaches the
+  repository.
+- **Other instances open the same root while the daemon runs.** Chat turns
+  build their own `FilesystemRepository` per turn
+  (`crates/application/src/chat_tools/mod.rs:307`), and so does chat undo.
+  Each instance has its own `mutation_lock`. A recovery run by every open
+  could roll back a commit that another instance still has in flight.
+- **What the task record says.** A task that was running when the daemon
+  stopped is listed after restart as failed and interrupted
+  ([task records](execution-runtime.md#task-records-and-restart)). Its
+  completion was never reported, whichever row the crash hit.
+
+### Options
+
+| Option | For | Against |
+|---|---|---|
+| A. Write a manifest before the first rename; at daemon start, undo an unfinished transaction from it | The project ends as it was before, which matches the task record (interrupted, not done); every row of the table is recoverable from `backup-*` plus the manifest; idempotent, so a crash during recovery is safe | A change that had fully landed on disk but was not yet recorded (row 4) is undone; adds one persisted format |
+| B. Same manifest; at start, finish an unfinished transaction | Validated work is not thrown away | Lands a change the task record calls interrupted, which no report, review, or gate answer covers after the restart; finishing rows 2-3 needs every `stage-*` file to have survived; an undo of a rollback would need finishing too |
+| C. Same manifest; keep refusing, and add a `koteli-cli` recovery command that undoes or finishes | The operator decides | The daemon stays down until a human acts, and the command must run without the daemon |
+| D. No manifest: infer the mapping from residue | No new format | Not possible: the mapping is not on disk |
+
+### Recommended shape (option A)
+
+1. **Manifest first.** Once staging is done and before the first rename,
+   commit and rollback durably write `manifest.json` in the transaction
+   directory and sync that directory. The manifest holds a schema version,
+   the operation (`commit` or `rollback`), and per entry: path, change
+   type, old and new Blake3 hash, and its `stage-<n>` and `backup-<n>`
+   names. It also lists the parent directories the commit will create.
+   Once the last step is durable (the `commits.jsonl` line for a commit,
+   the last install for a rollback), a synced `done` marker is written
+   before cleanup.
+2. **Recover once, at daemon start.** Bootstrap holds the journal lock
+   and then calls a new `FilesystemRepository::recover_interrupted`
+   before `try_create`. Per-turn chat and undo opens never recover; they
+   keep today's check.
+3. **Undo is checked per file.** For a directory holding `done`, the
+   residue is deleted. Otherwise, for each entry: a file whose hash is the
+   new one is removed (or overwritten by its backup); a missing file
+   whose backup exists gets the backup back; a file already holding the
+   old hash is left alone. Created directories that end up empty are
+   removed. Each step can be repeated, so a crash during recovery is
+   recovered on the next start.
+4. **Refuse what it cannot prove.** If an affected file holds neither
+   hash (it was edited after the crash), or a needed backup is missing,
+   nothing is changed. The daemon refuses to start as today, and the
+   error names the path. A transaction directory without a manifest
+   (snapshot apply, an older daemon) is refused as today too.
+5. **Told, not silent.** Recovery logs at `warn` the transaction, its
+   operation, and each restored path. Whether it also reaches clients or
+   the audit trail is a decision below.
+
+First build slice, observable acceptance: fault-injection tests stop a
+commit after each step of the table and assert that `recover_interrupted`
+leaves the project byte-equal to before, or, with `done`, to after. A
+second recovery run is a no-op, and a file edited after the crash makes it
+refuse without changing anything. Live: a scratch project holding a
+manifest-backed residue from a commit stopped mid-install. `kotelid`
+starts, logs the recovery, `git status` shows the original tree again,
+and a delegated task commits normally afterwards.
+
+### Constraints
+
+- The manifest is a persisted format: it carries a schema version and
+  pinned field names, and an unknown version is refused, never guessed at
+  ([compatibility](../../.agents/rules/compatibility.md)).
+- No new dependency: `std::fs::File::sync_all` for files, and the journal
+  lock for exclusivity.
+- Recovery reads and writes only paths named in the manifest, resolved
+  through the project path policy, never following links
+  ([security model](security-model.md)).
+- Durable writes follow temp file, sync, rename
+  ([Rust rules](../../.agents/rules/rust.md)).
+
+### Unknowns
+
+- **Directory sync on Windows.** Rust's standard library cannot open a
+  directory handle to sync on Windows. Power-loss durability of renames
+  there may need `FILE_FLAG_BACKUP_SEMANTICS` through `std::os::windows`,
+  or may stay process-kill-only; the build slice must say which.
+- **The race today.** A chat turn that opens the repository while the
+  daemon's own instance has a commit in flight should already fail with
+  `InterruptedTransaction`. Nothing has reproduced it yet. Hiding
+  in-flight directories from per-turn opens may need a liveness signal,
+  and is a separate fix.
+- **Rollback's half.** The first slice may cover commit only, if rollback
+  needs a different undo (its "old" side is the current tree, not a
+  backup of the snapshot).
+
+### Decisions (open)
+
+1. Which option to build (recommended: A).
+2. The manifest's shape, as above (a persisted format, so approval is
+   needed).
+3. Whether recovery is announced beyond the log: a startup event clients
+   show, an audit record, or both (recommended: the log only in the first
+   slice).
 
 ## Related documents
 
