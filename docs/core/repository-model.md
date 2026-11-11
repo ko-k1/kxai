@@ -9,9 +9,9 @@ reading_order: 6
 
 # Repository Model
 
-Status: **Current** as of 2026-07-26. Recovering a commit interrupted by a
-crash is **Future**: a [design](#recovering-an-interrupted-commit-design) is
-accepted (I-013), not built yet.
+Status: **Current** as of 2026-11-11. `kotelid` recovers a commit a crash
+interrupted at its next start ([design](#recovering-an-interrupted-commit-design),
+I-013 S2); an interrupted rollback is still refused.
 
 ## Ownership
 
@@ -163,23 +163,35 @@ bytes materialized for validation.
 For a filesystem commit:
 
 1. validate all paths, operation types, original hashes, and blob limits;
-2. stage all new file bytes under `.koteli/store/transactions/<id>`;
-3. move every modified/deleted original into that transaction directory;
-4. install every staged file;
-5. snapshot and record the resulting tree;
-6. remove the transaction directory.
+2. write `manifest.json` (each path, change type, old and new hash, its
+   stage and backup names, and the directories it will create) into
+   `.koteli/store/transactions/<id>` and sync it and the directory;
+3. stage all new file bytes there;
+4. move every modified/deleted original into that transaction directory;
+5. install every staged file;
+6. snapshot and record the resulting tree (a synced `commits.jsonl` line);
+7. write a synced `done` marker, then remove the transaction directory.
 
 If an ordinary stage, backup, directory-create, install, or snapshot step
 fails, installed files are removed and originals are restored in reverse
 order. Fault-injection tests cover failure after one file has already been
 installed.
 
-This is failure-atomic during a running process, not crash-atomic across a
-process or machine interruption. Any non-empty transaction directory causes
-repository construction to return `RepoError::InterruptedTransaction`, and
-the residue is retained for inspection, and `kotelid` refuses to start.
-Automatic recovery/replay is not implemented; its
-[design](#recovering-an-interrupted-commit-design) is accepted.
+A process or machine stop between steps 2 and 7 is recovered at the next
+`kotelid` start, before any repository instance exists:
+`FilesystemRepository::recover_interrupted` undoes an unfinished commit
+from its manifest, or keeps it when it holds `done` or its proposal is in
+`commits.jsonl`, and logs each transaction at `warn`
+([design](#recovering-an-interrupted-commit-design)). Recovery decides every
+file before changing any, and can run again after a stop of its own. It
+refuses, changing nothing, when a file was edited after the stop, a backup
+is missing, the manifest's version is unknown, or a directory has no
+manifest (a rollback, `SnapshotStore::apply`, or an older daemon); then
+`kotelid` does not start, as before. Any other open (`try_create`, as chat
+turns use) still returns `RepoError::InterruptedTransaction` for a
+non-empty transaction directory. Renames are synced on Unix only, so on
+Windows a power loss is covered only as far as the file system orders its
+metadata.
 
 ## Snapshot and rollback
 
@@ -206,7 +218,7 @@ independently scoped agent operations. See the
 
 ## Recovering an interrupted commit (design)
 
-**Accepted by the user 2026-11-11 (I-013 S1), with the three recommended decisions; not built yet.** A commit or rollback
+**Accepted by the user 2026-11-11 (I-013 S1), with the three recommended decisions; built for commits by I-013 S2. An interrupted rollback is still refused.** Where this section's Evidence describes the code, it describes it before S2. A commit or rollback
 stopped by a crash, a kill, or a power loss leaves the project either fully
 before or fully after the change once `kotelid` starts again. The daemon
 then serves the project and logs what it recovered. Today the leftover

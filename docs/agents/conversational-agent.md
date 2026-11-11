@@ -185,9 +185,10 @@ modify/delete), materializes base plus proposal in a temp directory, validates
 there, hash-binds validated bytes to commit bytes, and commits through
 optimistic preflight plus multi-file transaction (full restore on ordinary
 failure). See [Workflow](../core/workflow.md). Validation failure leaves the
-base unchanged; interrupted transactions persist under
-`.koteli/store/transactions` and fail startup with
-`RepoError::InterruptedTransaction` instead of presenting partial state.
+base unchanged. `kotelid` undoes an interrupted commit at its next start;
+residue it cannot prove safe persists under `.koteli/store/transactions` and
+fails startup with `RepoError::InterruptedTransaction` instead of presenting
+partial state.
 
 ## Concurrent tool calls
 

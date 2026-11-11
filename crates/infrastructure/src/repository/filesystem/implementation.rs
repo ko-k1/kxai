@@ -17,6 +17,10 @@ use crate::repository::store::{BlobId, TreeDiffKind};
 use crate::repository::transaction::{remove_path_if_present, restore_backups};
 
 use super::FilesystemRepository;
+use super::recovery::{
+    DONE_FILE, MANIFEST_VERSION, ManifestChange, ManifestEntry, TRANSACTIONS_DIR,
+    TransactionManifest, TransactionOperation, write_manifest,
+};
 
 async fn remove_empty_directories(paths: &[PathBuf]) {
     for path in paths.iter().rev() {
@@ -238,7 +242,7 @@ impl Repository for FilesystemRepository {
 
         let transaction_dir = self
             .base_path
-            .join(".koteli/store/transactions")
+            .join(TRANSACTIONS_DIR)
             .join(SnapshotId::new().to_string());
         tokio::fs::create_dir_all(&transaction_dir)
             .await
@@ -249,6 +253,20 @@ impl Repository for FilesystemRepository {
                     error,
                 )
             })?;
+
+        // WHY before anything else: after a crash, the manifest is the only
+        // record of which project path each `stage-<n>` and `backup-<n>`
+        // belongs to, so recovery can undo the commit at the next start.
+        let manifest = self.commit_manifest(&proposal_id, &resolved_changes).await;
+        if let Err(error) = write_manifest(&transaction_dir, &manifest).await {
+            let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
+            return Err(io_error(
+                "writing commit transaction manifest",
+                &transaction_dir,
+                error,
+            ));
+        }
+        self.crash_point("manifest")?;
 
         let mut staged = Vec::new();
         for (index, (change, path, resolved)) in resolved_changes.iter().enumerate() {
@@ -263,6 +281,7 @@ impl Repository for FilesystemRepository {
                 staged.push((stage_path, resolved.clone()));
             }
         }
+        self.crash_point("staged")?;
 
         let mut backups = Vec::new();
         for (index, (change, _, resolved)) in resolved_changes.iter().enumerate() {
@@ -285,6 +304,7 @@ impl Repository for FilesystemRepository {
                     });
                 }
                 backups.push((resolved.clone(), backup_path));
+                self.crash_point(&format!("backup-{index}"))?;
             }
         }
 
@@ -352,7 +372,9 @@ impl Repository for FilesystemRepository {
                 });
             }
             installed.push(target);
+            self.crash_point(&format!("install-{}", installed.len() - 1))?;
         }
+        self.crash_point("installed")?;
 
         let commit_result = async {
             let (_, tree_id) = self.snapshot_store.snapshot(&self.base_path, &[]).await?;
@@ -384,6 +406,19 @@ impl Repository for FilesystemRepository {
                 });
             }
         };
+
+        self.crash_point("recorded")?;
+        // WHY a warning only: the commit log already records the commit, and
+        // recovery treats a logged proposal as done even without the marker.
+        if let Err(error) =
+            crate::repository::write_durable(transaction_dir.join(DONE_FILE), b"").await
+        {
+            tracing::warn!(
+                path = %transaction_dir.display(),
+                "commit recorded but its done marker could not be written: {error}"
+            );
+        }
+        self.crash_point("done")?;
 
         if let Err(error) = tokio::fs::remove_dir_all(&transaction_dir).await {
             tracing::warn!(
@@ -719,5 +754,85 @@ impl Repository for FilesystemRepository {
         }
 
         Ok(changes)
+    }
+}
+
+impl FilesystemRepository {
+    /// The manifest of a commit about to start, with the directories its
+    /// installs will create, parents first.
+    async fn commit_manifest(
+        &self,
+        proposal_id: &ProposalId,
+        changes: &[(&FileChange, PathBuf, PathBuf)],
+    ) -> TransactionManifest {
+        let mut entries = Vec::with_capacity(changes.len());
+        let mut created_dirs: Vec<String> = Vec::new();
+        for (index, (change, path, resolved)) in changes.iter().enumerate() {
+            let writes = matches!(change.change_type, ChangeType::Create | ChangeType::Modify);
+            let moves_original =
+                matches!(change.change_type, ChangeType::Modify | ChangeType::Delete);
+            entries.push(ManifestEntry {
+                path: path.to_string_lossy().replace('\\', "/"),
+                change: match change.change_type {
+                    ChangeType::Create => ManifestChange::Create,
+                    ChangeType::Delete => ManifestChange::Delete,
+                    // INVARIANT: rename was refused in preflight.
+                    ChangeType::Modify | ChangeType::Rename => ManifestChange::Modify,
+                },
+                old_hash: change.old_hash.clone(),
+                new_hash: writes.then(|| content_hash(&change.new_content)),
+                stage: writes.then(|| format!("stage-{index}")),
+                backup: moves_original.then(|| format!("backup-{index}")),
+            });
+            if !writes {
+                continue;
+            }
+            let mut missing = Vec::new();
+            let mut current = resolved.parent();
+            while let Some(directory) = current {
+                if !directory.starts_with(&self.base_path)
+                    || directory == self.base_path
+                    || tokio::fs::symlink_metadata(directory).await.is_ok()
+                {
+                    break;
+                }
+                if let Ok(relative) = directory.strip_prefix(&self.base_path) {
+                    missing.push(relative.to_string_lossy().replace('\\', "/"));
+                }
+                current = directory.parent();
+            }
+            for directory in missing.into_iter().rev() {
+                if !created_dirs.contains(&directory) {
+                    created_dirs.push(directory);
+                }
+            }
+        }
+        TransactionManifest {
+            version: MANIFEST_VERSION,
+            operation: TransactionOperation::Commit,
+            proposal: proposal_id.to_string(),
+            entries,
+            created_dirs,
+        }
+    }
+
+    /// Test-only: stop here as a crash would, leaving every file as it is.
+    #[cfg(test)]
+    fn crash_point(&self, point: &str) -> Result<(), RepoError> {
+        let crash_at = self.crash_at.lock().map_err(poisoned("crash point"))?;
+        if crash_at.as_deref() == Some(point) {
+            return Err(RepoError::Io {
+                operation: "simulated crash".into(),
+                path: PathBuf::new(),
+                reason: point.into(),
+            });
+        }
+        Ok(())
+    }
+
+    #[cfg(not(test))]
+    #[inline(always)]
+    fn crash_point(&self, _point: &str) -> Result<(), RepoError> {
+        Ok(())
     }
 }

@@ -21,7 +21,9 @@ use koteli_infrastructure::event_journal::FileEventJournal;
 use koteli_infrastructure::execution_store::{FileExecutionStore, project_runtime_dir};
 use koteli_infrastructure::model::provider;
 use koteli_infrastructure::process::{AgentShellMode, OciSandboxRunner};
-use koteli_infrastructure::repository::{FilesystemRepository, InMemoryRepository};
+use koteli_infrastructure::repository::{
+    FilesystemRepository, InMemoryRepository, RecoveryOutcome,
+};
 use koteli_infrastructure::secret_mask::SecretMasker;
 use koteli_infrastructure::task_record_store::FileTaskRecordStore;
 use koteli_infrastructure::tools::{AgentIgnorePolicy, AgentIgnoreRepository};
@@ -244,6 +246,28 @@ pub async fn bootstrap_daemon_runtime(
                 .as_ref()
                 .expect("project repository mode resolves a repository path");
             info!("using filesystem repository: {}", path.display());
+            // WHY here: the event journal's lock (taken above) keeps a second
+            // daemon off this project, and no repository instance exists yet,
+            // so no commit can be in flight while an interrupted one is undone.
+            for recovered in FilesystemRepository::recover_interrupted(path).await? {
+                match recovered.outcome {
+                    RecoveryOutcome::Empty => warn!(
+                        transaction = %recovered.id,
+                        "removed an interrupted commit that had not changed the project"
+                    ),
+                    RecoveryOutcome::AlreadyCommitted { proposal } => warn!(
+                        transaction = %recovered.id,
+                        %proposal,
+                        "an interrupted commit had been recorded; kept it and removed its leftovers"
+                    ),
+                    RecoveryOutcome::RolledBack { proposal, restored } => warn!(
+                        transaction = %recovered.id,
+                        %proposal,
+                        restored = ?restored,
+                        "undid a commit a crash interrupted; the project is as it was before it"
+                    ),
+                }
+            }
             let repository: Arc<dyn Repository> = Arc::new(FilesystemRepository::try_create(
                 path.clone(),
                 config.sandbox,

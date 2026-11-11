@@ -150,6 +150,12 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **A crash mid-commit no longer leaves the project half-written or stops `kotelid` from starting**:
+  a commit writes a manifest into its transaction directory before it changes any file, and the
+  next `kotelid` start undoes an unfinished commit from it (or keeps one already recorded in
+  `commits.jsonl`), logging each at `warn`. Recovery refuses, changing nothing, when a file was
+  edited after the crash; residue without a manifest (an interrupted rollback, or one an older
+  daemon left) still stops startup as before.
 - **A chat undo no longer changes files under a running task worker mid-turn**: under `kotelid`
   (project mode), `chat_agent.undo` (the TUI's `/undo`) commits through the same snapshot pins as a
   chat turn, so a running worker keeps reading the versions the undo replaced until its next model

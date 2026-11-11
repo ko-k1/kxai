@@ -16,6 +16,9 @@ use crate::repository::store::{
 };
 
 mod implementation;
+mod recovery;
+
+pub use recovery::{RecoveredTransaction, RecoveryOutcome};
 
 #[cfg(test)]
 mod tests;
@@ -31,6 +34,10 @@ pub struct FilesystemRepository {
     snapshot_tree_map: Mutex<HashMap<SnapshotId, TreeId>>,
     snapshot_scopes: Mutex<HashMap<SnapshotId, Vec<PathBuf>>>,
     mutation_lock: tokio::sync::RwLock<()>,
+    /// Test-only: the commit step at which to stop as a crash would, with
+    /// no cleanup.
+    #[cfg(test)]
+    crash_at: Mutex<Option<String>>,
 }
 
 impl FilesystemRepository {
@@ -69,11 +76,24 @@ impl FilesystemRepository {
             snapshot_tree_map: Mutex::new(HashMap::new()),
             snapshot_scopes: Mutex::new(HashMap::new()),
             mutation_lock: tokio::sync::RwLock::new(()),
+            #[cfg(test)]
+            crash_at: Mutex::new(None),
         })
     }
 
+    /// Undo every commit a crash interrupted under `base_path`, or keep it
+    /// when it was already recorded; see [`recovery::recover_interrupted`].
+    ///
+    /// Call once at daemon start, holding the project's journal lock, before
+    /// any instance of this repository commits.
+    pub async fn recover_interrupted(
+        base_path: &Path,
+    ) -> Result<Vec<RecoveredTransaction>, RepoError> {
+        recovery::recover_interrupted(base_path).await
+    }
+
     fn ensure_no_interrupted_transactions(base_path: &Path) -> Result<(), RepoError> {
-        let transaction_root = base_path.join(".koteli/store/transactions");
+        let transaction_root = base_path.join(recovery::TRANSACTIONS_DIR);
         let mut entries = match std::fs::read_dir(&transaction_root) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
