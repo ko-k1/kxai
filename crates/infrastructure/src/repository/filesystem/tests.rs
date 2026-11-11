@@ -143,7 +143,7 @@ async fn repository_rejects_parent_traversal_for_missing_paths() {
 
     let error = repo.write_file(&path, b"escape").await.unwrap_err();
 
-    assert!(matches!(error, RepoError::InvalidPath { .. }));
+    assert!(matches!(error, RepoError::PathRefused { .. }));
     assert!(!dir.path().join("escaped.txt").exists());
 }
 
@@ -156,7 +156,7 @@ async fn repository_rejects_root_as_a_file_path() {
         .await
         .unwrap_err();
 
-    assert!(matches!(error, RepoError::InvalidPath { .. }));
+    assert!(matches!(error, RepoError::PathRefused { .. }));
 }
 
 #[tokio::test]
@@ -364,7 +364,7 @@ async fn repository_reserves_internal_storage_case_insensitively() {
         .await
         .unwrap_err();
 
-    assert!(matches!(error, RepoError::InvalidPath { .. }));
+    assert!(matches!(error, RepoError::PathRefused { .. }));
 }
 
 #[tokio::test]

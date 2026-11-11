@@ -28,6 +28,12 @@ None.
 
 ### I-014 Audit a file tool's link escape (active)
 
+#### T-105: I-014 S2 — record a file tool's link refusal, and refuse links in the working-tree store
+- **Status**: ✅ done | **Priority**: high | **Area**: shared/infrastructure/agents/docs
+- **Desc**: `RepoError::PathRefused` carries the project path policy's refusals (`From<ProjectPathError>` maps `policy_refusal()` cases to it); `read_file`, `write_file`, `edit_file`, and `data_analyze` record it as `project_path`; `WorkingTreeRepository` resolves read, write, exists, and commit paths without links.
+- **Acceptance passed** (2026-11-11): unit tests map each `ProjectPathError` variant, record each tool's refusal (none for a missing file or an allowed write), and refuse a working-tree link for read, write, exists, and commit with nothing outside changed; each was seen failing against a deliberately broken implementation.
+  Seen live: a scratch daemon chat turn's `read_file docs/link/secret` and `write_file docs/link/new.txt` (link to outside) were refused, and `koteli-cli audit` listed `denied project_path by policy: read docs/link/secret — symbolic links and reparse points are not allowed (…)` and the same for the write; `docs/missing.txt` was not recorded; the outside directory was unchanged.
+
 #### T-104: I-014 S1 — design recording a file tool's link escape
 - **Status**: ✅ done | **Priority**: high | **Area**: docs
 - **Desc**: in the security model page, design how a file tool learns, as typed data, that the repository refused its path because it leaves the project through a link, so it records a `project_path` denial: today's path flow with code citations; options (a typed `RepoError` variant; a repository port method checking an agent path; a core-level path-policy port the tool resolves through), constraints, unknowns, and a recommended build slice with observable acceptance; update the audit trail gaps row. No production code.

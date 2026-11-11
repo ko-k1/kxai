@@ -113,6 +113,33 @@ async fn refuse_invalid_path(
     Some(ToolResult::Error(format!("{tool} error: {error}")))
 }
 
+/// Record a path the repository's path policy refused while resolving it
+/// (a link component, an escape from the root), as `project_path`, when a
+/// recorder is given. Any other repository error is not a decision and is
+/// not recorded.
+///
+/// WHY after the call: only the repository resolves the path on disk, so
+/// only its typed refusal says the policy decided, not the filesystem.
+async fn record_path_refusal(
+    recorder: Option<&DecisionRecorder>,
+    action: DecisionAction,
+    path: &Path,
+    error: &RepoError,
+) {
+    let (Some(recorder), RepoError::PathRefused { reason, .. }) = (recorder, error) else {
+        return;
+    };
+    let decision = SecurityDecision::new(
+        DecisionOutcome::Denied,
+        DecisionPoint::ProjectPath,
+        DecidedBy::Policy,
+        path.to_string_lossy(),
+        action,
+    )
+    .with_reason(reason);
+    recorder.record(decision).await;
+}
+
 pub struct RepositoryReadFile {
     repo: Arc<dyn Repository>,
     recorder: Option<DecisionRecorder>,
@@ -178,7 +205,10 @@ impl Tool for RepositoryReadFile {
             Ok(data) => ToolResult::Text(truncate_text(
                 window.render(&String::from_utf8_lossy(&data)),
             )),
-            Err(e) => ToolResult::Error(format!("read_file error: {e}")),
+            Err(e) => {
+                record_path_refusal(self.recorder.as_ref(), DecisionAction::Read, &path, &e).await;
+                ToolResult::Error(format!("read_file error: {e}"))
+            }
         }
     }
 }
@@ -262,7 +292,11 @@ impl Tool for RepositoryEditFile {
                 ));
             }
             Ok(data) => data,
-            Err(error) => return ToolResult::Error(format!("edit_file read error: {error}")),
+            Err(error) => {
+                record_path_refusal(self.recorder.as_ref(), DecisionAction::Write, &path, &error)
+                    .await;
+                return ToolResult::Error(format!("edit_file read error: {error}"));
+            }
         };
         let content = match String::from_utf8(data) {
             Ok(content) => content,
@@ -335,7 +369,11 @@ impl Tool for RepositoryEditFile {
                     if occurrences == 1 { "" } else { "s" }
                 ))
             }
-            Err(error) => ToolResult::Error(format!("edit_file write error: {error}")),
+            Err(error) => {
+                record_path_refusal(self.recorder.as_ref(), DecisionAction::Write, &path, &error)
+                    .await;
+                ToolResult::Error(format!("edit_file write error: {error}"))
+            }
         }
     }
 }
@@ -409,7 +447,10 @@ impl Tool for RepositoryWriteFile {
                 content.lines().count(),
                 path.display()
             )),
-            Err(e) => ToolResult::Error(format!("write_file error: {e}")),
+            Err(e) => {
+                record_path_refusal(self.recorder.as_ref(), DecisionAction::Write, &path, &e).await;
+                ToolResult::Error(format!("write_file error: {e}"))
+            }
         }
     }
 }
@@ -708,7 +749,11 @@ impl Tool for RepositoryDataAnalyze {
                 ));
             }
             Ok(data) => data,
-            Err(error) => return ToolResult::Error(format!("data_analyze error: {error}")),
+            Err(error) => {
+                record_path_refusal(self.recorder.as_ref(), DecisionAction::Read, &path, &error)
+                    .await;
+                return ToolResult::Error(format!("data_analyze error: {error}"));
+            }
         };
         let content = match String::from_utf8(data) {
             Ok(content) => content,
@@ -1782,6 +1827,97 @@ mod tests {
             assert_eq!(decision.outcome, super::DecisionOutcome::Denied);
             assert_eq!(decision.by, super::DecidedBy::Policy);
             assert!(!decision.reason.is_empty());
+        }
+    }
+
+    /// A path the repository's path policy refuses while resolving it (a
+    /// link component) is recorded as `project_path` by every file tool,
+    /// with the path as given and the policy's reason; a missing file and
+    /// an allowed write record nothing.
+    #[tokio::test]
+    async fn a_path_the_repository_policy_refuses_is_recorded_as_a_project_path_refusal() {
+        let bus = Arc::new(koteli_core::event::EventBus::new());
+        let task = koteli_shared::id::TaskId::new();
+        let recorder = DecisionRecorder::new(bus.clone()).for_task(task);
+        let tools = code_repository_tools_recorded(
+            Arc::new(TestRepository::with_refused_prefix("docs/link")),
+            true,
+            vec![Path::new(".").to_path_buf()],
+            Some(recorder),
+        );
+        let tool = |name: &str| {
+            tools
+                .iter()
+                .find(|tool| tool.def().name == name)
+                .unwrap()
+                .clone()
+        };
+        let cases = [
+            (
+                "read_file",
+                serde_json::json!({ "path": "docs/link/secret" }),
+                DecisionAction::Read,
+            ),
+            (
+                "data_analyze",
+                serde_json::json!({ "path": "docs/link/data.csv" }),
+                DecisionAction::Read,
+            ),
+            (
+                "write_file",
+                serde_json::json!({ "path": "docs/link/new.txt", "content": "x" }),
+                DecisionAction::Write,
+            ),
+            (
+                "edit_file",
+                serde_json::json!({ "path": "docs/link/a.rs", "old_text": "a", "new_text": "b" }),
+                DecisionAction::Write,
+            ),
+        ];
+        for (name, args, _) in &cases {
+            let result = tool(name).call(args.clone()).await;
+            let ToolResult::Error(message) = result else {
+                panic!("{name} must refuse {args}: {result:?}");
+            };
+            assert!(message.contains("symbolic links"), "{message}");
+        }
+        tool("read_file")
+            .call(serde_json::json!({ "path": "docs/missing.rs" }))
+            .await;
+        tool("write_file")
+            .call(serde_json::json!({ "path": "docs/allowed.txt", "content": "x" }))
+            .await;
+
+        let decisions: Vec<_> = bus
+            .events_for_task(task)
+            .await
+            .into_iter()
+            .filter_map(|record| match record.event {
+                koteli_shared::event::Event::SecurityDecision(decision) => Some(decision),
+                _ => None,
+            })
+            .collect();
+        let seen: Vec<_> = decisions
+            .iter()
+            .map(|decision| (decision.subject.as_str(), decision.action))
+            .collect();
+        let expected: Vec<_> = cases
+            .iter()
+            .map(|(_, args, action)| (args["path"].as_str().unwrap(), *action))
+            .collect();
+        assert_eq!(
+            seen, expected,
+            "one record per refused path, none otherwise"
+        );
+        for decision in &decisions {
+            assert_eq!(decision.point, DecisionPoint::ProjectPath);
+            assert_eq!(decision.outcome, super::DecisionOutcome::Denied);
+            assert_eq!(decision.by, super::DecidedBy::Policy);
+            assert!(
+                decision.reason.contains("symbolic links"),
+                "{}",
+                decision.reason
+            );
         }
     }
 

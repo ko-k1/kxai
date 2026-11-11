@@ -36,7 +36,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | The security model page holds a design for recording a file tool's link escape: today's path flow with code citations, at least three options with trade-offs, unknowns, and a recommended build slice with observable acceptance. | T-104 | done |
-| S2 | Unit tests map each `ProjectPathError` variant and each file tool's record, seen failing first; the working-tree store refuses a link component. Live: a scratch daemon chat turn's `read_file` of `docs/link/secret` and `write_file` of `docs/link/new.txt` (link to outside) are refused and `koteli-cli audit` lists a `project_path` denial for each with the link reason; a missing file is not recorded. | to create | pending |
+| S2 | Unit tests map each `ProjectPathError` variant and each file tool's record, seen failing first; the working-tree store refuses a link component. Live: a scratch daemon chat turn's `read_file` of `docs/link/secret` and `write_file` of `docs/link/new.txt` (link to outside) are refused and `koteli-cli audit` lists a `project_path` denial for each with the link reason; a missing file is not recorded. | T-105 | done |
 
 ## Last closed
 
