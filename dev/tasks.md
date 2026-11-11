@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-011 Elevated-risk criteria review (open)
+### I-011 Elevated-risk criteria review (closed 2026-11-11, feedback: approved)
 
 #### T-098: I-011 S1 — elevated-risk tasks with criteria are reviewed before they merge
 - **Status**: ✅ done | **Priority**: high | **Area**: application/core/agents/docs
