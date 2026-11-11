@@ -154,6 +154,11 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **`koteli-cli task stats`**: statistics over the tasks the daemon keeps for a project: tasks by
+  state and mode, attempts and their failure classes and failed checks, split tasks (steps, coupled
+  steps, re-plans counted from sub-tasks), parents that failed after a sub-task passed and what
+  those sub-tasks cost, where time went, and cost; text or `--output json`. Tasks from before a
+  daemon restart count as `plan not kept`. The computation is `koteli_protocol::TaskStats`.
 - **The audit trail records a file tool's path refused through a link**: a daemon chat turn's
   `read_file`, `write_file`, `edit_file`, or `data_analyze` given a path with a symbolic-link or
   reparse-point component is now listed by `koteli-cli audit` as a `project_path` denial with the

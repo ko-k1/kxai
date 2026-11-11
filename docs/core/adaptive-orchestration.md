@@ -246,6 +246,115 @@ and `TypeCheck` is simulated, so it measures the deterministic system,
 not model quality. Run it with
 `cargo test -p koteli-application orchestration_benchmark -- --nocapture`.
 
+## Statistics over recorded tasks (design)
+
+**Accepted by the user 2026-11-11 (I-015, "approve all": the
+recommendations below were accepted with the Initiative); built by I-015
+S2.** Where Evidence describes the code, it describes it before S2. `koteli-cli task stats` summarizes the tasks the daemon keeps for a
+project, so the [evaluation](#evaluation) numbers come from real
+delegations, not only the offline benchmark. Two waiting decisions read
+these numbers: ordered plan steps ([S6](execution-runtime.md#delivery-slices),
+"only if S1's numbers show long chains of coupled steps"), and keeping a
+parent's staged work across its retry
+([one commit per split task](#one-commit-per-split-task-design), its
+first unknown).
+
+### Evidence
+
+- **`task.list` already carries the inputs.** Each `TaskSummary`
+  (`crates/protocol/src/task.rs:606-637`) has its kind, state (the
+  `TaskState` variant name, such as `Merged` or `RetryExhausted`), its
+  parent, its plan (mode, `worker` or `coordinator`, each step's targets:
+  `TaskPlan`, `:642-660`), and its timing. Timing (`TaskTiming`, `:743-760`)
+  has the queue wait, own cost, and cost with sub-tasks, plus one
+  `TaskAttempt` per dispatch (`:792-832`). Each attempt records its outcome
+  (`committed`, `retried`, `failed`, …), a failure class (`checks`,
+  `deadline`, `budget`, `agent`, `commit`, `interrupted`, `provider`,
+  `internal`), the agent, human-wait, and workflow times, and each check
+  with its status and duration.
+- **The daemon lists every task it holds.** `TaskService::list_tasks`
+  (`crates/application/src/daemon/tasks.rs:203`) returns all of the
+  runtime's readings, oldest first. After a restart, those are the
+  unfinished tasks (as interrupted) and the newest 200 finished ones
+  ([task records](execution-runtime.md#task-records-and-restart)).
+- **Plans are not kept across a restart.** The plan comes from the
+  in-memory plan registry (`tasks.rs:194`). A task record stores the
+  `Task`, its checks, and its timing (`crates/core/src/execution/task_record.rs:24-31`),
+  not the plan. So a task restored after a restart has no mode or steps.
+- **Re-plans are logged, not recorded.** The coordinator logs "plan
+  re-evaluated" and starts one joined step beyond the plan's steps
+  (`crates/agents/src/coordinator.rs:340-380`). A re-planned coordinator
+  therefore has more sub-tasks than its plan has steps.
+- **A sub-task that staged its change ends `Merged`** (I-012), so a parent
+  that ended `Failed` or `RetryExhausted` with a `Merged` sub-task failed
+  after that sub-task passed. That sub-task's recorded cost is the work a
+  retry runs again.
+
+### What the waiting decisions need
+
+- **S6:** for split tasks, how many steps each plan has, how many targets
+  each coupled step joined (a step with two or more targets), and how
+  often a step is re-planned into a joined one. Long chains would show as
+  many large coupled steps, or as frequent re-plans.
+- **Staged work across a retry:** how many parents failed after a sub-task
+  passed, out of all split tasks, and what those sub-tasks cost.
+
+### Options
+
+| Option | For | Against |
+|---|---|---|
+| A. The CLI computes the statistics from `task.list`, with the computation a pure function in `koteli-protocol` | No new RPC or persisted field; the function is testable without a daemon, and the TUI and GUI can reuse it; text and JSON output like `task list` | Only what `task.list` holds: plans are missing for tasks restored after a restart, and re-plans are inferred from sub-task counts |
+| B. A daemon `task.stats` RPC | The daemon could add what the list lacks later | A new RPC method and client plumbing for numbers the list already carries |
+| C. The CLI reads the task record files offline | Works without a daemon | The CLI may not read the runtime store; records lack plans; a second reader of a persisted format |
+
+### Recommended shape (option A)
+
+1. **`koteli_protocol::TaskStats::from_tasks(&[TaskSummary])`** computes
+   the following:
+   - task counts: all, top-level, and sub-tasks, by state
+   - top-level tasks by mode, with a `not kept` count for those without a plan
+   - attempts: in all, tasks with more than one, and failed attempts by
+     failure class, with the checks that failed by name
+   - split tasks: coordinators, their step counts, coupled steps and the
+     most targets one joined, and re-plans (sub-tasks beyond the plan's steps)
+   - parents that failed after a sub-task passed, and those sub-tasks' cost
+   - time, summed over attempts: queue, agent, human wait, and workflow,
+     with each check's total duration
+   - cost: the top-level tasks' cost with sub-tasks
+2. **`koteli-cli task stats`** prints it as text, or JSON with
+   `--output json`, and says `No tasks.` when there are none.
+3. **Stated limits.** The text says how many top-level tasks had no plan
+   kept, and that re-plans are counted from sub-tasks.
+
+First build slice, observable acceptance: unit tests compute the stats for
+a fixture holding a single-file task, a split task with a coupled step, a
+re-planned split task, a parent that failed after a sub-task merged, and a
+task rejected once and then committed, and assert each count. Live, a
+scratch daemon runs a single-file delegation and a split delegation
+against the stub model, and `koteli-cli task stats` counts them.
+
+### Constraints
+
+- `koteli-cli` must not assemble the runtime or read its store
+  ([architecture](../../.agents/rules/architecture.md)); it uses the typed
+  gateway.
+- A new CLI subcommand is additive; stdout stays parseable, and the exit
+  codes follow the CLI contract.
+- No persisted or wire format changes.
+
+### Unknowns
+
+- Whether 200 finished tasks are enough to read S6's and the staged-work
+  numbers off. The statistics say how many tasks they cover; keeping more,
+  or keeping plans in the task record, is a later decision.
+
+### Decisions (accepted 2026-11-11)
+
+1. Build option A.
+2. The command is `koteli-cli task stats`, with text and JSON output.
+3. Plans stay out of the task record for now; the statistics state the
+   gap.
+
 ## What exists today
 
 - **Task descriptor (AO1)** — a task's `brief` holds acceptance criteria and
