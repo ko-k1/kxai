@@ -23,7 +23,8 @@ Deterministic parts belong to the system (scheduling, state, event routing); non
 cargo check -p <package> --all-targets               # focused checks first
 cargo test -p <package>
 python .agents/skills/verify-change/scripts/gate.py  # full gate before calling work done
-python scripts/check_markdown_links.py               # enough for a Markdown-only change
+python scripts/check_markdown_links.py               # with check_docs.py, enough for a Markdown-only change
+python scripts/check_docs.py                         # docs/ pages, index, gaps ledger; --write-index regenerates docs/INDEX.md
 python scripts/check_agent_files.py                  # after editing AGENTS.md or .agents/
 git log --oneline -i --grep="<term>"                 # recall past changes to an area
 python .agents/skills/improve-agents/scripts/loop.py log "<outcome>" --used <names>   # last step of every task
