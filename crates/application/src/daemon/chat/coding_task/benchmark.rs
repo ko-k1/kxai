@@ -50,6 +50,10 @@ const SESSION: &str = "src/auth/session.rs";
 const GOOD_TTL: &str = "pub const TTL: u64 = 3600;";
 const DEFECT_TTL: &str = "pub const TTL: u64 = 7200;";
 const SESSION_CRITERION: &str = "a session older than an hour is rejected";
+/// An elevated-risk target: CI configuration, with no security factor.
+const CI: &str = ".github/workflows/ci.yml";
+const CI_GOOD: &str = "on: push";
+const CI_DEFECT: &str = "on: workflow_dispatch";
 
 /// The scripted models' name, which the factory runs every call on.
 const MODEL: &str = "scripted";
@@ -125,6 +129,8 @@ struct Row {
     raised: bool,
     /// Whether the plan line names a reference between targets.
     references: bool,
+    /// Whether the report says an independent model reviewed the criteria.
+    criteria_reviewed: bool,
     /// What the task tree's recorded usage costs at [`prices`].
     cost: Cost,
     /// What the scripted models billed for every call they answered, in
@@ -153,6 +159,10 @@ fn session_good(files: &[(String, String)], _: bool) -> Vec<(String, String)> {
 
 fn session_fixed_after_feedback(files: &[(String, String)], told: bool) -> Vec<(String, String)> {
     ttl(files, if told { GOOD_TTL } else { DEFECT_TTL })
+}
+
+fn ci_fixed_after_feedback(files: &[(String, String)], told: bool) -> Vec<(String, String)> {
+    ttl(files, if told { CI_GOOD } else { CI_DEFECT })
 }
 
 fn session_always_defective(files: &[(String, String)], _: bool) -> Vec<(String, String)> {
@@ -411,6 +421,25 @@ fn scenarios() -> Vec<Scenario> {
                 replans: 0,
                 questions: 1,
                 reviews: 1,
+            },
+        },
+        Scenario {
+            name: "elevated-risk, defect caught by review, fixed on retry",
+            targets: &[CI],
+            criteria: &["the tests run on every push"],
+            seed: &[(CI, "on: pull_request\n")],
+            worker: ci_fixed_after_feedback,
+            human_allows: true,
+            defect: Some((CI, CI_DEFECT)),
+            quality: |files| files[CI].contains(CI_GOOD),
+            expect: Expected {
+                merged: true,
+                mode: "single",
+                retries: 1,
+                replans: 0,
+                // WHY none: the completion gate asks only about high risk.
+                questions: 0,
+                reviews: 2,
             },
         },
     ]
@@ -843,6 +872,8 @@ async fn run(scenario: &Scenario) -> Row {
         review_tokens: tokens_by(&text, "the reviewer"),
         raised: text.contains("the files the change wrote made it high-risk"),
         references: text.contains("; references: "),
+        criteria_reviewed: text
+            .contains("The acceptance criteria were reviewed by an independent model"),
         missed_critical: scenario
             .defect
             .is_some_and(|(file, line)| files[file].contains(line)),
@@ -992,11 +1023,25 @@ async fn orchestration_benchmark() {
                 "{}: with no reviewer profile the review says it shared the model",
                 scenario.name
             );
-            let reviewed = scenario.criteria.len() + 2;
+            // WHY two more for high risk only: the security checks come
+            // with a security-sensitive file, which no elevated-risk change has.
+            let specialist = if scenario.name.starts_with("elevated-risk") {
+                0
+            } else {
+                2
+            };
+            let reviewed = scenario.criteria.len() + specialist;
             assert_eq!(
                 row.review_counts,
                 format!("{reviewed} of {reviewed} criteria met"),
-                "{}: the criteria and both security checks were reviewed",
+                "{}: the criteria and any specialist checks were reviewed",
+                scenario.name
+            );
+        }
+        if row.merged && !scenario.criteria.is_empty() {
+            assert!(
+                row.criteria_reviewed,
+                "{}: a merged change's criteria were reviewed, and the report says so",
                 scenario.name
             );
         }

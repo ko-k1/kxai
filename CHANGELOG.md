@@ -61,6 +61,16 @@
   `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
+- **Elevated-risk tasks with acceptance criteria get the independent review too** (ADR-0013 AO7a,
+  I-011; `crates/application/src/agent/reviewer.rs`): a delegated change to a build file, CI
+  workflow, manifest, or a directory, whose brief states acceptance criteria, is reviewed against
+  them once its checks pass, as high-risk changes already were; an unmet criterion that quotes a
+  line of the change sends it back to the implementer. One more model call (up to 30 s) per such
+  validated attempt, from the task's budget. The report says "The acceptance criteria were reviewed
+  by an independent model" instead of "not checked by the system", and no longer claims the written
+  files raised the risk for such a review. A finding the implementer still disputes leaves the
+  change `PARTIAL`; for an elevated-risk change no human is asked, and the `ReviewDispute` check
+  says so instead of "a human decides". Low-risk tasks and tasks without criteria are not reviewed.
 - **Host-mode `bash` runs every command in a real terminal**: commands that need one (`sudo`,
   `passwd`, `ssh`, `read -p`, y/n prompts) now prompt instead of hanging on a closed stdin, the TUI
   routes typed input to any running `bash` call, and terminal escapes and `\r` progress are stripped

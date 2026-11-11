@@ -9,7 +9,7 @@ use koteli_core::review::REVIEW_CHECK;
 use koteli_core::state_delta::EvidenceRef;
 use koteli_core::verification::{Verification, VerificationState, assess};
 
-use crate::agent::PlanRecord;
+use crate::agent::{PlanRecord, reviews};
 use koteli_shared::context::truncate_chars;
 use koteli_shared::error::SystemError;
 use koteli_shared::event::{Event, EventRecord};
@@ -236,11 +236,14 @@ pub(super) fn render(
 
     let children = settled.children();
     let mut sections = vec![headline, format!("Targets: {}", targets.join(", "))];
-    // WHY from the checks: only a high-risk change is reviewed or gated, so
-    // either one under a lower declared risk means its written files raised
-    // it (the workflow re-assesses them; `brief` is the one delegated).
+    // WHY from the checks: only a high-risk change is gated, and only a
+    // high-risk one or an elevated-risk one with criteria is reviewed, so a
+    // gate or a review the declared risk would not get means its written
+    // files raised it (the workflow re-assesses them; `brief` is the one
+    // delegated).
     let raised = risk.level < RiskLevel::High
-        && (gate_of(settled).is_some() || decided(settled, REVIEW_CHECK).is_some());
+        && (gate_of(settled).is_some()
+            || (!reviews(brief) && decided(settled, REVIEW_CHECK).is_some()));
     if risk.level > RiskLevel::Low || raised {
         let mut line = match risk.factors.is_empty() {
             true => format!("Risk: {}", risk.level.as_str()),

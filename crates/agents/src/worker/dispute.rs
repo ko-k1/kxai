@@ -55,8 +55,9 @@ impl Tool for DisputeReview {
             description: "Dispute a review finding that says your change does not meet an \
                 acceptance criterion, when you are sure it does. Quote the line of your changed \
                 file that meets it, exactly. The next review sees your dispute; if the reviewer \
-                still disagrees, a human decides. Each criterion can be disputed once; fix the \
-                code instead when the finding is right."
+                still disagrees, both sides are recorded and the change is not sent back for \
+                that criterion (a human decides on a high-risk change). Each criterion can be \
+                disputed once; fix the code instead when the finding is right."
                 .into(),
             input_schema: json!({
                 "type": "object",
