@@ -10,7 +10,7 @@ reading_order: 1
 # Agent Model
 
 Status: **Partial — general-agent design with a limited Current code-worker
-and coordinator subset** as of 2026-11-12.
+and coordinator subset** as of 2026-11-13.
 
 > **⚠️ Design document.** The full agent hierarchy (Root Coordinator, Domain
 > Lead), the lifecycle below, and system-driven suspension are **not
@@ -71,12 +71,15 @@ coordinator preemption lifted.
 
 ## Spawn Conditions
 
-Spawn only when the deterministic pipeline cannot resolve the task. Evaluate:
-complexity score (does it need AI?), estimated file impact, dependency count,
-and parallelizability. [Adaptive Orchestration](../core/adaptive-orchestration.md)
+Spawn only when the deterministic pipeline cannot resolve the task.
+[Adaptive Orchestration](../core/adaptive-orchestration.md)
 ([ADR-0013](../adr/0013-adaptive-orchestration.md)) owns this decision: a
-deterministic policy picks the execution mode, and spawning is a granted
-capability.
+deterministic policy picks the execution mode from the task's file impact
+(target count), its dependencies (code-graph coupling), and its risk, which
+also say what can run in parallel; spawning is a granted capability. The
+[complexity score](../operations/model-router.md#complexity-scoring) is not an
+input (decided 2026-11-13): it is built from the same facts and chooses the
+model tier, not whether to split.
 
 ## Capability Security
 

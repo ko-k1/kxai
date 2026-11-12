@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-115: I-017 S1 — design recovery for commits staged outside the project root
+- **Status**: pending | **Priority**: high | **Area**: docs
+- **Desc**: design only, in the [repository model](../docs/core/repository-model.md): every daemon caller that commits under a root other than the project root (chat turns rooted in a subdirectory, chat undo) with the store each uses and what start-up recovery reads; options; constraints; unknowns; a recommended build slice with observable acceptance; the Rollback and Tree store gaps rows.
 
 ## Backlog
 
