@@ -94,3 +94,34 @@ changes of S2 and S3 and their migration guide. Still to ask: building S6
   own store in that subdirectory, and still has its own staging directory
   there, which daemon-start recovery does not look at (unchanged). Next:
   S3, the endpoint record.
+- 2026-11-12 — S2 merged (#233); the user approved it and P22. S3 built.
+  The plan's "client hashes its start directory" would have added a
+  hashing dependency to `koteli-client`; the client instead reads every
+  `runtime/*/daemon.json` and matches the record's `project_root`, with
+  links resolved, which also fixes a client in one project reaching the
+  newest daemon of another. `kotelid` gets the directory through
+  `ResolvedDaemonConfig::project_state_dir` (it may not depend on
+  infrastructure). The user-wide record stays as the fallback. Verified by
+  discovery tests (five mutations caught) and live with two daemons. Left
+  as is: the GUI's manual-connect field still suggests
+  `.koteli/daemon.json`. Next: S4.
+- 2026-11-12 — S4 built: `/init` writes a project `koteli.toml` holding
+  only `allow_destructive` (the one key a client reads from a project),
+  the root `.agentignore`, and no `agents.toml` or prompts directory.
+  Verified by an infrastructure and a TUI test, each seen failing against
+  the old full template, and in the TUI through a pseudo-terminal (tmux is
+  not installed here). Next: S5, the instruction file.
+- 2026-11-12 — S5 built: `daemon::chat::instructions` reads the project
+  root's `AGENTS.md` into an untrusted message (32 KiB, no links) and
+  `GuidedChatBackend` sends it ahead of the conversation on every model
+  call, so the stored transcript never holds it; `/init` writes a starting
+  file. The guidance is per project root, not per turn root, and task
+  workers do not get it (a later decision). Verified by unit and turn tests
+  (six mutations caught) and live on a recording stub. Next: S6, the design
+  of a committed `.koteli/`.
+- 2026-11-12 — S6 designed (configuration page). Found while reading:
+  "allow for this directory" in a TUI confirmation writes
+  `allow_destructive = true` into the project's shared `.koteli/koteli.toml`
+  and creates `.koteli/` without `/init`; recorded on the page and in the
+  design. Waiting on the user's three decisions; the build needs its own
+  approval (security boundary). Exit criteria otherwise met by S2 to S5.

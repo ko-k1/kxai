@@ -1,6 +1,6 @@
 # AGENTS.md — koteli
 
-koteli is a single-process Rust 2024 AI orchestration runtime. The `kotelid` daemon (TCP `:42137`, loopback HTTP `:42138`) serves the `koteli-cli` CLI, the `koteli` TUI, and the GPUI `koteli-gui` (Windows, Linux); agents are actors on an in-process event bus. The default `mock` provider runs offline with no required env vars, database, or queue. Project state lives in `.koteli/`.
+koteli is a single-process Rust 2024 AI orchestration runtime. The `kotelid` daemon (TCP `:42137`, loopback HTTP `:42138`) serves the `koteli-cli` CLI, the `koteli` TUI, and the GPUI `koteli-gui` (Windows, Linux); agents are actors on an in-process event bus. The default `mock` provider runs offline with no required env vars, database, or queue. Configuration loads from `~/.koteli/`; a repository has `.koteli/` configuration of its own only after the TUI `/init` command, and state lives under `~/.koteli/runtime/`.
 
 Deterministic parts belong to the system (scheduling, state, event routing); non-deterministic parts go to AI (reasoning, generation). Code lives in `crates/` (libraries) and `apps/` (executables). [`docs/`](docs/INDEX.md) is the architecture source of truth, but many pages describe Future work: trust each page's `Status` line and [`dev/gaps.md`](dev/gaps.md) over its prose.
 

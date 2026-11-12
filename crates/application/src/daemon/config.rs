@@ -231,6 +231,19 @@ pub struct ResolvedDaemonConfig {
     pub events: EventJournalSettings,
 }
 
+impl ResolvedDaemonConfig {
+    /// The directory this daemon keeps for its project under
+    /// `execution_home`, or `None` when it keeps nothing between runs.
+    ///
+    /// WHY exposed: the daemon binary publishes its endpoint record there,
+    /// and may not depend on the infrastructure crate that names the layout.
+    pub fn project_state_dir(&self) -> Option<PathBuf> {
+        self.execution_home.as_deref().map(|home| {
+            koteli_infrastructure::execution_store::project_runtime_dir(home, &self.project_root)
+        })
+    }
+}
+
 impl fmt::Debug for ResolvedDaemonConfig {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter

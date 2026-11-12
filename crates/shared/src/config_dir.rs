@@ -25,6 +25,11 @@ pub const ENV_FILE: &str = ".env";
 /// The daemon endpoint record inside [`DIR_NAME`].
 pub const ENDPOINT_FILE: &str = "daemon.json";
 
+/// The directory inside `~/.koteli` that holds one directory per project a
+/// daemon served: what it keeps for that project between runs, its endpoint
+/// record included.
+pub const RUNTIME_DIR: &str = "runtime";
+
 /// The user's `~/.koteli`, or `None` when the home directory is unknown.
 ///
 /// A missing home is not an error: the caller falls back to project-level
@@ -38,12 +43,14 @@ pub fn project(root: &Path) -> PathBuf {
     root.join(DIR_NAME)
 }
 
-/// A project's `<root>/.koteli/daemon.json`.
+/// A project's `<root>/.koteli/daemon.json`, where a daemon before the
+/// endpoint record moved under `~/.koteli/runtime` wrote it. Clients still
+/// read it for one release; no daemon writes it.
 ///
-/// WHY: the endpoint file is a rendezvous between two processes — the daemon
-/// writes it, clients read it — so neither side may own the other's path.
-/// Keeping the location here lets the writer and the readers agree without a
-/// dependency between them.
+/// WHY here: the endpoint file is a rendezvous between two processes — the
+/// daemon writes it, clients read it — so neither side may own the other's
+/// path. Keeping the location here lets the writer and the readers agree
+/// without a dependency between them.
 pub fn project_endpoint(project_root: &Path) -> PathBuf {
     project(project_root).join(ENDPOINT_FILE)
 }
@@ -54,6 +61,12 @@ pub fn project_endpoint(project_root: &Path) -> PathBuf {
 /// look in when a client cannot find a project daemon.
 pub fn user_endpoint() -> Option<PathBuf> {
     home().map(|dir| dir.join(ENDPOINT_FILE))
+}
+
+/// The per-project runtime directories, `~/.koteli/runtime`, or `None`
+/// without a home directory.
+pub fn runtime() -> Option<PathBuf> {
+    home().map(|dir| dir.join(RUNTIME_DIR))
 }
 
 /// The directory of daemon client tokens, `~/.koteli/auth`.

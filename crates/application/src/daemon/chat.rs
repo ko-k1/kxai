@@ -2,6 +2,7 @@
 
 mod agent;
 mod coding_task;
+mod instructions;
 mod session;
 mod usage;
 
@@ -599,11 +600,17 @@ impl ChatService {
             ),
         };
         let model = resolved.model.clone();
-        let prepared =
-            agent::PreparedAgentTurn::new(resolved.backend, tools, config, history, input)
-                .with_delegated_work(delegated)
-                .with_progress_sink(progress)
-                .with_usage(self.usage.clone(), model);
+        let prepared = agent::PreparedAgentTurn::new(
+            resolved.backend,
+            tools,
+            config,
+            history,
+            input,
+            instructions::project_instructions(&self.workspace.project_root),
+        )
+        .with_delegated_work(delegated)
+        .with_progress_sink(progress)
+        .with_usage(self.usage.clone(), model);
 
         self.expire_sessions().await;
         let session = Arc::new(

@@ -36,6 +36,22 @@ client whose connection drops re-attaches from the last update it received
 rather than treating the turn as failed. See
 [ADR-0005](../adr/0005-daemon-owned-agent-loop.md).
 
+## Project instructions
+
+A daemon turn receives the `AGENTS.md` at the daemon's project root, the file
+other agent harnesses read too, as guidance: the first message after the
+system prompt on every model call of the turn, labelled as untrusted data
+with the source `project_instructions:AGENTS.md`. It describes the project's
+conventions and grants nothing; permissions stay with the profile and the
+confirmation policy, and a repository cloned from elsewhere brings its own
+file. At most 32 KiB is sent, cut at a character and ending with a note that
+says the file's size; an empty file, a missing one, and one reached through a
+link are skipped. The guidance is not part of the conversation, so the
+transcript a client stores and sends back never holds it, and an edit of the
+file applies from the next turn. A turn rooted in a subdirectory gets the
+project root's file; task workers do not get it. `/init` writes a short
+starting `AGENTS.md` when the project has none (I-016 S5).
+
 ## Tool availability and authorization
 
 Presence is authorization; confirmation is a separate step:

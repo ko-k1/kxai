@@ -101,6 +101,18 @@
   files in `.koteli/store/transactions/<id>`, because they are installed by rename, and now
   removes the `.koteli` directories it leaves empty. An existing `.koteli/store/` is left as it is
   and no longer written; a commit a crash interrupted before the upgrade is still recovered.
+- **`/init` writes only what a project can set** (I-016 S4): it wrote the daemon's whole
+  `koteli.toml` template and an `agents.toml` into the project, though the daemon reads both from
+  `~/.koteli` alone and the TUI applies one key of the first. It now writes a `koteli.toml` holding
+  that key, `allow_destructive`, commented out, and the root `.agentignore`; an existing project
+  file is left as it is.
+- **A daemon's endpoint record lives under `~/.koteli/runtime/`, not in the project** (I-016 S3;
+  [migration guide](docs/migrations/2026-11-state-outside-repository.md)): `kotelid` wrote
+  `.koteli/daemon.json` into a project that had a `.koteli`, and otherwise only the single
+  user-wide record, which the newest daemon overwrote, so a client in one project could reach
+  another project's daemon. Each daemon now writes `~/.koteli/runtime/<project-hash>/daemon.json`,
+  and clients take the records whose project root holds their directory, nearest first, before the
+  older project file, the user-wide record, and the default port.
 - **The docs check holds the code's lists against their pages** (`scripts/check_docs.py`;
   [code surfaces](docs/document-manifest.md#code-surfaces)): the gate now fails when the code
   declares an RPC method, HTTP route, `koteli-cli` command, `Event` variant, daemon config key or
@@ -215,6 +227,12 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Turns receive the project's `AGENTS.md`** (I-016 S5;
+  [project instructions](docs/agents/conversational-agent.md#project-instructions)): a daemon turn
+  sends the `AGENTS.md` at the project root, the file other agent harnesses read, ahead of the
+  conversation on every model call, labelled as untrusted data, at most 32 KiB, and never through
+  a link. It grants nothing and is never stored in the transcript. `/init` writes a short starting
+  file when the project has none.
 - **`koteli-cli task stats`**: statistics over the tasks the daemon keeps for a project: tasks by
   state and mode, attempts and their failure classes and failed checks, split tasks (steps, coupled
   steps, re-plans counted from sub-tasks), parents that failed after a sub-task passed and what

@@ -20,22 +20,6 @@ Task execution and history. Which capability to work on comes from
 
 ### I-016 State outside the repository
 
-#### T-110: I-016 S3 — the endpoint record moves out of the repository
-- **Status**: ⏳ pending | **Priority**: high | **Area**: shared/client/kotelid/docs
-- **Desc**: `kotelid` writes its endpoint record under the home's runtime directory for its project; clients look there for the start directory and each parent; the project `.koteli/daemon.json` is read for one release and no longer written.
-
-#### T-111: I-016 S4 — `/init` writes only what a project can set
-- **Status**: ⏳ pending | **Priority**: medium | **Area**: infrastructure/tui/docs
-- **Desc**: the project template holds only the keys the project level applies; no project `agents.toml`; the root `.agentignore` stays.
-
-#### T-112: I-016 S5 — an instruction file that `/init` writes and a turn loads
-- **Status**: ⏳ pending | **Priority**: medium | **Area**: application/infrastructure/tui/docs
-- **Desc**: a daemon turn receives the project's `AGENTS.md` as bounded context labelled as untrusted data; `/init` writes a starting file when none exists.
-
-#### T-113: I-016 S6 — design a committed `.koteli/` with a trust step
-- **Status**: ⏳ pending | **Priority**: medium | **Area**: docs
-- **Desc**: design only: which keys a project file may set, the trust step, the personal override file, what stays ignored; the build needs its own approval (security boundary).
-
 ## Backlog
 
 None.
@@ -43,6 +27,29 @@ None.
 ## Completed
 
 ### I-016 State outside the repository (active)
+
+#### T-113: I-016 S6 — design a committed `.koteli/` with a trust step
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs
+- **Desc**: design only: which keys a project file may set, the trust step, the personal override file, what stays ignored; the build needs its own approval (security boundary).
+- **Acceptance passed** (2026-11-12): the [design](../docs/architecture/configuration.md#committed-project-configuration-design) holds the evidence with code citations (including that "allow for this directory" writes `allow_destructive = true` into the shared project file), how Claude Code and Codex gate project config, four options, a recommended shape (B: a committed file may only tighten; personal choices in `koteli.local.toml`; `/init` writes `.koteli/.gitignore`), constraints, unknowns, and three decisions for the user. No code.
+
+#### T-112: I-016 S5 — an instruction file that `/init` writes and a turn loads
+- **Status**: ✅ done | **Priority**: medium | **Area**: application/infrastructure/docs
+- **Desc**: `daemon::chat::instructions` reads the project root's `AGENTS.md` (link-refusing resolver, 32 KiB, cut at a character with a size note) into an untrusted message; `GuidedChatBackend` sends it first on every model call without adding it to the conversation; `/init` writes `PROJECT_INSTRUCTIONS_TEMPLATE` when no `AGENTS.md` exists.
+- **Acceptance passed** (2026-11-12): unit tests cover a present, missing, empty, oversized (a character straddling the limit), and linked file, and the backend sending the guidance first on the plain and the streaming path; a turn test finds the guidance first in every model request and absent from the published transcript; six mutations each fail a test. `/init` writes the template and keeps an existing file.
+  Seen live: a scratch daemon on a recording stub model, in a project whose `AGENTS.md` held a marker; every request's second message (after the system prompt) was `{"koteli_untrusted_data":{"content":"# AGENTS.md … kiwi-7731 …","source":"project_instructions:AGENTS.md"}}` and the third the user's prompt. The stub answers plain prompts with nothing usable, so that turn ended in provider retries; the transcript side is covered by the turn test only.
+
+#### T-111: I-016 S4 — `/init` writes only what a project can set
+- **Status**: ✅ done | **Priority**: medium | **Area**: infrastructure/tui/docs
+- **Desc**: `generate_project_config_template` writes `PROJECT_CONFIG_TEMPLATE` (only `allow_destructive`, commented out) and the root `.agentignore`, each only when missing, and no `agents.toml` or prompts directory; the user level keeps its full templates.
+- **Acceptance passed** (2026-11-12): an infrastructure test lists `.koteli` holding only `koteli.toml` with the template's text, and keeps an existing project file; a TUI test uncomments the template and finds exactly the keys `ChatCfg` reads; both fail when `/init` writes the user-level templates again. The user template test is unchanged and passes.
+  Seen in the TUI: run in a pseudo-terminal on a scratch project and scratch home, `/init` left the project holding `a.txt`, `.agentignore`, and `.koteli/koteli.toml` with the project template, and no `agents.toml` or `prompts/`.
+
+#### T-110: I-016 S3 — the endpoint record moves out of the repository
+- **Status**: ✅ done | **Priority**: high | **Area**: shared/client/kotelid/docs
+- **Desc**: `kotelid` writes its endpoint record to `~/.koteli/runtime/<project-hash>/daemon.json` (through `ResolvedDaemonConfig::project_state_dir`, so the binary stays off the infrastructure crate) and no file in the project; `DaemonDiscovery` reads the runtime records and keeps those whose project root holds the start directory, nearest first, links resolved; the project `.koteli/daemon.json` is read for one release, after them. Built by matching the record's project root instead of hashing in the client, which would have given `koteli-client` a hashing dependency.
+- **Acceptance passed** (2026-11-12): discovery tests order the nearest served root first, never take another project's record, match through a symlinked start directory, and report a malformed record without hiding a live one; five mutations of the new discovery code each fail a test; the daemon's endpoint tests write and clean up the record in the state directory.
+  Seen live: two scratch daemons for projects `a` and `b` (b started last, so `~/.koteli/daemon.json` named it); `koteli-cli status` from `a`, `a/sub`, and `b` each reached its own project's daemon, and from `c`, holding a `.koteli/daemon.json` copied from `a`'s record, reached `a`; neither project gained a file (`b/.koteli` kept only `koteli.toml`); after SIGTERM both runtime records and the user record were gone.
 
 #### T-109: I-016 S2 — the store and the web cache move out of the repository
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure/application/docs

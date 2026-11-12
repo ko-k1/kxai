@@ -201,9 +201,11 @@ results, and early disconnects; chat deltas and subscription frames are
 validated the same way. No client-local transport module exists; the bounded
 protocol codec is shared.
 
-Discovery walks project endpoint records from the start directory through
-parents (nearest first), then the platform user-wide endpoint, then
-`127.0.0.1:42137`. Malformed records stay as diagnostics without hiding
+Discovery takes the runtime records under `~/.koteli/runtime` whose project
+root holds the start directory (nearest first), then project records an older
+daemon left from the start directory through parents, then the platform
+user-wide endpoint, then `127.0.0.1:42137`
+([endpoint discovery](../agents/interaction-model.md#endpoint-discovery)). Malformed records stay as diagnostics without hiding
 lower-precedence candidates. Current records carry bound host/port, schema,
 protocol, process, instance, startup, and project diagnostics, and legacy port
 JSON still decodes as loopback schema 0. `kotelid` is the only writer: it

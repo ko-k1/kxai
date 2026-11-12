@@ -45,8 +45,8 @@ The layout is the same on every platform — `~/.koteli` on Linux and macOS,
 variables are not read, so there is one path to document and one place to look
 when a setting does not take effect.
 
-Where both levels do apply — the TUI's chat settings — `koteli.toml` merges by
-top-level key: a key the project sets wins, a key it omits keeps the user's
+Where both levels do apply — the TUI's chat settings, today the one key
+`allow_destructive` — `koteli.toml` merges by top-level key: a key the project sets wins, a key it omits keeps the user's
 value, and a project states only its differences. A table such as
 `[agent_sandbox]` is replaced whole rather than merged field by field, so a
 sandbox is never half one level's and half the other's.
@@ -56,9 +56,9 @@ project. What `kotelid` keeps for a project (the store, the web cache,
 events, task records, execution snapshots, checkpoints, undo records, the
 validation slot, the code and agent graphs, the usage log) lives under the
 home directory. The TUI's own state — `tui.toml`, the theme, and sessions —
-belongs to the user and lives in `~/.koteli` too. The one state file still
-written into a project is `daemon.json`, and only when the project already
-has a `.koteli`. Per-project state lives under
+belongs to the user and lives in `~/.koteli` too, and so does the daemon's
+endpoint record ([endpoint discovery](../agents/interaction-model.md#endpoint-discovery)).
+Per-project state lives under
 `~/.koteli/runtime/<project-hash>/`
 ([local state](../operations/self-contained.md#local-state)).
 
@@ -74,17 +74,25 @@ configuration, and returns an immutable `ResolvedDaemonConfig`.
 Starting a daemon in a directory never creates a `.koteli` in it, and neither
 does a chat turn or a task: the store they snapshot into is under the home
 directory, or, for a runtime without one such as `koteli-cli chat`, in a
-temporary directory. The template files and the project `daemon.json` appear
-only once the project has a `.koteli` of its own, written by the TUI's
-`/init`. While a commit installs its files, its staging directory
+temporary directory. The template files appear only once the project has a
+`.koteli` of its own, written by the TUI's `/init`. While a commit installs its files, its staging directory
 `.koteli/store/transactions/<id>` exists in the project; it is removed when
 the commit ends, with the `.koteli` directories it leaves empty
 ([repository model](../core/repository-model.md#filesystemrepository)). The
 daemon never writes templates into a project, not
-even one that already has a `.koteli`; `/init` is the only thing that does,
-and it writes the same files the user level gets. A daemon in a project without one is
-still discoverable through `~/.koteli/daemon.json`, which carries its project
-root.
+even one that already has a `.koteli`; `/init` is the only thing that does.
+One other path writes a project `.koteli`: answering a TUI confirmation with
+"allow for this directory" saves `allow_destructive = true` into the
+project's `.koteli/koteli.toml`, creating it when absent
+([committed project configuration](#committed-project-configuration-design)).
+It writes a `.koteli/koteli.toml` holding, commented out, only the keys a
+project file sets, the root `.agentignore`, and a starting root `AGENTS.md`
+([project instructions](../agents/conversational-agent.md#project-instructions)),
+each only when missing; it
+writes no `agents.toml`, which the daemon reads from `~/.koteli` alone
+(I-016 S4). Clients find the daemon
+through its record in `~/.koteli/runtime/<project-hash>/daemon.json`, which
+carries its project root.
 
 Project-root discovery walks up from the working directory and stops at the
 home directory: `~/.koteli` is the user level, so it is never a project root.
@@ -515,8 +523,9 @@ daemon config file as a second source of truth.
 ## State outside the repository (design)
 
 **Accepted by the user 2026-11-12 (I-016 S1) for slices S2 to S5; S6 is
-designed later and needs its own acceptance. S2 is built: the store and the
-web cache are out of the repository
+designed later and needs its own acceptance. S2 to S5 are built: the store,
+the web cache, and the endpoint record are out of the repository, `/init`
+writes only project settings, and turns receive the project's `AGENTS.md`
 ([configuration levels](#configuration-levels)); the evidence below is the
 state before it, kept as the design record.** The goal: working in a
 repository leaves no koteli state in it, and a repository's `.koteli/` holds
@@ -601,9 +610,13 @@ put only shareable configuration in the repository.
   from the new location, then from the old one.
 - **S3, the endpoint record.** The daemon writes
   `~/.koteli/runtime/<project-hash>/daemon.json` and no file in the project.
-  A client hashes its start directory and each parent to find it. The
-  project's `.koteli/daemon.json` and the single user-wide record are still
-  read for one release.
+  A client reads the records there and takes those whose project root is its
+  start directory or a parent of it, the nearest first. (Built so: the design
+  first had the client hash its directories, which would have given the
+  client crate a hashing dependency; matching the record's own project root
+  needs none and also survives a link in the path.) The project's
+  `.koteli/daemon.json` is still read for one release; the user-wide record
+  is still written and read, after the project's records.
 - **S4, `/init`.** The project template holds only the keys the project
   level applies, and no `agents.toml`.
 - **S5, an instruction file.** A daemon turn receives the `AGENTS.md` at the
@@ -648,6 +661,91 @@ put only shareable configuration in the repository.
 3. Old stores are left in place and read only for recovery.
 4. `/init` gains an instruction file (S5); a committed `.koteli/` waits for
    S6's design.
+
+## Committed project configuration (design)
+
+**Proposed 2026-11-12 (I-016 S6); not accepted, nothing built.** With the
+store, the web cache, and the endpoint record out of the project, a
+repository's `.koteli/` holds only configuration, so a team could share it
+through git. This section designs what that takes.
+
+### Evidence
+
+- **What `.koteli/` can hold now.** `/init` writes `koteli.toml` with one
+  key, `allow_destructive`, commented out (S4), and the root `AGENTS.md` and
+  `.agentignore` sit beside it, outside `.koteli/`. A commit's staging
+  directory `.koteli/store/transactions/<id>` exists only while it runs. A
+  `.koteli/store/` or `.koteli/daemon.json` an older koteli left may remain
+  ([migration](../migrations/2026-11-state-outside-repository.md)).
+- **Who reads a project file.** The daemon never does
+  (`load_user_daemon_file`, `crates/application/src/daemon/config.rs`). The
+  TUI reads `allow_destructive` (`ChatCfg`, `apps/tui/src/app/config.rs`),
+  and `koteli-cli config show` prints the home and project files merged
+  (`load_daemon_file`), including keys nothing applies from a project.
+- **A personal choice is written into the shared file.** "Allow for this
+  directory" in a TUI confirmation calls `persist_allow_destructive`
+  (`apps/tui/src/update/chat/confirmation.rs`), which sets
+  `allow_destructive = true` in `.koteli/koteli.toml`. Committed, that one
+  click would skip the confirmation of edits and shell commands for everyone
+  who clones the repository.
+- **The repository's own ignore rule.** This repository ignores `.koteli/`
+  as a whole (`.gitignore`), which was right while it held state.
+- **Other harnesses.** Claude Code commits `.claude/settings.json`, writes
+  standing approvals to `.claude/settings.local.json`, adds that file to the
+  user's global git excludes, applies a committed file's allow rules only
+  after the user trusts the folder, and refuses some keys (such as bypassing
+  permissions) from project files altogether. Codex reads a project's
+  `.codex/config.toml` only for a project the user trusted, recorded in the
+  user's config.
+
+### Options
+
+| Option | For | Against |
+|---|---|---|
+| A. `.koteli/` stays personal and ignored | Nothing to build | No shared project settings; the shareable files are only `AGENTS.md` and `.agentignore` at the root |
+| B. Commit `.koteli/koteli.toml`; a relaxing value (`allow_destructive = true`) counts only from the user level or a personal file; personal choices go to the personal file | Safe without any new prompt; a cloned repository can only tighten | A team cannot share a relaxation, even deliberately |
+| C. B, plus a trust step: the committed file's relaxing values apply after the user trusts the folder once, recorded under `~/.koteli` | Teams can share relaxations with consent | A prompt in the TUI, the GUI, and `ask`, and a trust record to keep; more surface |
+| D. Trust the whole committed file after one prompt, as Codex does | One rule | Every key, present and future, becomes a consent question |
+
+### Recommended shape (option B)
+
+- **The shared file.** `.koteli/koteli.toml` may be committed. A key that
+  only tightens (`allow_destructive = false`) applies from it; one that
+  relaxes is ignored from it with a one-time notice naming the file.
+- **The personal file.** `.koteli/koteli.local.toml` holds a user's own
+  choices for the project and wins over the shared file. "Allow for this
+  directory" writes there, not into the shared file.
+- **Ignored by itself.** `/init` writes `.koteli/.gitignore` holding
+  `koteli.local.toml` and `store/`, so the directory is safe to commit as
+  it stands, and koteli never edits the user's global git configuration.
+- **`koteli-cli config show`** marks each key with the file it came from and
+  says when a project file sets a key nothing applies from a project.
+- A trust step (option C) waits for a relaxing key a team asks to share.
+
+### Constraints
+
+- Tightening must stay possible from every level, relaxing never from a
+  file a clone brings: this is the security boundary the design protects.
+- A project that already committed `.koteli/koteli.toml` with
+  `allow_destructive = true` loses that relaxation; the change needs a
+  migration note and a notice, not a silent drop.
+- The daemon keeps reading only `~/.koteli`; making it read project
+  settings is a separate decision.
+
+### Unknowns
+
+- Which other keys a team would want to share, and whether any of them
+  relaxes a boundary.
+- Whether "allow for this directory" should instead live under
+  `~/.koteli/runtime/<project-hash>/`, leaving the project with no personal
+  file at all.
+
+### Decisions to make
+
+1. Option B, C, A, or D.
+2. Whether `/init` writes `.koteli/.gitignore`.
+3. Where "allow for this directory" is saved: `.koteli/koteli.local.toml`
+   or under `~/.koteli/runtime/<project-hash>/`.
 
 ## Related documents
 

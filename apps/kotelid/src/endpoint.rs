@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use koteli_protocol::{CURRENT_ENDPOINT_VERSION, CURRENT_PROTOCOL_VERSION, DaemonEndpoint};
-use koteli_shared::config_dir;
 use tracing::{info, warn};
 
 pub(crate) mod file;
@@ -42,40 +41,43 @@ pub(crate) fn build_daemon_endpoint(
     }
 }
 
-/// RAII guard for project + user endpoint files.
+/// RAII guard for the project's and the user's endpoint records.
 ///
 /// WHY: dropping the guard must never delete a replacement daemon's file,
 /// so removal is conditional on identity match (see test).
 pub(crate) struct EndpointFiles {
-    project_root: PathBuf,
+    /// The directory the daemon keeps for its project, when it has a home.
+    state_dir: Option<PathBuf>,
     endpoint: DaemonEndpoint,
     project_endpoint_written: bool,
     user_endpoint_written: bool,
 }
 
 impl EndpointFiles {
-    /// Publish the project endpoint when the project has a `.koteli`, and the
-    /// user endpoint best-effort.
+    /// Publish the project's endpoint record in `state_dir`, and the user
+    /// endpoint best-effort.
     ///
-    /// WHY: a project that never asked to be configured should not acquire a
-    /// `.koteli` merely because a daemon started in it. Clients still find the
-    /// daemon through `~/.koteli/daemon.json`, which carries the project root.
-    pub(crate) fn publish(project_root: &Path, endpoint: DaemonEndpoint) -> anyhow::Result<Self> {
-        let project_endpoint_written = config_dir::project(project_root).is_dir();
-        if project_endpoint_written {
-            file::write_project_endpoint(project_root, &endpoint)?;
-            info!(
-                "project daemon endpoint written to {}",
-                config_dir::project_endpoint(project_root).display()
-            );
-        } else {
-            info!(
-                "project daemon endpoint skipped: {} does not exist",
-                config_dir::project(project_root).display()
-            );
-        }
+    /// WHY not in the project: working in a repository is not a reason to
+    /// keep state in it. The record sits in the directory the daemon keeps
+    /// for its project under `~/.koteli/runtime`, carrying the project root,
+    /// by which a client started in the project or below it finds it.
+    pub(crate) fn publish(
+        state_dir: Option<&Path>,
+        endpoint: DaemonEndpoint,
+    ) -> anyhow::Result<Self> {
+        let project_endpoint_written = match state_dir {
+            Some(state_dir) => {
+                let path = file::write_project_endpoint(state_dir, &endpoint)?;
+                info!("project daemon endpoint written to {}", path.display());
+                true
+            }
+            None => {
+                info!("project daemon endpoint skipped: no home directory to keep it in");
+                false
+            }
+        };
         let mut files = Self {
-            project_root: project_root.to_path_buf(),
+            state_dir: state_dir.map(Path::to_path_buf),
             endpoint,
             project_endpoint_written,
             user_endpoint_written: false,
@@ -98,8 +100,10 @@ impl EndpointFiles {
 
 impl Drop for EndpointFiles {
     fn drop(&mut self) {
-        if self.project_endpoint_written {
-            file::remove_project_endpoint_if_matches(&self.project_root, &self.endpoint);
+        if self.project_endpoint_written
+            && let Some(state_dir) = &self.state_dir
+        {
+            file::remove_project_endpoint_if_matches(state_dir, &self.endpoint);
         }
         if self.user_endpoint_written {
             file::remove_user_endpoint_if_matches(&self.endpoint);
@@ -124,6 +128,7 @@ fn current_unix_time_nanos() -> u128 {
 
 #[cfg(test)]
 mod tests {
+    use koteli_shared::config_dir;
     use tempfile::TempDir;
 
     use super::*;
@@ -146,7 +151,7 @@ mod tests {
 
     fn guard(root: &Path, endpoint: DaemonEndpoint) -> EndpointFiles {
         EndpointFiles {
-            project_root: root.to_path_buf(),
+            state_dir: Some(root.to_path_buf()),
             endpoint,
             project_endpoint_written: true,
             user_endpoint_written: false,
@@ -161,7 +166,7 @@ mod tests {
 
         drop(guard(root.path(), owned));
 
-        assert!(!config_dir::project_endpoint(root.path()).exists());
+        assert!(!root.path().join(config_dir::ENDPOINT_FILE).exists());
     }
 
     #[test]
@@ -175,7 +180,8 @@ mod tests {
 
         drop(guard);
 
-        let contents = std::fs::read_to_string(config_dir::project_endpoint(root.path())).unwrap();
+        let contents =
+            std::fs::read_to_string(root.path().join(config_dir::ENDPOINT_FILE)).unwrap();
         assert_eq!(
             serde_json::from_str::<DaemonEndpoint>(&contents).unwrap(),
             replacement
