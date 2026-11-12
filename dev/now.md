@@ -27,7 +27,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Dependencies**: none.
 - **Verification**: unit tests per slice, each seen failing first; a live run on a scratch project and scratch home per slice; the full gate.
 - **Feedback checkpoint**: after S2 (the first slice a user can see), and after S6's design.
-- **Feedback**: 2026-11-12, after S2 merged (#233): "approve". S3 to S5 proceed; S6's design comes back for a decision.
+- **Feedback**: 2026-11-12, after S2 merged (#233): "approve". S3 to S5 built; S6's design awaits the user's three decisions.
 - **Exit criteria**: on a scratch daemon and a scratch home, a chat turn and a delegated task that change files leave nothing in the project but those files; `.koteli/` appears only after `/init` and holds only configuration and the instruction file's pointer; a second client finds the daemon without a project `daemon.json`; an existing `.koteli/store/` with an interrupted commit is still recovered; pages and ledger updated; feedback recorded.
 - **Plan**: [`.agents/plans/2026-11-12-state-outside-repo.md`](../.agents/plans/2026-11-12-state-outside-repo.md)
 
@@ -40,7 +40,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S3 | A daemon writes its endpoint record under the home's runtime directory for its project and none in the project; a client started in the project or a subdirectory finds it; a record an older daemon left in `.koteli/daemon.json` is still read. Live on two scratch projects with two daemons. | T-110 | done |
 | S4 | `/init` writes a `koteli.toml` holding only the keys a project can set, no `agents.toml`, and the `.agentignore`; tests assert the files and that every key in the template is one the project level applies. Seen in the TUI. | T-111 | done |
 | S5 | `/init` writes `AGENTS.md` when the project has none; a daemon turn rooted in a project with an `AGENTS.md` receives it as bounded, untrusted-labelled context; tests cover present, absent, oversized, and a link out of the project. Seen live: the turn's request holds the file's text. | T-112 | done |
-| S6 | The configuration page holds the design for a committed `.koteli/`: which keys a project file may set, the trust step, the personal override file, and what stays ignored; options, constraints, unknowns, and the decisions to accept. No code. | T-113 | pending |
+| S6 | The configuration page holds the design for a committed `.koteli/`: which keys a project file may set, the trust step, the personal override file, and what stays ignored; options, constraints, unknowns, and the decisions to accept. No code. | T-113 | done |
 
 ## Last closed
 

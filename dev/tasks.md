@@ -20,10 +20,6 @@ Task execution and history. Which capability to work on comes from
 
 ### I-016 State outside the repository
 
-#### T-113: I-016 S6 — design a committed `.koteli/` with a trust step
-- **Status**: ⏳ pending | **Priority**: medium | **Area**: docs
-- **Desc**: design only: which keys a project file may set, the trust step, the personal override file, what stays ignored; the build needs its own approval (security boundary).
-
 ## Backlog
 
 None.
@@ -31,6 +27,11 @@ None.
 ## Completed
 
 ### I-016 State outside the repository (active)
+
+#### T-113: I-016 S6 — design a committed `.koteli/` with a trust step
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs
+- **Desc**: design only: which keys a project file may set, the trust step, the personal override file, what stays ignored; the build needs its own approval (security boundary).
+- **Acceptance passed** (2026-11-12): the [design](../docs/architecture/configuration.md#committed-project-configuration-design) holds the evidence with code citations (including that "allow for this directory" writes `allow_destructive = true` into the shared project file), how Claude Code and Codex gate project config, four options, a recommended shape (B: a committed file may only tighten; personal choices in `koteli.local.toml`; `/init` writes `.koteli/.gitignore`), constraints, unknowns, and three decisions for the user. No code.
 
 #### T-112: I-016 S5 — an instruction file that `/init` writes and a turn loads
 - **Status**: ✅ done | **Priority**: medium | **Area**: application/infrastructure/docs

@@ -81,6 +81,10 @@ the commit ends, with the `.koteli` directories it leaves empty
 ([repository model](../core/repository-model.md#filesystemrepository)). The
 daemon never writes templates into a project, not
 even one that already has a `.koteli`; `/init` is the only thing that does.
+One other path writes a project `.koteli`: answering a TUI confirmation with
+"allow for this directory" saves `allow_destructive = true` into the
+project's `.koteli/koteli.toml`, creating it when absent
+([committed project configuration](#committed-project-configuration-design)).
 It writes a `.koteli/koteli.toml` holding, commented out, only the keys a
 project file sets, the root `.agentignore`, and a starting root `AGENTS.md`
 ([project instructions](../agents/conversational-agent.md#project-instructions)),
@@ -657,6 +661,91 @@ put only shareable configuration in the repository.
 3. Old stores are left in place and read only for recovery.
 4. `/init` gains an instruction file (S5); a committed `.koteli/` waits for
    S6's design.
+
+## Committed project configuration (design)
+
+**Proposed 2026-11-12 (I-016 S6); not accepted, nothing built.** With the
+store, the web cache, and the endpoint record out of the project, a
+repository's `.koteli/` holds only configuration, so a team could share it
+through git. This section designs what that takes.
+
+### Evidence
+
+- **What `.koteli/` can hold now.** `/init` writes `koteli.toml` with one
+  key, `allow_destructive`, commented out (S4), and the root `AGENTS.md` and
+  `.agentignore` sit beside it, outside `.koteli/`. A commit's staging
+  directory `.koteli/store/transactions/<id>` exists only while it runs. A
+  `.koteli/store/` or `.koteli/daemon.json` an older koteli left may remain
+  ([migration](../migrations/2026-11-state-outside-repository.md)).
+- **Who reads a project file.** The daemon never does
+  (`load_user_daemon_file`, `crates/application/src/daemon/config.rs`). The
+  TUI reads `allow_destructive` (`ChatCfg`, `apps/tui/src/app/config.rs`),
+  and `koteli-cli config show` prints the home and project files merged
+  (`load_daemon_file`), including keys nothing applies from a project.
+- **A personal choice is written into the shared file.** "Allow for this
+  directory" in a TUI confirmation calls `persist_allow_destructive`
+  (`apps/tui/src/update/chat/confirmation.rs`), which sets
+  `allow_destructive = true` in `.koteli/koteli.toml`. Committed, that one
+  click would skip the confirmation of edits and shell commands for everyone
+  who clones the repository.
+- **The repository's own ignore rule.** This repository ignores `.koteli/`
+  as a whole (`.gitignore`), which was right while it held state.
+- **Other harnesses.** Claude Code commits `.claude/settings.json`, writes
+  standing approvals to `.claude/settings.local.json`, adds that file to the
+  user's global git excludes, applies a committed file's allow rules only
+  after the user trusts the folder, and refuses some keys (such as bypassing
+  permissions) from project files altogether. Codex reads a project's
+  `.codex/config.toml` only for a project the user trusted, recorded in the
+  user's config.
+
+### Options
+
+| Option | For | Against |
+|---|---|---|
+| A. `.koteli/` stays personal and ignored | Nothing to build | No shared project settings; the shareable files are only `AGENTS.md` and `.agentignore` at the root |
+| B. Commit `.koteli/koteli.toml`; a relaxing value (`allow_destructive = true`) counts only from the user level or a personal file; personal choices go to the personal file | Safe without any new prompt; a cloned repository can only tighten | A team cannot share a relaxation, even deliberately |
+| C. B, plus a trust step: the committed file's relaxing values apply after the user trusts the folder once, recorded under `~/.koteli` | Teams can share relaxations with consent | A prompt in the TUI, the GUI, and `ask`, and a trust record to keep; more surface |
+| D. Trust the whole committed file after one prompt, as Codex does | One rule | Every key, present and future, becomes a consent question |
+
+### Recommended shape (option B)
+
+- **The shared file.** `.koteli/koteli.toml` may be committed. A key that
+  only tightens (`allow_destructive = false`) applies from it; one that
+  relaxes is ignored from it with a one-time notice naming the file.
+- **The personal file.** `.koteli/koteli.local.toml` holds a user's own
+  choices for the project and wins over the shared file. "Allow for this
+  directory" writes there, not into the shared file.
+- **Ignored by itself.** `/init` writes `.koteli/.gitignore` holding
+  `koteli.local.toml` and `store/`, so the directory is safe to commit as
+  it stands, and koteli never edits the user's global git configuration.
+- **`koteli-cli config show`** marks each key with the file it came from and
+  says when a project file sets a key nothing applies from a project.
+- A trust step (option C) waits for a relaxing key a team asks to share.
+
+### Constraints
+
+- Tightening must stay possible from every level, relaxing never from a
+  file a clone brings: this is the security boundary the design protects.
+- A project that already committed `.koteli/koteli.toml` with
+  `allow_destructive = true` loses that relaxation; the change needs a
+  migration note and a notice, not a silent drop.
+- The daemon keeps reading only `~/.koteli`; making it read project
+  settings is a separate decision.
+
+### Unknowns
+
+- Which other keys a team would want to share, and whether any of them
+  relaxes a boundary.
+- Whether "allow for this directory" should instead live under
+  `~/.koteli/runtime/<project-hash>/`, leaving the project with no personal
+  file at all.
+
+### Decisions to make
+
+1. Option B, C, A, or D.
+2. Whether `/init` writes `.koteli/.gitignore`.
+3. Where "allow for this directory" is saved: `.koteli/koteli.local.toml`
+   or under `~/.koteli/runtime/<project-hash>/`.
 
 ## Related documents
 

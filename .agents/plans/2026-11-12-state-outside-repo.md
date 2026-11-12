@@ -119,3 +119,9 @@ changes of S2 and S3 and their migration guide. Still to ask: building S6
   workers do not get it (a later decision). Verified by unit and turn tests
   (six mutations caught) and live on a recording stub. Next: S6, the design
   of a committed `.koteli/`.
+- 2026-11-12 — S6 designed (configuration page). Found while reading:
+  "allow for this directory" in a TUI confirmation writes
+  `allow_destructive = true` into the project's shared `.koteli/koteli.toml`
+  and creates `.koteli/` without `/init`; recorded on the page and in the
+  design. Waiting on the user's three decisions; the build needs its own
+  approval (security boundary). Exit criteria otherwise met by S2 to S5.
