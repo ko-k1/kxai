@@ -323,3 +323,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-12 | review | approve change P22, applied by hand | used: - | helped: - | misled: - | changed: P22
 - 2026-11-12 | review | reject P20 | used: - | helped: - | misled: - | changed: P20
 - 2026-11-12 | review | reject P21 | used: - | helped: - | misled: - | changed: P21
+- 2026-11-12 | task | I-016 S3-S6: endpoint record under ~/.koteli/runtime matched by project root, /init writes only project settings and an AGENTS.md, turns receive AGENTS.md as untrusted guidance, committed .koteli designed; P22 applied | used: L3, improve-agents, live-check-delegation, plan-change, rules/architecture, rules/clients, rules/compatibility, rules/docs, rules/git, rules/rust, update-docs, verify-change | helped: L3, live-check-delegation, rules/architecture | misled: - | changed: P22
