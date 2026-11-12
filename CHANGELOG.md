@@ -24,6 +24,22 @@
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **`koteli-cli --help` names every `task` and `agent` subcommand**: the two summaries left out
+  `cost`, `stats`, and `steer`.
+- **Pages that described an earlier koteli** (`docs/`, `README.md`, `dev/gaps.md`): the pages were
+  read against the code and corrected; no behavior changed. The architecture page, glossary,
+  roadmap, and README no longer call the event journal and task state volatile, say no sandbox
+  exists, call the web and GUI graphs planned, or name the CLI binary `koteli`. The TUI, GUI, and
+  configuration pages no longer describe submitting tasks (`--connect`, submit forms, the `i`
+  key). The worker and agent pages say a worker takes any number of writable targets and list
+  `edit_file`, `check_change`, `spawn_subtask`, and `dispute_review`. `task.list` and `task.get`
+  are spelled `list_tasks` and `get_task`, as the protocol spells them. The method table gains
+  `chat_agent.input`, the event page's list the eight variants it lacked, the error page `Interrupted`
+  and `PathRefused`, the daemon options `--repository-mode`, and the metrics table the two
+  connection metrics. The project structure lists every module, the self-contained page lists
+  what `kotelid` keeps under `~/.koteli/runtime/<project-hash>/`, and the README says the build
+  needs a C compiler for tree-sitter. Ledger rows that named events nothing publishes
+  (`CommitProposal`, `RollbackInitiated`) now say so.
 - **The working-tree repository no longer follows a link outside its root**: `WorkingTreeRepository`
   read and wrote through a symbolic link to outside the working tree; it now refuses a link
   component with `PathRefused`, as the project store does. Only tool definitions used it in
@@ -71,6 +87,15 @@
   `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
+- **The docs check holds the code's lists against their pages** (`scripts/check_docs.py`;
+  [code surfaces](docs/document-manifest.md#code-surfaces)): the gate now fails when the code
+  declares an RPC method, HTTP route, `koteli-cli` command, `Event` variant, daemon config key or
+  option, error variant, metric, task or lifecycle state, or package that the page documenting
+  that list does not name. The method table and the config key list are held both ways, so a name
+  the code no longer has fails too. A change that adds one of these names must name it in its
+  page. The check also rejects a `(Future)`-style status tag in a glossary entry: an entry defines
+  a term and links the page whose `Status` line says how much is built. On the tree before this
+  change the new rules report 77 problems.
 - **Documents have one owner per fact, and the gate checks it** (`scripts/check_docs.py`, a new gate
   and CI step; [document manifest](docs/document-manifest.md#one-owner-per-fact)): every page's
   `Status` line now reads `**<label> — <detail>** as of <date>` with the label first and one of

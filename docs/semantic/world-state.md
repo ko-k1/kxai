@@ -111,8 +111,8 @@ World State is the system-owned truth against which cognitive state, task progre
 Authoritative state exists in parts but has no single world version: task
 lifecycle state in the [task system](../core/task-system.md), repository
 snapshots and content-addressed storage in the
-[repository model](../core/repository-model.md), and a cursor-ordered but
-volatile [event journal](../core/event-system.md). The runtime already owns
+[repository model](../core/repository-model.md), and a cursor-ordered
+[event journal](../core/event-system.md) that `kotelid` keeps on disk. The runtime already owns
 every transition; models only propose.
 
 Impact analysis exists at file level, for one branch: a task's commit marks

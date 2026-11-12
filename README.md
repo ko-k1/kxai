@@ -16,8 +16,8 @@
 
 koteli is a single-process Rust AI orchestration runtime. You **talk to AI in chat**,
 and AI decomposes your intent into orchestrated agent tasks behind the scenes. Agent
-activity is emitted as graph events and rendered live in the TUI node graph; web and
-GUI graph renderers are planned work.
+activity is emitted as graph events and drawn live as a node graph in the TUI, the
+web dashboard, and the GUI.
 
 > [!IMPORTANT]
 > **Deterministic parts belong to the system; non-deterministic parts go to AI.**
@@ -36,7 +36,7 @@ cargo build --workspace --exclude koteli-gui
 cargo run -p kotelid
 
 # Chat: the default entry point (mock provider, fully offline).
-# `chat --provider <name>` or .koteli/koteli.toml selects a real LLM.
+# `chat --provider <name>` or ~/.koteli/koteli.toml selects a real LLM.
 cargo run -p koteli-cli
 
 # Terminal dashboard: task list, chat, and node graph
@@ -53,11 +53,13 @@ cargo run -p koteli-cli -- ask --yes "add input validation to src/parse.rs"  # o
 cargo run -p koteli-cli -- --output json status    # machine-readable (trace and log use NDJSON; chat/start are text-only)
 ```
 
-Project state lives under `.koteli/`: `koteli.toml` (config), `daemon.json`
-(atomically replaced endpoint record), `store/` (content-addressed repository data),
-and `session/` (versioned TUI sessions). A user-wide endpoint record may also be
-published for out-of-project discovery; see
-[Self-Contained](docs/operations/self-contained.md#local-state).
+State lives in two places. A project's `.koteli/` holds `daemon.json` (the
+atomically replaced endpoint record), `store/` (content-addressed repository data),
+and the settings a client applies to that project. `~/.koteli/` holds the daemon's
+configuration (`koteli.toml`, `agents.toml`), TUI sessions, a user-wide endpoint
+record, and what the daemon keeps per project between runs; see
+[Self-Contained](docs/operations/self-contained.md#local-state) and
+[Configuration](docs/architecture/configuration.md#configuration-levels).
 
 CLI exit statuses are stable: `0` success, `1` internal, `2` invalid input, `3`
 unavailable daemon/stream, `4` unsupported operation, `5` operation/task failure.
@@ -97,11 +99,11 @@ materialization; Docker/Podman is an optional hardened mode.
 | Requirement | Status |
 |-------------|--------|
 | Environment variables | None: `cargo build --workspace --exclude koteli-gui` works as-is |
-| Native libraries | None linked: the workspace is pure Rust |
-| External databases / queues | None: state is in-memory or in `.koteli/store/`; the event bus is in-process Tokio broadcast channels |
+| Native libraries | None to install: no system library is linked. Cargo builds the tree-sitter parser's bundled C, so a C compiler is needed |
+| External databases / queues | None: state is in memory or in local files (`.koteli/store/`, `~/.koteli/runtime/`); the event bus is in-process Tokio broadcast channels |
 | External LLM APIs | Optional in mock mode; real providers are pluggable |
 | Runtime `cargo` | Required for enabled hard Cargo validation checks on a filesystem repository |
-| Config file | Optional offline; `.koteli/koteli.toml` and `.koteli/agents.toml` for provider/profile settings |
+| Config file | Optional offline; `~/.koteli/koteli.toml` and `~/.koteli/agents.toml` for provider/profile settings |
 | Platforms | Core/CLI/TUI are cross-platform; the GUI runs on Windows and Linux (Wayland or X11), where `nix develop` (or direnv) provides its system libraries |
 
 `cargo test` needs no credentials, external service, or running daemon
@@ -118,7 +120,7 @@ of four labels (`Current`, `Partial`, `Experimental`, `Future`), and the
 [`dev/gaps.md`](dev/gaps.md) says what exists per component. AI agents start at
 [AGENTS.md](AGENTS.md), which routes into [`.agents/`](.agents/README.md); docs follow
 the [Document Manifest](docs/document-manifest.md), and the [Glossary](docs/glossary.md)
-defines terms (Design/Future entries are not capability claims).
+defines terms (an entry does not say whether a thing is built; the page it links does).
 
 Good first pages: [Vision](docs/vision/vision.md),
 [Architecture](docs/architecture/architecture.md),

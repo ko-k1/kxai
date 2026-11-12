@@ -44,10 +44,11 @@ The product direction is natural conversation:
 4. **Live visualization** — Watch agents think, use tools, and produce results as a node graph
 5. **Inspect** — Click any node to see agent thinking context, tool calls, output
 
-Current CLI and TUI chat use the shared conversational tool loop, and `koteli`
-without a subcommand opens chat. General decomposition into arbitrary
-knowledge-work agents, clickable Web/GUI graphs, and the full sequence above
-are Future. Per [ADR-0012](../adr/0012-sessions-own-orchestration.md) a
+Current CLI, TUI, and GUI chat use the shared conversational tool loop, and
+`koteli` and `koteli-cli` without a subcommand open chat. The TUI, the web
+dashboard, and the GUI draw the agent graph with clickable cards
+([node graph](../operations/node-graph.md)). General decomposition into
+arbitrary knowledge-work agents and the full sequence above are Future. Per [ADR-0012](../adr/0012-sessions-own-orchestration.md) a
 session is the frame of work, its graph shows and controls the agents
 orchestrating it, and only agents create tasks: every human task-creation
 path, `task create` included, is removed.
@@ -56,8 +57,8 @@ path, `task create` included, is removed.
 
 The target is for deterministic code to own everything that can be automated.
 Current runtime/scheduler/event/repository responsibilities are documented in
-their source-backed pages; memory, OS sandboxing, and canonical cross-client
-graph state are Future.
+their source-backed pages; memory and OS sandboxing beyond the optional OCI
+container for `bash` are Future.
 
 - Agent orchestration and lifecycle management
 - Event routing and message passing

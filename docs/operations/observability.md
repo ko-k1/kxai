@@ -9,15 +9,20 @@ reading_order: 6
 
 # Observability
 
-Status: **Partial — limited Current telemetry with a Future observability design** as of
-2026-07-26. Unless explicitly identified as current, the architecture and
+Status: **Partial — Current metrics endpoint and event-based views with a Future tracing design** as of
+2026-11-12. Unless explicitly identified as current, the architecture and
 examples below are future requirements.
 
-> **⚠️ Aspirational design document.** The agent tree visualization, reasoning log viewer,
-> per-agent metrics aggregation, and distributed tracing described here are **not yet
-> implemented**. Current observability is limited to `tracing` INFO/ERROR spans, an SPA
-> dashboard with task list, and token_usage/latency_ms on `AIThinkCompleted` events.
-> See [`dev/gaps.md`](../../dev/gaps.md) for accurate status.
+> **⚠️ Design document, partly built.** The span-based tracing, the reasoning
+> log, and the metrics collection described below are **not implemented**.
+> What exists is owned by other pages: the event journal and the
+> `trace`/`log` commands ([event system](../core/event-system.md)), the
+> agent graph with per-agent metrics in the TUI, dashboard, and GUI
+> ([node graph](node-graph.md)), the audit trail
+> ([security model](../core/security-model.md#audit-trail)), per-task timing
+> and cost ([task system](../core/task-system.md#timing)), and the
+> [metrics endpoint](#metrics-endpoint) on this page.
+> [`dev/gaps.md`](../../dev/gaps.md#observability) has each component's state.
 
 ## Design Principle
 
@@ -89,6 +94,8 @@ the daemon's client token: a scrape sends it as a bearer credential
 | `koteli_task_workflow_seconds` | histogram | Each finished attempt's validation, completion gate, and commit |
 | `koteli_task_check_seconds{check}` | histogram | Each validation check run that has a duration (in-memory checks have none); a timed-out check counts its limit |
 | `koteli_chat_turn_seconds{outcome}` | histogram | Each chat agent turn since the daemon started, by `completed`, `failed`, `interrupted`; waits for a human or a delegated task included |
+| `koteli_connections_waiting{listener}` | gauge | Connections waiting to authenticate, per listener (`tcp`, `http`) ([daemon throttling](../core/security-model.md#daemon-throttling)) |
+| `koteli_connections_evicted_total{listener}` | counter | Waiting connections closed to make room for newer ones, per listener |
 
 Task totals are gauges over the tasks the daemon holds, so they include the
 finished tasks a previous run recorded and may start above zero. A chat

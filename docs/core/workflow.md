@@ -9,7 +9,7 @@ reading_order: 3
 
 # Workflow
 
-Status: **Current — code-task validation and commit workflow** as of 2026-09-29.
+Status: **Current — code-task validation and commit workflow** as of 2026-11-12.
 
 ## Current execution path
 
@@ -162,11 +162,12 @@ as its reason, so the task is not sent back to its agent for it; the
 verification state reads `PARTIAL`, and a high-risk change goes to the human
 gate. A hard check that does not finish stays `Failed`, its message saying
 validation could not finish. Checks
-computed in memory carry no run. Every check gets a fresh build directory
-inside the copied workspace, so each validation is a cold build: on this
-repository a cold `cargo check` took about 63 s and a cold
+computed in memory carry no run. Without a warm slot every check gets a fresh
+build directory inside the copied workspace, so each validation is a cold
+build: on this repository a cold `cargo check` took about 63 s and a cold
 `cargo test --no-run` 120 s, against a 120 s limit per check (measured
-2026-11-02, 16 cores).
+2026-11-02, 16 cores). The [warm slot](#validation-workspace) is what
+`kotelid` uses instead.
 
 Between an accepted validation and the commit, a task whose risk is high and
 whose checks assess below `VERIFIED` asks the driver's `CompletionGate`
@@ -182,9 +183,9 @@ question as a human wait, so the answer is not charged to the deadline, as a
 human steering an agent is not. Every check still is.
 
 The daemon wraps the validation pipeline in `ReviewingPipeline`: once the
-checks above accept a high-risk change, it adds a `Review` result from an
-independent model review of the change against the task's acceptance
-criteria. A grounded unmet criterion is a soft failure (the change is
+checks above accept a high-risk change, or an elevated-risk change that
+states acceptance criteria, it adds a `Review` result from an
+independent model review of the change against those criteria. A grounded unmet criterion is a soft failure (the change is
 retried with the finding); a passed or skipped review only adds its result.
 
 ## Exact-byte binding
@@ -240,9 +241,12 @@ validation, and repository preflight.
 ## Observability
 
 Runtime and worker events expose task state, agent/tool activity, model
-telemetry, validation failure, and terminal outcomes. The in-memory event
-journal and broadcast streams are operational observability, not a durable
-tamper-evident audit log.
+telemetry, validation failure, and terminal outcomes. The event journal,
+which `kotelid` keeps on disk
+([durable journal](event-system.md#durable-journal)), and the broadcast
+streams are operational observability, not a tamper-evident audit log;
+security decisions are recorded in it as the
+[audit trail](security-model.md#audit-trail).
 
 ## Related documents
 

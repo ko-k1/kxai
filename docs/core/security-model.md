@@ -198,8 +198,8 @@ workspace (absolute or `..`), or when it holds NUL. On the host the program
 runs with the daemon's privileges, as host `bash` does. Each call is confirmed
 unless the operator sets `destructive = false` for that tool.
 
-Profile `bash` takes `{ command, workdir, timeout_secs }`. It is disabled by
-default. `[agent_shell].mode = "oci"` requires `[agent_sandbox].image`, a
+Profile `bash` takes `{ command, workdir, timeout_secs, interactive }`. It is
+disabled by default. `[agent_shell].mode = "oci"` requires `[agent_sandbox].image`, a
 usable Docker or Podman executable, and that image already present locally.
 Koteli never pulls an image implicitly.
 

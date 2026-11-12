@@ -11,6 +11,6 @@ Done when the one page that owns the topic states what the code does now, its `S
 2. Start a new file from the manifest's template and keep its required skeleton: frontmatter, H1, `Status` line, `## Related documents`.
 3. Write: check every claim against the code and [`dev/gaps.md`](../../../dev/gaps.md) before stating it as Current. State a fact another file owns by linking it ([owners](../../../docs/document-manifest.md#one-owner-per-fact)).
 4. Set the status: when the change moves how much of the page is built, update its `Status` label and date ([status labels](../../../docs/document-manifest.md#status-labels)) and the component's row in `dev/gaps.md`, in the same change.
-5. Register: run `python scripts/check_docs.py --write-index` after adding or moving a page, or changing its frontmatter or `Status` line; it regenerates the tables in [`docs/INDEX.md`](../../../docs/INDEX.md). New terms go into [`docs/glossary.md`](../../../docs/glossary.md).
-6. Check: `python scripts/check_markdown_links.py` and `python scripts/check_docs.py` must pass.
+5. Register: run `python scripts/check_docs.py --write-index` after adding or moving a page, or changing its frontmatter or `Status` line; it regenerates the tables in [`docs/INDEX.md`](../../../docs/INDEX.md). New terms go into [`docs/glossary.md`](../../../docs/glossary.md) as a definition that links its page, with no status tag.
+6. Check: `python scripts/check_markdown_links.py` and `python scripts/check_docs.py` must pass. The second also fails when the code declares a name its page lacks ([code surfaces](../../../docs/document-manifest.md#code-surfaces)).
 7. A behavior change also gets its `CHANGELOG.md` entry ([git rules](../../rules/git.md)).

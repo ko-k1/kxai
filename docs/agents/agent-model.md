@@ -10,15 +10,17 @@ reading_order: 1
 # Agent Model
 
 Status: **Partial — general-agent design with a limited Current code-worker
-and coordinator subset** as of 2026-11-11.
+and coordinator subset** as of 2026-11-12.
 
-> **⚠️ Aspirational design document.** The full agent hierarchy (Coordinator, Domain Lead),
-> lifecycle FSM with 8 states, and suspension mechanism described here are **not yet implemented**.
-> Current reality: `CodeWorkerAgent` executes validated one-writable-file code
-> tasks through an injected `SamplingBackend`, while `CoordinatorAgent`
-> decomposes multi-file code tasks and reconciles children from runtime
-> snapshots. Neither behavior implements the planned general hierarchy.
-> See [`dev/gaps.md`](../../dev/gaps.md) for accurate status.
+> **⚠️ Design document.** The full agent hierarchy (Root Coordinator, Domain
+> Lead), the lifecycle below, and system-driven suspension are **not
+> implemented**. What runs today is described in
+> [Worker Agent](worker-agent.md): `CodeWorkerAgent` executes file-scoped code
+> tasks through an injected `SamplingBackend`, and `CoordinatorAgent` runs one
+> child per step of a task's plan and reconciles them from runtime snapshots.
+> Neither implements the planned general hierarchy. The one pause that exists
+> is a human's ([steering](interaction-model.md#steering-a-worker)).
+> [`dev/gaps.md`](../../dev/gaps.md#agent-hierarchy) has each component's state.
 
 ## Core Definition
 
@@ -49,12 +51,17 @@ Root Coordinator (system planning, global context, spawns domain leads, resolves
 
 ## Agent Lifecycle
 
-`AgentState` (`crates/core/src/agent.rs`): Spawned → Assembling (context +
-snapshot) → Executing (LLM if needed) → Validating (AST → TypeCheck → Lint →
-Security → Tests) → Passing → Merged, or Failing → Retry (< max retries, back
-to Executing) → RetryExhausted; any path can Suspend (contention, review,
-dependency wait, budget hold; resume on release) and all paths end at
-Destroyed (resources freed, event logged).
+`AgentState` (`crates/core/src/agent.rs`) names the designed lifecycle in nine
+states: Spawned → Assembling (context + snapshot) → Executing (LLM if needed)
+→ Validating (AST → TypeCheck → Lint → Security → Tests) → Passing, or
+Failing → Retrying (while retries remain, back to Executing); an executing
+agent can be Suspended (contention, review, dependency wait, budget hold;
+resume on release), and every path ends at Destroyed (resources freed, event
+logged). The enum checks its transitions, but the runtime does not drive it
+and it is deprecated: the runtime drives `LifecycleState`
+([execution runtime](../core/execution-runtime.md#lifecycle)). Whether the
+work merged or ran out of retries is the task's state
+([task system](../core/task-system.md#authoritative-states)).
 
 Suspension preserves state and snapshot without freshness guarantees, releases
 locks (re-acquire on resume), counts toward the task deadline, defaults to a

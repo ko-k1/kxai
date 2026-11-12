@@ -10,7 +10,7 @@ reading_order: 1
 # Roadmap
 
 Status: **Current — product roadmap with explicit implementation labels** as of
-2026-09-24.
+2026-11-12.
 
 The numbered product phases on this page predate the separate
 [package-by-package refactoring plan](../../.agents/plans/package-by-package-refactoring-plan.md);
@@ -59,8 +59,8 @@ labels describe product scope, not release promises:
 
 - Core types: `Task`, `Event`, `AgentId`, `TaskId`, `SnapshotId`, `Message`
 - Event bus with in-process publish/subscribe (Tokio broadcast channels)
-- Bounded volatile event journal with cursors, replay, and explicit history
-  gaps
+- Event journal with cursors, replay, and explicit history gaps, kept on
+  disk by `kotelid`
 - Agent lifecycle (spawn, execute, complete, fail) via `CodeWorkerAgent` and
   multi-file `CoordinatorAgent`
 - Scheduler with priority queue, concurrency limiting, DAG dependency tracking
@@ -70,15 +70,17 @@ labels describe product scope, not release promises:
   `OfflineBackend`, selected through provider configuration
 - Conversational agent with tool-use (search, grep, read, write, run commands)
   and a syntactic Rust code graph (`find_symbol`, `find_references`,
-  `call_graph`; [ADR-0007](../adr/0007-syntactic-code-graph.md)), which also
+  `call_graph`, `module_graph`;
+  [ADR-0007](../adr/0007-syntactic-code-graph.md)), which also
   gives each task worker a code map of its files' callers and callees
   ([ADR-0008](../adr/0008-graph-projected-worker-context.md))
-- CLI (`koteli-cli`), TUI (`koteli`), daemon (`kotelid`), and GUI task client
-  for Windows and Linux (`koteli-gui`)
+- CLI (`koteli-cli`), TUI (`koteli`), daemon (`kotelid`), and GUI agent-chat
+  and task client for Windows and Linux (`koteli-gui`)
 - HTTP REST API + SSE event stream + SPA dashboard
 - TCP IPC protocol with typed method IDs and a neutral bounded
   length-prefixed JSON codec in `koteli-protocol`
-- Application-level repository/path/process authorization; no OS sandbox
+- Application-level repository/path/process authorization; the one OS
+  boundary is the optional OCI container for `bash`
 
 ## Phase 1: Chat-First UX (Done)
 
@@ -104,7 +106,7 @@ labels describe product scope, not release promises:
 - [x] Sub-agent results return to the conversation as the tool result
 - [x] Sub-agent progress streams into the conversation while it runs:
   daemon turns publish `run_coding_task` progress (`ToolProgress`) from the
-  task's own events — thinking steps, tool calls, outputs, build/test results —
+  task's own events — thinking steps, tool calls, outputs —
   sampled at 1 Hz, display-only, never into history
 
 ### 1.4 Generalize Agent Behavior
@@ -138,7 +140,8 @@ labels describe product scope, not release promises:
 
 ### 2.3 Web Dashboard Graph
 - [x] Enhance SPA with canvas/SVG node graph — SVG tree per task (with the
-  task's descendants) and across tasks, rebuilt from retained history on load
+  task's descendants) and across tasks, started from the daemon's graph
+  snapshot on load
 - [x] Click nodes to expand details panel
 - [x] Same event-driven live updates
 

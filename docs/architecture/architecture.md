@@ -10,7 +10,7 @@ reading_order: 2
 # Architecture
 
 Status: **Current — runtime, with the Future semantic direction mapped onto it** as of
-2026-09-24.
+2026-11-12.
 
 ## Running forms
 
@@ -25,15 +25,17 @@ koteli has daemon-backed and self-contained execution paths.
                        TCP JSON frames    │    loopback HTTP/REST/SSE
                      ┌────────────────────┼────────────────────┐
                      ▼                    ▼                    ▼
-                  koteli CLI             koteli             koteli-gui
+                  koteli-cli             koteli             koteli-gui
 
-                  koteli CLI ── self-contained runtime/repository/provider
+                  koteli-cli chat ── in-process runtime/repository/provider
 ```
 
 `kotelid` starts the TCP listener and the loopback HTTP server (HTTP is normal
-startup, not a plugin). CLI commands use `DaemonGateway` when connected or
-`LocalGateway` over the same application services when self-contained. The CLI
-and TUI run chat turns in the daemon
+startup, not a plugin). `koteli-cli` commands that need the daemon reach it
+through `DaemonGateway`. Four do not: `chat` runs the same application
+services in its own process through `LocalGateway`, `start` runs a runtime
+with no listener, and `config` and `task cost` read local files.
+Chat turns run in the daemon's agent loop for every client
 ([ADR-0005](../adr/0005-daemon-owned-agent-loop.md)); a turn that may write and
 execute can hand a coding task to the pipeline with `run_coding_task`
 ([ADR-0006](../adr/0006-chat-delegates-coding-tasks.md)).
@@ -63,7 +65,7 @@ and tasks to what agents know.
                    │
             Runtime validation → commit                 Current (workflow, capabilities)
                    │
-            Observation → event journal, repository     Current (volatile journal, snapshots)
+            Observation → event journal, repository     Current (journal, snapshots)
 ```
 
 | Layer | Status | Today |
@@ -140,8 +142,10 @@ Resource bounds: provider HTTP bodies ≤32 MiB (one SSE event ≤1 MiB);
 subprocess stdout/stderr ≤8 MiB each, with overflow/timeout terminating and
 reaping the child; provider secrets in a redacted process-local wrapper.
 Interactive chat (CLI/TUI) derives TUI tool catalogs from profile permissions
-and shares one project-path resolver; process tools take structured
-program/argument values and are application-authorized, never OS-sandboxed.
+and shares one project-path resolver. Processes run through `bash` and
+operator-declared command tools, authorized by the application; only the
+optional OCI mode isolates them
+([process execution](../core/security-model.md#process-execution)).
 
 TUI state boundaries: pure `Action -> reducer -> Effect` handling needs no
 terminal or daemon; app-owned services do daemon/session/compaction/config/
@@ -207,13 +211,14 @@ that daemon, so the client crate reads but never publishes.
 
 ## CLI application adapters
 
-The `koteli` binary owns parsing, logging, error display, and exit only;
+The `koteli-cli` binary owns parsing, logging, error display, and exit only;
 handlers depend on task/chat/status/agent/event gateway traits backed by the
-typed daemon client or `DaemonApplication`. Connected and self-contained task
-creation share argument mapping, subscribe-before-submit, task-ID filtering,
-waiting, timeouts, and rendering; local runtime ownership and shutdown are
-explicit on success and error; chat/tool resolution and bootstrap cross the
-application boundary instead of rebuilding provider/repository state.
+typed daemon client or, for `chat`, `DaemonApplication`. No command creates a
+task ([ADR-0012](../adr/0012-sessions-own-orchestration.md)): `ask` runs one
+chat turn in the daemon and reports the tasks it delegated. The commands that
+build a runtime (`chat`, `start`) shut it down explicitly on success and
+error; chat/tool resolution and bootstrap cross the application boundary
+instead of rebuilding provider/repository state.
 
 Terminal contract: deterministic text tables, one-document JSON (NDJSON for
 trace/log), categorized exits (internal, invalid-input, unavailable,
@@ -281,21 +286,35 @@ application/core interfaces.
 
 | Consumer | Current role |
 |---|---|
-| `koteli` CLI | Tested gateway-backed task/agent/status/config/trace ops, text/JSON contracts, shared self-contained/connected execution, self-contained chat |
+| `koteli-cli` | Tested gateway-backed task/agent/status/config/trace/audit ops, text/JSON contracts, one scripted chat turn (`ask`), in-process chat |
 | `koteli` | Reducer/effect dashboard, grouped state, bounded daemon/shell services, event/node views, profile chat, versioned recoverable sessions/compaction, confirmations, embedded shell |
 | `koteli-gui` | GPUI agent-chat and task client for Windows and Linux (Wayland/X11): threads run daemon agent turns with approvals; pure tested reducer, active-endpoint gateway, bounded event memory |
 
 ## Durability and isolation limits
 
-- Runtime task/agent state and the event journal are in memory.
+Each limit is owned by the page it links; this list only points there.
+
+- The runtime holds task and agent state in memory. `kotelid` also records
+  each task, journals events to files, and checkpoints code workers, so a
+  restart keeps history and can resume an interrupted worker; it does not
+  rebuild the running state
+  ([task records](../core/execution-runtime.md#task-records-and-restart),
+  [durable journal](../core/event-system.md#durable-journal)).
 - Content/tree objects and commit JSONL persist, but snapshot handles are not
-  fully reconstructed after restart.
-- Commit/rollback restores ordinary mid-operation failures; crash residue is
-  reported, not auto-replayed.
-- No worktree, container, microVM, syscall, or network sandbox exists.
+  fully reconstructed after restart
+  ([repository model](../core/repository-model.md#implementations)).
+- Commit/rollback restores ordinary mid-operation failures, and `kotelid`
+  undoes a commit a crash interrupted at its next start; an interrupted
+  rollback still stops startup
+  ([transactions](../core/repository-model.md#multi-file-transaction-behavior)).
+- Isolation is application-level. The one OS boundary is the optional OCI
+  container for `bash` and command tools; there is no worktree, microVM,
+  syscall, or network sandbox around workers, validation, or the daemon
+  ([security model](../core/security-model.md#process-execution)).
 - TUI chat/session storage is a separate versioned subsystem outside
   repository transactions; committed partial writes replay, uncommitted
-  staging is cleaned at startup.
+  staging is cleaned at startup
+  ([chat compaction](smart-compaction.md#versioned-persistence)).
 
 ## Related documents
 

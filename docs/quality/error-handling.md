@@ -10,7 +10,7 @@ reading_order: 7
 # Error Handling
 
 Status: **Partial — Current shared error types with a Future recovery and
-escalation design** as of 2026-11-11. The type hierarchy is source-backed (`crates/shared/src/error.rs`);
+escalation design** as of 2026-11-12. The type hierarchy is source-backed (`crates/shared/src/error.rs`);
 unless explicitly marked Current, recovery tables and escalation flows below are
 target policy rather than implemented automation.
 
@@ -33,10 +33,10 @@ Source: `SystemError` in `crates/shared/src/error.rs`.
 ```
 SystemError
  ├── Task         → DependencyFailed, Cancelled, BudgetExceeded, InvalidState,
- │                   RetryExhausted, ValidationFailed, Timeout
+ │                   RetryExhausted, ValidationFailed, Timeout, Interrupted
  ├── Agent        → SpawnFailed, MailboxFull, CapabilityViolation,
  │                   UnexpectedTermination, MailboxTimeout
- ├── Repository   → SnapshotStale, FileNotFound, InvalidPath, Io,
+ ├── Repository   → SnapshotStale, FileNotFound, InvalidPath, PathRefused, Io,
  │                   InterruptedTransaction, WriteDenied, MergeConflict,
  │                   RollbackFailed, LockPoisoned, InvalidGlobPattern,
  │                   BlobTooLarge, CorruptBlob / CorruptTree,
@@ -144,7 +144,7 @@ failed task while budget remains, and escalate to a human on exhaustion.
 
 ## CLI boundary (Current)
 
-`koteli` maps every failure to one non-success category at the presentation boundary:
+`koteli-cli` maps every failure to one non-success category at the presentation boundary:
 
 | Exit | Category | Boundary rule |
 |---:|---|---|

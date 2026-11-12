@@ -261,7 +261,7 @@ first unknown).
 
 ### Evidence
 
-- **`task.list` already carries the inputs.** Each `TaskSummary`
+- **`list_tasks` already carries the inputs.** Each `TaskSummary`
   (`crates/protocol/src/task.rs:606-637`) has its kind, state (the
   `TaskState` variant name, such as `Merged` or `RetryExhausted`), its
   parent, its plan (mode, `worker` or `coordinator`, each step's targets:
@@ -303,7 +303,7 @@ first unknown).
 
 | Option | For | Against |
 |---|---|---|
-| A. The CLI computes the statistics from `task.list`, with the computation a pure function in `koteli-protocol` | No new RPC or persisted field; the function is testable without a daemon, and the TUI and GUI can reuse it; text and JSON output like `task list` | Only what `task.list` holds: plans are missing for tasks restored after a restart, and re-plans are inferred from sub-task counts |
+| A. The CLI computes the statistics from `list_tasks`, with the computation a pure function in `koteli-protocol` | No new RPC or persisted field; the function is testable without a daemon, and the TUI and GUI can reuse it; text and JSON output like `task list` | Only what `list_tasks` holds: plans are missing for tasks restored after a restart, and re-plans are inferred from sub-task counts |
 | B. A daemon `task.stats` RPC | The daemon could add what the list lacks later | A new RPC method and client plumbing for numbers the list already carries |
 | C. The CLI reads the task record files offline | Works without a daemon | The CLI may not read the runtime store; records lack plans; a second reader of a persisted format |
 
@@ -478,7 +478,7 @@ against the stub model, and `koteli-cli task stats` counts them.
   states the root's as `Plan (by the system): <mode> (<shape>), <n> steps:
   [..]; because: <rules>; gateway (its rationale is model output): …`
   (AO2c). Clients show the same decision without the gateway's rationale
-  (AO2h): `task.list` / `task.get` carry an optional `plan` (`TaskPlan`:
+  (AO2h): `list_tasks` / `get_task` carry an optional `plan` (`TaskPlan`:
   mode, shape, steps, reasons, unresolved) read from the `PlanLog`, which
   the delegation now reads instead of emptying, so plans leave it only by
   its bound; `koteli-cli task status` prints a Plan row and the TUI and GUI
@@ -628,7 +628,7 @@ against the stub model, and `koteli-cli task stats` counts them.
   them from the same snapshot as the outcome: `Checks (run by the system):
   `UTF-8` passed, `TypeCheck` skipped (no Cargo.toml: not a Rust
   workspace)`, per sub-task when the task split. Clients read them too
-  (AO5e): `task.list` / `task.get` summaries carry optional `risk` (above
+  (AO5e): `list_tasks` / `get_task` summaries carry optional `risk` (above
   low), `verification` (the state from the task's checks), and `checks`
   (name, status, message), and `koteli-cli task status` prints a Risk,
   a Verification, and a `Check <name>` row each (messages on one line, cut
