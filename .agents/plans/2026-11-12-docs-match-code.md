@@ -1,6 +1,6 @@
 # Documents match the code
 
-Status: in progress — 2026-11-12
+Status: complete — 2026-11-12
 
 ## Goal
 
@@ -106,3 +106,17 @@ file is deleted or renamed.
   sections; plan agreed. Next: read the sampled pages (security, adaptive
   orchestration, repository, consistency, execution runtime, semantic
   indexing, compaction, web tools), then Part 1.
+- 2026-11-12 — read the implemented sections of the security, repository,
+  and consistency pages and all of semantic indexing, compaction, and web
+  tools; they held, apart from small gaps (the `bash` arguments, the
+  `empty_snapshot` method, the web cache's place, the tree-sitter C build).
+  Not read line by line: the design-record sections of those pages, the
+  adaptive orchestration page's "What exists today" (sampled for names and
+  numbers only), and the execution runtime page past its lifecycle table.
+  Found on the way: no code publishes a build or test event, so the progress
+  stream never carried "build/test results". Part 1 landed as one commit,
+  the check as a second (62 tests in its suite, 21 mutations all caught, 77
+  problems reported on the tree before), the CLI help as a third. Review
+  found three sentences of mine that overstated which commands need the
+  daemon; corrected. Open: `koteli-cli start` runs a runtime nothing can
+  reach; removing it is a CLI break for the user to decide.

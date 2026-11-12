@@ -500,9 +500,10 @@ locally and never pulls it implicitly.
 
 `koteli-cli chat` and `koteli-cli start` build a runtime of their own: they
 convert their flags to `DaemonConfigOverrides` and call the same application
-resolver/bootstrap. Every other `koteli-cli` command talks to the running
-daemon and takes no daemon setting. The TUI and GUI discover a running daemon
-and do not parse the daemon config file as a second source of truth.
+resolver/bootstrap. No other `koteli-cli` command takes a daemon setting:
+they talk to the running daemon or, like `config` and `task cost`, read
+local files. The TUI and GUI discover a running daemon and do not parse the
+daemon config file as a second source of truth.
 
 ## Related documents
 
