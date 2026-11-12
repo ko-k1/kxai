@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-11-11
+last_updated: 2026-11-12
 ---
 
 # Project Tasks
@@ -18,13 +18,41 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-016 State outside the repository
+
+#### T-109: I-016 S2 — the store and the web cache move out of the repository
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: infrastructure/application/docs
+- **Desc**: the daemon's task repository and chat turns keep blobs, trees, snapshots, and `commits.jsonl` under `~/.koteli/runtime/<project-hash>/store/`, and the web cache beside it; a runtime without a home uses a temporary directory; commit staging stays in the project while a commit runs and is removed after; recovery reads the old layout too; migration guide.
+
+#### T-110: I-016 S3 — the endpoint record moves out of the repository
+- **Status**: ⏳ pending | **Priority**: high | **Area**: shared/client/kotelid/docs
+- **Desc**: `kotelid` writes its endpoint record under the home's runtime directory for its project; clients look there for the start directory and each parent; the project `.koteli/daemon.json` is read for one release and no longer written.
+
+#### T-111: I-016 S4 — `/init` writes only what a project can set
+- **Status**: ⏳ pending | **Priority**: medium | **Area**: infrastructure/tui/docs
+- **Desc**: the project template holds only the keys the project level applies; no project `agents.toml`; the root `.agentignore` stays.
+
+#### T-112: I-016 S5 — an instruction file that `/init` writes and a turn loads
+- **Status**: ⏳ pending | **Priority**: medium | **Area**: application/infrastructure/tui/docs
+- **Desc**: a daemon turn receives the project's `AGENTS.md` as bounded context labelled as untrusted data; `/init` writes a starting file when none exists.
+
+#### T-113: I-016 S6 — design a committed `.koteli/` with a trust step
+- **Status**: ⏳ pending | **Priority**: medium | **Area**: docs
+- **Desc**: design only: which keys a project file may set, the trust step, the personal override file, what stays ignored; the build needs its own approval (security boundary).
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-016 State outside the repository (active)
+
+#### T-108: I-016 S1 — design state outside the repository
+- **Status**: ✅ done | **Priority**: high | **Area**: docs
+- **Desc**: in the configuration page, design where koteli keeps state and what a repository's `.koteli/` holds: today's behaviour with code citations and the live run, what other harnesses do, options, the recommended shape per slice, constraints, unknowns, decisions.
+- **Acceptance passed** (2026-11-12): the [design](../docs/architecture/configuration.md#state-outside-the-repository-design) holds the evidence with code citations, the comparison of five harnesses, four options, the recommended shape for S2 to S6, constraints, unknowns, and the accepted decisions.
+  Seen live: on a scratch project and scratch home, one `koteli-cli ask --yes "say hello"` turn created `.koteli/store/trees` and `.koteli/store/blobs` in a project that never ran `/init`; `koteli-cli chat` did the same in a second directory.
 
 ### I-015 Statistics over recorded tasks (closed 2026-11-11, feedback: closed by the user)
 

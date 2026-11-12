@@ -1,0 +1,82 @@
+# State outside the repository (I-016)
+
+Status: in progress — 2026-11-12
+
+## Goal
+
+Working in a repository leaves no koteli state in it: the store, the web
+cache, and the daemon's endpoint record live under
+`~/.koteli/runtime/<project-hash>/`, a repository's `.koteli/` holds only
+configuration that `/init` wrote, and `/init` also writes an instruction file
+a turn loads. Design:
+[state outside the repository](../../docs/architecture/configuration.md#state-outside-the-repository-design).
+
+## Scope
+
+- In: the six slices of I-016 in [`dev/now.md`](../../dev/now.md).
+- Out: building a committed `.koteli/` (S6 is design only); moving the
+  commit staging directory; what a snapshot copies; store retention; a purge
+  command.
+
+## Changes
+
+S2, the store and the web cache:
+
+| File | Change and why |
+|---|---|
+| `crates/infrastructure/src/repository/filesystem/mod.rs` | a constructor that takes the store's data directory; `try_create` keeps the layout beside the files for tools and tests |
+| `crates/infrastructure/src/repository/filesystem/implementation.rs`, `store/snapshot.rs` | after a commit, rollback, or snapshot apply removes its staging directory, remove the `.koteli` directories left empty |
+| `crates/infrastructure/src/repository/filesystem/recovery.rs` | read `commits.jsonl` from the given data directory, then from the old one |
+| `crates/infrastructure/src/tools/web/cache.rs` | the daemon cache directory is given, not derived from the project |
+| `crates/application/src/daemon/bootstrap.rs`, `daemon/chat.rs`, `chat_tools/mod.rs` | choose the state root (the home, or a temporary directory without one) and hand each repository its store directory |
+| `docs/` (configuration, self-contained, repository model, web tools, README), `dev/gaps.md`, `CHANGELOG.md`, a new `docs/migrations/` guide | describe the new locations and what happens to an old store |
+
+S3 to S6: planned when their turn comes, in this file's progress log.
+
+## Behavior and compatibility
+
+- A chat turn or task no longer creates `.koteli/store/` in the project.
+  During a commit `.koteli/store/transactions/<id>` exists and is removed
+  with its empty parents when the commit ends.
+- An existing `.koteli/store/` is left as it is and no longer written,
+  except for staging. An interrupted commit in it is still recovered.
+- Snapshot ids from before a restart were already unusable after it, so no
+  data is migrated.
+- No wire change in S2. S3 changes where the endpoint record is written.
+
+## Tests
+
+| Behavior (observable outcome) | Boundary | Success / failure check |
+|---|---|---|
+| a repository given a store directory writes blobs, trees, and commits there | unit | objects exist under the given directory / none under `<root>/.koteli/store` |
+| after a commit the project holds no `.koteli` | unit | directory absent after commit, rollback, and a failed commit |
+| a project that has a `.koteli` with other files keeps it | unit | `koteli.toml` survives a commit |
+| an interrupted commit is recovered with the store elsewhere, and one from the old layout too | unit | the recovery fixtures, both layouts |
+| the daemon keeps the project clean | integration (daemon bootstrap with an execution home) | project directory listing before and after a turn |
+| the same, live | runtime | scratch daemon, `koteli-cli ask`, `koteli-cli chat` |
+
+## Verification
+
+Focused `cargo test -p koteli-infrastructure` and `-p koteli-application`,
+the live run on a scratch project and scratch home, then the full gate.
+
+## Risks and rollback
+
+- A missed caller keeps writing a store into the project: the live run and
+  the bootstrap test list the project directory.
+- Removing empty directories must never remove a directory with content:
+  only `remove_dir` (which refuses a non-empty one) is used.
+- Rollback: revert the commits; stores written under the home stay there,
+  harmless.
+
+## Approvals needed
+
+Given 2026-11-12 ("confirm, cleanup with feat."): the persisted location
+changes of S2 and S3 and their migration guide. Still to ask: building S6
+(security boundary), and any other break found on the way.
+
+## Progress log
+
+- 2026-11-12 — Initiative recorded, S1 design written. The user's "with
+  feat" is read as: the instruction-file feature (S5) belongs to this work;
+  a committed `.koteli/` (S6) stays design-first. Next: S2.
