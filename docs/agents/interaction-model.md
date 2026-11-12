@@ -186,7 +186,9 @@ then one stderr line per task the turn delegated (`task <id> <state>:
 object (`session`, `reply`, `status`, `denied`, `tasks` — the session's
 task summaries — and `error` when the turn failed). The turn runs with
 `--profile` (default `build`), which must grant write and bash for the turn
-to delegate. Without `--yes` every confirmation, delegation included, is
+to delegate. The seeded `build` profile names a hosted provider, so a fresh
+install needs that provider's key, or `provider = "mock"` in
+`~/.koteli/agents.toml`, before `ask` answers. Without `--yes` every confirmation, delegation included, is
 denied and listed. `--timeout` and Ctrl+C cancel the turn in the daemon,
 which cancels the task the turn was waiting on (and its split children), as
 an interrupt in the TUI does. Exit status: 0 when the turn

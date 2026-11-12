@@ -29,7 +29,9 @@ built-in defaults
 
 Configuration lives in a directory named `.koteli`, in exactly two places: the
 user's home directory and the project root. Home holds defaults; the project
-overrides them. Nothing else is consulted.
+overrides them. Nothing else is consulted. This is the layout other agent
+harnesses use: `~/.koteli` is always loaded, and a repository has
+configuration of its own only after the TUI's `/init` creates it.
 
 The two levels do not both apply to the same process. The daemon is a
 user-level process that happens to be launched from some directory, so it reads
@@ -73,7 +75,11 @@ configuration, and returns an immutable `ResolvedDaemonConfig`.
 Starting a daemon in a directory never creates a `.koteli` in it. The template
 files, the store, and the project `daemon.json` appear only once the project
 has a `.koteli` of its own — written by the TUI's `/init` — or once real
-state has to be stored. The daemon never writes templates into a project, not
+state has to be stored. State is stored early: the first chat turn in a
+directory that may write files, through `kotelid` or `koteli-cli chat`,
+writes its snapshot to `.koteli/store/`, even when it changes no file. A repository can
+therefore hold a `.koteli` with a store and no configuration; only `/init`
+adds configuration. The daemon never writes templates into a project, not
 even one that already has a `.koteli`; `/init` is the only thing that does,
 and it writes the same files the user level gets. A daemon in a project without one is
 still discoverable through `~/.koteli/daemon.json`, which carries its project

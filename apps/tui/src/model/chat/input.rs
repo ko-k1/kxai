@@ -135,7 +135,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/model", "Show project info"),
     slash_command("/theme", "List, select, or create a color theme"),
     slash_command("/session", "Open session picker"),
-    slash_command("/init", "Create ./koteli/ project config"),
+    slash_command("/init", "Create .koteli/ project config"),
 ];
 
 pub fn matching_slash_commands(input: &str) -> impl Iterator<Item = &'static SlashCommand> + '_ {
@@ -802,6 +802,22 @@ mod tests {
             SLASH_COMMANDS
                 .iter()
                 .any(|command| command.name == "/details")
+        );
+    }
+
+    #[test]
+    fn init_help_names_the_directory_it_creates() {
+        let init = SLASH_COMMANDS
+            .iter()
+            .find(|command| command.name == "/init")
+            .expect("/init is in the command list");
+
+        // WHY: `/init` writes `.koteli/`; the help once said `./koteli/`,
+        // a directory nothing reads.
+        assert!(
+            init.description.contains(" .koteli/ "),
+            "{}",
+            init.description
         );
     }
 
