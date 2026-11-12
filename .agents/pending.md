@@ -7,4 +7,5 @@ Instruction changes agents proposed through [improve-agents](skills/improve-agen
 - Reject: `loop.py reject <id>` drops it.
 
 <!-- pending:start -->
+- P20: AGENTS.md: in the first paragraph replace "Project state lives in `.koteli/`." with "State lives in the project `.koteli/` and in `~/.koteli/` (the daemon configuration and what it keeps per project between runs)." Reason: the daemon reads its configuration from `~/.koteli` only and keeps events, task records, and checkpoints under `~/.koteli/runtime/`, so the present sentence sends a reader to the wrong directory.
 <!-- pending:end -->
