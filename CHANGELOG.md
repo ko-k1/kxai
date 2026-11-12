@@ -24,6 +24,8 @@
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **`koteli-cli --help` names every `task` and `agent` subcommand**: the two summaries left out
+  `cost`, `stats`, and `steer`.
 - **Pages that described an earlier koteli** (`docs/`, `README.md`, `dev/gaps.md`): the pages were
   read against the code and corrected; no behavior changed. The architecture page, glossary,
   roadmap, and README no longer call the event journal and task state volatile, say no sandbox

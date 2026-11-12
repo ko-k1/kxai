@@ -26,10 +26,10 @@ pub struct Cli {
 
 #[derive(clap::Subcommand)]
 pub enum Command {
-    /// Watch and control agent-created tasks (list, status, cancel, retry)
+    /// Watch and control agent-created tasks (list, status, cost, stats, cancel, retry)
     Task(commands::task::TaskCommand),
 
-    /// Manage agents (list, inspect, kill)
+    /// Manage agents (list, inspect, kill, steer)
     Agent(commands::agent::AgentCommand),
 
     /// Interactive chat with conversational agent (default)
