@@ -73,7 +73,7 @@ running daemon take no daemon setting.
   project already has a `.koteli`.
 - `.koteli/store/` is the optional content-addressed filesystem repository; its
   directories appear with the first blob, tree, or commit, which the first
-  chat turn in a directory writes. It is state, not configuration: `/init`
+  chat turn that may write files in a directory writes. It is state, not configuration: `/init`
   is what gives a project configuration
   ([configuration levels](../architecture/configuration.md#configuration-levels)).
 - `~/.koteli/session/` contains versioned TUI session state, which follows the

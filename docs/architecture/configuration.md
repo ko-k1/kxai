@@ -76,8 +76,8 @@ Starting a daemon in a directory never creates a `.koteli` in it. The template
 files, the store, and the project `daemon.json` appear only once the project
 has a `.koteli` of its own — written by the TUI's `/init` — or once real
 state has to be stored. State is stored early: the first chat turn in a
-directory, through `kotelid` or `koteli-cli chat`, writes its snapshot to
-`.koteli/store/`, even when the turn changes no file. A repository can
+directory that may write files, through `kotelid` or `koteli-cli chat`,
+writes its snapshot to `.koteli/store/`, even when it changes no file. A repository can
 therefore hold a `.koteli` with a store and no configuration; only `/init`
 adds configuration. The daemon never writes templates into a project, not
 even one that already has a `.koteli`; `/init` is the only thing that does,

@@ -57,8 +57,8 @@ Configuration works as in other agent harnesses. `~/.koteli/` is the user level 
 is always loaded: `koteli.toml`, `agents.toml`, prompts, and the TUI's settings and
 sessions. A repository gets a `.koteli/` configuration of its own only when you run
 `/init` in the TUI, and it then states that project's differences. State is separate
-from configuration: the first chat turn in a directory creates `.koteli/store/`
-there (content-addressed repository data) without `/init`, and the daemon keeps its
+from configuration: the first chat turn that may write files creates `.koteli/store/`
+in its directory (content-addressed repository data) without `/init`, and the daemon keeps its
 per-project runtime files under `~/.koteli/runtime/`. See
 [Configuration](docs/architecture/configuration.md#configuration-levels) and
 [Self-Contained](docs/operations/self-contained.md#local-state).

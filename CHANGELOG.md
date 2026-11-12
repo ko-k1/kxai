@@ -26,8 +26,8 @@
 ### Fixed
 - **The TUI's `/init` help names `.koteli/`**: the command list said `/init` creates `./koteli/`.
   The README and the configuration page now state the two levels as they work: `~/.koteli/` is
-  always loaded, `/init` gives a repository configuration of its own, and the first chat turn in
-  a directory creates `.koteli/store/` there with or without `/init`.
+  always loaded, `/init` gives a repository configuration of its own, and the first chat turn
+  that may write files creates `.koteli/store/` in its directory, with or without `/init`.
 - **`koteli-cli --help` names every `task` and `agent` subcommand**: the two summaries left out
   `cost`, `stats`, and `steer`.
 - **Pages that described an earlier koteli** (`docs/`, `README.md`, `dev/gaps.md`): the pages were
