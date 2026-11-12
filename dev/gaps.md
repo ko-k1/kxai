@@ -1,7 +1,7 @@
 ---
 title: Implementation Gaps
 subtitle: What the docs describe vs. what actually exists
-last_updated: 2026-11-12
+last_updated: 2026-11-13
 ---
 
 # Implementation Gaps
@@ -48,7 +48,7 @@ Pages: [Agent Model](../docs/agents/agent-model.md)
 | Reviewer / Planner / Tester agents | ⚪ Design | Reviewer and Planner role values exist, but no dedicated production behaviors do; Tester is not a role. |
 | Agent lifecycle FSM (9 states) | 🟡 Partial | `AgentState` names nine states and validates the moves between them in the core model, but runtime execution is governed by `TaskState` and does not drive the full agent FSM. `AgentState` is deprecated: `LifecycleState` (ADR-0014) supersedes it, and the runtime drives that one. |
 | Suspension mechanism | 🟡 Partial | A human can pause a code worker (`agent.steer` interrupt) and resume it; the wait is off the task deadline and bounded at 30 minutes. The runtime never suspends agents itself, and `Suspended` states stay unused. |
-| Spawn conditions (complexity, impact) | ⚪ Design | All tasks are treated equally; no complexity scoring. |
+| Spawn conditions (complexity, impact) | 🟢 Done | The [AO2 policy](../docs/core/adaptive-orchestration.md#decision-sequence) decides whether a task is split from its target count, code-graph coupling, and risk (file impact, dependencies, parallelizability). The complexity score is not an input, by the user's choice on 2026-11-13: it is built from the same inputs and picks the model tier ([model router](../docs/operations/model-router.md)). |
 
 ## Memory
 
