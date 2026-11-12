@@ -21,7 +21,7 @@ Task execution and history. Which capability to work on comes from
 ### I-016 State outside the repository
 
 #### T-110: I-016 S3 — the endpoint record moves out of the repository
-- **Status**: ⏳ pending | **Priority**: high | **Area**: shared/client/kotelid/docs
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: shared/client/kotelid/docs
 - **Desc**: `kotelid` writes its endpoint record under the home's runtime directory for its project; clients look there for the start directory and each parent; the project `.koteli/daemon.json` is read for one release and no longer written.
 
 #### T-111: I-016 S4 — `/init` writes only what a project can set
