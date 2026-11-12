@@ -105,3 +105,9 @@ changes of S2 and S3 and their migration guide. Still to ask: building S6
   discovery tests (five mutations caught) and live with two daemons. Left
   as is: the GUI's manual-connect field still suggests
   `.koteli/daemon.json`. Next: S4.
+- 2026-11-12 — S4 built: `/init` writes a project `koteli.toml` holding
+  only `allow_destructive` (the one key a client reads from a project),
+  the root `.agentignore`, and no `agents.toml` or prompts directory.
+  Verified by an infrastructure and a TUI test, each seen failing against
+  the old full template, and in the TUI through a pseudo-terminal (tmux is
+  not installed here). Next: S5, the instruction file.

@@ -20,10 +20,6 @@ Task execution and history. Which capability to work on comes from
 
 ### I-016 State outside the repository
 
-#### T-111: I-016 S4 — `/init` writes only what a project can set
-- **Status**: ⏳ pending | **Priority**: medium | **Area**: infrastructure/tui/docs
-- **Desc**: the project template holds only the keys the project level applies; no project `agents.toml`; the root `.agentignore` stays.
-
 #### T-112: I-016 S5 — an instruction file that `/init` writes and a turn loads
 - **Status**: ⏳ pending | **Priority**: medium | **Area**: application/infrastructure/tui/docs
 - **Desc**: a daemon turn receives the project's `AGENTS.md` as bounded context labelled as untrusted data; `/init` writes a starting file when none exists.
@@ -39,6 +35,12 @@ None.
 ## Completed
 
 ### I-016 State outside the repository (active)
+
+#### T-111: I-016 S4 — `/init` writes only what a project can set
+- **Status**: ✅ done | **Priority**: medium | **Area**: infrastructure/tui/docs
+- **Desc**: `generate_project_config_template` writes `PROJECT_CONFIG_TEMPLATE` (only `allow_destructive`, commented out) and the root `.agentignore`, each only when missing, and no `agents.toml` or prompts directory; the user level keeps its full templates.
+- **Acceptance passed** (2026-11-12): an infrastructure test lists `.koteli` holding only `koteli.toml` with the template's text, and keeps an existing project file; a TUI test uncomments the template and finds exactly the keys `ChatCfg` reads; both fail when `/init` writes the user-level templates again. The user template test is unchanged and passes.
+  Seen in the TUI: run in a pseudo-terminal on a scratch project and scratch home, `/init` left the project holding `a.txt`, `.agentignore`, and `.koteli/koteli.toml` with the project template, and no `agents.toml` or `prompts/`.
 
 #### T-110: I-016 S3 — the endpoint record moves out of the repository
 - **Status**: ✅ done | **Priority**: high | **Area**: shared/client/kotelid/docs

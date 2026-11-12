@@ -101,6 +101,11 @@
   files in `.koteli/store/transactions/<id>`, because they are installed by rename, and now
   removes the `.koteli` directories it leaves empty. An existing `.koteli/store/` is left as it is
   and no longer written; a commit a crash interrupted before the upgrade is still recovered.
+- **`/init` writes only what a project can set** (I-016 S4): it wrote the daemon's whole
+  `koteli.toml` template and an `agents.toml` into the project, though the daemon reads both from
+  `~/.koteli` alone and the TUI applies one key of the first. It now writes a `koteli.toml` holding
+  that key, `allow_destructive`, commented out, and the root `.agentignore`; an existing project
+  file is left as it is.
 - **A daemon's endpoint record lives under `~/.koteli/runtime/`, not in the project** (I-016 S3;
   [migration guide](docs/migrations/2026-11-state-outside-repository.md)): `kotelid` wrote
   `.koteli/daemon.json` into a project that had a `.koteli`, and otherwise only the single

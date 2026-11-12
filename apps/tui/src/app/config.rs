@@ -419,6 +419,29 @@ fn set_allow_destructive(koteli_path: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn every_key_init_writes_is_one_a_project_file_sets() {
+        // WHY: the daemon ignores a project's koteli.toml, so the chat
+        // settings below are all a project file can change. A template key
+        // outside them would look like a setting and do nothing.
+        let root = tempfile::tempdir().unwrap();
+        initialize_project_config(root.path()).unwrap();
+        let written =
+            std::fs::read_to_string(root.path().join(".koteli").join("koteli.toml")).unwrap();
+        let uncommented: String = written
+            .lines()
+            .filter_map(|line| line.strip_prefix("# "))
+            .filter(|line| line.contains(" = "))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let table: toml::value::Table = toml::from_str(&uncommented).unwrap();
+
+        let keys: Vec<&str> = table.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["allow_destructive"]);
+        let cfg: ChatCfg = toml::Value::Table(table).try_into().unwrap();
+        assert_eq!(cfg.allow_destructive, Some(false));
+    }
+
     fn test_dir(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
             "koteli-tools-{name}-{}-{}",

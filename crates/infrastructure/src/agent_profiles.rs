@@ -324,11 +324,41 @@ fn known_escalation(name: &str, escalate: &str, names: &std::collections::HashSe
     known
 }
 
-/// Generate commented-out template files in .koteli/ (koteli.toml + agents.toml + prompts dir).
-/// Each file is independently checked and only written if missing.
-/// Safe to call on every startup.
+/// The project's `koteli.toml` as `/init` writes it.
+///
+/// WHY only these keys: the daemon reads its settings from `~/.koteli` alone,
+/// so a project file holds what a client applies to the project it has open.
+/// A key here that nothing reads would look like a setting and change
+/// nothing.
+pub const PROJECT_CONFIG_TEMPLATE: &str = r#"# Project settings for koteli, applied on top of ~/.koteli/koteli.toml.
+#
+# A project states only its differences. The daemon takes its own settings
+# (provider, ports, workers, sandbox, prices, and the rest) from
+# ~/.koteli/koteli.toml and ignores this file; the keys below are the ones a
+# client applies to this project.
+
+# Skip the confirmation of edit_file, write_file, and bash in this project's
+# TUI chat (default false).
+# allow_destructive = false
+"#;
+
+/// Create the project's `.koteli/koteli.toml` and the root `.agentignore`,
+/// each only when missing.
+///
+/// WHY no `agents.toml`: the daemon reads agent profiles from `~/.koteli`
+/// only, so a project copy would be a file that configures nothing.
 pub fn generate_project_config_template(project_root: &std::path::Path) -> std::io::Result<()> {
-    generate_template_in(&config_dir::project(project_root), Some(project_root))
+    let koteli_dir = config_dir::project(project_root);
+    create_koteli_dir(&koteli_dir)?;
+    let template_path = koteli_dir.join(config_dir::CONFIG_FILE);
+    if !template_path.exists() {
+        std::fs::write(&template_path, PROJECT_CONFIG_TEMPLATE)?;
+        tracing::info!(
+            "project config written to {} — edit to customize",
+            template_path.display()
+        );
+    }
+    write_default_agentignore(project_root)
 }
 
 /// Scaffold the user's `~/.koteli` with the same commented-out templates.
@@ -339,19 +369,12 @@ pub fn generate_project_config_template(project_root: &std::path::Path) -> std::
 /// optional, and a missing home is not a reason to fail startup.
 pub fn generate_user_config_template() -> std::io::Result<()> {
     match config_dir::home() {
-        Some(dir) => generate_template_in(&dir, None),
+        Some(dir) => generate_template_in(&dir),
         None => Ok(()),
     }
 }
 
-/// Write the templates into `koteli_dir`, each only when missing.
-///
-/// `agentignore_root` is the project root that should also receive a root
-/// `.agentignore`; the user level has no workspace to ignore anything in.
-fn generate_template_in(
-    koteli_dir: &std::path::Path,
-    agentignore_root: Option<&std::path::Path>,
-) -> std::io::Result<()> {
+fn create_koteli_dir(koteli_dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(koteli_dir).map_err(|e| {
         std::io::Error::new(
             e.kind(),
@@ -361,7 +384,32 @@ fn generate_template_in(
                 e
             ),
         )
-    })?;
+    })
+}
+
+/// Write the default `.agentignore` at `project_root` unless one exists.
+fn write_default_agentignore(project_root: &std::path::Path) -> std::io::Result<()> {
+    let ignore_path = project_root.join(".agentignore");
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&ignore_path)
+    {
+        Ok(mut file) => {
+            use std::io::Write;
+            file.write_all(crate::tools::DEFAULT_AGENTIGNORE.as_bytes())?;
+            file.sync_all()
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Write the user level's templates into `koteli_dir`, each only when
+/// missing: the daemon's `koteli.toml`, `agents.toml`, and the prompts
+/// directory. The user level has no workspace, so no `.agentignore`.
+fn generate_template_in(koteli_dir: &std::path::Path) -> std::io::Result<()> {
+    create_koteli_dir(koteli_dir)?;
 
     let template_path = koteli_dir.join(config_dir::CONFIG_FILE);
     if !template_path.exists() {
@@ -447,23 +495,6 @@ auto_compact_threshold = 80
                 template_path.display()
             ),
             Err(e) => tracing::error!("failed to write config template: {e}"),
-        }
-    }
-
-    if let Some(project_root) = agentignore_root {
-        let ignore_path = project_root.join(".agentignore");
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&ignore_path)
-        {
-            Ok(mut file) => {
-                use std::io::Write;
-                file.write_all(crate::tools::DEFAULT_AGENTIGNORE.as_bytes())?;
-                file.sync_all()?;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
         }
     }
 
@@ -737,7 +768,7 @@ prompt = { file = "../../../secret.txt" }
         let root = tempfile::tempdir().unwrap();
         let koteli_dir = root.path().join(config_dir::DIR_NAME);
 
-        generate_template_in(&koteli_dir, None).unwrap();
+        generate_template_in(&koteli_dir).unwrap();
 
         assert!(koteli_dir.join(config_dir::CONFIG_FILE).is_file());
         assert!(koteli_dir.join(AGENTS_FILE).is_file());
@@ -745,6 +776,51 @@ prompt = { file = "../../../secret.txt" }
         // The user level has no workspace, so there is nothing to ignore in.
         assert!(!root.path().join(".agentignore").exists());
         assert!(!koteli_dir.join(".agentignore").exists());
+    }
+
+    #[test]
+    fn project_template_writes_project_settings_and_no_daemon_files() {
+        let root = tempfile::tempdir().unwrap();
+
+        generate_project_config_template(root.path()).unwrap();
+
+        let koteli_dir = root.path().join(config_dir::DIR_NAME);
+        let mut names: Vec<String> = std::fs::read_dir(&koteli_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [config_dir::CONFIG_FILE],
+            "no agents.toml, no prompts"
+        );
+        let written = std::fs::read_to_string(koteli_dir.join(config_dir::CONFIG_FILE)).unwrap();
+        assert_eq!(written, PROJECT_CONFIG_TEMPLATE);
+        assert!(written.parse::<toml::Table>().is_ok());
+        assert!(
+            !written.contains("llm_provider"),
+            "a daemon key would set nothing here"
+        );
+    }
+
+    #[test]
+    fn project_template_keeps_an_existing_project_file() {
+        let root = tempfile::tempdir().unwrap();
+        let koteli_dir = root.path().join(config_dir::DIR_NAME);
+        std::fs::create_dir_all(&koteli_dir).unwrap();
+        std::fs::write(
+            koteli_dir.join(config_dir::CONFIG_FILE),
+            "allow_destructive = true\n",
+        )
+        .unwrap();
+
+        generate_project_config_template(root.path()).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(koteli_dir.join(config_dir::CONFIG_FILE)).unwrap(),
+            "allow_destructive = true\n"
+        );
     }
 
     #[test]

@@ -45,8 +45,8 @@ The layout is the same on every platform — `~/.koteli` on Linux and macOS,
 variables are not read, so there is one path to document and one place to look
 when a setting does not take effect.
 
-Where both levels do apply — the TUI's chat settings — `koteli.toml` merges by
-top-level key: a key the project sets wins, a key it omits keeps the user's
+Where both levels do apply — the TUI's chat settings, today the one key
+`allow_destructive` — `koteli.toml` merges by top-level key: a key the project sets wins, a key it omits keeps the user's
 value, and a project states only its differences. A table such as
 `[agent_sandbox]` is replaced whole rather than merged field by field, so a
 sandbox is never half one level's and half the other's.
@@ -80,8 +80,11 @@ temporary directory. The template files appear only once the project has a
 the commit ends, with the `.koteli` directories it leaves empty
 ([repository model](../core/repository-model.md#filesystemrepository)). The
 daemon never writes templates into a project, not
-even one that already has a `.koteli`; `/init` is the only thing that does,
-and it writes the same files the user level gets. Clients find the daemon
+even one that already has a `.koteli`; `/init` is the only thing that does.
+It writes a `.koteli/koteli.toml` holding, commented out, only the keys a
+project file sets, and the root `.agentignore`, each only when missing; it
+writes no `agents.toml`, which the daemon reads from `~/.koteli` alone
+(I-016 S4). Clients find the daemon
 through its record in `~/.koteli/runtime/<project-hash>/daemon.json`, which
 carries its project root.
 
@@ -514,8 +517,9 @@ daemon config file as a second source of truth.
 ## State outside the repository (design)
 
 **Accepted by the user 2026-11-12 (I-016 S1) for slices S2 to S5; S6 is
-designed later and needs its own acceptance. S2 and S3 are built: the store,
-the web cache, and the endpoint record are out of the repository
+designed later and needs its own acceptance. S2 to S4 are built: the store,
+the web cache, and the endpoint record are out of the repository, and `/init`
+writes only project settings
 ([configuration levels](#configuration-levels)); the evidence below is the
 state before it, kept as the design record.** The goal: working in a
 repository leaves no koteli state in it, and a repository's `.koteli/` holds
