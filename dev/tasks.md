@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-11-12
+last_updated: 2026-11-13
 ---
 
 # Project Tasks
@@ -18,7 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### I-016 State outside the repository
+None.
 
 ## Backlog
 
@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-016 State outside the repository (active)
+### I-016 State outside the repository (closed 2026-11-13, feedback: closed by the user)
 
 #### T-114: I-016 S7 — a shared `.koteli/koteli.toml` may only tighten
 - **Status**: ✅ done | **Priority**: high | **Area**: shared/infrastructure/application/tui/docs
