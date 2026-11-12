@@ -2,8 +2,11 @@
 
 A fact about a page has one owner: the page's frontmatter and its Status line.
 The index is generated from them, and dev/gaps.md is held against them, so a
-copy cannot drift without this check failing. The check decides form and
-agreement between files; whether a label is true stays with the author and the
+copy cannot drift without this check failing. The lists the code owns (RPC
+methods, routes, commands, events, config keys, errors, metrics, states,
+packages) are held against the page that documents each, so the code cannot
+gain one the page does not name. The check decides form and agreement between
+files; whether a label or a sentence is true stays with the author and the
 reviewer.
 """
 
@@ -13,6 +16,7 @@ import argparse
 import datetime as dt
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -22,6 +26,7 @@ DOCS = ROOT / "docs"
 INDEX = DOCS / "INDEX.md"
 MANIFEST = DOCS / "document-manifest.md"
 GAPS = ROOT / "dev" / "gaps.md"
+GLOSSARY = DOCS / "glossary.md"
 # WHY: script output and frozen evidence have no author to keep a skeleton.
 GENERATED = "generated"
 
@@ -54,6 +59,12 @@ RELATED_HEADING = re.compile(r"^## Related documents\s*$", re.MULTILINE)
 LINK_TARGET = re.compile(r"\]\(([^)\s#]+)(?:#[^)\s]*)?\)")
 PAGES_LINE = re.compile(r"^Pages:(.*?)(?=\n[ \t]*\n|\Z)", re.MULTILINE | re.DOTALL)
 PLACEMENT_ROW = re.compile(r"^\|\s*`([^`/]+)/`\s*\|\s*(.*?)\s*\|\s*$", re.MULTILINE)
+GLOSSARY_TAG = re.compile(r"^\*\*(.+?)\*\* " + DASH + r" \*\((.*?)\)\*", re.MULTILINE)
+# WHY: these words say how much of a thing is built, which a page's Status
+# line and dev/gaps.md own. "Legacy" and "Superseded" say what a term is.
+STATUS_WORDS = re.compile(
+    r"\b(future|current|partial|partially|experimental|planned|proposed|design|implemented)\b", re.IGNORECASE
+)
 
 
 @dataclass
@@ -377,6 +388,209 @@ def gaps_errors(pages: dict[Path, Page]) -> list[str]:
     return errors
 
 
+def glossary_errors() -> list[str]:
+    """A glossary entry defines a term; it does not say how much of the thing is built."""
+    if not GLOSSARY.is_file():
+        return []
+    return [
+        f"{display(GLOSSARY)}: the entry '{term}' carries the status tag '({tag})'; define the term and link "
+        "the page whose Status line says how much is built"
+        for term, tag in GLOSSARY_TAG.findall(read(GLOSSARY))
+        if STATUS_WORDS.search(tag)
+    ]
+
+
+@dataclass(frozen=True)
+class Surface:
+    """A list the code owns and one page documents in full.
+
+    `items` reads the list from `source`. The page names an item when `named`
+    says so; with `listed`, the page keeps a list of its own, and the two
+    lists must be equal.
+    """
+
+    what: str
+    source: str
+    owner: str
+    items: Callable[[str], list[str]]
+    named: Callable[[str, str], bool] | None = None
+    listed: Callable[[str], list[str]] | None = None
+
+
+def unique(items: list[str]) -> list[str]:
+    return list(dict.fromkeys(items))
+
+
+def rust_block(source: str, opening: str) -> str:
+    """The body of the item whose first line matches `opening`, up to its closing brace in column 0."""
+    start = re.search(opening, source, re.MULTILINE)
+    if not start:
+        return ""
+    end = source.find("\n}", start.end())
+    return source[start.end() : end if end != -1 else len(source)]
+
+
+def enum_variants(name: str) -> Callable[[str], list[str]]:
+    # WHY four spaces: rustfmt indents a variant once, and its fields twice.
+    return lambda source: re.findall(
+        r"^    ([A-Z][A-Za-z0-9]*)", rust_block(source, rf"^pub enum {name}\b[^\n]*\{{"), re.MULTILINE
+    )
+
+
+def struct_fields(name: str) -> Callable[[str], list[str]]:
+    return lambda source: re.findall(
+        r"^    (?:pub )?([a-z_][a-z0-9_]*):", rust_block(source, rf"^(?:pub )?struct {name}\b[^\n]*\{{"), re.MULTILINE
+    )
+
+
+def error_variants(source: str) -> list[str]:
+    """The variants of every error enum, except the two whose values are data, not errors."""
+    names = [name for name in re.findall(r"^pub enum (\w+)", source, re.MULTILINE) if name not in ERROR_DATA_ENUMS]
+    return unique([variant for name in names for variant in enum_variants(name)(source)])
+
+
+def help_commands(source: str) -> list[str]:
+    block = re.search(r"^Commands:\n(.*?)(?:\n\n|\Z)", source, re.MULTILINE | re.DOTALL)
+    names = re.findall(r"^  ([a-z][a-z-]*)", block.group(1), re.MULTILINE) if block else []
+    return [name for name in names if name != "help"]
+
+
+def metric_names(source: str) -> list[str]:
+    # WHY: a histogram's _bucket, _sum, and _count samples are one metric.
+    return unique([re.sub(r"_(bucket|sum|count)$", "", name) for name in re.findall(r'"(koteli_[a-z_]+)', source)])
+
+
+def packages(_: str) -> list[str]:
+    return sorted(manifest.parent.name for parent in ("crates", "apps") for manifest in ROOT.glob(f"{parent}/*/Cargo.toml"))
+
+
+def in_backticks(text: str, item: str) -> bool:
+    return f"`{item}`" in text
+
+
+def as_word(text: str, item: str) -> bool:
+    return re.search(rf"(?<![\w-]){re.escape(item)}(?![\w-])", text) is not None
+
+
+def section(text: str, heading: str) -> str:
+    """The text under `heading`, up to the next heading of any level."""
+    start = re.search(rf"^#+ {re.escape(heading)}\s*$", text, re.MULTILINE)
+    if not start:
+        return ""
+    following = re.search(r"^#+ ", text[start.end() :], re.MULTILINE)
+    return text[start.end() : start.end() + following.start() if following else len(text)]
+
+
+def method_table(text: str) -> list[str]:
+    """The names in the first column of the interaction model's method table."""
+    rows = [line for line in section(text, METHODS_HEADING).splitlines() if line.startswith("|")]
+    return unique([name for row in rows for name in re.findall(r"`([^`]+)`", row.split("|")[1])])
+
+
+def config_key_list(text: str) -> list[str]:
+    """The names in the code block that follows the configuration page's 'accepted top-level fields'."""
+    after = text.partition(CONFIG_KEYS_MARKER)[2]
+    block = re.search(r"^```[^\n]*\n(.*?)^```", after, re.MULTILINE | re.DOTALL)
+    return re.findall(r"[a-z_][a-z0-9_]*", block.group(1)) if block else []
+
+
+ERROR_DATA_ENUMS = ("BudgetKind", "ProviderErrorKind")
+METHODS_HEADING = "Supported Methods"
+CONFIG_KEYS_MARKER = "accepted top-level fields"
+SURFACES = (
+    Surface(
+        "RPC method",
+        "crates/protocol/src/method.rs",
+        "docs/agents/interaction-model.md",
+        lambda source: unique(re.findall(r'Self::\w+ => "([a-z_.]+)"', source)),
+        listed=method_table,
+    ),
+    Surface(
+        "HTTP route",
+        "apps/kotelid/src/http.rs",
+        "docs/agents/interaction-model.md",
+        lambda source: unique(re.findall(r'\.route\(\s*"(/[^"]*)"', source)),
+        in_backticks,
+    ),
+    Surface(
+        "CLI command",
+        "apps/cli/src/help_snapshot.txt",
+        "docs/agents/interaction-model.md",
+        help_commands,
+        lambda text, item: as_word(text, f"koteli-cli {item}"),
+    ),
+    Surface("event", "crates/shared/src/event.rs", "docs/core/event-system.md", enum_variants("Event"), in_backticks),
+    Surface(
+        "daemon config key",
+        "crates/application/src/daemon/config.rs",
+        "docs/architecture/configuration.md",
+        struct_fields("DaemonFileConfig"),
+        listed=config_key_list,
+    ),
+    Surface(
+        "daemon option",
+        "apps/kotelid/src/config.rs",
+        "docs/architecture/configuration.md",
+        lambda source: ["--" + name.replace("_", "-") for name in struct_fields("RawCli")(source)],
+        as_word,
+    ),
+    Surface("error variant", "crates/shared/src/error.rs", "docs/quality/error-handling.md", error_variants, as_word),
+    Surface("metric", "apps/kotelid/src/metrics.rs", "docs/operations/observability.md", metric_names, as_word),
+    Surface("task state", "crates/shared/src/task.rs", "docs/core/task-system.md", enum_variants("TaskState"), as_word),
+    Surface(
+        "lifecycle state",
+        "crates/shared/src/lifecycle.rs",
+        "docs/core/execution-runtime.md",
+        lambda source: [name.lower() for name in enum_variants("LifecycleState")(source)],
+        in_backticks,
+    ),
+    Surface(
+        "package",
+        "crates/ and apps/",
+        "docs/architecture/project-structure.md",
+        packages,
+        lambda text, item: re.search(rf"(?<![\w-]){re.escape(item)}/", text) is not None,
+    ),
+)
+
+
+def surface_errors() -> list[str]:
+    """Each list the code owns is documented in full by the page that owns its description."""
+    # WHY: the surfaces belong to the koteli workspace; a tree of pages alone has none to hold.
+    if not (ROOT / "Cargo.toml").is_file():
+        return []
+    errors: list[str] = []
+    for surface in SURFACES:
+        source = ROOT / surface.source
+        items = surface.items(read(source) if source.is_file() else "")
+        if not items:
+            # WHY: an extractor that finds nothing would pass every page; a moved or
+            # reshaped source must fail until this script is taught where to look.
+            errors.append(
+                f"scripts/check_docs.py: found no {surface.what} in {surface.source}; "
+                "it moved or changed shape, so update SURFACES"
+            )
+            continue
+        owner = ROOT / surface.owner
+        text = read(owner) if owner.is_file() else ""
+        if surface.listed is not None:
+            listed = surface.listed(text)
+            missing = [item for item in items if item not in listed]
+            errors.extend(
+                f"{surface.owner}: lists the {surface.what} `{item}`, which {surface.source} does not declare"
+                for item in listed
+                if item not in items
+            )
+        else:
+            assert surface.named is not None
+            missing = [item for item in items if not surface.named(text, item)]
+        errors.extend(
+            f"{surface.owner}: does not name the {surface.what} `{item}` that {surface.source} declares"
+            for item in missing
+        )
+    return errors
+
+
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         # WHY: Windows consoles may not encode every character of a page title.
@@ -391,6 +605,8 @@ def main() -> int:
     errors.extend(placement_errors(rows))
     errors.extend(index_errors(pages, rows, write=args.write_index))
     errors.extend(gaps_errors(pages))
+    errors.extend(glossary_errors())
+    errors.extend(surface_errors())
 
     if errors:
         print("\n".join(errors), file=sys.stderr)

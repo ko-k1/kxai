@@ -85,6 +85,15 @@
   `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
+- **The docs check holds the code's lists against their pages** (`scripts/check_docs.py`;
+  [code surfaces](docs/document-manifest.md#code-surfaces)): the gate now fails when the code
+  declares an RPC method, HTTP route, `koteli-cli` command, `Event` variant, daemon config key or
+  option, error variant, metric, task or lifecycle state, or package that the page documenting
+  that list does not name. The method table and the config key list are held both ways, so a name
+  the code no longer has fails too. A change that adds one of these names must name it in its
+  page. The check also rejects a `(Future)`-style status tag in a glossary entry: an entry defines
+  a term and links the page whose `Status` line says how much is built. On the tree before this
+  change the new rules report 77 problems.
 - **Documents have one owner per fact, and the gate checks it** (`scripts/check_docs.py`, a new gate
   and CI step; [document manifest](docs/document-manifest.md#one-owner-per-fact)): every page's
   `Status` line now reads `**<label> — <detail>** as of <date>` with the label first and one of

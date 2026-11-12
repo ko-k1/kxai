@@ -46,9 +46,12 @@ owner and does not restate it.
 | Which product phase is done | the [roadmap](vision/roadmap.md) |
 | The list of pages | [`INDEX.md`](INDEX.md), generated from the pages |
 | Build and test results | the gate's output; a page records them only as dated release evidence |
+| The names the code declares (methods, routes, commands, events, config keys, errors, metrics, states, packages) | the code; one page documents each list and names every item ([code surfaces](#code-surfaces)) |
 
 A `Status` paragraph speaks for its own page only. It does not list what is
-built or unbuilt in other pages; it links them.
+built or unbuilt in other pages; it links them. The [glossary](glossary.md)
+defines terms and reports no status: an entry carries no `(Future)`-style
+tag and links the page whose `Status` line says how much is built.
 
 ## One-file rule
 
@@ -113,10 +116,33 @@ part of the [skeleton](#required-skeleton), when a `Status` line does not
 start with one of the four labels or has no date, when a `related` path is
 not a file, when a directory under `docs/` is missing from the
 [placement table](#where-a-document-lives), when the index differs from the
-pages, or when a [`dev/gaps.md`](../dev/gaps.md) section breaks the two-way
-rule under [status labels](#status-labels). It cannot tell whether a label or
-a ledger row is true: that is checked by the author against the code and by
-the reviewer.
+pages, when a [`dev/gaps.md`](../dev/gaps.md) section breaks the two-way
+rule under [status labels](#status-labels), when a glossary entry carries a
+status tag, or when a [code surface](#code-surfaces) and its page disagree.
+It cannot tell whether a label, a ledger row, or a sentence is true: that is
+checked by the author against the code and by the reviewer.
+
+## Code surfaces
+
+Some lists are declared in the code and described in one page. When the code
+gains a name, the page must name it in the same change, or the check fails:
+
+| List | Page that names every item |
+|------|----------------------------|
+| RPC methods, HTTP routes, `koteli-cli` commands | [interaction model](agents/interaction-model.md) |
+| `Event` variants | [event system](core/event-system.md) |
+| Daemon config keys, `kotelid` options | [configuration](architecture/configuration.md) |
+| Error variants | [error handling](quality/error-handling.md) |
+| Metrics | [observability](operations/observability.md) |
+| Task states | [task system](core/task-system.md) |
+| Lifecycle states | [execution runtime](core/execution-runtime.md) |
+| Packages under `crates/` and `apps/` | [project structure](architecture/project-structure.md) |
+
+The method table and the list of config keys are held both ways: a name the
+code no longer declares fails too. `SURFACES` in `scripts/check_docs.py`
+says where each list is read from; when a source file moves or changes
+shape the check fails until that entry is updated. The check proves a name
+is present, not that what the page says about it is right.
 
 ## Section checklist per kind
 
