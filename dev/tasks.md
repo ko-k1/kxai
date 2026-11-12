@@ -18,15 +18,20 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-115: I-017 S1 — design recovery for commits staged outside the project root
-- **Status**: pending | **Priority**: high | **Area**: docs
-- **Desc**: design only, in the [repository model](../docs/core/repository-model.md): every daemon caller that commits under a root other than the project root (chat turns rooted in a subdirectory, chat undo) with the store each uses and what start-up recovery reads; options; constraints; unknowns; a recommended build slice with observable acceptance; the Rollback and Tree store gaps rows.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-017 Recovery of commits staged outside the project root (active)
+
+#### T-115: I-017 S1 — design recovery for commits staged outside the project root
+- **Status**: ✅ done | **Priority**: high | **Area**: docs
+- **Desc**: design only, in the [repository model](../docs/core/repository-model.md): every daemon caller that commits under a root other than the project root (chat turns rooted in a subdirectory, chat undo) with the store each uses and what start-up recovery reads; options; constraints; unknowns; a recommended build slice with observable acceptance; the Rollback and Tree store gaps rows.
+- **Acceptance passed** (2026-11-13): the [design](../docs/core/repository-model.md#commits-staged-outside-the-project-root-design) holds the evidence with code citations and a live run (a scratch daemon started past residue under `sub/`; a turn from `sub/` refused with `InterruptedTransaction` while one from the root answered; `git status` listed the residue), four options, a recommended shape (A: every daemon repository stages at the project root and records in the project's store; manifest version 1 unchanged), a first build slice with observable acceptance, constraints, unknowns, and four decisions to accept. No code.
 
 ### I-016 State outside the repository (closed 2026-11-13, feedback: closed by the user)
 
