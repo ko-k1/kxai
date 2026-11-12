@@ -30,6 +30,11 @@ mod tests;
 
 pub struct FilesystemRepository {
     base_path: PathBuf,
+    /// Where commits and rollbacks stage: `base_path` or a directory that
+    /// holds it ([`Self::with_staging_root`]).
+    staging_root: PathBuf,
+    /// `base_path` relative to `staging_root`; empty when they are the same.
+    staging_prefix: PathBuf,
     paths: ProjectPathResolver,
     proposals: Mutex<HashMap<ProposalId, koteli_shared::event::ChangeProposal>>,
     snapshots: Mutex<HashMap<SnapshotId, koteli_shared::event::RepoSnapshot>>,
@@ -71,6 +76,8 @@ impl FilesystemRepository {
         Self::ensure_no_interrupted_transactions(&base_path)?;
 
         Ok(Self {
+            staging_root: base_path.clone(),
+            staging_prefix: PathBuf::new(),
             base_path,
             paths,
             proposals: Mutex::new(HashMap::new()),
@@ -113,6 +120,40 @@ impl FilesystemRepository {
             base_path.join(LOCAL_STORE_DIR).join(COMMIT_LOG_FILE),
         ];
         recovery::recover_interrupted(base_path, &commit_logs).await
+    }
+
+    /// Stage commits and rollbacks under `staging_root`, a directory that
+    /// holds this repository's root, instead of under the root itself.
+    ///
+    /// WHY: recovery at daemon start looks at one directory, the project
+    /// root. A repository rooted in a subdirectory (a chat turn started
+    /// there) stages where that recovery finds it, and its manifest names
+    /// each path relative to `staging_root`, as recovery resolves them.
+    ///
+    /// Refuses a `staging_root` that does not hold the root, one on another
+    /// filesystem (Unix; a staged file installs by `rename`), and one whose
+    /// staging directory holds an interrupted transaction.
+    pub fn with_staging_root(mut self, staging_root: &Path) -> Result<Self, RepoError> {
+        let staging_root = ProjectPathResolver::new(staging_root)
+            .map_err(RepoError::from)?
+            .root()
+            .to_path_buf();
+        let prefix = self
+            .base_path
+            .strip_prefix(&staging_root)
+            .map_err(|_| RepoError::InvalidPath {
+                path: self.base_path.clone(),
+                reason: format!(
+                    "the repository root is not inside the staging root {}",
+                    staging_root.display()
+                ),
+            })?
+            .to_path_buf();
+        ensure_same_filesystem(&self.base_path, &staging_root)?;
+        Self::ensure_no_interrupted_transactions(&staging_root)?;
+        self.staging_root = staging_root;
+        self.staging_prefix = prefix;
+        Ok(self)
     }
 
     fn ensure_no_interrupted_transactions(base_path: &Path) -> Result<(), RepoError> {
@@ -239,4 +280,36 @@ impl FilesystemRepository {
 
         Self::try_new(base_path, ss, ts, cs)
     }
+}
+
+/// Refuse a repository root on another filesystem than its staging root.
+///
+/// WHY: a commit installs each staged file by `rename`, which cannot cross
+/// filesystems; refusing at open stages nothing it could not install.
+#[cfg(unix)]
+fn ensure_same_filesystem(base_path: &Path, staging_root: &Path) -> Result<(), RepoError> {
+    use std::os::unix::fs::MetadataExt;
+    let device = |path: &Path| {
+        std::fs::metadata(path)
+            .map(|metadata| metadata.dev())
+            .map_err(|error| io_error("inspecting repository filesystem", path, error))
+    };
+    if device(base_path)? == device(staging_root)? {
+        return Ok(());
+    }
+    Err(RepoError::InvalidPath {
+        path: base_path.to_path_buf(),
+        reason: format!(
+            "the repository root is on another filesystem than the staging root {}; a commit could not install its files there",
+            staging_root.display()
+        ),
+    })
+}
+
+/// WHY no check off Unix: the standard library exposes no volume identity
+/// there. A cross-volume install fails its `rename`, and the commit restores
+/// its backups as on any failed install.
+#[cfg(not(unix))]
+fn ensure_same_filesystem(_base_path: &Path, _staging_root: &Path) -> Result<(), RepoError> {
+    Ok(())
 }
