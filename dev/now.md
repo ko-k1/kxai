@@ -27,7 +27,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Dependencies**: none.
 - **Verification**: unit tests per slice, each seen failing first; a live run on a scratch project and scratch home per slice; the full gate.
 - **Feedback checkpoint**: after S2 (the first slice a user can see), and after S6's design.
-- **Feedback**: 2026-11-12, after S2 merged (#233): "approve". S3 to S5 built; S6's design awaits the user's three decisions.
+- **Feedback**: 2026-11-12, after S2 merged (#233): "approve". 2026-11-13, after S3 to S6 merged (#234): "approve", read as accepting S6's recommended shape (option B, `.koteli/.gitignore`, approvals in `koteli.local.toml`); S7 builds it. The exit criteria are evidenced; the Initiative closes on the user's word.
 - **Exit criteria**: on a scratch daemon and a scratch home, a chat turn and a delegated task that change files leave nothing in the project but those files; `.koteli/` appears only after `/init` and holds only configuration and the instruction file's pointer; a second client finds the daemon without a project `daemon.json`; an existing `.koteli/store/` with an interrupted commit is still recovered; pages and ledger updated; feedback recorded.
 - **Plan**: [`.agents/plans/2026-11-12-state-outside-repo.md`](../.agents/plans/2026-11-12-state-outside-repo.md)
 
@@ -41,6 +41,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S4 | `/init` writes a `koteli.toml` holding only the keys a project can set, no `agents.toml`, and the `.agentignore`; tests assert the files and that every key in the template is one the project level applies. Seen in the TUI. | T-111 | done |
 | S5 | `/init` writes `AGENTS.md` when the project has none; a daemon turn rooted in a project with an `AGENTS.md` receives it as bounded, untrusted-labelled context; tests cover present, absent, oversized, and a link out of the project. Seen live: the turn's request holds the file's text. | T-112 | done |
 | S6 | The configuration page holds the design for a committed `.koteli/`: which keys a project file may set, the trust step, the personal override file, and what stays ignored; options, constraints, unknowns, and the decisions to accept. No code. | T-113 | done |
+| S7 | Build S6's accepted shape: the shared `.koteli/koteli.toml` may only tighten (a relaxing value is ignored with a notice), "allow for this directory" writes the personal `koteli.local.toml`, and `/init` writes `.koteli/.gitignore`; table-driven tests over the three levels; seen in the TUI. | T-114 | done |
 
 ## Last closed
 

@@ -46,10 +46,18 @@ variables are not read, so there is one path to document and one place to look
 when a setting does not take effect.
 
 Where both levels do apply — the TUI's chat settings, today the one key
-`allow_destructive` — `koteli.toml` merges by top-level key: a key the project sets wins, a key it omits keeps the user's
-value, and a project states only its differences. A table such as
-`[agent_sandbox]` is replaced whole rather than merged field by field, so a
-sandbox is never half one level's and half the other's.
+`allow_destructive` — the files apply in this order, each over the one
+before: `~/.koteli/koteli.toml`, the project's shared `.koteli/koteli.toml`,
+and the project's personal `.koteli/koteli.local.toml`. A project states
+only its differences. The shared file may tighten but never relax: its
+`allow_destructive = false` applies, its `allow_destructive = true` is
+ignored, and the TUI says so when a chat starts, naming the file, because a
+cloned repository brings that file. Relaxing is the user's own choice, at
+the user level or in the personal file
+([committed project configuration](#committed-project-configuration-design)).
+Files merge by top-level key, so a table such as `[agent_sandbox]` is
+replaced whole rather than merged field by field, and a sandbox is never
+half one level's and half the other's.
 
 Configuration layers; runtime state does not, and it is kept out of the
 project. What `kotelid` keeps for a project (the store, the web cache,
@@ -81,16 +89,17 @@ the commit ends, with the `.koteli` directories it leaves empty
 ([repository model](../core/repository-model.md#filesystemrepository)). The
 daemon never writes templates into a project, not
 even one that already has a `.koteli`; `/init` is the only thing that does.
-One other path writes a project `.koteli`: answering a TUI confirmation with
-"allow for this directory" saves `allow_destructive = true` into the
-project's `.koteli/koteli.toml`, creating it when absent
-([committed project configuration](#committed-project-configuration-design)).
 It writes a `.koteli/koteli.toml` holding, commented out, only the keys a
-project file sets, the root `.agentignore`, and a starting root `AGENTS.md`
+project file sets, a `.koteli/.gitignore`, the root `.agentignore`, and a
+starting root `AGENTS.md`
 ([project instructions](../agents/conversational-agent.md#project-instructions)),
-each only when missing; it
-writes no `agents.toml`, which the daemon reads from `~/.koteli` alone
-(I-016 S4). Clients find the daemon
+each only when missing; it writes no `agents.toml`, which the daemon reads
+from `~/.koteli` alone (I-016 S4). One other path writes a project `.koteli`:
+answering a TUI confirmation with "allow for this directory" saves
+`allow_destructive = true` into the personal `.koteli/koteli.local.toml`,
+and writes the `.gitignore` when the directory has none
+([committed project configuration](#committed-project-configuration-design)).
+Clients find the daemon
 through its record in `~/.koteli/runtime/<project-hash>/daemon.json`, which
 carries its project root.
 
@@ -664,7 +673,10 @@ put only shareable configuration in the repository.
 
 ## Committed project configuration (design)
 
-**Proposed 2026-11-12 (I-016 S6); not accepted, nothing built.** With the
+**Accepted by the user 2026-11-13 with the recommended shape, and built
+(I-016 S7), except `koteli-cli config show` naming each key's source, which
+changes the command's output and is left open. The evidence below is the
+state before it, kept as the design record.** With the
 store, the web cache, and the endpoint record out of the project, a
 repository's `.koteli/` holds only configuration, so a team could share it
 through git. This section designs what that takes.

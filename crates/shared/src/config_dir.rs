@@ -19,6 +19,11 @@ pub const DIR_NAME: &str = ".koteli";
 /// The main configuration file inside [`DIR_NAME`].
 pub const CONFIG_FILE: &str = "koteli.toml";
 
+/// A user's own settings for one project, inside the project's
+/// [`DIR_NAME`]. It wins over the shared [`CONFIG_FILE`] there and is kept
+/// out of version control.
+pub const LOCAL_CONFIG_FILE: &str = "koteli.local.toml";
+
 /// Environment overrides read from [`DIR_NAME`].
 pub const ENV_FILE: &str = ".env";
 

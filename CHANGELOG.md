@@ -91,6 +91,13 @@
   `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
+- **A project's shared `.koteli/koteli.toml` may tighten but not relax, and can be committed**
+  (I-016 S7; [migration guide](docs/migrations/2026-11-state-outside-repository.md)): the TUI
+  ignores `allow_destructive = true` from that file and says so when a chat starts, because a
+  cloned repository brings it; the value counts only from `~/.koteli/koteli.toml` or the new
+  personal `.koteli/koteli.local.toml`, which "allow for this directory" now writes instead of the
+  shared file. `/init` writes a `.koteli/.gitignore` that keeps the personal file and commit
+  staging out of git.
 - **koteli keeps no state in the repository it works in** (I-016 S2;
   [migration guide](docs/migrations/2026-11-state-outside-repository.md)): the first chat turn or
   task in a directory used to create `.koteli/store/` there, holding a copy of every file the

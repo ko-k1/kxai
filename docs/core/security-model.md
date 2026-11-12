@@ -71,7 +71,11 @@ Turn and worker tool composition omits tools that are not authorized:
 - no `web`: no `web_search` or `web_fetch`.
 
 Confirmation is not authorization. A user can confirm only a destructive tool
-that the catalog already contains. Older serialized permission objects that use
+that the catalog already contains. Skipping confirmation in the TUI
+(`allow_destructive = true`) counts only from `~/.koteli/koteli.toml` or the
+project's personal `.koteli/koteli.local.toml`, never from the shared
+`.koteli/koteli.toml` a cloned repository can bring
+([configuration levels](../architecture/configuration.md#configuration-levels)). Older serialized permission objects that use
 `execute` or `shell` map to `bash`; a missing `bash` deserializes as `false`
 and a missing `web` as `true`.
 

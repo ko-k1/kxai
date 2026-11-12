@@ -633,6 +633,12 @@ fn non_empty(value: String, name: &str) -> Result<String, DaemonConfigError> {
 /// WHY: a project initialized from a client used to get a hand-rolled
 /// three-line `koteli.toml` while one initialized any other way got the
 /// documented settings. One generator, one set of contents.
+/// Write the `.gitignore` that keeps a project's personal settings and
+/// commit staging out of version control, unless `koteli_dir` has one.
+pub fn write_project_gitignore(koteli_dir: &Path) -> std::io::Result<()> {
+    koteli_infrastructure::agent_profiles::write_project_gitignore(koteli_dir)
+}
+
 pub fn initialize_project_config(root: &Path) -> std::io::Result<PathBuf> {
     koteli_infrastructure::agent_profiles::generate_project_config_template(root)?;
     Ok(config_dir::project(root))
