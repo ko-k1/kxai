@@ -49,17 +49,19 @@ cargo run -p koteli
 ```bash
 cargo run -p koteli-cli -- chat                    # explicit chat subcommand
 cargo run -p koteli-cli -- task list               # tasks come from agents; watch and control them
-cargo run -p koteli-cli -- ask --yes "add input validation to src/parse.rs"  # one scripted turn (--yes allows delegation)
+cargo run -p koteli-cli -- ask --yes "add input validation to src/parse.rs"  # one scripted turn (--yes allows delegation; its `build` profile needs a provider key or `provider = "mock"` in ~/.koteli/agents.toml)
 cargo run -p koteli-cli -- --output json status    # machine-readable (trace and log use NDJSON; chat/start are text-only)
 ```
 
-State lives in two places. A project's `.koteli/` holds `daemon.json` (the
-atomically replaced endpoint record), `store/` (content-addressed repository data),
-and the settings a client applies to that project. `~/.koteli/` holds the daemon's
-configuration (`koteli.toml`, `agents.toml`), TUI sessions, a user-wide endpoint
-record, and what the daemon keeps per project between runs; see
-[Self-Contained](docs/operations/self-contained.md#local-state) and
-[Configuration](docs/architecture/configuration.md#configuration-levels).
+Configuration works as in other agent harnesses. `~/.koteli/` is the user level and
+is always loaded: `koteli.toml`, `agents.toml`, prompts, and the TUI's settings and
+sessions. A repository gets a `.koteli/` configuration of its own only when you run
+`/init` in the TUI, and it then states that project's differences. State is separate
+from configuration: the first chat turn in a directory creates `.koteli/store/`
+there (content-addressed repository data) without `/init`, and the daemon keeps its
+per-project runtime files under `~/.koteli/runtime/`. See
+[Configuration](docs/architecture/configuration.md#configuration-levels) and
+[Self-Contained](docs/operations/self-contained.md#local-state).
 
 CLI exit statuses are stable: `0` success, `1` internal, `2` invalid input, `3`
 unavailable daemon/stream, `4` unsupported operation, `5` operation/task failure.

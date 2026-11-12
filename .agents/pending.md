@@ -8,4 +8,5 @@ Instruction changes agents proposed through [improve-agents](skills/improve-agen
 
 <!-- pending:start -->
 - P20: AGENTS.md: in the first paragraph replace "Project state lives in `.koteli/`." with "State lives in the project `.koteli/` and in `~/.koteli/` (the daemon configuration and what it keeps per project between runs)." Reason: the daemon reads its configuration from `~/.koteli` only and keeps events, task records, and checkpoints under `~/.koteli/runtime/`, so the present sentence sends a reader to the wrong directory.
+- P21: AGENTS.md: in the first paragraph replace "Project state lives in `.koteli/`." with "Configuration loads from `~/.koteli/`; a repository has `.koteli/` configuration of its own only after the TUI `/init` command, and a chat turn keeps its store in `.koteli/store/`." Reason: `~/.koteli` is always loaded and a project gets configuration only from `/init`, as in other agent harnesses; the present sentence names neither level. Replaces P20, whose wording led with the project directory.
 <!-- pending:end -->

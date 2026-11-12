@@ -72,7 +72,10 @@ running daemon take no daemon setting.
 - `.koteli/daemon.json` is the project endpoint record, written only when the
   project already has a `.koteli`.
 - `.koteli/store/` is the optional content-addressed filesystem repository; its
-  directories appear with the first blob, tree, or commit.
+  directories appear with the first blob, tree, or commit, which the first
+  chat turn in a directory writes. It is state, not configuration: `/init`
+  is what gives a project configuration
+  ([configuration levels](../architecture/configuration.md#configuration-levels)).
 - `~/.koteli/session/` contains versioned TUI session state, which follows the
   user rather than the checkout.
 - `~/.koteli/runtime/<project-hash>/` is what `kotelid` keeps for one project
