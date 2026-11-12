@@ -9,9 +9,11 @@ reading_order: 6
 
 # Repository Model
 
-Status: **Current** as of 2026-11-11. `kotelid` recovers a commit a crash
+Status: **Current** as of 2026-11-13. `kotelid` recovers a commit a crash
 interrupted at its next start ([design](#recovering-an-interrupted-commit-design),
-I-013 S2); an interrupted rollback is still refused.
+I-013 S2), when it was staged at the project root; one a chat turn rooted in a
+subdirectory staged is not ([design](#commits-staged-outside-the-project-root-design),
+proposed). An interrupted rollback is still refused.
 
 ## Ownership
 
@@ -392,6 +394,155 @@ and a delegated task commits normally afterwards.
    with a schema version and pinned field names.
 3. Recovery is announced in the log only in the first build slice; a
    client event or audit record waits for a need.
+
+## Commits staged outside the project root (design)
+
+**Proposed 2026-11-13 (I-017 S1); nothing of it is built.** A commit that
+a crash interrupts is recovered at the next `kotelid` start wherever its
+repository is rooted. Today that holds only for a repository rooted at the
+project root ([recovery](#recovering-an-interrupted-commit-design)).
+
+### Evidence
+
+- **A chat turn's repository is rooted where its client runs.**
+  `koteli-cli ask` sends its working directory as the turn root
+  (`apps/cli/src/commands/ask.rs:126`). The daemon accepts any directory
+  inside the project (`confined_turn_root`,
+  `crates/application/src/daemon/chat.rs:165`) and builds the turn's
+  `FilesystemRepository` there (`chat_tools/mod.rs:317`). So every turn
+  started from a subdirectory has its repository rooted in that
+  subdirectory.
+- **Staging follows the repository root.** A commit stages under
+  `<root>/.koteli/store/transactions/<id>` (`TRANSACTIONS_DIR`,
+  `crates/infrastructure/src/repository/transaction.rs:15`). Its manifest's
+  paths are relative to that root (`filesystem/implementation.rs:766`).
+- **So does the store.** The daemon gives the turn
+  `StateRoot::open_store_dir(root)` (`daemon/chat.rs:496`), which is
+  `~/.koteli/runtime/<hash of the root>/store`
+  (`crates/application/src/daemon/state.rs:51`). A subdirectory turn
+  therefore has a runtime directory of its own, and nothing under the
+  project's runtime directory points to it.
+- **Recovery looks at the project root only.** Bootstrap calls
+  `recover_interrupted_with_store(project_root, project_store)` once
+  (`daemon/bootstrap.rs:258`). The function itself takes any root and any
+  commit logs (`filesystem/recovery.rs:154`).
+- **Chat undo stages, and keeps its store, under the turn root.** Undo
+  commits each record's inverse through `FilesystemRepository::try_create(root)`
+  (`crates/application/src/chat_undo.rs:315`). Its blobs, snapshots, and
+  commit log therefore go to `<root>/.koteli/store`, in the project. Each
+  undo record keeps its root, and the daemon persists the records
+  (`FileUndoJournal`, `chat_undo.rs:5`), at most 20 per conversation.
+- **Only a top-level store is hidden.** `is_reserved_repository_path`
+  reserves `.koteli/store/…` at the start of a path only
+  (`crates/core/src/repository.rs:585`). Residue under
+  `sub/.koteli/store/` is ordinary project content to the task repository
+  and to a root turn. `/init`'s `.koteli/.gitignore` covers only the root's
+  `.koteli/`.
+- **Nothing else reads a store's commit chain.** Besides recovery, the
+  commit log is read only to pick the next commit's parent
+  (`store/snapshot.rs:428`). `SnapshotStore::log` has no production
+  caller, and each snapshot record carries its own base path. Two
+  repositories with different roots could share a store without a reader
+  mixing up their trees.
+- **Seen 2026-11-13** on a scratch home and project (offline `mock`
+  provider), with `sub/.koteli/store/transactions/0192-residue/backup-0`
+  left in place:
+  - `kotelid` started. Its log had no line about recovery or the residue.
+  - `koteli-cli ask "say hi"` from `sub/` failed: `failed to open project
+    repository: Repository contains interrupted transaction state at
+    …/proj/sub/.koteli/store/transactions/0192-residue; inspect or recover
+    it before reopening` (exit 1). The same command from the project root
+    answered `[mock response to: say hi]`.
+  - `git status --porcelain -uall` listed
+    `?? sub/.koteli/store/transactions/0192-residue/backup-0`.
+  - The runtime directory held two project keys: the project's, and one
+    holding only a `store` for `sub/`.
+
+  A real crash at that point would also leave the turn's change half
+  installed in `sub/`, with nothing to undo it.
+
+### Options
+
+| Option | For | Against |
+|---|---|---|
+| A. Every daemon repository stages at the project root and records its commits in the project's store; a repository rooted in a subdirectory writes its manifest paths relative to the project root | The one recovery call at start covers every commit; residue sits under the reserved, ignored root `.koteli/store/`; no per-subdirectory runtime directories; undo is fixed by the same parameter | Staging and the turn's files can be on different filesystems when a mount point sits inside the project; the repository gains a staging-root parameter |
+| B. A synced list of staging roots in the project's runtime directory; each commit under another root adds its root first; start recovers each listed root with its own store | Keeps today's layout | A new persisted file and its upkeep; residue still sits in the subdirectory, visible to tasks and git until the next start |
+| C. Walk the project at start for `**/.koteli/store/transactions` | No new state | Costs a full tree walk on every start, including ignored trees, where residue may sit; same visibility as B |
+| D. One repository per project: a turn's root becomes a write scope and working directory inside it | One store, one staging directory, one recovery, by construction | Every chat tool resolves paths against the turn root, so all of them, the pins, and the scope checks change; far larger than the defect |
+
+### Recommended shape (option A)
+
+1. **A staging root.** `FilesystemRepository` takes a staging root that
+   holds its root (the project root for every repository the daemon
+   opens; the root itself otherwise, as today). A commit stages under
+   `<staging root>/.koteli/store/transactions/<id>`. Its manifest names
+   each path relative to the staging root: the turn root's prefix joined
+   to the change's path, the prefix the daemon already computes for pins
+   (`ChatPins::prefix`, `chat_tools/mod.rs:64`). Paths of existing
+   manifests are relative to their staging root already, so manifest
+   version 1 and its fields stay as they are.
+2. **The project's store.** The daemon opens a subdirectory turn and a
+   chat undo with `open_store_dir(project_root)`, so a commit they record
+   is in the log recovery reads.
+3. **Recovery unchanged.** The start-up call at the project root now sees
+   every daemon commit's transaction. Per-turn opens keep today's check,
+   now of the project root's transaction directory, which root turns and
+   the task repository already share.
+4. **Older residue fails closed.** A transaction directory an older build
+   left under a subdirectory is not recovered. A turn rooted there still
+   refuses with the path, as today.
+5. **Another filesystem refuses.** If the turn root is not on the project
+   root's filesystem, the turn's repository fails to open with an error
+   naming both paths, so nothing stages where a rename cannot install it.
+
+First build slice, observable acceptance: unit tests open a repository at
+`<project>/sub` with staging root `<project>` and the project's store,
+stop a commit after its first install (the existing `crash_at` hook), and
+`recover_interrupted_with_store(<project>, store)` restores `sub/` byte for
+byte. A stop after the `commits.jsonl` line keeps the change, and nothing
+appears under `sub/.koteli`. A daemon test shows that a chat turn rooted
+in `sub/` commits and leaves no `sub/.koteli` and no runtime directory for
+`sub/`. Live, on a scratch daemon against the stub model: a turn from
+`sub/` writes a file and leaves `git status` showing only that file. A
+manifest-backed residue whose paths start with `sub/`, under the root's
+transaction directory, is recovered and logged at the next start, and a
+turn from `sub/` then runs. The chat undo store (I-017 S3) follows from
+step 2.
+
+### Constraints
+
+- `rename` installs a staged file atomically only within one filesystem;
+  hence step 5.
+- The manifest stays version 1. Its paths are documented as relative to
+  the staging root, which every existing manifest already satisfies
+  ([compatibility](../../.agents/rules/compatibility.md)).
+- Recovery touches only manifest paths, resolved under the project root
+  without following links, as today ([security model](security-model.md)).
+  The turn's own write confinement is still checked when it commits.
+- No new dependency.
+
+### Unknowns
+
+- **Detecting another filesystem.** On Unix the device numbers of the two
+  directories compare (`std::os::unix::fs::MetadataExt::dev`). On Windows
+  the standard library exposes no volume serial number; the build may
+  compare path prefixes after canonicalizing, or stage and refuse at the
+  first cross-volume rename.
+- **Orphaned runtime directories.** Stores already written under
+  `runtime/<hash of a subdirectory>/` are no longer read. They hold copies
+  of project files and are left in place unless a decision says
+  otherwise.
+
+### Decisions to accept
+
+1. Build option A.
+2. A turn root on another filesystem than the project root refuses to
+   open (step 5), rather than falling back to staging in the subdirectory.
+3. Residue older builds left under a subdirectory stays a named refusal,
+   with no automatic migration.
+4. Where daemon staging and stores live changes. This needs no migration
+   guide: the manifest format is unchanged, and the orphaned stores hold
+   nothing a later run reads.
 
 ## Related documents
 
