@@ -120,9 +120,11 @@ under `characters`. Offsets and limits count characters, not bytes.
 ### Cache
 
 Responses are cached in a directory chosen by whoever composed the tools.
-Chat turns run in the daemon, which uses `<project>/.koteli/store/web-cache`,
-alongside everything else it writes; no client composes web tools of its own,
-so a client never caches pages. What is stored is the *response* — body,
+Chat turns run in the daemon, which uses
+`~/.koteli/runtime/<project-hash>/web-cache`, alongside everything else it
+keeps for the project; a runtime without a home, such as `koteli-cli chat`,
+uses a temporary directory. No client composes web tools of its own, so a
+client never caches pages, and nothing is cached in the project. What is stored is the *response* — body,
 content type, final URL — not a rendering of it, so re-reading a page at a
 different `format` or `offset` costs nothing and always pages over identical
 content. Entries are keyed by a hash of the requested URL, which is stored

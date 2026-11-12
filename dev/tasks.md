@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-11-11
+last_updated: 2026-11-12
 ---
 
 # Project Tasks
@@ -18,13 +18,43 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-016 State outside the repository
+
+#### T-110: I-016 S3 — the endpoint record moves out of the repository
+- **Status**: ⏳ pending | **Priority**: high | **Area**: shared/client/kotelid/docs
+- **Desc**: `kotelid` writes its endpoint record under the home's runtime directory for its project; clients look there for the start directory and each parent; the project `.koteli/daemon.json` is read for one release and no longer written.
+
+#### T-111: I-016 S4 — `/init` writes only what a project can set
+- **Status**: ⏳ pending | **Priority**: medium | **Area**: infrastructure/tui/docs
+- **Desc**: the project template holds only the keys the project level applies; no project `agents.toml`; the root `.agentignore` stays.
+
+#### T-112: I-016 S5 — an instruction file that `/init` writes and a turn loads
+- **Status**: ⏳ pending | **Priority**: medium | **Area**: application/infrastructure/tui/docs
+- **Desc**: a daemon turn receives the project's `AGENTS.md` as bounded context labelled as untrusted data; `/init` writes a starting file when none exists.
+
+#### T-113: I-016 S6 — design a committed `.koteli/` with a trust step
+- **Status**: ⏳ pending | **Priority**: medium | **Area**: docs
+- **Desc**: design only: which keys a project file may set, the trust step, the personal override file, what stays ignored; the build needs its own approval (security boundary).
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-016 State outside the repository (active)
+
+#### T-109: I-016 S2 — the store and the web cache move out of the repository
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure/application/docs
+- **Desc**: `FilesystemRepository::try_create_with_store` keeps blobs, trees, snapshots, and `commits.jsonl` in a directory its caller chooses; `StateRoot` gives the daemon `~/.koteli/runtime/<hash of the root>/store/` and a runtime without a home a temporary directory; the web cache is `runtime/<project-hash>/web-cache/`; a commit, rollback, or snapshot apply removes the `.koteli` directories its staging leaves empty; recovery reads the store's `commits.jsonl`, then the old one; [migration guide](../docs/migrations/2026-11-state-outside-repository.md).
+- **Acceptance passed** (2026-11-12): repository tests keep objects in the given directory and leave no `.koteli` after a commit, a failed install, and a rollback, keep a project's `koteli.toml`, leave a store beside the files where it is, and recover an interrupted commit with the store outside and one the old layout recorded; a bootstrap test runs a task with an execution home and finds only the project's files. Each was seen failing: four mutations of the new code and the old constructor in bootstrap (`[".koteli", "notes"]`).
+  Seen live on a scratch project and scratch home: a delegated edit of `notes.md` merged and the project held only `.git` and `notes.md`, with `blobs`, `trees`, and `commits.jsonl` under the home's `runtime/<hash>/store`; a turn that changed no file left the project as it was; `koteli-cli chat` left its directory as it was and removed its temporary directory at exit. Not run live: a web fetch (no network in the check), so the cache's new place is covered by unit tests only.
+
+#### T-108: I-016 S1 — design state outside the repository
+- **Status**: ✅ done | **Priority**: high | **Area**: docs
+- **Desc**: in the configuration page, design where koteli keeps state and what a repository's `.koteli/` holds: today's behaviour with code citations and the live run, what other harnesses do, options, the recommended shape per slice, constraints, unknowns, decisions.
+- **Acceptance passed** (2026-11-12): the [design](../docs/architecture/configuration.md#state-outside-the-repository-design) holds the evidence with code citations, the comparison of five harnesses, four options, the recommended shape for S2 to S6, constraints, unknowns, and the accepted decisions.
+  Seen live: on a scratch project and scratch home, one `koteli-cli ask --yes "say hello"` turn created `.koteli/store/trees` and `.koteli/store/blobs` in a project that never ran `/init`; `koteli-cli chat` did the same in a second directory.
 
 ### I-015 Statistics over recorded tasks (closed 2026-11-11, feedback: closed by the user)
 

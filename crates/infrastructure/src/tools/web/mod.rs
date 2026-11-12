@@ -18,6 +18,6 @@ mod provider;
 mod readable;
 mod search;
 
-pub use cache::daemon_cache_dir as daemon_web_cache_dir;
+pub use cache::project_cache_dir as project_web_cache_dir;
 pub use fetch::WebFetch;
 pub use search::WebSearch;

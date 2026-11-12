@@ -16,7 +16,10 @@ use tokio::io::AsyncWriteExt;
 
 use crate::project_path::{ProjectPathError, ProjectPathResolver};
 
-use crate::repository::transaction::{remove_path_if_present, restore_backups};
+use crate::repository::transaction::{
+    TRANSACTIONS_DIR, create_staging_dir, remove_path_if_present, remove_staging_dir,
+    restore_backups,
+};
 
 use super::content::ContentStore;
 use super::tree::{TreeId, TreeStore};
@@ -292,22 +295,20 @@ impl SnapshotStore for FsSnapshotStore {
             pending.push((abs_path, content));
         }
 
-        let transaction_dir = base_path
-            .join(".koteli/store/transactions")
-            .join(SnapshotId::new().to_string());
-        tokio::fs::create_dir_all(&transaction_dir)
-            .await
-            .map_err(|error| RepoError::Io {
-                operation: "creating snapshot transaction directory".into(),
-                path: transaction_dir.clone(),
-                reason: error.to_string(),
-            })?;
+        let transaction_dir =
+            create_staging_dir(&base_path)
+                .await
+                .map_err(|error| RepoError::Io {
+                    operation: "creating snapshot transaction directory".into(),
+                    path: base_path.join(TRANSACTIONS_DIR),
+                    reason: error.to_string(),
+                })?;
 
         let mut staged = Vec::with_capacity(pending.len());
         for (index, (abs_path, content)) in pending.iter().enumerate() {
             let stage_path = transaction_dir.join(format!("stage-{index}"));
             if let Err(error) = crate::repository::write_durable(&stage_path, content).await {
-                let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
+                let _ = remove_staging_dir(&base_path, &transaction_dir).await;
                 return Err(RepoError::Io {
                     operation: "staging snapshot file".into(),
                     path: abs_path.clone(),
@@ -324,7 +325,7 @@ impl SnapshotStore for FsSnapshotStore {
                 if let Err(error) = tokio::fs::rename(target, &backup).await {
                     let recovery = restore_backups(&backups).await;
                     if recovery.is_ok() {
-                        let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
+                        let _ = remove_staging_dir(&base_path, &transaction_dir).await;
                     }
                     return Err(RepoError::Io {
                         operation: "backing up snapshot target".into(),
@@ -368,7 +369,7 @@ impl SnapshotStore for FsSnapshotStore {
                             let _ = tokio::fs::remove_dir(path).await;
                         }
                         if recovery.is_ok() {
-                            let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
+                            let _ = remove_staging_dir(&base_path, &transaction_dir).await;
                         }
                         return Err(RepoError::Io {
                             operation: "creating snapshot target directory".into(),
@@ -394,7 +395,7 @@ impl SnapshotStore for FsSnapshotStore {
                     let _ = tokio::fs::remove_dir(path).await;
                 }
                 if recovery.is_ok() {
-                    let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
+                    let _ = remove_staging_dir(&base_path, &transaction_dir).await;
                 }
                 return Err(RepoError::Io {
                     operation: "installing snapshot target".into(),
@@ -411,7 +412,7 @@ impl SnapshotStore for FsSnapshotStore {
             installed.push(target);
         }
 
-        if let Err(error) = tokio::fs::remove_dir_all(&transaction_dir).await {
+        if let Err(error) = remove_staging_dir(&base_path, &transaction_dir).await {
             tracing::warn!(
                 path = %transaction_dir.display(),
                 "snapshot applied but transaction cleanup failed: {error}"

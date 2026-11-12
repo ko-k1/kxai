@@ -18,6 +18,11 @@ use crate::repository::store::{
 mod implementation;
 mod recovery;
 
+/// The store's directory when it sits beside the files it serves.
+const LOCAL_STORE_DIR: &str = ".koteli/store";
+/// The store's commit log.
+const COMMIT_LOG_FILE: &str = "commits.jsonl";
+
 pub use recovery::{RecoveredTransaction, RecoveryOutcome};
 
 #[cfg(test)]
@@ -89,11 +94,29 @@ impl FilesystemRepository {
     pub async fn recover_interrupted(
         base_path: &Path,
     ) -> Result<Vec<RecoveredTransaction>, RepoError> {
-        recovery::recover_interrupted(base_path).await
+        let commit_log = base_path.join(LOCAL_STORE_DIR).join(COMMIT_LOG_FILE);
+        recovery::recover_interrupted(base_path, &[commit_log]).await
+    }
+
+    /// [`Self::recover_interrupted`] for a repository whose store lives in
+    /// `data_dir` ([`Self::try_create_with_store`]).
+    ///
+    /// WHY the local log too: a commit interrupted before the store moved
+    /// out of the project was recorded beside the files, and must still be
+    /// recognized as recorded rather than undone.
+    pub async fn recover_interrupted_with_store(
+        base_path: &Path,
+        data_dir: &Path,
+    ) -> Result<Vec<RecoveredTransaction>, RepoError> {
+        let commit_logs = [
+            data_dir.join(COMMIT_LOG_FILE),
+            base_path.join(LOCAL_STORE_DIR).join(COMMIT_LOG_FILE),
+        ];
+        recovery::recover_interrupted(base_path, &commit_logs).await
     }
 
     fn ensure_no_interrupted_transactions(base_path: &Path) -> Result<(), RepoError> {
-        let transaction_root = base_path.join(recovery::TRANSACTIONS_DIR);
+        let transaction_root = base_path.join(crate::repository::transaction::TRANSACTIONS_DIR);
         let mut entries = match std::fs::read_dir(&transaction_root) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -170,18 +193,34 @@ impl FilesystemRepository {
             .expect("failed to initialize filesystem repository and content store")
     }
 
-    /// Create a repository and its content-addressed stores without panicking.
+    /// Create a repository whose store sits beside the files, in
+    /// `<base_path>/.koteli/store`, without panicking.
+    ///
+    /// A process that serves a user's project keeps the store outside it
+    /// with [`Self::try_create_with_store`]; this layout is for tools and
+    /// tests that own the directory they work in.
     pub fn try_create(
         base_path: PathBuf,
         store: Option<RepositoryStoreConfig>,
     ) -> Result<Self, RepoError> {
-        // WHY: opening a repository is not a reason to write to the project.
-        // The store's directories are created by the first blob, tree, or
-        // commit, so a daemon started in a directory it never modifies leaves
-        // no `.koteli` there. The TUI's `/init` is how a project asks for
-        // one.
-        let data_dir = base_path.join(".koteli/store");
+        let data_dir = base_path.join(LOCAL_STORE_DIR);
+        Self::try_create_with_store(base_path, data_dir, store)
+    }
 
+    /// Create a repository over the files in `base_path` whose blobs, trees,
+    /// snapshots, and commit log live in `data_dir`.
+    ///
+    /// WHY a separate directory: working in a project is not a reason to
+    /// keep state in it. Only the staging directory of a commit, rollback,
+    /// or snapshot apply appears under `base_path`, while it runs.
+    pub fn try_create_with_store(
+        base_path: PathBuf,
+        data_dir: PathBuf,
+        store: Option<RepositoryStoreConfig>,
+    ) -> Result<Self, RepoError> {
+        // WHY: opening a repository is not a reason to write anything. The
+        // store's directories are created by the first blob, tree, or
+        // commit.
         let max_blob_size = store.and_then(|config| config.max_blob_size);
         let blobs_path = data_dir.join("blobs");
         let cs: Arc<dyn ContentStore> = Arc::new(

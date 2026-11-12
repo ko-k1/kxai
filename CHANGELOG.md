@@ -91,6 +91,16 @@
   `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
+- **koteli keeps no state in the repository it works in** (I-016 S2;
+  [migration guide](docs/migrations/2026-11-state-outside-repository.md)): the first chat turn or
+  task in a directory used to create `.koteli/store/` there, holding a copy of every file the
+  agent could see, and the daemon's web cache sat inside it. Under `kotelid` the store is now
+  `~/.koteli/runtime/<hash of the root>/store/` and the web cache
+  `~/.koteli/runtime/<project-hash>/web-cache/`; a runtime without a home, such as
+  `koteli-cli chat`, uses a temporary directory that is removed at exit. A commit still stages its
+  files in `.koteli/store/transactions/<id>`, because they are installed by rename, and now
+  removes the `.koteli` directories it leaves empty. An existing `.koteli/store/` is left as it is
+  and no longer written; a commit a crash interrupted before the upgrade is still recovered.
 - **The docs check holds the code's lists against their pages** (`scripts/check_docs.py`;
   [code surfaces](docs/document-manifest.md#code-surfaces)): the gate now fails when the code
   declares an RPC method, HTTP route, `koteli-cli` command, `Event` variant, daemon config key or

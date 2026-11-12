@@ -14,12 +14,15 @@ use koteli_shared::id::{CommitId, ProposalId, SnapshotId};
 
 use crate::repository::io_error;
 use crate::repository::store::{BlobId, TreeDiffKind};
-use crate::repository::transaction::{remove_path_if_present, restore_backups};
+use crate::repository::transaction::{
+    TRANSACTIONS_DIR, create_staging_dir, remove_path_if_present, remove_staging_dir,
+    restore_backups,
+};
 
 use super::FilesystemRepository;
 use super::recovery::{
-    DONE_FILE, MANIFEST_VERSION, ManifestChange, ManifestEntry, TRANSACTIONS_DIR,
-    TransactionManifest, TransactionOperation, write_manifest,
+    DONE_FILE, MANIFEST_VERSION, ManifestChange, ManifestEntry, TransactionManifest,
+    TransactionOperation, write_manifest,
 };
 
 async fn remove_empty_directories(paths: &[PathBuf]) {
@@ -240,26 +243,20 @@ impl Repository for FilesystemRepository {
             }
         }
 
-        let transaction_dir = self
-            .base_path
-            .join(TRANSACTIONS_DIR)
-            .join(SnapshotId::new().to_string());
-        tokio::fs::create_dir_all(&transaction_dir)
-            .await
-            .map_err(|error| {
-                io_error(
-                    "creating commit transaction directory",
-                    &transaction_dir,
-                    error,
-                )
-            })?;
+        let transaction_dir = create_staging_dir(&self.base_path).await.map_err(|error| {
+            io_error(
+                "creating commit transaction directory",
+                &self.base_path.join(TRANSACTIONS_DIR),
+                error,
+            )
+        })?;
 
         // WHY before anything else: after a crash, the manifest is the only
         // record of which project path each `stage-<n>` and `backup-<n>`
         // belongs to, so recovery can undo the commit at the next start.
         let manifest = self.commit_manifest(&proposal_id, &resolved_changes).await;
         if let Err(error) = write_manifest(&transaction_dir, &manifest).await {
-            let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
+            let _ = remove_staging_dir(&self.base_path, &transaction_dir).await;
             return Err(io_error(
                 "writing commit transaction manifest",
                 &transaction_dir,
@@ -275,7 +272,7 @@ impl Repository for FilesystemRepository {
                 if let Err(error) =
                     crate::repository::write_durable(&stage_path, &change.new_content).await
                 {
-                    let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
+                    let _ = remove_staging_dir(&self.base_path, &transaction_dir).await;
                     return Err(io_error("staging commit file", path, error));
                 }
                 staged.push((stage_path, resolved.clone()));
@@ -290,7 +287,7 @@ impl Repository for FilesystemRepository {
                 if let Err(error) = tokio::fs::rename(resolved, &backup_path).await {
                     let recovery = restore_backups(&backups).await;
                     if recovery.is_ok() {
-                        let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
+                        let _ = remove_staging_dir(&self.base_path, &transaction_dir).await;
                     }
                     return Err(RepoError::MergeConflict {
                         path: resolved.clone(),
@@ -332,7 +329,7 @@ impl Repository for FilesystemRepository {
                         let recovery = restore_backups(&backups).await;
                         remove_empty_directories(&created_dirs).await;
                         if recovery.is_ok() {
-                            let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
+                            let _ = remove_staging_dir(&self.base_path, &transaction_dir).await;
                         }
                         return Err(RepoError::Io {
                             operation: "creating commit target directory".into(),
@@ -357,7 +354,7 @@ impl Repository for FilesystemRepository {
                 let recovery = restore_backups(&backups).await;
                 remove_empty_directories(&created_dirs).await;
                 if recovery.is_ok() {
-                    let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
+                    let _ = remove_staging_dir(&self.base_path, &transaction_dir).await;
                 }
                 return Err(RepoError::Io {
                     operation: "installing committed file".into(),
@@ -392,7 +389,7 @@ impl Repository for FilesystemRepository {
                 let recovery = restore_backups(&backups).await;
                 remove_empty_directories(&created_dirs).await;
                 if recovery.is_ok() {
-                    let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
+                    let _ = remove_staging_dir(&self.base_path, &transaction_dir).await;
                 }
                 return Err(match recovery {
                     Ok(()) => error,
@@ -420,7 +417,7 @@ impl Repository for FilesystemRepository {
         }
         self.crash_point("done")?;
 
-        if let Err(error) = tokio::fs::remove_dir_all(&transaction_dir).await {
+        if let Err(error) = remove_staging_dir(&self.base_path, &transaction_dir).await {
             tracing::warn!(
                 path = %transaction_dir.display(),
                 "commit succeeded but transaction cleanup failed: {error}"
@@ -529,26 +526,20 @@ impl Repository for FilesystemRepository {
             }
         }
 
-        let transaction_dir = self
-            .base_path
-            .join(".koteli/store/transactions")
-            .join(SnapshotId::new().to_string());
-        tokio::fs::create_dir_all(&transaction_dir)
-            .await
-            .map_err(|error| {
-                io_error(
-                    "creating rollback transaction directory",
-                    &transaction_dir,
-                    error,
-                )
-            })?;
+        let transaction_dir = create_staging_dir(&self.base_path).await.map_err(|error| {
+            io_error(
+                "creating rollback transaction directory",
+                &self.base_path.join(TRANSACTIONS_DIR),
+                error,
+            )
+        })?;
 
         // Stage every restored file before moving or deleting an original.
         let mut staged = Vec::with_capacity(restores.len());
         for (index, (path, resolved, content)) in restores.iter().enumerate() {
             let stage_path = transaction_dir.join(format!("stage-{index}"));
             if let Err(error) = crate::repository::write_durable(&stage_path, content).await {
-                let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
+                let _ = remove_staging_dir(&self.base_path, &transaction_dir).await;
                 return Err(io_error("staging rollback file", path, error));
             }
             staged.push((stage_path, resolved.clone()));
@@ -572,7 +563,7 @@ impl Repository for FilesystemRepository {
             if let Err(error) = tokio::fs::rename(&original, &backup).await {
                 let recovery = restore_backups(&backups).await;
                 if recovery.is_ok() {
-                    let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
+                    let _ = remove_staging_dir(&self.base_path, &transaction_dir).await;
                 }
                 return Err(RepoError::RollbackFailed {
                     snapshot: snapshot.id,
@@ -616,7 +607,7 @@ impl Repository for FilesystemRepository {
                         let recovery = restore_backups(&backups).await;
                         remove_empty_directories(&created_dirs).await;
                         if recovery.is_ok() {
-                            let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
+                            let _ = remove_staging_dir(&self.base_path, &transaction_dir).await;
                         }
                         return Err(RepoError::RollbackFailed {
                             snapshot: snapshot.id,
@@ -643,7 +634,7 @@ impl Repository for FilesystemRepository {
                 let recovery = restore_backups(&backups).await;
                 remove_empty_directories(&created_dirs).await;
                 if recovery.is_ok() {
-                    let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
+                    let _ = remove_staging_dir(&self.base_path, &transaction_dir).await;
                 }
                 return Err(RepoError::RollbackFailed {
                     snapshot: snapshot.id,
@@ -663,7 +654,7 @@ impl Repository for FilesystemRepository {
             installed.push(target);
         }
 
-        if let Err(error) = tokio::fs::remove_dir_all(&transaction_dir).await {
+        if let Err(error) = remove_staging_dir(&self.base_path, &transaction_dir).await {
             tracing::warn!(
                 path = %transaction_dir.display(),
                 "rollback succeeded but transaction cleanup failed: {error}"

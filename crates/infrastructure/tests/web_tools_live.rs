@@ -4,7 +4,7 @@
 //! `cargo test -p koteli-infrastructure --test web_tools_live -- --ignored`
 
 use koteli_core::tool::{Tool, ToolResult};
-use koteli_infrastructure::tools::{WebFetch, WebSearch, daemon_web_cache_dir};
+use koteli_infrastructure::tools::{WebFetch, WebSearch, project_web_cache_dir};
 use serde_json::{Value, json};
 
 fn text(result: ToolResult) -> String {
@@ -120,7 +120,7 @@ async fn json_format_returns_structured_content_and_links() {
 #[ignore = "requires network access"]
 async fn the_second_read_of_a_page_is_served_from_the_daemon_store() {
     let root = tempfile::tempdir().unwrap();
-    let tool = WebFetch::with_cache(daemon_web_cache_dir(root.path()));
+    let tool = WebFetch::with_cache(project_web_cache_dir(root.path()));
     let request = json!({ "url": "https://www.rust-lang.org/learn", "max_chars": 300 });
 
     let first = text(tool.call(request.clone()).await);
@@ -129,8 +129,8 @@ async fn the_second_read_of_a_page_is_served_from_the_daemon_store() {
     assert!(!first.contains("from cache"), "first read is live: {first}");
     assert!(second.contains("Retrieved: from cache"), "{second}");
     assert!(
-        root.path().join(".koteli/store/web-cache").is_dir(),
-        "entries belong in the daemon store"
+        root.path().join("web-cache").is_dir(),
+        "entries belong in the directory the daemon keeps for the project"
     );
 }
 

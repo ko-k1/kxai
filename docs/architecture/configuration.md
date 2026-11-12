@@ -51,15 +51,14 @@ value, and a project states only its differences. A table such as
 `[agent_sandbox]` is replaced whole rather than merged field by field, so a
 sandbox is never half one level's and half the other's.
 
-Configuration layers; runtime state does not. `store/` and `daemon.json` stay
-in the project's `.koteli`, because they describe that checkout; the daemon's
-web cache sits in that store too ([web tools](../core/web-tools.md#cache)).
-The TUI's own state — `tui.toml`, the theme, and sessions — belongs to the
-user and lives in `~/.koteli`, which is why chatting in a directory with no
-daemon never creates a project `.koteli`. What `kotelid` keeps between runs
-for a project (events, task records, execution snapshots, checkpoints, undo
-records, the validation slot, the code and agent graphs, the usage log)
-lives under
+Configuration layers; runtime state does not, and it is kept out of the
+project. What `kotelid` keeps for a project (the store, the web cache,
+events, task records, execution snapshots, checkpoints, undo records, the
+validation slot, the code and agent graphs, the usage log) lives under the
+home directory. The TUI's own state — `tui.toml`, the theme, and sessions —
+belongs to the user and lives in `~/.koteli` too. The one state file still
+written into a project is `daemon.json`, and only when the project already
+has a `.koteli`. Per-project state lives under
 `~/.koteli/runtime/<project-hash>/`
 ([local state](../operations/self-contained.md#local-state)).
 
@@ -72,14 +71,16 @@ repository the daemon serves and nothing else. The loader creates the user's
 `~/.koteli/koteli.toml`, resolves credentials, validates the complete
 configuration, and returns an immutable `ResolvedDaemonConfig`.
 
-Starting a daemon in a directory never creates a `.koteli` in it. The template
-files, the store, and the project `daemon.json` appear only once the project
-has a `.koteli` of its own — written by the TUI's `/init` — or once real
-state has to be stored. State is stored early: the first chat turn in a
-directory that may write files, through `kotelid` or `koteli-cli chat`,
-writes its snapshot to `.koteli/store/`, even when it changes no file. A repository can
-therefore hold a `.koteli` with a store and no configuration; only `/init`
-adds configuration. The daemon never writes templates into a project, not
+Starting a daemon in a directory never creates a `.koteli` in it, and neither
+does a chat turn or a task: the store they snapshot into is under the home
+directory, or, for a runtime without one such as `koteli-cli chat`, in a
+temporary directory. The template files and the project `daemon.json` appear
+only once the project has a `.koteli` of its own, written by the TUI's
+`/init`. While a commit installs its files, its staging directory
+`.koteli/store/transactions/<id>` exists in the project; it is removed when
+the commit ends, with the `.koteli` directories it leaves empty
+([repository model](../core/repository-model.md#filesystemrepository)). The
+daemon never writes templates into a project, not
 even one that already has a `.koteli`; `/init` is the only thing that does,
 and it writes the same files the user level gets. A daemon in a project without one is
 still discoverable through `~/.koteli/daemon.json`, which carries its project
@@ -510,6 +511,143 @@ resolver/bootstrap. No other `koteli-cli` command takes a daemon setting:
 they talk to the running daemon or, like `config` and `task cost`, read
 local files. The TUI and GUI discover a running daemon and do not parse the
 daemon config file as a second source of truth.
+
+## State outside the repository (design)
+
+**Accepted by the user 2026-11-12 (I-016 S1) for slices S2 to S5; S6 is
+designed later and needs its own acceptance. S2 is built: the store and the
+web cache are out of the repository
+([configuration levels](#configuration-levels)); the evidence below is the
+state before it, kept as the design record.** The goal: working in a
+repository leaves no koteli state in it, and a repository's `.koteli/` holds
+only configuration.
+
+### Evidence
+
+What happens today, read from the code and seen on a scratch project and a
+scratch home on 2026-11-12:
+
+- **The store sits beside the files.** `FilesystemRepository::try_create`
+  (`crates/infrastructure/src/repository/filesystem/mod.rs`) derives its data
+  directory as `<base>/.koteli/store`. The daemon's task repository is built
+  that way at the project root (`bootstrap_daemon_runtime`,
+  `crates/application/src/daemon/bootstrap.rs`), and every daemon chat turn
+  builds one at its turn root (`ChatWorkspaceStore::Project` in
+  `crates/application/src/daemon/chat.rs`, `turn_workspace` in
+  `crates/application/src/chat_tools/mod.rs`), so a turn rooted in a
+  subdirectory puts a store in that subdirectory.
+- **One turn is enough.** `koteli-cli ask --yes "say hello"` against a
+  scratch daemon created `.koteli/store/trees` and `.koteli/store/blobs` in a
+  project that never ran `/init`; the turn changed no file. `koteli-cli chat`
+  did the same in a second directory. The snapshot a write-permitted turn
+  takes stores the content of every file the agent may see.
+- **The web cache sits in the store** (`DAEMON_CACHE_DIR` in
+  `crates/infrastructure/src/tools/web/cache.rs`).
+- **The endpoint record sits in the project** when it has a `.koteli`
+  (`apps/kotelid/src/endpoint.rs`); otherwise the one user-wide record is
+  the only way to find the daemon, and the newest daemon overwrites it.
+- **`/init` writes more than a project can set.**
+  `generate_project_config_template`
+  (`crates/infrastructure/src/agent_profiles.rs`) writes the daemon's whole
+  `koteli.toml` template and an `agents.toml`. The daemon reads neither from
+  a project, and the TUI applies one key of the first, `allow_destructive`
+  (`ChatCfg` in `apps/tui/src/app/config.rs`).
+- **Nothing reads an instruction file.** No code loads `AGENTS.md` or an
+  equivalent into a turn.
+- **`.koteli/` is ignored by git as a whole**, because it mixes
+  configuration with state, so a team cannot share project settings.
+- **A home for per-project state already exists.**
+  `project_runtime_dir` (`crates/infrastructure/src/execution_store.rs`)
+  gives `~/.koteli/runtime/<project-hash>/`, where events, task records,
+  checkpoints, undo records, the validation slot, and the graphs live. It is
+  used only when `ResolvedDaemonConfig::execution_home` is set, which the
+  daemon binary alone does.
+
+What other harnesses do (their documentation, read 2026-11-12):
+
+| Harness | In the repository | What `/init` writes | State |
+|---|---|---|---|
+| Claude Code | `.claude/settings.json`, `CLAUDE.md`, agents and skills, committed; a personal `settings.local.json` kept out of git | `CLAUDE.md` | `~/.claude/projects/<project>/` and `~/.claude/file-history/`, swept after 30 days |
+| opencode | `opencode.json` or `.opencode/`, `AGENTS.md`, committed, merged over the global file | `AGENTS.md` | `~/.local/share/opencode/`; undo snapshots in a separate git object database there |
+| Codex CLI | `.codex/config.toml`, read only for a trusted project | not checked | `~/.codex/` |
+| Gemini CLI | not checked | not checked | a shadow git repository at `~/.gemini/history/<project_hash>` |
+| Aider | `.aider.conf.yml`, `.aiderignore`, and its history and cache files | none | in the repository, with `.aider*` added to `.gitignore` |
+
+Four of the five keep state under the home directory, keyed by project, and
+put only shareable configuration in the repository.
+
+### Options
+
+| Option | For | Against |
+|---|---|---|
+| A. Keep the store in the repository and hide it (an ignore file inside `.koteli/`) | Smallest change | The repository still gains a directory and a copy of its files; configuration and state stay mixed, so `.koteli/` stays uncommittable |
+| B. Durable state under `~/.koteli/runtime/<project-hash>/`; commit staging stays in the project while a commit runs | The repository is left alone between commits; uses a directory that already exists; atomic installs keep working | Two places to look after a crash; state does not travel with a copied checkout |
+| C. Everything under the home directory, staging included | Nothing ever appears in the repository | A commit installs files by `rename`, which is atomic only within one filesystem; a home on another filesystem needs a copy fallback and a new recovery design |
+| D. Chat turns use the working tree directly (`WorkingTreeOnly`), no store | No state at all | Loses the failure-atomic multi-file commit and the recovery of an interrupted one |
+
+### Recommended shape (option B)
+
+- **S2, the store and the web cache.** With a home
+  (`execution_home`), a repository rooted at `<root>` keeps blobs, trees,
+  snapshots, and `commits.jsonl` in
+  `~/.koteli/runtime/<hash of root>/store/`, and the daemon's web cache is
+  `~/.koteli/runtime/<project-hash>/web-cache/`. A runtime without a home
+  (`koteli-cli chat`, `koteli-cli start`, tests) keeps both in a temporary
+  directory for the life of the process, as it keeps undo records in memory.
+  The staging directory stays at `<root>/.koteli/store/transactions/<id>`:
+  it is created when a commit or rollback starts and removed when it ends,
+  together with the `.koteli` directories that are then empty. Recovery at
+  daemon start reads that directory as before, and takes `commits.jsonl`
+  from the new location, then from the old one.
+- **S3, the endpoint record.** The daemon writes
+  `~/.koteli/runtime/<project-hash>/daemon.json` and no file in the project.
+  A client hashes its start directory and each parent to find it. The
+  project's `.koteli/daemon.json` and the single user-wide record are still
+  read for one release.
+- **S4, `/init`.** The project template holds only the keys the project
+  level applies, and no `agents.toml`.
+- **S5, an instruction file.** A daemon turn receives the `AGENTS.md` at the
+  project root, at most 32 KiB, as project guidance that grants nothing:
+  permissions stay with the profile and the confirmation policy. `/init`
+  writes a starting file when the project has none.
+- **S6, a committed `.koteli/`, design only.** Once S2 and S3 leave only
+  configuration there, the directory can be shared through git. That needs a
+  rule for which keys a repository file may set and a trust step, because
+  `allow_destructive` skips the confirmation of edits and shell commands and
+  must not be accepted from a cloned repository.
+
+### Constraints
+
+- A commit stages new bytes and backs up originals, then installs by
+  `rename` (`filesystem/implementation.rs`); staging therefore stays on the
+  project's filesystem.
+- The project path policy reserves `.koteli/store`
+  (`validate_workspace_path`, `crates/core/src/repository.rs`); the staging
+  directory keeps that path, so the reservation, the validation copy's
+  exclusion, and the recovery code keep holding.
+- No new production dependency: `tempfile` is one already.
+- Persisted locations change, so each of S2 and S3 reads the old location
+  for one release and ships a migration guide
+  ([compatibility rules](../../.agents/rules/compatibility.md)).
+- koteli never deletes an old `.koteli/store/`: it holds earlier contents of
+  project files, and removing it is the user's decision.
+
+### Unknowns
+
+- The store is never cleaned up; after the move it grows under the home
+  directory instead of in the repository. A retention rule is not designed.
+- The first snapshot of a large repository copies every visible file. Its
+  cost is not measured.
+- A project directory that is moved or renamed gets a new hash, as its
+  events and task records already do.
+
+### Decisions (accepted 2026-11-12)
+
+1. Option B.
+2. A runtime without a home uses a temporary directory, not the project.
+3. Old stores are left in place and read only for recovery.
+4. `/init` gains an instruction file (S5); a committed `.koteli/` waits for
+   S6's design.
 
 ## Related documents
 

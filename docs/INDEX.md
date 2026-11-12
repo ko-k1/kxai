@@ -172,6 +172,7 @@ Breaking-change migration contracts (consolidated guides only; remove once super
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
 | [Session-owned tasks migration](migrations/2026-10-session-owned-tasks.md) | Current | 2026-10-26 | required | 10 | migration, compatibility, protocol, http, cli, tui, gui, task, session |
+| [State outside the repository migration](migrations/2026-11-state-outside-repository.md) | Current | 2026-11-12 | required | 11 | migration, compatibility, repository, store, cache, persisted-state |
 | [Phase 12 compatibility release migration](migrations/phase-12-compatibility-release.md) | Current | 2026-07-26 | required | 9 | migration, compatibility, rust-api, protocol, endpoint, config, session |
 
 ### generated/

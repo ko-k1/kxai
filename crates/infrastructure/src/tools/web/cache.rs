@@ -1,9 +1,9 @@
 //! On-disk cache for fetched responses, kept in a directory the caller owns.
 //!
-//! The cache never picks its own location: the daemon points it at its project
-//! store (see [`daemon_cache_dir`]), and a client points it at its own session
-//! store, so reading a page can never conjure a `.koteli` directory the daemon
-//! has not created. What is cached is the *response* — body, content type,
+//! The cache never picks its own location: a runtime points it at the
+//! directory it keeps for the project, outside the project (see
+//! [`project_cache_dir`]), so reading a page can never conjure a `.koteli`
+//! directory in a repository. What is cached is the *response* — body, content type,
 //! final URL — not a rendering of it, so re-reading the same page at a
 //! different `format` or `offset` costs nothing and always pages over
 //! identical content.
@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 
 use super::net::HttpResponse;
 
-/// Directory under the daemon's project store that holds the entries.
-const DAEMON_CACHE_DIR: &str = ".koteli/store/web-cache";
+/// Directory under a project's runtime directory that holds the entries.
+const DAEMON_CACHE_DIR: &str = "web-cache";
 /// How long an entry stays fresh unless the operator says otherwise.
 const DEFAULT_TTL: Duration = Duration::from_secs(15 * 60);
 /// `0` disables the cache; any other value overrides the TTL, in seconds.
@@ -194,13 +194,13 @@ impl FetchCache {
     }
 }
 
-/// The web cache directory inside the daemon's project store.
+/// The web cache directory inside `project_state_dir`, the directory a
+/// runtime keeps for one project outside it.
 ///
-/// Only a process that owns `<project_root>/.koteli` — the daemon, or a CLI that
-/// booted one — may use this; every other caller keeps its cache in its own
-/// state directory rather than creating a project `.koteli`.
-pub fn daemon_cache_dir(project_root: &Path) -> PathBuf {
-    project_root.join(DAEMON_CACHE_DIR)
+/// WHY not the project: fetching a page is not a reason to write into the
+/// repository a turn works in.
+pub fn project_cache_dir(project_state_dir: &Path) -> PathBuf {
+    project_state_dir.join(DAEMON_CACHE_DIR)
 }
 
 /// Write `contents` to a sibling temporary file, then rename it over `path`.
@@ -273,7 +273,7 @@ mod tests {
 
     fn cache(dir: &Path, ttl: Duration) -> FetchCache {
         FetchCache {
-            dir: daemon_cache_dir(dir),
+            dir: project_cache_dir(dir),
             ttl,
         }
     }
@@ -433,12 +433,13 @@ mod tests {
     }
 
     #[test]
-    fn the_cache_lives_under_the_daemon_store() {
-        let root = tempfile::tempdir().unwrap();
-        let cache = cache(root.path(), DEFAULT_TTL);
+    fn the_cache_lives_in_the_directory_kept_for_the_project() {
+        let state = tempfile::tempdir().unwrap();
+        let cache = cache(state.path(), DEFAULT_TTL);
 
         cache.put(&url(), &response("hello"));
 
-        assert!(root.path().join(".koteli/store/web-cache").is_dir());
+        assert!(state.path().join("web-cache").is_dir());
+        assert!(!state.path().join(".koteli").exists());
     }
 }

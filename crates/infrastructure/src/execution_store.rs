@@ -175,6 +175,50 @@ pub fn project_runtime_dir(koteli_home: &Path, project_root: &Path) -> PathBuf {
         .join(project_key(project_root))
 }
 
+/// Create `dir`, and the parents it lacks, for the user alone.
+///
+/// WHY: a store holds copies of project files. Beside the files it had their
+/// protection; under the home directory it must not be readable by other
+/// users of the machine. On Windows the directory inherits the user
+/// profile's permissions.
+pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        builder.mode(0o700);
+        builder.create(dir)?;
+        // WHY again: an existing directory keeps the mode it was made with.
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+    }
+    #[cfg(not(unix))]
+    builder.create(dir)
+}
+
+/// A koteli home that exists only while its holder does.
+///
+/// WHY: a runtime without a user home (a test, `koteli-cli chat`) still
+/// needs somewhere outside the project for the state it would otherwise
+/// keep under `~/.koteli`. The directory is removed when this is dropped.
+#[derive(Debug)]
+pub struct TemporaryRuntimeHome(tempfile::TempDir);
+
+impl TemporaryRuntimeHome {
+    /// Create the directory under the system's temporary directory.
+    pub fn create() -> std::io::Result<Self> {
+        tempfile::Builder::new()
+            .prefix("koteli-state-")
+            .tempdir()
+            .map(Self)
+    }
+
+    /// The directory to use as the koteli home.
+    pub fn path(&self) -> &Path {
+        self.0.path()
+    }
+}
+
 /// The directory name for `project_root`: a short hash of its bytes.
 fn project_key(project_root: &Path) -> String {
     let hash = blake3::hash(project_root.as_os_str().as_encoded_bytes());
