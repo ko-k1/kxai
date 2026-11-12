@@ -94,3 +94,14 @@ changes of S2 and S3 and their migration guide. Still to ask: building S6
   own store in that subdirectory, and still has its own staging directory
   there, which daemon-start recovery does not look at (unchanged). Next:
   S3, the endpoint record.
+- 2026-11-12 — S2 merged (#233); the user approved it and P22. S3 built.
+  The plan's "client hashes its start directory" would have added a
+  hashing dependency to `koteli-client`; the client instead reads every
+  `runtime/*/daemon.json` and matches the record's `project_root`, with
+  links resolved, which also fixes a client in one project reaching the
+  newest daemon of another. `kotelid` gets the directory through
+  `ResolvedDaemonConfig::project_state_dir` (it may not depend on
+  infrastructure). The user-wide record stays as the fallback. Verified by
+  discovery tests (five mutations caught) and live with two daemons. Left
+  as is: the GUI's manual-connect field still suggests
+  `.koteli/daemon.json`. Next: S4.

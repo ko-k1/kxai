@@ -56,9 +56,9 @@ project. What `kotelid` keeps for a project (the store, the web cache,
 events, task records, execution snapshots, checkpoints, undo records, the
 validation slot, the code and agent graphs, the usage log) lives under the
 home directory. The TUI's own state — `tui.toml`, the theme, and sessions —
-belongs to the user and lives in `~/.koteli` too. The one state file still
-written into a project is `daemon.json`, and only when the project already
-has a `.koteli`. Per-project state lives under
+belongs to the user and lives in `~/.koteli` too, and so does the daemon's
+endpoint record ([endpoint discovery](../agents/interaction-model.md#endpoint-discovery)).
+Per-project state lives under
 `~/.koteli/runtime/<project-hash>/`
 ([local state](../operations/self-contained.md#local-state)).
 
@@ -74,17 +74,16 @@ configuration, and returns an immutable `ResolvedDaemonConfig`.
 Starting a daemon in a directory never creates a `.koteli` in it, and neither
 does a chat turn or a task: the store they snapshot into is under the home
 directory, or, for a runtime without one such as `koteli-cli chat`, in a
-temporary directory. The template files and the project `daemon.json` appear
-only once the project has a `.koteli` of its own, written by the TUI's
-`/init`. While a commit installs its files, its staging directory
+temporary directory. The template files appear only once the project has a
+`.koteli` of its own, written by the TUI's `/init`. While a commit installs its files, its staging directory
 `.koteli/store/transactions/<id>` exists in the project; it is removed when
 the commit ends, with the `.koteli` directories it leaves empty
 ([repository model](../core/repository-model.md#filesystemrepository)). The
 daemon never writes templates into a project, not
 even one that already has a `.koteli`; `/init` is the only thing that does,
-and it writes the same files the user level gets. A daemon in a project without one is
-still discoverable through `~/.koteli/daemon.json`, which carries its project
-root.
+and it writes the same files the user level gets. Clients find the daemon
+through its record in `~/.koteli/runtime/<project-hash>/daemon.json`, which
+carries its project root.
 
 Project-root discovery walks up from the working directory and stops at the
 home directory: `~/.koteli` is the user level, so it is never a project root.
@@ -515,8 +514,8 @@ daemon config file as a second source of truth.
 ## State outside the repository (design)
 
 **Accepted by the user 2026-11-12 (I-016 S1) for slices S2 to S5; S6 is
-designed later and needs its own acceptance. S2 is built: the store and the
-web cache are out of the repository
+designed later and needs its own acceptance. S2 and S3 are built: the store,
+the web cache, and the endpoint record are out of the repository
 ([configuration levels](#configuration-levels)); the evidence below is the
 state before it, kept as the design record.** The goal: working in a
 repository leaves no koteli state in it, and a repository's `.koteli/` holds
@@ -601,9 +600,13 @@ put only shareable configuration in the repository.
   from the new location, then from the old one.
 - **S3, the endpoint record.** The daemon writes
   `~/.koteli/runtime/<project-hash>/daemon.json` and no file in the project.
-  A client hashes its start directory and each parent to find it. The
-  project's `.koteli/daemon.json` and the single user-wide record are still
-  read for one release.
+  A client reads the records there and takes those whose project root is its
+  start directory or a parent of it, the nearest first. (Built so: the design
+  first had the client hash its directories, which would have given the
+  client crate a hashing dependency; matching the record's own project root
+  needs none and also survives a link in the path.) The project's
+  `.koteli/daemon.json` is still read for one release; the user-wide record
+  is still written and read, after the project's records.
 - **S4, `/init`.** The project template holds only the keys the project
   level applies, and no `agents.toml`.
 - **S5, an instruction file.** A daemon turn receives the `AGENTS.md` at the

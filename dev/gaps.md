@@ -305,7 +305,7 @@ Pages: [Interaction model](../docs/agents/interaction-model.md)
 | Event filtering | 🟢 Done | Application-owned all/task/agent filters. |
 | Real LLM agent execution | 🟢 Done | Uses the configured `SamplingBackend`; `OfflineBackend` completes locally when the `mock` provider is selected. |
 | Config loading | 🟢 Done | Strict application resolver, offline mock default, CLI/file/env precedence. |
-| Endpoint discovery | 🟢 Done | Atomic diagnostic project/user records, exact precedence, legacy reads, and instance-safe cleanup. |
+| Endpoint discovery | 🟢 Done | Each daemon writes its record atomically to `~/.koteli/runtime/<project-hash>/daemon.json` and the user-wide `~/.koteli/daemon.json`, nothing into the project (I-016 S3); clients take the records whose project root holds their directory, nearest first, then an older daemon's `.koteli/daemon.json`, the user record, and the default; legacy reads and instance-safe cleanup ([endpoint discovery](../docs/agents/interaction-model.md#endpoint-discovery)). |
 | Typed client strictness | 🟢 Done | Complete endpoints are retained for every socket; mismatched IDs/types/versions/results and disconnects are explicit errors. An event variant the client does not know is skipped and counted, not an error (S2b). |
 | Chat turns | 🟢 Done | CLI, TUI, and GUI turns run in the daemon with its tools; one turn per conversation at a time (ADR-0005). |
 | Chat → task delegation | 🟢 Done | `run_coding_task` submits a scoped coding task, streams its progress into the turn as display-only `ToolProgress` lines, and returns its outcome (ADR-0006). |

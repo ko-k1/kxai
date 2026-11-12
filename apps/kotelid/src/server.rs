@@ -47,15 +47,16 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     let token = token_file.token().clone();
     let daemon_endpoint =
         build_daemon_endpoint(tcp_address, http_address.port(), &config.project_root);
-    let endpoint_files = match EndpointFiles::publish(&config.project_root, daemon_endpoint) {
-        Ok(files) => files,
-        Err(error) => {
-            if let Err(shutdown_error) = runtime.shutdown().await {
-                error!(%shutdown_error, "runtime cleanup failed after endpoint setup error");
+    let endpoint_files =
+        match EndpointFiles::publish(config.project_state_dir().as_deref(), daemon_endpoint) {
+            Ok(files) => files,
+            Err(error) => {
+                if let Err(shutdown_error) = runtime.shutdown().await {
+                    error!(%shutdown_error, "runtime cleanup failed after endpoint setup error");
+                }
+                return Err(error);
             }
-            return Err(error);
-        }
-    };
+        };
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     // One set per listener: each listener fills its own, `GET /metrics`

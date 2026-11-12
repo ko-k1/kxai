@@ -101,6 +101,13 @@
   files in `.koteli/store/transactions/<id>`, because they are installed by rename, and now
   removes the `.koteli` directories it leaves empty. An existing `.koteli/store/` is left as it is
   and no longer written; a commit a crash interrupted before the upgrade is still recovered.
+- **A daemon's endpoint record lives under `~/.koteli/runtime/`, not in the project** (I-016 S3;
+  [migration guide](docs/migrations/2026-11-state-outside-repository.md)): `kotelid` wrote
+  `.koteli/daemon.json` into a project that had a `.koteli`, and otherwise only the single
+  user-wide record, which the newest daemon overwrote, so a client in one project could reach
+  another project's daemon. Each daemon now writes `~/.koteli/runtime/<project-hash>/daemon.json`,
+  and clients take the records whose project root holds their directory, nearest first, before the
+  older project file, the user-wide record, and the default port.
 - **The docs check holds the code's lists against their pages** (`scripts/check_docs.py`;
   [code surfaces](docs/document-manifest.md#code-surfaces)): the gate now fails when the code
   declares an RPC method, HTTP route, `koteli-cli` command, `Event` variant, daemon config key or

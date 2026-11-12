@@ -18,9 +18,15 @@ use koteli_shared::config_dir;
 use tempfile::NamedTempFile;
 use tracing::warn;
 
-/// Atomically write or replace the project daemon endpoint.
-pub(crate) fn write_project_endpoint(project_root: &Path, endpoint: &DaemonEndpoint) -> Result<()> {
-    write_endpoint(&config_dir::project_endpoint(project_root), endpoint)
+/// Atomically write or replace the endpoint record in `state_dir`, the
+/// directory the daemon keeps for its project, and return its path.
+pub(crate) fn write_project_endpoint(
+    state_dir: &Path,
+    endpoint: &DaemonEndpoint,
+) -> Result<PathBuf> {
+    let path = state_dir.join(config_dir::ENDPOINT_FILE);
+    write_endpoint(&path, endpoint)?;
+    Ok(path)
 }
 
 /// Atomically write the user-wide daemon endpoint.
@@ -36,9 +42,10 @@ pub(crate) fn write_user_endpoint(endpoint: &DaemonEndpoint) -> Result<Option<Pa
     Ok(Some(path))
 }
 
-/// Remove the project endpoint only when it still describes this daemon.
-pub(crate) fn remove_project_endpoint_if_matches(project_root: &Path, endpoint: &DaemonEndpoint) {
-    remove_endpoint_if_matches(&config_dir::project_endpoint(project_root), endpoint);
+/// Remove the endpoint record in `state_dir` only when it still describes
+/// this daemon.
+pub(crate) fn remove_project_endpoint_if_matches(state_dir: &Path, endpoint: &DaemonEndpoint) {
+    remove_endpoint_if_matches(&state_dir.join(config_dir::ENDPOINT_FILE), endpoint);
 }
 
 /// Remove the user endpoint only when it still describes this daemon.
@@ -186,7 +193,8 @@ mod tests {
     }
 
     fn read_back(project_root: &Path) -> DaemonEndpoint {
-        let contents = std::fs::read_to_string(config_dir::project_endpoint(project_root)).unwrap();
+        let contents =
+            std::fs::read_to_string(project_root.join(config_dir::ENDPOINT_FILE)).unwrap();
         serde_json::from_str(&contents).unwrap()
     }
 
@@ -200,7 +208,7 @@ mod tests {
         write_project_endpoint(root.path(), &second).unwrap();
 
         assert_eq!(read_back(root.path()), second);
-        let entries = std::fs::read_dir(config_dir::project(root.path()))
+        let entries = std::fs::read_dir(root.path())
             .unwrap()
             .filter_map(Result::ok)
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
@@ -219,7 +227,7 @@ mod tests {
             error.to_string().contains("pid cannot be zero"),
             "unexpected error: {error}"
         );
-        assert!(!config_dir::project_endpoint(root.path()).exists());
+        assert!(!root.path().join(config_dir::ENDPOINT_FILE).exists());
     }
 
     #[test]
@@ -245,7 +253,7 @@ mod tests {
 
         remove_project_endpoint_if_matches(root.path(), &owned);
 
-        assert!(!config_dir::project_endpoint(root.path()).exists());
+        assert!(!root.path().join(config_dir::ENDPOINT_FILE).exists());
     }
 
     #[test]
@@ -266,13 +274,13 @@ mod tests {
 
         remove_project_endpoint_if_matches(root.path(), &endpoint(10, 41_001, "owned"));
 
-        assert!(!config_dir::project_endpoint(root.path()).exists());
+        assert!(!root.path().join(config_dir::ENDPOINT_FILE).exists());
     }
 
     #[test]
     fn cleanup_leaves_an_unparseable_endpoint_alone() {
         let root = TempDir::new().unwrap();
-        let path = config_dir::project_endpoint(root.path());
+        let path = root.path().join(config_dir::ENDPOINT_FILE);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "{not-json").unwrap();
 

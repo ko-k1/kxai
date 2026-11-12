@@ -20,10 +20,6 @@ Task execution and history. Which capability to work on comes from
 
 ### I-016 State outside the repository
 
-#### T-110: I-016 S3 — the endpoint record moves out of the repository
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: shared/client/kotelid/docs
-- **Desc**: `kotelid` writes its endpoint record under the home's runtime directory for its project; clients look there for the start directory and each parent; the project `.koteli/daemon.json` is read for one release and no longer written.
-
 #### T-111: I-016 S4 — `/init` writes only what a project can set
 - **Status**: ⏳ pending | **Priority**: medium | **Area**: infrastructure/tui/docs
 - **Desc**: the project template holds only the keys the project level applies; no project `agents.toml`; the root `.agentignore` stays.
@@ -43,6 +39,12 @@ None.
 ## Completed
 
 ### I-016 State outside the repository (active)
+
+#### T-110: I-016 S3 — the endpoint record moves out of the repository
+- **Status**: ✅ done | **Priority**: high | **Area**: shared/client/kotelid/docs
+- **Desc**: `kotelid` writes its endpoint record to `~/.koteli/runtime/<project-hash>/daemon.json` (through `ResolvedDaemonConfig::project_state_dir`, so the binary stays off the infrastructure crate) and no file in the project; `DaemonDiscovery` reads the runtime records and keeps those whose project root holds the start directory, nearest first, links resolved; the project `.koteli/daemon.json` is read for one release, after them. Built by matching the record's project root instead of hashing in the client, which would have given `koteli-client` a hashing dependency.
+- **Acceptance passed** (2026-11-12): discovery tests order the nearest served root first, never take another project's record, match through a symlinked start directory, and report a malformed record without hiding a live one; five mutations of the new discovery code each fail a test; the daemon's endpoint tests write and clean up the record in the state directory.
+  Seen live: two scratch daemons for projects `a` and `b` (b started last, so `~/.koteli/daemon.json` named it); `koteli-cli status` from `a`, `a/sub`, and `b` each reached its own project's daemon, and from `c`, holding a `.koteli/daemon.json` copied from `a`'s record, reached `a`; neither project gained a file (`b/.koteli` kept only `koteli.toml`); after SIGTERM both runtime records and the user record were gone.
 
 #### T-109: I-016 S2 — the store and the web cache move out of the repository
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure/application/docs

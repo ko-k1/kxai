@@ -13,7 +13,7 @@ use koteli_shared::id::{AgentId, SnapshotId};
 use tokio::sync::Mutex;
 
 /// The directory inside `~/.koteli` that holds every project's snapshots.
-pub const RUNTIME_DIR: &str = "runtime";
+pub const RUNTIME_DIR: &str = koteli_shared::config_dir::RUNTIME_DIR;
 
 const SUFFIX: &str = ".json";
 

@@ -16,7 +16,7 @@ boundaries** as of 2026-11-12. GUI conversation persistence is Future.
 
 koteli is a **single daemon process** (`kotelid`) serving consumers over TCP plus
 a loopback HTTP server started with the daemon. Clients discover a complete
-endpoint via `.koteli/daemon.json` or user-wide state, retain that host:port,
+endpoint from the daemon's record under `~/.koteli`, retain that host:port,
 and exchange length-prefixed JSON frames.
 
 ```
@@ -64,12 +64,20 @@ never skipped while hunting a later match.
 
 ### Endpoint Discovery
 
-1. `.koteli/daemon.json` from the start directory through each parent, nearest first;
-2. the user-wide endpoint, `~/.koteli/daemon.json` (`%USERPROFILE%\.koteli\daemon.json`
-   on Windows);
-3. `127.0.0.1:42137`.
+1. the records `~/.koteli/runtime/*/daemon.json` whose `project_root` is the
+   start directory or a parent of it, the nearest root first (both paths
+   compared with links resolved); a record for another project is never a
+   candidate;
+2. `.koteli/daemon.json` from the start directory through each parent,
+   nearest first, as daemons before the runtime records wrote them (read for
+   one release; [migration](../migrations/2026-11-state-outside-repository.md));
+3. the user-wide endpoint, `~/.koteli/daemon.json` (`%USERPROFILE%\.koteli\daemon.json`
+   on Windows), which the newest daemon writes;
+4. `127.0.0.1:42137`.
 
-Malformed records are reported while discovery continues; duplicate host/port
+Each daemon writes its record in the directory it keeps for its project and
+writes nothing into the project. Malformed records are reported while
+discovery continues; duplicate host/port
 candidates keep the highest-precedence source. Current records hold `host`,
 `port`, `pid`, daemon `version`, `endpoint_version`, optional
 `protocol_version`, opaque `instance_id`, `started_at_unix_ms`, diagnostic

@@ -69,8 +69,6 @@ running daemon take no daemon setting.
 
 ## Local state
 
-- `.koteli/daemon.json` is the project endpoint record, written only when the
-  project already has a `.koteli`.
 - `.koteli/store/transactions/<id>` exists only while a commit installs its
   files, and is removed with the `.koteli` directories it leaves empty; after
   a crash it stays for recovery
@@ -85,7 +83,10 @@ running daemon take no daemon setting.
 - `~/.koteli/runtime/<project-hash>/` is what `kotelid` keeps for one project
   between runs; the hash is of the canonical project root. Each entry is
   owned by the page it links: `events/`
-  ([durable journal](../core/event-system.md#durable-journal)), `tasks/`
+  ([durable journal](../core/event-system.md#durable-journal)), `daemon.json`
+  (the daemon's endpoint record, removed when it stops;
+  [endpoint discovery](../agents/interaction-model.md#endpoint-discovery)),
+  `tasks/`
   ([task records](../core/execution-runtime.md#task-records-and-restart)),
   `checkpoints/`
   ([resuming a worker](../core/execution-runtime.md#resuming-an-interrupted-worker)),
@@ -110,10 +111,12 @@ running daemon take no daemon setting.
 The user endpoint is `~/.koteli/daemon.json` on every platform
 (`%USERPROFILE%\.koteli\daemon.json` on Windows).
 
-Discovery checks project records from the start directory through its parents
-— stopping at the home directory, which is the user level and not a project —
-then the user record, then `127.0.0.1:42137`. Malformed candidates are reported
-while lower-precedence candidates remain eligible.
+Discovery checks the runtime records whose project root holds the start
+directory, nearest first, then project records an older daemon left from the
+start directory through its parents — stopping at the home directory, which is
+the user level and not a project — then the user record, then
+`127.0.0.1:42137`. Malformed candidates are reported while lower-precedence
+candidates remain eligible.
 
 Endpoint records include host/port, process/version metadata, endpoint and
 protocol versions, instance identity, startup time, and project root. Writes
