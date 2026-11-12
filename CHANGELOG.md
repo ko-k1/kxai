@@ -34,7 +34,7 @@
   key). The worker and agent pages say a worker takes any number of writable targets and list
   `edit_file`, `check_change`, `spawn_subtask`, and `dispute_review`. `task.list` and `task.get`
   are spelled `list_tasks` and `get_task`, as the protocol spells them. The method table gains
-  `chat_agent.input`, the event page the eight variants it lacked, the error page `Interrupted`
+  `chat_agent.input`, the event page's list the eight variants it lacked, the error page `Interrupted`
   and `PathRefused`, the daemon options `--repository-mode`, and the metrics table the two
   connection metrics. The project structure lists every module, the self-contained page lists
   what `kotelid` keeps under `~/.koteli/runtime/<project-hash>/`, and the README says the build
