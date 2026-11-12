@@ -23,6 +23,9 @@ pub(crate) struct ChatRuntime {
     pub(crate) config: ChatConfig,
     pub(crate) model_name: String,
     pub(crate) project_root: PathBuf,
+    /// A setting the project's files asked for and the TUI refused, to show
+    /// the user.
+    pub(crate) notice: Option<String>,
 }
 
 /// Build the runtime for `agent_type` from daemon state and `root`.
@@ -46,8 +49,7 @@ pub(crate) fn build_chat_runtime(
             .get(agent_type.profile_name())
             .map(|profile| profile.tool_permissions),
     )?;
-    let allow_destructive =
-        resolve_allow_destructive(agent_type.allows_write(), Some(&project_root));
+    let (allow_destructive, notice) = resolve_allow_destructive(Some(&project_root));
     let config = ChatConfig {
         allow_destructive,
         system_prompt,
@@ -62,5 +64,6 @@ pub(crate) fn build_chat_runtime(
         config,
         model_name,
         project_root,
+        notice,
     })
 }

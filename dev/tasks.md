@@ -28,6 +28,12 @@ None.
 
 ### I-016 State outside the repository (active)
 
+#### T-114: I-016 S7 — a shared `.koteli/koteli.toml` may only tighten
+- **Status**: ✅ done | **Priority**: high | **Area**: shared/infrastructure/application/tui/docs
+- **Desc**: the TUI resolves `allow_destructive` from `~/.koteli/koteli.toml`, the shared `.koteli/koteli.toml` (false applies, true is ignored with a notice when a chat starts), and the personal `.koteli/koteli.local.toml`; "allow for this directory" writes the personal file; `/init` writes `.koteli/.gitignore` (`koteli.local.toml`, `store/`). Not built: `koteli-cli config show` naming each key's source (an output change, left open).
+- **Acceptance passed** (2026-11-13): a table-driven test over eight combinations of the three levels checks the value and the notice; tests write the approval to the personal file without touching the shared one, refuse a broken personal file, and find the `.gitignore` from `/init`; six mutations each fail a test.
+  Seen in the TUI through a pseudo-terminal: a project whose shared file set `allow_destructive = true` showed "Ignored allow_destructive = true in …/.koteli/koteli.toml"; `/init` in a fresh project wrote `.koteli/.gitignore`, and `git status` there listed `.koteli/koteli.toml`, `.koteli/.gitignore`, `AGENTS.md`, and `.agentignore`, not `koteli.local.toml` or staging residue.
+
 #### T-113: I-016 S6 — design a committed `.koteli/` with a trust step
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs
 - **Desc**: design only: which keys a project file may set, the trust step, the personal override file, what stays ignored; the build needs its own approval (security boundary).

@@ -354,30 +354,71 @@ struct ChatCfg {
     allow_destructive: Option<bool>,
 }
 
-/// Chat settings from `koteli.toml`: the user's defaults, then the project's.
-///
-/// Merged by top-level key exactly as the daemon merges the same file, so one
-/// file and one rule explain the settings a client and the daemon each read.
-fn load_chat_config(project_root: &Path) -> Option<ChatCfg> {
-    let mut merged = toml::value::Table::new();
-    for path in config_dir::config_files(project_root) {
-        if let Ok(contents) = std::fs::read_to_string(&path)
-            && let Ok(table) = toml::from_str::<toml::value::Table>(&contents)
-        {
-            merged.extend(table);
-        }
-    }
-    toml::Value::Table(merged).try_into().ok()
+/// The chat settings one `koteli.toml`-shaped file holds, or none when it is
+/// missing or does not parse.
+fn read_chat_config(path: &Path) -> Option<ChatCfg> {
+    let contents = std::fs::read_to_string(path).ok()?;
+    toml::from_str(&contents).ok()
 }
 
-pub(super) fn resolve_allow_destructive(
-    _agent_default: bool,
-    project_root: Option<&PathBuf>,
-) -> bool {
-    project_root
-        .and_then(|root| load_chat_config(root))
-        .and_then(|cfg| cfg.allow_destructive)
-        .unwrap_or(false)
+/// Whether the TUI skips confirmations in `project_root`, and the notice to
+/// show when the project's shared file asked for it and was refused.
+///
+/// The levels, each overriding the one before: the user's `~/.koteli`, the
+/// project's shared `.koteli/koteli.toml`, and the project's personal
+/// `.koteli/koteli.local.toml`.
+///
+/// WHY the shared file may only tighten: it can arrive with a cloned
+/// repository, and `allow_destructive = true` skips the confirmation of
+/// edits and shell commands. A repository may ask for more care, never for
+/// less; relaxing is the user's own choice, at the user level or in the
+/// personal file.
+pub(super) fn resolve_allow_destructive(project_root: Option<&Path>) -> (bool, Option<String>) {
+    resolve_allow_destructive_in(config_dir::home().as_deref(), project_root)
+}
+
+/// [`resolve_allow_destructive`] with the user's `~/.koteli` given.
+fn resolve_allow_destructive_in(
+    koteli_home: Option<&Path>,
+    project_root: Option<&Path>,
+) -> (bool, Option<String>) {
+    let home = koteli_home
+        .and_then(|dir| read_chat_config(&dir.join(config_dir::CONFIG_FILE)))
+        .and_then(|cfg| cfg.allow_destructive);
+    let Some(root) = project_root else {
+        return (home.unwrap_or(false), None);
+    };
+    let project = config_dir::project(root);
+    let local = read_chat_config(&project.join(config_dir::LOCAL_CONFIG_FILE))
+        .and_then(|cfg| cfg.allow_destructive);
+    if let Some(local) = local {
+        return (local, None);
+    }
+    let shared_path = project.join(config_dir::CONFIG_FILE);
+    match read_chat_config(&shared_path).and_then(|cfg| cfg.allow_destructive) {
+        Some(false) => (false, None),
+        Some(true) => (
+            home.unwrap_or(false),
+            Some(format!(
+                "Ignored allow_destructive = true in {}: a shared project file may not skip \
+                 confirmations. Set it in {} or ~/.koteli/koteli.toml to keep it.",
+                shared_path.display(),
+                project.join(config_dir::LOCAL_CONFIG_FILE).display()
+            )),
+        ),
+        None => (home.unwrap_or(false), None),
+    }
+}
+
+/// Keep the personal file out of version control when the directory has no
+/// ignore file yet, as `/init` would have written it.
+fn write_gitignore_if_missing(koteli_path: &Path) {
+    if let Err(error) = koteli_application::daemon::write_project_gitignore(koteli_path) {
+        tracing::warn!(
+            "could not write {}/.gitignore: {error}",
+            koteli_path.display()
+        );
+    }
 }
 
 pub(crate) fn persist_allow_destructive(koteli_path: &Path) {
@@ -386,16 +427,19 @@ pub(crate) fn persist_allow_destructive(koteli_path: &Path) {
     }
 }
 
-/// Set `allow_destructive = true` in the project's `koteli.toml`, keeping
-/// every other key.
+/// Set `allow_destructive = true` in the project's personal
+/// `koteli.local.toml`, keeping every other key.
 ///
-/// WHY: the file also holds the provider, model, and sandbox settings. A file
-/// that exists but cannot be read or parsed is left untouched — rewriting it
-/// from an empty table would silently erase those settings.
+/// WHY the personal file: "allow for this directory" is one user's choice. In
+/// the shared file it would reach everyone who clones the repository, and
+/// that file may not relax confirmations anyway. A file that exists but
+/// cannot be read or parsed is left untouched: rewriting it from an empty
+/// table would erase its settings.
 fn set_allow_destructive(koteli_path: &Path) -> Result<(), String> {
     std::fs::create_dir_all(koteli_path)
         .map_err(|error| format!("failed to create koteli dir: {error}"))?;
-    let toml_path = koteli_path.join(config_dir::CONFIG_FILE);
+    write_gitignore_if_missing(koteli_path);
+    let toml_path = koteli_path.join(config_dir::LOCAL_CONFIG_FILE);
     let mut cfg = match std::fs::read_to_string(&toml_path) {
         Ok(contents) => toml::from_str::<toml::value::Table>(&contents).map_err(|error| {
             format!(
@@ -521,19 +565,89 @@ mod tests {
     }
 
     #[test]
-    fn allow_destructive_is_added_without_erasing_other_settings() {
+    fn allow_for_this_directory_goes_to_the_personal_file_and_keeps_its_settings() {
         let dir = test_dir("allow-keep");
-        let toml_path = dir.join(config_dir::CONFIG_FILE);
+        let local = dir.join(config_dir::LOCAL_CONFIG_FILE);
+        let shared = dir.join(config_dir::CONFIG_FILE);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(&toml_path, "llm_provider = \"openai\"\n").unwrap();
+        std::fs::write(&local, "theme = \"dark\"\n").unwrap();
+        std::fs::write(&shared, "# shared with the team\n").unwrap();
 
         set_allow_destructive(&dir).unwrap();
 
         let saved: toml::value::Table =
-            toml::from_str(&std::fs::read_to_string(&toml_path).unwrap()).unwrap();
+            toml::from_str(&std::fs::read_to_string(&local).unwrap()).unwrap();
+        let shared_after = std::fs::read_to_string(&shared).unwrap();
+        let ignore = std::fs::read_to_string(dir.join(".gitignore")).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(saved["llm_provider"].as_str(), Some("openai"));
+        assert_eq!(saved["theme"].as_str(), Some("dark"));
         assert_eq!(saved["allow_destructive"].as_bool(), Some(true));
+        assert_eq!(
+            shared_after, "# shared with the team\n",
+            "the shared file is untouched"
+        );
+        assert!(
+            ignore
+                .lines()
+                .any(|line| line == config_dir::LOCAL_CONFIG_FILE)
+        );
+    }
+
+    /// A home and a project with the given `koteli.toml` contents at each level.
+    fn levels(
+        name: &str,
+        home: Option<&str>,
+        shared: Option<&str>,
+        local: Option<&str>,
+    ) -> (PathBuf, PathBuf, PathBuf) {
+        let root = test_dir(name);
+        let home_dir = root.join("home");
+        let project = root.join("project");
+        let koteli = project.join(".koteli");
+        std::fs::create_dir_all(&home_dir).unwrap();
+        std::fs::create_dir_all(&koteli).unwrap();
+        for (dir, file, contents) in [
+            (&home_dir, config_dir::CONFIG_FILE, home),
+            (&koteli, config_dir::CONFIG_FILE, shared),
+            (&koteli, config_dir::LOCAL_CONFIG_FILE, local),
+        ] {
+            if let Some(contents) = contents {
+                std::fs::write(dir.join(file), contents).unwrap();
+            }
+        }
+        (root, home_dir, project)
+    }
+
+    #[test]
+    fn a_shared_project_file_may_tighten_but_not_relax() {
+        const ON: &str = "allow_destructive = true\n";
+        const OFF: &str = "allow_destructive = false\n";
+        // (home, shared, local) -> skips confirmations, refused shared value
+        let cases = [
+            (None, None, None, false, false),
+            (Some(ON), None, None, true, false),
+            (None, Some(ON), None, false, true),
+            (Some(ON), Some(OFF), None, false, false),
+            (Some(ON), Some(ON), None, true, true),
+            (None, Some(ON), Some(ON), true, false),
+            (Some(ON), None, Some(OFF), false, false),
+            (None, Some(OFF), Some(ON), true, false),
+        ];
+        for (index, (home, shared, local, expected, refused)) in cases.into_iter().enumerate() {
+            let (root, home_dir, project) = levels(&format!("levels-{index}"), home, shared, local);
+
+            let (allowed, notice) = resolve_allow_destructive_in(Some(&home_dir), Some(&project));
+
+            let _ = std::fs::remove_dir_all(&root);
+            assert_eq!(
+                allowed, expected,
+                "case {index}: {home:?} {shared:?} {local:?}"
+            );
+            assert_eq!(notice.is_some(), refused, "case {index}: {notice:?}");
+            if let Some(notice) = notice {
+                assert!(notice.contains("koteli.toml") && notice.contains("koteli.local.toml"));
+            }
+        }
     }
 
     #[test]
@@ -625,7 +739,7 @@ mod tests {
     #[test]
     fn unparsable_config_is_left_untouched() {
         let dir = test_dir("allow-broken");
-        let toml_path = dir.join(config_dir::CONFIG_FILE);
+        let toml_path = dir.join(config_dir::LOCAL_CONFIG_FILE);
         std::fs::create_dir_all(&dir).unwrap();
         let broken = "llm_provider = \"openai\"\nthis is not toml\n";
         std::fs::write(&toml_path, broken).unwrap();

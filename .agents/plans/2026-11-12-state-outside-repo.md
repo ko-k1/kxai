@@ -125,3 +125,10 @@ changes of S2 and S3 and their migration guide. Still to ask: building S6
   and creates `.koteli/` without `/init`; recorded on the page and in the
   design. Waiting on the user's three decisions; the build needs its own
   approval (security boundary). Exit criteria otherwise met by S2 to S5.
+- 2026-11-13 — S3 to S6 merged (#234). The user said "approve" to S6's
+  three decisions, read as the recommended shape. S7 built it in the TUI
+  (three levels, shared file may only tighten, notice when a chat starts),
+  the TUI's approval path, and `/init`'s `.koteli/.gitignore`. Left open:
+  `koteli-cli config show` naming each key's source, an output change.
+  Verified by tests (six mutations caught) and in the TUI. All exit
+  criteria evidenced; closing waits for the user's word.

@@ -58,6 +58,18 @@ Nothing. An existing `.koteli/store/` is left exactly as it is:
   before.
 - A `.koteli/daemon.json` an older daemon left is no longer removed by a new
   one; delete it once no older daemon runs.
+- **`allow_destructive = true` in a project's `.koteli/koteli.toml` no longer
+  skips confirmations** (I-016 S7). That file may be committed now, and a
+  cloned repository must not switch confirmations off, so the TUI ignores
+  the value there and says so when a chat starts, naming the file. To keep
+  it for yourself, move the line to `.koteli/koteli.local.toml` (personal,
+  ignored by git) or to `~/.koteli/koteli.toml`. "Allow for this directory"
+  now writes the personal file. `allow_destructive = false` in the shared
+  file still applies.
+- A project's `.koteli/` can be committed: `/init` writes a `.koteli/.gitignore`
+  that keeps `koteli.local.toml` and `store/` out. A project initialized
+  before has none; `/init` again, or the next "allow for this directory",
+  writes it.
 
 ## Rust API
 
@@ -74,6 +86,8 @@ Nothing. An existing `.koteli/store/` is left exactly as it is:
 | `koteli_client::discovery::DiscoverySource::Runtime(path)` | new variant, ahead of `Project` in precedence; an exhaustive `match` on `DiscoverySource` needs an arm for it |
 | `koteli_client::discovery::DaemonDiscovery::with_runtime_dir(dir)` | new: the directory of runtime records; `DaemonDiscovery::new` reads none, `system()` reads `~/.koteli/runtime` |
 | `koteli_shared::config_dir::RUNTIME_DIR`, `runtime()` | new: the runtime directory's name and `~/.koteli/runtime` |
+| `koteli_shared::config_dir::LOCAL_CONFIG_FILE` | new: `koteli.local.toml`, a user's own settings for a project |
+| `koteli_application::daemon::write_project_gitignore`, `koteli_infrastructure::agent_profiles::{PROJECT_GITIGNORE, write_project_gitignore}` | new: the `.koteli/.gitignore` `/init` writes |
 
 No wire format, RPC method, configuration key, or CLI option changes.
 

@@ -364,8 +364,26 @@ tools read this file at the start of each turn; keep it short and specific.
 <!-- Files or directories agents must not change, and why. -->
 ";
 
-/// Create the project's `.koteli/koteli.toml`, the root `.agentignore`, and
-/// the root `AGENTS.md`, each only when missing.
+/// The `.gitignore` inside a project's `.koteli`.
+///
+/// WHY: the directory holds the shared `koteli.toml`, which a team may commit,
+/// beside a user's personal `koteli.local.toml` and a commit's staging
+/// directory, which no one should. Ignoring them from inside the directory
+/// makes it safe to commit as it stands, without touching the user's git
+/// configuration.
+pub const PROJECT_GITIGNORE: &str =
+    "# Written by koteli. The shared koteli.toml may be committed; these may not.
+koteli.local.toml
+store/
+";
+
+/// Write `koteli_dir/.gitignore` unless one exists.
+pub fn write_project_gitignore(koteli_dir: &std::path::Path) -> std::io::Result<()> {
+    write_if_missing(&koteli_dir.join(".gitignore"), PROJECT_GITIGNORE)
+}
+
+/// Create the project's `.koteli/koteli.toml` and `.koteli/.gitignore`, the
+/// root `.agentignore`, and the root `AGENTS.md`, each only when missing.
 ///
 /// WHY no `agents.toml`: the daemon reads agent profiles from `~/.koteli`
 /// only, so a project copy would be a file that configures nothing.
@@ -380,6 +398,7 @@ pub fn generate_project_config_template(project_root: &std::path::Path) -> std::
             template_path.display()
         );
     }
+    write_project_gitignore(&koteli_dir)?;
     write_default_agentignore(project_root)?;
     write_if_missing(
         &project_root.join("AGENTS.md"),
@@ -825,9 +844,17 @@ prompt = { file = "../../../secret.txt" }
         names.sort();
         assert_eq!(
             names,
-            [config_dir::CONFIG_FILE],
+            [".gitignore", config_dir::CONFIG_FILE],
             "no agents.toml, no prompts"
         );
+        let ignore = std::fs::read_to_string(koteli_dir.join(".gitignore")).unwrap();
+        assert!(
+            ignore
+                .lines()
+                .any(|line| line == config_dir::LOCAL_CONFIG_FILE)
+        );
+        assert!(ignore.lines().any(|line| line == "store/"));
+        assert!(!ignore.lines().any(|line| line == config_dir::CONFIG_FILE));
         let written = std::fs::read_to_string(koteli_dir.join(config_dir::CONFIG_FILE)).unwrap();
         assert_eq!(written, PROJECT_CONFIG_TEMPLATE);
         assert!(written.parse::<toml::Table>().is_ok());

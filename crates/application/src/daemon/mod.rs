@@ -25,6 +25,7 @@ pub use config::{
     DEFAULT_PORT, DEFAULT_PROVIDER, DEFAULT_WORKERS, DaemonConfigError, DaemonConfigOverrides,
     DaemonFileConfig, RepositoryMode, ResolvedDaemonConfig, initialize_project_config,
     load_daemon_config, load_daemon_file, load_user_daemon_file, resolve_daemon_config,
+    write_project_gitignore,
 };
 pub use error::DaemonApplicationError;
 pub use events::{CursorEvent, EventService, EventServiceError, EventStream, EventStreamFilter};

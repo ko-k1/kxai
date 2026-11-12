@@ -34,6 +34,7 @@ impl App {
             config,
             model_name,
             project_root,
+            notice,
         } = match build_chat_runtime(
             agent_type,
             &root,
@@ -52,6 +53,9 @@ impl App {
             chat.current_agent = agent_type;
             chat.project_root = project_root.clone();
             chat.switch_agent(launcher, tool_defs, config, model_name);
+            if let Some(notice) = notice {
+                chat.notify_warn(notice);
+            }
             (
                 chat.current_agent.name().to_string(),
                 chat.model_name.clone(),
@@ -163,6 +167,7 @@ impl App {
             config,
             model_name,
             project_root,
+            notice,
         } = build_chat_runtime(
             agent_type,
             &root,
@@ -197,6 +202,9 @@ impl App {
         if let Some(error) = recovery_error {
             chat.notify_error(format!("Session recovery failed: {error}"));
         }
+        if let Some(notice) = notice {
+            chat.notify_warn(notice);
+        }
         chat.show_session_picker = false;
         chat.session_picker_split = false;
         chat.session_search.clear();
@@ -216,6 +224,7 @@ impl App {
             config,
             model_name,
             project_root,
+            notice,
         } = match build_chat_runtime(
             agent_type,
             &root,
@@ -232,6 +241,9 @@ impl App {
         chat.current_agent = agent_type;
         chat.model_name = model_name;
         chat.project_root = project_root.clone();
+        if let Some(notice) = notice {
+            chat.notify_warn(notice);
+        }
         self.session.store.current_id = None;
         self.shell.active_session = None;
         self.set_chat_model(chat);
