@@ -82,7 +82,9 @@ the commit ends, with the `.koteli` directories it leaves empty
 daemon never writes templates into a project, not
 even one that already has a `.koteli`; `/init` is the only thing that does.
 It writes a `.koteli/koteli.toml` holding, commented out, only the keys a
-project file sets, and the root `.agentignore`, each only when missing; it
+project file sets, the root `.agentignore`, and a starting root `AGENTS.md`
+([project instructions](../agents/conversational-agent.md#project-instructions)),
+each only when missing; it
 writes no `agents.toml`, which the daemon reads from `~/.koteli` alone
 (I-016 S4). Clients find the daemon
 through its record in `~/.koteli/runtime/<project-hash>/daemon.json`, which
@@ -517,9 +519,9 @@ daemon config file as a second source of truth.
 ## State outside the repository (design)
 
 **Accepted by the user 2026-11-12 (I-016 S1) for slices S2 to S5; S6 is
-designed later and needs its own acceptance. S2 to S4 are built: the store,
-the web cache, and the endpoint record are out of the repository, and `/init`
-writes only project settings
+designed later and needs its own acceptance. S2 to S5 are built: the store,
+the web cache, and the endpoint record are out of the repository, `/init`
+writes only project settings, and turns receive the project's `AGENTS.md`
 ([configuration levels](#configuration-levels)); the evidence below is the
 state before it, kept as the design record.** The goal: working in a
 repository leaves no koteli state in it, and a repository's `.koteli/` holds

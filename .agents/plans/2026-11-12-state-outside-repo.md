@@ -111,3 +111,11 @@ changes of S2 and S3 and their migration guide. Still to ask: building S6
   Verified by an infrastructure and a TUI test, each seen failing against
   the old full template, and in the TUI through a pseudo-terminal (tmux is
   not installed here). Next: S5, the instruction file.
+- 2026-11-12 — S5 built: `daemon::chat::instructions` reads the project
+  root's `AGENTS.md` into an untrusted message (32 KiB, no links) and
+  `GuidedChatBackend` sends it ahead of the conversation on every model
+  call, so the stored transcript never holds it; `/init` writes a starting
+  file. The guidance is per project root, not per turn root, and task
+  workers do not get it (a later decision). Verified by unit and turn tests
+  (six mutations caught) and live on a recording stub. Next: S6, the design
+  of a committed `.koteli/`.

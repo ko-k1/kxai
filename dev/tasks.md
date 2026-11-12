@@ -20,10 +20,6 @@ Task execution and history. Which capability to work on comes from
 
 ### I-016 State outside the repository
 
-#### T-112: I-016 S5 — an instruction file that `/init` writes and a turn loads
-- **Status**: ⏳ pending | **Priority**: medium | **Area**: application/infrastructure/tui/docs
-- **Desc**: a daemon turn receives the project's `AGENTS.md` as bounded context labelled as untrusted data; `/init` writes a starting file when none exists.
-
 #### T-113: I-016 S6 — design a committed `.koteli/` with a trust step
 - **Status**: ⏳ pending | **Priority**: medium | **Area**: docs
 - **Desc**: design only: which keys a project file may set, the trust step, the personal override file, what stays ignored; the build needs its own approval (security boundary).
@@ -35,6 +31,12 @@ None.
 ## Completed
 
 ### I-016 State outside the repository (active)
+
+#### T-112: I-016 S5 — an instruction file that `/init` writes and a turn loads
+- **Status**: ✅ done | **Priority**: medium | **Area**: application/infrastructure/docs
+- **Desc**: `daemon::chat::instructions` reads the project root's `AGENTS.md` (link-refusing resolver, 32 KiB, cut at a character with a size note) into an untrusted message; `GuidedChatBackend` sends it first on every model call without adding it to the conversation; `/init` writes `PROJECT_INSTRUCTIONS_TEMPLATE` when no `AGENTS.md` exists.
+- **Acceptance passed** (2026-11-12): unit tests cover a present, missing, empty, oversized (a character straddling the limit), and linked file, and the backend sending the guidance first on the plain and the streaming path; a turn test finds the guidance first in every model request and absent from the published transcript; six mutations each fail a test. `/init` writes the template and keeps an existing file.
+  Seen live: a scratch daemon on a recording stub model, in a project whose `AGENTS.md` held a marker; every request's second message (after the system prompt) was `{"koteli_untrusted_data":{"content":"# AGENTS.md … kiwi-7731 …","source":"project_instructions:AGENTS.md"}}` and the third the user's prompt. The stub answers plain prompts with nothing usable, so that turn ended in provider retries; the transcript side is covered by the turn test only.
 
 #### T-111: I-016 S4 — `/init` writes only what a project can set
 - **Status**: ✅ done | **Priority**: medium | **Area**: infrastructure/tui/docs

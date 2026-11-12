@@ -80,20 +80,26 @@ pub(super) struct PreparedAgentTurn {
 
 impl PreparedAgentTurn {
     /// Build the agent, seeded with `history`, around its workspace tools.
+    ///
+    /// `guidance`, the project's instructions, goes ahead of the conversation
+    /// on every model call of the turn, when there are any.
     pub(super) fn new(
         backend: Arc<dyn koteli_core::model::SamplingBackend>,
         tools: koteli_core::tool::AgentToolRuntime,
         config: ChatConfig,
         history: TurnHistory,
         input: AgentTurnInput,
+        guidance: Option<ChatMessage>,
     ) -> Self {
-        Self::with_chat_backend(
-            Arc::new(SamplingChatBackend(backend)),
-            tools,
-            config,
-            history,
-            input,
-        )
+        let backend: Arc<dyn koteli_core::chat::ChatBackend> =
+            Arc::new(SamplingChatBackend(backend));
+        let backend: Arc<dyn koteli_core::chat::ChatBackend> = match guidance {
+            Some(guidance) => Arc::new(super::instructions::GuidedChatBackend::new(
+                backend, guidance,
+            )),
+            None => backend,
+        };
+        Self::with_chat_backend(backend, tools, config, history, input)
     }
 
     fn with_chat_backend(
@@ -782,6 +788,94 @@ mod tests {
         assert_eq!(failed.prepared[0].content, "write notes");
         assert!(failed.retry_allowed);
         assert!(!steps.contains(&"done".to_string()), "{steps:?}");
+    }
+
+    /// A model that records every request's messages and answers "done".
+    struct RecordingModel(std::sync::Mutex<Vec<Vec<String>>>);
+
+    #[async_trait]
+    impl koteli_core::model::SamplingBackend for RecordingModel {
+        async fn think(
+            &self,
+            conversation: koteli_core::model::Conversation,
+        ) -> Result<koteli_core::model::Response, koteli_shared::error::LLMError> {
+            self.0.lock().unwrap().push(
+                conversation
+                    .messages
+                    .iter()
+                    .map(|message| message.content.clone())
+                    .collect(),
+            );
+            Ok(koteli_core::model::Response {
+                content: "done".into(),
+                reasoning: String::new(),
+                reasoning_signature: None,
+                provider_state: None,
+                token_usage: 0,
+                usage: Default::default(),
+                tool_calls: Vec::new(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn project_guidance_reaches_the_model_but_not_the_transcript() {
+        let root = tempfile::tempdir().unwrap();
+        let session = session();
+        let pending: PendingConfirmations = Arc::new(Mutex::new(HashMap::new()));
+        let model = Arc::new(RecordingModel(std::sync::Mutex::new(Vec::new())));
+        let tools = per_agent_runtime_with_shell(
+            &root.path().to_string_lossy(),
+            ToolPermissions::default(),
+            koteli_infrastructure::process::AgentShellMode::Disabled,
+            None,
+            ChatWorkspaceStore::WorkingTreeOnly,
+            None,
+            None,
+        )
+        .unwrap();
+        let prepared = PreparedAgentTurn::new(
+            model.clone(),
+            tools,
+            ChatConfig::default(),
+            TurnHistory {
+                messages: vec![ChatMessage::user("earlier"), ChatMessage::assistant("ok")],
+                conversation_id: "conversation-1".into(),
+                previous_manifest: None,
+            },
+            AgentTurnInput::Fresh(vec![ChatMessage::user("hello")]),
+            Some(ChatMessage::untrusted_user(
+                "Run make check.",
+                super::super::instructions::INSTRUCTIONS_SOURCE,
+            )),
+        );
+
+        run_turn(prepared, session.clone(), pending, CONFIRMATION_TIMEOUT).await;
+
+        let requests = model.0.lock().unwrap().clone();
+        assert!(!requests.is_empty());
+        for request in &requests {
+            assert!(
+                request[0].contains("Run make check.")
+                    && request[0].contains("koteli_untrusted_data")
+                    && request[0].contains("project_instructions"),
+                "the guidance goes first, labelled untrusted: {request:?}"
+            );
+            assert_eq!(request[1], "earlier");
+        }
+        let events = published(&session).await;
+        let Some(messages) = events.iter().find_map(|event| match event {
+            ChatAgentEvent::Transcript { messages, .. } => Some(messages),
+            _ => None,
+        }) else {
+            panic!("a turn publishes its transcript: {:?}", names(&events));
+        };
+        let kept: Vec<_> = messages.iter().map(|m| m.content.as_str()).collect();
+        assert_eq!(
+            kept,
+            ["earlier", "ok", "hello", "done"],
+            "the guidance is never stored"
+        );
     }
 
     #[tokio::test]

@@ -265,7 +265,11 @@ must inspect it.
 ## Prompt and data trust
 
 TUI file and directory attachments are represented as untrusted data, while
-the user's direct request remains a user instruction. Provider tool calls must
+the user's direct request remains a user instruction. So is a project's
+`AGENTS.md`, which every daemon turn receives as guidance: it arrives with
+the repository, so it is labelled untrusted, bounded to 32 KiB, refused
+through a link, and changes no permission
+([project instructions](../agents/conversational-agent.md#project-instructions)). Provider tool calls must
 deserialize into the declared tool schema, and every resulting operation is
 still checked by the applicable tool/path/repository policy.
 

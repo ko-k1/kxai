@@ -227,6 +227,12 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Turns receive the project's `AGENTS.md`** (I-016 S5;
+  [project instructions](docs/agents/conversational-agent.md#project-instructions)): a daemon turn
+  sends the `AGENTS.md` at the project root, the file other agent harnesses read, ahead of the
+  conversation on every model call, labelled as untrusted data, at most 32 KiB, and never through
+  a link. It grants nothing and is never stored in the transcript. `/init` writes a short starting
+  file when the project has none.
 - **`koteli-cli task stats`**: statistics over the tasks the daemon keeps for a project: tasks by
   state and mode, attempts and their failure classes and failed checks, split tasks (steps, coupled
   steps, re-plans counted from sub-tasks), parents that failed after a sub-task passed and what

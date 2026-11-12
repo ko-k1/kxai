@@ -342,8 +342,30 @@ pub const PROJECT_CONFIG_TEMPLATE: &str = r#"# Project settings for koteli, appl
 # allow_destructive = false
 "#;
 
-/// Create the project's `.koteli/koteli.toml` and the root `.agentignore`,
-/// each only when missing.
+/// The `AGENTS.md` `/init` writes at a project root that has none.
+///
+/// WHY short: every daemon turn in the project receives the file, and a
+/// project fills it with what an agent cannot infer from the code.
+pub const PROJECT_INSTRUCTIONS_TEMPLATE: &str = "# AGENTS.md
+
+Guidance for AI agents working in this repository. koteli and other agent
+tools read this file at the start of each turn; keep it short and specific.
+
+## Build and test
+
+<!-- The commands that build the project and run its tests. -->
+
+## Conventions
+
+<!-- Code style, naming, and where things live. -->
+
+## Do not
+
+<!-- Files or directories agents must not change, and why. -->
+";
+
+/// Create the project's `.koteli/koteli.toml`, the root `.agentignore`, and
+/// the root `AGENTS.md`, each only when missing.
 ///
 /// WHY no `agents.toml`: the daemon reads agent profiles from `~/.koteli`
 /// only, so a project copy would be a file that configures nothing.
@@ -358,7 +380,28 @@ pub fn generate_project_config_template(project_root: &std::path::Path) -> std::
             template_path.display()
         );
     }
-    write_default_agentignore(project_root)
+    write_default_agentignore(project_root)?;
+    write_if_missing(
+        &project_root.join("AGENTS.md"),
+        PROJECT_INSTRUCTIONS_TEMPLATE,
+    )
+}
+
+/// Create `path` holding `contents`, unless something already exists there.
+fn write_if_missing(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Ok(mut file) => {
+            use std::io::Write;
+            file.write_all(contents.as_bytes())?;
+            file.sync_all()
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 /// Scaffold the user's `~/.koteli` with the same commented-out templates.
@@ -389,20 +432,10 @@ fn create_koteli_dir(koteli_dir: &std::path::Path) -> std::io::Result<()> {
 
 /// Write the default `.agentignore` at `project_root` unless one exists.
 fn write_default_agentignore(project_root: &std::path::Path) -> std::io::Result<()> {
-    let ignore_path = project_root.join(".agentignore");
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&ignore_path)
-    {
-        Ok(mut file) => {
-            use std::io::Write;
-            file.write_all(crate::tools::DEFAULT_AGENTIGNORE.as_bytes())?;
-            file.sync_all()
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(error) => Err(error),
-    }
+    write_if_missing(
+        &project_root.join(".agentignore"),
+        crate::tools::DEFAULT_AGENTIGNORE,
+    )
 }
 
 /// Write the user level's templates into `koteli_dir`, each only when
@@ -820,6 +853,24 @@ prompt = { file = "../../../secret.txt" }
         assert_eq!(
             std::fs::read_to_string(koteli_dir.join(config_dir::CONFIG_FILE)).unwrap(),
             "allow_destructive = true\n"
+        );
+    }
+
+    #[test]
+    fn project_template_writes_an_agents_md_and_keeps_an_existing_one() {
+        let root = tempfile::tempdir().unwrap();
+
+        generate_project_config_template(root.path()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("AGENTS.md")).unwrap(),
+            PROJECT_INSTRUCTIONS_TEMPLATE
+        );
+
+        std::fs::write(root.path().join("AGENTS.md"), "Our own guidance.\n").unwrap();
+        generate_project_config_template(root.path()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("AGENTS.md")).unwrap(),
+            "Our own guidance.\n"
         );
     }
 
