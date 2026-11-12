@@ -247,7 +247,7 @@ Pages: [Repository model](../docs/core/repository-model.md)
 | `FilesystemRepository` | 🟢 Done | Working with read/write/snapshot/rollback. |
 | `InMemoryRepository` | 🟢 Done | Used by volatile self-contained paths and tests. |
 | Per-worker write overlay | 🟢 Done | `WorkspaceRepository` keeps tool writes private until validation and workflow commit. |
-| Tree store | 🟢 Done | Content-addressed blob store with path→hash mapping. |
+| Tree store | 🟢 Done | Content-addressed blob store with path→hash mapping. `kotelid` keeps it under `~/.koteli/runtime/<hash of the root>/store/`, and a runtime without a home in a temporary directory, so a chat turn or task leaves no store in the project (I-016 S2; [repository model](../docs/core/repository-model.md#filesystemrepository)). Only a commit's staging directory appears in the project, while it runs. The store is never cleaned up. |
 
 ## Observability
 

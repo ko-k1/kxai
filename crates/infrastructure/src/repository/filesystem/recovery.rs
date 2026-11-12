@@ -17,9 +17,9 @@ use serde::{Deserialize, Serialize};
 use crate::project_path::ProjectPathResolver;
 use crate::repository::io_error;
 use crate::repository::store::CommitEntry;
+use crate::repository::transaction::{TRANSACTIONS_DIR, prune_empty_staging_parents};
 
 /// Where transaction directories live, relative to the project root.
-pub(super) const TRANSACTIONS_DIR: &str = ".koteli/store/transactions";
 /// The manifest's name inside a transaction directory.
 pub(super) const MANIFEST_FILE: &str = "manifest.json";
 /// The manifest's temporary name until it is synced and renamed.
@@ -147,7 +147,14 @@ pub(super) async fn sync_dir(path: &Path) -> std::io::Result<()> {
 /// A transaction recovery cannot prove safe (no manifest, an unknown
 /// version, a file edited after the stop, a missing backup) is left as it
 /// is and returned as an error naming it; nothing of it is changed.
-pub async fn recover_interrupted(base_path: &Path) -> Result<Vec<RecoveredTransaction>, RepoError> {
+///
+/// `commit_logs` are the `commits.jsonl` files that may record the
+/// interrupted commit: the store's own, and the one an older layout kept
+/// beside the files.
+pub async fn recover_interrupted(
+    base_path: &Path,
+    commit_logs: &[PathBuf],
+) -> Result<Vec<RecoveredTransaction>, RepoError> {
     let paths = ProjectPathResolver::new(base_path).map_err(RepoError::from)?;
     let base_path = paths.root().to_path_buf();
     let root = base_path.join(TRANSACTIONS_DIR);
@@ -164,20 +171,24 @@ pub async fn recover_interrupted(base_path: &Path) -> Result<Vec<RecoveredTransa
     let mut recovered = Vec::with_capacity(entries.len());
     let mut commit_labels: Option<HashSet<String>> = None;
     for transaction_dir in entries {
-        let outcome = recover_one(&paths, &base_path, &transaction_dir, &mut commit_labels).await?;
+        let outcome =
+            recover_one(&paths, &transaction_dir, commit_logs, &mut commit_labels).await?;
         let id = transaction_dir
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         recovered.push(RecoveredTransaction { id, outcome });
     }
+    // WHY: every transaction is gone now, so the staging directories are
+    // empty unless an older store or the project's configuration sits there.
+    prune_empty_staging_parents(&base_path).await;
     Ok(recovered)
 }
 
 async fn recover_one(
     paths: &ProjectPathResolver,
-    base_path: &Path,
     transaction_dir: &Path,
+    commit_logs: &[PathBuf],
     commit_labels: &mut Option<HashSet<String>>,
 ) -> Result<RecoveryOutcome, RepoError> {
     let interrupted = || RepoError::InterruptedTransaction {
@@ -212,7 +223,7 @@ async fn recover_one(
     let label = format!("proposal {}", manifest.proposal);
     // WHY the commit log too: a stop between its synced line and the `done`
     // marker must not undo a commit the log already records.
-    if names.contains(DONE_FILE) || commit_labels_of(base_path, commit_labels).contains(&label) {
+    if names.contains(DONE_FILE) || commit_labels_of(commit_logs, commit_labels).contains(&label) {
         remove_transaction(transaction_dir).await?;
         return Ok(RecoveryOutcome::AlreadyCommitted {
             proposal: manifest.proposal,
@@ -317,18 +328,22 @@ fn read_manifest(transaction_dir: &Path) -> Result<TransactionManifest, RepoErro
 }
 
 fn commit_labels_of<'a>(
-    base_path: &Path,
+    commit_logs: &[PathBuf],
     cache: &'a mut Option<HashSet<String>>,
 ) -> &'a HashSet<String> {
     cache.get_or_insert_with(|| {
-        let path = base_path.join(".koteli/store/commits.jsonl");
-        // WHY lenient: the store itself skips a torn last line, and a
-        // missing log means nothing was recorded.
-        std::fs::read_to_string(path)
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| serde_json::from_str::<CommitEntry>(line).ok())
-            .map(|entry| entry.label)
+        commit_logs
+            .iter()
+            // WHY lenient: the store itself skips a torn last line, and a
+            // missing log means nothing was recorded.
+            .flat_map(|path| {
+                std::fs::read_to_string(path)
+                    .unwrap_or_default()
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<CommitEntry>(line).ok())
+                    .map(|entry| entry.label)
+                    .collect::<Vec<_>>()
+            })
             .collect()
     })
 }

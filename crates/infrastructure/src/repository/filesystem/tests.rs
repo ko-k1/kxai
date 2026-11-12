@@ -513,6 +513,56 @@ async fn interrupted_commit(
 ) {
     let dir = tempfile::tempdir().unwrap();
     let repo = FilesystemRepository::try_create(dir.path().to_path_buf(), None).unwrap();
+    let (before, after) = commit_stopped_at(&repo, point).await;
+    (dir, before, after)
+}
+
+/// The same commit in a project whose store is outside it. Returns the
+/// directory holding `project` and `state/store`.
+async fn interrupted_commit_with_store_outside(
+    point: Option<&str>,
+) -> (
+    tempfile::TempDir,
+    std::collections::BTreeMap<String, Vec<u8>>,
+    std::collections::BTreeMap<String, Vec<u8>>,
+) {
+    let (dir, repo) = repo_with_store_outside();
+    let (before, after) = commit_stopped_at(&repo, point).await;
+    (dir, before, after)
+}
+
+/// A repository over `<dir>/project` whose store is `<dir>/state/store`.
+fn repo_with_store_outside() -> (tempfile::TempDir, FilesystemRepository) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("project")).unwrap();
+    let repo = FilesystemRepository::try_create_with_store(
+        dir.path().join("project"),
+        dir.path().join("state/store"),
+        None,
+    )
+    .unwrap();
+    (dir, repo)
+}
+
+/// The names directly inside `dir`, sorted; empty when it does not exist.
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = match std::fs::read_dir(dir) {
+        Ok(entries) => entries
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    names.sort();
+    names
+}
+
+async fn commit_stopped_at(
+    repo: &FilesystemRepository,
+    point: Option<&str>,
+) -> (
+    std::collections::BTreeMap<String, Vec<u8>>,
+    std::collections::BTreeMap<String, Vec<u8>>,
+) {
     for (path, bytes) in [
         ("a.txt", "a before"),
         ("b.txt", "b before"),
@@ -571,7 +621,7 @@ async fn interrupted_commit(
         ),
         None => assert!(result.is_ok(), "{result:?}"),
     }
-    (dir, before, after)
+    (before, after)
 }
 
 #[tokio::test]
@@ -719,6 +769,193 @@ async fn recovery_refuses_an_unknown_manifest_version_or_an_escaping_name() {
         assert!(transaction.join("manifest.json").exists(), "{case}");
         assert_eq!(std::fs::read(dir.path().join("a.txt")).unwrap(), b"kept");
     }
+}
+
+#[tokio::test]
+async fn a_store_outside_the_project_leaves_nothing_beside_the_files() {
+    let (dir, repo) = repo_with_store_outside();
+    let project = dir.path().join("project");
+    let store = dir.path().join("state/store");
+
+    assert!(names_in(&project).is_empty(), "opening writes nothing");
+    assert!(!store.exists(), "opening writes nothing");
+
+    repo.write_file(Path::new("a.txt"), b"a").await.unwrap();
+    repo.snapshot(&[]).await.unwrap();
+    assert_eq!(names_in(&project), ["a.txt"], "a snapshot stores elsewhere");
+    assert!(!names_in(&store.join("blobs")).is_empty());
+    assert!(!names_in(&store.join("trees")).is_empty());
+
+    let (_, after) = commit_stopped_at(&repo, None).await;
+    assert_eq!(project_tree(&project), after);
+    assert!(
+        !project.join(".koteli").exists(),
+        "a commit removes the staging directories it created: {:?}",
+        names_in(&project)
+    );
+    assert!(store.join("commits.jsonl").is_file());
+}
+
+#[tokio::test]
+async fn a_commit_keeps_the_configuration_beside_its_staging_directory() {
+    let (dir, repo) = repo_with_store_outside();
+    let project = dir.path().join("project");
+    std::fs::create_dir(project.join(".koteli")).unwrap();
+    std::fs::write(
+        project.join(".koteli/koteli.toml"),
+        b"auto_compact = true\n",
+    )
+    .unwrap();
+
+    commit_stopped_at(&repo, None).await;
+
+    assert_eq!(names_in(&project.join(".koteli")), ["koteli.toml"]);
+}
+
+#[tokio::test]
+async fn a_failed_install_and_a_rollback_leave_no_staging_directory() {
+    let (dir, repo) = repo_with_store_outside();
+    let project = dir.path().join("project");
+    repo.write_file(Path::new("original.txt"), b"before")
+        .await
+        .unwrap();
+    repo.write_file(Path::new("blocked"), b"parent-is-a-file")
+        .await
+        .unwrap();
+    let snapshot = repo.snapshot(&[]).await.unwrap();
+    let proposal_id = ProposalId::new();
+    repo.propose_change(ChangeProposal {
+        id: proposal_id,
+        task_id: TaskId::new(),
+        agent_id: AgentId::new(),
+        based_on_snapshot: koteli_shared::id::SnapshotId::new(),
+        changes: vec![
+            FileChange {
+                path: "original.txt".into(),
+                old_hash: Some(blake3::hash(b"before").to_hex().to_string()),
+                new_content: b"after".to_vec(),
+                change_type: ChangeType::Modify,
+            },
+            FileChange {
+                path: "blocked/child.txt".into(),
+                old_hash: None,
+                new_content: b"cannot install".to_vec(),
+                change_type: ChangeType::Create,
+            },
+        ],
+        reasoning: "force an installation failure after the first rename".into(),
+    })
+    .await
+    .unwrap();
+
+    assert!(repo.commit(proposal_id).await.is_err());
+    assert_eq!(names_in(&project), ["blocked", "original.txt"]);
+
+    repo.write_file(Path::new("original.txt"), b"edited")
+        .await
+        .unwrap();
+    repo.rollback(snapshot).await.unwrap();
+    assert_eq!(
+        repo.read_file(Path::new("original.txt")).await.unwrap(),
+        b"before"
+    );
+    assert_eq!(names_in(&project), ["blocked", "original.txt"]);
+}
+
+#[tokio::test]
+async fn a_store_beside_the_files_stays_where_it_is() {
+    let (dir, _, after) = interrupted_commit(None).await;
+
+    assert_eq!(project_tree(dir.path()), after);
+    let store = dir.path().join(".koteli/store");
+    assert!(store.join("commits.jsonl").is_file());
+    assert!(!names_in(&store.join("blobs")).is_empty());
+    assert!(
+        !store.join("transactions").exists(),
+        "the empty staging directory is removed, the store is not"
+    );
+}
+
+#[tokio::test]
+async fn recovery_with_a_store_outside_the_project_undoes_or_keeps_as_before() {
+    for point in ["manifest", "backup-1", "install-1", "installed"] {
+        let (dir, before, _) = interrupted_commit_with_store_outside(Some(point)).await;
+        let project = dir.path().join("project");
+
+        let recovered = FilesystemRepository::recover_interrupted_with_store(
+            &project,
+            &dir.path().join("state/store"),
+        )
+        .await
+        .unwrap();
+
+        assert!(
+            matches!(
+                recovered.as_slice(),
+                [RecoveredTransaction {
+                    outcome: RecoveryOutcome::RolledBack { .. },
+                    ..
+                }]
+            ),
+            "{point}: {recovered:?}"
+        );
+        assert_eq!(project_tree(&project), before, "{point}");
+        assert!(!project.join(".koteli").exists(), "{point}");
+    }
+
+    // WHY "recorded": the done marker is not written yet, so only the commit
+    // log, which now lives outside the project, says the commit happened.
+    let (dir, _, after) = interrupted_commit_with_store_outside(Some("recorded")).await;
+    let project = dir.path().join("project");
+
+    let recovered = FilesystemRepository::recover_interrupted_with_store(
+        &project,
+        &dir.path().join("state/store"),
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        matches!(
+            recovered.as_slice(),
+            [RecoveredTransaction {
+                outcome: RecoveryOutcome::AlreadyCommitted { .. },
+                ..
+            }]
+        ),
+        "{recovered:?}"
+    );
+    assert_eq!(project_tree(&project), after);
+    assert!(!project.join(".koteli").exists());
+}
+
+#[tokio::test]
+async fn recovery_recognizes_a_commit_the_old_layout_recorded_beside_the_files() {
+    // A daemon from before the store moved was stopped after it recorded the
+    // commit in `<project>/.koteli/store/commits.jsonl`.
+    let (dir, _, after) = interrupted_commit(Some("recorded")).await;
+    let new_store = tempfile::tempdir().unwrap();
+
+    let recovered =
+        FilesystemRepository::recover_interrupted_with_store(dir.path(), new_store.path())
+            .await
+            .unwrap();
+
+    assert!(
+        matches!(
+            recovered.as_slice(),
+            [RecoveredTransaction {
+                outcome: RecoveryOutcome::AlreadyCommitted { .. },
+                ..
+            }]
+        ),
+        "{recovered:?}"
+    );
+    assert_eq!(project_tree(dir.path()), after);
+    assert!(
+        dir.path().join(".koteli/store/commits.jsonl").is_file(),
+        "the old store is left as it is"
+    );
 }
 
 #[test]

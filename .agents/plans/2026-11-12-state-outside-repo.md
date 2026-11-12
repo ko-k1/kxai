@@ -80,3 +80,17 @@ changes of S2 and S3 and their migration guide. Still to ask: building S6
 - 2026-11-12 — Initiative recorded, S1 design written. The user's "with
   feat" is read as: the instruction-file feature (S5) belongs to this work;
   a committed `.koteli/` (S6) stays design-first. Next: S2.
+- 2026-11-12 — S2 built. `try_create_with_store` and
+  `recover_interrupted_with_store` in the filesystem repository; staging
+  helpers in `repository/transaction.rs` create the staging directory with a
+  retry and remove the empty `.koteli` chain after it; `StateRoot` in the
+  application chooses the home or a temporary directory
+  (`TemporaryRuntimeHome` lives in infrastructure, so the application gains
+  no production dependency). `daemon_web_cache_dir` became
+  `project_web_cache_dir` so a caller still passing a project root fails to
+  compile. Verified by unit and bootstrap tests seen failing first, and
+  live (delegated edit, no-change turn, `koteli-cli chat`). Not run live: a
+  web fetch. Found on the way: a chat turn rooted in a subdirectory had its
+  own store in that subdirectory, and still has its own staging directory
+  there, which daemon-start recovery does not look at (unchanged). Next:
+  S3, the endpoint record.

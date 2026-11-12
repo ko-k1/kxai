@@ -71,11 +71,15 @@ running daemon take no daemon setting.
 
 - `.koteli/daemon.json` is the project endpoint record, written only when the
   project already has a `.koteli`.
-- `.koteli/store/` is the optional content-addressed filesystem repository; its
-  directories appear with the first blob, tree, or commit, which the first
-  chat turn that may write files in a directory writes. It is state, not configuration: `/init`
-  is what gives a project configuration
+- `.koteli/store/transactions/<id>` exists only while a commit installs its
+  files, and is removed with the `.koteli` directories it leaves empty; after
+  a crash it stays for recovery
+  ([transactions](../core/repository-model.md#multi-file-transaction-behavior)).
+  Nothing else koteli stores goes into the project: `/init` is what gives a
+  project a `.koteli` with configuration
   ([configuration levels](../architecture/configuration.md#configuration-levels)).
+  A `.koteli/store/` an older koteli left is no longer written and can be
+  deleted ([migration](../migrations/2026-11-state-outside-repository.md)).
 - `~/.koteli/session/` contains versioned TUI session state, which follows the
   user rather than the checkout.
 - `~/.koteli/runtime/<project-hash>/` is what `kotelid` keeps for one project
@@ -85,6 +89,9 @@ running daemon take no daemon setting.
   ([task records](../core/execution-runtime.md#task-records-and-restart)),
   `checkpoints/`
   ([resuming a worker](../core/execution-runtime.md#resuming-an-interrupted-worker)),
+  `store/` (blobs, trees, snapshots, and the commit log;
+  [repository model](../core/repository-model.md#filesystemrepository)),
+  `web-cache/` ([web tools](../core/web-tools.md#cache)),
   `agent-<uuid>.json` execution snapshots
   ([snapshot store](../core/execution-runtime.md#snapshot-store)), `undo/`
   ([undo](../agents/conversational-agent.md#undo)), `validation/slot-0/`

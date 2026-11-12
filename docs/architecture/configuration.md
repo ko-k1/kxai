@@ -51,15 +51,14 @@ value, and a project states only its differences. A table such as
 `[agent_sandbox]` is replaced whole rather than merged field by field, so a
 sandbox is never half one level's and half the other's.
 
-Configuration layers; runtime state does not. `store/` and `daemon.json` stay
-in the project's `.koteli`, because they describe that checkout; the daemon's
-web cache sits in that store too ([web tools](../core/web-tools.md#cache)).
-The TUI's own state — `tui.toml`, the theme, and sessions — belongs to the
-user and lives in `~/.koteli`, which is why chatting in a directory with no
-daemon never creates a project `.koteli`. What `kotelid` keeps between runs
-for a project (events, task records, execution snapshots, checkpoints, undo
-records, the validation slot, the code and agent graphs, the usage log)
-lives under
+Configuration layers; runtime state does not, and it is kept out of the
+project. What `kotelid` keeps for a project (the store, the web cache,
+events, task records, execution snapshots, checkpoints, undo records, the
+validation slot, the code and agent graphs, the usage log) lives under the
+home directory. The TUI's own state — `tui.toml`, the theme, and sessions —
+belongs to the user and lives in `~/.koteli` too. The one state file still
+written into a project is `daemon.json`, and only when the project already
+has a `.koteli`. Per-project state lives under
 `~/.koteli/runtime/<project-hash>/`
 ([local state](../operations/self-contained.md#local-state)).
 
@@ -72,14 +71,16 @@ repository the daemon serves and nothing else. The loader creates the user's
 `~/.koteli/koteli.toml`, resolves credentials, validates the complete
 configuration, and returns an immutable `ResolvedDaemonConfig`.
 
-Starting a daemon in a directory never creates a `.koteli` in it. The template
-files, the store, and the project `daemon.json` appear only once the project
-has a `.koteli` of its own — written by the TUI's `/init` — or once real
-state has to be stored. State is stored early: the first chat turn in a
-directory that may write files, through `kotelid` or `koteli-cli chat`,
-writes its snapshot to `.koteli/store/`, even when it changes no file. A repository can
-therefore hold a `.koteli` with a store and no configuration; only `/init`
-adds configuration. The daemon never writes templates into a project, not
+Starting a daemon in a directory never creates a `.koteli` in it, and neither
+does a chat turn or a task: the store they snapshot into is under the home
+directory, or, for a runtime without one such as `koteli-cli chat`, in a
+temporary directory. The template files and the project `daemon.json` appear
+only once the project has a `.koteli` of its own, written by the TUI's
+`/init`. While a commit installs its files, its staging directory
+`.koteli/store/transactions/<id>` exists in the project; it is removed when
+the commit ends, with the `.koteli` directories it leaves empty
+([repository model](../core/repository-model.md#filesystemrepository)). The
+daemon never writes templates into a project, not
 even one that already has a `.koteli`; `/init` is the only thing that does,
 and it writes the same files the user level gets. A daemon in a project without one is
 still discoverable through `~/.koteli/daemon.json`, which carries its project
@@ -514,7 +515,10 @@ daemon config file as a second source of truth.
 ## State outside the repository (design)
 
 **Accepted by the user 2026-11-12 (I-016 S1) for slices S2 to S5; S6 is
-designed later and needs its own acceptance.** The goal: working in a
+designed later and needs its own acceptance. S2 is built: the store and the
+web cache are out of the repository
+([configuration levels](#configuration-levels)); the evidence below is the
+state before it, kept as the design record.** The goal: working in a
 repository leaves no koteli state in it, and a repository's `.koteli/` holds
 only configuration.
 

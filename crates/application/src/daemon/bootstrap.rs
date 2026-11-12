@@ -239,6 +239,10 @@ pub async fn bootstrap_daemon_runtime(
         config.llm_provider, model_name
     );
 
+    let state = match &config.execution_home {
+        Some(home) => super::StateRoot::home(home),
+        None => super::StateRoot::temporary()?,
+    };
     let repository: Arc<dyn Repository> = match config.repository_mode {
         super::RepositoryMode::Project => {
             let path = config
@@ -249,7 +253,10 @@ pub async fn bootstrap_daemon_runtime(
             // WHY here: the event journal's lock (taken above) keeps a second
             // daemon off this project, and no repository instance exists yet,
             // so no commit can be in flight while an interrupted one is undone.
-            for recovered in FilesystemRepository::recover_interrupted(path).await? {
+            let store_dir = state.open_store_dir(path)?;
+            for recovered in
+                FilesystemRepository::recover_interrupted_with_store(path, &store_dir).await?
+            {
                 match recovered.outcome {
                     RecoveryOutcome::Empty => warn!(
                         transaction = %recovered.id,
@@ -268,10 +275,12 @@ pub async fn bootstrap_daemon_runtime(
                     ),
                 }
             }
-            let repository: Arc<dyn Repository> = Arc::new(FilesystemRepository::try_create(
-                path.clone(),
-                config.sandbox,
-            )?);
+            let repository: Arc<dyn Repository> =
+                Arc::new(FilesystemRepository::try_create_with_store(
+                    path.clone(),
+                    store_dir,
+                    config.sandbox,
+                )?);
             let policy = Arc::new(
                 AgentIgnorePolicy::load(path)
                     .map_err(|error| DaemonBootstrapError::AgentIgnore(error.to_string()))?,
@@ -455,6 +464,7 @@ pub async fn bootstrap_daemon_runtime(
         behaviors.clone(),
         AgentWorkspaceSettings {
             project_root: config.project_root.clone(),
+            state,
             shell_mode: config
                 .agent_shell
                 .as_ref()
@@ -1172,6 +1182,61 @@ mod tests {
         assert!(!summary.checks.is_empty(), "{summary:#?}");
         assert!(summary.verification.is_some(), "{summary:#?}");
         runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_task_keeps_its_store_under_the_home_and_leaves_the_project_as_it_was() {
+        // WHY: working in a repository is not a reason to keep state in it.
+        // The worker's snapshot once copied the task's files into
+        // `<project>/.koteli/store`, in a project that never asked for one.
+        let (project_root, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::create_dir(project_root.path().join("notes")).unwrap();
+        std::fs::write(project_root.path().join("notes/existing.txt"), b"before\n").unwrap();
+        let mut config = resolve_daemon_config(
+            DaemonConfigOverrides::default(),
+            DaemonFileConfig::default(),
+            project_root.path().to_path_buf(),
+        )
+        .unwrap();
+        config.execution_home = Some(home.path().to_path_buf());
+        // The warm validation slot is not what this test is about.
+        config.validation.cache = false;
+        let runtime = bootstrap_daemon_runtime(&config).await.unwrap();
+        let application = runtime.application();
+
+        let task_id = application
+            .create_test_task(crate::daemon::TaskRequest::new(
+                "edit the notes",
+                ["notes/existing.txt"],
+                "auto",
+            ))
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let state = application.tasks().get_task(task_id).await.unwrap().state;
+                if matches!(state.as_str(), "Merged" | "Failed" | "Cancelled") {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the task reached a terminal state");
+        runtime.shutdown().await.unwrap();
+
+        let mut in_project: Vec<String> = std::fs::read_dir(project_root.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        in_project.sort();
+        assert_eq!(in_project, ["notes"], "nothing but the project's own files");
+        let store = super::super::StateRoot::home(home.path()).store_dir(project_root.path());
+        assert!(
+            store.join("blobs").is_dir(),
+            "the worker's snapshot is stored under the home: {}",
+            store.display()
+        );
     }
 
     #[tokio::test]

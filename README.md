@@ -56,10 +56,10 @@ cargo run -p koteli-cli -- --output json status    # machine-readable (trace and
 Configuration works as in other agent harnesses. `~/.koteli/` is the user level and
 is always loaded: `koteli.toml`, `agents.toml`, prompts, and the TUI's settings and
 sessions. A repository gets a `.koteli/` configuration of its own only when you run
-`/init` in the TUI, and it then states that project's differences. State is separate
-from configuration: the first chat turn that may write files creates `.koteli/store/`
-in its directory (content-addressed repository data) without `/init`, and the daemon keeps its
-per-project runtime files under `~/.koteli/runtime/`. See
+`/init` in the TUI, and it then states that project's differences. State is kept out
+of the repository: the store, the web cache, and the daemon's per-project runtime files
+live under `~/.koteli/runtime/`, and a commit stages its files in
+`.koteli/store/transactions/` only while it runs. See
 [Configuration](docs/architecture/configuration.md#configuration-levels) and
 [Self-Contained](docs/operations/self-contained.md#local-state).
 
@@ -102,7 +102,7 @@ materialization; Docker/Podman is an optional hardened mode.
 |-------------|--------|
 | Environment variables | None: `cargo build --workspace --exclude koteli-gui` works as-is |
 | Native libraries | None to install: no system library is linked. Cargo builds the tree-sitter parser's bundled C, so a C compiler is needed |
-| External databases / queues | None: state is in memory or in local files (`.koteli/store/`, `~/.koteli/runtime/`); the event bus is in-process Tokio broadcast channels |
+| External databases / queues | None: state is in memory or in local files under `~/.koteli/runtime/`; the event bus is in-process Tokio broadcast channels |
 | External LLM APIs | Optional in mock mode; real providers are pluggable |
 | Runtime `cargo` | Required for enabled hard Cargo validation checks on a filesystem repository |
 | Config file | Optional offline; `~/.koteli/koteli.toml` and `~/.koteli/agents.toml` for provider/profile settings |

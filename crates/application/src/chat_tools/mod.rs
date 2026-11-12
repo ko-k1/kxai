@@ -39,8 +39,9 @@ pub enum ToolSetupError {
 /// executable a place where repository semantics are defined.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ChatWorkspaceStore {
-    /// Content-addressed objects under the project's `.koteli/store`, giving
-    /// failure-atomic multi-file commits and recoverable history.
+    /// Content-addressed objects in a store, giving failure-atomic
+    /// multi-file commits and recoverable history. The daemon keeps the
+    /// store outside the project.
     #[default]
     Project,
     /// No project-local store: operate on the working tree directly.
@@ -67,6 +68,10 @@ pub(crate) struct ChatPins {
 /// when a daemon runs the turn.
 pub(crate) struct TurnBase {
     pub store: ChatWorkspaceStore,
+    /// Where a [`ChatWorkspaceStore::Project`] store keeps its objects, or
+    /// `None` for beside the files, which only a caller that owns the
+    /// directory it works in should choose.
+    pub store_dir: Option<PathBuf>,
     pub pins: Option<ChatPins>,
     /// Where the turn's shell and command tools record policy refusals,
     /// when a daemon runs the turn and keeps the audit trail.
@@ -77,6 +82,7 @@ impl From<ChatWorkspaceStore> for TurnBase {
     fn from(store: ChatWorkspaceStore) -> Self {
         Self {
             store,
+            store_dir: None,
             pins: None,
             audit: None,
         }
@@ -301,11 +307,21 @@ pub(crate) fn turn_workspace(
     web_cache_dir: Option<&Path>,
     interactive: Option<koteli_infrastructure::tools::InteractiveTurn>,
 ) -> Result<TurnWorkspace, ToolSetupError> {
-    let TurnBase { store, pins, audit } = base;
+    let TurnBase {
+        store,
+        store_dir,
+        pins,
+        audit,
+    } = base;
     let base: Arc<dyn Repository> = match store {
         ChatWorkspaceStore::Project => Arc::new(
-            FilesystemRepository::try_create(root_dir.into(), None)
-                .map_err(|error| ToolSetupError::Repository(error.to_string()))?,
+            match store_dir {
+                Some(store_dir) => {
+                    FilesystemRepository::try_create_with_store(root_dir.into(), store_dir, None)
+                }
+                None => FilesystemRepository::try_create(root_dir.into(), None),
+            }
+            .map_err(|error| ToolSetupError::Repository(error.to_string()))?,
         ),
         ChatWorkspaceStore::WorkingTreeOnly => {
             Arc::new(WorkingTreeRepository::new(root_dir.into()))
@@ -998,6 +1014,7 @@ mod tests {
             None,
             TurnBase {
                 store: ChatWorkspaceStore::WorkingTreeOnly,
+                store_dir: None,
                 pins: Some(ChatPins {
                     registry,
                     session: "chat-1".into(),
@@ -1066,6 +1083,7 @@ mod tests {
                 None,
                 TurnBase {
                     store: ChatWorkspaceStore::WorkingTreeOnly,
+                    store_dir: None,
                     pins: None,
                     audit,
                 },

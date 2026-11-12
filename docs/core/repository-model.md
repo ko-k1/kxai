@@ -95,8 +95,19 @@ It is volatile and is not a durability substitute for the filesystem adapter.
 ### `FilesystemRepository`
 
 `FilesystemRepository` stores project files at the configured root and keeps
-content-addressed blobs, trees, commit records, and transaction staging below
-`.koteli/store`.
+content-addressed blobs, trees, snapshots, and commit records in a store
+directory its caller chooses (`try_create_with_store`). `kotelid` keeps it at
+`~/.koteli/runtime/<hash of the root>/store/`, and a runtime without a home,
+such as `koteli-cli chat`, in a temporary directory, so working in a project
+leaves no state in it. The directory is created for the user alone (mode
+0700 on Unix), because it holds copies of project files
+([design](../architecture/configuration.md#state-outside-the-repository-design)).
+`try_create` keeps the store beside the files, in `.koteli/store`, for tools
+and tests that own the directory they work in. Transaction staging is always
+under the root, in `.koteli/store/transactions/<id>`, because staged files
+are installed by `rename`; it exists only while a commit, rollback, or
+snapshot apply runs, and the `.koteli` directories it leaves empty are
+removed with it.
 
 - Blob and tree IDs are 64-character hexadecimal Blake3 hashes.
 - Loaded blob bytes and tree JSON are verified against their IDs.
@@ -134,8 +145,8 @@ not a request to take ownership of that directory.
 
 Callers select between the two by intent rather than by constructing an
 adapter: `koteli_application::chat_tools::ChatWorkspaceStore` is `Project` for
-a content-addressed store under `.koteli/store`, or `WorkingTreeOnly` for this
-adapter.
+a content-addressed store, which the daemon keeps outside the project, or
+`WorkingTreeOnly` for this adapter.
 
 ## Change proposal contract
 
@@ -173,7 +184,8 @@ For a filesystem commit:
 4. move every modified/deleted original into that transaction directory;
 5. install every staged file;
 6. snapshot and record the resulting tree (a synced `commits.jsonl` line);
-7. write a synced `done` marker, then remove the transaction directory.
+7. write a synced `done` marker, then remove the transaction directory and
+   the `transactions`, `store`, and `.koteli` directories it leaves empty.
 
 If an ordinary stage, backup, directory-create, install, or snapshot step
 fails, installed files are removed and originals are restored in reverse
@@ -182,9 +194,10 @@ installed.
 
 A process or machine stop between steps 2 and 7 is recovered at the next
 `kotelid` start, before any repository instance exists:
-`FilesystemRepository::recover_interrupted` undoes an unfinished commit
-from its manifest, or keeps it when it holds `done` or its proposal is in
-`commits.jsonl`, and logs each transaction at `warn`
+`FilesystemRepository::recover_interrupted_with_store` undoes an unfinished
+commit from its manifest, or keeps it when it holds `done` or its proposal is
+in `commits.jsonl` (the store's, or the one an older daemon kept in
+`.koteli/store/`), and logs each transaction at `warn`
 ([design](#recovering-an-interrupted-commit-design)). Recovery decides every
 file before changing any, and can run again after a stop of its own. It
 refuses, changing nothing, when a file was edited after the stop, a backup

@@ -20,10 +20,6 @@ Task execution and history. Which capability to work on comes from
 
 ### I-016 State outside the repository
 
-#### T-109: I-016 S2 — the store and the web cache move out of the repository
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: infrastructure/application/docs
-- **Desc**: the daemon's task repository and chat turns keep blobs, trees, snapshots, and `commits.jsonl` under `~/.koteli/runtime/<project-hash>/store/`, and the web cache beside it; a runtime without a home uses a temporary directory; commit staging stays in the project while a commit runs and is removed after; recovery reads the old layout too; migration guide.
-
 #### T-110: I-016 S3 — the endpoint record moves out of the repository
 - **Status**: ⏳ pending | **Priority**: high | **Area**: shared/client/kotelid/docs
 - **Desc**: `kotelid` writes its endpoint record under the home's runtime directory for its project; clients look there for the start directory and each parent; the project `.koteli/daemon.json` is read for one release and no longer written.
@@ -47,6 +43,12 @@ None.
 ## Completed
 
 ### I-016 State outside the repository (active)
+
+#### T-109: I-016 S2 — the store and the web cache move out of the repository
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure/application/docs
+- **Desc**: `FilesystemRepository::try_create_with_store` keeps blobs, trees, snapshots, and `commits.jsonl` in a directory its caller chooses; `StateRoot` gives the daemon `~/.koteli/runtime/<hash of the root>/store/` and a runtime without a home a temporary directory; the web cache is `runtime/<project-hash>/web-cache/`; a commit, rollback, or snapshot apply removes the `.koteli` directories its staging leaves empty; recovery reads the store's `commits.jsonl`, then the old one; [migration guide](../docs/migrations/2026-11-state-outside-repository.md).
+- **Acceptance passed** (2026-11-12): repository tests keep objects in the given directory and leave no `.koteli` after a commit, a failed install, and a rollback, keep a project's `koteli.toml`, leave a store beside the files where it is, and recover an interrupted commit with the store outside and one the old layout recorded; a bootstrap test runs a task with an execution home and finds only the project's files. Each was seen failing: four mutations of the new code and the old constructor in bootstrap (`[".koteli", "notes"]`).
+  Seen live on a scratch project and scratch home: a delegated edit of `notes.md` merged and the project held only `.git` and `notes.md`, with `blobs`, `trees`, and `commits.jsonl` under the home's `runtime/<hash>/store`; a turn that changed no file left the project as it was; `koteli-cli chat` left its directory as it was and removed its temporary directory at exit. Not run live: a web fetch (no network in the check), so the cache's new place is covered by unit tests only.
 
 #### T-108: I-016 S1 — design state outside the repository
 - **Status**: ✅ done | **Priority**: high | **Area**: docs

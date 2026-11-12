@@ -129,6 +129,8 @@ fn validate_retry(
 pub struct AgentWorkspaceSettings {
     /// Project this daemon serves; turns never operate outside it.
     pub project_root: PathBuf,
+    /// Where turns keep their store and web cache, outside the project.
+    pub state: super::StateRoot,
     /// The configured `[agent_shell].mode`, honored as tasks honor it.
     pub shell_mode: AgentShellMode,
     /// The configured `[agent_sandbox]`, required when the shell runs in OCI.
@@ -477,10 +479,12 @@ impl ChatService {
             validate_retry(params.history.len(), retry).map_err(invalid)?;
         }
         let permissions = turn_permissions(resolved.permissions);
-        // The daemon owns the project store, so fetched pages cache beside it
-        // rather than per client.
-        let web_cache_dir =
-            koteli_infrastructure::tools::daemon_web_cache_dir(&self.workspace.project_root);
+        // The daemon caches fetched pages itself rather than per client, in
+        // the directory it keeps for this project.
+        let web_cache_dir = self
+            .workspace
+            .state
+            .web_cache_dir(&self.workspace.project_root);
         let interactive =
             params
                 .interactive_input
@@ -488,6 +492,11 @@ impl ChatService {
                     inputs: self.interactive_inputs.clone(),
                     conversation_id: params.conversation_id.clone(),
                 });
+        let store_dir = self
+            .workspace
+            .state
+            .open_store_dir(&root)
+            .map_err(|error| invalid(error.to_string()))?;
         let workspace = turn_workspace(
             &root.to_string_lossy(),
             permissions,
@@ -495,6 +504,7 @@ impl ChatService {
             self.workspace.sandbox.as_ref(),
             TurnBase {
                 store: ChatWorkspaceStore::Project,
+                store_dir: Some(store_dir),
                 pins: self.turn_pins(&root, &params.conversation_id),
                 // WHY the conversation id: it is the session `audit` and the
                 // turn's own decisions (confirmations) name.

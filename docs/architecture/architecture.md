@@ -100,7 +100,8 @@ retry/deadline values, and read/write/execute tool permissions. See
 The `Repository` port and the `WorkspaceRepository` per-worker write overlay
 live in `koteli-core`; concrete adapters in `koteli-infrastructure`:
 `InMemoryRepository` (volatile), `FilesystemRepository` (content-addressed
-blobs/trees, failure-atomic multi-file transactions under `.koteli/store`),
+blobs/trees in a store the daemon keeps outside the project, failure-atomic
+multi-file transactions staged under `.koteli/store/transactions`),
 `WorkingTreeRepository` (direct working-tree access with no object store, so
 interactive chat never creates a `.koteli` in a directory that has none), plus
 `CapabilityEnforcer` for agent-facing path/action checks. Clients name the one
