@@ -503,6 +503,10 @@ What a run works on:
 - No secret is printed or written. The profile is read where the daemon
   reads it; nothing is copied into a scratch home.
 - The gate never runs it: it is ignored, and it needs a network and a key.
+- The [Rust rules](../../.agents/rules/rust.md) keep tests hermetic, with no real
+  LLM keys, external services, or `~/.koteli`. The runner may be built only
+  under the opt-in live-test exception proposed to them (P24), once the user
+  approves it.
 
 ### Unknowns
 

@@ -357,3 +357,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-13 | task | close I-023 on the user's word | used: select-work | helped: select-work | misled: - | changed: -
 - 2026-11-13 | task | I-024 proposed and approved; S1 design for a real-model benchmark written in adaptive orchestration, awaiting the user's four decisions | used: select-work, update-docs | helped: - | misled: - | changed: -
 - 2026-11-13 | task | I-024 S1 design accepted by the user; decisions recorded, T-127 done | used: select-work, update-docs | helped: - | misled: - | changed: -
+- 2026-11-13 | task | I-024 S2 stopped before code: the accepted design breaks the hermetic-test rule; proposed a live-test exception | used: improve-agents, plan-change, rules/rust, select-work | helped: rules/rust | misled: select-work | changed: P24, P25
