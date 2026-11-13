@@ -18,15 +18,25 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-125: I-022 S1 — `config show` names each setting's source
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: application/cli/docs
-- **Desc**: `koteli-cli config show` reads the home, shared project, and personal project files on their own. It lists each file and the source of each key, and marks what nothing applies: a project's daemon keys, and the shared `allow_destructive = true`. `allow_destructive` resolves the way the TUI resolves it. JSON gains `files`, `sources`, and `ignored`, and keeps `found`, `path`, and `config`.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-022 `config show` names each setting's source (open)
+
+#### T-125: I-022 S1 — `config show` names each setting's source
+- **Status**: ✅ done | **Priority**: high | **Area**: application/cli/docs
+- **Desc**: `koteli_application::daemon::load_layered_daemon_file` reads the home, shared project, and personal project `koteli.toml` files level by level. It returns the merged config with `allow_destructive` resolved as the TUI resolves it, the files looked for, each key's level, and the settings nothing applies from their file. `koteli-cli config show` prints the files, a Source column, and "Set but not applied". JSON keeps `found`, `path`, and `config`, and adds `files`, `sources`, and `ignored`.
+- **Acceptance passed** (2026-11-13):
+  - Unit tests: seven in `crates/application/src/daemon/config_sources.rs`, covering a source per key, a project's daemon key not applied, a shared relaxation ignored with the home value applied or none, the shared file tightening, the personal file winning and holding `allow_destructive` only, a broken or unknown setting still an error, and no files. Five of them were seen failing against a version that skipped the shared and personal files and the home `allow_destructive`. Two CLI tests (text rows and reasons; JSON keeps `path` and `config` and adds the new fields) were seen failing against a renderer that dropped the source column, the ignored section, and the new JSON fields.
+  - Live, with the real `koteli-cli` in a scratch HOME and git project (home `llm_provider = "openai"`; shared `allow_destructive = true` and `workers = 4`), `config show` listed the three files with `local … (not found)`, the rows `workers | 4 | project` and `llm_provider | openai | home`, and under "Set but not applied" `allow_destructive in project: a shared project file may not skip confirmations; …` and `workers in project: the daemon reads its settings from ~/.koteli/koteli.toml only`.
+  - With `allow_destructive = true` in `koteli.local.toml` it added `allow_destructive | true | local`, and `--output json` carried `"allow_destructive": true` in `config`, the three `files`, `sources`, and both `ignored` entries with `shared_file_may_not_relax` and `daemon_reads_home_only`.
+  - A broken personal file exited 2, naming the file.
+  - Full gate passed (12 steps); Clippy on Rust 1.100.0 passed.
 
 ### I-021 A task's plan survives a daemon restart (closed 2026-11-13, feedback: closed by the user after S1)
 

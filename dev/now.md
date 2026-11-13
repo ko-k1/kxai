@@ -60,7 +60,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | Live `koteli-cli config show` names each file it read and each key's source, says the shared `allow_destructive = true` is ignored and that a project's daemon-only key does not apply, and shows the personal file's value as applied; JSON carries `files`, `sources`, and `ignored`, and keeps `path` and `config`; unit tests seen failing first. | T-125 | in_progress |
+| S1 | Live `koteli-cli config show` names each file it read and each key's source, says the shared `allow_destructive = true` is ignored and that a project's daemon-only key does not apply, and shows the personal file's value as applied; JSON carries `files`, `sources`, and `ignored`, and keeps `path` and `config`; unit tests seen failing first. | T-125 | done |
 
 ## Last closed
 
