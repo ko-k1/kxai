@@ -68,7 +68,7 @@ Runtime components: tasks, scheduler, events, repository, security, consistency,
 | [Execution Runtime](core/execution-runtime.md) | Partial | 2026-11-05 | required | 14 | runtime, lifecycle, persistence, recovery, snapshots |
 | [Repository Model](core/repository-model.md) | Current | 2026-11-13 | required | 6 | repository, snapshot, proposal, transaction, rollback |
 | [Scheduler](core/scheduler.md) | Current | 2026-07-26 | required | 6 | scheduling, orchestration, resource-management, dag |
-| [Security Model](core/security-model.md) | Current | 2026-11-11 | required | 5 | security, capabilities, filesystem, process, prompt-injection |
+| [Security Model](core/security-model.md) | Current | 2026-11-13 | required | 5 | security, capabilities, filesystem, process, prompt-injection |
 | [Task system](core/task-system.md) | Current | 2026-11-12 | required | 4 | tasks, lifecycle, state-machine, dependencies, validation |
 | [Web tools](core/web-tools.md) | Current | 2026-09-21 | recommended | 6 | tools, web, network, ssrf, cache, untrusted-content |
 | [Workflow](core/workflow.md) | Current | 2026-11-12 | required | 3 | execution, pipeline, validation, commit |

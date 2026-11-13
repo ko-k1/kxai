@@ -13,8 +13,10 @@ Status: **Current — transactional workspace with risk-based confirmation,
 optional OCI shell isolation, and a durable audit trail of security decisions
 ([audit trail](#audit-trail)), and a bound on TCP and HTTP connections
 waiting to authenticate ([daemon throttling](#daemon-throttling))** as of
-2026-11-11. A file tool's path the repository refuses through a link is
+2026-11-13. A file tool's path the repository refuses through a link is
 recorded too ([design](#recording-a-file-tools-link-refusal-design), I-014 S2).
+Validation still runs on the host under `oci`
+([design](#validation-in-a-container-design), proposed 2026-11-13).
 
 ## Scope and trust assumptions
 
@@ -33,8 +35,9 @@ LLM output, task descriptions, mentioned file content, tool arguments, and
 repository paths are untrusted application inputs. They must pass the controls
 below before koteli performs an operation.
 
-The OCI boundary is intended for agent shell commands. It is not a tenant
-isolation boundary around the daemon or model provider.
+The OCI boundary is intended for agent shell commands; validation commands
+do not cross it ([design](#validation-in-a-container-design), proposed).
+It is not a tenant isolation boundary around the daemon or model provider.
 
 Daemon clients authenticate with a per-start token that only the daemon's
 user can read (`~/.koteli/auth/<tcp-port>.token`): TCP connections send it
@@ -222,7 +225,10 @@ may access paths, credentials, processes, or network resources outside that
 workspace, and those external effects cannot be detected or rolled back.
 The known-command classifier is a usability policy, not an OS security
 boundary: build and test commands can execute repository-supplied scripts with
-the user's permissions. Projects requiring isolation should select `oci`.
+the user's permissions. `oci` isolates the `bash` tool only: validation
+still runs cargo, and with it the change's build scripts and tests, on the
+host ([validation in a container](#validation-in-a-container-design),
+proposed).
 
 ## Workspace validation and commit binding
 
@@ -248,7 +254,8 @@ unavailable optional check is reported as skipped.
 
 Validation commands are still host processes. Temporary-directory
 materialization prevents their ordinary writes from touching the base
-checkout, but it is not syscall or network isolation.
+checkout, but it is not syscall or network isolation, and `oci` does not
+change that ([design](#validation-in-a-container-design), proposed).
 
 ## Repository transactions and recovery
 
@@ -813,6 +820,152 @@ mapping and each tool's record, and each was seen failing first.
    [Recommended shape](#recommended-shape-option-a).
 3. Fix the working-tree link escape in the build slice: it refuses a link
    component with the same variant.
+
+## Validation in a container (design)
+
+**Proposed 2026-11-13 (I-019 S1); nothing of it is built.** When the user
+chooses it, a delegated task's cargo checks (`TypeCheck`, `Lint`, `Tests`)
+and a worker's `check_change` run inside the OCI sandbox instead of as host
+processes, so build scripts and tests a model wrote never run with the
+user's permissions. Without that choice nothing changes. Today `oci` isolates
+the agent's `bash` tool only ([process execution](#process-execution)).
+
+### Evidence
+
+- **Every cargo check is a host process.** `run_command` starts
+  `Command::new(program)` in the build site's root with
+  `CARGO_TARGET_DIR` set and secret-named variables removed
+  (`crates/infrastructure/src/validation.rs:227`, `scrub_secrets` at
+  `:564`). `TypeCheck`, `Lint`, and `Tests` go through it (`:408-443`),
+  and so does `check_change` (`impl ChangeCheck`, `:475`, its
+  `cargo check` at `:531`). `cargo` compiles and runs the change's build
+  scripts and proc macros, and `cargo test` runs its tests: code the model
+  wrote, with the daemon user's files, network, and processes.
+- **The sandbox runner exists, for `bash` only.** `OciSandboxRunner::detect`
+  finds Docker or Podman and refuses an image that is not already local
+  (`crates/infrastructure/src/process/oci.rs:61`). Its container has no
+  network, a read-only root, a `noexec` 64 MiB `/tmp`, all capabilities
+  dropped, `no-new-privileges`, a PID limit, and one writable bind mount at
+  `/workspace` (`arguments`, `:191`). Exit status 125 is reported as a
+  runtime failure, not as the command's (`:176`). Bootstrap builds it only
+  for a profile with `bash` (`crates/application/src/daemon/bootstrap.rs:416`).
+- **Validation has one persistent build place.** With `[validation].cache`
+  (the default) the daemon validates in `slot-0`, a checkout and target
+  directory under `~/.koteli/runtime/<project-hash>/validation/`
+  (`bootstrap.rs:328-357`), and `check_change` is offered only with that
+  slot ([worker change check](workflow.md#worker-change-check)).
+- **The choice cannot come from the repository.** The daemon reads only the
+  user's `~/.koteli/koteli.toml` (`load_user_daemon_file`,
+  `crates/application/src/daemon/config.rs:347`), so a cloned project
+  cannot switch its own validation back to the host.
+- **A container build needs its dependencies first.** The sandbox has no
+  network, so `cargo` inside it can only build crates already on disk.
+  Measured 2026-11-13 with cargo 1.99.1 on a scratch crate depending on
+  `cfg-if`: `cargo fetch` run inside the project followed a planted
+  `.cargo/config.toml` source replacement (`local registry path is not a
+  directory: /nonexistent-planted`); the same fetch run from another
+  directory with `--manifest-path` ignored that file and downloaded
+  `cfg-if v1.0.5` into the `CARGO_HOME` it was given. `cargo build
+  --offline` against that `CARGO_HOME` then succeeded, and succeeded again
+  with the `CARGO_HOME` made read-only.
+- **No container runtime is installed on the development host** (checked
+  2026-11-13), so no part of this design has run in a real container yet.
+
+### Options
+
+How the user chooses it:
+
+| Option | For | Against |
+|---|---|---|
+| A. A new `[validation] sandbox = "host"` (default) or `"oci"`, using `[agent_sandbox]`'s runtime and image | Additive; independent of whether `bash` is offered; one image setting | The image must carry a Rust toolchain as well as what `bash` needs |
+| B. Reuse `[agent_shell].mode = "oci"` | No new key | Changes what an existing setting does: a user whose `bash` image has no cargo would see every validation fail; a user with `bash` disabled cannot isolate validation |
+| C. A separate `[validation_sandbox]` table with its own image | A lean shell image and a toolchain image apart | Two images to keep local; more configuration for the common case. Can be added to A later as an optional `[validation].image` |
+
+How dependencies reach the container:
+
+| Option | For | Against |
+|---|---|---|
+| 1. The host runs `cargo fetch --manifest-path` from a directory of the slot's own into a `CARGO_HOME` of the slot's own; the container mounts it read-only and builds offline | Measured to work, read-only too; fetching compiles nothing; started outside the checkout, it ignores the project's `.cargo/config.toml` | A project's own source replacement or private registry configured there does not apply to the fetch |
+| 2. Mount the user's `~/.cargo` read-only | No second download | Exposes the user's registry credentials to the model's code; shares the user's cache with it |
+| 3. Give the container network | Simplest | Model code could send anything it reads anywhere: the non-goal this design exists for |
+| 4. `cargo vendor` into the checkout | Self-contained | Copies every dependency's sources into the slot for each change and rewrites the source configuration |
+
+### Recommended shape (options A and 1)
+
+1. **Configuration.** `[validation] sandbox = "oci"` in the user's
+   `koteli.toml`, with `[agent_sandbox]` naming the runtime and image. At
+   start the daemon refuses, naming the key, when `[agent_sandbox]` is
+   missing, the runtime or image is unusable (`OciSandboxRunner::detect`),
+   `cache = false`, or `cargo --version` and `cargo clippy --version` fail
+   inside the image. The default stays `"host"`, which behaves as today.
+2. **Fetch on the host, compile nothing there.** After mirroring the change
+   into the slot, the daemon runs `cargo fetch --manifest-path
+   <checkout>/Cargo.toml` with its working directory in the slot but outside
+   the checkout, `CARGO_HOME=<slot>/cargo-home`, and the environment
+   validation already uses (secrets removed, registry tokens kept). A
+   failed fetch fails `TypeCheck` hard with the fetch's output, and the
+   other cargo checks are skipped as not run.
+3. **Build in the container.** Each cargo check runs through the runner with
+   the sandbox's restrictions plus: the checkout at `/workspace` (writable),
+   the slot's target directory at `/target` (writable), `<slot>/cargo-home`
+   at `/cargo-home` (read-only), `CARGO_HOME=/cargo-home`,
+   `CARGO_TARGET_DIR=/target`, `CARGO_NET_OFFLINE=true`, and
+   `TMPDIR=/target/tmp`, since doctests compile into the temporary directory
+   and run from it, which a `noexec` `/tmp` forbids. The container runs as
+   the daemon's user so the slot stays the user's to mirror and evict. No
+   host environment variable is passed in.
+4. **Never fall back.** A runtime failure while checking (exit 125, a
+   missing image) fails the check hard as "container runtime failed"; no
+   host `cargo` is started. A timeout force-removes the container, and the
+   warm resume works as today because the target directory persists.
+5. **Binding unchanged.** The validated hashes are still read from the slot's
+   checkout after the checks ([exact-byte binding](workflow.md#exact-byte-binding)).
+6. **`check_change`** uses the same fetch and container path (S3).
+
+First build slice (S2), observable acceptance: unit tests against a fake
+runtime executable that records its arguments show, with `sandbox = "oci"`,
+the fetch started on the host outside the checkout and each of `TypeCheck`,
+`Lint`, and `Tests` started through the runtime with no network, the three
+mounts, and no host variables; a runtime failure failing the check hard
+with no host `cargo` started; `"host"` unchanged; and each start-up refusal.
+Live, where a runtime exists, a delegated task whose build script writes a
+marker into the user's home merges without that marker appearing on the
+host.
+
+### Constraints
+
+- No network in the container, no image pull, no fallback to the host.
+- The setting is the user's alone; nothing in the repository can relax it.
+- The default stays `"host"`; existing configuration keeps its meaning.
+- Repository commits, rollback, and the in-memory checks (`UTF-8`,
+  `SourcePolicy`, `Semantic`) stay host-side: they run no project code.
+
+### Unknowns
+
+- **User mapping.** Docker's `--user <uid>:<gid>` keeps the slot owned by the
+  user; rootless Podman may need `--userns=keep-id` for the same result. S2
+  settles the flags for each runtime, live only where one is installed.
+- **PID limit.** The default 256 counts threads, and `cargo test` starts one
+  per test it runs in parallel; whether that is enough needs a measurement.
+- **Pinned toolchains.** A project's `rust-toolchain.toml` makes `rustup` in
+  the image try to download that toolchain, which fails offline; the image
+  has to carry it, and the failure should say so.
+- **Start-up cost.** Each check starts a container (three per validation,
+  up to five change checks per attempt); the overhead per start is not
+  measured.
+
+### Decisions to accept
+
+1. Build options A and 1: a new `[validation] sandbox` key (default
+   `"host"`) that reuses `[agent_sandbox]`, and dependencies fetched on the
+   host into the slot's own `CARGO_HOME`, mounted read-only.
+2. The fetch does not honor the project's `.cargo/config.toml`, so a source
+   replacement or private registry configured only there does not resolve
+   under `"oci"`.
+3. `sandbox = "oci"` requires the warm slot: with `cache = false` the daemon
+   refuses to start.
+4. A runtime that fails while checking fails the check hard; validation
+   never falls back to the host.
 
 ## Related documents
 

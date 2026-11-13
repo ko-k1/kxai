@@ -18,7 +18,12 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-019 Validation runs in the container when chosen (active)
+
+#### T-120: I-019 S1 — design validation in a container
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: docs
+- **Desc**: design only, in the [security model](../docs/core/security-model.md#validation-in-a-container-design): where validation's cargo checks and `check_change` start host processes, what the OCI runner isolates, options for the setting and for dependencies with no network, a recommended shape and first build slice with observable acceptance, constraints, unknowns, and decisions; the page's `oci` claims corrected to say it isolates `bash` only; the Container sandbox and Sandbox (container) gaps rows.
+- **Acceptance**: the design holds evidence with code citations and a measurement (2026-11-13, cargo 1.99.1: `cargo fetch` inside a project followed a planted `.cargo/config.toml` source replacement, while from another directory with `--manifest-path` it ignored it and fetched `cfg-if v1.0.5`; `cargo build --offline` against that `CARGO_HOME` succeeded writable and read-only), three setting options and four dependency options, a recommended shape (A and 1), a first build slice with observable acceptance, constraints, four unknowns, and four decisions to accept; docs checks pass. No code. Done when the user accepts the decisions.
 
 ## Backlog
 
