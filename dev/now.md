@@ -15,7 +15,30 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-019
+- **Status**: proposed
+- **Outcome**: when the operator chooses container isolation, a delegated task's validation checks (`cargo check`, `clippy`, `test`) and a worker's `check_change` run inside the OCI sandbox instead of as host processes, so build scripts and tests a model wrote no longer run with the user's permissions; without that choice nothing changes, and the security model stops implying that `oci` isolates more than it does.
+- **Why now**: no Design or Not Yet Documented gap is actionable (I-017's skipped candidates, rechecked 2026-11-13: no design page behind those rows changed since; ordered plan steps still waits on real-use numbers, and the only local task store still holds the same 3 tasks from 2026-11-10). Among Partial rows this is a security override: [security model](../docs/core/security-model.md) advises "Projects requiring isolation should select `oci`", yet with `oci` chosen validation still starts `cargo` on the host in the materialized directory (`crates/infrastructure/src/validation.rs:216`, `run_command`, called for `TypeCheck`, `Clippy`, and `Tests` at `:408-443` and the change check at `:531`), and `cargo` runs the build scripts and tests the worker wrote. The OCI runner already exists for `bash` (`crates/infrastructure/src/process/oci.rs`).
+- **Source gaps**: [Container sandbox](gaps.md#workflow-pipeline) ("repositories and validation do not") and [Sandbox (container)](gaps.md#security-model); owning pages [security model](../docs/core/security-model.md#workspace-validation-and-commit-binding) and [workflow](../docs/core/workflow.md#validation-workspace).
+- **Scope**: S1, design (validation in a container is not designed): evidence, options, and a recommendation in the security model for how the choice is configured, how dependencies resolve with no network in the container, how the warm build directory and toolchain reach it, and how an unusable runtime or image fails closed; the misleading `oci` advice corrected. S2, validation checks run in the container when chosen. S3, `check_change` goes through the same path. Docs and the gaps rows per slice.
+- **Non-goals**: repository commits or rollback in a container; pulling images; network access for builds; changing any default; non-cargo validation.
+- **Decisions to make**: at S1, the configuration shape (reuse `[agent_shell].mode` or a new key: a config change, so I ask) and how dependencies are fetched (for example `cargo fetch` on the host, then `--offline` with the registry mounted read-only); both are security-boundary choices for you to approve with the design.
+- **First Vertical Slice**: S1 is design. The first code slice, S2: with container validation chosen, a delegated task's checks start through the container runtime with the workspace mounted, no network, and the sandbox's restrictions, and fail closed when the runtime or image is unusable; without it, checks run on the host as today.
+- **Dependencies**: S2 and S3 live evidence needs Docker or Podman and a local image with a Rust toolchain on this machine; neither runtime is installed (checked 2026-11-13). Without them, unit tests against a fake runtime executable that records its arguments prove the command, and a real container run stays UNVERIFIED.
+- **Verification**: S1 by the docs checks and your review of the design; S2 and S3 by unit tests seen failing first, a live delegation with [live-check-delegation](../.agents/skills/live-check-delegation/SKILL.md) once a runtime exists, and the full gate.
+- **Feedback checkpoint**: after S1 (the design and its decisions).
+- **Feedback**: none yet.
+- **Exit criteria**: with container validation chosen, a delegated task's checks and `check_change` run in the container, and fail closed without a usable runtime or image; without it, behavior is unchanged; design page and gaps rows updated; feedback recorded.
+- **Deferred**: repository operations in a container; Windows container specifics; caching images or toolchains for the user.
+- **Skipped candidates**: Design and Not Yet Documented as I-017 recorded them, rechecked above. Partial: execution snapshots (R1: retrying an interrupted task already resumes from the worker's checkpoint, S7b); I-018's deferrals (`AGENTS.md` in subdirectories, the coordinator's planning call: user value, no security risk); publishing `ChangeProposed` and `CommitRejected` (observability only); transitive impact analysis (stale reads are already detected at commit); `koteli-cli chat` undo across a restart (narrow); the rest of I-018's Partial skips, unchanged.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | The security model holds a validation-in-container design with evidence, options, and a recommendation you approve, and no longer implies `oci` isolates validation: docs checks pass. | to create | pending |
+| S2 | With container validation chosen, a delegated task's `TypeCheck`, `Clippy`, and `Tests` start through the container runtime with no network and fail closed without a usable runtime or image; without it they run on the host: unit tests seen failing first; live where a runtime exists. | to create | pending |
+| S3 | `check_change` runs through the same container path: a unit test seen failing first; live where a runtime exists. | to create | pending |
 
 ## Last closed
 
