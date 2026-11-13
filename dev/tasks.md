@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-022 `config show` names each setting's source (open)
+### I-022 `config show` names each setting's source (closed 2026-11-13, feedback: closed by the user after S1)
 
 #### T-125: I-022 S1 — `config show` names each setting's source
 - **Status**: ✅ done | **Priority**: high | **Area**: application/cli/docs
