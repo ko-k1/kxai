@@ -9,7 +9,7 @@ reading_order: 7
 
 # Configuration
 
-Status: **Current** as of 2026-11-12.
+Status: **Current** as of 2026-11-13.
 
 ## Resolution and ownership
 
@@ -58,6 +58,20 @@ the user level or in the personal file
 Files merge by top-level key, so a table such as `[agent_sandbox]` is
 replaced whole rather than merged field by field, and a sandbox is never
 half one level's and half the other's.
+
+`koteli-cli config show` reports what applies from the files of the
+project it runs in. It lists the three files with any it did not find,
+then each setting with the level it came from (`home`, `project`, or
+`local`), then under "Set but not applied" each setting a file holds that
+nothing applies from it, with the reason. That covers the shared file's
+`allow_destructive = true`, any other key in a project file (the daemon reads
+only `~/.koteli`), and any key in the personal file but `allow_destructive`.
+`--output json` keeps `found`, `path` (the most specific `koteli.toml`), and
+`config` (the home and project files merged, with `allow_destructive` resolved
+as above), and adds `files` (`level`, `path`, `exists`), `sources` (key to
+level), and `ignored` (`key`, `level`, `path`, a stable `reason`, and
+`message`). Unlike the TUI, it reports a file that does not parse as invalid
+input (exit 2) instead of skipping it (I-022 S1).
 
 Configuration layers; runtime state does not, and it is kept out of the
 project. What `kotelid` keeps for a project (the store, the web cache,
@@ -680,8 +694,8 @@ put only shareable configuration in the repository.
 ## Committed project configuration (design)
 
 **Accepted by the user 2026-11-13 with the recommended shape, and built
-(I-016 S7), except `koteli-cli config show` naming each key's source, which
-changes the command's output and is left open. The evidence below is the
+(I-016 S7); `koteli-cli config show` names each key's source since I-022
+S1 ([configuration levels](#configuration-levels)). The evidence below is the
 state before it, kept as the design record.** With the
 store, the web cache, and the endpoint record out of the project, a
 repository's `.koteli/` holds only configuration, so a team could share it

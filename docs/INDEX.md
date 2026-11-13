@@ -52,7 +52,7 @@ System structure, crate layout, configuration, chat compaction
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
 | [Architecture](architecture/architecture.md) | Current | 2026-11-12 | required | 2 | core, system-structure, daemon, client |
-| [Configuration](architecture/configuration.md) | Current | 2026-11-12 | required | 7 | config, environment, cli, setup |
+| [Configuration](architecture/configuration.md) | Current | 2026-11-13 | required | 7 | config, environment, cli, setup |
 | [Project structure](architecture/project-structure.md) | Current | 2026-11-12 | required | 3 | project, structure, crates, layout, dependencies |
 | [Chat Compaction Architecture](architecture/smart-compaction.md) | Current | 2026-07-26 | required | 3 | compaction, chat, tokens, persistence |
 
