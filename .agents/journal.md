@@ -350,3 +350,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-13 | task | closed I-021 on the user's word | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-13 | curate | curation: L3 promotion suggested again but stays in Learned (P5 rejected: no scoped owner); no other suggestions; no new proposals | used: - | helped: - | misled: - | changed: -
 - 2026-11-13 | task | I-022 proposed: config show names each setting's source; curation pass with no new proposals | used: improve-agents, rules/docs, select-work | helped: - | misled: - | changed: -
+- 2026-11-13 | task | I-022 S1: config show names each setting's source and what does not apply; live in a scratch home and project | used: L3, plan-change, rules/architecture, rules/compatibility, rules/docs, rules/git, rules/rust, update-docs, verify-change | helped: rules/compatibility | misled: - | changed: -
