@@ -42,7 +42,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Dependencies**: a reachable real model. `~/.koteli` configures a hosted Mistral profile; whether its key works is checked at S2, not before.
 - **Verification**: S1 by the docs checks and your review. S2 by unit tests seen failing first (the refusal without a model, the budget cap, and scorecard fields), a live run against the configured model, and the full gate. S3 by the recorded run.
 - **Feedback checkpoint**: after S1 (the design and its decisions).
-- **Feedback**: I-024 approved 2026-11-13 ("approve"). After S1: none yet.
+- **Feedback**: I-024 approved 2026-11-13 ("approve"). After S1, the user accepted the design's four decisions ("accept these", 2026-11-13; [decisions](../docs/core/adaptive-orchestration.md#decisions-accepted-2026-11-13)).
 - **Exit criteria**: a documented, bounded way to run benchmark scenarios against a real model; one recorded run whose numbers are stated against S6's question; docs and gaps rows updated; feedback recorded.
 - **Deferred**: the TUI and GUI complexity display (I-021); one shared `allow_destructive` resolution for the TUI and the CLI (I-022: the two copies agree today, so it is cleanup, not a defect); Podman (not installed here).
 - **Skipped candidates**:
@@ -59,7 +59,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | Adaptive orchestration holds a real-model benchmark design covering evidence, options, and a recommendation you approve: scenarios, how it is started, key handling, what it records, and its money and time bounds. Docs checks pass; no code. | T-127 | in_progress |
+| S1 | Adaptive orchestration holds a real-model benchmark design covering evidence, options, and a recommendation you approve: scenarios, how it is started, key handling, what it records, and its money and time bounds. Docs checks pass; no code. | T-127 | done |
 | S2 | One scenario runs against the configured real model under a budget cap and prints its scorecard row; with no model it refuses clearly. Unit tests seen failing first; live run shown; gate passes. | to create | pending |
 | S3 | A recorded run on the configured model, with its numbers stated against S6's "long chains of coupled steps" question. | to create | pending |
 

@@ -358,8 +358,8 @@ against the stub model, and `koteli-cli task stats` counts them.
 
 ## Real-model benchmark (design)
 
-**Proposed by I-024 S1, awaiting the user's decisions below.** Nothing
-here is built. The [offline benchmark](#evaluation) measures the
+**Accepted by the user 2026-11-13 (I-024 S1, "accept these": the four
+[decisions](#decisions-accepted-2026-11-13) below).** Nothing here is built. The [offline benchmark](#evaluation) measures the
 deterministic system around scripted models. This design runs benchmark
 tasks against a configured real model, so the [statistics](#statistics-over-recorded-tasks-design)
 the waiting decisions read come from real model behavior. Today they come
@@ -516,7 +516,7 @@ What a run works on:
 - How long a cold cargo build of the pinned repository takes inside the
   deadline. S3 may need a smaller repository than koteli.
 
-### Decisions to accept
+### Decisions (accepted 2026-11-13)
 
 1. Build option A (an ignored test) rather than a scratch-daemon script
    (B) or a CLI command (C).
@@ -1071,8 +1071,8 @@ one commit.
   is held in memory only, so the change is workspace-internal.
 - Which non-code checks give a non-Rust proposal real verification.
 - Which real tasks extend the offline benchmark set ([Evaluation](#evaluation)),
-  and how it is run against real models: proposed in the
-  [real-model benchmark](#real-model-benchmark-design) design.
+  and how it is run against real models: accepted in the
+  [real-model benchmark](#real-model-benchmark-design) design, not built.
 
 ## Related documents
 

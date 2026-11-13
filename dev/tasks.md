@@ -18,15 +18,20 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-127: I-024 S1 — design running the orchestration benchmark against a real model
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: docs
-- **Desc**: in adaptive orchestration, with evidence from the code: which scenarios run against a real model and which parts stay scripted, how a run is started, how the profile and key are chosen without a secret reaching output, what a run records and where, its money and time bounds, and how nondeterminism is reported. Options with trade-offs and a recommendation; no code.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-024 The orchestration benchmark runs against a real model (active)
+
+#### T-127: I-024 S1 — design running the orchestration benchmark against a real model
+- **Status**: ✅ done | **Priority**: high | **Area**: docs
+- **Desc**: in adaptive orchestration, with evidence from the code: which scenarios run against a real model and which parts stay scripted, how a run is started, how the profile and key are chosen without a secret reaching output, what a run records and where, its money and time bounds, and how nondeterminism is reported. Options with trade-offs and a recommendation; no code.
+- **Acceptance passed** (2026-11-13, the user: "accept these"): the design holds evidence with code citations (the harness's scripted parts, where models are wired in, why expectations cannot hold with a real model, prices and budgets, ADR-0012, `TaskStats::from_tasks`, ignored live tests), what the run must answer for S6 and staged work, three start options and two task-set options, a recommended shape (A with task sets 1 and 2), constraints, four unknowns, and four decisions; docs checks pass. No code; the user accepted all four decisions.
 
 ### I-023 OCI isolation runs in a real container (closed 2026-11-13, feedback: closed by the user after S1)
 
