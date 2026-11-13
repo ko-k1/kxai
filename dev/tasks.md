@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-127: I-024 S1 — design running the orchestration benchmark against a real model
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: docs
+- **Desc**: in adaptive orchestration, with evidence from the code: which scenarios run against a real model and which parts stay scripted, how a run is started, how the profile and key are chosen without a secret reaching output, what a run records and where, its money and time bounds, and how nondeterminism is reported. Options with trade-offs and a recommendation; no code.
 
 ## Backlog
 

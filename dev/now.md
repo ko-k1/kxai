@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-024
-- **Status**: proposed
+- **Status**: approved (2026-11-13, "approve")
 - **Outcome**: the orchestration benchmark runs against a real model: the offline orchestration benchmark's scenarios can be run against a configured real model, so mode, retries, re-plans, verification, and cost are measured with real model behavior, and the waiting decisions that read those numbers get them.
 - **Why now**: no Design or Not Yet Documented gap is actionable. I-017's recheck still stands: only I-021 to I-023 have merged since, and no design page behind those rows has changed. [Ordered plan steps (S6)](gaps.md#durable-execution-runtime) waits on real-use `task stats` numbers that show long chains of coupled steps ([delivery slices](../docs/core/execution-runtime.md#delivery-slices)). Since I-021 those numbers survive a restart, but the only local task store still holds the same 3 tasks from 2026-11-10 (checked 2026-11-13). Waiting for real use has not produced them. The same numbers decide [keeping a parent's staged work across its retry](../docs/core/adaptive-orchestration.md#statistics-over-recorded-tasks-design). Among the Partial rows, this is a needed-dependency override: [Evaluation (AO8)](gaps.md#adaptive-orchestration) lists "real-model benchmarks" as missing, and [adaptive orchestration](../docs/core/adaptive-orchestration.md#open-questions) leaves "how it is run against real models" open.
 - **Source gaps**: [Evaluation (AO8)](gaps.md#adaptive-orchestration), which is missing real-model benchmarks, trends across runs, and threshold tuning; the owning page is [adaptive orchestration](../docs/core/adaptive-orchestration.md#evaluation).
@@ -42,7 +42,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Dependencies**: a reachable real model. `~/.koteli` configures a hosted Mistral profile; whether its key works is checked at S2, not before.
 - **Verification**: S1 by the docs checks and your review. S2 by unit tests seen failing first (the refusal without a model, the budget cap, and scorecard fields), a live run against the configured model, and the full gate. S3 by the recorded run.
 - **Feedback checkpoint**: after S1 (the design and its decisions).
-- **Feedback**: none yet.
+- **Feedback**: I-024 approved 2026-11-13 ("approve"). After S1: none yet.
 - **Exit criteria**: a documented, bounded way to run benchmark scenarios against a real model; one recorded run whose numbers are stated against S6's question; docs and gaps rows updated; feedback recorded.
 - **Deferred**: the TUI and GUI complexity display (I-021); one shared `allow_destructive` resolution for the TUI and the CLI (I-022: the two copies agree today, so it is cleanup, not a defect); Podman (not installed here).
 - **Skipped candidates**:
@@ -59,7 +59,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | Adaptive orchestration holds a real-model benchmark design covering evidence, options, and a recommendation you approve: scenarios, how it is started, key handling, what it records, and its money and time bounds. Docs checks pass; no code. | to create | pending |
+| S1 | Adaptive orchestration holds a real-model benchmark design covering evidence, options, and a recommendation you approve: scenarios, how it is started, key handling, what it records, and its money and time bounds. Docs checks pass; no code. | T-127 | in_progress |
 | S2 | One scenario runs against the configured real model under a budget cap and prints its scorecard row; with no model it refuses clearly. Unit tests seen failing first; live run shown; gate passes. | to create | pending |
 | S3 | A recorded run on the configured model, with its numbers stated against S6's "long chains of coupled steps" question. | to create | pending |
 
