@@ -238,7 +238,7 @@ impl TaskStats {
                 modes.push_str(", ");
             }
             modes.push_str(&format!(
-                "{} plan not kept (from before a daemon restart)",
+                "{} plan not kept (recorded before plans were)",
                 self.plan_not_kept
             ));
         }
@@ -500,7 +500,7 @@ mod tests {
         );
         assert_eq!(
             lines[1],
-            "Modes: 2 single, 2 small-multi-agent, 1 plan not kept (from before a daemon restart)"
+            "Modes: 2 single, 2 small-multi-agent, 1 plan not kept (recorded before plans were)"
         );
         assert_eq!(
             lines[2],

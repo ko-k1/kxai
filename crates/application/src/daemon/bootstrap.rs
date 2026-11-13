@@ -40,7 +40,7 @@ use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
 use crate::ApplicationBehaviorFactory;
-use crate::agent::{Resumes, ReviewingPipeline, RuntimeInstallError};
+use crate::agent::{PlanKeepingStore, PlanLog, Resumes, ReviewingPipeline, RuntimeInstallError};
 use crate::code_graph::CodeGraphService;
 use crate::workspace::WorkspaceService;
 
@@ -487,13 +487,17 @@ pub async fn bootstrap_daemon_runtime(
         clear_leftover_snapshots(&store).await;
         let tasks = FileTaskRecordStore::for_project(home, &config.project_root);
         let previous = previous_tasks(&tasks, FINISHED_TASKS_KEPT).await;
+        restore_plans(&behaviors.plans(), &previous);
         if let Some(checkpoints) = &checkpoints {
             clear_stale_checkpoints(checkpoints.as_ref(), &previous).await;
             runtime = runtime.with_checkpoint_store(checkpoints.clone());
         }
         runtime = runtime
             .with_execution_store(Arc::new(store))
-            .with_task_store(Arc::new(tasks))
+            .with_task_store(Arc::new(PlanKeepingStore::new(
+                Arc::new(tasks),
+                behaviors.plans(),
+            )))
             .with_usage_log(Arc::new(JsonlUsageLog::for_project(
                 home,
                 &config.project_root,
@@ -849,6 +853,16 @@ async fn previous_tasks(
     unfinished.into_iter().chain(finished).collect()
 }
 
+/// Give the plan log the plans the previous run's task records kept, so
+/// a restart still shows and counts them (I-021).
+fn restore_plans(plans: &PlanLog, records: &[koteli_core::execution::TaskRecord]) {
+    for record in records {
+        if let Some(plan) = &record.plan {
+            plans.restore(record.task.id, plan.clone());
+        }
+    }
+}
+
 /// Delete validation slots no project used within `idle`. They are caches
 /// koteli made itself; a deleted one costs its project one cold build.
 async fn evict_idle_validation_slots(runtime_root: std::path::PathBuf, idle: std::time::Duration) {
@@ -995,6 +1009,63 @@ mod tests {
             again.timing.unwrap().attempts[0].failure.as_deref(),
             Some("interrupted")
         );
+    }
+
+    #[tokio::test]
+    async fn a_restart_shows_the_plan_a_task_record_kept_and_keeps_it_on_record() {
+        use koteli_core::execution::{StoredComplexity, StoredPlan, TaskRecord, TaskRecordStore};
+        use koteli_shared::task::TaskState;
+
+        let (project_root, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut config = resolve_daemon_config(
+            DaemonConfigOverrides::default(),
+            DaemonFileConfig::default(),
+            project_root.path().to_path_buf(),
+        )
+        .unwrap();
+        config.execution_home = Some(home.path().to_path_buf());
+        let mut task = crate::daemon::build_task(crate::daemon::TaskRequest::new(
+            "split the parser",
+            ["src/a.rs", "src/b.rs"],
+            "implement",
+        ))
+        .unwrap();
+        task.state = TaskState::Running;
+        let plan = StoredPlan {
+            mode: "small-multi-agent".into(),
+            runs_as: "coordinator".into(),
+            steps: vec![vec!["src/a.rs".into()], vec!["src/b.rs".into()]],
+            reasons: vec!["two uncoupled targets".into()],
+            unresolved: Vec::new(),
+            complexity: Some(StoredComplexity {
+                score: "0.11".into(),
+                tier: "fast".into(),
+                factors: vec!["files 2 (+0.06)".into()],
+            }),
+        };
+        let records = FileTaskRecordStore::for_project(home.path(), &config.project_root);
+        let mut record = TaskRecord::new(task.clone());
+        record.plan = Some(plan.clone());
+        records.save(&record).await.unwrap();
+
+        let runtime = bootstrap_daemon_runtime(&config).await.unwrap();
+        let summary = runtime.application().tasks().get_task(task.id).await;
+        runtime.shutdown().await.unwrap();
+
+        let shown = summary.unwrap().plan.expect("the kept plan is shown");
+        assert_eq!(shown.mode, "small-multi-agent");
+        assert_eq!(shown.steps.len(), 2);
+        assert_eq!(shown.complexity.map(|c| c.score).as_deref(), Some("0.11"));
+        let kept = records
+            .list()
+            .await
+            .unwrap()
+            .records
+            .into_iter()
+            .find(|record| record.task.id == task.id)
+            .unwrap();
+        assert_eq!(kept.task.state, TaskState::Failed, "saved again as failed");
+        assert_eq!(kept.plan, Some(plan), "with its plan");
     }
 
     #[tokio::test]

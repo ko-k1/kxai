@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-021 A task's plan survives a daemon restart (open)
+
+#### T-124: I-021 S1 — a task's plan is saved in its task record
+- **Status**: ✅ done | **Priority**: high | **Area**: core/application/docs
+- **Desc**: the runtime saves each task's latest compiled plan in its `TaskRecord` (an optional `plan` field in version 1 records, approved 2026-11-13) and `kotelid` gives a restored task its plan back, so `get_task`/`list_tasks`, `task status`, and `task stats` show and count it after a restart.
+- **Acceptance passed** (2026-11-13): `TaskRecord` gained an optional `plan` (`StoredPlan`, `StoredComplexity`), omitted when absent; `PlanKeepingStore` attaches the plan as the runtime saves a record; bootstrap restores kept plans into the `PlanLog` (`restore`, `shown`), and `TaskService` shows them. Tests: core round trip, no `plan` field without one (seen failing with `skip_serializing_if` removed), the pinned v1 fixture still decodes with no plan, a pinned v1 fixture with a plan, an unknown plan field refused; the store wrapper saves the compiled plan and keeps a restored one (seen failing with the wrapper passing records through and `shown` ignoring restored plans); a bootstrap restart shows a record's plan and re-saves the interrupted task as failed with it (seen failing with the restore skipped). Live on a scratch daemon with the stub model: `ask "TARGETS: src/a.rs src/b.rs src/c.rs"` merged; before and after a `kotelid` restart `task status` printed `small-multi-agent (coordinator), 3 steps: [src/a.rs] [src/b.rs] [src/c.rs]` and `0.14 fast: files 3 (+0.09), new work 1 (+0.05)`, and `task stats` printed `Modes: 1 small-multi-agent` and `Split tasks: 1 coordinators, 3 steps (most 3), …` with no `plan not kept`; the record file held `"plan"`.
+
 ### I-020 Refusals in a client's workspace reach the audit trail (closed 2026-11-13, feedback: closed by the user after S1)
 
 #### T-123: I-020 S1 — `workspace.*` file-tool refusals are recorded

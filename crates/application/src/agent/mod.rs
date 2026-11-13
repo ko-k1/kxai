@@ -16,7 +16,7 @@ pub use factory::{
     ResolvedChatBackend, RuntimeInstallError,
 };
 pub(crate) use factory::{lib_name, package_name, renamed_dependencies};
-pub use plan_log::{PLAN_LOG_CAPACITY, PlanLog, PlanRecord};
+pub use plan_log::{PLAN_LOG_CAPACITY, PlanKeepingStore, PlanLog, PlanRecord};
 pub use profile_resolver::ProfileResolutionError;
 pub use resumes::{ResumePlan, Resumes};
 pub(crate) use reviewer::reviews;
