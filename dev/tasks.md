@@ -18,7 +18,12 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-021 A task's plan survives a daemon restart
+
+#### T-124: I-021 S1 — a task's plan is saved in its task record
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: core/application/docs
+- **Desc**: the runtime saves each task's latest compiled plan in its `TaskRecord` (an optional `plan` field in version 1 records, approved 2026-11-13) and `kotelid` gives a restored task its plan back, so `get_task`/`list_tasks`, `task status`, and `task stats` show and count it after a restart.
+- **Acceptance**: unit tests seen failing first; live, after a `kotelid` restart `task status` shows the plan and complexity and `task stats` counts the task's mode, not `plan not kept`.
 
 ## Backlog
 

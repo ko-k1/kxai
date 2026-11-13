@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-021
-- **Status**: proposed
+- **Status**: approved (the user, 2026-11-13: "approve", with the recommended optional `plan` field in version 1 records)
 - **Outcome**: a delegated task's compiled plan (mode, steps, reasons, complexity score and tier) is saved in its task record and comes back at the next `kotelid` start, so `koteli-cli task status` still shows it and `koteli-cli task stats` counts its mode, steps, and re-plans instead of `plan not kept`.
 - **Why now**: no Design or Not Yet Documented gap is actionable (I-017's recheck stands: only I-019 and I-020 merged since, and no design page behind those rows changed). The one Design row closest to actionable, [ordered plan steps (S6)](gaps.md#durable-execution-runtime), waits on `task stats` numbers that show long chains of coupled steps ([delivery slices](../docs/core/execution-runtime.md#delivery-slices)), and those numbers reset at every restart because plans live only in memory (`crates/application/src/agent/plan_log.rs:45`, `PlanLog`). That makes this a needed-dependency override among Partial rows: it lets the evidence for S6 build up, and it also brings back the complexity row after a restart ([model router limits](../docs/operations/model-router.md#what-exists-today)).
 - **Source gaps**: [Evaluation (AO8)](gaps.md#adaptive-orchestration) ("plans are not kept across a restart … deferred: a persisted format change"); owning pages [execution runtime](../docs/core/execution-runtime.md#task-records-and-restart) and [adaptive orchestration](../docs/core/adaptive-orchestration.md#statistics-over-recorded-tasks-design).
@@ -35,7 +35,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A delegated task's plan is in its task record and comes back after a `kotelid` restart: unit tests seen failing first; live, `task status` shows the plan and complexity and `task stats` counts the task's mode, not `plan not kept`. | to create | pending |
+| S1 | A delegated task's plan is in its task record and comes back after a `kotelid` restart: unit tests seen failing first; live, `task status` shows the plan and complexity and `task stats` counts the task's mode, not `plan not kept`. | T-124 | in_progress |
 
 ## Last closed
 
