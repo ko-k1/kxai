@@ -217,7 +217,22 @@ impl OciSandboxRunner {
             Some(build) => Some(canonical_build(build)?),
             None => None,
         };
-        let arguments = self.arguments(&name, &materialization, &workdir, command, build.as_ref());
+        // WHY a user for every container: under rootful Docker the
+        // container's root has no capabilities left, so it cannot write into
+        // a workspace the daemon's user owns. A build names its user; any
+        // other container runs as the workspace's owner.
+        let user = build
+            .as_ref()
+            .and_then(|build| build.user.clone())
+            .or_else(|| path_owner(&materialization));
+        let arguments = self.arguments(
+            &name,
+            &materialization,
+            &workdir,
+            command,
+            build.as_ref(),
+            user.as_deref(),
+        );
         let mut cleanup = ContainerCleanup::new(self.executable.clone(), name);
         let mut process = Command::new(&self.executable);
         process.args(arguments);
@@ -249,6 +264,7 @@ impl OciSandboxRunner {
         workdir: &str,
         command: &[String],
         build: Option<&BuildContainer>,
+        user: Option<&str>,
     ) -> Vec<String> {
         let mut arguments: Vec<String> = vec![
             "run".into(),
@@ -267,13 +283,21 @@ impl OciSandboxRunner {
             "--pids-limit".into(),
             self.pid_limit.to_string(),
             "--mount".into(),
-            format!(
-                "type=bind,src={},dst=/workspace,rw",
-                materialization.display()
-            ),
+            // WHY no `rw` field: a bind mount is writable by default, and
+            // Docker refuses a bare `rw` (Podman takes it) before the
+            // container starts.
+            format!("type=bind,src={},dst=/workspace", materialization.display()),
             "--workdir".into(),
             workdir.into(),
         ];
+        if let Some(user) = user {
+            arguments.extend(["--user".to_owned(), user.to_owned()]);
+            // WHY: rootless Podman maps the container's users onto
+            // subordinate ids; `keep-id` makes the given uid the host user's.
+            if is_podman(&self.executable) {
+                arguments.push("--userns=keep-id".to_owned());
+            }
+        }
         if let Some(build) = build {
             arguments.extend(self.build_arguments(build));
         }
@@ -288,27 +312,39 @@ impl OciSandboxRunner {
         // WHY never pull: `run` pulls a missing image by default, and
         // koteli only runs images the user already has.
         let mut arguments = vec!["--pull".to_owned(), "never".to_owned()];
-        if let Some(user) = &build.user {
-            arguments.extend(["--user".to_owned(), user.clone()]);
-            // WHY: rootless Podman maps the container's users onto
-            // subordinate ids; `keep-id` makes the given uid the host user's.
-            if is_podman(&self.executable) {
-                arguments.push("--userns=keep-id".to_owned());
-            }
-        }
         for mount in &build.mounts {
             let mut spec = format!(
                 "type=bind,src={},dst={}",
                 mount.source.display(),
                 mount.target
             );
-            spec.push_str(if mount.read_only { ",ro" } else { ",rw" });
+            // WHY only `ro`: writable is the default, and Docker refuses
+            // a bare `rw` field.
+            if mount.read_only {
+                spec.push_str(",ro");
+            }
             arguments.extend(["--mount".to_owned(), spec]);
         }
         for (name, value) in &build.env {
             arguments.extend(["--env".to_owned(), format!("{name}={value}")]);
         }
         arguments
+    }
+}
+
+/// `uid:gid` of the user owning `path`; `None` where ids do not apply.
+fn path_owner(path: &Path) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path)
+            .ok()
+            .map(|metadata| format!("{}:{}", metadata.uid(), metadata.gid()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
     }
 }
 
@@ -441,6 +477,7 @@ mod tests {
             "/workspace/src",
             &shell_command("pwd"),
             None,
+            None,
         );
         let rendered = args.join(" ");
 
@@ -451,7 +488,7 @@ mod tests {
             "--cap-drop ALL",
             "--security-opt no-new-privileges",
             "--pids-limit 128",
-            "dst=/workspace,rw",
+            "type=bind,src=/materialized,dst=/workspace --workdir",
             "--workdir /workspace/src",
             "local/image:test /bin/sh -lc pwd",
         ] {
@@ -461,6 +498,27 @@ mod tests {
             );
         }
         assert!(!rendered.contains("pull"));
+        assert_mounts_parse_in_docker_and_podman(&args);
+    }
+
+    /// Docker's `--mount` takes only `key=value` fields and the bare `ro` or
+    /// `readonly`; a bare `rw`, which Podman accepts, makes Docker refuse
+    /// the whole `run` (exit 125) before the container starts.
+    fn assert_mounts_parse_in_docker_and_podman(args: &[String]) {
+        let mounts: Vec<&String> = args
+            .windows(2)
+            .filter(|pair| pair[0] == "--mount")
+            .map(|pair| &pair[1])
+            .collect();
+        assert!(!mounts.is_empty(), "{args:?}");
+        for mount in mounts {
+            for field in mount.split(',') {
+                assert!(
+                    field.contains('=') || field == "ro" || field == "readonly",
+                    "field {field:?} of --mount {mount}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -475,7 +533,14 @@ mod tests {
             "convert.py".into(),
             "$(touch pwned) 12kg".into(),
         ];
-        let args = runner.arguments("koteli-test", Path::new("/m"), "/workspace", &command, None);
+        let args = runner.arguments(
+            "koteli-test",
+            Path::new("/m"),
+            "/workspace",
+            &command,
+            None,
+            None,
+        );
 
         let image = args
             .iter()
@@ -515,6 +580,7 @@ mod tests {
             "/workspace",
             &command,
             Some(&build()),
+            Some("1000:1000"),
         );
         let image = args
             .iter()
@@ -528,8 +594,8 @@ mod tests {
             "--cap-drop ALL",
             "--pull never",
             "--user 1000:1000",
-            "type=bind,src=/slot/checkout,dst=/workspace,rw",
-            "type=bind,src=/slot/target,dst=/target,rw",
+            "type=bind,src=/slot/checkout,dst=/workspace ",
+            "type=bind,src=/slot/target,dst=/target ",
             "type=bind,src=/slot/cargo-home,dst=/cargo-home,ro",
             "--env CARGO_NET_OFFLINE=true",
         ] {
@@ -537,6 +603,7 @@ mod tests {
         }
         assert_eq!(&args[image + 1..], &command);
         assert!(!before.contains("keep-id"), "{before}");
+        assert_mounts_parse_in_docker_and_podman(&args);
     }
 
     #[test]
@@ -548,6 +615,7 @@ mod tests {
             "/workspace",
             &["cargo".to_owned()],
             Some(&build()),
+            Some("1000:1000"),
         );
         assert!(args.iter().any(|arg| arg == "--userns=keep-id"), "{args:?}");
     }
@@ -576,6 +644,65 @@ mod tests {
             canonical_build(&unsafe_build),
             Err(ProcessError::UnsafeArgument(_))
         ));
+    }
+
+    /// A runtime executable that records its arguments and succeeds.
+    #[cfg(unix)]
+    fn recording_runtime(dir: &Path, name: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let script = dir.join(name);
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n",
+                dir.join("calls.log").display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script
+    }
+
+    // WHY: under rootful Docker the container's root has no capabilities,
+    // so it cannot write into a workspace the daemon's user owns; `mkdir`
+    // in the shell failed with "Permission denied" until the shell ran as
+    // that owner.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_shell_container_runs_as_the_owner_of_its_workspace() {
+        use std::os::unix::fs::MetadataExt;
+        let runtime = tempfile::tempdir().unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        let metadata = std::fs::metadata(workspace.path()).unwrap();
+        let owner = format!("{}:{}", metadata.uid(), metadata.gid());
+
+        for name in ["docker", "podman"] {
+            let executable = recording_runtime(runtime.path(), name);
+            let runner =
+                OciSandboxRunner::with_executable(executable.to_string_lossy(), "local/image:test");
+            runner
+                .run(
+                    workspace.path(),
+                    "mkdir made",
+                    None,
+                    Duration::from_secs(10),
+                )
+                .await
+                .unwrap();
+        }
+        let calls = std::fs::read_to_string(runtime.path().join("calls.log")).unwrap();
+        let calls: Vec<&str> = calls.lines().collect();
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        for call in &calls {
+            let (before, _) = call.split_once("local/image:test").unwrap();
+            assert!(before.contains(&format!("--user {owner} ")), "{call}");
+        }
+        assert!(!calls[0].contains("keep-id"), "docker: {}", calls[0]);
+        assert!(
+            calls[1].contains("--userns=keep-id"),
+            "podman: {}",
+            calls[1]
+        );
     }
 
     #[test]

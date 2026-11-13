@@ -213,7 +213,10 @@ Koteli never pulls an image implicitly.
 
 Each call receives only the filtered overlay at `/workspace`. The container
 uses no network, a read-only root, writable `/workspace`, tmpfs `/tmp`, dropped
-capabilities, `no-new-privileges`, and a PID limit. No host home, environment,
+capabilities, `no-new-privileges`, and a PID limit, and runs as the owner of
+the overlay (`--user <uid>:<gid>`, with `--userns=keep-id` for Podman): under
+rootful Docker the container's root, with no capabilities left, could not
+write into it. No host home, environment,
 caches, credentials, Git metadata, or container socket are mounted. Timeout or
 cancellation force-removes the named container. Normal exits, including
 nonzero exits, are diffed back into the overlay.
@@ -891,8 +894,18 @@ the agent's `bash` tool only ([process execution](#process-execution)).
   `cfg-if v1.0.5` into the `CARGO_HOME` it was given. `cargo build
   --offline` against that `CARGO_HOME` then succeeded, and succeeded again
   with the `CARGO_HOME` made read-only.
-- **No container runtime is installed on the development host** (checked
-  2026-11-13), so no part of this design has run in a real container yet.
+- **Seen in a real container** (I-023 S1, 2026-11-13, rootful Docker 29.9.3
+  on Linux): with `[agent_shell] mode = "oci"` and `[validation] sandbox =
+  "oci"`, a delegated task on a scratch daemon ran the chat's `bash`, the
+  worker's `check_change`, and validation's `cargo check`, `cargo clippy`,
+  and `cargo test` each in its own container and merged, also for a crate
+  with a registry dependency fetched on the host. The shell saw a read-only
+  root, only the `lo` interface, and no outbound connection. Two defects
+  showed only there and are fixed: Docker refuses a bare `rw` in `--mount`
+  (Podman accepts it), and the shell ran as a root without capabilities that
+  could not write into the overlay. The official `rust` image carries no
+  clippy, so the daemon refuses it at start; an image built from it with
+  `rustup component add clippy` passes. Podman remains unseen.
 
 ### Options
 
@@ -966,8 +979,8 @@ host.
 ### Unknowns
 
 - **User mapping.** Docker's `--user <uid>:<gid>` keeps the slot owned by the
-  user; rootless Podman may need `--userns=keep-id` for the same result. S2
-  settles the flags for each runtime, live only where one is installed.
+  user (seen, I-023); rootless Podman is given `--userns=keep-id` for the
+  same result, not yet seen live.
 - **PID limit.** The default 256 counts threads, and `cargo test` starts one
   per test it runs in parallel; whether that is enough needs a measurement.
 - **Pinned toolchains.** A project's `rust-toolchain.toml` makes `rustup` in
