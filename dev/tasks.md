@@ -28,6 +28,12 @@ None.
 
 ### I-017 Recovery of commits staged outside the project root (active)
 
+#### T-117: I-017 S3 — a daemon chat undo commits through the project's store
+- **Status**: ✅ done | **Priority**: high | **Area**: application/docs
+- **Desc**: `UndoStore::undo_with_base` takes the pins, store, and staging root an undo commits through; the daemon passes the project's runtime store and the project root, so an undo leaves no `.koteli/store` in the project and stages where start-up recovery looks. `UndoStore::undo` (no daemon) keeps a store beside the files.
+- **Acceptance passed** (2026-11-13): the daemon undo test, seen failing first ("the undo left a store in the project"), asserts no `.koteli` in the project and the commit in the project's runtime `commits.jsonl`; the pinned undo test of a `sub/` turn asserts no `.koteli` under the project or `sub/`.
+  Live on a scratch daemon and home against a stub model: a turn from `sub/` wrote `sub/note.md`; `chat_agent.undo` sent to `kotelid` over its TCP protocol answered `reverted: ["note.md"]`, the project runtime store's `commits.jsonl` went from 1 to 2 lines, `git status` was clean, and no `.koteli` existed in the project.
+
 #### T-116: I-017 S2 — chat turns stage at the project root
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure/application/docs
 - **Desc**: build option A of the [design](../docs/core/repository-model.md#commits-staged-outside-the-project-root-design), whose four decisions the user accepted 2026-11-13: `FilesystemRepository::with_staging_root` stages commits and rollbacks under a directory holding the root, with manifest paths relative to it, and refuses a root outside it, on another filesystem (Unix), or with residue at either place; the daemon opens every chat turn with the project root as staging root and the project's store; start-up recovery also runs at the project root when `repo_path` names another directory. Not built: chat undo (S3).

@@ -37,7 +37,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | The repository model page holds a design for recovering commits staged outside the project root: today's callers and stores with code citations, at least three options with trade-offs, constraints, unknowns, and a recommended build slice with observable acceptance. No code. | T-115 | done |
 | S2 | Build S1's accepted shape: a unit test interrupts a subdirectory-rooted commit after its first install and the start-up recovery undoes it; live on a scratch daemon, the next start logs the recovery and a turn in that subdirectory runs. | T-116 | done |
-| S3 | A daemon chat undo commits through the project's runtime store: a test asserts no `.koteli/store` under the root after an undo; live, an undo on a scratch daemon leaves the project holding only its files. | to create | pending |
+| S3 | A daemon chat undo commits through the project's runtime store: a test asserts no `.koteli/store` under the root after an undo; live, an undo on a scratch daemon leaves the project holding only its files. | T-117 | done |
 
 ## Last closed
 

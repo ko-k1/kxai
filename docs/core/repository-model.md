@@ -112,7 +112,8 @@ files are installed by `rename`; it exists only while a commit, rollback, or
 snapshot apply runs, and the `.koteli` directories it leaves empty are
 removed with it. The staging root is the repository's root unless
 `with_staging_root` names a directory that holds it. `kotelid` opens every
-chat turn with the project root as staging root and the project's store, so
+chat turn and chat undo with the project root as staging root and the
+project's store, so
 a turn rooted in a subdirectory stages, and records its commits, where
 start-up recovery looks. A manifest names its paths relative to the staging
 root. A repository root on another filesystem than its staging root is
@@ -406,9 +407,10 @@ and a delegated task commits normally afterwards.
 ## Commits staged outside the project root (design)
 
 **Accepted by the user 2026-11-13 (I-017 S1), with all four decisions;
-built by I-017 S2, except that a daemon chat undo still commits through a
-store beside the turn's files (I-017 S3).** Where this section's Evidence
-describes the code, it describes it before S2. `kotelid` also recovers at
+built by I-017 S2 for chat turns and S3 for a daemon chat undo, which
+commits through the project's store and stages at the project root like
+the turn it takes back.** Where this section's Evidence describes the code,
+it describes it before S2. `kotelid` also recovers at
 the project root when `repo_path` names another directory, since every chat
 turn stages there. A commit that
 a crash interrupts is recovered at the next `kotelid` start wherever its

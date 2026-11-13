@@ -733,10 +733,21 @@ impl ChatService {
         {
             return Err(ChatUndoError::TurnInProgress);
         }
+        // WHY the project's store and staging root: as for a turn's own
+        // commit, start-up recovery reads only those.
         let outcome = self
             .undo
-            .undo_pinned(&params.conversation_id, &params.session_id, |root| {
-                self.turn_pins(root, &params.conversation_id)
+            .undo_with_base(&params.conversation_id, &params.session_id, |root| {
+                Ok(crate::chat_undo::UndoBase {
+                    pins: self.turn_pins(root, &params.conversation_id),
+                    store_dir: Some(
+                        self.workspace
+                            .state
+                            .open_store_dir(&self.workspace.project_root)
+                            .map_err(|error| error.to_string())?,
+                    ),
+                    staging_root: Some(self.workspace.project_root.clone()),
+                })
             })
             .await?;
         drop(bindings);
@@ -1334,6 +1345,20 @@ mod tests {
         assert_eq!(
             std::fs::read(project.path().join("a.txt")).unwrap(),
             b"before"
+        );
+        // WHY: the undo's commit is recorded where start-up recovery reads,
+        // and leaves no store in the project.
+        assert!(
+            !project.path().join(".koteli").exists(),
+            "the undo left a store in the project"
+        );
+        assert!(
+            chat.workspace
+                .state
+                .store_dir(project.path())
+                .join("commits.jsonl")
+                .is_file(),
+            "the undo's commit is in the project's runtime store"
         );
 
         runtime.shutdown().await.unwrap();
