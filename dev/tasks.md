@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-023 OCI isolation runs in a real container (S1 done 2026-11-13)
+### I-023 OCI isolation runs in a real container (closed 2026-11-13, feedback: closed by the user after S1)
 
 #### T-126: I-023 S1 — a delegated task's shell, `check_change`, and validation run in a real Docker container
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure/docs
