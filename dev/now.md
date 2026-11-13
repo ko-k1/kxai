@@ -34,7 +34,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | Live, a delegated task's `bash`, `check_change`, and validation cargo checks run in Docker containers with no network and a read-only root filesystem, and the task merges; failures found get regression tests seen failing first; the security model says what was seen. | T-126 | blocked |
+| S1 | Live, a delegated task's `bash`, `check_change`, and validation cargo checks run in Docker containers with no network and a read-only root filesystem, and the task merges; failures found get regression tests seen failing first; the security model says what was seen. | T-126 | done |
 
 ## Last closed
 
