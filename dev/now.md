@@ -27,6 +27,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Dependencies**: none.
 - **Verification**: unit tests seen failing first (record round trip with and without a plan, the pinned version 1 fixture still decodes, a restored task carries its plan); the live check above with [live-check-delegation](../.agents/skills/live-check-delegation/SKILL.md); the full gate and Clippy on the latest stable.
 - **Feedback checkpoint**: after S1, which also meets the exit criteria.
+- **Feedback**: none yet.
 - **Exit criteria**: a task's plan is shown and counted across a restart, live; older records still load; docs, gaps row, and CHANGELOG updated; feedback recorded.
 - **Deferred**: ordered plan steps (decided from the numbers once they build up); the TUI and GUI complexity display.
 - **Skipped candidates**: Design and Not Yet Documented as I-017 recorded them. Partial: the audit trail's longer retention (documented and configurable through `[events]`, not a defect), repeated-denial cap, tamper evidence, and approver identity (each needs a design); a cap on authenticated connections and a per-connection request rate (the token holder is the local user); publishing `ChangeProposed` and `CommitRejected` (observability only); tier escalation by default (an explicit `escalate` chain already covers it); I-019's and I-018's Partial skips, unchanged.
@@ -35,7 +36,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A delegated task's plan is in its task record and comes back after a `kotelid` restart: unit tests seen failing first; live, `task status` shows the plan and complexity and `task stats` counts the task's mode, not `plan not kept`. | T-124 | in_progress |
+| S1 | A delegated task's plan is in its task record and comes back after a `kotelid` restart: unit tests seen failing first; live, `task status` shows the plan and complexity and `task stats` counts the task's mode, not `plan not kept`. | T-124 | done |
 
 ## Last closed
 
