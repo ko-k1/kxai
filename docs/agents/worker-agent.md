@@ -81,6 +81,19 @@ concrete adapters stay outside `koteli-agents`.
   a note rather than failing the task when the files already fill it.
   Repository tool reads/writes are limited to 1 MiB, search output to 200
   paths, and grep output to 50 bounded lines from at most 100 files.
+- Under `kotelid` with an on-disk task repository, every code worker (a
+  single worker, a small multi-agent step, a coordinator's child) receives
+  that directory's `AGENTS.md` as the
+  [chat turn's project instructions](conversational-agent.md#project-instructions)
+  are read: one loader, at most 32 KiB, no links, labelled untrusted data
+  with the source `project_instructions:AGENTS.md`. It follows the task
+  instruction on every model call but is not part of the worker's
+  conversation, so a checkpoint never saves it and a resumed or retried
+  attempt gets the file as it is when that attempt is built. On a fresh
+  attempt it counts toward the 4 MiB total after the files and before the
+  code map, and is replaced by a note when the files already fill it. It
+  grants nothing: the task's capabilities stay as they were. The independent
+  reviewer does not receive it yet (I-018 S2).
 - Worker write isolation is real, but stable snapshot reads are still partial:
   reads not already in the overlay fall through to the live base repository.
   Original content hashes prevent a later commit from silently overwriting a

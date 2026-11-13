@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-018
-- **Status**: proposed
+- **Status**: approved (the user, 2026-11-13: "approve")
 - **Outcome**: a delegated task's code workers (single, small multi-agent, and coordinator children) and its independent reviewer receive the project root's `AGENTS.md` as untrusted guidance, as a daemon chat turn already does, so delegated changes follow the conventions the chat sees.
 - **Why now**: no Design or Not Yet Documented gap is actionable (I-017's skipped candidates, rechecked 2026-11-13; only I-017 merged since). Among Partial and limited rows this has the most direct user value: it shapes every delegated change, in every orchestration mode, through one bounded context input that already has a sibling (`CodeWorkerInput::with_code_map`, `crates/application/src/agent/factory.rs:782`) and a loader (`crates/application/src/daemon/chat/instructions.rs:36`).
 - **Source gaps**: [Project instructions](gaps.md#daemon-kotelid) ("Task workers do not receive it"); owning pages [project instructions](../docs/agents/conversational-agent.md#project-instructions) and [worker agent](../docs/agents/worker-agent.md).
@@ -36,7 +36,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A code worker's first model request carries the project's `AGENTS.md` as untrusted guidance (capped, links refused) and none when the project has no file: unit tests seen failing first; live, the stub model's log of a delegated task shows it. | to create | pending |
+| S1 | A code worker's first model request carries the project's `AGENTS.md` as untrusted guidance (capped, links refused) and none when the project has no file: unit tests seen failing first; live, the stub model's log of a delegated task shows it. | T-118 | in_progress |
 | S2 | The independent reviewer's request carries the same guidance: a unit test seen failing first; live, a reviewed task's review request in the stub log shows it. | to create | pending |
 
 ## Last closed

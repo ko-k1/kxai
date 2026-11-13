@@ -49,7 +49,10 @@ says the file's size; an empty file, a missing one, and one reached through a
 link are skipped. The guidance is not part of the conversation, so the
 transcript a client stores and sends back never holds it, and an edit of the
 file applies from the next turn. A turn rooted in a subdirectory gets the
-project root's file; task workers do not get it. `/init` writes a short
+project root's file. A delegated task's code workers get the task
+repository's file through the same loader
+([worker agent](worker-agent.md#boundaries)); the independent reviewer does
+not yet. `/init` writes a short
 starting `AGENTS.md` when the project has none (I-016 S5).
 
 ## Tool availability and authorization

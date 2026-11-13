@@ -2071,3 +2071,168 @@ async fn a_worker_proposes_a_staged_sub_task_change_with_its_own() {
     // Without the queue the staged change never reaches its commit.
     assert!(changes_after_a_staged_sub_task(false).await.is_empty());
 }
+
+const GUIDANCE_SOURCE: &str = "project_instructions:AGENTS.md";
+
+fn guidance() -> koteli_core::tool::ChatMessage {
+    koteli_core::tool::ChatMessage::untrusted_user("Run `make check` before done.", GUIDANCE_SOURCE)
+}
+
+#[tokio::test]
+async fn project_instructions_follow_the_task_on_every_call_and_stay_out_of_the_checkpoint() {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response(
+            "",
+            5,
+            vec![tool_call(
+                "write_file",
+                json!({"path": "src/lib.rs", "content": "pub fn new() {}"}),
+            )],
+        ),
+        response("done", 3, vec![]),
+    ]));
+    let store = Arc::new(MemoryCheckpoints::default());
+    let task = task("src/lib.rs");
+    let task_id = task.id;
+    let agent_id = AgentId::new();
+    let agent = CodeBehaviorFactory::default()
+        .create(
+            worker_input(task, agent_id, backend.clone(), repo)
+                .with_checkpoints(store.clone(), None, None)
+                .with_project_instructions(guidance()),
+        )
+        .await
+        .unwrap();
+
+    agent
+        .execute(&mut Mailbox::new(agent_id), &EventBus::new())
+        .await
+        .unwrap();
+
+    let conversations = backend.conversations.lock().unwrap();
+    assert_eq!(conversations.len(), 2);
+    for conversation in conversations.iter() {
+        let sent = &conversation.messages;
+        assert_eq!(
+            sent[0].source.as_deref(),
+            Some("worker_task_description"),
+            "{sent:?}"
+        );
+        assert!(
+            sent[1].content.contains("Run `make check` before done."),
+            "{:?}",
+            sent[1]
+        );
+        assert_eq!(
+            sent[1].trust,
+            koteli_shared::context::ContextTrust::UntrustedData
+        );
+        assert_eq!(
+            sent.iter()
+                .filter(|message| message.source.as_deref() == Some(GUIDANCE_SOURCE))
+                .count(),
+            1,
+            "sent once per call: {sent:?}"
+        );
+    }
+    let checkpoint = store.0.lock().unwrap()[&task_id].clone();
+    assert!(
+        checkpoint
+            .messages
+            .iter()
+            .all(|message| message.source.as_deref() != Some(GUIDANCE_SOURCE)),
+        "a resume reads the file again rather than an old copy"
+    );
+}
+
+#[tokio::test]
+async fn a_resumed_worker_gets_the_project_instructions_it_is_given_now() {
+    use koteli_core::execution::{CHECKPOINT_VERSION, WorkerCheckpoint};
+    use koteli_core::tool::ChatMessage;
+
+    let repo = Arc::new(TestRepository::new());
+    let task = task("src/lib.rs");
+    let checkpoint = WorkerCheckpoint {
+        checkpoint_version: CHECKPOINT_VERSION,
+        task_id: task.id,
+        saved_at: Utc::now(),
+        turns: 1,
+        tokens_spent: 5,
+        messages: vec![ChatMessage::user("the earlier prompt")],
+        files: Vec::new(),
+        handed_off: Vec::new(),
+        disputes: None,
+    };
+    let backend = Arc::new(ScriptedBackend::new(vec![response("done", 2, vec![])]));
+    let agent_id = AgentId::new();
+    let agent = CodeBehaviorFactory::default()
+        .create(
+            worker_input(task, agent_id, backend.clone(), repo)
+                .with_resume(checkpoint)
+                .with_project_instructions(guidance()),
+        )
+        .await
+        .unwrap();
+
+    agent
+        .execute(&mut Mailbox::new(agent_id), &EventBus::new())
+        .await
+        .unwrap();
+
+    let sent = backend.conversations.lock().unwrap()[0].messages.clone();
+    assert_eq!(sent[0].content, "the earlier prompt");
+    assert!(
+        sent[1].content.contains("Run `make check` before done."),
+        "{:?}",
+        sent[1]
+    );
+}
+
+#[tokio::test]
+async fn project_instructions_that_do_not_fit_beside_the_files_are_replaced_by_a_note() {
+    let repo = Arc::new(TestRepository::new());
+    let paths = ["src/a.rs", "src/b.rs", "src/c.rs", "src/d.rs"];
+    // Four files that leave 16 bytes of the context limit, less than the
+    // guidance needs.
+    let big = "x".repeat(1024 * 1024 - 4);
+    for path in paths {
+        repo.write_file(&PathBuf::from(path), big.as_bytes())
+            .await
+            .unwrap();
+    }
+    let mut task = task("src/a.rs");
+    task.context_refs = paths
+        .into_iter()
+        .map(|path| ContextRef {
+            kind: ContextKind::File,
+            id: path.into(),
+            scope: Scope::ReadWrite,
+        })
+        .collect();
+    let backend = Arc::new(ScriptedBackend::new(vec![response("done", 2, vec![])]));
+    let agent_id = AgentId::new();
+    let agent = CodeBehaviorFactory::default()
+        .create(
+            worker_input(task, agent_id, backend.clone(), repo)
+                .with_project_instructions(guidance()),
+        )
+        .await
+        .unwrap();
+
+    agent
+        .execute(&mut Mailbox::new(agent_id), &EventBus::new())
+        .await
+        .unwrap();
+
+    let sent = backend.conversations.lock().unwrap()[0].messages.clone();
+    assert!(
+        sent[1].content.contains("project instructions omitted"),
+        "{:?}",
+        &sent[1].content[..sent[1].content.len().min(80)]
+    );
+    assert_eq!(sent[1].source.as_deref(), Some(GUIDANCE_SOURCE));
+}

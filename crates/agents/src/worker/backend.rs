@@ -13,6 +13,7 @@ use tokio::sync::mpsc;
 pub struct SamplingWorkerBackend {
     backend: Arc<dyn SamplingBackend>,
     max_tokens: u64,
+    guidance: Option<ChatMessage>,
 }
 
 impl SamplingWorkerBackend {
@@ -20,7 +21,27 @@ impl SamplingWorkerBackend {
         Self {
             backend,
             max_tokens,
+            guidance: None,
         }
+    }
+
+    /// Send `guidance` after the conversation's first message, the task, on
+    /// every call, without adding it to the conversation the caller keeps.
+    pub fn with_guidance(mut self, guidance: Option<ChatMessage>) -> Self {
+        self.guidance = guidance;
+        self
+    }
+
+    fn messages(&self, messages: &[ChatMessage]) -> Vec<ChatMessage> {
+        let Some(guidance) = &self.guidance else {
+            return messages.to_vec();
+        };
+        let split = messages.len().min(1);
+        let mut sent = Vec::with_capacity(messages.len() + 1);
+        sent.extend_from_slice(&messages[..split]);
+        sent.push(guidance.clone());
+        sent.extend_from_slice(&messages[split..]);
+        sent
     }
 
     fn prepare(
@@ -33,7 +54,7 @@ impl SamplingWorkerBackend {
         prepare_conversation(
             LlmConversation {
                 system_prompt: system_prompt.map(str::to_owned),
-                messages: messages.to_vec(),
+                messages: self.messages(messages),
                 max_tokens: self.max_tokens,
                 tools: tools.to_vec(),
             },

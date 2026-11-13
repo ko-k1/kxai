@@ -653,6 +653,12 @@ fn create_behavior_factory(
     if let Some(checker) = workers.change_check {
         factory = factory.with_change_check(checker);
     }
+    // WHY the task repository, not the project root: workers edit and
+    // validate that directory, so its conventions are theirs; in memory
+    // mode no directory holds their files.
+    if let Some(task_root) = &config.repo_path {
+        factory = factory.with_project_instructions(task_root.clone());
+    }
     Arc::new(match code_graph {
         Some(code_graph) => factory.with_code_graph(code_graph),
         None => factory,

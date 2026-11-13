@@ -846,7 +846,7 @@ mod tests {
             AgentTurnInput::Fresh(vec![ChatMessage::user("hello")]),
             Some(ChatMessage::untrusted_user(
                 "Run make check.",
-                super::super::instructions::INSTRUCTIONS_SOURCE,
+                crate::project_instructions::INSTRUCTIONS_SOURCE,
             )),
         );
 

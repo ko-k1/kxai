@@ -18,7 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-118: I-018 S1 — code workers receive the project's `AGENTS.md`
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: agents/application/docs
+- **Desc**: one loader (`crates/application/src/project_instructions.rs`) for chat turns and workers; `CodeWorkerInput::with_project_instructions` sends the guidance after the task on every model call, outside the conversation a checkpoint saves; on a fresh attempt it counts toward the 4 MiB context total after the files, replaced by a note when they fill it; `ApplicationBehaviorFactory::with_project_instructions` reads the file for every attempt, and the daemon turns it on for an on-disk task repository. Not built: the independent reviewer (S2).
+- **Acceptance**: unit tests seen failing first; live, a delegated task's worker request in the stub model's log carries `project_instructions:AGENTS.md`, and none without the file.
 
 ## Backlog
 
