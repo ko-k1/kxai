@@ -19,21 +19,20 @@ None
 
 ## Last closed
 
-I-022 (`config show` names each setting's source) closed 2026-11-13 on
-the user's word. S1 (T-125) added `load_layered_daemon_file`, which reads
-the home, shared project, and personal `koteli.toml` files level by level.
-`koteli-cli config show` now lists the files, each key's source, and
-under "Set but not applied" what nothing applies: a shared
-`allow_destructive = true`, a project file's daemon keys, and personal-file
-keys other than `allow_destructive`. JSON keeps `found`, `path`, and
-`config` (with the resolved `allow_destructive`, the user's choice) and
-adds `files`, `sources`, and `ignored`. Verified by unit tests seen failing
-first and live with the real `koteli-cli` in a scratch home and project;
-gate and Clippy on Rust 1.100.0 passed (#258). Feedback: the user closed it
-after S1. Deferred: one shared `allow_destructive` resolution for the TUI
-and the CLI (today the rule is in both); `config` JSON fields for tables
-such as `[validation]`; the TUI and GUI showing setting sources; the TUI
-and GUI complexity display (I-021).
+I-023 (OCI isolation runs in a real container) closed 2026-11-13 on the
+user's word. S1 (T-126) ran a delegated task on a scratch daemon under
+rootful Docker 29.9.3 with `[agent_shell] mode = "oci"` and `[validation]
+sandbox = "oci"`, and fixed the two defects that showed only there: Docker
+refused every container over a bare `rw` mount field, and the shell's
+container ran as a root without capabilities that could not write its
+workspace (every container now runs as its workspace's owner). Live, the
+chat's `bash` ran as uid 1000 with a read-only root and no network, the
+worker's `check_change` and every validation check ran in containers, and
+the task merged `VERIFIED`, also with a registry dependency. Unit tests
+seen failing first; gate and Clippy on Rust 1.100.0 passed (#259).
+Feedback: the user closed it after S1. Deferred: Podman, unseen live; the
+official `rust` image lacks clippy, so the user builds one with it; one
+shared `allow_destructive` resolution for the TUI and the CLI (I-022).
 
 ## Overrides in force
 

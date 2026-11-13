@@ -24,6 +24,12 @@
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **OCI isolation works under Docker**: with `[agent_shell] mode = "oci"` or `[validation] sandbox
+  = "oci"`, Docker refused every container, because the mount carried a bare `rw` that only Podman
+  accepts, so the daemon would not start with validation in a container and the shell never ran.
+  The shell's container also ran as a root without capabilities that could not write into the
+  workspace; it now runs as the workspace's owner, as build containers already did. Seen live under
+  rootful Docker ([security model](docs/core/security-model.md#validation-in-a-container-design)).
 - **`koteli-cli config show` says where each setting comes from**: it lists the home, shared
   project, and personal (`.koteli/koteli.local.toml`) files, names each key's level, and lists under
   "Set but not applied" what a file sets that nothing applies from it: a shared

@@ -26,6 +26,18 @@ None.
 
 ## Completed
 
+### I-023 OCI isolation runs in a real container (closed 2026-11-13, feedback: closed by the user after S1)
+
+#### T-126: I-023 S1 — a delegated task's shell, `check_change`, and validation run in a real Docker container
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure/docs
+- **Desc**: with `[agent_shell] mode = "oci"` and `[validation] sandbox = "oci"`, delegate a task on a scratch daemon with a stub model and a local Rust image under rootful Docker 29.9.3; fix what breaks.
+- **Acceptance passed** (2026-11-13):
+  - Defect 1: the daemon refused to start: `` `cargo --version` in the image: … OCI runtime failed: invalid argument "type=bind,src=/tmp/.tmplTD3lu,dst=/workspace,rw" for "--mount" flag: invalid field 'rw' must be a key=value pair ``. Mounts now carry `ro` or nothing. Three tests (two in `process/oci.rs`, one in `validation.rs`) now require every `--mount` field to be `key=value`, `ro`, or `readonly`, and were seen failing first.
+  - Defect 2: the chat's `bash` ran as uid 0 with no capabilities: `mkdir: cannot create directory 'made': Permission denied`. Every container now runs as its workspace's owner (`--user <uid>:<gid>`, `--userns=keep-id` for Podman). `a_shell_container_runs_as_the_owner_of_its_workspace` (a recording fake runtime for Docker and Podman) was seen failing first.
+  - Live after both fixes: the chat's `bash` printed uid `1000`, `ROOT_READONLY`, interfaces `lo` only, `NET_BLOCKED`; `made/by/bash/f` reached the project owned by the user. The worker's `check_change` answered "The project builds with your changes (cargo check, 1.0 s)". The report read `Checks (run by the system): UTF-8 passed, TypeCheck passed, Lint passed, SourcePolicy passed, Tests passed, Semantic passed`, `VERIFIED`, `Merged`. `docker events` showed a `koteli-<uuid>` container for each of them, and `docker ps -a` listed none left. A crate depending on `cfg-if` passed all checks the same way, with the dependency fetched into the slot's `cargo-home`.
+  - The official `rust:1.99` image has no clippy (the daemon would refuse it); the check used a local image built from it with `rustup component add clippy`.
+  - Full gate passed (12 steps); Clippy on Rust 1.100.0 passed for koteli-infrastructure.
+
 ### I-022 `config show` names each setting's source (closed 2026-11-13, feedback: closed by the user after S1)
 
 #### T-125: I-022 S1 — `config show` names each setting's source

@@ -271,7 +271,7 @@ Pages: [Security model](../docs/core/security-model.md)
 |-----------|--------|---------|
 | Tool permissions (read/write) | 🟢 Done | `ToolPermissions` on `Task`, enforced by application-owned capability wrapping, permission-specific worker context/tools, and repository checks. |
 | Sandbox isolation (temp dir) | 🟡 Partial | Workers use an in-memory write overlay with file/capability scope enforcement; this is not OS-, temp-directory-, worktree-, or container-level isolation. |
-| Sandbox (container) | 🟡 Partial | OCI isolation covers `bash` (`[agent_shell].mode = "oci"`) and, with `[validation] sandbox = "oci"`, validation's cargo checks and `check_change` (I-019 S2, S3); not repository operations. Not seen in a real container yet. |
+| Sandbox (container) | 🟡 Partial | OCI isolation covers `bash` (`[agent_shell].mode = "oci"`) and, with `[validation] sandbox = "oci"`, validation's cargo checks and `check_change` (I-019 S2, S3); not repository operations. Seen working under rootful Docker (I-023 S1); not yet under Podman. |
 | Sandbox (Firecracker microVM) | ⚪ Design | Not implemented. |
 | Capability-based agent permissions | 🟢 Done | `CapabilityEnforcer` wraps worker overlays, denies empty grants by default, and checks proposal actions according to task file scopes. |
 | Signed capability grants | ⚪ Design | Not implemented. |
