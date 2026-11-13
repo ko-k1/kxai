@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-019 Validation runs in the container when chosen (active)
+### I-019 Validation runs in the container when chosen (closed 2026-11-13, feedback: confirm recommendation after S1, closed by the user)
 
 #### T-122: I-019 S3 — `check_change` builds in the container when chosen
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure/docs
