@@ -18,7 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-128: I-024 S2 — the orchestration benchmark's task set 1 runs against a real model
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: application/docs
+- **Desc**: an ignored test, `orchestration_benchmark_live`, runs the offline scenarios with no planted defect through the benchmark harness on the model of a `~/.koteli` profile, under a required dollar cap split into per-task `budget-usd` shares. It prints a scorecard row per run and each scenario's spread, and refuses with the reason when there is no profile, key, price, or budget. Plan: [.agents/plans/2026-11-13-real-model-benchmark-runner.md](../.agents/plans/2026-11-13-real-model-benchmark-runner.md).
+- **Acceptance**: unit tests seen failing first (refusals, the cap's split and stop, the scorecard's fields with no key); the live refusal shown against `~/.koteli`; one live run on the configured model under a budget the user sets; the full gate.
 
 ## Backlog
 
