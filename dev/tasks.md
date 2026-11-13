@@ -18,16 +18,21 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-118: I-018 S1 — code workers receive the project's `AGENTS.md`
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: agents/application/docs
-- **Desc**: one loader (`crates/application/src/project_instructions.rs`) for chat turns and workers; `CodeWorkerInput::with_project_instructions` sends the guidance after the task on every model call, outside the conversation a checkpoint saves; on a fresh attempt it counts toward the 4 MiB context total after the files, replaced by a note when they fill it; `ApplicationBehaviorFactory::with_project_instructions` reads the file for every attempt, and the daemon turns it on for an on-disk task repository. Not built: the independent reviewer (S2).
-- **Acceptance**: unit tests seen failing first; live, a delegated task's worker request in the stub model's log carries `project_instructions:AGENTS.md`, and none without the file.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-018 Task workers follow the project's AGENTS.md (active)
+
+#### T-118: I-018 S1 — code workers receive the project's `AGENTS.md`
+- **Status**: ✅ done | **Priority**: high | **Area**: agents/application/docs
+- **Desc**: one loader (`crates/application/src/project_instructions.rs`) for chat turns and workers; `CodeWorkerInput::with_project_instructions` sends the guidance after the task on every model call, outside the conversation a checkpoint saves; on a fresh attempt it counts toward the 4 MiB context total after the files, replaced by a note when they fill it; `ApplicationBehaviorFactory::with_project_instructions` reads the file for every attempt, and the daemon turns it on for an on-disk task repository. Not built: the independent reviewer (S2).
+- **Acceptance passed** (2026-11-13): three worker tests (guidance after the task on every call and absent from the checkpoint; a resumed worker gets the guidance it is given now; a note replaces guidance the files leave no room for) and two factory tests (a worker receives the file, re-read for the next attempt; none without it), each seen failing first against a no-op builder; the moved loader keeps its five tests.
+  Live on a scratch daemon and home against the stub model: `ask --yes "TARGETS: docs/a.md"` merged, and the stub logged the worker's first request as `4 messages, guidance at [2]: 'Write in British English.\n'` (system prompt, task, guidance); after `AGENTS.md` was removed, the same delegation merged with `3 messages, guidance at []`. Full gate passed (12 steps); Clippy on Rust 1.100.0 passed. UNVERIFIED: a resumed attempt live (unit-tested only), and a coordinator's children live (the stub groups two targets into one step).
 
 ### I-017 Recovery of commits staged outside the project root (closed 2026-11-13, feedback: approved after S1, closed by the user)
 
