@@ -11,7 +11,11 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # WHY self-hosted: GitHub-hosted minutes for this private repository are
+    # billed, and a billing block stopped every job before it started. The
+    # host needs rustup's stable toolchain (with rustfmt and clippy), python3,
+    # and git on PATH.
+    runs-on: [self-hosted, linux, x64]
 
     steps:
     - uses: actions/checkout@v6
