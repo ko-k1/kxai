@@ -281,6 +281,7 @@ first unknown).
   in-memory plan registry (`tasks.rs:194`). A task record stores the
   `Task`, its checks, and its timing (`crates/core/src/execution/task_record.rs:24-31`),
   not the plan. So a task restored after a restart has no mode or steps.
+  (Since I-021 the record keeps the plan too: [task records](execution-runtime.md#task-records-and-restart).)
 - **Re-plans are logged, not recorded.** The coordinator logs "plan
   re-evaluated" and starts one joined step beyond the plan's steps
   (`crates/agents/src/coordinator.rs:340-380`). A re-planned coordinator

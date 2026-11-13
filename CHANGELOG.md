@@ -239,6 +239,13 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **A task's plan survives a daemon restart**: each task record now keeps the plan the system
+  compiled for the task (mode, steps, reasons, and the complexity score), so after a `kotelid`
+  restart `koteli-cli task status` still shows the plan and complexity and `task stats` counts the
+  task's mode and steps instead of `plan not kept`. The field is optional in version 1 records:
+  older records load as before, with no plan. A daemon older than this one refuses a record that
+  has a plan (logged and left in place), so after a downgrade those tasks drop out of the list until
+  the upgrade.
 - **Validation can build in the OCI container** (I-019 S2;
   [security model](docs/core/security-model.md#workspace-validation-and-commit-binding)): with
   `[validation] sandbox = "oci"`, a delegated change's `cargo check`, `clippy`, and `test` run in

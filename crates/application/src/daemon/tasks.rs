@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use koteli_core::execution::StoredPlan;
 use koteli_core::repository::validate_workspace_path;
 use koteli_core::runtime::{
     AttemptOutcome, AttemptTiming, FailureKind, RuntimeError, RuntimeHandle, TaskTiming,
@@ -27,7 +28,7 @@ use koteli_shared::task::{
 use tracing::info;
 
 use super::DaemonApplicationError;
-use crate::agent::{PlanLog, PlanRecord, ResumePlan, Resumes};
+use crate::agent::{PlanLog, ResumePlan, Resumes};
 
 /// A task an agent asks for: what delegation validates into a [`Task`].
 /// Only agents create tasks (ADR-0012), so no transport accepts one.
@@ -180,7 +181,7 @@ impl TaskService {
     }
 
     /// Show each task's plan from `plans`, which the behavior factory
-    /// writes.
+    /// writes and a restart fills from the task records.
     pub fn with_plans(mut self, plans: PlanLog) -> Self {
         self.plans = plans;
         self
@@ -191,7 +192,7 @@ impl TaskService {
     /// `readings` holds every task, for the cost of those under this one.
     fn summary(&self, reading: &TaskReading, readings: &[TaskReading]) -> TaskSummary {
         TaskSummary {
-            plan: self.plans.get(reading.task.id).map(task_plan),
+            plan: self.plans.shown(reading.task.id).map(task_plan),
             timing: reading.timing.as_ref().map(|timing| WireTiming {
                 tree_cost: tree_cost(reading.task.id, readings, &self.prices),
                 ..task_timing(timing, &self.prices)
@@ -632,17 +633,17 @@ fn millis(duration: std::time::Duration) -> u64 {
 
 /// The system's decision for clients, without the gateway's rationale:
 /// that is model output, which only the delegation report quotes.
-fn task_plan(record: PlanRecord) -> TaskPlan {
+fn task_plan(plan: StoredPlan) -> TaskPlan {
     TaskPlan {
-        mode: record.mode,
-        runs_as: record.runs_as,
-        steps: record.steps,
-        reasons: record.reasons,
-        unresolved: record.unresolved,
-        complexity: record.complexity.map(|complexity| TaskComplexity {
-            score: complexity.score(),
-            tier: complexity.tier.as_str().to_owned(),
-            factors: complexity.factors.iter().map(ToString::to_string).collect(),
+        mode: plan.mode,
+        runs_as: plan.runs_as,
+        steps: plan.steps,
+        reasons: plan.reasons,
+        unresolved: plan.unresolved,
+        complexity: plan.complexity.map(|complexity| TaskComplexity {
+            score: complexity.score,
+            tier: complexity.tier,
+            factors: complexity.factors,
         }),
     }
 }
@@ -845,7 +846,7 @@ mod tests {
         }
         plans.record(
             planned.id,
-            PlanRecord {
+            crate::agent::PlanRecord {
                 mode: "single".into(),
                 runs_as: "worker".into(),
                 steps: vec![vec!["src/a.rs".into()]],

@@ -94,14 +94,22 @@ stop interrupted it.
 `~/.koteli/runtime/<project-hash>/tasks/task-<uuid>.json`
 (`FileTaskRecordStore`, written like snapshots: synced temporary file,
 rename, directory sync). A record holds `record_version` (1), the task as
-last saved, `saved_at`, and for a finished or interrupted task its `checks`
-and `timing`;
+last saved, `saved_at`, for a finished or interrupted task its `checks`
+and `timing`, and, since I-021, the plan the system last compiled for it
+(`plan`: mode, runs-as, steps, reasons, unresolved, and the complexity
+score as `task status` shows it; not the gateway's model output). `kotelid`
+attaches the plan as each record is saved (`PlanKeepingStore`), and a
+record with no plan omits the field, so it is written as before. A record
+with a plan is refused by a daemon older than I-021 (unknown field), which
+logs it and leaves it in place;
 `TaskRecord::decode` reads the version first and refuses another version,
 unknown fields, and torn files. Unreadable records are logged and left in
 place.
 
 At start (`Runtime::with_previous_tasks`) a finished task returns to the
-registry as it ended, with its checks and timing, and publishes nothing. The
+registry as it ended, with its checks and timing, and publishes nothing;
+every restored task's kept plan goes back to the plan log, so `get_task`,
+`list_tasks`, `task status`, and `task stats` show and count it again. The
 daemon keeps the newest 200 finished records and deletes older ones. Each
 unfinished task returns as `Failed` with `TaskError::Interrupted` and
 publishes `TaskFailed`, which saves it again as finished, so later restarts

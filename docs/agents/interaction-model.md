@@ -217,9 +217,9 @@ daemon serving the current directory (`DaemonGateway`) and exit `3` when none
 answers; `task stats` sums what `task list` holds
 ([statistics over recorded tasks](../core/adaptive-orchestration.md#statistics-over-recorded-tasks-design)):
 modes, attempts and why they failed, split tasks and re-plans, parents that
-failed after a sub-task passed, time, and cost, as text or JSON. Plans are
-not kept across a daemon restart, so it counts those tasks as `plan not
-kept`; `task cost` reads the project's usage log and needs no daemon. A
+failed after a sub-task passed, time, and cost, as text or JSON. A task's plan
+is kept in its task record, so a restart keeps counting it; a task recorded
+before plans were (by an earlier version) counts as `plan not kept`; `task cost` reads the project's usage log and needs no daemon. A
 daemon restart keeps its tasks: the next start lists an unfinished one as
 failed, interrupted, and `task retry` runs it again
 ([task records](../core/execution-runtime.md#task-records-and-restart)).

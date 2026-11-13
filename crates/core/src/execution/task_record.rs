@@ -33,6 +33,53 @@ pub struct TaskRecord {
     /// Where the task's time went, once it ended or the daemon stopped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<TaskTiming>,
+    /// The plan the system last compiled for the task, as reports show it.
+    ///
+    /// WHY optional within version 1 (approved 2026-11-13, I-021): every
+    /// record written before it still decodes, and a record without a plan
+    /// is written exactly as before, so only a record that has one is
+    /// refused by an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<StoredPlan>,
+}
+
+/// A compiled plan as a task record keeps it: what `task status` and
+/// `task stats` read, not the gateway's model output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredPlan {
+    /// `single`, `small-multi-agent`, or `full-orchestrated`.
+    pub mode: String,
+    /// `worker` or `coordinator`.
+    pub runs_as: String,
+    /// Each step's targets, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Vec<String>>,
+    /// The rules that decided.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<String>,
+    /// What the rules could not decide.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unresolved: Vec<String>,
+    /// The rule-based complexity scored beside the plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub complexity: Option<StoredComplexity>,
+}
+
+/// A task's complexity as a record keeps it, already formatted.
+///
+/// WHY text: the live factors name themselves with `&'static str`, and a
+/// record only has to show them again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredComplexity {
+    /// From `0.00` to `1.00`, two decimals.
+    pub score: String,
+    /// `fast`, `balanced`, or `powerful`.
+    pub tier: String,
+    /// Each factor that added to the score, as `files 2 (+0.06)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub factors: Vec<String>,
 }
 
 impl TaskRecord {
@@ -44,6 +91,7 @@ impl TaskRecord {
             saved_at: Utc::now(),
             checks: Vec::new(),
             timing: None,
+            plan: None,
         }
     }
 
@@ -178,6 +226,46 @@ pub(crate) mod tests {
         assert_eq!(decoded.task.session.as_deref(), Some("conversation-1"));
     }
 
+    fn plan() -> StoredPlan {
+        StoredPlan {
+            mode: "small-multi-agent".into(),
+            runs_as: "coordinator".into(),
+            steps: vec![vec!["src/a.rs".into()], vec!["src/b.rs".into()]],
+            reasons: vec!["two uncoupled targets".into()],
+            unresolved: Vec::new(),
+            complexity: Some(StoredComplexity {
+                score: "0.16".into(),
+                tier: "fast".into(),
+                factors: vec!["files 2 (+0.06)".into()],
+            }),
+        }
+    }
+
+    #[test]
+    fn a_record_keeps_its_plan_and_one_without_writes_no_plan_field() {
+        let mut record = TaskRecord::new(task());
+        record.plan = Some(plan());
+        let decoded = TaskRecord::decode(&record.encode().unwrap()).unwrap();
+        assert_eq!(decoded.plan, Some(plan()));
+
+        // WHY: a record with no plan must stay readable by a daemon that
+        // predates the field.
+        let bare = serde_json::to_value(TaskRecord::new(task())).unwrap();
+        assert!(bare.get("plan").is_none(), "{bare}");
+    }
+
+    #[test]
+    fn a_plan_with_an_unknown_field_is_refused() {
+        let mut record = TaskRecord::new(task());
+        record.plan = Some(plan());
+        let mut value = serde_json::to_value(&record).unwrap();
+        value["plan"]["rationale"] = "model output".into();
+        assert!(matches!(
+            TaskRecord::decode(&serde_json::to_vec(&value).unwrap()),
+            Err(TaskRecordDecodeError::Malformed(_))
+        ));
+    }
+
     #[test]
     fn another_version_unknown_fields_and_torn_files_are_refused() {
         let mut value = serde_json::to_value(TaskRecord::new(task())).unwrap();
@@ -216,6 +304,17 @@ pub(crate) mod tests {
         assert_eq!(record.task.state, TaskState::Running);
         assert_eq!(record.task.session.as_deref(), Some("conversation-1"));
         assert_eq!(record.saved_at.to_rfc3339(), "2026-11-03T00:00:05+00:00");
+        assert_eq!(record.plan, None, "a record from before plans has none");
+    }
+
+    /// A version 1 record with the plan I-021 added. WHY pinned: older
+    /// records omit the field, and this one fixes its names.
+    const V1_WITH_PLAN_FIXTURE: &str = r#"{"record_version":1,"task":{"id":"00000000-0000-0000-0000-000000000002","description":"split the parser","kind":"implement","state":"Merged","priority":100,"dependencies":[],"owner":null,"context_refs":[],"budget":{"max_tokens":4000,"max_duration_secs":120,"max_retries":3},"created_at":"2026-11-13T00:00:00Z","deadline":null,"agent_profile":null,"tool_permissions":{"write":true,"read":true,"bash":false,"web":true},"session":"conversation-1","brief":{"risk":{"level":"low"}}},"saved_at":"2026-11-13T00:00:05Z","plan":{"mode":"small-multi-agent","runs_as":"coordinator","steps":[["src/a.rs"],["src/b.rs"]],"reasons":["two uncoupled targets"],"complexity":{"score":"0.16","tier":"fast","factors":["files 2 (+0.06)"]}}}"#;
+
+    #[test]
+    fn a_version_1_record_with_a_plan_decodes() {
+        let record = TaskRecord::decode(V1_WITH_PLAN_FIXTURE.as_bytes()).unwrap();
+        assert_eq!(record.plan, Some(plan()));
     }
 
     #[test]
