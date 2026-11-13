@@ -240,8 +240,9 @@
   the `[agent_sandbox]` container with no network, after the host fetches dependencies into the
   warm slot from outside the checkout. The daemon refuses to start without `[agent_sandbox]`, a
   warm slot, a usable runtime and image, or cargo and clippy in it; a runtime failure fails the
-  check instead of falling back to the host. A worker's `check_change` is not offered in this mode
-  yet. The default, `"host"`, is unchanged.
+  check instead of falling back to the host. A worker's `check_change` builds in the container
+  too (I-019 S3), and answers "no verdict" when the runtime fails. The default, `"host"`, is
+  unchanged.
 - **The independent reviewer receives the project's `AGENTS.md`** (I-018 S2;
   [AO7a](docs/core/adaptive-orchestration.md#what-exists-today)): under `kotelid` with an on-disk
   task repository, a review's request carries that directory's `AGENTS.md` after the change, as

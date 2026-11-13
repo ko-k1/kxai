@@ -213,11 +213,9 @@ impl CommandValidationPipeline {
 
     /// Whether [`ChangeCheck`] can answer: it needs cargo and a warm slot,
     /// since without one every check is a full cold build.
-    ///
-    /// WHY never with a container yet: a change check would build on the
-    /// host what validation keeps in the container (I-019 S3).
+    /// With a container it builds there, as validation does.
     pub fn checks_changes(&self) -> bool {
-        self.cargo_available && self.slot.is_some() && self.container.is_none()
+        self.cargo_available && self.slot.is_some()
     }
 
     fn probe_cargo() -> bool {
@@ -288,9 +286,16 @@ impl CommandValidationPipeline {
         max_lines: usize,
     ) -> ValidationResult {
         if let Some(runner) = &self.container {
-            return self
+            return match self
                 .run_in_container(runner, site, name, program, args, hard, max_lines)
-                .await;
+                .await
+            {
+                Ok(result) => result,
+                // WHY hard whatever the check: the change was never
+                // checked, and a soft failure would send it back to the
+                // agent as if it were the change's fault.
+                Err(failure) => failure.into_hard_failure(name),
+            };
         }
         let mut command = Command::new(program);
         command
@@ -331,7 +336,8 @@ impl CommandValidationPipeline {
 
     /// [`Self::run_command`] in the container: the checkout, the slot's
     /// target directory, and its fetched dependencies, with no network and
-    /// no host variable.
+    /// no host variable. `Err` when the container could not run the check,
+    /// which says nothing about the change.
     #[allow(clippy::too_many_arguments)]
     async fn run_in_container(
         &self,
@@ -342,20 +348,17 @@ impl CommandValidationPipeline {
         args: &[&str],
         hard: bool,
         max_lines: usize,
-    ) -> ValidationResult {
-        // WHY hard whatever the check: without a slot or a working runtime
-        // the change was never checked, and a soft failure would send it
-        // back to the agent as if it were the change's fault.
+    ) -> Result<ValidationResult, ContainerFailure> {
         let Some((slot_root, cargo_home)) = site.slot else {
-            return ValidationResult::failed(
-                name,
-                true,
+            return Err(ContainerFailure::new(
                 "container validation needs the warm validation slot",
-            );
+            ));
         };
         let tmp = site.target.join("tmp");
         if let Err(error) = fs::create_dir_all(&tmp).and_then(|()| fs::create_dir_all(cargo_home)) {
-            return ValidationResult::failed(name, true, format!("container validation: {error}"));
+            return Err(ContainerFailure::new(format!(
+                "container validation: {error}"
+            )));
         }
         let build = BuildContainer {
             mounts: vec![
@@ -391,21 +394,19 @@ impl CommandValidationPipeline {
         {
             Ok(output) => output,
             Err(error @ ProcessError::Timeout(_)) => {
-                return ValidationResult::failed(name, hard, error.to_string())
-                    .with_run(CheckRun::new(started.elapsed(), true));
+                return Ok(ValidationResult::failed(name, hard, error.to_string())
+                    .with_run(CheckRun::new(started.elapsed(), true)));
             }
             Err(error) => {
-                return ValidationResult::failed(
-                    name,
-                    true,
-                    format!("container runtime failed: {error}"),
-                )
-                .with_run(CheckRun::new(started.elapsed(), false));
+                return Err(ContainerFailure {
+                    reason: format!("container runtime failed: {error}"),
+                    run: Some(CheckRun::new(started.elapsed(), false)),
+                });
             }
         };
         let run = CheckRun::new(started.elapsed(), false);
         if output.exit_code == 0 {
-            return ValidationResult::passed(name, hard).with_run(run);
+            return Ok(ValidationResult::passed(name, hard).with_run(run));
         }
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -414,7 +415,7 @@ impl CommandValidationPipeline {
         } else {
             first_lines(&stderr, max_lines)
         };
-        ValidationResult::failed(name, hard, message).with_run(run)
+        Ok(ValidationResult::failed(name, hard, message).with_run(run))
     }
 
     /// Fetch the checkout's dependencies on the host into the slot's own
@@ -714,13 +715,6 @@ impl ChangeCheck for CommandValidationPipeline {
                 return Ok(refusal);
             }
         }
-        if self.container.is_some() {
-            return Ok(ValidationResult::skipped(
-                NAME,
-                true,
-                "change checks do not run in the container yet; validation checks the change when you finish",
-            ));
-        }
         let Some(slot) = self.slot.as_ref().filter(|_| self.cargo_available) else {
             return Ok(ValidationResult::skipped(
                 NAME,
@@ -754,16 +748,43 @@ impl ChangeCheck for CommandValidationPipeline {
             resumable: false,
             slot: Some((&slot.root, &slot.cargo_home)),
         };
-        let result = self
-            .run_command(
-                &site,
-                NAME,
-                "cargo",
-                &["check", "--quiet", "--message-format=short"],
-                true,
-                CHANGE_CHECK_LINES,
-            )
-            .await;
+        const ARGS: &[&str] = &["check", "--quiet", "--message-format=short"];
+        let result = match &self.container {
+            None => {
+                self.run_command(&site, NAME, "cargo", ARGS, true, CHANGE_CHECK_LINES)
+                    .await
+            }
+            Some(runner) => {
+                // WHY a failed fetch is an answer: the change's manifest
+                // names what cannot be fetched, which the agent can fix.
+                if let Err(reason) = self.fetch_dependencies(&site).await {
+                    return Ok(ValidationResult::failed(
+                        NAME,
+                        true,
+                        format!("dependencies could not be fetched: {reason}"),
+                    ));
+                }
+                match self
+                    .run_in_container(runner, &site, NAME, "cargo", ARGS, true, CHANGE_CHECK_LINES)
+                    .await
+                {
+                    Ok(result) => result,
+                    // WHY no verdict, not a failure: the check is a hint
+                    // and the container, not the change, failed; validation
+                    // still checks the change.
+                    Err(failure) => {
+                        return Ok(ValidationResult::skipped(
+                            NAME,
+                            true,
+                            format!(
+                                "{}; validation checks the change when you finish",
+                                failure.reason
+                            ),
+                        ));
+                    }
+                }
+            }
+        };
         let Some(run) = result.run.clone() else {
             return Ok(result);
         };
@@ -782,6 +803,30 @@ impl ChangeCheck for CommandValidationPipeline {
         // dependency, as for validation's own checks.
         *built = true;
         Ok(result)
+    }
+}
+
+/// A container that could not run a check: nothing was learned about the
+/// change.
+struct ContainerFailure {
+    reason: String,
+    run: Option<CheckRun>,
+}
+
+impl ContainerFailure {
+    fn new(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            run: None,
+        }
+    }
+
+    fn into_hard_failure(self, name: &str) -> ValidationResult {
+        let result = ValidationResult::failed(name, true, self.reason);
+        match self.run {
+            Some(run) => result.with_run(run),
+            None => result,
+        }
     }
 }
 
@@ -1907,14 +1952,21 @@ mod tests {
     #[cfg(unix)]
     impl RecordingRuntime {
         fn exiting(code: i32) -> Self {
+            Self::exiting_with(code, "")
+        }
+
+        /// Like [`Self::exiting`], printing `stderr` as the command's.
+        fn exiting_with(code: i32, stderr: &str) -> Self {
             use std::os::unix::fs::PermissionsExt;
             let dir = tempfile::tempdir().unwrap();
             let script = dir.path().join("runtime");
+            fs::write(dir.path().join("stderr"), stderr).unwrap();
             fs::write(
                 &script,
                 format!(
-                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit {code}\n",
-                    dir.path().join("calls.log").display()
+                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncat '{}' >&2\nexit {code}\n",
+                    dir.path().join("calls.log").display(),
+                    dir.path().join("stderr").display()
                 ),
             )
             .unwrap();
@@ -2012,7 +2064,7 @@ mod tests {
         // and nothing was built there: the runtime stand-in builds nothing.
         assert!(slot.path().join("checkout/Cargo.lock").is_file());
         assert!(!slot.path().join("target/debug").exists());
-        assert!(!pipeline.checks_changes());
+        assert!(pipeline.checks_changes());
     }
 
     #[cfg(unix)]
@@ -2155,11 +2207,14 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn a_change_check_is_not_run_on_the_host_when_validation_uses_a_container() {
+    async fn a_change_check_builds_in_the_container_after_a_host_fetch() {
+        use koteli_core::validation::ChangeCheck;
         let project = rust_project();
         let slot = tempfile::tempdir().unwrap();
-        use koteli_core::validation::ChangeCheck;
-        let runtime = RecordingRuntime::exiting(0);
+        let runtime = RecordingRuntime::exiting_with(
+            101,
+            "src/lib.rs:1:24: error[E0308]: mismatched types\n",
+        );
         let pipeline =
             CommandValidationPipeline::new(project.path().to_path_buf(), typecheck_only())
                 .with_warm_slot(slot.path())
@@ -2170,9 +2225,94 @@ mod tests {
             .await
             .unwrap();
 
+        assert_eq!(checked.status, ValidationStatus::Failed, "{checked:?}");
+        assert!(
+            checked
+                .message
+                .as_deref()
+                .unwrap_or_default()
+                .contains("error[E0308]"),
+            "{checked:?}"
+        );
+        let calls = runtime.calls();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        for required in [
+            "--network none",
+            "--pull never",
+            "dst=/cargo-home,ro",
+            "local/rust:test cargo check --quiet --message-format=short",
+        ] {
+            assert!(
+                calls[0].contains(required),
+                "missing {required}: {}",
+                calls[0]
+            );
+        }
+        assert!(slot.path().join("checkout/Cargo.lock").is_file());
+        assert!(!slot.path().join("target/debug").exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_container_that_cannot_run_a_change_check_gives_no_verdict() {
+        use koteli_core::validation::ChangeCheck;
+        let project = rust_project();
+        let slot = tempfile::tempdir().unwrap();
+        let runtime = RecordingRuntime::exiting(125);
+        let pipeline =
+            CommandValidationPipeline::new(project.path().to_path_buf(), typecheck_only())
+                .with_warm_slot(slot.path())
+                .with_container(runtime.runner());
+
+        let checked = pipeline
+            .check_change(&change(b"pub fn value() -> u8 { 2 }\n"), &task())
+            .await
+            .unwrap();
+
         assert_eq!(checked.status, ValidationStatus::Skipped, "{checked:?}");
-        assert!(!slot.path().join("target").exists());
-        assert!(runtime.calls().is_empty());
+        assert!(
+            checked
+                .message
+                .as_deref()
+                .unwrap_or_default()
+                .contains("container runtime failed"),
+            "{checked:?}"
+        );
+        assert!(!slot.path().join("target/debug").exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_change_check_reports_a_dependency_it_cannot_fetch() {
+        use koteli_core::validation::ChangeCheck;
+        let project = rust_project();
+        fs::write(
+            project.path().join("Cargo.toml"),
+            "[package]\nname = \"validation-fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nabsent = { path = \"absent\" }\n",
+        )
+        .unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        let runtime = RecordingRuntime::exiting(0);
+        let pipeline =
+            CommandValidationPipeline::new(project.path().to_path_buf(), typecheck_only())
+                .with_warm_slot(slot.path())
+                .with_container(runtime.runner());
+
+        let checked = pipeline
+            .check_change(&change(b"pub fn value() -> u8 { 2 }\n"), &task())
+            .await
+            .unwrap();
+
+        assert_eq!(checked.status, ValidationStatus::Failed, "{checked:?}");
+        assert!(
+            checked
+                .message
+                .as_deref()
+                .unwrap_or_default()
+                .contains("dependencies could not be fetched"),
+            "{checked:?}"
+        );
+        assert!(runtime.calls().is_empty(), "{:?}", runtime.calls());
     }
 
     #[cfg(unix)]

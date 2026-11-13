@@ -15,9 +15,9 @@ optional OCI shell isolation, and a durable audit trail of security decisions
 waiting to authenticate ([daemon throttling](#daemon-throttling))** as of
 2026-11-13. A file tool's path the repository refuses through a link is
 recorded too ([design](#recording-a-file-tools-link-refusal-design), I-014 S2).
-With `[validation] sandbox = "oci"` validation's cargo checks run in the
-container (I-019 S2); a worker's `check_change` is then not offered
-([container validation](#workspace-validation-and-commit-binding)).
+With `[validation] sandbox = "oci"` validation's cargo checks and a worker's
+`check_change` run in the container (I-019 S2, S3;
+[container validation](#workspace-validation-and-commit-binding)).
 
 ## Scope and trust assumptions
 
@@ -273,8 +273,10 @@ A runtime failure fails the check hard, whatever its usual hardness, and no
 host cargo starts. The daemon refuses to start without `[agent_sandbox]`,
 with `[validation] cache = false`, with an unusable runtime or image, or
 with an image that cannot run `cargo --version` and `cargo clippy
---version`. A worker's `check_change` is not offered in this mode until it
-can run in the container too (I-019 S3).
+--version`. A worker's `check_change` takes the same path (I-019 S3): it
+fetches, then builds in the container. A dependency it cannot fetch is its
+answer (a failure the agent can fix); a runtime failure gives no verdict, and
+validation still checks the change.
 
 ## Repository transactions and recovery
 
@@ -842,7 +844,7 @@ mapping and each tool's record, and each was seen failing first.
 
 ## Validation in a container (design)
 
-**Accepted by the user 2026-11-13 (I-019 S1, "confirm recommendation": the four decisions below); validation's checks built by I-019 S2, `check_change` not yet (S3). The Current behavior is [workspace validation](#workspace-validation-and-commit-binding); where Evidence describes the code, it describes it before S2.** When the user
+**Accepted by the user 2026-11-13 (I-019 S1, "confirm recommendation": the four decisions below); validation's checks built by I-019 S2, `check_change` by S3. The Current behavior is [workspace validation](#workspace-validation-and-commit-binding); where Evidence describes the code, it describes it before S2.** When the user
 chooses it, a delegated task's cargo checks (`TypeCheck`, `Lint`, `Tests`)
 and a worker's `check_change` run inside the OCI sandbox instead of as host
 processes, so build scripts and tests a model wrote never run with the

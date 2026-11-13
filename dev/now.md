@@ -38,7 +38,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | The security model holds a validation-in-container design with evidence, options, and a recommendation you approve, and no longer implies `oci` isolates validation: docs checks pass. | T-120 | done |
 | S2 | With container validation chosen, a delegated task's `TypeCheck`, `Clippy`, and `Tests` start through the container runtime with no network and fail closed without a usable runtime or image; without it they run on the host: unit tests seen failing first; live where a runtime exists. | T-121 | done |
-| S3 | `check_change` runs through the same container path: a unit test seen failing first; live where a runtime exists. | to create | pending |
+| S3 | `check_change` runs through the same container path: a unit test seen failing first; live where a runtime exists. | T-122 | done |
 
 ## Last closed
 
