@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-021 A task's plan survives a daemon restart (open)
+### I-021 A task's plan survives a daemon restart (closed 2026-11-13, feedback: closed by the user after S1)
 
 #### T-124: I-021 S1 — a task's plan is saved in its task record
 - **Status**: ✅ done | **Priority**: high | **Area**: core/application/docs
