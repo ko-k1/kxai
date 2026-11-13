@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use koteli_core::agent::AgentProfile;
 use koteli_core::chat::{ChatEvent, ConfirmationAction};
 use koteli_core::event::EventBus;
 use koteli_core::message::WaitClock;
@@ -25,13 +26,14 @@ use koteli_core::model::{Conversation, MessageRole, Response, SamplingBackend, T
 use koteli_core::repository::Repository;
 use koteli_core::runtime::Runtime;
 use koteli_core::scheduler::Scheduler;
-use koteli_core::usage::{Cost, ModelPrice, PriceTable};
+use koteli_core::usage::{AttemptUsage, Cost, ModelPrice, PriceTable};
 use koteli_core::validation::{
     ValidationPipeline, ValidationReport, ValidationResult, WorkspaceView,
 };
 use koteli_infrastructure::repository::InMemoryRepository;
 use koteli_infrastructure::validation::BaselineValidationPipeline;
 use koteli_infrastructure::workflow::TransactionalWorkflowDriver;
+use koteli_protocol::TaskSummary;
 use koteli_shared::context::{LlmUsage, LlmUsageStatus};
 use koteli_shared::error::{LLMError, SystemError};
 use serde_json::json;
@@ -41,6 +43,7 @@ use super::tests::{delegating_grant, turn};
 use super::*;
 use crate::ApplicationBehaviorFactory;
 use crate::agent::ReviewingPipeline;
+use crate::daemon::TaskService;
 
 /// What a scripted worker writes: each target's new content, given the
 /// files it was shown and whether it was told why an earlier attempt failed.
@@ -694,7 +697,114 @@ impl ValidationPipeline for SimulatedTypeCheck {
     }
 }
 
+/// The models a harness run calls, and what it prices and waits by.
+struct Models {
+    backend: Arc<dyn SamplingBackend>,
+    /// The model the default backend calls, which its usage is priced at.
+    model: String,
+    provider: String,
+    /// The default backend's key, for a profile of the same provider.
+    api_key: Option<String>,
+    profiles: HashMap<String, AgentProfile>,
+    /// The delegating turn's profile, which its tasks carry.
+    profile: Option<String>,
+    prices: PriceTable,
+    /// How long the delegation waits for its task.
+    deadline: Duration,
+}
+
+/// What one scenario's harness run left behind.
+struct Run {
+    merged: bool,
+    /// The delegation's report.
+    text: String,
+    /// The task tree's worker tasks: the root's children, or the root.
+    worker_tasks: usize,
+    /// The last top-level task's id: the one the report is about.
+    root_id: String,
+    /// Top-level tasks the delegation submitted again after a provider
+    /// outage, each a fresh task that resumes the one before.
+    resumes: usize,
+    replans: usize,
+    /// Every attempt's usage under every top-level task.
+    spent: Vec<AttemptUsage>,
+    /// Tasks not in a final state when the delegation returned.
+    unfinished: usize,
+    /// The run's tasks as `task.list` reports them.
+    summaries: Vec<TaskSummary>,
+    files: HashMap<String, String>,
+    questions: usize,
+    millis: u128,
+}
+
+impl Run {
+    /// What the run's task tree cost at `prices`.
+    fn cost(&self, prices: &PriceTable) -> Cost {
+        self.spent
+            .iter()
+            .fold(Cost::default(), |cost, usage| cost.plus(prices.cost(usage)))
+    }
+}
+
 async fn run(scenario: &Scenario) -> Row {
+    let models = Arc::new(ScriptedModels {
+        worker: scenario.worker,
+        defect: scenario.defect,
+        worker_attempts: AtomicUsize::new(0),
+        worker_calls: AtomicUsize::new(0),
+        reviews: AtomicUsize::new(0),
+        gateway_calls: AtomicUsize::new(0),
+        billed_micro_usd: AtomicU64::new(0),
+    });
+    let run = harness(
+        scenario,
+        &Models {
+            backend: models.clone(),
+            model: MODEL.into(),
+            provider: MODEL.into(),
+            api_key: None,
+            profiles: HashMap::new(),
+            profile: None,
+            prices: prices(),
+            deadline: Duration::from_secs(60),
+        },
+    )
+    .await;
+    let attempts = models.worker_attempts.load(Ordering::SeqCst);
+    let text = &run.text;
+    Row {
+        name: scenario.name,
+        merged: run.merged,
+        mode: plan_mode(text),
+        verification: verification_of(text),
+        reviewed_by: reviewed_by(text),
+        review_counts: review_counts(text),
+        retries: attempts.saturating_sub(run.worker_tasks),
+        replans: run.replans,
+        worker_calls: models.worker_calls.load(Ordering::SeqCst),
+        reviews: models.reviews.load(Ordering::SeqCst),
+        gateway_calls: models.gateway_calls.load(Ordering::SeqCst),
+        questions: run.questions,
+        quality: (scenario.quality)(&run.files),
+        gateway_tokens: tokens_by(text, "the policy gateway"),
+        review_tokens: tokens_by(text, "the reviewer"),
+        raised: text.contains("the files the change wrote made it high-risk"),
+        references: text.contains("; references: "),
+        criteria_reviewed: text
+            .contains("The acceptance criteria were reviewed by an independent model"),
+        missed_critical: scenario
+            .defect
+            .is_some_and(|(file, line)| run.files[file].contains(line)),
+        cost: run.cost(&prices()),
+        billed_micro_usd: models.billed_micro_usd.load(Ordering::SeqCst),
+        millis: run.millis,
+    }
+}
+
+/// Runs `scenario` end to end on `models`: the real factory, runtime,
+/// workflow, review, and gate over an in-memory repository, simulated
+/// `TypeCheck`, and a human who answers with the scenario's `human_allows`.
+async fn harness(scenario: &Scenario, models: &Models) -> Run {
     let started = Instant::now();
     let root = tempfile::tempdir().unwrap();
     let repository = Arc::new(InMemoryRepository::new());
@@ -705,26 +815,18 @@ async fn run(scenario: &Scenario) -> Row {
             .unwrap();
     }
     let repository: Arc<dyn Repository> = repository;
-    let models = Arc::new(ScriptedModels {
-        worker: scenario.worker,
-        defect: scenario.defect,
-        worker_attempts: AtomicUsize::new(0),
-        worker_calls: AtomicUsize::new(0),
-        reviews: AtomicUsize::new(0),
-        gateway_calls: AtomicUsize::new(0),
-        billed_micro_usd: AtomicU64::new(0),
-    });
+    let prices = Arc::new(models.prices.clone());
     let factory = Arc::new(
         ApplicationBehaviorFactory::with_profiles_and_context(
-            models.clone(),
+            models.backend.clone(),
             repository.clone(),
-            "scripted".into(),
-            "scripted".into(),
-            None,
+            models.model.clone(),
+            models.provider.clone(),
+            models.api_key.clone(),
             Some(32_000),
-            HashMap::new(),
+            models.profiles.clone(),
         )
-        .with_prices(Arc::new(prices())),
+        .with_prices(prices.clone()),
     );
     let reviewing = Arc::new(ReviewingPipeline::new(
         Arc::new(SimulatedTypeCheck {
@@ -733,7 +835,7 @@ async fn run(scenario: &Scenario) -> Row {
         repository.clone(),
     ));
     // WHY the factory: the review picks its model as the daemon does; with
-    // no `reviewer` profile that is the scripted default backend.
+    // no `reviewer` profile that is the default backend.
     reviewing.install(factory.clone(), factory.reviews(), factory.disputes());
     let approvals = ChatApprovals::default();
     let workflow = Arc::new(
@@ -752,7 +854,7 @@ async fn run(scenario: &Scenario) -> Row {
     let running = tokio::spawn(async move { runtime.run().await });
     let pipeline = CodingTaskPipeline {
         limits: WaitLimits {
-            deadline: Duration::from_secs(60),
+            deadline: models.deadline,
             poll: Duration::from_millis(5),
         },
         ..CodingTaskPipeline::new(handle.clone(), EventService::new(bus), root.path().into())
@@ -765,7 +867,7 @@ async fn run(scenario: &Scenario) -> Row {
     delegating.progress.set(sender).await;
     let tool = pipeline
         .tool_for_turn(DelegatingTurn {
-            profile: None,
+            profile: models.profile.clone(),
             ..delegating
         })
         .unwrap();
@@ -794,7 +896,16 @@ async fn run(scenario: &Scenario) -> Row {
 
     let snapshot = handle.snapshot().await.unwrap();
     let tasks: Vec<&Task> = snapshot.tasks().values().collect();
-    let root_task = tasks.iter().find(|task| task.parent.is_none()).unwrap();
+    // WHY every root: after a provider outage the delegation submits a
+    // fresh top-level task that resumes the failed one; the last is the
+    // one its report is about, and every one of them spent.
+    let mut roots: Vec<&Task> = tasks
+        .iter()
+        .filter(|task| task.parent.is_none())
+        .copied()
+        .collect();
+    roots.sort_by_key(|task| task.created_at);
+    let root_task = *roots.last().unwrap();
     let children: Vec<&Task> = tasks
         .iter()
         .filter(|task| task.parent == Some(root_task.id))
@@ -817,12 +928,20 @@ async fn run(scenario: &Scenario) -> Row {
         })
         .count();
     let worker_tasks = children.len().max(1);
-    let prices = prices();
-    let cost = snapshot
-        .spent_under(root_task.id)
+    let spent = roots
         .iter()
-        .fold(Cost::default(), |cost, usage| cost.plus(prices.cost(usage)));
-    let attempts = models.worker_attempts.load(Ordering::SeqCst);
+        .flat_map(|root| snapshot.spent_under(root.id))
+        .collect();
+    let unfinished = tasks
+        .iter()
+        .filter(|task| !task.state.is_terminal())
+        .count();
+    let summaries = TaskService::new(handle.clone())
+        .with_prices(prices)
+        .with_plans(factory.plans())
+        .list_tasks()
+        .await
+        .unwrap();
 
     drop(tool);
     handle.shutdown().await.unwrap();
@@ -854,31 +973,18 @@ async fn run(scenario: &Scenario) -> Row {
     if std::env::var_os("KOTELI_BENCHMARK_REPORTS").is_some() {
         println!("--- {} ---\n{text}\n{files:#?}", scenario.name);
     }
-    Row {
-        name: scenario.name,
+    Run {
         merged,
-        mode: plan_mode(&text),
-        verification: verification_of(&text),
-        reviewed_by: reviewed_by(&text),
-        review_counts: review_counts(&text),
-        retries: attempts.saturating_sub(worker_tasks),
+        text,
+        worker_tasks,
+        root_id: root_task.id.to_string(),
+        resumes: roots.len() - 1,
         replans,
-        worker_calls: models.worker_calls.load(Ordering::SeqCst),
-        reviews: models.reviews.load(Ordering::SeqCst),
-        gateway_calls: models.gateway_calls.load(Ordering::SeqCst),
+        spent,
+        unfinished,
+        summaries,
+        files,
         questions: questions.load(Ordering::SeqCst),
-        quality: (scenario.quality)(&files),
-        gateway_tokens: tokens_by(&text, "the policy gateway"),
-        review_tokens: tokens_by(&text, "the reviewer"),
-        raised: text.contains("the files the change wrote made it high-risk"),
-        references: text.contains("; references: "),
-        criteria_reviewed: text
-            .contains("The acceptance criteria were reviewed by an independent model"),
-        missed_critical: scenario
-            .defect
-            .is_some_and(|(file, line)| files[file].contains(line)),
-        cost,
-        billed_micro_usd: models.billed_micro_usd.load(Ordering::SeqCst),
         millis: started.elapsed().as_millis(),
     }
 }
@@ -1081,3 +1187,5 @@ async fn orchestration_benchmark() {
         assert!(row.cost.micro_usd > 0, "{}: nothing priced", scenario.name);
     }
 }
+
+mod live;

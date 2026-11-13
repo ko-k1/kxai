@@ -246,6 +246,41 @@ and `TypeCheck` is simulated, so it measures the deterministic system,
 not model quality. Run it with
 `cargo test -p koteli-application orchestration_benchmark -- --nocapture`.
 
+The same harness also runs task set 1 against a real model
+(`orchestration_benchmark_live`, I-024 S2): the six scenarios with no
+planted defect and a human who allows, two independent files first, on the
+model of a `~/.koteli` profile. It is an ignored test, so the gate never
+runs it:
+`KOTELI_BENCH_BUDGET_USD=0.50 cargo test -p koteli-application orchestration_benchmark_live -- --ignored --nocapture`.
+It reads `~/.koteli/.env`, the profiles, and `[prices]` as the daemon does,
+and refuses with the reason when the profile is missing or uses `mock`, when
+no key resolves, when `[prices]` leaves out the profile's model, or when the
+budget is missing or not positive. It never falls back to a scripted model.
+The options:
+
+- `KOTELI_BENCH_PROFILE`: the profile, by default `build`.
+- `KOTELI_BENCH_REPEATS`: repeats per scenario, by default 3.
+- `KOTELI_BENCH_DEADLINE_SECS`: each delegation's wait, by default 600.
+- `KOTELI_BENCH_OUT`: a path that also gets the scorecard as JSON.
+
+Each task runs under `budget-usd` set to an equal share of the cap, and no
+scenario starts once the cap is spent. The run prints:
+
+- a row per run: outcome, mode, verification, retries, re-plans, model
+  calls by role (from the task records), cost, quality, and time;
+- each scenario's spread: merged *n of N*, the modes seen, and ranges;
+- `task stats` over every task the run made.
+
+The scorecard names the profile, provider, and model, never the key. The
+test asserts only what holds whatever the model answers: every task ended,
+no tokens went unpriced, each run's cost equals what `task stats` reads from
+its task records, the run recorded a model call, and the spend stayed within
+the cap plus one dearest attempt per task. A provider outage makes the
+delegation submit a fresh top-level task that resumes the failed one; the
+row counts these as outage resumes and its cost includes every one of them.
+Quality met is the scripted scenario's check of exact file contents, so a
+real model rarely meets it; it is reported, not asserted.
+
 ## Statistics over recorded tasks (design)
 
 **Accepted by the user 2026-11-11 (I-015, "approve all": the
@@ -359,7 +394,13 @@ against the stub model, and `koteli-cli task stats` counts them.
 ## Real-model benchmark (design)
 
 **Accepted by the user 2026-11-13 (I-024 S1, "accept these": the four
-[decisions](#decisions-accepted-2026-11-13) below).** Nothing here is built. The [offline benchmark](#evaluation) measures the
+[decisions](#decisions-accepted-2026-11-13) below). Task set 1 is built
+(I-024 S2, [Evaluation](#evaluation)); task set 2 is not.** Two details
+changed while building it. The default profile is `build`, because
+profiles come only from `[agent.<name>]` tables and `[default]` only
+supplies inherited fields. Model calls by role come from the task records,
+because a profile's backend is built inside the factory and cannot be
+wrapped to count calls. The [offline benchmark](#evaluation) measures the
 deterministic system around scripted models. This design runs benchmark
 tasks against a configured real model, so the [statistics](#statistics-over-recorded-tasks-design)
 the waiting decisions read come from real model behavior. Today they come
@@ -504,9 +545,8 @@ What a run works on:
   reads it; nothing is copied into a scratch home.
 - The gate never runs it: it is ignored, and it needs a network and a key.
 - The [Rust rules](../../.agents/rules/rust.md) keep tests hermetic, with no real
-  LLM keys, external services, or `~/.koteli`. The runner may be built only
-  under the opt-in live-test exception proposed to them (P24), once the user
-  approves it.
+  LLM keys, external services, or `~/.koteli`. The runner is built under
+  their opt-in live-test exception (P24, approved 2026-11-13).
 
 ### Unknowns
 
@@ -1075,8 +1115,8 @@ one commit.
   is held in memory only, so the change is workspace-internal.
 - Which non-code checks give a non-Rust proposal real verification.
 - Which real tasks extend the offline benchmark set ([Evaluation](#evaluation)),
-  and how it is run against real models: accepted in the
-  [real-model benchmark](#real-model-benchmark-design) design, not built.
+  and how it is run against real models: task set 1 runs against a real
+  model ([Evaluation](#evaluation)); real tasks (task set 2) are not built.
 
 ## Related documents
 

@@ -360,3 +360,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-13 | task | I-024 S2 stopped before code: the accepted design breaks the hermetic-test rule; proposed a live-test exception | used: improve-agents, plan-change, rules/rust, select-work | helped: rules/rust | misled: select-work | changed: P24, P25
 - 2026-11-13 | review | approve change P24, applied by hand | used: - | helped: - | misled: - | changed: P24, rules/rust
 - 2026-11-13 | review | approve change P25, applied by hand | used: - | helped: - | misled: - | changed: P25, select-work
+- 2026-11-13 | task | I-024 S2 built: the benchmark's task set 1 runs against a real model under a cap; two live runs exposed a harness root-count defect and a wrong per-row invariant, the third passed | used: improve-agents, plan-change, rules/rust, select-work, verify-change | helped: - | misled: - | changed: -
