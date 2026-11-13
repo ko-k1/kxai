@@ -16,7 +16,7 @@ waiting to authenticate ([daemon throttling](#daemon-throttling))** as of
 2026-11-13. A file tool's path the repository refuses through a link is
 recorded too ([design](#recording-a-file-tools-link-refusal-design), I-014 S2).
 Validation still runs on the host under `oci`
-([design](#validation-in-a-container-design), proposed 2026-11-13).
+([design](#validation-in-a-container-design), accepted 2026-11-13, not built).
 
 ## Scope and trust assumptions
 
@@ -36,7 +36,7 @@ repository paths are untrusted application inputs. They must pass the controls
 below before koteli performs an operation.
 
 The OCI boundary is intended for agent shell commands; validation commands
-do not cross it ([design](#validation-in-a-container-design), proposed).
+do not cross it ([design](#validation-in-a-container-design), accepted, not built).
 It is not a tenant isolation boundary around the daemon or model provider.
 
 Daemon clients authenticate with a per-start token that only the daemon's
@@ -228,7 +228,7 @@ boundary: build and test commands can execute repository-supplied scripts with
 the user's permissions. `oci` isolates the `bash` tool only: validation
 still runs cargo, and with it the change's build scripts and tests, on the
 host ([validation in a container](#validation-in-a-container-design),
-proposed).
+accepted, not built).
 
 ## Workspace validation and commit binding
 
@@ -255,7 +255,7 @@ unavailable optional check is reported as skipped.
 Validation commands are still host processes. Temporary-directory
 materialization prevents their ordinary writes from touching the base
 checkout, but it is not syscall or network isolation, and `oci` does not
-change that ([design](#validation-in-a-container-design), proposed).
+change that ([design](#validation-in-a-container-design), accepted, not built).
 
 ## Repository transactions and recovery
 
@@ -823,7 +823,7 @@ mapping and each tool's record, and each was seen failing first.
 
 ## Validation in a container (design)
 
-**Proposed 2026-11-13 (I-019 S1); nothing of it is built.** When the user
+**Accepted by the user 2026-11-13 (I-019 S1, "confirm recommendation": the four decisions below); nothing of it is built.** When the user
 chooses it, a delegated task's cargo checks (`TypeCheck`, `Lint`, `Tests`)
 and a worker's `check_change` run inside the OCI sandbox instead of as host
 processes, so build scripts and tests a model wrote never run with the
@@ -954,7 +954,7 @@ host.
   up to five change checks per attempt); the overhead per start is not
   measured.
 
-### Decisions to accept
+### Decisions (accepted 2026-11-13)
 
 1. Build options A and 1: a new `[validation] sandbox` key (default
    `"host"`) that reuses `[agent_sandbox]`, and dependencies fetched on the
