@@ -7,5 +7,4 @@ Instruction changes agents proposed through [improve-agents](skills/improve-agen
 - Reject: `loop.py reject <id>` drops it.
 
 <!-- pending:start -->
-- P23: .agents/skills/select-work/SKILL.md: add to Gotchas "Run git fetch and read dev/now.md as origin/master has it before step 2: a local master behind origin shows an Initiative as closed or None while a newer one is proposed or approved, and ranking from it duplicates work. Reason: a session nearly re-ranked gaps from a stale master while I-018 was already proposed."
 <!-- pending:end -->
