@@ -331,3 +331,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-13 | task | I-017 S2: chat turns stage at the project root and use its store; subdirectory commits recovered at start; unit, daemon, and live checks; gate green | used: live-check-delegation, plan-change, select-work, verify-change | helped: - | misled: - | changed: -
 - 2026-11-13 | task | I-017 S3: daemon chat undo commits through the project's runtime store and stages at the project root; unit and live RPC checks; gate green | used: plan-change, select-work, verify-change | helped: - | misled: - | changed: -
 - 2026-11-13 | task | closed I-017 on the user's word; now.md back to None | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-13 | task | CI rust.yml moved to the self-hosted runner (srv-a-000) after GitHub billing blocked hosted jobs | used: verify-change | helped: - | misled: - | changed: -
