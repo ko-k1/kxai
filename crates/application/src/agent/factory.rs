@@ -1,7 +1,7 @@
 //! Composition root for code-worker and coordinator behavior.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
@@ -196,6 +196,9 @@ pub struct ApplicationBehaviorFactory {
     /// of committing (I-012); the workflow driver must stage through the
     /// same registry. None: sub-tasks commit on their own.
     staging: Option<Arc<StagingRegistry>>,
+    /// The directory whose `AGENTS.md` code workers receive; none sends
+    /// them no project instructions.
+    instructions_root: Option<PathBuf>,
 }
 
 impl ApplicationBehaviorFactory {
@@ -272,6 +275,7 @@ impl ApplicationBehaviorFactory {
             events: None,
             disputes: Arc::new(DisputeLedger::new(PLAN_LOG_CAPACITY)),
             staging: None,
+            instructions_root: None,
         }
     }
 
@@ -300,6 +304,17 @@ impl ApplicationBehaviorFactory {
     /// graph has never seen, and a map of other files would mislead it.
     pub fn with_code_graph(mut self, code_graph: CodeGraphService) -> Self {
         self.code_graph = Some(code_graph);
+        self
+    }
+
+    /// Give each code worker the `AGENTS.md` at `root`, the directory the
+    /// factory's repository serves, as untrusted guidance.
+    ///
+    /// WHY opt-in, like the code graph: a worker over an in-memory
+    /// repository edits files no directory holds, and another project's
+    /// conventions would mislead it.
+    pub fn with_project_instructions(mut self, root: PathBuf) -> Self {
+        self.instructions_root = Some(root);
         self
     }
 
@@ -781,6 +796,16 @@ impl ApplicationBehaviorFactory {
         }
         let input = match self.code_map(task).await {
             Some(code_map) => input.with_code_map(code_map),
+            None => input,
+        };
+        // WHY read here, for every attempt: a resumed or retried attempt
+        // follows the file as it is now, not as an earlier attempt saw it.
+        let input = match self
+            .instructions_root
+            .as_deref()
+            .and_then(crate::project_instructions::project_instructions)
+        {
+            Some(guidance) => input.with_project_instructions(guidance),
             None => input,
         };
         Ok(Box::new(Authorized {
@@ -3214,6 +3239,94 @@ sys = { package = "demo-sys", path = "../sys" }
         blind.tool_permissions.read = false;
         assert_eq!(with_graph.code_map(&blind).await, None);
         assert_eq!(without_graph.code_map(&task(&["src/lib.rs"])).await, None);
+    }
+
+    /// The model requests of one code worker for `docs/a.md`, built by a
+    /// factory reading project instructions from `root`.
+    async fn worker_requests(root: &Path) -> Vec<Vec<koteli_core::tool::ChatMessage>> {
+        use super::super::policy_gateway::tests::ScriptedBackend;
+
+        let backend = Arc::new(ScriptedBackend::answering("done"));
+        let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+            backend.clone(),
+            Arc::new(InMemoryRepository::new()),
+            "offline".into(),
+            "mock".into(),
+            None,
+            None,
+            HashMap::new(),
+        )
+        .with_project_instructions(root.to_path_buf());
+        let docs = task(&["docs/a.md"]);
+        let agent_id = AgentId::new();
+        let behavior = factory
+            .create_application_behavior(&docs, agent_id)
+            .await
+            .unwrap();
+        let mut mailbox = koteli_core::message::Mailbox::new(agent_id);
+        let _ = behavior
+            .execute(&mut mailbox, &koteli_core::event::EventBus::new())
+            .await;
+        backend
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|conversation| conversation.messages.clone())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_code_worker_receives_the_projects_agents_md_read_for_its_attempt() {
+        use crate::project_instructions::INSTRUCTIONS_SOURCE;
+
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("AGENTS.md"), "Write in British English.\n").unwrap();
+
+        let requests = worker_requests(root.path()).await;
+
+        assert!(!requests.is_empty());
+        for request in &requests {
+            let guidance: Vec<_> = request
+                .iter()
+                .filter(|message| message.source.as_deref() == Some(INSTRUCTIONS_SOURCE))
+                .collect();
+            assert_eq!(guidance.len(), 1, "{request:?}");
+            assert!(guidance[0].content.contains("Write in British English."));
+            assert_eq!(
+                guidance[0].trust,
+                koteli_shared::context::ContextTrust::UntrustedData
+            );
+        }
+
+        // WHY a second factory build: each attempt reads the file anew.
+        std::fs::write(root.path().join("AGENTS.md"), "Write in plain English.\n").unwrap();
+        let again = worker_requests(root.path()).await;
+        assert!(
+            again[0]
+                .iter()
+                .any(|message| message.content.contains("Write in plain English.")),
+            "{:?}",
+            again[0]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_code_worker_in_a_project_without_agents_md_receives_no_guidance() {
+        use crate::project_instructions::INSTRUCTIONS_SOURCE;
+
+        let root = tempfile::tempdir().unwrap();
+
+        let requests = worker_requests(root.path()).await;
+
+        assert!(!requests.is_empty());
+        assert!(
+            requests
+                .iter()
+                .flatten()
+                .all(|message| message.source.as_deref() != Some(INSTRUCTIONS_SOURCE)),
+            "{requests:?}"
+        );
     }
 
     #[tokio::test]

@@ -7,6 +7,7 @@ pub mod chat_undo;
 mod code_graph;
 pub mod daemon;
 pub mod project_context;
+mod project_instructions;
 pub mod protocol_conversion;
 pub mod workspace;
 

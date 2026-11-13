@@ -59,6 +59,7 @@ pub struct CodeWorkerInput {
     tools: Vec<Arc<dyn Tool>>,
     model: CodeModelContext,
     code_map: Option<String>,
+    guidance: Option<ChatMessage>,
     meter: Option<Arc<TokenMeter>>,
     checkpoints: Option<Checkpointing>,
     resume: Option<WorkerCheckpoint>,
@@ -94,6 +95,7 @@ impl CodeWorkerInput {
             tools,
             model,
             code_map: None,
+            guidance: None,
             meter: None,
             checkpoints: None,
             resume: None,
@@ -168,6 +170,19 @@ impl CodeWorkerInput {
         self
     }
 
+    /// Sends `guidance`, the project's instruction file, after the task on
+    /// every model call.
+    ///
+    /// WHY outside the conversation: the conversation is what a checkpoint
+    /// saves, so a resumed attempt would carry an old copy of the file; the
+    /// caller reads it again for each attempt instead. The caller marks it
+    /// untrusted: it arrives with the repository, so it guides the worker
+    /// but never widens what the task may do.
+    pub fn with_project_instructions(mut self, guidance: ChatMessage) -> Self {
+        self.guidance = Some(guidance);
+        self
+    }
+
     /// Records the worker's spend in `meter` and keeps it within the task's
     /// budget less what `meter` reserved for sub-tasks; the same meter
     /// goes to the worker's `spawn_subtask` tool.
@@ -223,6 +238,9 @@ pub struct WorkerContext {
     pub(super) model_name: String,
     pub(super) system_prompt: String,
     pub(super) messages: Arc<[ChatMessage]>,
+    /// The project's instructions, sent after the task on every call and
+    /// never saved with the conversation.
+    pub(super) guidance: Option<ChatMessage>,
     pub(super) request_context: LlmRequestContext,
     pub(super) loop_config: ToolLoopConfig,
     pub(super) clock: Arc<dyn WorkerClock>,
@@ -259,7 +277,7 @@ impl WorkerContext {
             return Err(CodeWorkerBuildError::ZeroTokenBudget);
         }
 
-        let (messages, resumed) = match input.resume {
+        let (messages, guidance, resumed) = match input.resume {
             Some(checkpoint) => {
                 let mut messages = checkpoint.messages;
                 if input.after_stale_reads {
@@ -277,17 +295,21 @@ impl WorkerContext {
                     turns: checkpoint.turns,
                     tokens_spent: checkpoint.tokens_spent,
                 };
-                (messages, Some(resumed))
+                // WHY not budgeted again: the restored conversation already
+                // holds the files, and the guidance is capped far below the
+                // context limit by its loader.
+                (messages, input.guidance, Some(resumed))
             }
-            None => (
-                assemble_context(
+            None => {
+                let assembled = assemble_context(
                     &input.task,
                     input.repository.as_ref(),
                     input.code_map.as_deref(),
+                    input.guidance,
                 )
-                .await?,
-                None,
-            ),
+                .await?;
+                (assembled.messages, assembled.guidance, None)
+            }
         };
         let mut loop_config = ToolLoopConfig::new(MAX_TOOL_TURNS)
             .with_max_continuations(MAX_TOOL_TURN_CONTINUATIONS)
@@ -304,6 +326,7 @@ impl WorkerContext {
             model_name: input.model.model_name,
             system_prompt: input.model.system_prompt,
             messages: messages.into(),
+            guidance,
             request_context: LlmRequestContext {
                 purpose: "worker".into(),
                 context_window: input.model.context_window,
@@ -364,11 +387,19 @@ fn validate_task_shape(task: &Task) -> Result<(), CodeWorkerBuildError> {
     Ok(())
 }
 
+/// A fresh worker's opening conversation and the guidance that goes with
+/// it.
+struct AssembledContext {
+    messages: Vec<ChatMessage>,
+    guidance: Option<ChatMessage>,
+}
+
 async fn assemble_context(
     task: &Task,
     repo: &dyn Repository,
     code_map: Option<&str>,
-) -> Result<Vec<ChatMessage>, CodeWorkerBuildError> {
+    guidance: Option<ChatMessage>,
+) -> Result<AssembledContext, CodeWorkerBuildError> {
     let mut messages = vec![ChatMessage::user_instruction(
         task_instruction(task),
         "worker_task_description",
@@ -454,6 +485,24 @@ async fn assemble_context(
         ));
     }
 
+    // WHY after the files and before the code map: the files are the task's
+    // own input and fail it when they do not fit; the guidance is the
+    // project's conventions, worth more than the map, and like the map it
+    // must never cost the task.
+    let guidance = guidance.map(|guidance| {
+        if total_context_bytes.saturating_add(guidance.content.len()) > MAX_CONTEXT_TOTAL_BYTES {
+            let source = guidance.source.unwrap_or_default();
+            ChatMessage::untrusted_user(
+                "project instructions omitted: the task's files already fill the worker's \
+                 context limit",
+                source,
+            )
+        } else {
+            total_context_bytes += guidance.content.len();
+            guidance
+        }
+    });
+
     if let Some(code_map) = code_map.filter(|_| task.tool_permissions.read) {
         // WHY omitted rather than failed: the map is a hint derived from files
         // the worker can read itself, so it must never cost the task.
@@ -467,7 +516,7 @@ async fn assemble_context(
         messages.push(ChatMessage::untrusted_user(content, "worker_code_map"));
     }
 
-    Ok(messages)
+    Ok(AssembledContext { messages, guidance })
 }
 
 fn is_directory_scope(id: &str) -> bool {

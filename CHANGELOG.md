@@ -234,6 +234,12 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Task workers receive the project's `AGENTS.md`** (I-018 S1;
+  [worker agent](docs/agents/worker-agent.md#boundaries)): under `kotelid` with an on-disk task
+  repository, every code worker of a delegated task gets that directory's `AGENTS.md` through the
+  chat turn's loader (untrusted data, at most 32 KiB, no links), after the task on every model
+  call. It is never saved in a worker checkpoint, so a resumed or retried attempt reads the file
+  again; when the task's files already fill the worker's context limit, a note replaces it.
 - **Turns receive the project's `AGENTS.md`** (I-016 S5;
   [project instructions](docs/agents/conversational-agent.md#project-instructions)): a daemon turn
   sends the `AGENTS.md` at the project root, the file other agent harnesses read, ahead of the

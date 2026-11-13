@@ -98,7 +98,8 @@ impl AgentBehavior for CodeWorkerAgent {
         };
 
         let chat_backend =
-            SamplingWorkerBackend::new(self.context.backend.clone(), task.budget.max_tokens);
+            SamplingWorkerBackend::new(self.context.backend.clone(), task.budget.max_tokens)
+                .with_guidance(self.context.guidance.clone());
         let mut tracker = ChangeTracker::new(self.context.repository.clone(), &snapshot);
         if let Some(resumed) = &self.context.resumed {
             tracker.restore(&resumed.changes);
