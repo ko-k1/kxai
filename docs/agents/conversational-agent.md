@@ -51,8 +51,8 @@ transcript a client stores and sends back never holds it, and an edit of the
 file applies from the next turn. A turn rooted in a subdirectory gets the
 project root's file. A delegated task's code workers get the task
 repository's file through the same loader
-([worker agent](worker-agent.md#boundaries)); the independent reviewer does
-not yet. `/init` writes a short
+([worker agent](worker-agent.md#boundaries)), and so does the independent
+reviewer of their change. `/init` writes a short
 starting `AGENTS.md` when the project has none (I-016 S5).
 
 ## Tool availability and authorization

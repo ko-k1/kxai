@@ -28,6 +28,12 @@ None.
 
 ### I-018 Task workers follow the project's AGENTS.md (active)
 
+#### T-119: I-018 S2 — the independent reviewer receives the project's `AGENTS.md`
+- **Status**: ✅ done | **Priority**: high | **Area**: application/docs
+- **Desc**: `ReviewingPipeline::with_project_instructions` sends the reviewer the task repository's `AGENTS.md` after the change it reviews, through the shared loader, read for each review; the daemon turns it on for an on-disk task repository. Verdicts and the system prompt are unchanged.
+- **Acceptance passed** (2026-11-13): a reviewer test, seen failing first against a no-op builder (`left: 1, right: 2` messages), shows the guidance after `change_review`, untrusted, and read again for the next review; a second shows a project without the file sends only the change.
+  Live on a scratch daemon and home against the stub model: `ask --yes "TARGETS: src/auth/session.rs"` (high risk, so reviewed) merged with `Review` passed, and the stub logged `review request: 3 messages, guidance at [2]: 'Write in British English.\n'` (system, change, guidance); after `AGENTS.md` was removed, the same delegation merged with `review request: 2 messages, guidance at []`. Full gate passed (12 steps); Clippy on Rust 1.100.0 passed.
+
 #### T-118: I-018 S1 — code workers receive the project's `AGENTS.md`
 - **Status**: ✅ done | **Priority**: high | **Area**: agents/application/docs
 - **Desc**: one loader (`crates/application/src/project_instructions.rs`) for chat turns and workers; `CodeWorkerInput::with_project_instructions` sends the guidance after the task on every model call, outside the conversation a checkpoint saves; on a fresh attempt it counts toward the 4 MiB context total after the files, replaced by a note when they fill it; `ApplicationBehaviorFactory::with_project_instructions` reads the file for every attempt, and the daemon turns it on for an on-disk task repository. Not built: the independent reviewer (S2).

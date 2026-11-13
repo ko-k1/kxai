@@ -93,7 +93,8 @@ concrete adapters stay outside `koteli-agents`.
   attempt it counts toward the 4 MiB total after the files and before the
   code map, and is replaced by a note when the files already fill it. It
   grants nothing: the task's capabilities stay as they were. The independent
-  reviewer does not receive it yet (I-018 S2).
+  reviewer receives the same file after the change it reviews
+  ([AO7a](../core/adaptive-orchestration.md#what-exists-today), I-018 S2).
 - Worker write isolation is real, but stable snapshot reads are still partial:
   reads not already in the overlay fall through to the live base repository.
   Original content hashes prevent a later commit from silently overwriting a

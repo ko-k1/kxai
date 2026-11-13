@@ -234,6 +234,11 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **The independent reviewer receives the project's `AGENTS.md`** (I-018 S2;
+  [AO7a](docs/core/adaptive-orchestration.md#what-exists-today)): under `kotelid` with an on-disk
+  task repository, a review's request carries that directory's `AGENTS.md` after the change, as
+  untrusted data through the same loader, read anew for each review. Verdicts still rate only the
+  acceptance criteria and specialist checks.
 - **Task workers receive the project's `AGENTS.md`** (I-018 S1;
   [worker agent](docs/agents/worker-agent.md#boundaries)): under `kotelid` with an on-disk task
   repository, every code worker of a delegated task gets that directory's `AGENTS.md` through the

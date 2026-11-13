@@ -700,7 +700,11 @@ against the stub model, and `koteli-cli task stats` counts them.
   high-risk change, or an elevated-risk change whose brief states
   acceptance criteria (I-011; `reviewer::reviews`), `ReviewingPipeline` asks the task profile's model, in a
   context of its own (the task's words, numbered criteria, constraints, and
-  each changed file after and before; never the implementer's reasoning),
+  each changed file after and before, then, under `kotelid` with an on-disk
+  task repository, that directory's `AGENTS.md` read for each review as
+  untrusted data through the
+  [chat turn's loader](../agents/conversational-agent.md#project-instructions)
+  (I-018 S2); never the implementer's reasoning),
   to rate each criterion `met`, `unmet`, or `unclear` as JSON
   (`koteli_core::review`). An `unmet` that quotes no line of the changed
   file it names counts as unclear; a grounded one fails the `Review` check
