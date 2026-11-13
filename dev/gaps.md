@@ -198,7 +198,7 @@ Pages: [Workflow](../docs/core/workflow.md)
 | Validation pipeline | 🟢 Done | `CommandValidationPipeline` materializes the exact proposal and runs UTF-8, Cargo check, Clippy, source policy, tests, and an explicit limited semantic policy. `BaselineValidationPipeline` truthfully reports unavailable commands as skipped. |
 | Commit proposal + merge | 🟡 Partial | `WorkflowDriver` validates and commits a task's change, and the runtime publishes `CommitAccepted`. `ChangeProposed` and `CommitRejected` are declared but never published. A change that conflicts is rejected; nothing resolves a merge conflict. |
 | Rollback | 🟢 Done | A commit that fails part-way restores every file it changed, and `Repository::rollback` restores a snapshot's scope ([repository model](../docs/core/repository-model.md#snapshot-and-rollback)). The task workflow never rolls back a merged commit, and `RollbackInitiated` is declared but never published. |
-| Container sandbox | 🟡 Partial | The `bash` tool can run in an OCI container (`[agent_shell].mode = "oci"`, see `docs/core/security-model.md`); repositories and validation do not. |
+| Container sandbox | 🟡 Partial | The `bash` tool can run in an OCI container (`[agent_shell].mode = "oci"`, see `docs/core/security-model.md`); repositories and validation do not ([validation in a container](../docs/core/security-model.md#validation-in-a-container-design), proposed). |
 
 ## Scheduler
 
@@ -271,7 +271,7 @@ Pages: [Security model](../docs/core/security-model.md)
 |-----------|--------|---------|
 | Tool permissions (read/write) | 🟢 Done | `ToolPermissions` on `Task`, enforced by application-owned capability wrapping, permission-specific worker context/tools, and repository checks. |
 | Sandbox isolation (temp dir) | 🟡 Partial | Workers use an in-memory write overlay with file/capability scope enforcement; this is not OS-, temp-directory-, worktree-, or container-level isolation. |
-| Sandbox (container) | 🟡 Partial | OCI isolation covers `bash` only (`[agent_shell].mode = "oci"`). |
+| Sandbox (container) | 🟡 Partial | OCI isolation covers `bash` only (`[agent_shell].mode = "oci"`); validation still runs cargo on the host ([design](../docs/core/security-model.md#validation-in-a-container-design), proposed). |
 | Sandbox (Firecracker microVM) | ⚪ Design | Not implemented. |
 | Capability-based agent permissions | 🟢 Done | `CapabilityEnforcer` wraps worker overlays, denies empty grants by default, and checks proposal actions according to task file scopes. |
 | Signed capability grants | ⚪ Design | Not implemented. |
