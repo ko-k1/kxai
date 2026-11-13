@@ -273,8 +273,13 @@ scenario starts once the cap is spent. The run prints:
 
 The scorecard names the profile, provider, and model, never the key. The
 test asserts only what holds whatever the model answers: every task ended,
-no tokens went unpriced, a worker call was recorded, and the spend stayed
-within the cap plus one dearest attempt per task.
+no tokens went unpriced, each run's cost equals what `task stats` reads from
+its task records, the run recorded a model call, and the spend stayed within
+the cap plus one dearest attempt per task. A provider outage makes the
+delegation submit a fresh top-level task that resumes the failed one; the
+row counts these as outage resumes and its cost includes every one of them.
+Quality met is the scripted scenario's check of exact file contents, so a
+real model rarely meets it; it is reported, not asserted.
 
 ## Statistics over recorded tasks (design)
 

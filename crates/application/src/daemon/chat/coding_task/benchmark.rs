@@ -720,8 +720,13 @@ struct Run {
     text: String,
     /// The task tree's worker tasks: the root's children, or the root.
     worker_tasks: usize,
+    /// The last top-level task's id: the one the report is about.
+    root_id: String,
+    /// Top-level tasks the delegation submitted again after a provider
+    /// outage, each a fresh task that resumes the one before.
+    resumes: usize,
     replans: usize,
-    /// Every attempt's usage under the root task.
+    /// Every attempt's usage under every top-level task.
     spent: Vec<AttemptUsage>,
     /// Tasks not in a final state when the delegation returned.
     unfinished: usize,
@@ -891,7 +896,16 @@ async fn harness(scenario: &Scenario, models: &Models) -> Run {
 
     let snapshot = handle.snapshot().await.unwrap();
     let tasks: Vec<&Task> = snapshot.tasks().values().collect();
-    let root_task = tasks.iter().find(|task| task.parent.is_none()).unwrap();
+    // WHY every root: after a provider outage the delegation submits a
+    // fresh top-level task that resumes the failed one; the last is the
+    // one its report is about, and every one of them spent.
+    let mut roots: Vec<&Task> = tasks
+        .iter()
+        .filter(|task| task.parent.is_none())
+        .copied()
+        .collect();
+    roots.sort_by_key(|task| task.created_at);
+    let root_task = *roots.last().unwrap();
     let children: Vec<&Task> = tasks
         .iter()
         .filter(|task| task.parent == Some(root_task.id))
@@ -914,7 +928,10 @@ async fn harness(scenario: &Scenario, models: &Models) -> Run {
         })
         .count();
     let worker_tasks = children.len().max(1);
-    let spent = snapshot.spent_under(root_task.id);
+    let spent = roots
+        .iter()
+        .flat_map(|root| snapshot.spent_under(root.id))
+        .collect();
     let unfinished = tasks
         .iter()
         .filter(|task| !task.state.is_terminal())
@@ -960,6 +977,8 @@ async fn harness(scenario: &Scenario, models: &Models) -> Run {
         merged,
         text,
         worker_tasks,
+        root_id: root_task.id.to_string(),
+        resumes: roots.len() - 1,
         replans,
         spent,
         unfinished,

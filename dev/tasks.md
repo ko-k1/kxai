@@ -18,10 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-128: I-024 S2 — the orchestration benchmark's task set 1 runs against a real model
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: application/docs
-- **Desc**: an ignored test, `orchestration_benchmark_live`, runs the offline scenarios with no planted defect through the benchmark harness on the model of a `~/.koteli` profile, under a required dollar cap split into per-task `budget-usd` shares. It prints a scorecard row per run and each scenario's spread, and refuses with the reason when there is no profile, key, price, or budget. Plan: [.agents/plans/2026-11-13-real-model-benchmark-runner.md](../.agents/plans/2026-11-13-real-model-benchmark-runner.md).
-- **Acceptance**: unit tests seen failing first (refusals, the cap's split and stop, the scorecard's fields with no key); the live refusal shown against `~/.koteli`; one live run on the configured model under a budget the user sets; the full gate.
+None.
 
 ## Backlog
 
@@ -30,6 +27,16 @@ None.
 ## Completed
 
 ### I-024 The orchestration benchmark runs against a real model (active)
+
+#### T-128: I-024 S2 — the orchestration benchmark's task set 1 runs against a real model
+- **Status**: ✅ done | **Priority**: high | **Area**: application/docs
+- **Desc**: an ignored test, `orchestration_benchmark_live`, runs the offline scenarios with no planted defect through the benchmark harness on the model of a `~/.koteli` profile, under a required dollar cap split into per-task `budget-usd` shares. It prints a scorecard row per run and each scenario's spread, and refuses with the reason when there is no profile, key, price, or budget. Plan: [.agents/plans/2026-11-13-real-model-benchmark-runner.md](../.agents/plans/2026-11-13-real-model-benchmark-runner.md).
+- **Acceptance passed** (2026-11-13):
+  - 12 unit tests seen failing first at `todo!()`, then passing; the offline benchmark unchanged and passing.
+  - Live refusal against `~/.koteli` before it had prices: `the live benchmark refused: no [prices.models."ministral-3b-2512"] in ~/.koteli/koteli.toml for profile `build`: without a price no budget can be enforced`.
+  - The user priced the model at $0.04/$0.04 per million tokens and set a $0.10 cap. The first live run showed a harness defect: after a provider outage the delegation submits a fresh top-level task, and the harness read only one root (25 top-level tasks for 18 runs; rows summed $0.0038 against `task stats`' $0.0050). The harness now sums every root, counts outage resumes, and asserts each row's cost equals `task stats`'. The second run showed a wrong invariant: a split task whose steps all failed on an outage records no worker call, so the check is now run-wide.
+  - Third live run on `build` (mistral, ministral-3b-2512): `runs 18 of 18 · spent $0.005040 of $0.085000`, `test result: ok. 1 passed`. Merged 14 of 18; 11 attempts failed on the provider; no key in any log. All three runs spent about $0.013.
+  - Full gate passed; Clippy on Rust 1.100.0 passed for koteli-application.
 
 #### T-127: I-024 S1 — design running the orchestration benchmark against a real model
 - **Status**: ✅ done | **Priority**: high | **Area**: docs

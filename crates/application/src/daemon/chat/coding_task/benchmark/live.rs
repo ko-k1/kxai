@@ -270,11 +270,16 @@ struct LiveRow {
     verification: String,
     retries: usize,
     replans: usize,
+    /// Fresh top-level tasks submitted after a provider outage.
+    resumes: usize,
     /// The workers' model calls, from the task records.
     worker_calls: u64,
     gateway_calls: usize,
     reviews: usize,
     cost: Cost,
+    /// What `task stats` says the run's tasks cost: every attempt's usage
+    /// summed, so it equals `cost` unless a task's spend was left out.
+    recorded_micro_usd: u64,
     /// The dearest single attempt: at most what one task can overrun its
     /// share by, since the budget lets the call that passes it finish.
     dearest_attempt_micro_usd: u64,
@@ -295,7 +300,7 @@ impl LiveRow {
 fn live_row(scenario: &Scenario, repeat: usize, run: &Run, prices: &PriceTable) -> LiveRow {
     // WHY the children: a split task's attempts are its sub-tasks'; an
     // unsplit root is its own worker.
-    let root = run.summaries.iter().find(|task| task.parent_id.is_none());
+    let root = run.summaries.iter().find(|task| task.id == run.root_id);
     let children: Vec<&TaskSummary> = run
         .summaries
         .iter()
@@ -325,6 +330,7 @@ fn live_row(scenario: &Scenario, repeat: usize, run: &Run, prices: &PriceTable) 
         verification: verification_of(text),
         retries: attempts.saturating_sub(run.worker_tasks),
         replans: run.replans,
+        resumes: run.resumes,
         worker_calls: run
             .spent
             .iter()
@@ -341,6 +347,7 @@ fn live_row(scenario: &Scenario, repeat: usize, run: &Run, prices: &PriceTable) 
             .filter(|usage| usage.review_call.is_some() || usage.review_tokens > 0)
             .count(),
         cost: run.cost(prices),
+        recorded_micro_usd: TaskStats::from_tasks(&run.summaries).cost.micro_usd,
         dearest_attempt_micro_usd: run
             .spent
             .iter()
@@ -435,6 +442,7 @@ fn scorecard(
             "verification": row.verification,
             "retries": row.retries,
             "replans": row.replans,
+            "provider_resumes": row.resumes,
             "model_calls": {
                 "worker": row.worker_calls,
                 "gateway": row.gateway_calls,
@@ -471,7 +479,7 @@ fn task_set() -> Vec<Scenario> {
 
 fn print_row(row: &LiveRow) {
     println!(
-        "| {} | {} | {} | {} | {} | {} | {} | {}/{}/{} | {} | {} | {} |",
+        "| {} | {} | {} | {} | {} | {} | {} | {} | {}/{}/{} | {} | {} | {} |",
         row.scenario,
         row.repeat,
         if row.merged { "merged" } else { "not merged" },
@@ -479,6 +487,7 @@ fn print_row(row: &LiveRow) {
         row.verification,
         row.retries,
         row.replans,
+        row.resumes,
         row.worker_calls,
         row.reviews,
         row.gateway_calls,
@@ -555,9 +564,9 @@ async fn orchestration_benchmark_live() {
     );
     println!(
         "\n| scenario | repeat | outcome | mode | verification | retries | re-plans | \
-         calls w/r/g | cost | quality met | ms |"
+         outage resumes | calls w/r/g | cost | quality met | ms |"
     );
-    println!("|---|---|---|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|---|");
     let mut ledger = Ledger {
         cap_micro_usd: cap,
         spent_micro_usd: 0,
@@ -609,12 +618,21 @@ async fn orchestration_benchmark_live() {
             "{}: tokens no price covers: {row:?}",
             row.scenario
         );
-        assert!(
-            row.worker_calls > 0,
-            "{}: no model call recorded: {row:?}",
+        // WHY exact: `cost` sums the usage of every task the harness found;
+        // `task stats` costs the same records its own way, so a task the
+        // harness left out shows here.
+        assert_eq!(
+            row.cost.micro_usd, row.recorded_micro_usd,
+            "{}: the row's cost is not what the task records say: {row:?}",
             row.scenario
         );
     }
+    // WHY the run, not each row: a split task whose steps all fail on a
+    // provider outage records no worker call, and split tasks are not resumed.
+    assert!(
+        rows.iter().map(LiveRow::model_calls).sum::<u64>() > 0,
+        "no model call was recorded in the whole run"
+    );
     assert!(
         cap_held(cap, &rows),
         "spent {} over the cap {} beyond one attempt a task",
@@ -872,10 +890,12 @@ mod tests {
             worker_calls: 3,
             gateway_calls: 1,
             reviews: 1,
+            resumes: 0,
             cost: Cost {
                 micro_usd,
                 unpriced_tokens: 0,
             },
+            recorded_micro_usd: micro_usd,
             dearest_attempt_micro_usd: micro_usd / 2,
             tasks: 1,
             unfinished: 0,
@@ -954,6 +974,7 @@ mod tests {
             "verification",
             "retries",
             "replans",
+            "provider_resumes",
             "model_calls",
             "cost_usd",
             "unpriced_tokens",

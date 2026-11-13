@@ -1,6 +1,6 @@
 # I-024 S2 — the orchestration benchmark runs against a real model
 
-Status: in progress — 2026-11-13
+Status: complete — 2026-11-13
 
 ## Goal
 
@@ -56,3 +56,4 @@ None on the ask-first list: no dependency, persisted format, public API, or file
 ## Progress log
 
 - 2026-11-13 — P24 and P25 approved and applied (#262). Found: `~/.koteli/koteli.toml` has no `[prices]`, so the run refuses until the model is priced; `MISTRAL_API_KEY` is only in `~/.koteli/.env`, so the test loads it as the daemon does. Profile backends are built inside `BackendRegistry` and cannot be wrapped, so model calls by role come from the task records (`AttemptUsage`).
+- 2026-11-13 — Built and verified. Unit tests seen failing first. Live run 1 found that outage resumes add top-level tasks the harness missed (fixed: every root summed, resumes counted, the cost checked against `task stats`). Run 2 found that the per-row worker-call check was wrong for an all-outage split (made run-wide). Run 3 passed: 18 of 18, $0.005040 of $0.085. Total spend about $0.013. Next: S3 (task set 2 on a real repository).
