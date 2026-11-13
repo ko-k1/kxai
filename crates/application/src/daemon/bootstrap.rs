@@ -477,7 +477,7 @@ pub async fn bootstrap_daemon_runtime(
         },
     );
     reviewing.install(behaviors.clone(), behaviors.reviews(), behaviors.disputes());
-    let workspaces = WorkspaceService::new(repository);
+    let workspaces = WorkspaceService::new(repository).with_audit(event_bus.clone());
 
     let mut runtime = Runtime::new(event_bus.clone(), scheduler, workflow, behaviors.clone())
         .with_spawn_limits(config.spawn_limits)

@@ -548,7 +548,10 @@ default), and live clients see it as it happens.
   `RepoError::PathRefused`), or a daemon turn's `bash` given a `workdir` that is
   invalid or leaves the workspace, also through a link, with the path as
   given as the subject, action `read`, `write`, or `run`, and the path
-  policy's reason. Human decisions: a destructive chat tool's confirmation, answered or left
+  policy's reason; and, since I-020 S1, the same file-tool refusals
+  (`capability`, `project_path`) in a workspace a daemon client opens with
+  `workspace.open` and drives with `workspace.call`, with the task and the
+  agent the workspace was opened for. Human decisions: a destructive chat tool's confirmation, answered or left
   unanswered until it expired or the turn stopped (`confirmation`, `by:
   unanswered`); a turn started with destructive tools allowed (`ask --yes`,
   `chat --allow-destructive`), recorded once as `pre_allow`; a controlled
@@ -558,8 +561,7 @@ default), and live clients see it as it happens.
   already journaled), `glob` filtering, a command tool call that is
   malformed (a parameter missing or not a string), a valid path that does
   not exist or is too large, the repository's own internal path
-  resolutions, a task worker's file-tool refusals (its tools have no
-  recorder; they stay in its tool results), and the paths of tools that take patterns
+  resolutions, and the paths of tools that take patterns
   rather than a path (`search_files`, `grep_code`). A command
   that runs and fails is output, not a refusal; in OCI mode the container,
   not a shell policy, bounds the command, so only a workdir is refused there.

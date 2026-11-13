@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-020 Refusals in a client's workspace reach the audit trail (active)
+
+#### T-123: I-020 S1 — `workspace.*` file-tool refusals are recorded
+- **Status**: ✅ done | **Priority**: high | **Area**: application/docs
+- **Desc**: `WorkspaceService::with_audit(bus)`, wired with the daemon's event bus in `bootstrap.rs`: each workspace opened for a task gives its `CapabilityEnforcer` and its file tools (`code_repository_tools_recorded`) a `DecisionRecorder` for the task and agent, so out-of-scope writes (`capability`) and non-project paths (`project_path`) are recorded as an in-process worker's are. The security model's lists and the Audit trail gaps row corrected: task workers already recorded; the workspace RPC did not.
+- **Acceptance passed** (2026-11-13): two tests in `crates/application/src/workspace.rs`: a refused `write_file` outside `src/` and a `read_file("../secret")` give `capability` and `project_path` denials with the task and agent (seen failing with `with_audit` a no-op: `left: []`), and an allowed write and commit record nothing (seen failing against a version that records every call). Live on a scratch daemon and home with the stub model: after a delegated task merged, a raw TCP client authenticated, opened a workspace on it, and got `path 'Cargo.toml' is not in the writable scope of this task`, `path traversal is not allowed`, and a successful read; `koteli-cli audit` then listed `denied capability by policy: write Cargo.toml` and `denied project_path by policy: read ../secret`, each with the task and agent, and nothing for the read.
+
 ### I-019 Validation runs in the container when chosen (closed 2026-11-13, feedback: confirm recommendation after S1, closed by the user)
 
 #### T-122: I-019 S3 — `check_change` builds in the container when chosen
