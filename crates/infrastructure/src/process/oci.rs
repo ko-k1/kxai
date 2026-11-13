@@ -1,4 +1,4 @@
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -55,6 +55,28 @@ pub struct OciSandboxRunner {
     pid_limit: u32,
 }
 
+/// One more host directory a build container sees.
+#[derive(Debug, Clone)]
+pub struct ContainerMount {
+    pub source: PathBuf,
+    /// Absolute path inside the container.
+    pub target: String,
+    pub read_only: bool,
+}
+
+/// What a build container gets beyond the sandbox every container gets: the
+/// directories and variables cargo needs, and the host user to run as.
+#[derive(Debug, Clone, Default)]
+pub struct BuildContainer {
+    pub mounts: Vec<ContainerMount>,
+    /// The container's only variables besides the image's own; nothing of
+    /// the host environment is passed.
+    pub env: Vec<(String, String)>,
+    /// `uid:gid` to run as, so files written into host directories stay the
+    /// host user's.
+    pub user: Option<String>,
+}
+
 impl OciSandboxRunner {
     /// Resolve a configured runtime and verify that the selected image is
     /// already present locally. No pull is attempted.
@@ -98,6 +120,17 @@ impl OciSandboxRunner {
         })
     }
 
+    /// A runner that starts `executable` as its runtime, for tests that
+    /// stand in a fake runtime recording what it is asked to run.
+    #[cfg(test)]
+    pub(crate) fn with_executable(executable: impl Into<String>, image: impl Into<String>) -> Self {
+        Self {
+            executable: executable.into(),
+            image: image.into(),
+            pid_limit: default_pid_limit(),
+        }
+    }
+
     pub async fn run(
         &self,
         materialization: &Path,
@@ -110,6 +143,7 @@ impl OciSandboxRunner {
             &shell_command(command),
             workdir,
             timeout,
+            None,
             None,
         )
         .await
@@ -130,6 +164,7 @@ impl OciSandboxRunner {
             workdir,
             timeout,
             Some(sink),
+            None,
         )
         .await
     }
@@ -146,7 +181,21 @@ impl OciSandboxRunner {
         let command: Vec<String> = std::iter::once(program.to_owned())
             .chain(args.iter().cloned())
             .collect();
-        self.run_in_container(materialization, &command, workdir, timeout, None)
+        self.run_in_container(materialization, &command, workdir, timeout, None, None)
+            .await
+    }
+
+    /// Run `command` as argv in a build container: the sandbox's
+    /// restrictions, `workspace` at `/workspace`, and `build`'s mounts,
+    /// variables, and user. The image is never pulled.
+    pub async fn run_build(
+        &self,
+        workspace: &Path,
+        command: &[String],
+        build: &BuildContainer,
+        timeout: Duration,
+    ) -> Result<ProcessOutput, ProcessError> {
+        self.run_in_container(workspace, command, None, timeout, None, Some(build))
             .await
     }
 
@@ -157,13 +206,18 @@ impl OciSandboxRunner {
         workdir: Option<&Path>,
         timeout: Duration,
         sink: Option<&dyn ToolOutputSink>,
+        build: Option<&BuildContainer>,
     ) -> Result<ProcessOutput, ProcessError> {
         let materialization = materialization
             .canonicalize()
             .map_err(|error| ProcessError::Io(error.to_string()))?;
         let workdir = container_workdir(workdir)?;
         let name = format!("koteli-{}", uuid::Uuid::now_v7());
-        let arguments = self.arguments(&name, &materialization, &workdir, command);
+        let build = match build {
+            Some(build) => Some(canonical_build(build)?),
+            None => None,
+        };
+        let arguments = self.arguments(&name, &materialization, &workdir, command, build.as_ref());
         let mut cleanup = ContainerCleanup::new(self.executable.clone(), name);
         let mut process = Command::new(&self.executable);
         process.args(arguments);
@@ -194,8 +248,9 @@ impl OciSandboxRunner {
         materialization: &Path,
         workdir: &str,
         command: &[String],
+        build: Option<&BuildContainer>,
     ) -> Vec<String> {
-        let mut arguments = vec![
+        let mut arguments: Vec<String> = vec![
             "run".into(),
             "--name".into(),
             name.into(),
@@ -218,13 +273,80 @@ impl OciSandboxRunner {
             ),
             "--workdir".into(),
             workdir.into(),
-            self.image.clone(),
         ];
+        if let Some(build) = build {
+            arguments.extend(self.build_arguments(build));
+        }
+        arguments.push(self.image.clone());
         // WHY after the image: everything after it is the container's
         // command, which no runtime option can reinterpret.
         arguments.extend(command.iter().cloned());
         arguments
     }
+
+    fn build_arguments(&self, build: &BuildContainer) -> Vec<String> {
+        // WHY never pull: `run` pulls a missing image by default, and
+        // koteli only runs images the user already has.
+        let mut arguments = vec!["--pull".to_owned(), "never".to_owned()];
+        if let Some(user) = &build.user {
+            arguments.extend(["--user".to_owned(), user.clone()]);
+            // WHY: rootless Podman maps the container's users onto
+            // subordinate ids; `keep-id` makes the given uid the host user's.
+            if is_podman(&self.executable) {
+                arguments.push("--userns=keep-id".to_owned());
+            }
+        }
+        for mount in &build.mounts {
+            let mut spec = format!(
+                "type=bind,src={},dst={}",
+                mount.source.display(),
+                mount.target
+            );
+            spec.push_str(if mount.read_only { ",ro" } else { ",rw" });
+            arguments.extend(["--mount".to_owned(), spec]);
+        }
+        for (name, value) in &build.env {
+            arguments.extend(["--env".to_owned(), format!("{name}={value}")]);
+        }
+        arguments
+    }
+}
+
+fn is_podman(executable: &str) -> bool {
+    Path::new(executable)
+        .file_stem()
+        .is_some_and(|stem| stem == "podman")
+}
+
+/// `build` with every mount source canonical, refusing one the runtime's
+/// `--mount` syntax would misread or that is not an absolute target.
+fn canonical_build(build: &BuildContainer) -> Result<BuildContainer, ProcessError> {
+    let mut mounts = Vec::with_capacity(build.mounts.len());
+    for mount in &build.mounts {
+        let source = mount
+            .source
+            .canonicalize()
+            .map_err(|error| ProcessError::Io(format!("{}: {error}", mount.source.display())))?;
+        // INVARIANT: a comma would end the `src=` field and start a mount
+        // option of the path's choosing.
+        let rendered = source.to_string_lossy();
+        if rendered.contains(',') || mount.target.contains(',') || !mount.target.starts_with('/') {
+            return Err(ProcessError::UnsafeArgument(format!(
+                "{} -> {}",
+                rendered, mount.target
+            )));
+        }
+        mounts.push(ContainerMount {
+            source,
+            target: mount.target.clone(),
+            read_only: mount.read_only,
+        });
+    }
+    Ok(BuildContainer {
+        mounts,
+        env: build.env.clone(),
+        user: build.user.clone(),
+    })
 }
 
 /// The container command that runs `command` in the image's shell.
@@ -318,6 +440,7 @@ mod tests {
             Path::new("/materialized"),
             "/workspace/src",
             &shell_command("pwd"),
+            None,
         );
         let rendered = args.join(" ");
 
@@ -352,7 +475,7 @@ mod tests {
             "convert.py".into(),
             "$(touch pwned) 12kg".into(),
         ];
-        let args = runner.arguments("koteli-test", Path::new("/m"), "/workspace", &command);
+        let args = runner.arguments("koteli-test", Path::new("/m"), "/workspace", &command, None);
 
         let image = args
             .iter()
@@ -361,6 +484,98 @@ mod tests {
         assert_eq!(&args[image + 1..], &command);
         assert!(!args.iter().any(|arg| arg == "/bin/sh"), "{args:?}");
         assert!(args[..image].iter().any(|arg| arg == "--network"));
+    }
+
+    fn build() -> BuildContainer {
+        BuildContainer {
+            mounts: vec![
+                ContainerMount {
+                    source: "/slot/target".into(),
+                    target: "/target".into(),
+                    read_only: false,
+                },
+                ContainerMount {
+                    source: "/slot/cargo-home".into(),
+                    target: "/cargo-home".into(),
+                    read_only: true,
+                },
+            ],
+            env: vec![("CARGO_NET_OFFLINE".into(), "true".into())],
+            user: Some("1000:1000".into()),
+        }
+    }
+
+    #[test]
+    fn a_build_container_keeps_the_sandbox_and_adds_its_mounts_before_the_image() {
+        let runner = OciSandboxRunner::with_executable("docker", "local/rust:test");
+        let command = ["cargo".to_owned(), "check".into()];
+        let args = runner.arguments(
+            "koteli-test",
+            Path::new("/slot/checkout"),
+            "/workspace",
+            &command,
+            Some(&build()),
+        );
+        let image = args
+            .iter()
+            .position(|arg| arg == "local/rust:test")
+            .unwrap();
+        let before = args[..image].join(" ");
+
+        for required in [
+            "--network none",
+            "--read-only",
+            "--cap-drop ALL",
+            "--pull never",
+            "--user 1000:1000",
+            "type=bind,src=/slot/checkout,dst=/workspace,rw",
+            "type=bind,src=/slot/target,dst=/target,rw",
+            "type=bind,src=/slot/cargo-home,dst=/cargo-home,ro",
+            "--env CARGO_NET_OFFLINE=true",
+        ] {
+            assert!(before.contains(required), "missing {required}: {before}");
+        }
+        assert_eq!(&args[image + 1..], &command);
+        assert!(!before.contains("keep-id"), "{before}");
+    }
+
+    #[test]
+    fn podman_keeps_the_host_user_for_a_build_container() {
+        let runner = OciSandboxRunner::with_executable("/usr/bin/podman", "local/rust:test");
+        let args = runner.arguments(
+            "koteli-test",
+            Path::new("/m"),
+            "/workspace",
+            &["cargo".to_owned()],
+            Some(&build()),
+        );
+        assert!(args.iter().any(|arg| arg == "--userns=keep-id"), "{args:?}");
+    }
+
+    #[test]
+    fn a_mount_the_mount_syntax_would_misread_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let comma = dir.path().join("a,ro=false");
+        std::fs::create_dir(&comma).unwrap();
+        let mut unsafe_build = build();
+        unsafe_build.mounts = vec![ContainerMount {
+            source: comma,
+            target: "/target".into(),
+            read_only: true,
+        }];
+        assert!(matches!(
+            canonical_build(&unsafe_build),
+            Err(ProcessError::UnsafeArgument(_))
+        ));
+        unsafe_build.mounts = vec![ContainerMount {
+            source: dir.path().into(),
+            target: "relative".into(),
+            read_only: true,
+        }];
+        assert!(matches!(
+            canonical_build(&unsafe_build),
+            Err(ProcessError::UnsafeArgument(_))
+        ));
     }
 
     #[test]

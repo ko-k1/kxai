@@ -14,7 +14,10 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::time::MissedTickBehavior;
 
-pub use oci::{AgentSandboxConfig, AgentShellConfig, AgentShellMode, OciRuntime, OciSandboxRunner};
+pub use oci::{
+    AgentSandboxConfig, AgentShellConfig, AgentShellMode, BuildContainer, ContainerMount,
+    OciRuntime, OciSandboxRunner,
+};
 
 use crate::project_path::{ProjectPathError, ProjectPathResolver};
 
