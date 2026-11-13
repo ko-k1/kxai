@@ -348,3 +348,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-13 | task | proposed I-021 (plans survive a restart) after ranking; no Design/NYD actionable, needed-dependency override for S6 evidence | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-13 | task | I-021 S1: task plans saved in task records and restored at start; unit tests seen failing, live restart check, gate passed | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-13 | task | closed I-021 on the user's word | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-13 | curate | curation: L3 promotion suggested again but stays in Learned (P5 rejected: no scoped owner); no other suggestions; no new proposals | used: - | helped: - | misled: - | changed: -
