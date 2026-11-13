@@ -191,6 +191,7 @@ auto_compact_threshold = 80
 # cache = true                # keep a warm build directory per project
 # cold_timeout_secs = 900     # limit per check for that directory's first build
 # idle_slot_days = 14         # delete slots unused this long at start; 0 keeps them
+# sandbox = "host"            # or "oci": cargo checks in the [agent_sandbox] container
 
 # How long the durable event journal keeps events.
 # [events]
@@ -255,7 +256,12 @@ check until that directory has finished one build; after that the normal
 120 s limit applies. `idle_slot_days` (default 14) deletes, when the daemon
 starts, every project's slot unused for that many days (`0` keeps them all);
 a deleted slot costs its project one cold build. Daemons started by tests
-never get a slot.
+never get a slot. `sandbox` (default `"host"`) chooses where the cargo checks
+run: `"oci"` runs them in the `[agent_sandbox]` container with no network,
+after fetching dependencies on the host into the slot, and requires
+`[agent_sandbox]`, `cache = true`, and an image that can run cargo and
+clippy, or the daemon refuses to start
+([security model](../core/security-model.md#workspace-validation-and-commit-binding)).
 
 `[events]` sets how long the durable event journal keeps events under
 `~/.koteli/runtime/<project-hash>/events/`: segments older than

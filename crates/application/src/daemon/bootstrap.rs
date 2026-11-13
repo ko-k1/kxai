@@ -138,6 +138,8 @@ pub enum DaemonBootstrapError {
     AgentIgnore(String),
     #[error("failed to activate agent shell sandbox: {0}")]
     AgentSandbox(String),
+    #[error("failed to set up container validation: {0}")]
+    ValidationSandbox(String),
     #[error("failed to install the runtime: {0}")]
     RuntimeInstall(#[from] RuntimeInstallError),
     #[error("failed to set up image generation: {0}")]
@@ -350,6 +352,29 @@ pub async fn bootstrap_daemon_runtime(
                     .join("slot-0");
                 info!(slot = %slot.display(), "validation builds in a warm slot");
                 pipeline = pipeline.with_warm_slot(slot);
+            }
+            if config.validation.sandbox == super::ValidationSandbox::Oci {
+                // WHY at start: a runtime, image, or toolchain that cannot
+                // build would otherwise fail every delegated task; the
+                // daemon refuses with the reason instead, and never falls
+                // back to building on the host.
+                let sandbox = config.agent_sandbox.as_ref().ok_or_else(|| {
+                    DaemonBootstrapError::ValidationSandbox(
+                        "validation.sandbox = \"oci\" requires [agent_sandbox]".into(),
+                    )
+                })?;
+                let runner = OciSandboxRunner::detect(sandbox).map_err(|error| {
+                    DaemonBootstrapError::ValidationSandbox(format!(
+                        "validation.sandbox = \"oci\": {error}"
+                    ))
+                })?;
+                pipeline = pipeline.with_container(runner);
+                pipeline.check_container().await.map_err(|error| {
+                    DaemonBootstrapError::ValidationSandbox(format!(
+                        "validation.sandbox = \"oci\": {error}"
+                    ))
+                })?;
+                info!("validation builds in the OCI sandbox");
             }
             let pipeline = Arc::new(pipeline);
             // WHY the same pipeline: worker checks and validations take
