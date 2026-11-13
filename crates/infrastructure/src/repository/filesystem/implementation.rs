@@ -243,20 +243,22 @@ impl Repository for FilesystemRepository {
             }
         }
 
-        let transaction_dir = create_staging_dir(&self.base_path).await.map_err(|error| {
-            io_error(
-                "creating commit transaction directory",
-                &self.base_path.join(TRANSACTIONS_DIR),
-                error,
-            )
-        })?;
+        let transaction_dir = create_staging_dir(&self.staging_root)
+            .await
+            .map_err(|error| {
+                io_error(
+                    "creating commit transaction directory",
+                    &self.staging_root.join(TRANSACTIONS_DIR),
+                    error,
+                )
+            })?;
 
         // WHY before anything else: after a crash, the manifest is the only
         // record of which project path each `stage-<n>` and `backup-<n>`
         // belongs to, so recovery can undo the commit at the next start.
         let manifest = self.commit_manifest(&proposal_id, &resolved_changes).await;
         if let Err(error) = write_manifest(&transaction_dir, &manifest).await {
-            let _ = remove_staging_dir(&self.base_path, &transaction_dir).await;
+            let _ = remove_staging_dir(&self.staging_root, &transaction_dir).await;
             return Err(io_error(
                 "writing commit transaction manifest",
                 &transaction_dir,
@@ -272,7 +274,7 @@ impl Repository for FilesystemRepository {
                 if let Err(error) =
                     crate::repository::write_durable(&stage_path, &change.new_content).await
                 {
-                    let _ = remove_staging_dir(&self.base_path, &transaction_dir).await;
+                    let _ = remove_staging_dir(&self.staging_root, &transaction_dir).await;
                     return Err(io_error("staging commit file", path, error));
                 }
                 staged.push((stage_path, resolved.clone()));
@@ -287,7 +289,7 @@ impl Repository for FilesystemRepository {
                 if let Err(error) = tokio::fs::rename(resolved, &backup_path).await {
                     let recovery = restore_backups(&backups).await;
                     if recovery.is_ok() {
-                        let _ = remove_staging_dir(&self.base_path, &transaction_dir).await;
+                        let _ = remove_staging_dir(&self.staging_root, &transaction_dir).await;
                     }
                     return Err(RepoError::MergeConflict {
                         path: resolved.clone(),
@@ -329,7 +331,7 @@ impl Repository for FilesystemRepository {
                         let recovery = restore_backups(&backups).await;
                         remove_empty_directories(&created_dirs).await;
                         if recovery.is_ok() {
-                            let _ = remove_staging_dir(&self.base_path, &transaction_dir).await;
+                            let _ = remove_staging_dir(&self.staging_root, &transaction_dir).await;
                         }
                         return Err(RepoError::Io {
                             operation: "creating commit target directory".into(),
@@ -354,7 +356,7 @@ impl Repository for FilesystemRepository {
                 let recovery = restore_backups(&backups).await;
                 remove_empty_directories(&created_dirs).await;
                 if recovery.is_ok() {
-                    let _ = remove_staging_dir(&self.base_path, &transaction_dir).await;
+                    let _ = remove_staging_dir(&self.staging_root, &transaction_dir).await;
                 }
                 return Err(RepoError::Io {
                     operation: "installing committed file".into(),
@@ -389,7 +391,7 @@ impl Repository for FilesystemRepository {
                 let recovery = restore_backups(&backups).await;
                 remove_empty_directories(&created_dirs).await;
                 if recovery.is_ok() {
-                    let _ = remove_staging_dir(&self.base_path, &transaction_dir).await;
+                    let _ = remove_staging_dir(&self.staging_root, &transaction_dir).await;
                 }
                 return Err(match recovery {
                     Ok(()) => error,
@@ -417,7 +419,7 @@ impl Repository for FilesystemRepository {
         }
         self.crash_point("done")?;
 
-        if let Err(error) = remove_staging_dir(&self.base_path, &transaction_dir).await {
+        if let Err(error) = remove_staging_dir(&self.staging_root, &transaction_dir).await {
             tracing::warn!(
                 path = %transaction_dir.display(),
                 "commit succeeded but transaction cleanup failed: {error}"
@@ -526,20 +528,22 @@ impl Repository for FilesystemRepository {
             }
         }
 
-        let transaction_dir = create_staging_dir(&self.base_path).await.map_err(|error| {
-            io_error(
-                "creating rollback transaction directory",
-                &self.base_path.join(TRANSACTIONS_DIR),
-                error,
-            )
-        })?;
+        let transaction_dir = create_staging_dir(&self.staging_root)
+            .await
+            .map_err(|error| {
+                io_error(
+                    "creating rollback transaction directory",
+                    &self.staging_root.join(TRANSACTIONS_DIR),
+                    error,
+                )
+            })?;
 
         // Stage every restored file before moving or deleting an original.
         let mut staged = Vec::with_capacity(restores.len());
         for (index, (path, resolved, content)) in restores.iter().enumerate() {
             let stage_path = transaction_dir.join(format!("stage-{index}"));
             if let Err(error) = crate::repository::write_durable(&stage_path, content).await {
-                let _ = remove_staging_dir(&self.base_path, &transaction_dir).await;
+                let _ = remove_staging_dir(&self.staging_root, &transaction_dir).await;
                 return Err(io_error("staging rollback file", path, error));
             }
             staged.push((stage_path, resolved.clone()));
@@ -563,7 +567,7 @@ impl Repository for FilesystemRepository {
             if let Err(error) = tokio::fs::rename(&original, &backup).await {
                 let recovery = restore_backups(&backups).await;
                 if recovery.is_ok() {
-                    let _ = remove_staging_dir(&self.base_path, &transaction_dir).await;
+                    let _ = remove_staging_dir(&self.staging_root, &transaction_dir).await;
                 }
                 return Err(RepoError::RollbackFailed {
                     snapshot: snapshot.id,
@@ -607,7 +611,7 @@ impl Repository for FilesystemRepository {
                         let recovery = restore_backups(&backups).await;
                         remove_empty_directories(&created_dirs).await;
                         if recovery.is_ok() {
-                            let _ = remove_staging_dir(&self.base_path, &transaction_dir).await;
+                            let _ = remove_staging_dir(&self.staging_root, &transaction_dir).await;
                         }
                         return Err(RepoError::RollbackFailed {
                             snapshot: snapshot.id,
@@ -634,7 +638,7 @@ impl Repository for FilesystemRepository {
                 let recovery = restore_backups(&backups).await;
                 remove_empty_directories(&created_dirs).await;
                 if recovery.is_ok() {
-                    let _ = remove_staging_dir(&self.base_path, &transaction_dir).await;
+                    let _ = remove_staging_dir(&self.staging_root, &transaction_dir).await;
                 }
                 return Err(RepoError::RollbackFailed {
                     snapshot: snapshot.id,
@@ -654,7 +658,7 @@ impl Repository for FilesystemRepository {
             installed.push(target);
         }
 
-        if let Err(error) = remove_staging_dir(&self.base_path, &transaction_dir).await {
+        if let Err(error) = remove_staging_dir(&self.staging_root, &transaction_dir).await {
             tracing::warn!(
                 path = %transaction_dir.display(),
                 "rollback succeeded but transaction cleanup failed: {error}"
@@ -763,7 +767,11 @@ impl FilesystemRepository {
             let moves_original =
                 matches!(change.change_type, ChangeType::Modify | ChangeType::Delete);
             entries.push(ManifestEntry {
-                path: path.to_string_lossy().replace('\\', "/"),
+                path: self
+                    .staging_prefix
+                    .join(path)
+                    .to_string_lossy()
+                    .replace('\\', "/"),
                 change: match change.change_type {
                     ChangeType::Create => ManifestChange::Create,
                     ChangeType::Delete => ManifestChange::Delete,
@@ -787,7 +795,7 @@ impl FilesystemRepository {
                 {
                     break;
                 }
-                if let Ok(relative) = directory.strip_prefix(&self.base_path) {
+                if let Ok(relative) = directory.strip_prefix(&self.staging_root) {
                     missing.push(relative.to_string_lossy().replace('\\', "/"));
                 }
                 current = directory.parent();

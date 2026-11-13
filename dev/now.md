@@ -27,7 +27,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Dependencies**: none.
 - **Verification**: unit tests per slice, each seen failing first; a live run on a scratch project and scratch home with a fault-injected stop; the full gate.
 - **Feedback checkpoint**: after S1's design (its decisions), and after S2.
-- **Feedback**: none yet; S1's design asks four decisions ([design](../docs/core/repository-model.md#decisions-to-accept)).
+- **Feedback**: after S1, "approve" (2026-11-13): all four [decisions](../docs/core/repository-model.md#decisions-to-accept) accepted (build option A; refuse a turn root on another filesystem; older subdirectory residue stays a named refusal; no migration guide). After S2: none yet.
 - **Exit criteria**: on a scratch daemon and home, an interrupted commit staged under a subdirectory is recovered at start and logged, a later turn there runs, and a chat undo leaves no `.koteli/store` in the project; design page and gaps rows updated; feedback recorded.
 - **Skipped candidates**: Design: ordered plan steps (waits on real-use `task stats` numbers; the only local store holds 3 tasks); spawn conditions (the user chose 2026-11-13 not to add complexity to the mode policy; the row is corrected to what AO2 covers); the rest as I-008 recorded them, rechecked 2026-11-13 (semantic world, memory, routing, MVCC rebase, consistency levels: proposed designs with no bounded slice; semantic conflicts and locks, deadlock detection: no index or locks; OpenTelemetry: new dependency; microVM, signed grants, MCP, A2A, distributed log, mailboxes: distributed or unplanned). Not Yet Documented: domain resource limits (no domain model); complex priority scoring (no consumer: every delegation is submitted at priority 100, `crates/application/src/daemon/tasks.rs:361`). Partial: recovering an interrupted rollback (fails closed; declined twice); the other I-016 deferrals (`config show` sources, the GUI's `.koteli/daemon.json` hint, `AGENTS.md` for task workers: user value, no integrity risk); I-015's Partial skips, unchanged.
 
@@ -36,7 +36,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | The repository model page holds a design for recovering commits staged outside the project root: today's callers and stores with code citations, at least three options with trade-offs, constraints, unknowns, and a recommended build slice with observable acceptance. No code. | T-115 | done |
-| S2 | Build S1's accepted shape: a unit test interrupts a subdirectory-rooted commit after its first install and the start-up recovery undoes it; live on a scratch daemon, the next start logs the recovery and a turn in that subdirectory runs. | to create | pending |
+| S2 | Build S1's accepted shape: a unit test interrupts a subdirectory-rooted commit after its first install and the start-up recovery undoes it; live on a scratch daemon, the next start logs the recovery and a turn in that subdirectory runs. | T-116 | done |
 | S3 | A daemon chat undo commits through the project's runtime store: a test asserts no `.koteli/store` under the root after an undo; live, an undo on a scratch daemon leaves the project holding only its files. | to create | pending |
 
 ## Last closed

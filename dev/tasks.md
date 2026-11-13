@@ -28,6 +28,12 @@ None.
 
 ### I-017 Recovery of commits staged outside the project root (active)
 
+#### T-116: I-017 S2 — chat turns stage at the project root
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure/application/docs
+- **Desc**: build option A of the [design](../docs/core/repository-model.md#commits-staged-outside-the-project-root-design), whose four decisions the user accepted 2026-11-13: `FilesystemRepository::with_staging_root` stages commits and rollbacks under a directory holding the root, with manifest paths relative to it, and refuses a root outside it, on another filesystem (Unix), or with residue at either place; the daemon opens every chat turn with the project root as staging root and the project's store; start-up recovery also runs at the project root when `repo_path` names another directory. Not built: chat undo (S3).
+- **Acceptance passed** (2026-11-13): unit tests, each seen failing against a stub that ignored the staging root, stop a `sub/` commit at every step before it is recorded and recover it at the project root byte for byte, keep it when stopped after, and show a commit and rollback leave no `sub/.koteli`; residue an older build left in `sub/` still refuses; a daemon test, seen failing on the old turn setup, shows a turn from `sub/` makes no store for `sub/` and is refused by residue at the project root.
+  Live on a scratch daemon and home against a stub model: a turn from `sub/` wrote `sub/note.md`, after which `git status` listed only `?? sub/note.md`, no `.koteli` existed in the project, and the runtime held one project key; a planted crash after the first install of a `sub/a.txt` modify, under the root's transaction directory, was undone at the next start (`undid a commit a crash interrupted … restored=["sub/a.txt"]`), and a turn from `sub/` then ran; residue under `sub/.koteli/store/transactions` still refused a turn from `sub/` by path. UNVERIFIED: the other-filesystem refusal (no second filesystem inside a scratch project), and Windows.
+
 #### T-115: I-017 S1 — design recovery for commits staged outside the project root
 - **Status**: ✅ done | **Priority**: high | **Area**: docs
 - **Desc**: design only, in the [repository model](../docs/core/repository-model.md): every daemon caller that commits under a root other than the project root (chat turns rooted in a subdirectory, chat undo) with the store each uses and what start-up recovery reads; options; constraints; unknowns; a recommended build slice with observable acceptance; the Rollback and Tree store gaps rows.

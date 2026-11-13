@@ -146,6 +146,43 @@ pub enum DaemonBootstrapError {
     EventJournal(#[from] koteli_infrastructure::event_journal::FileEventJournalError),
 }
 
+/// Undo, or keep when recorded, every commit a crash interrupted that staged
+/// under `root` and records in `store_dir`, logging what each became.
+async fn recover_interrupted_commits(
+    root: &Path,
+    store_dir: &Path,
+) -> Result<(), DaemonBootstrapError> {
+    for recovered in FilesystemRepository::recover_interrupted_with_store(root, store_dir).await? {
+        match recovered.outcome {
+            RecoveryOutcome::Empty => warn!(
+                transaction = %recovered.id,
+                "removed an interrupted commit that had not changed the project"
+            ),
+            RecoveryOutcome::AlreadyCommitted { proposal } => warn!(
+                transaction = %recovered.id,
+                %proposal,
+                "an interrupted commit had been recorded; kept it and removed its leftovers"
+            ),
+            RecoveryOutcome::RolledBack { proposal, restored } => warn!(
+                transaction = %recovered.id,
+                %proposal,
+                restored = ?restored,
+                "undid a commit a crash interrupted; the project is as it was before it"
+            ),
+        }
+    }
+    Ok(())
+}
+
+/// Whether `a` and `b` name one directory, compared canonically when both
+/// exist.
+fn same_directory(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
 /// The daemon's event bus: journaled to files under the runtime home when
 /// the daemon binary set one (I-003), else in memory; secrets masked either
 /// way ([durable journal](../../../../docs/core/event-system.md#durable-journal-design)).
@@ -254,26 +291,13 @@ pub async fn bootstrap_daemon_runtime(
             // daemon off this project, and no repository instance exists yet,
             // so no commit can be in flight while an interrupted one is undone.
             let store_dir = state.open_store_dir(path)?;
-            for recovered in
-                FilesystemRepository::recover_interrupted_with_store(path, &store_dir).await?
-            {
-                match recovered.outcome {
-                    RecoveryOutcome::Empty => warn!(
-                        transaction = %recovered.id,
-                        "removed an interrupted commit that had not changed the project"
-                    ),
-                    RecoveryOutcome::AlreadyCommitted { proposal } => warn!(
-                        transaction = %recovered.id,
-                        %proposal,
-                        "an interrupted commit had been recorded; kept it and removed its leftovers"
-                    ),
-                    RecoveryOutcome::RolledBack { proposal, restored } => warn!(
-                        transaction = %recovered.id,
-                        %proposal,
-                        restored = ?restored,
-                        "undid a commit a crash interrupted; the project is as it was before it"
-                    ),
-                }
+            recover_interrupted_commits(path, &store_dir).await?;
+            // WHY the project root too: every chat turn stages its commits
+            // there, wherever in the project it is rooted, and `repo_path`
+            // may name another directory.
+            if !same_directory(path, &config.project_root) {
+                let project_store = state.open_store_dir(&config.project_root)?;
+                recover_interrupted_commits(&config.project_root, &project_store).await?;
             }
             let repository: Arc<dyn Repository> =
                 Arc::new(FilesystemRepository::try_create_with_store(
@@ -646,11 +670,7 @@ fn task_code_graph(
     project_graph: &CodeGraphService,
 ) -> Option<CodeGraphService> {
     let task_root = config.repo_path.as_ref()?;
-    let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
-    };
-    Some(if same(task_root, &config.project_root) {
+    Some(if same_directory(task_root, &config.project_root) {
         project_graph.clone()
     } else {
         code_graph_of(config, task_root)

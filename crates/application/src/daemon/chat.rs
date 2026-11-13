@@ -493,10 +493,13 @@ impl ChatService {
                     inputs: self.interactive_inputs.clone(),
                     conversation_id: params.conversation_id.clone(),
                 });
+        // WHY the project root's store and staging directory for every turn:
+        // the daemon recovers an interrupted commit at start from that one
+        // place, wherever in the project the turn was rooted.
         let store_dir = self
             .workspace
             .state
-            .open_store_dir(&root)
+            .open_store_dir(&self.workspace.project_root)
             .map_err(|error| invalid(error.to_string()))?;
         let workspace = turn_workspace(
             &root.to_string_lossy(),
@@ -506,6 +509,7 @@ impl ChatService {
             TurnBase {
                 store: ChatWorkspaceStore::Project,
                 store_dir: Some(store_dir),
+                staging_root: Some(self.workspace.project_root.clone()),
                 pins: self.turn_pins(&root, &params.conversation_id),
                 // WHY the conversation id: it is the session `audit` and the
                 // turn's own decisions (confirmations) name.
@@ -1364,6 +1368,54 @@ mod tests {
             );
             runtime.shutdown().await.unwrap();
         }
+    }
+
+    /// WHY: the daemon recovers an interrupted commit at start from the
+    /// project root's staging directory and store only.
+    #[tokio::test]
+    async fn a_turn_rooted_in_a_subdirectory_stages_and_stores_at_the_project_root() {
+        let project = tempfile::tempdir().unwrap();
+        let sub = project.path().join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let config = crate::daemon::resolve_daemon_config(
+            crate::daemon::DaemonConfigOverrides::default(),
+            crate::daemon::DaemonFileConfig::default(),
+            project.path().to_path_buf(),
+        )
+        .unwrap();
+        let runtime = crate::daemon::bootstrap_daemon_runtime(&config)
+            .await
+            .unwrap();
+        let application = runtime.application();
+        let chat = application.chat();
+
+        chat.start_agent_turn(start_params(&sub))
+            .await
+            .expect("a turn rooted in a subdirectory starts");
+
+        assert!(
+            !chat.workspace.state.store_dir(&sub).exists(),
+            "no store of the subdirectory's own"
+        );
+        assert!(!sub.join(".koteli").exists());
+
+        let residue = project
+            .path()
+            .join(".koteli/store/transactions/0192-residue");
+        std::fs::create_dir_all(&residue).unwrap();
+        let refused = chat
+            .start_agent_turn(ChatAgentStartParams {
+                conversation_id: "another".into(),
+                ..start_params(&sub)
+            })
+            .await;
+
+        assert!(
+            matches!(&refused, Err(error) if error.to_string().contains("0192-residue")),
+            "the turn checks the project root's staging directory: {:?}",
+            refused.err().map(|error| error.to_string())
+        );
+        runtime.shutdown().await.unwrap();
     }
 
     /// A listener that ignores what it is told.

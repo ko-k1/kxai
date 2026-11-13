@@ -11,9 +11,10 @@ reading_order: 6
 
 Status: **Current** as of 2026-11-13. `kotelid` recovers a commit a crash
 interrupted at its next start ([design](#recovering-an-interrupted-commit-design),
-I-013 S2), when it was staged at the project root; one a chat turn rooted in a
-subdirectory staged is not ([design](#commits-staged-outside-the-project-root-design),
-proposed). An interrupted rollback is still refused.
+I-013 S2), including one by a chat turn rooted in a subdirectory, which
+stages at the project root ([design](#commits-staged-outside-the-project-root-design),
+I-017 S2). An interrupted rollback is still refused, and so is residue an
+older build left under a subdirectory.
 
 ## Ownership
 
@@ -105,11 +106,18 @@ leaves no state in it. The directory is created for the user alone (mode
 0700 on Unix), because it holds copies of project files
 ([design](../architecture/configuration.md#state-outside-the-repository-design)).
 `try_create` keeps the store beside the files, in `.koteli/store`, for tools
-and tests that own the directory they work in. Transaction staging is always
-under the root, in `.koteli/store/transactions/<id>`, because staged files
-are installed by `rename`; it exists only while a commit, rollback, or
+and tests that own the directory they work in. Transaction staging is
+under the staging root, in `.koteli/store/transactions/<id>`, because staged
+files are installed by `rename`; it exists only while a commit, rollback, or
 snapshot apply runs, and the `.koteli` directories it leaves empty are
-removed with it.
+removed with it. The staging root is the repository's root unless
+`with_staging_root` names a directory that holds it. `kotelid` opens every
+chat turn with the project root as staging root and the project's store, so
+a turn rooted in a subdirectory stages, and records its commits, where
+start-up recovery looks. A manifest names its paths relative to the staging
+root. A repository root on another filesystem than its staging root is
+refused at open on Unix; elsewhere a cross-volume install fails its `rename`
+and the commit restores its backups.
 
 - Blob and tree IDs are 64-character hexadecimal Blake3 hashes.
 - Loaded blob bytes and tree JSON are verified against their IDs.
@@ -397,7 +405,12 @@ and a delegated task commits normally afterwards.
 
 ## Commits staged outside the project root (design)
 
-**Proposed 2026-11-13 (I-017 S1); nothing of it is built.** A commit that
+**Accepted by the user 2026-11-13 (I-017 S1), with all four decisions;
+built by I-017 S2, except that a daemon chat undo still commits through a
+store beside the turn's files (I-017 S3).** Where this section's Evidence
+describes the code, it describes it before S2. `kotelid` also recovers at
+the project root when `repo_path` names another directory, since every chat
+turn stages there. A commit that
 a crash interrupts is recovered at the next `kotelid` start wherever its
 repository is rooted. Today that holds only for a repository rooted at the
 project root ([recovery](#recovering-an-interrupted-commit-design)).

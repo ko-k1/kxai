@@ -42,7 +42,8 @@ pub(super) struct TransactionManifest {
     /// `proposal <id>`.
     pub proposal: String,
     pub entries: Vec<ManifestEntry>,
-    /// Directories the commit creates, parents first, project-relative.
+    /// Directories the commit creates, parents first, relative to the
+    /// staging root (the project root for every daemon repository).
     pub created_dirs: Vec<String>,
 }
 
@@ -56,7 +57,8 @@ pub(super) enum TransactionOperation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ManifestEntry {
-    /// Project-relative path, `/`-separated.
+    /// Path relative to the staging root, `/`-separated: a repository
+    /// rooted in a subdirectory prefixes it with that subdirectory.
     pub path: String,
     pub change: ManifestChange,
     /// Blake3 of the original bytes (modify, delete).

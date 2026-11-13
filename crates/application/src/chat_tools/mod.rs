@@ -72,6 +72,11 @@ pub(crate) struct TurnBase {
     /// `None` for beside the files, which only a caller that owns the
     /// directory it works in should choose.
     pub store_dir: Option<PathBuf>,
+    /// Where a [`ChatWorkspaceStore::Project`] repository stages its
+    /// commits: a directory holding the turn root, such as the project root
+    /// whose staging directory the daemon recovers at start, or `None` for
+    /// the turn root itself.
+    pub staging_root: Option<PathBuf>,
     pub pins: Option<ChatPins>,
     /// Where the turn's shell and command tools record policy refusals,
     /// when a daemon runs the turn and keeps the audit trail.
@@ -83,6 +88,7 @@ impl From<ChatWorkspaceStore> for TurnBase {
         Self {
             store,
             store_dir: None,
+            staging_root: None,
             pins: None,
             audit: None,
         }
@@ -310,6 +316,7 @@ pub(crate) fn turn_workspace(
     let TurnBase {
         store,
         store_dir,
+        staging_root,
         pins,
         audit,
     } = base;
@@ -321,6 +328,10 @@ pub(crate) fn turn_workspace(
                 }
                 None => FilesystemRepository::try_create(root_dir.into(), None),
             }
+            .and_then(|repository| match &staging_root {
+                Some(staging_root) => repository.with_staging_root(staging_root),
+                None => Ok(repository),
+            })
             .map_err(|error| ToolSetupError::Repository(error.to_string()))?,
         ),
         ChatWorkspaceStore::WorkingTreeOnly => {
@@ -1015,6 +1026,7 @@ mod tests {
             TurnBase {
                 store: ChatWorkspaceStore::WorkingTreeOnly,
                 store_dir: None,
+                staging_root: None,
                 pins: Some(ChatPins {
                     registry,
                     session: "chat-1".into(),
@@ -1084,6 +1096,7 @@ mod tests {
                 TurnBase {
                     store: ChatWorkspaceStore::WorkingTreeOnly,
                     store_dir: None,
+                    staging_root: None,
                     pins: None,
                     audit,
                 },

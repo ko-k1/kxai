@@ -958,6 +958,161 @@ async fn recovery_recognizes_a_commit_the_old_layout_recorded_beside_the_files()
     );
 }
 
+/// A repository over `<dir>/project/sub` that stages its commits at
+/// `<dir>/project` and keeps its store in `<dir>/state/store`, as the daemon
+/// opens a chat turn rooted in a subdirectory.
+fn subdirectory_repo(dir: &Path) -> Result<FilesystemRepository, RepoError> {
+    std::fs::create_dir_all(dir.join("project/sub")).unwrap();
+    FilesystemRepository::try_create_with_store(
+        dir.join("project/sub"),
+        dir.join("state/store"),
+        None,
+    )?
+    .with_staging_root(&dir.join("project"))
+}
+
+#[tokio::test]
+async fn recovery_at_the_staging_root_undoes_a_subdirectory_commit_stopped_before_it_was_recorded()
+{
+    for point in [
+        "manifest",
+        "staged",
+        "backup-0",
+        "backup-1",
+        "install-0",
+        "install-1",
+        "installed",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        let sub = project.join("sub");
+        let repo = subdirectory_repo(dir.path()).unwrap();
+        let (before, _) = commit_stopped_at(&repo, Some(point)).await;
+        drop(repo);
+        assert!(!sub.join(".koteli").exists(), "{point}: staged in sub/");
+        assert_eq!(transactions(&project).len(), 1, "{point}");
+        assert!(
+            matches!(
+                subdirectory_repo(dir.path()),
+                Err(RepoError::InterruptedTransaction { .. })
+            ),
+            "{point}: residue at the staging root must block the open"
+        );
+
+        let recovered = FilesystemRepository::recover_interrupted_with_store(
+            &project,
+            &dir.path().join("state/store"),
+        )
+        .await
+        .unwrap();
+
+        match recovered.as_slice() {
+            [
+                RecoveredTransaction {
+                    outcome: RecoveryOutcome::RolledBack { restored, .. },
+                    ..
+                },
+            ] => assert!(
+                restored.iter().all(|path| path.starts_with("sub")),
+                "{point}: {restored:?}"
+            ),
+            other => panic!("{point}: {other:?}"),
+        }
+        assert_eq!(project_tree(&sub), before, "{point}");
+        assert!(!project.join(".koteli").exists(), "{point}");
+        assert!(subdirectory_repo(dir.path()).is_ok(), "{point}");
+    }
+}
+
+#[tokio::test]
+async fn recovery_at_the_staging_root_keeps_a_recorded_subdirectory_commit() {
+    for point in ["recorded", "done"] {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        let sub = project.join("sub");
+        let repo = subdirectory_repo(dir.path()).unwrap();
+        let (_, after) = commit_stopped_at(&repo, Some(point)).await;
+        drop(repo);
+
+        let recovered = FilesystemRepository::recover_interrupted_with_store(
+            &project,
+            &dir.path().join("state/store"),
+        )
+        .await
+        .unwrap();
+
+        assert!(
+            matches!(
+                recovered.as_slice(),
+                [RecoveredTransaction {
+                    outcome: RecoveryOutcome::AlreadyCommitted { .. },
+                    ..
+                }]
+            ),
+            "{point}: {recovered:?}"
+        );
+        assert_eq!(project_tree(&sub), after, "{point}");
+        assert!(!sub.join(".koteli").exists(), "{point}");
+        assert!(!project.join(".koteli").exists(), "{point}");
+    }
+}
+
+#[tokio::test]
+async fn a_subdirectory_commit_and_rollback_stage_nothing_in_the_subdirectory() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    let sub = project.join("sub");
+    let repo = subdirectory_repo(dir.path()).unwrap();
+    let snapshot = repo.snapshot(&[]).await.unwrap();
+    let (_, after) = commit_stopped_at(&repo, None).await;
+    assert_eq!(project_tree(&sub), after);
+
+    repo.rollback(snapshot).await.unwrap();
+
+    // WHY files only: a rollback leaves the directories a commit created.
+    let tree = project_tree(&sub);
+    assert!(tree.keys().all(|path| path.ends_with('/')), "{tree:?}");
+    assert!(!sub.join(".koteli").exists());
+    assert!(!project.join(".koteli").exists());
+}
+
+#[tokio::test]
+async fn residue_an_older_build_left_in_the_subdirectory_still_refuses_the_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let residue = dir
+        .path()
+        .join("project/sub/.koteli/store/transactions/0192-residue");
+    std::fs::create_dir_all(&residue).unwrap();
+
+    let error = subdirectory_repo(dir.path()).err();
+
+    assert!(
+        matches!(&error, Some(RepoError::InterruptedTransaction { path }) if path.ends_with("0192-residue")),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_staging_root_that_does_not_hold_the_repository_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("project")).unwrap();
+    std::fs::create_dir_all(dir.path().join("elsewhere")).unwrap();
+
+    let error = FilesystemRepository::try_create_with_store(
+        dir.path().join("project"),
+        dir.path().join("state/store"),
+        None,
+    )
+    .unwrap()
+    .with_staging_root(&dir.path().join("elsewhere"))
+    .err();
+
+    assert!(
+        matches!(&error, Some(RepoError::InvalidPath { reason, .. }) if reason.contains("not inside")),
+        "{error:?}"
+    );
+}
+
 #[test]
 fn manifest_field_names_are_pinned() {
     use super::recovery::{
