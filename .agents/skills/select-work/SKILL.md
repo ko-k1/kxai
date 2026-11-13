@@ -24,3 +24,4 @@ Produces the next piece of work with the user's approval behind it: the next Sli
 - The hard rules' [ask-first list](../../../AGENTS.md#hard-rules) still applies inside an approved Initiative, and so does a material scope change.
 - `python scripts/check_agent_files.py` checks `now.md` against `tasks.md`; run it after editing either.
 - Run `git fetch` and read `dev/now.md` as `origin/master` has it before step 2: a local master behind origin shows an Initiative as closed or None while a newer one is proposed or approved, and ranking from it duplicates work.
+- A design slice reads the rules of the paths its recommendation will touch (the routing table in AGENTS.md) before recommending: a design that breaks a rule is found only when its build slice starts.
