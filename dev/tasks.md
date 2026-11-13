@@ -18,7 +18,13 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-023 OCI isolation runs in a real container
+
+#### T-126: I-023 S1 — a delegated task's shell, `check_change`, and validation run in a real Docker container
+- **Status**: ⛔ blocked | **Priority**: high | **Area**: infrastructure/application/docs
+- **Blocked on**: environment. The Docker service is installed but stopped, and the user is not in the `docker` group; the user starts it, grants access, and pulls a Rust image (koteli never pulls).
+- **Desc**: with `[agent_shell] mode = "oci"` and `[validation] sandbox = "oci"`, delegate a task on a scratch daemon with the stub model and a local Rust image; observe each container command and fix what breaks.
+- **Acceptance**: live, the worker's `bash`, its `check_change`, and validation's cargo checks run in containers (`docker events` or `docker ps`) with no network and a read-only root filesystem, and the task merges; each failure found gets a regression test seen failing first, then a fix; the security model's "no container runtime" note gives what was seen.
 
 ## Backlog
 
