@@ -18,7 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-119: I-018 S2 — the independent reviewer receives the project's `AGENTS.md`
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: application/docs
+- **Desc**: `ReviewingPipeline::with_project_instructions` sends the reviewer the task repository's `AGENTS.md` after the change it reviews, through the shared loader, read for each review; the daemon turns it on for an on-disk task repository. Verdicts and the system prompt are unchanged.
+- **Acceptance**: a unit test seen failing first; live, a reviewed task's review request in the stub log carries `project_instructions:AGENTS.md`.
 
 ## Backlog
 

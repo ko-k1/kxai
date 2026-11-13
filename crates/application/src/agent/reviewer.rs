@@ -8,7 +8,7 @@
 //! `Review` check; only a grounded unmet criterion rejects the change.
 
 use std::collections::{HashMap, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -173,6 +173,9 @@ pub struct ReviewingPipeline {
     /// workflow that owns this pipeline.
     installed: OnceLock<Installed>,
     wait: Duration,
+    /// The directory whose `AGENTS.md` the reviewer receives; none sends
+    /// it no project instructions.
+    instructions_root: Option<PathBuf>,
 }
 
 struct Installed {
@@ -190,7 +193,19 @@ impl ReviewingPipeline {
             repository,
             installed: OnceLock::new(),
             wait: REVIEW_WAIT,
+            instructions_root: None,
         }
+    }
+
+    /// Send the reviewer the `AGENTS.md` at `root`, the directory the
+    /// pipeline's repository serves, as untrusted guidance after the change.
+    ///
+    /// WHY the same file as the workers: the reviewer judges a change they
+    /// made under its conventions. It stays data: the verdicts are still
+    /// only on the acceptance criteria and specialist checks.
+    pub fn with_project_instructions(mut self, root: PathBuf) -> Self {
+        self.instructions_root = Some(root);
+        self
     }
 
     /// Give the reviewer its models, the log its tokens go to, and the
@@ -279,14 +294,19 @@ impl ReviewingPipeline {
         model: &dyn SamplingBackend,
         disputes: &[Dispute],
     ) -> (Result<String, ValidationResult>, u64, LlmUsage) {
-        let conversation = Conversation::new(
-            Some(SYSTEM_PROMPT.into()),
-            vec![Message::untrusted_user(
-                self.question(workspace, task, disputes).await,
-                "change_review",
-            )],
-            MAX_ANSWER_TOKENS,
+        let mut messages = vec![Message::untrusted_user(
+            self.question(workspace, task, disputes).await,
+            "change_review",
+        )];
+        // WHY read for every review: a retried change is judged under the
+        // file as it is now.
+        messages.extend(
+            self.instructions_root
+                .as_deref()
+                .and_then(crate::project_instructions::project_instructions),
         );
+        let conversation =
+            Conversation::new(Some(SYSTEM_PROMPT.into()), messages, MAX_ANSWER_TOKENS);
         // WHY no tokens on a timeout or an error: the provider reported
         // none, and an estimate would be charged as if it were spent.
         let response = match tokio::time::timeout(self.wait, model.think(conversation)).await {
@@ -1071,5 +1091,67 @@ mod tests {
         let review = review_of(&report).unwrap();
         assert_eq!(review.status, ValidationStatus::Skipped);
         assert!(report.accepted());
+    }
+
+    /// The messages of the one review a pipeline reading project
+    /// instructions from `root` asks for.
+    async fn review_request(root: &Path) -> Vec<Message> {
+        let repository = Arc::new(InMemoryRepository::new());
+        let pipeline = ReviewingPipeline::new(Arc::new(BaselineValidationPipeline), repository)
+            .with_project_instructions(root.to_path_buf());
+        let models = Arc::new(Models {
+            model: Arc::new(ScriptedBackend::answering(UNMET)),
+            asked: AtomicUsize::new(0),
+        });
+        pipeline.install(
+            models.clone(),
+            ReviewSpend::default(),
+            Arc::new(DisputeLedger::new(PLAN_LOG_CAPACITY)),
+        );
+        pipeline
+            .validate(
+                &workspace("src/auth/session.rs", "pub const TTL: u64 = 7200;\n"),
+                &task("src/auth/session.rs", &[TTL_CRITERION]),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+        let seen = models.model.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        seen[0].messages.clone()
+    }
+
+    #[tokio::test]
+    async fn the_reviewer_receives_the_projects_agents_md_after_the_change() {
+        use crate::project_instructions::INSTRUCTIONS_SOURCE;
+
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("AGENTS.md"), "Sessions last one hour.\n").unwrap();
+
+        let messages = review_request(root.path()).await;
+
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert_eq!(messages[0].source.as_deref(), Some("change_review"));
+        assert_eq!(messages[1].source.as_deref(), Some(INSTRUCTIONS_SOURCE));
+        assert_eq!(messages[1].content, "Sessions last one hour.\n");
+        assert_eq!(
+            messages[1].trust,
+            koteli_shared::context::ContextTrust::UntrustedData
+        );
+
+        // WHY again: each review reads the file as it is then.
+        std::fs::write(root.path().join("AGENTS.md"), "Sessions last two hours.\n").unwrap();
+        let again = review_request(root.path()).await;
+        assert_eq!(again[1].content, "Sessions last two hours.\n");
+    }
+
+    #[tokio::test]
+    async fn a_review_in_a_project_without_agents_md_sends_only_the_change() {
+        let root = tempfile::tempdir().unwrap();
+
+        let messages = review_request(root.path()).await;
+
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert_eq!(messages[0].source.as_deref(), Some("change_review"));
     }
 }

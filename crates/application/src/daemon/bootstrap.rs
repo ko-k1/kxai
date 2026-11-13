@@ -364,7 +364,13 @@ pub async fn bootstrap_daemon_runtime(
     // WHY wrapped here: a high-risk change gets its independent review after
     // these checks; the reviewer's models come from the behavior factory,
     // installed below once it exists.
-    let reviewing = Arc::new(ReviewingPipeline::new(validation, repository.clone()));
+    let mut reviewing = ReviewingPipeline::new(validation, repository.clone());
+    // WHY the task repository, as for workers: the change under review was
+    // made there under its conventions; in memory mode no directory holds it.
+    if let Some(task_root) = &config.repo_path {
+        reviewing = reviewing.with_project_instructions(task_root.clone());
+    }
+    let reviewing = Arc::new(reviewing);
     let validation: Arc<dyn ValidationPipeline> = reviewing.clone();
     // One registry: the pipeline registers each delegation's human, and the
     // workflow's completion gate asks them.
