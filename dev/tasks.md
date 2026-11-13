@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-018 Task workers follow the project's AGENTS.md (active)
+### I-018 Task workers follow the project's AGENTS.md (closed 2026-11-13, feedback: next after S1, closed by the user)
 
 #### T-119: I-018 S2 — the independent reviewer receives the project's `AGENTS.md`
 - **Status**: ✅ done | **Priority**: high | **Area**: application/docs
