@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-020 Refusals in a client's workspace reach the audit trail (active)
+### I-020 Refusals in a client's workspace reach the audit trail (closed 2026-11-13, feedback: closed by the user after S1)
 
 #### T-123: I-020 S1 — `workspace.*` file-tool refusals are recorded
 - **Status**: ✅ done | **Priority**: high | **Area**: application/docs
