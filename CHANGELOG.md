@@ -24,6 +24,14 @@
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **`koteli-cli config show` says where each setting comes from**: it lists the home, shared
+  project, and personal (`.koteli/koteli.local.toml`) files, names each key's level, and lists under
+  "Set but not applied" what a file sets that nothing applies from it: a shared
+  `allow_destructive = true`, a project file's daemon keys (the daemon reads only `~/.koteli`), and
+  any personal-file key but `allow_destructive`. Before, it merged only the home and project files
+  under one path, showed a shared `allow_destructive = true` as if it applied, and never showed the
+  personal file. `--output json` keeps `found`, `path`, and `config` (now with `allow_destructive`
+  as it applies) and adds `files`, `sources`, and `ignored`.
 - **Refusals in a client's workspace reach the audit trail**: a file tool that a daemon client
   calls through `workspace.call` and that refuses a path outside the task's writable scope or one
   that is not a project path is now recorded as a `SecurityDecision` with the task and agent, and

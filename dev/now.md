@@ -19,19 +19,21 @@ None
 
 ## Last closed
 
-I-021 (a task's plan survives a daemon restart) closed 2026-11-13 on the
-user's word. S1 (T-124) gave `TaskRecord` an optional `plan` in version 1
-records (approved by the user), attached by `PlanKeepingStore` as the
-runtime saves a record and restored into the `PlanLog` at start, so
-`task status` and `task stats` show and count plans after a restart.
-Verified by unit tests seen failing first and live on a scratch daemon
-with the stub model: a three-target split showed the same plan,
-complexity, and `Modes: 1 small-multi-agent` before and after a `kotelid`
-restart, with no `plan not kept`; gate and Clippy on Rust 1.100.0 passed
-(#256). Feedback: the user closed it after S1. Deferred: ordered plan
-steps (S6), decided from the `task stats` numbers once they build up; the
-TUI and GUI complexity display; a live downgrade check (an older daemon
-refusing a record with a plan).
+I-022 (`config show` names each setting's source) closed 2026-11-13 on
+the user's word. S1 (T-125) added `load_layered_daemon_file`, which reads
+the home, shared project, and personal `koteli.toml` files level by level.
+`koteli-cli config show` now lists the files, each key's source, and
+under "Set but not applied" what nothing applies: a shared
+`allow_destructive = true`, a project file's daemon keys, and personal-file
+keys other than `allow_destructive`. JSON keeps `found`, `path`, and
+`config` (with the resolved `allow_destructive`, the user's choice) and
+adds `files`, `sources`, and `ignored`. Verified by unit tests seen failing
+first and live with the real `koteli-cli` in a scratch home and project;
+gate and Clippy on Rust 1.100.0 passed (#258). Feedback: the user closed it
+after S1. Deferred: one shared `allow_destructive` resolution for the TUI
+and the CLI (today the rule is in both); `config` JSON fields for tables
+such as `[validation]`; the TUI and GUI showing setting sources; the TUI
+and GUI complexity display (I-021).
 
 ## Overrides in force
 

@@ -348,3 +348,7 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-13 | task | proposed I-021 (plans survive a restart) after ranking; no Design/NYD actionable, needed-dependency override for S6 evidence | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-13 | task | I-021 S1: task plans saved in task records and restored at start; unit tests seen failing, live restart check, gate passed | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-13 | task | closed I-021 on the user's word | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-13 | curate | curation: L3 promotion suggested again but stays in Learned (P5 rejected: no scoped owner); no other suggestions; no new proposals | used: - | helped: - | misled: - | changed: -
+- 2026-11-13 | task | I-022 proposed: config show names each setting's source; curation pass with no new proposals | used: improve-agents, rules/docs, select-work | helped: - | misled: - | changed: -
+- 2026-11-13 | task | I-022 S1: config show names each setting's source and what does not apply; live in a scratch home and project | used: L3, plan-change, rules/architecture, rules/compatibility, rules/docs, rules/git, rules/rust, update-docs, verify-change | helped: rules/compatibility | misled: - | changed: -
+- 2026-11-13 | task | I-022 closed on the user's word after S1 | used: rules/docs, rules/git, select-work | helped: - | misled: - | changed: -

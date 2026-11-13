@@ -3,6 +3,7 @@ mod application;
 mod bootstrap;
 mod chat;
 mod config;
+mod config_sources;
 mod error;
 mod events;
 mod graph;
@@ -26,6 +27,10 @@ pub use config::{
     DaemonFileConfig, RepositoryMode, ResolvedDaemonConfig, ValidationSandbox,
     initialize_project_config, load_daemon_config, load_daemon_file, load_user_daemon_file,
     resolve_daemon_config, write_project_gitignore,
+};
+pub use config_sources::{
+    ConfigFile, ConfigLevel, IgnoredReason, IgnoredSetting, LayeredDaemonFile,
+    load_layered_daemon_file,
 };
 pub use error::DaemonApplicationError;
 pub use events::{CursorEvent, EventService, EventServiceError, EventStream, EventStreamFilter};

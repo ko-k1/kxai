@@ -1,6 +1,8 @@
 use std::fmt::Display;
 
-use koteli_application::daemon::DaemonFileConfig;
+use std::collections::BTreeMap;
+
+use koteli_application::daemon::{ConfigLevel, DaemonFileConfig, LayeredDaemonFile};
 use serde::Serialize;
 
 use crate::output::format;
@@ -117,23 +119,113 @@ fn config_fields(config: &DaemonFileConfig) -> Vec<ConfigField> {
         config.agent_shell.as_ref(),
         debug_string,
     );
+    push(&mut fields, "allow_destructive", config.allow_destructive);
     fields
 }
 
-pub(super) fn render_config(config: &DaemonFileConfig) -> String {
-    let rows = config_fields(config)
-        .into_iter()
-        .filter_map(|field| {
-            field
-                .display
-                .map(|display| vec![field.key.to_owned(), display])
-        })
-        .collect::<Vec<_>>();
+pub(super) fn render_config(
+    config: &DaemonFileConfig,
+    sources: &BTreeMap<String, ConfigLevel>,
+) -> String {
+    let source = |key: &str| {
+        sources
+            .get(key)
+            .map_or_else(String::new, |level| level.as_str().to_owned())
+    };
+    let fields = config_fields(config);
+    let mut rows = Vec::with_capacity(fields.len());
+    for field in &fields {
+        if let Some(display) = &field.display {
+            rows.push(vec![
+                field.key.to_owned(),
+                display.clone(),
+                source(field.key),
+            ]);
+        }
+    }
+    // WHY: tables such as `[validation]` have no value row of their own, but
+    // `config show` names the source of every key a file sets.
+    for (key, level) in sources {
+        if !fields.iter().any(|field| field.key == key) {
+            rows.push(vec![
+                key.clone(),
+                "(set)".to_owned(),
+                level.as_str().to_owned(),
+            ]);
+        }
+    }
     if rows.is_empty() {
         "  (empty)\n".into()
     } else {
-        format::render_table(&["Key", "Value"], &rows)
+        format::render_table(&["Key", "Value", "Source"], &rows)
     }
+}
+
+/// The files `config show` read, each key's source, and what does not apply.
+pub(super) fn render_layers(layered: &LayeredDaemonFile) -> String {
+    let mut out = String::from("Configuration files (each overrides the one before):\n");
+    for file in &layered.files {
+        let missing = if file.exists { "" } else { "  (not found)" };
+        out.push_str(&format!(
+            "  {:<8} {}{missing}\n",
+            file.level.as_str(),
+            file.path.display()
+        ));
+    }
+    out.push('\n');
+    out.push_str(&render_config(&layered.config, &layered.sources));
+    if !layered.ignored.is_empty() {
+        out.push_str("\nSet but not applied:\n");
+        for setting in &layered.ignored {
+            out.push_str(&format!(
+                "  {} in {}: {}\n",
+                setting.key,
+                setting.level.as_str(),
+                setting.reason.explanation()
+            ));
+        }
+    }
+    out
+}
+
+/// The `files`, `sources`, and `ignored` fields of the JSON document.
+pub(super) fn layers_json(
+    layered: &LayeredDaemonFile,
+) -> serde_json::Map<String, serde_json::Value> {
+    let files = layered
+        .files
+        .iter()
+        .map(|file| {
+            serde_json::json!({
+                "level": file.level.as_str(),
+                "path": file.path,
+                "exists": file.exists,
+            })
+        })
+        .collect::<Vec<_>>();
+    let sources = layered
+        .sources
+        .iter()
+        .map(|(key, level)| (key.clone(), serde_json::json!(level.as_str())))
+        .collect::<serde_json::Map<_, _>>();
+    let ignored = layered
+        .ignored
+        .iter()
+        .map(|setting| {
+            serde_json::json!({
+                "key": setting.key,
+                "level": setting.level.as_str(),
+                "path": setting.path,
+                "reason": setting.reason.as_str(),
+                "message": setting.reason.explanation(),
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut map = serde_json::Map::new();
+    map.insert("files".into(), files.into());
+    map.insert("sources".into(), sources.into());
+    map.insert("ignored".into(), ignored.into());
+    map
 }
 
 pub(super) fn config_json(config: &DaemonFileConfig) -> serde_json::Value {

@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 
 use clap::Args;
-use koteli_application::daemon::{DaemonConfigError, load_daemon_file};
+use koteli_application::daemon::{
+    DaemonConfigError, LayeredDaemonFile, load_daemon_file, load_layered_daemon_file,
+};
 use koteli_client::discovery;
 use koteli_shared::config_dir;
 
@@ -30,7 +32,15 @@ pub async fn handle_config(command: ConfigCommand, output: OutputFormat) -> CliR
 }
 
 fn handle_config_show(output: OutputFormat) -> CliResult<()> {
-    let Some((root, path)) = project_config_path()? else {
+    let current_dir = std::env::current_dir().map_err(CliError::internal)?;
+    let layered = match discovery::find_project_root(&current_dir) {
+        Some(root) => Some((
+            config_dir::resolve(&root, config_dir::CONFIG_FILE),
+            load_layered_daemon_file(&root).map_err(map_config_error)?,
+        )),
+        None => None,
+    };
+    let Some((path, layered)) = layered.filter(|(_, layered)| layered.any_file()) else {
         match output {
             OutputFormat::Text => {
                 println!("No koteli.toml found. All settings use defaults or CLI flags.");
@@ -45,23 +55,26 @@ fn handle_config_show(output: OutputFormat) -> CliResult<()> {
         }
         return Ok(());
     };
-    let config = load_daemon_file(&root).map_err(map_config_error)?;
     match output {
-        OutputFormat::Text => {
-            println!("Configuration file: {}", path.display());
-            println!();
-            print!("{}", render::render_config(&config));
-        }
-        OutputFormat::Json => print!(
-            "{}",
-            format::render_json(&serde_json::json!({
-                "found": true,
-                "path": path,
-                "config": render::config_json(&config)
-            }))?
-        ),
+        OutputFormat::Text => print!("{}", render::render_layers(&layered)),
+        OutputFormat::Json => print!("{}", format::render_json(&show_json(path, &layered))?),
     }
     Ok(())
+}
+
+/// The `config show` JSON document.
+///
+/// WHY `path` and `config` keep their meaning: readers of the earlier
+/// document keep working. `path` is the most specific `koteli.toml`, and
+/// `config` the merged values, now with `allow_destructive` as it applies;
+/// `files`, `sources`, and `ignored` are added.
+fn show_json(path: Option<PathBuf>, layered: &LayeredDaemonFile) -> serde_json::Value {
+    let mut document = serde_json::Map::new();
+    document.insert("found".into(), true.into());
+    document.insert("path".into(), serde_json::json!(path));
+    document.insert("config".into(), render::config_json(&layered.config));
+    document.extend(render::layers_json(layered));
+    document.into()
 }
 
 fn handle_config_validate(output: OutputFormat) -> CliResult<()> {
@@ -117,9 +130,116 @@ fn map_config_error(error: DaemonConfigError) -> CliError {
 mod tests {
     use std::path::Path;
 
-    use koteli_application::daemon::DaemonFileConfig;
+    use koteli_application::daemon::{
+        ConfigFile, ConfigLevel, DaemonFileConfig, IgnoredReason, IgnoredSetting,
+    };
 
     use super::*;
+
+    /// Home sets the provider; the shared file sets `workers` and
+    /// `allow_destructive = true`, neither of which applies from it.
+    fn layered() -> LayeredDaemonFile {
+        let shared = PathBuf::from("/p/.koteli/koteli.toml");
+        LayeredDaemonFile {
+            config: DaemonFileConfig {
+                llm_provider: Some("openai".into()),
+                workers: Some(4),
+                ..DaemonFileConfig::default()
+            },
+            files: vec![
+                ConfigFile {
+                    level: ConfigLevel::Home,
+                    path: "/h/.koteli/koteli.toml".into(),
+                    exists: true,
+                },
+                ConfigFile {
+                    level: ConfigLevel::Project,
+                    path: shared.clone(),
+                    exists: true,
+                },
+                ConfigFile {
+                    level: ConfigLevel::Local,
+                    path: "/p/.koteli/koteli.local.toml".into(),
+                    exists: false,
+                },
+            ],
+            sources: [
+                ("llm_provider".to_owned(), ConfigLevel::Home),
+                ("workers".to_owned(), ConfigLevel::Project),
+                ("validation".to_owned(), ConfigLevel::Home),
+            ]
+            .into(),
+            ignored: vec![
+                IgnoredSetting {
+                    key: "allow_destructive".into(),
+                    level: ConfigLevel::Project,
+                    path: shared.clone(),
+                    reason: IgnoredReason::SharedFileMayNotRelax,
+                },
+                IgnoredSetting {
+                    key: "workers".into(),
+                    level: ConfigLevel::Project,
+                    path: shared,
+                    reason: IgnoredReason::DaemonReadsHomeOnly,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn show_text_names_each_file_each_source_and_what_does_not_apply() {
+        let text = render::render_layers(&layered());
+
+        assert!(text.contains("home     /h/.koteli/koteli.toml\n"), "{text}");
+        assert!(
+            text.contains("local    /p/.koteli/koteli.local.toml  (not found)"),
+            "{text}"
+        );
+        let row = |key: &str| {
+            text.lines()
+                .find(|line| line.trim_start().starts_with(key))
+                .map(|line| {
+                    line.split_whitespace()
+                        .filter(|cell| *cell != "|")
+                        .collect::<Vec<_>>()
+                })
+        };
+        assert_eq!(
+            row("llm_provider"),
+            Some(vec!["llm_provider", "openai", "home"])
+        );
+        assert_eq!(row("workers"), Some(vec!["workers", "4", "project"]));
+        assert_eq!(row("validation"), Some(vec!["validation", "(set)", "home"]));
+        assert!(
+            text.contains(
+                "allow_destructive in project: a shared project file may not skip confirmations"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "workers in project: the daemon reads its settings from ~/.koteli/koteli.toml only"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn show_json_keeps_path_and_config_and_adds_files_sources_and_ignored() {
+        let json = show_json(Some("/p/.koteli/koteli.toml".into()), &layered());
+
+        assert_eq!(json["found"], true);
+        assert_eq!(json["path"], "/p/.koteli/koteli.toml");
+        assert_eq!(json["config"]["workers"], 4);
+        assert_eq!(json["config"]["allow_destructive"], serde_json::Value::Null);
+        assert_eq!(json["files"][2]["level"], "local");
+        assert_eq!(json["files"][2]["exists"], false);
+        assert_eq!(json["sources"]["workers"], "project");
+        assert_eq!(json["sources"]["llm_provider"], "home");
+        assert_eq!(json["ignored"][0]["key"], "allow_destructive");
+        assert_eq!(json["ignored"][0]["reason"], "shared_file_may_not_relax");
+        assert_eq!(json["ignored"][1]["reason"], "daemon_reads_home_only");
+    }
 
     #[test]
     fn config_rendering_redacts_api_key() {
@@ -130,7 +250,7 @@ mod tests {
             ..DaemonFileConfig::default()
         };
 
-        let output = render::render_config(&config);
+        let output = render::render_config(&config, &Default::default());
 
         assert!(output.contains("openai"));
         assert!(output.contains("<redacted>"));
@@ -147,7 +267,7 @@ mod tests {
             ..DaemonFileConfig::default()
         };
 
-        let text = render::render_config(&config);
+        let text = render::render_config(&config, &Default::default());
         let json = render::config_json(&config);
 
         assert!(text.contains("workers"));
