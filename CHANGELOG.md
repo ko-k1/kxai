@@ -24,6 +24,11 @@
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **Refusals in a client's workspace reach the audit trail**: a file tool that a daemon client
+  calls through `workspace.call` and that refuses a path outside the task's writable scope or one
+  that is not a project path is now recorded as a `SecurityDecision` with the task and agent, and
+  listed by `koteli-cli audit`, as an in-process task worker's refusal already was. Before, it
+  appeared only in the tool result.
 - **The TUI's `/init` help names `.koteli/`**: the command list said `/init` creates `./koteli/`.
   The README and the configuration page now state the two levels as they work: `~/.koteli/` is
   always loaded, `/init` gives a repository configuration of its own, and the first chat turn
