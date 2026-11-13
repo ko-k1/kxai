@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-022
-- **Status**: proposed
+- **Status**: approved
 - **Outcome**: `koteli-cli config show` names the file each setting comes from (`~/.koteli/koteli.toml`, `.koteli/koteli.toml`, or `.koteli/koteli.local.toml`), shows the personal file's values, and marks a setting a project file sets but nothing applies from it, including `allow_destructive = true` from the shared file. What it prints then matches what actually applies.
 - **Why now**: no Design or Not Yet Documented gap is actionable. I-017's recheck still stands: only I-021 merged since, and no design page behind those rows changed. [Ordered plan steps (S6)](gaps.md#durable-execution-runtime) still waits on `task stats` numbers, which have only just started surviving restarts. No Partial row outranks reopening this one, the only accepted design with an unbuilt part: [committed project configuration](../docs/architecture/configuration.md#committed-project-configuration-design) says "`koteli-cli config show` marks each key with the file it came from", and I-016 left that open. Today's output misleads on a security boundary:
   - It merges only the home and project files (`load_daemon_file`, `crates/application/src/daemon/config.rs:378`), so it never shows `koteli.local.toml`, where "Allow for this directory" now writes.
@@ -34,10 +34,10 @@ are evidenced, this section returns to `None` and the queue is removed.
   - Changing which keys a project may set.
   - `config validate` (it keeps its output).
   - The TUI and GUI.
-- **Decisions to make** (CLI output, so I'm asking before S1's code). My recommendation:
+- **Decisions made** (the user approved the recommended shape on 2026-11-13):
   - Text output may change its layout. It is for people and nothing parses it.
   - JSON only gains fields: `config` keeps the merged values, with `allow_destructive` resolved the way the TUI resolves it, so existing readers see what applies.
-  - The alternative is to keep `config` as the raw merge and report the override only under `ignored`. That leaves `config.allow_destructive` showing a value that doesn't apply.
+  - Not chosen: keeping `config` as the raw merge and report the override only under `ignored`. That leaves `config.allow_destructive` showing a value that doesn't apply.
 - **First Vertical Slice**: S1. In a scratch project with a scratch HOME whose `~/.koteli/koteli.toml` sets `llm_provider`, whose `.koteli/koteli.toml` sets `allow_destructive = true` and `workers`, and whose `koteli.local.toml` sets nothing:
   - `config show` names all three files, marks `workers` as from the project and `llm_provider` as from home, and says the shared `allow_destructive = true` is ignored.
   - Adding `allow_destructive = true` to `koteli.local.toml` makes it show as applied from the personal file.
@@ -60,7 +60,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | Live `koteli-cli config show` names each file it read and each key's source, says the shared `allow_destructive = true` is ignored and that a project's daemon-only key does not apply, and shows the personal file's value as applied; JSON carries `files`, `sources`, and `ignored`, and keeps `path` and `config`; unit tests seen failing first. | to create | pending |
+| S1 | Live `koteli-cli config show` names each file it read and each key's source, says the shared `allow_destructive = true` is ignored and that a project's daemon-only key does not apply, and shows the personal file's value as applied; JSON carries `files`, `sources`, and `ignored`, and keeps `path` and `config`; unit tests seen failing first. | T-125 | in_progress |
 
 ## Last closed
 

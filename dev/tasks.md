@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-125: I-022 S1 — `config show` names each setting's source
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: application/cli/docs
+- **Desc**: `koteli-cli config show` reads the home, shared project, and personal project files on their own. It lists each file and the source of each key, and marks what nothing applies: a project's daemon keys, and the shared `allow_destructive = true`. `allow_destructive` resolves the way the TUI resolves it. JSON gains `files`, `sources`, and `ignored`, and keeps `found`, `path`, and `config`.
 
 ## Backlog
 
