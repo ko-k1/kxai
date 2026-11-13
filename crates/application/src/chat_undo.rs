@@ -243,17 +243,19 @@ impl UndoStore {
         conversation_id: &str,
         turn_id: &str,
     ) -> Result<UndoOutcome, UndoError> {
-        self.undo_pinned(conversation_id, turn_id, |_| None).await
+        self.undo_with_base(conversation_id, turn_id, |_| Ok(UndoBase::default()))
+            .await
     }
 
-    /// [`Self::undo`], where `pins` maps the turn's root to the daemon's
-    /// snapshot pins, so the undo's commit is pinned and noticed like the
-    /// turn's own commit.
-    pub(crate) async fn undo_pinned(
+    /// [`Self::undo`], where `base` maps the turn's root to what the undo
+    /// commits through: the daemon's snapshot pins, so the commit is pinned
+    /// and noticed like the turn's own, and the project's store and staging
+    /// root, so it is recorded where start-up recovery reads.
+    pub(crate) async fn undo_with_base(
         &self,
         conversation_id: &str,
         turn_id: &str,
-        pins: impl FnOnce(&Path) -> Option<ChatPins>,
+        base: impl FnOnce(&Path) -> Result<UndoBase, String>,
     ) -> Result<UndoOutcome, UndoError> {
         let record = {
             let state = self.state();
@@ -269,7 +271,8 @@ impl UndoStore {
             records[at].clone()
         };
         if !record.inverse.is_empty() {
-            apply(&record.root, record.inverse.clone(), pins(&record.root))
+            let base = base(&record.root).map_err(UndoError::Apply)?;
+            apply(&record.root, record.inverse.clone(), base)
                 .await
                 .map_err(UndoError::Apply)?;
         }
@@ -304,17 +307,38 @@ impl UndoStore {
     }
 }
 
-/// Commit `inverse` to the project store at `root`, all or nothing, through
-/// `pins` when a daemon keeps them.
-async fn apply(
-    root: &Path,
-    inverse: Vec<FileChange>,
-    pins: Option<ChatPins>,
-) -> Result<(), String> {
-    let repository: Arc<dyn Repository> = Arc::new(
-        FilesystemRepository::try_create(root.to_path_buf(), None)
-            .map_err(|error| error.to_string())?,
-    );
+/// What an undo commits through, beyond the files at the turn's root.
+#[derive(Default)]
+pub(crate) struct UndoBase {
+    /// The daemon's snapshot pins, when it keeps them.
+    pub pins: Option<ChatPins>,
+    /// The store to record the commit in, or `None` for beside the files,
+    /// which only a caller that owns the directory should choose.
+    pub store_dir: Option<PathBuf>,
+    /// A directory holding the turn's root to stage the commit under, or
+    /// `None` for the root itself.
+    pub staging_root: Option<PathBuf>,
+}
+
+/// Commit `inverse` to the files at `root`, all or nothing, through `base`.
+async fn apply(root: &Path, inverse: Vec<FileChange>, base: UndoBase) -> Result<(), String> {
+    let UndoBase {
+        pins,
+        store_dir,
+        staging_root,
+    } = base;
+    let repository = match store_dir {
+        Some(store_dir) => {
+            FilesystemRepository::try_create_with_store(root.to_path_buf(), store_dir, None)
+        }
+        None => FilesystemRepository::try_create(root.to_path_buf(), None),
+    }
+    .and_then(|repository| match &staging_root {
+        Some(staging_root) => repository.with_staging_root(staging_root),
+        None => Ok(repository),
+    })
+    .map_err(|error| error.to_string())?;
+    let repository: Arc<dyn Repository> = Arc::new(repository);
     let repository: Arc<dyn Repository> = match pins {
         Some(pins) => Arc::new(PinningRepository::for_chat(
             repository,
@@ -612,17 +636,25 @@ mod tests {
             )
             .await;
 
+        let state = tempfile::tempdir().unwrap();
         let outcome = store
-            .undo_pinned("chat-1", "t1", |root| {
+            .undo_with_base("chat-1", "t1", |root| {
                 assert_eq!(root, turn_root);
-                Some(ChatPins {
-                    registry,
-                    session: "chat-1".into(),
-                    prefix: PathBuf::from("sub"),
+                Ok(UndoBase {
+                    pins: Some(ChatPins {
+                        registry,
+                        session: "chat-1".into(),
+                        prefix: PathBuf::from("sub"),
+                    }),
+                    store_dir: Some(state.path().join("store")),
+                    staging_root: Some(project.path().to_path_buf()),
                 })
             })
             .await
             .unwrap();
+        assert!(!project.path().join("sub/.koteli").exists());
+        assert!(!project.path().join(".koteli").exists());
+        assert!(state.path().join("store/commits.jsonl").is_file());
 
         assert_eq!(outcome.reverted, ["notes.md"]);
         assert_eq!(
