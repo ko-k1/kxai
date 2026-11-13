@@ -356,6 +356,178 @@ against the stub model, and `koteli-cli task stats` counts them.
 3. Plans stay out of the task record for now; the statistics state the
    gap.
 
+## Real-model benchmark (design)
+
+**Proposed by I-024 S1, awaiting the user's decisions below.** Nothing
+here is built. The [offline benchmark](#evaluation) measures the
+deterministic system around scripted models. This design runs benchmark
+tasks against a configured real model, so the [statistics](#statistics-over-recorded-tasks-design)
+the waiting decisions read come from real model behavior. Today they come
+only from real use, and real use has not produced them: on 2026-11-13 the
+only local task store held 3 tasks, from 2026-11-10.
+
+### Evidence
+
+- **The harness is test code with every outside part replaced.**
+  `crates/application/src/daemon/chat/coding_task/benchmark.rs` (`run`,
+  `:697`) builds the real factory, runtime, workflow, review, and gate.
+  It then replaces the parts outside the system:
+  - Models: `ScriptedModels` implements `SamplingBackend` (`:603`) and
+    answers as worker, reviewer, and policy gateway.
+  - The repository: an `InMemoryRepository`.
+  - `TypeCheck`: `SimulatedTypeCheck` (`:638`).
+  - The human: a task that answers each `ConfirmRequest` with the
+    scenario's `human_allows`.
+
+  It calls the delegation tool directly with fixed targets
+  (`tool.call(args)`, `:793`), so no chat model chooses whether to delegate
+  or what.
+- **The models are wired in at one point.** The harness passes its backend
+  to `ApplicationBehaviorFactory::with_profiles_and_context` with an empty
+  profile map (`:718`). The daemon builds backends with
+  `koteli_infrastructure::model::provider::create_backend`, which resolves
+  the key in the [credential order](../architecture/configuration.md#credential-resolution),
+  and a configured `api-key = "$env:NAME"` keeps the secret off disk.
+- **The scenarios' expectations are written around scripted behavior.** Each
+  `Scenario` (`:80`) has a `worker` function that decides what is written,
+  an optional planted `defect`, and an `Expected` row (mode, retries,
+  re-plans, questions, reviews) that the test asserts. A real model cannot
+  be told to write a planted defect on every attempt, so the expected rows
+  for retries, re-plans, and reviews cannot hold. The mode can: the policy
+  picks it before any worker call, from the targets, the code graph, and
+  the gateway's answer for unknown coupling.
+- **Cost is priced only where `[prices]` names the model.** The scorecard's
+  cost uses the fixed test prices (`prices`, `:65`). Under the daemon,
+  `budget-usd` caps an attempt only for a priced model
+  ([budget](../architecture/configuration.md)); a model `[prices]` leaves
+  out "gets no token cap".
+- **Tasks are created only by chats** ([ADR-0012](../adr/0012-sessions-own-orchestration.md)).
+  No RPC submits a task. Through a daemon, a real run goes through a chat
+  turn whose model decides whether to delegate and with which targets
+  (the stub in [live-check-delegation](../../.agents/skills/live-check-delegation/SKILL.md)
+  is told the targets by a `TARGETS:` line).
+- **The statistics are a pure function.** `TaskStats::from_tasks`
+  (`crates/protocol/src/task_stats.rs:97`) computes `task stats` from task
+  summaries, so a run that holds its task summaries can print the same
+  numbers without a daemon.
+- **Live tests already exist.** `crates/infrastructure/tests/web_tools_live.rs`
+  marks its tests `#[ignore = "requires network access"]`, and the gate runs
+  `cargo test --workspace --all-targets`, which skips ignored tests.
+
+### What the run must answer
+
+- **S6** ([delivery slices](execution-runtime.md#delivery-slices)): how
+  many steps split tasks get, how many targets a coupled step joins, and
+  how often a step is re-planned into a joined one. That depends on real
+  coupling between real targets. Toy scenarios with one-line files have
+  only the coupling they were written with, so S6 needs tasks on a real
+  repository.
+- **Staged work across a retry**: how often a parent fails after a
+  sub-task passed, and what that sub-task cost. That depends on real
+  workers failing, so it needs a real model and real checks.
+- **The scorecard's metrics with a real model**: outcome, verification,
+  retries, review findings, model calls, and real cost per scenario.
+
+### Options
+
+How a run is started:
+
+| Option | For | Against |
+|---|---|---|
+| A. An ignored test in the benchmark module, with a real backend in place of `ScriptedModels` | Reuses the harness and its fixed targets: the task shape is the same every run, and only worker, review, and gateway answers vary. No new CLI command, RPC, or persisted file. Runs in-process with no daemon or scratch home. | Test code, run with `cargo test … -- --ignored`; the in-memory repository and simulated `TypeCheck` check nothing a real model wrote, unless the run gets a real checkout (see B's repository) |
+| B. A script driving a scratch `kotelid` with `koteli-cli ask`, as live-check-delegation does | The whole real stack, including cargo validation; the records land in the scratch store, so `task stats` reads them directly | The chat model decides whether to delegate and which targets: the same task can produce different task shapes or none, so runs are not comparable; slow; the scratch home needs the profile copied in |
+| C. A `koteli-cli bench` command, or an RPC that submits fixed tasks | A product surface anyone can run | A new public command or RPC; an RPC that creates tasks outside a chat goes against ADR-0012 |
+
+What a run works on:
+
+| Option | For | Against |
+|---|---|---|
+| 1. The offline scenarios' files and targets | Already written; comparable with the offline scorecard | One-line files: they say nothing about S6, and the planted-defect scenarios cannot be planted |
+| 2. Tasks from a real repository's history: a pinned commit of a repository, and for each task a past multi-file change's description and changed files as targets, run on a scratch checkout with the real validation pipeline | Real coupling for S6, real failures for staged work, real checks | Cargo builds on a real repository are slow cold; which repository and which changes is a choice |
+
+### Recommended shape (option A with task sets 1 and 2)
+
+1. **An ignored test, `orchestration_benchmark_live`**, next to the offline
+   one, marked `#[ignore = "calls a real model and spends money"]`.
+   Run it with `cargo test -p koteli-application orchestration_benchmark_live -- --ignored --nocapture`.
+   The offline test and its expectations stay as they are.
+2. **The model comes from the user's profile.** `KOTELI_BENCH_PROFILE`
+   names a profile in `~/.koteli/agents.toml` (default `default`). The
+   test reads it and `[prices]` from `~/.koteli/koteli.toml` through the
+   daemon's own loaders and builds the backend with `create_backend`, so a
+   `$env:` key stays a reference. The key is never printed: the scorecard
+   names the profile, provider, and model only.
+3. **It refuses rather than falls back.** With no profile, no resolvable
+   key, or no `[prices]` entry for the profile's model, it fails at once
+   with the reason. A missing price fails too, because without one no
+   budget can be enforced. It never uses a scripted model in place of a
+   real one.
+4. **Bounded in money and time.**
+   - `KOTELI_BENCH_BUDGET_USD` (required, no default) is the whole run's
+     cap. Each scenario's task runs under the existing `budget-usd`
+     mechanism with an equal share, so a task over its share fails
+     `failed (budget)` like any task.
+   - The run stops starting scenarios once the money spent reaches the cap.
+   - Each scenario has a deadline (10 minutes by default,
+     `KOTELI_BENCH_DEADLINE_SECS`).
+5. **Repeats report spread, not a verdict.** Each scenario runs
+   `KOTELI_BENCH_REPEATS` times (default 3). The scorecard gives, per
+   scenario, merged *n of N*, the modes seen, and the range of retries,
+   re-plans, model calls, and cost. It also prints the `TaskStats` over
+   every task the run made. The test asserts only what must hold whatever
+   the model answers:
+   - every task ended in a final state;
+   - every model call was recorded, with no unpriced tokens;
+   - the cap held, allowing the one call per agent running at once that
+     the budget can overrun by.
+6. **Task set 1 first (S2)**: the offline scenarios without a planted
+   defect, starting with *two independent files*. These keep their
+   in-memory repository, simulated `TypeCheck`, and the scripted human,
+   who allows.
+7. **Task set 2 next (S3)**: a small set of past multi-file changes from a
+   pinned commit, run on a scratch checkout with the real
+   `CommandValidationPipeline` and the scripted human. The repository and
+   changes are in a fixture file listing commit, description, and targets.
+   The recorded run's `TaskStats` is then stated against S6's question in
+   this page.
+8. **Output stays outside the product.** The scorecard goes to the test's
+   output. With `KOTELI_BENCH_OUT=<path>` it is also written as JSON there.
+   That is a test artifact, not a persisted format the daemon reads.
+
+### Constraints
+
+- No production code paths change: the runner is test code in
+  `koteli-application`, and the offline benchmark keeps passing unchanged.
+- No new dependency, CLI command, RPC, config key, or persisted format.
+  `KOTELI_BENCH_*` are test environment variables, not daemon settings.
+- No secret is printed or written. The profile is read where the daemon
+  reads it; nothing is copied into a scratch home.
+- The gate never runs it: it is ignored, and it needs a network and a key.
+
+### Unknowns
+
+- Whether the configured key works: `MISTRAL_API_KEY` was not set in the
+  shell this was designed in. Checked at S2.
+- Whether a small model delegates usable work at all. A run where most
+  tasks fail is still evidence for the staged-work question, but not for
+  S6's.
+- Whether a few past changes give enough split tasks to read S6 off.
+  The run states how many it covered.
+- How long a cold cargo build of the pinned repository takes inside the
+  deadline. S3 may need a smaller repository than koteli.
+
+### Decisions to accept
+
+1. Build option A (an ignored test) rather than a scratch-daemon script
+   (B) or a CLI command (C).
+2. Take the profile and prices from `~/.koteli` as described, refusing
+   without a price, rather than from test-only environment variables
+   naming the provider, model, and price.
+3. Require `KOTELI_BENCH_BUDGET_USD`, with no default, and three repeats
+   by default.
+4. Task set 1 in S2. Task set 2 in S3, with the repository and changes
+   chosen at S3; the pinned commit of koteli itself is the first candidate.
+
 ## What exists today
 
 - **Task descriptor (AO1)** — a task's `brief` holds acceptance criteria and
@@ -899,7 +1071,8 @@ one commit.
   is held in memory only, so the change is workspace-internal.
 - Which non-code checks give a non-Rust proposal real verification.
 - Which real tasks extend the offline benchmark set ([Evaluation](#evaluation)),
-  and how it is run against real models.
+  and how it is run against real models: proposed in the
+  [real-model benchmark](#real-model-benchmark-design) design.
 
 ## Related documents
 
