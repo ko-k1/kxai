@@ -354,3 +354,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-13 | task | I-022 closed on the user's word after S1 | used: rules/docs, rules/git, select-work | helped: - | misled: - | changed: -
 - 2026-11-13 | task | record I-023 approved: OCI isolation in a real container, S1 blocked on Docker | used: select-work | helped: select-work | misled: - | changed: -
 - 2026-11-13 | task | OCI containers run under Docker and can write their workspace (I-023 S1) | used: L3, live-check-delegation, rules/docs, rules/rust, verify-change | helped: live-check-delegation | misled: - | changed: -
+- 2026-11-13 | task | close I-023 on the user's word | used: select-work | helped: select-work | misled: - | changed: -
