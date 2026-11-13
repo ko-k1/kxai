@@ -45,6 +45,19 @@ pub struct ValidationFileConfig {
     pub cold_timeout_secs: Option<u64>,
     /// Delete slots unused this many days at start (default 14; 0 keeps them).
     pub idle_slot_days: Option<u64>,
+    /// Where cargo checks run (default `host`).
+    pub sandbox: Option<ValidationSandbox>,
+}
+
+/// `[validation] sandbox`: where a delegated change's cargo checks run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ValidationSandbox {
+    /// As host processes, with the daemon user's permissions.
+    #[default]
+    Host,
+    /// In the `[agent_sandbox]` container, with no network.
+    Oci,
 }
 
 /// `[events]`: how long the durable event journal keeps events.
@@ -78,6 +91,7 @@ pub struct ValidationSettings {
     /// How long a slot may sit unused before the daemon deletes it at
     /// start; `None` keeps every slot.
     pub idle_slot: Option<std::time::Duration>,
+    pub sandbox: ValidationSandbox,
 }
 
 /// The default `[validation] idle_slot_days`.
@@ -483,6 +497,21 @@ pub fn resolve_daemon_config(
 
     let spawn_limits = spawn_limits(file.orchestration.unwrap_or_default())?;
     let validation = validation_settings(file.validation.unwrap_or_default())?;
+    // WHY refused here: the design requires both, and a daemon that started
+    // without them would validate nothing in the container it was told to
+    // use.
+    if validation.sandbox == ValidationSandbox::Oci {
+        if file.agent_sandbox.is_none() {
+            return Err(DaemonConfigError::Invalid(
+                "validation.sandbox = \"oci\" requires [agent_sandbox] with a local image".into(),
+            ));
+        }
+        if !validation.cache {
+            return Err(DaemonConfigError::Invalid(
+                "validation.sandbox = \"oci\" requires validation.cache = true".into(),
+            ));
+        }
+    }
     let prices = price_table(file.prices.unwrap_or_default())?;
     let events = event_settings(file.events.unwrap_or_default())?;
 
@@ -589,6 +618,7 @@ fn validation_settings(
         cold_timeout: std::time::Duration::from_secs(cold_timeout_secs),
         idle_slot: (idle_slot_days > 0)
             .then(|| std::time::Duration::from_secs(idle_slot_days.saturating_mul(24 * 60 * 60))),
+        sandbox: config.sandbox.unwrap_or_default(),
     })
 }
 
@@ -835,6 +865,37 @@ mod tests {
 
         assert!(resolve_with("[validation]\ncold_timeout_secs = 0").is_err());
         assert!(resolve_with("[validation]\nslots = 2").is_err());
+    }
+
+    #[test]
+    fn container_validation_needs_a_sandbox_image_and_the_warm_slot() {
+        let resolve_with = |section: &str| {
+            let file: DaemonFileConfig =
+                toml::from_str(section).map_err(|error| error.to_string())?;
+            resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
+                .map_err(|error| error.to_string())
+        };
+        assert_eq!(
+            resolve_with("").unwrap().validation.sandbox,
+            ValidationSandbox::Host
+        );
+        let image = "[agent_sandbox]\nimage = \"local/rust\"\n";
+        assert_eq!(
+            resolve_with(&format!("{image}[validation]\nsandbox = \"oci\""))
+                .unwrap()
+                .validation
+                .sandbox,
+            ValidationSandbox::Oci
+        );
+
+        let no_image = resolve_with("[validation]\nsandbox = \"oci\"").unwrap_err();
+        assert!(no_image.contains("requires [agent_sandbox]"), "{no_image}");
+        let no_cache = resolve_with(&format!(
+            "{image}[validation]\nsandbox = \"oci\"\ncache = false"
+        ))
+        .unwrap_err();
+        assert!(no_cache.contains("validation.cache = true"), "{no_cache}");
+        assert!(resolve_with("[validation]\nsandbox = \"vm\"").is_err());
     }
 
     #[test]

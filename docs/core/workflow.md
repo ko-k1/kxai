@@ -106,10 +106,17 @@ what it reads into output an agent sees. Cargo's own registry tokens
 (`CARGO_REGISTRY_*`, `CARGO_REGISTRIES_*`) stay, so private dependencies
 still resolve.
 
+With `[validation] sandbox = "oci"` the cargo checks run in the
+`[agent_sandbox]` container, offline, after the host fetches the
+dependencies into the slot; a runtime failure fails the check hard and
+nothing falls back to the host
+([security model](security-model.md#workspace-validation-and-commit-binding)).
+
 ## Worker change check
 
 A worker that may write gets the `check_change` tool when the project has a
-warm slot and cargo (so only under `kotelid`). It takes no arguments: it
+warm slot and cargo (so only under `kotelid`) and validation runs on the
+host: with `[validation] sandbox = "oci"` it is not offered yet. It takes no arguments: it
 builds the worker's overlay as it stands (`cargo check --quiet
 --message-format=short`) in the same slot validations use, and returns up to
 40 diagnostic lines, so a compile error costs another turn instead of the

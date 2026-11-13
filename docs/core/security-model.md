@@ -15,8 +15,9 @@ optional OCI shell isolation, and a durable audit trail of security decisions
 waiting to authenticate ([daemon throttling](#daemon-throttling))** as of
 2026-11-13. A file tool's path the repository refuses through a link is
 recorded too ([design](#recording-a-file-tools-link-refusal-design), I-014 S2).
-Validation still runs on the host under `oci`
-([design](#validation-in-a-container-design), accepted 2026-11-13, not built).
+With `[validation] sandbox = "oci"` validation's cargo checks run in the
+container (I-019 S2); a worker's `check_change` is then not offered
+([container validation](#workspace-validation-and-commit-binding)).
 
 ## Scope and trust assumptions
 
@@ -35,8 +36,8 @@ LLM output, task descriptions, mentioned file content, tool arguments, and
 repository paths are untrusted application inputs. They must pass the controls
 below before koteli performs an operation.
 
-The OCI boundary is intended for agent shell commands; validation commands
-do not cross it ([design](#validation-in-a-container-design), accepted, not built).
+The OCI boundary is intended for agent shell commands, and for validation's
+cargo checks when `[validation] sandbox = "oci"` chooses it.
 It is not a tenant isolation boundary around the daemon or model provider.
 
 Daemon clients authenticate with a per-start token that only the daemon's
@@ -225,10 +226,10 @@ may access paths, credentials, processes, or network resources outside that
 workspace, and those external effects cannot be detected or rolled back.
 The known-command classifier is a usability policy, not an OS security
 boundary: build and test commands can execute repository-supplied scripts with
-the user's permissions. `oci` isolates the `bash` tool only: validation
-still runs cargo, and with it the change's build scripts and tests, on the
-host ([validation in a container](#validation-in-a-container-design),
-accepted, not built).
+the user's permissions. `[agent_shell].mode = "oci"` isolates the `bash`
+tool only: validation runs cargo, and with it the change's build scripts and
+tests, on the host unless `[validation] sandbox = "oci"` is set too
+([below](#workspace-validation-and-commit-binding)).
 
 ## Workspace validation and commit binding
 
@@ -252,10 +253,28 @@ A failed validation or stale hash leaves the base tree unchanged.
 check whose executable is unavailable fails closed; a disabled check or
 unavailable optional check is reported as skipped.
 
-Validation commands are still host processes. Temporary-directory
-materialization prevents their ordinary writes from touching the base
-checkout, but it is not syscall or network isolation, and `oci` does not
-change that ([design](#validation-in-a-container-design), accepted, not built).
+By default (`[validation] sandbox = "host"`) validation commands are host
+processes. Temporary-directory materialization prevents their ordinary writes
+from touching the base checkout, but it is not syscall or network isolation.
+
+With `[validation] sandbox = "oci"` (I-019 S2,
+[design](#validation-in-a-container-design)) the cargo checks run in the
+`[agent_sandbox]` container instead. Before them, the host runs `cargo fetch
+--manifest-path <checkout>/Cargo.toml` from the warm slot's own directory
+into the slot's `cargo-home`: it compiles nothing, and started outside the
+checkout it reads no `.cargo/config.toml` the change wrote. A failed fetch
+fails `TypeCheck` hard and skips `Lint` and `Tests`. Each check then runs as
+`<runtime> run` with the sandbox's restrictions and `--pull never`, as the
+slot's owner (`--user <uid>:<gid>`, with `--userns=keep-id` for Podman), the
+slot's checkout at `/workspace`, its target directory at `/target`, its
+`cargo-home` read-only at `/cargo-home`, and only `CARGO_HOME`,
+`CARGO_TARGET_DIR`, `CARGO_NET_OFFLINE=true`, and `TMPDIR=/target/tmp` set.
+A runtime failure fails the check hard, whatever its usual hardness, and no
+host cargo starts. The daemon refuses to start without `[agent_sandbox]`,
+with `[validation] cache = false`, with an unusable runtime or image, or
+with an image that cannot run `cargo --version` and `cargo clippy
+--version`. A worker's `check_change` is not offered in this mode until it
+can run in the container too (I-019 S3).
 
 ## Repository transactions and recovery
 
@@ -823,7 +842,7 @@ mapping and each tool's record, and each was seen failing first.
 
 ## Validation in a container (design)
 
-**Accepted by the user 2026-11-13 (I-019 S1, "confirm recommendation": the four decisions below); nothing of it is built.** When the user
+**Accepted by the user 2026-11-13 (I-019 S1, "confirm recommendation": the four decisions below); validation's checks built by I-019 S2, `check_change` not yet (S3). The Current behavior is [workspace validation](#workspace-validation-and-commit-binding); where Evidence describes the code, it describes it before S2.** When the user
 chooses it, a delegated task's cargo checks (`TypeCheck`, `Lint`, `Tests`)
 and a worker's `check_change` run inside the OCI sandbox instead of as host
 processes, so build scripts and tests a model wrote never run with the

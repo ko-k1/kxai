@@ -17,7 +17,10 @@ use koteli_shared::task::Task;
 use tempfile::TempDir;
 use tokio::process::Command;
 
-use crate::process::{MAX_PROCESS_STREAM_BYTES, ProcessError, run_bounded_output};
+use crate::process::{
+    BuildContainer, ContainerMount, MAX_PROCESS_STREAM_BYTES, OciSandboxRunner, ProcessError,
+    run_bounded_output,
+};
 use crate::project_path::is_reparse_point;
 
 const MAX_MATERIALIZED_FILE_BYTES: u64 = 16 * 1024 * 1024;
@@ -84,13 +87,20 @@ pub struct CommandValidationPipeline {
     config: ValidationConfig,
     cargo_available: bool,
     slot: Option<WarmSlot>,
+    /// Run cargo checks in this sandbox instead of on the host.
+    container: Option<OciSandboxRunner>,
 }
 
 /// A persistent checkout and build directory that validations take turns
 /// in, so each build reuses the last one's work.
 struct WarmSlot {
+    /// The slot's own directory: outside the checkout, so a fetch started
+    /// here reads none of the change's cargo configuration.
+    root: PathBuf,
     checkout: PathBuf,
     target: PathBuf,
+    /// Dependencies fetched for container builds, which have no network.
+    cargo_home: PathBuf,
     /// Held for a whole validation; `true` once a build finished here.
     built: tokio::sync::Mutex<bool>,
     /// How long a change check waits for the lock.
@@ -105,6 +115,9 @@ struct BuildSite<'a> {
     /// The target directory outlives the validation, so a build stopped at
     /// its limit can be resumed.
     resumable: bool,
+    /// The warm slot's directory and dependency home, which a container
+    /// build needs; `None` outside a slot.
+    slot: Option<(&'a Path, &'a Path)>,
 }
 
 /// How many more times a timed-out check runs in a warm slot. Each run
@@ -118,6 +131,9 @@ const REPORT_LINES: usize = 8;
 /// cargo's one-line format, bounded so a broken build cannot flood the
 /// agent's context.
 const CHANGE_CHECK_LINES: usize = 40;
+
+/// Longest the start-up probe of a container's toolchain may take.
+const CONTAINER_PROBE_LIMIT: Duration = Duration::from_secs(60);
 
 /// Longest a change check waits for the slot a validation holds.
 ///
@@ -134,7 +150,49 @@ impl CommandValidationPipeline {
             config,
             cargo_available,
             slot: None,
+            container: None,
         }
+    }
+
+    /// Run the cargo checks in `runner`'s sandbox: dependencies are fetched
+    /// on the host into the slot, and every build runs offline in the
+    /// container. Needs a warm slot; without one each cargo check fails.
+    pub fn with_container(mut self, runner: OciSandboxRunner) -> Self {
+        self.container = Some(runner);
+        self
+    }
+
+    /// Whether the container can build: its image answers for cargo and
+    /// clippy. Run once at start, so a missing toolchain stops the daemon
+    /// instead of failing every task.
+    pub async fn check_container(&self) -> Result<(), String> {
+        let Some(runner) = &self.container else {
+            return Ok(());
+        };
+        let probe = tempfile::tempdir().map_err(|error| error.to_string())?;
+        for program in [
+            vec!["cargo".to_owned(), "--version".into()],
+            vec!["cargo".to_owned(), "clippy".into(), "--version".into()],
+        ] {
+            let output = runner
+                .run_build(
+                    probe.path(),
+                    &program,
+                    &BuildContainer::default(),
+                    CONTAINER_PROBE_LIMIT,
+                )
+                .await
+                .map_err(|error| format!("`{}` in the image: {error}", program.join(" ")))?;
+            if output.exit_code != 0 {
+                return Err(format!(
+                    "the image cannot run `{}` (exit {}): {}",
+                    program.join(" "),
+                    output.exit_code,
+                    first_lines(&String::from_utf8_lossy(&output.stderr), REPORT_LINES)
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Validate in a warm slot kept in `directory` instead of a fresh
@@ -145,6 +203,8 @@ impl CommandValidationPipeline {
         self.slot = Some(WarmSlot {
             checkout: directory.join("checkout"),
             target: directory.join("target"),
+            cargo_home: directory.join("cargo-home"),
+            root: directory,
             built: tokio::sync::Mutex::new(false),
             check_wait: CHANGE_CHECK_SLOT_WAIT,
         });
@@ -153,8 +213,11 @@ impl CommandValidationPipeline {
 
     /// Whether [`ChangeCheck`] can answer: it needs cargo and a warm slot,
     /// since without one every check is a full cold build.
+    ///
+    /// WHY never with a container yet: a change check would build on the
+    /// host what validation keeps in the container (I-019 S3).
     pub fn checks_changes(&self) -> bool {
-        self.cargo_available && self.slot.is_some()
+        self.cargo_available && self.slot.is_some() && self.container.is_none()
     }
 
     fn probe_cargo() -> bool {
@@ -224,6 +287,11 @@ impl CommandValidationPipeline {
         hard: bool,
         max_lines: usize,
     ) -> ValidationResult {
+        if let Some(runner) = &self.container {
+            return self
+                .run_in_container(runner, site, name, program, args, hard, max_lines)
+                .await;
+        }
         let mut command = Command::new(program);
         command
             .args(args)
@@ -258,6 +326,128 @@ impl CommandValidationPipeline {
                 first_lines(&stdout, max_lines)
             };
             ValidationResult::failed(name, hard, message).with_run(run)
+        }
+    }
+
+    /// [`Self::run_command`] in the container: the checkout, the slot's
+    /// target directory, and its fetched dependencies, with no network and
+    /// no host variable.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_in_container(
+        &self,
+        runner: &OciSandboxRunner,
+        site: &BuildSite<'_>,
+        name: &str,
+        program: &str,
+        args: &[&str],
+        hard: bool,
+        max_lines: usize,
+    ) -> ValidationResult {
+        // WHY hard whatever the check: without a slot or a working runtime
+        // the change was never checked, and a soft failure would send it
+        // back to the agent as if it were the change's fault.
+        let Some((slot_root, cargo_home)) = site.slot else {
+            return ValidationResult::failed(
+                name,
+                true,
+                "container validation needs the warm validation slot",
+            );
+        };
+        let tmp = site.target.join("tmp");
+        if let Err(error) = fs::create_dir_all(&tmp).and_then(|()| fs::create_dir_all(cargo_home)) {
+            return ValidationResult::failed(name, true, format!("container validation: {error}"));
+        }
+        let build = BuildContainer {
+            mounts: vec![
+                ContainerMount {
+                    source: site.target.clone(),
+                    target: "/target".into(),
+                    read_only: false,
+                },
+                ContainerMount {
+                    source: cargo_home.to_path_buf(),
+                    target: "/cargo-home".into(),
+                    read_only: true,
+                },
+            ],
+            env: vec![
+                ("CARGO_HOME".into(), "/cargo-home".into()),
+                ("CARGO_TARGET_DIR".into(), "/target".into()),
+                ("CARGO_NET_OFFLINE".into(), "true".into()),
+                // WHY not /tmp: doctests compile into the temporary
+                // directory and run from it, and the sandbox's /tmp is
+                // mounted noexec.
+                ("TMPDIR".into(), "/target/tmp".into()),
+            ],
+            user: host_user(slot_root),
+        };
+        let command: Vec<String> = std::iter::once(program.to_owned())
+            .chain(args.iter().map(|arg| (*arg).to_owned()))
+            .collect();
+        let started = std::time::Instant::now();
+        let output = match runner
+            .run_build(site.root, &command, &build, site.timeout)
+            .await
+        {
+            Ok(output) => output,
+            Err(error @ ProcessError::Timeout(_)) => {
+                return ValidationResult::failed(name, hard, error.to_string())
+                    .with_run(CheckRun::new(started.elapsed(), true));
+            }
+            Err(error) => {
+                return ValidationResult::failed(
+                    name,
+                    true,
+                    format!("container runtime failed: {error}"),
+                )
+                .with_run(CheckRun::new(started.elapsed(), false));
+            }
+        };
+        let run = CheckRun::new(started.elapsed(), false);
+        if output.exit_code == 0 {
+            return ValidationResult::passed(name, hard).with_run(run);
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let message = if stderr.trim().is_empty() {
+            first_lines(&stdout, max_lines)
+        } else {
+            first_lines(&stderr, max_lines)
+        };
+        ValidationResult::failed(name, hard, message).with_run(run)
+    }
+
+    /// Fetch the checkout's dependencies on the host into the slot's own
+    /// cargo home, for a container build that has no network.
+    ///
+    /// WHY from the slot's directory with `--manifest-path`: cargo reads
+    /// configuration from its working directory up, so started outside the
+    /// checkout it ignores a `.cargo/config.toml` the change wrote, which
+    /// could name a program to run. Fetching compiles nothing.
+    async fn fetch_dependencies(&self, site: &BuildSite<'_>) -> Result<(), String> {
+        let Some((slot_root, cargo_home)) = site.slot else {
+            return Err("container validation needs the warm validation slot".into());
+        };
+        let mut command = Command::new("cargo");
+        command
+            .args(["fetch", "--quiet", "--manifest-path"])
+            .arg(site.root.join("Cargo.toml"))
+            .current_dir(slot_root)
+            .env("CARGO_HOME", cargo_home)
+            .kill_on_drop(true)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        scrub_secrets(&mut command);
+        let output = run_bounded_output(command, site.timeout, MAX_PROCESS_STREAM_BYTES)
+            .await
+            .map_err(|error| error.to_string())?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(first_lines(
+                &String::from_utf8_lossy(&output.stderr),
+                REPORT_LINES,
+            ))
         }
     }
 
@@ -372,6 +562,7 @@ impl ValidationPipeline for CommandValidationPipeline {
                 target: materialized.root().join("target"),
                 timeout: self.config.timeout,
                 resumable: false,
+                slot: None,
             },
             Some(slot) => {
                 let guard = {
@@ -391,7 +582,33 @@ impl ValidationPipeline for CommandValidationPipeline {
                     target: slot.target.clone(),
                     timeout,
                     resumable: true,
+                    slot: Some((&slot.root, &slot.cargo_home)),
                 }
+            }
+        };
+
+        // WHY before any cargo check: the container has no network, so a
+        // dependency it lacks fails every build for a reason that is not
+        // the code.
+        let fetch_failure = if self.container.is_some()
+            && is_rust
+            && self.cargo_available
+            && (self.config.run_typecheck || self.config.run_lint || self.config.run_tests)
+        {
+            self.fetch_dependencies(&site).await.err()
+        } else {
+            None
+        };
+        let unfetched = |name: &str, hard: bool| {
+            let reason = fetch_failure.as_deref().unwrap_or_default();
+            if hard {
+                ValidationResult::failed(
+                    name,
+                    true,
+                    format!("dependencies could not be fetched: {reason}"),
+                )
+            } else {
+                ValidationResult::skipped(name, false, "not run: dependencies could not be fetched")
             }
         };
 
@@ -404,6 +621,8 @@ impl ValidationPipeline for CommandValidationPipeline {
         results.push(if self.config.run_typecheck {
             if !is_rust {
                 ValidationResult::skipped("TypeCheck", false, "no Cargo.toml: not a Rust workspace")
+            } else if fetch_failure.is_some() {
+                unfetched("TypeCheck", true)
             } else if self.cargo_available {
                 self.run_check(&site, "TypeCheck", "cargo", &["check", "--quiet"], true)
                     .await
@@ -416,6 +635,8 @@ impl ValidationPipeline for CommandValidationPipeline {
         results.push(if self.config.run_lint {
             if !is_rust {
                 ValidationResult::skipped("Lint", false, "no Cargo.toml: not a Rust workspace")
+            } else if fetch_failure.is_some() {
+                unfetched("Lint", false)
             } else if self.cargo_available {
                 self.run_check(
                     &site,
@@ -439,6 +660,8 @@ impl ValidationPipeline for CommandValidationPipeline {
         results.push(if self.config.run_tests {
             if !is_rust {
                 ValidationResult::skipped("Tests", false, "no Cargo.toml: not a Rust workspace")
+            } else if fetch_failure.is_some() {
+                unfetched("Tests", false)
             } else if self.cargo_available {
                 self.run_check(&site, "Tests", "cargo", &["test", "--quiet"], false)
                     .await
@@ -491,6 +714,13 @@ impl ChangeCheck for CommandValidationPipeline {
                 return Ok(refusal);
             }
         }
+        if self.container.is_some() {
+            return Ok(ValidationResult::skipped(
+                NAME,
+                true,
+                "change checks do not run in the container yet; validation checks the change when you finish",
+            ));
+        }
         let Some(slot) = self.slot.as_ref().filter(|_| self.cargo_available) else {
             return Ok(ValidationResult::skipped(
                 NAME,
@@ -522,6 +752,7 @@ impl ChangeCheck for CommandValidationPipeline {
             target: slot.target.clone(),
             timeout: self.config.timeout,
             resumable: false,
+            slot: Some((&slot.root, &slot.cargo_home)),
         };
         let result = self
             .run_command(
@@ -551,6 +782,23 @@ impl ChangeCheck for CommandValidationPipeline {
         // dependency, as for validation's own checks.
         *built = true;
         Ok(result)
+    }
+}
+
+/// `uid:gid` of the user owning `slot`, the daemon's own, for a container
+/// that writes into it; `None` where ids do not apply.
+fn host_user(slot: &Path) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(slot)
+            .ok()
+            .map(|metadata| format!("{}:{}", metadata.uid(), metadata.gid()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = slot;
+        None
     }
 }
 
@@ -1647,5 +1895,312 @@ mod tests {
             .filter(|name| super::is_secret_env_name(name))
             .collect();
         assert_eq!(removed.len(), expected.len(), "{removed:?}");
+    }
+
+    /// A container runtime stand-in: it records each call's arguments, one
+    /// line per call, and exits with `code`, running nothing.
+    #[cfg(unix)]
+    struct RecordingRuntime {
+        dir: tempfile::TempDir,
+    }
+
+    #[cfg(unix)]
+    impl RecordingRuntime {
+        fn exiting(code: i32) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = tempfile::tempdir().unwrap();
+            let script = dir.path().join("runtime");
+            fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit {code}\n",
+                    dir.path().join("calls.log").display()
+                ),
+            )
+            .unwrap();
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+            Self { dir }
+        }
+
+        fn runner(&self) -> crate::process::OciSandboxRunner {
+            crate::process::OciSandboxRunner::with_executable(
+                self.dir.path().join("runtime").to_string_lossy(),
+                "local/rust:test",
+            )
+        }
+
+        fn calls(&self) -> Vec<String> {
+            fs::read_to_string(self.dir.path().join("calls.log"))
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_owned)
+                .collect()
+        }
+    }
+
+    #[cfg(unix)]
+    fn cargo_checks() -> ValidationConfig {
+        ValidationConfig {
+            run_lint: true,
+            run_tests: true,
+            ..typecheck_only()
+        }
+    }
+
+    #[cfg(unix)]
+    fn result<'a>(
+        report: &'a koteli_core::validation::ValidationReport,
+        name: &str,
+    ) -> &'a koteli_core::validation::ValidationResult {
+        report
+            .results
+            .iter()
+            .find(|result| result.check_name == name)
+            .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn with_a_container_every_cargo_check_runs_in_it_after_a_host_fetch() {
+        let project = rust_project();
+        let slot = tempfile::tempdir().unwrap();
+        let runtime = RecordingRuntime::exiting(0);
+        let pipeline = CommandValidationPipeline::new(project.path().to_path_buf(), cargo_checks())
+            .with_warm_slot(slot.path())
+            .with_container(runtime.runner());
+
+        let report = pipeline
+            .validate(
+                &change(b"pub fn value() -> u8 { 2 }\n"),
+                &task(),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+
+        assert!(report.accepted(), "{report:?}");
+        let calls = runtime.calls();
+        assert_eq!(calls.len(), 3, "{calls:?}");
+        for (call, command) in calls.iter().zip([
+            "local/rust:test cargo check --quiet",
+            "local/rust:test cargo clippy --quiet --no-deps -- -D warnings",
+            "local/rust:test cargo test --quiet",
+        ]) {
+            assert!(call.ends_with(command), "{call}");
+            for required in [
+                "--network none",
+                "--read-only",
+                "--pull never",
+                "dst=/workspace,rw",
+                "dst=/target,rw",
+                "dst=/cargo-home,ro",
+                "--env CARGO_HOME=/cargo-home",
+                "--env CARGO_TARGET_DIR=/target",
+                "--env CARGO_NET_OFFLINE=true",
+                "--env TMPDIR=/target/tmp",
+                "--user ",
+            ] {
+                assert!(call.contains(required), "missing {required}: {call}");
+            }
+            assert_eq!(
+                call.matches("--env ").count(),
+                4,
+                "only the build's variables: {call}"
+            );
+        }
+        // The fetch ran on the host (it locks the checkout's dependencies),
+        // and nothing was built there: the runtime stand-in builds nothing.
+        assert!(slot.path().join("checkout/Cargo.lock").is_file());
+        assert!(!slot.path().join("target/debug").exists());
+        assert!(!pipeline.checks_changes());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_container_runtime_failure_fails_each_check_hard_and_builds_nothing_on_the_host() {
+        let project = rust_project();
+        let slot = tempfile::tempdir().unwrap();
+        let runtime = RecordingRuntime::exiting(125);
+        let pipeline = CommandValidationPipeline::new(project.path().to_path_buf(), cargo_checks())
+            .with_warm_slot(slot.path())
+            .with_container(runtime.runner());
+
+        let report = pipeline
+            .validate(
+                &change(b"pub fn value() -> u8 { 2 }\n"),
+                &task(),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+
+        assert!(!report.accepted());
+        for name in ["TypeCheck", "Lint", "Tests"] {
+            let check = result(&report, name);
+            assert_eq!(check.status, ValidationStatus::Failed, "{check:?}");
+            assert!(check.is_hard, "{check:?}");
+            assert!(
+                check
+                    .message
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("container runtime failed"),
+                "{check:?}"
+            );
+        }
+        assert!(!slot.path().join("target/debug").exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_dependency_that_cannot_be_fetched_fails_typecheck_and_starts_no_container() {
+        let project = rust_project();
+        fs::write(
+            project.path().join("Cargo.toml"),
+            "[package]\nname = \"validation-fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nabsent = { path = \"absent\" }\n",
+        )
+        .unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        let runtime = RecordingRuntime::exiting(0);
+        let pipeline = CommandValidationPipeline::new(project.path().to_path_buf(), cargo_checks())
+            .with_warm_slot(slot.path())
+            .with_container(runtime.runner());
+
+        let report = pipeline
+            .validate(
+                &change(b"pub fn value() -> u8 { 2 }\n"),
+                &task(),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+
+        let typecheck = result(&report, "TypeCheck");
+        assert_eq!(typecheck.status, ValidationStatus::Failed);
+        assert!(typecheck.is_hard);
+        assert!(
+            typecheck
+                .message
+                .as_deref()
+                .unwrap_or_default()
+                .contains("dependencies could not be fetched"),
+            "{typecheck:?}"
+        );
+        assert_eq!(result(&report, "Tests").status, ValidationStatus::Skipped);
+        assert!(runtime.calls().is_empty(), "{:?}", runtime.calls());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_fetch_ignores_cargo_configuration_the_change_wrote() {
+        let project = rust_project();
+        let slot = tempfile::tempdir().unwrap();
+        let runtime = RecordingRuntime::exiting(0);
+        let pipeline =
+            CommandValidationPipeline::new(project.path().to_path_buf(), typecheck_only())
+                .with_warm_slot(slot.path())
+                .with_container(runtime.runner());
+        let workspace = WorkspaceView::try_new(vec![FileChange {
+            path: ".cargo/config.toml".into(),
+            old_hash: None,
+            new_content: b"this is [[[ not configuration\n".to_vec(),
+            change_type: ChangeType::Create,
+        }])
+        .unwrap();
+
+        let report = pipeline
+            .validate(&workspace, &task(), &WaitClock::default())
+            .await
+            .unwrap();
+
+        assert_eq!(
+            result(&report, "TypeCheck").status,
+            ValidationStatus::Passed,
+            "{report:?}"
+        );
+        assert!(slot.path().join("checkout/.cargo/config.toml").is_file());
+        assert_eq!(runtime.calls().len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn container_validation_without_a_slot_fails_and_starts_no_container() {
+        let project = rust_project();
+        let runtime = RecordingRuntime::exiting(0);
+        let pipeline =
+            CommandValidationPipeline::new(project.path().to_path_buf(), typecheck_only())
+                .with_container(runtime.runner());
+
+        let report = pipeline
+            .validate(
+                &change(b"pub fn value() -> u8 { 2 }\n"),
+                &task(),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+
+        let typecheck = result(&report, "TypeCheck");
+        assert_eq!(typecheck.status, ValidationStatus::Failed);
+        assert!(
+            typecheck
+                .message
+                .as_deref()
+                .unwrap_or_default()
+                .contains("warm validation slot"),
+            "{typecheck:?}"
+        );
+        assert!(runtime.calls().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_change_check_is_not_run_on_the_host_when_validation_uses_a_container() {
+        let project = rust_project();
+        let slot = tempfile::tempdir().unwrap();
+        use koteli_core::validation::ChangeCheck;
+        let runtime = RecordingRuntime::exiting(0);
+        let pipeline =
+            CommandValidationPipeline::new(project.path().to_path_buf(), typecheck_only())
+                .with_warm_slot(slot.path())
+                .with_container(runtime.runner());
+
+        let checked = pipeline
+            .check_change(&change(b"pub fn value() -> u8 { \"x\" }\n"), &task())
+            .await
+            .unwrap();
+
+        assert_eq!(checked.status, ValidationStatus::Skipped, "{checked:?}");
+        assert!(!slot.path().join("target").exists());
+        assert!(runtime.calls().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_start_up_probe_asks_the_image_for_cargo_and_clippy() {
+        let project = rust_project();
+        let working = RecordingRuntime::exiting(0);
+        let pipeline =
+            CommandValidationPipeline::new(project.path().to_path_buf(), typecheck_only())
+                .with_container(working.runner());
+        pipeline.check_container().await.unwrap();
+        let calls = working.calls();
+        assert!(
+            calls[0].ends_with("local/rust:test cargo --version"),
+            "{calls:?}"
+        );
+        assert!(
+            calls[1].ends_with("local/rust:test cargo clippy --version"),
+            "{calls:?}"
+        );
+        assert!(calls.iter().all(|call| call.contains("--network none")));
+
+        let missing = RecordingRuntime::exiting(127);
+        let error = CommandValidationPipeline::new(project.path().to_path_buf(), typecheck_only())
+            .with_container(missing.runner())
+            .check_container()
+            .await
+            .unwrap_err();
+        assert!(error.contains("cannot run `cargo --version`"), "{error}");
     }
 }

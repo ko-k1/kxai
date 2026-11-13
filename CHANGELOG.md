@@ -234,6 +234,14 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Validation can build in the OCI container** (I-019 S2;
+  [security model](docs/core/security-model.md#workspace-validation-and-commit-binding)): with
+  `[validation] sandbox = "oci"`, a delegated change's `cargo check`, `clippy`, and `test` run in
+  the `[agent_sandbox]` container with no network, after the host fetches dependencies into the
+  warm slot from outside the checkout. The daemon refuses to start without `[agent_sandbox]`, a
+  warm slot, a usable runtime and image, or cargo and clippy in it; a runtime failure fails the
+  check instead of falling back to the host. A worker's `check_change` is not offered in this mode
+  yet. The default, `"host"`, is unchanged.
 - **The independent reviewer receives the project's `AGENTS.md`** (I-018 S2;
   [AO7a](docs/core/adaptive-orchestration.md#what-exists-today)): under `kotelid` with an on-disk
   task repository, a review's request carries that directory's `AGENTS.md` after the change, as
