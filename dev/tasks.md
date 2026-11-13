@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-017 Recovery of commits staged outside the project root (active)
+### I-017 Recovery of commits staged outside the project root (closed 2026-11-13, feedback: approved after S1, closed by the user)
 
 #### T-117: I-017 S3 — a daemon chat undo commits through the project's store
 - **Status**: ✅ done | **Priority**: high | **Area**: application/docs
