@@ -115,8 +115,9 @@ nothing falls back to the host
 ## Worker change check
 
 A worker that may write gets the `check_change` tool when the project has a
-warm slot and cargo (so only under `kotelid`) and validation runs on the
-host: with `[validation] sandbox = "oci"` it is not offered yet. It takes no arguments: it
+warm slot and cargo (so only under `kotelid`). With `[validation] sandbox =
+"oci"` it fetches the dependencies on the host and builds in the container,
+as validation does; a runtime failure there answers "no verdict". It takes no arguments: it
 builds the worker's overlay as it stands (`cargo check --quiet
 --message-format=short`) in the same slot validations use, and returns up to
 40 diagnostic lines, so a compile error costs another turn instead of the
