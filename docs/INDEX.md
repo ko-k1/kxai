@@ -71,7 +71,7 @@ Runtime components: tasks, scheduler, events, repository, security, consistency,
 | [Security Model](core/security-model.md) | Current | 2026-11-13 | required | 5 | security, capabilities, filesystem, process, prompt-injection |
 | [Task system](core/task-system.md) | Current | 2026-11-12 | required | 4 | tasks, lifecycle, state-machine, dependencies, validation |
 | [Web tools](core/web-tools.md) | Current | 2026-09-21 | recommended | 6 | tools, web, network, ssrf, cache, untrusted-content |
-| [Workflow](core/workflow.md) | Current | 2026-11-12 | required | 3 | execution, pipeline, validation, commit |
+| [Workflow](core/workflow.md) | Current | 2026-11-14 | required | 3 | execution, pipeline, validation, commit |
 
 ### agents/
 
