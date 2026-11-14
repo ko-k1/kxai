@@ -15,7 +15,35 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-025
+- **Status**: approved (2026-11-14, "approve")
+- **Outcome**: a delegated coding task whose workers changed no file is never reported as a merged change. Today an empty change goes all the way through: `commit()` returns `Ok` with nothing pending (`crates/core/src/repository.rs:838`), the task ends `Merged`, and the delegating chat is told "its change is committed" (`crates/application/src/daemon/chat/coding_task/report.rs:212`) and not to re-run the build to confirm it (`:371`), so it tells the user work was done that was never written.
+- **Why now**: an integrity override. I-024 S3's [recorded run](../docs/core/adaptive-orchestration.md#recorded-run-2026-11-14-task-set-2) saw it on a real model: both of its merges were one model turn with no tool call, the worker wrote its change as prose, and the empty change was committed and reported merged `PARTIAL`. T-129 recorded it as out of scope; no gaps row tracks it. Design and Not Yet Documented: still not actionable. I-017's recheck stands; no page behind those rows changed since, and S3's numbers keep [S6](gaps.md#durable-execution-runtime) Future.
+- **Source gaps**: [Commit proposal + merge](gaps.md#workflow-pipeline) (Partial); owning pages [workflow](../docs/core/workflow.md#runtime-outcome-and-retry) and [worker agent](../docs/agents/worker-agent.md#boundaries). The workflow docs say nothing about an empty change.
+- **Scope**:
+  - S1, design (no code), in the workflow page: evidence with code citations (where a write task's empty change is accepted, for a single worker and for a coordinator's children; what the report, verification, and `task stats` then say), options, constraints, unknowns, and a recommended build slice. Options to weigh, for example: an empty change from a task with write targets fails the attempt as an agent failure with retry feedback ("no file was written"); a distinct outcome for a task that found nothing to change; reporting only.
+  - S2: build the accepted option.
+  - S3: a live check: a scripted stub model that answers in prose with no tool call ([live-check-delegation](../.agents/skills/live-check-delegation/SKILL.md)) is no longer reported merged.
+- **Non-goals**: judging whether a non-empty change does what was asked (AO6, AO7); the provider rate limits and the split task not resumed after an outage (I-024 S3's other findings); the token budget on large files.
+- **Decisions to make**: after S1, which option to build. A new `TaskState`, failure class, or report wording the chat relies on may be a wire or persisted change (ask-first).
+- **First Vertical Slice**: S2: a delegated task whose scripted worker answers in prose and writes no file does not end `Merged`, and the delegating chat's tool result is not `Ok` and says no file was written; a task that writes its targets still merges as before.
+- **Dependencies**: none.
+- **Verification**: S1 by the docs checks and your review. S2 by unit tests seen failing first (single worker and coordinator child) and the full gate. S3 by the live run's report, verbatim.
+- **Feedback checkpoint**: after S1 (the option), and after S2.
+- **Feedback**: I-025 approved 2026-11-14 ("approve").
+- **Exit criteria**: on a scratch daemon, a prose-only worker's task is not reported merged and says why; a writing worker's task merges; workflow page and gaps row updated; feedback recorded.
+- **Deferred**: from I-024: re-plan and staged-work numbers, trends across runs, threshold tuning; the TUI and GUI complexity display (I-021); one shared `allow_destructive` resolution (I-022); Podman.
+- **Skipped candidates**:
+  - Design and Not Yet Documented: as I-017 recorded them, rechecked 2026-11-14 (no owning page changed; S6 stays Future on I-024's numbers).
+  - Partial: the provider 429s (fallback profiles exist; a configuration matter, not a defect) and a split task not resumed after an outage (real, but loses work rather than misreporting it; next candidate); I-024's Partial skips, unchanged.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | The workflow page holds a design for a write task's empty change: evidence with code citations, at least three options with trade-offs, constraints, unknowns, and a recommended build slice with observable acceptance. Docs checks pass; no code. | to create | pending |
+| S2 | A prose-only worker's task does not end `Merged` and its tool result says no file was written; a writing worker's task merges. Unit tests seen failing first; gate passes. | to create | pending |
+| S3 | Live on a scratch daemon with a stub model answering in prose: the delegation report, verbatim, is not a merge. | to create | pending |
 
 ## Last closed
 
