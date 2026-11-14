@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-026
-- **Status**: proposed
+- **Status**: approved (2026-11-14, "approve")
 - **Outcome**: a split delegated task that a model-provider outage failed is resumed like one that did not split. Today `run_coding_task` resumes a task an outage failed after 30, 60, and 60 s cooldowns, but only when it has no sub-tasks (`crates/application/src/daemon/chat/coding_task.rs:967-971`): "a split task's merged sub-tasks have landed, and resuming the coordinator would plan them again". That reason dates from 2026-11-03. Since I-012 S3 (#219, 2026-11-11) a split task's steps are staged and "a failed parent lands nothing" ([one commit per split task](../docs/core/adaptive-orchestration.md#one-commit-per-split-task-design)), so nothing has landed and a resume starts from the project as it was. The split task fails instead, and the chat is told to run `task retry`, which the chat model cannot run.
 - **Why now**: a defect in the Partial class, with a stale reason that the docs repeat as fact ([provider outages](../docs/agents/conversational-agent.md#provider-outages): "a split task's merged sub-tasks have landed"). Seen on a real model: in I-024 S3's [recorded run](../docs/core/adaptive-orchestration.md#recorded-run-2026-11-14-task-set-2), none of the 4 split tasks was resumed after Mistral's 429s. That left I-024's re-plan and staged-work numbers unreadable; they feed two waiting decisions (S6, and keeping a parent's staged work across its retry). The tie-breakers favor it over the other Partial rows: it enables those numbers, has direct user value (a split task survives a transient rate limit), and its First Vertical Slice is clear. Design and Not Yet Documented: not actionable, as I-017 recorded; only the workflow and worker agent pages changed since I-025's recheck, and neither owns such a row.
 - **Source gaps**: [Multi-provider routing](gaps.md#model-router) (Partial; it says nothing of resuming a task an outage failed). Owning pages: [conversational agent](../docs/agents/conversational-agent.md#provider-outages) and [one commit per split task](../docs/core/adaptive-orchestration.md#one-commit-per-split-task-design).
@@ -29,6 +29,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Dependencies**: none.
 - **Verification**: S1 by unit tests seen failing first (the split resume, the not-resumed check failure, the single task unchanged), the full gate, and Clippy on the newest stable. S2 by the live run's report, verbatim, and the scratch project's files and commit.
 - **Feedback checkpoint**: after S2 (the live run).
+- **Feedback**: I-026 approved 2026-11-14 ("approve").
 - **Exit criteria**: on a scratch daemon, a split task whose step a provider outage failed is resumed and lands its files in one commit, and the report names the resumed attempt; a split task whose step failed its checks is not resumed; the provider outages section, the code comment, and the gaps row are corrected; feedback recorded.
 - **Deferred**: keeping passed steps' staged work across a resume; I-024's deferrals (re-plan and staged-work numbers, now measurable; trends across runs; threshold tuning; the TUI and GUI complexity display; one shared `allow_destructive` resolution; Podman); I-025's push-back rate on a real model.
 - **Skipped candidates**:
@@ -39,7 +40,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A split task whose step fails once on a provider outage is resumed and merges, nothing of the failed attempt landed in between; a split task whose step failed its checks is not resumed; a single task resumes as before. Unit tests seen failing first; gate passes. | to create | pending |
+| S1 | A split task whose step fails once on a provider outage is resumed and merges, nothing of the failed attempt landed in between; a split task whose step failed its checks is not resumed; a single task resumes as before. Unit tests seen failing first; gate passes. | T-133 | in_progress |
 | S2 | Live on a scratch daemon, a stub answering 429 to one step until the client gives up: the report, verbatim, names the resumed attempt, and both files land in one commit. | to create | pending |
 
 ## Last closed

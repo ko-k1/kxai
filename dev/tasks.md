@@ -18,7 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-133: I-026 S1 — a split task an outage failed is resumed
+- **Status**: in_progress | **Priority**: high | **Area**: application/docs
+- **Desc**: `run_coding_task` resumes a split task that a provider outage failed, with the same cooldowns, deadline, and report line as a single task, when every failed step failed on the provider; the resumed coordinator re-plans through `task retry`'s path. A split task whose step failed its checks is not resumed; a single task resumes as before. Correct the stale reason in the code comment and the [provider outages](../docs/agents/conversational-agent.md#provider-outages) section, and the Multi-provider routing gaps row.
+- **Acceptance**: unit tests seen failing first (split resume, check failure not resumed, single task unchanged); full gate; Clippy on the newest stable.
 
 ## Backlog
 
