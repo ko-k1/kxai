@@ -278,6 +278,14 @@ Evidence describes the code, it describes it before S2. What runs now:
 - The default `mock` provider writes nothing, so a task delegated on it now
   ends `RetryExhausted` instead of merging an empty change (accepted by the
   user 2026-11-14).
+- Seen live 2026-11-14 (I-025 S3) on a scratch daemon, against a stub model
+  whose worker answers only in prose: each of the task's 4 attempts got the
+  push-back and wrote nothing, the task ended `RetryExhausted`, and the
+  chat's tool result began `error: Coding task … failed after its retries`
+  and read `Nothing was committed.` and `Verification (by the system):
+  FAILED (failed: files_written)`; the project was unchanged. On the same
+  daemon a worker that wrote its target merged in 2 model turns, with no
+  push-back.
 
 A delegated
 task names at least one writable target, but nothing requires its worker
@@ -394,8 +402,8 @@ A and B together, B first in the attempt and A as the guarantee.
 
 ### Unknowns
 
-- How often a small model ignores the push-back. S3's live check with a
-  stub that answers only in prose shows the refusal, not the rate.
+- How often a small model ignores the push-back. S3's live check, with a
+  stub that answers only in prose, showed the refusal, not the rate.
 - Whether the independent review (AO7) ever saw an empty diff. A runs
   before it, so the review no longer can.
 - Whether any user relies on delegating a report-only task. Nothing in the
