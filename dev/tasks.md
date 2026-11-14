@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-024 The orchestration benchmark runs against a real model (active)
+### I-024 The orchestration benchmark runs against a real model (closed 2026-11-14, feedback: closed by the user after S3)
 
 #### T-129: I-024 S3 — task set 2 replays koteli's past changes against a real model, and one run is recorded
 - **Status**: ✅ done | **Priority**: high | **Area**: application/docs
