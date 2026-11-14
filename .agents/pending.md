@@ -7,4 +7,5 @@ Instruction changes agents proposed through [improve-agents](skills/improve-agen
 - Reject: `loop.py reject <id>` drops it.
 
 <!-- pending:start -->
+- P26: .agents/rules/git.md: add "When asked to commit a file you did not change, first look in the main checkout for an uncommitted edit of it by the user: a worktree session sees only its own tree. Reason: otherwise the edit the user meant stays uncommitted and unpushed."
 <!-- pending:end -->
