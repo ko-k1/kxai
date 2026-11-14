@@ -17,6 +17,10 @@ use crate::theme::theme;
 
 use super::{display_width, truncate_to_width};
 
+/// One level of a file-tree row's indent, drawn muted under the open
+/// folder's arrow.
+const TREE_RAIL: &str = "│ ";
+
 /// Rows above the list: the tab header and the directory line.
 const HEADER_ROWS: u16 = 2;
 
@@ -176,7 +180,10 @@ fn render_files(
             (true, false) => "▸ ",
             _ => "  ",
         };
-        let indent = "  ".repeat(row.depth);
+        // WHY a rail per level: like an expanded thought's rail, it shows
+        // which open folder a row belongs to; each `│` sits under its
+        // folder's arrow, since every ancestor of a shown row is open.
+        let indent = TREE_RAIL.repeat(row.depth);
         let name_style = if row.is_directory {
             Style::default()
                 .fg(theme().accent_alt)
@@ -399,7 +406,7 @@ mod tests {
                 " Files  Changes",
                 " ~/src/project",
                 " ▾ src",
-                "     main.rs",
+                " │   main.rs",
                 "   README.md",
             ]
         );
@@ -408,6 +415,34 @@ mod tests {
             (SidebarTab::Changes, Rect::new(8, 0, 7, 1))
         );
         assert_eq!(render.sidebar_list, Rect::new(1, 2, 28, 4));
+    }
+
+    #[test]
+    fn nested_open_folders_draw_one_rail_per_level_under_their_arrows() {
+        let entry = |target: &str, is_directory| FileEntry {
+            target: target.into(),
+            is_directory,
+        };
+        let mut model = SidebarModel::default();
+        model.files.set_entries(vec![
+            entry("src", true),
+            entry("src/app", true),
+            entry("src/app/mod.rs", false),
+            entry("src/main.rs", false),
+        ]);
+        model.files.activate(); // open src
+        model.files.move_by(1);
+        model.files.activate(); // open src/app
+
+        let (buffer, _) = draw(&mut model, 30, 7);
+
+        assert_eq!(
+            rows(&buffer)[2..6],
+            [" ▾ src", " │ ▾ app", " │ │   mod.rs", " │   main.rs"]
+        );
+        // Muted like the thought rail, so it recedes behind the names.
+        assert_eq!(buffer[(1, 4)].fg, theme().muted);
+        assert_eq!(buffer[(3, 4)].fg, theme().muted);
     }
 
     #[test]
