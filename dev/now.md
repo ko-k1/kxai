@@ -30,7 +30,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Dependencies**: none.
 - **Verification**: S1 by the docs checks and your review. S2 by unit tests seen failing first (single worker and coordinator child) and the full gate. S3 by the live run's report, verbatim.
 - **Feedback checkpoint**: after S1 (the option), and after S2.
-- **Feedback**: I-025 approved 2026-11-14 ("approve"). After S1, the user accepted A and B and left the check's name to the best fit, `files_written` ([decisions](../docs/core/workflow.md#decisions-accepted-2026-11-14)).
+- **Feedback**: I-025 approved 2026-11-14 ("approve"). After S1, the user accepted A and B and left the check's name to the best fit, `files_written` ([decisions](../docs/core/workflow.md#decisions-accepted-2026-11-14)). During S2, the user accepted that a task delegated on the default `mock` provider now ends `RetryExhausted`: mock is prototype test behavior, not a wanted feature of today's koteli. After S2 (#268), the user merged and moved to S3 without further comment. S3 evidenced the exit criteria live (T-132); closing awaits the user's word.
 - **Exit criteria**: on a scratch daemon, a prose-only worker's task is not reported merged and says why; a writing worker's task merges; workflow page and gaps row updated; feedback recorded.
 - **Deferred**: from I-024: re-plan and staged-work numbers, trends across runs, threshold tuning; the TUI and GUI complexity display (I-021); one shared `allow_destructive` resolution (I-022); Podman.
 - **Skipped candidates**:
@@ -41,9 +41,9 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The workflow page holds a design for a write task's empty change: evidence with code citations, at least three options with trade-offs, constraints, unknowns, and a recommended build slice with observable acceptance. Docs checks pass; no code. | to create | pending |
+| S1 | The workflow page holds a design for a write task's empty change: evidence with code citations, at least three options with trade-offs, constraints, unknowns, and a recommended build slice with observable acceptance. Docs checks pass; no code. | T-130 | done |
 | S2 | A prose-only worker's task does not end `Merged` and its tool result says no file was written; a writing worker's task merges. Unit tests seen failing first; gate passes. | T-131 | done |
-| S3 | Live on a scratch daemon with a stub model answering in prose: the delegation report, verbatim, is not a merge. | to create | pending |
+| S3 | Live on a scratch daemon with a stub model answering in prose: the delegation report, verbatim, is not a merge. | T-132 | done |
 
 ## Last closed
 

@@ -28,6 +28,14 @@ None.
 
 ### I-025 An empty change is never reported merged (active)
 
+#### T-132: I-025 S3 — a prose-only worker's task is not reported merged, live
+- **Status**: ✅ done | **Priority**: high | **Area**: docs/dev
+- **Desc**: live check ([live-check-delegation](../.agents/skills/live-check-delegation/SKILL.md)) on a scratch daemon built from master after #268, against a copy of the skill's stub model whose worker answers `src/prose.rs` only in prose, with no tool call, and writes any other target as before; one delegation of each, single targets. No code changed.
+- **Acceptance passed** (2026-11-14):
+  - `TARGETS: src/prose.rs`: `ask` exited 5 with `task task-… RetryExhausted`. The chat's tool result, verbatim from the stub log, began `error: Coding task task-… failed after its retries: Task error: Retry exhausted after 4 attempts: Task error: Validation failed: ["files_written: no file was written: the attempt answered without changing its targets (src/prose.rs); write the change to them with the file tools"] (fatal: false)` and read `Nothing was committed.`, `Verification (by the system): FAILED (failed: files_written)`, `Usage: 8 model turns, 0 tool calls, 120 tokens`. Each of the 4 attempts got the push-back (stub log: `You have not written any file. This task's result is the change written to its targets (src/prose.rs), not a description of it: …`; daemon log: `worker answered with no file written; pushing back once`, then `code worker done … changes=0`); attempts 2 to 4 saw the retry feedback; the daemon logged `task retry budget exhausted … attempts=4 retries=3`. `src/prose.rs` unchanged, no commit.
+  - `TARGETS: src/written.rs`: `ask` exited 0 with `Merged`; the report read `Coding task task-… merged: its change is committed (verification PARTIAL).` and `Usage: 2 model turns, 1 tool call, 30 tokens` (no push-back); the file gained the stub's marker.
+  - Daemon and stub stopped; the scratch `daemon.json` removed; `~/.koteli/daemon.json` never written.
+
 #### T-131: I-025 S2 — an attempt that wrote no file is refused, after one push-back
 - **Status**: ✅ done | **Priority**: high | **Area**: core/agents/infrastructure/docs
 - **Desc**: build the [accepted design](../docs/core/workflow.md#an-attempt-that-wrote-no-file-design): the code worker pushes back once per attempt when the model answers with no file written; `TransactionalWorkflowDriver` fails a soft `files_written` check on an empty change that is not a coordinator's, before validation, so the task retries with feedback and ends `RetryExhausted`. A default-`mock` task now ends `RetryExhausted` instead of merging an empty change (accepted by the user 2026-11-14: mock is prototype test behavior).
