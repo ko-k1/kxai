@@ -383,7 +383,8 @@ exited. `Ctrl+B` (outside the terminal) shows or hides the sidebar, which
 spans the full height right of the chat and is not drawn while the window is
 narrower than the chat's 40 columns, a separator, and its 24. Its **Files**
 tab is an expandable tree of the directory the TUI was opened in (the one the
-status bar shows), filtered like `@` mentions: `Enter` or a click opens a
+status bar shows), filtered like `@` mentions, with a muted `│` rail under
+each open folder's arrow like an expanded thought's: `Enter` or a click opens a
 folder, and `Enter` or a double click on a file inserts it into the composer
 as an `@` mention. **Changes** lists `git status` below that directory (up to
 10 000 paths, agent-ignored paths left out); `Enter` or a click opens the

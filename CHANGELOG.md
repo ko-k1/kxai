@@ -273,7 +273,8 @@
 
 ### Added
 - **TUI sidebar**: `Ctrl+B` opens a sidebar right of the chat with a **Files** tab (an expandable
-  tree of the directory the status bar shows; `Enter` on a file mentions it in the composer) and a
+  tree of the directory the status bar shows, with a muted rail under each open folder like an
+  expanded thought's; `Enter` on a file mentions it in the composer) and a
   **Changes** tab (`git status` there, and a file's coloured diff on `Enter`). It resizes by
   dragging its line separator or with `Alt+Shift+←/→`, and is hidden while the window is too narrow
   for it ([interaction model](docs/agents/interaction-model.md#tui-koteli)).
