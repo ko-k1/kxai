@@ -9,6 +9,8 @@ pub mod daemon;
 pub mod project_context;
 mod project_instructions;
 pub mod protocol_conversion;
+#[cfg(test)]
+mod test_support;
 pub mod workspace;
 
 pub use agent::ApplicationBehaviorFactory;

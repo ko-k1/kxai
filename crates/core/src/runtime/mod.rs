@@ -762,6 +762,7 @@ mod tests {
                 snapshot_id: SnapshotId::new(),
                 change_checks: None,
                 reads: Vec::new(),
+                coordinated: false,
             })
         }
     }
@@ -1429,6 +1430,7 @@ mod tests {
                         snapshot_id: SnapshotId::new(),
                         change_checks: None,
                         reads: Vec::new(),
+                        coordinated: false,
                     })
                 }
             }
@@ -1535,6 +1537,7 @@ mod tests {
                         snapshot_id: SnapshotId::new(),
                         change_checks: None,
                         reads: Vec::new(),
+                        coordinated: false,
                     })
                 }
             }
@@ -2111,6 +2114,7 @@ mod tests {
                             failed: 1,
                         }),
                         reads: vec![checked_read()],
+                        coordinated: false,
                     })
                 }
             }
@@ -3080,6 +3084,7 @@ mod tests {
                     snapshot_id: SnapshotId::new(),
                     change_checks: None,
                     reads: Vec::new(),
+                    coordinated: false,
                 }),
             }
         }
@@ -3292,6 +3297,7 @@ mod tests {
                 snapshot_id: SnapshotId::new(),
                 change_checks: None,
                 reads: Vec::new(),
+                coordinated: false,
             })
         }
     }
@@ -3848,6 +3854,7 @@ mod tests {
             snapshot_id: SnapshotId::new(),
             change_checks: None,
             reads: Vec::new(),
+            coordinated: false,
         }
     }
 

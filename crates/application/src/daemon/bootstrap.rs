@@ -1282,7 +1282,10 @@ mod tests {
         let history = tokio::time::timeout(Duration::from_secs(30), async {
             loop {
                 let state = application.tasks().get_task(task_id).await.unwrap().state;
-                if matches!(state.as_str(), "Merged" | "Failed" | "Cancelled") {
+                if matches!(
+                    state.as_str(),
+                    "Merged" | "Failed" | "RetryExhausted" | "Cancelled"
+                ) {
                     break application.events().task_history(task_id).await;
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -1343,7 +1346,10 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(30), async {
             loop {
                 let state = application.tasks().get_task(task_id).await.unwrap().state;
-                if matches!(state.as_str(), "Merged" | "Failed" | "Cancelled") {
+                if matches!(
+                    state.as_str(),
+                    "Merged" | "Failed" | "RetryExhausted" | "Cancelled"
+                ) {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;

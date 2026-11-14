@@ -12,20 +12,29 @@ use crate::validation::ValidationResult;
 /// unchanged no longer holds the version read.
 pub const READS_CHECK: &str = "reads_unchanged";
 
+/// The check an attempt fails when it wrote no file and is not a
+/// coordinator's (I-025): a task's result is the change to its targets.
+pub const FILES_WRITTEN_CHECK: &str = "files_written";
+
 /// What an attempt asks to commit: the changes it staged, and the files it
 /// read without changing them, which must still hold what it read.
 #[derive(Debug, Clone, Default)]
 pub struct Proposed {
     pub changes: Vec<FileChange>,
     pub reads: Vec<FileRead>,
+    /// Whether `changes` are child tasks' work, which may be empty
+    /// ([`crate::agent::AgentOutput::coordinated`]).
+    pub coordinated: bool,
 }
 
-/// `changes` from an attempt that read nothing it did not change.
+/// `changes` a worker wrote, from an attempt that read nothing it did not
+/// change.
 impl From<Vec<FileChange>> for Proposed {
     fn from(changes: Vec<FileChange>) -> Self {
         Self {
             changes,
             reads: Vec::new(),
+            coordinated: false,
         }
     }
 }

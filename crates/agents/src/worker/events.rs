@@ -34,6 +34,17 @@ fn pinned_read_notice(paths: &[String]) -> String {
     )
 }
 
+/// What the worker is told, once per attempt, when it answers with no file
+/// written (I-025): its targets, and that the change itself is its result.
+fn no_file_written_notice(targets: &[String]) -> String {
+    format!(
+        "You have not written any file. This task's result is the change written to its \
+         targets ({}), not a description of it: write the change with the file tools now, \
+         then finish. If nothing must change, say why in one line.",
+        targets.join(", ")
+    )
+}
+
 pub struct WorkerLoopObserver {
     agent_id: AgentId,
     task_id: TaskId,
@@ -51,6 +62,9 @@ pub struct WorkerLoopObserver {
     pinned_reads: Option<Arc<WorkspaceRepository>>,
     /// Sub-task changes staged for this worker's change list (I-012).
     staged_writes: Option<Arc<super::StagedWrites>>,
+    /// The targets named by the one push-back an attempt gets when it
+    /// answers with no file written; `None` once it was given.
+    push_back: Option<Vec<String>>,
 }
 
 impl WorkerLoopObserver {
@@ -73,7 +87,15 @@ impl WorkerLoopObserver {
             usage: None,
             pinned_reads: None,
             staged_writes: None,
+            push_back: None,
         }
+    }
+
+    /// Push back once when the model answers with no file written, naming
+    /// `targets` (I-025).
+    pub(super) fn with_push_back(mut self, targets: Vec<String>) -> Self {
+        self.push_back = (!targets.is_empty()).then_some(targets);
+        self
     }
 
     /// Take what `writes` received into the change list after each
@@ -322,7 +344,20 @@ impl ToolLoopObserver for WorkerLoopObserver {
         &mut self,
         _response: &ChatResponse,
     ) -> Result<Vec<String>, ChatFailure> {
-        self.steering.after_answer().await
+        let follow_up = self.steering.after_answer().await?;
+        if !follow_up.is_empty() {
+            return Ok(follow_up);
+        }
+        // WHY in the attempt, before the workflow refuses the empty change:
+        // a model that described its change has the context it read and
+        // needs one more turn, not a whole new attempt.
+        if self.change_tracker.is_empty()
+            && let Some(targets) = self.push_back.take()
+        {
+            info!(agent = %self.agent_id, task = %self.task_id, "worker answered with no file written; pushing back once");
+            return Ok(vec![no_file_written_notice(&targets)]);
+        }
+        Ok(Vec::new())
     }
 }
 

@@ -79,6 +79,11 @@ impl ChangeTracker {
         }
     }
 
+    /// Whether no file is staged yet.
+    pub fn is_empty(&self) -> bool {
+        self.writes.is_empty()
+    }
+
     /// The changes staged so far, without ending the tracking.
     pub fn current_changes(&self) -> Vec<FileChange> {
         self.writes

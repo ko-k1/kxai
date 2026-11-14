@@ -1458,12 +1458,17 @@ fn only_a_writing_executing_turn_inside_the_repository_is_offered_the_tool() {
     assert!(offered(&repository.join("missing"), delegating_grant()).is_none());
 }
 
-#[tokio::test]
-async fn a_delegated_task_runs_through_the_runtime_to_a_merge() {
+/// Delegate a change of `targets` through a real runtime whose workers ask
+/// `model`; returns the tool result and whether the delegating turn was told
+/// a change was committed.
+async fn delegate_through_the_runtime(
+    model: Arc<dyn koteli_core::model::SamplingBackend>,
+    targets: serde_json::Value,
+) -> (ToolResult, bool) {
     let root = tempfile::tempdir().unwrap();
     let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
     let factory = Arc::new(ApplicationBehaviorFactory::with_profiles_and_context(
-        Arc::new(OfflineBackend),
+        model,
         repository.clone(),
         "offline".into(),
         "mock".into(),
@@ -1504,32 +1509,79 @@ async fn a_delegated_task_runs_through_the_runtime_to_a_merge() {
         })
         .unwrap();
 
-    let result = tool.call(call_args(json!(["src/a.rs", "src/b.rs"]))).await;
+    let result = tool.call(call_args(targets)).await;
+
+    handle.shutdown().await.unwrap();
+    running.await.unwrap();
+    (result, delegated.committed())
+}
+
+#[tokio::test]
+async fn a_delegated_task_runs_through_the_runtime_to_a_merge() {
+    let (result, committed) = delegate_through_the_runtime(
+        Arc::new(crate::test_support::WritesWhenPushedBack),
+        json!(["src/a.rs", "src/b.rs"]),
+    )
+    .await;
 
     let ToolResult::Text(text) = result else {
-        panic!("the offline worker merges both sub-tasks: {result:?}");
+        panic!("both sub-tasks write their targets once pushed back: {result:?}");
     };
     assert!(text.contains("merged: its change is committed"), "{text}");
     assert!(
         text.contains("src/a.rs merged") && text.contains("src/b.rs merged"),
         "{text}"
     );
-    assert!(delegated.committed());
-    handle.shutdown().await.unwrap();
-    running.await.unwrap();
+    assert!(committed);
+}
+
+#[tokio::test]
+async fn a_delegated_task_whose_worker_writes_no_file_is_not_reported_merged() {
+    // The offline model answers in prose every time, the push-back included.
+    let (result, committed) =
+        delegate_through_the_runtime(Arc::new(OfflineBackend), json!(["src/a.rs"])).await;
+
+    let ToolResult::Error(text) = result else {
+        panic!("a task that wrote no file did not merge: {result:?}");
+    };
+    assert!(!text.contains("merged: its change is committed"), "{text}");
+    assert!(
+        text.contains("`files_written` failed (no file was written"),
+        "{text}"
+    );
+    assert!(text.contains("Retry exhausted"), "{text}");
+    assert!(!committed);
+}
+
+#[tokio::test]
+async fn a_split_task_does_not_merge_when_a_step_writes_no_file() {
+    let (result, committed) =
+        delegate_through_the_runtime(Arc::new(OfflineBackend), json!(["src/a.rs", "src/b.rs"]))
+            .await;
+
+    let ToolResult::Error(text) = result else {
+        panic!("no step wrote a file, so the parent did not merge: {result:?}");
+    };
+    assert!(
+        text.contains("[src/a.rs] `files_written` failed")
+            && text.contains("[src/b.rs] `files_written` failed"),
+        "{text}"
+    );
+    assert!(text.contains("nothing was committed"), "{text}");
+    assert!(!committed);
 }
 
 /// Delegate a high-risk change through a real runtime whose workflow asks
 /// the delegating turn, answering every question with `allow`; returns the
 /// tool result and the questions' names.
 ///
-/// The offline worker proposes no file change, so what reached the
-/// repository is read from the report's merged or discarded lines.
+/// What reached the repository is read from the report's merged or
+/// discarded lines.
 async fn delegate_high_risk_answering(allow: bool) -> (ToolResult, Vec<String>) {
     let root = tempfile::tempdir().unwrap();
     let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
     let factory = Arc::new(ApplicationBehaviorFactory::with_profiles_and_context(
-        Arc::new(OfflineBackend),
+        Arc::new(crate::test_support::WritesWhenPushedBack),
         repository.clone(),
         "offline".into(),
         "mock".into(),
