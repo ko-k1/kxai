@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-025 An empty change is never reported merged (active)
+### I-025 An empty change is never reported merged (closed 2026-11-14, feedback: closed by the user after S3)
 
 #### T-132: I-025 S3 — a prose-only worker's task is not reported merged, live
 - **Status**: ✅ done | **Priority**: high | **Area**: docs/dev
