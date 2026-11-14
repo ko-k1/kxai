@@ -365,3 +365,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-14 | curate | curation: L3 promotion suggested again but stays in Learned (P5 rejected: no scoped owner); no other suggestions; no new proposals | used: - | helped: - | misled: - | changed: -
 - 2026-11-14 | task | I-024 closed on the user's word after S3; now.md back to None | used: rules/git, select-work | helped: - | misled: - | changed: -
 - 2026-11-14 | task | I-025 S1: designed refusing a write task's empty change (worker push-back plus a soft workflow check); awaiting the user's decisions | used: rules/docs, rules/git, select-work, update-docs | helped: - | misled: - | changed: -
+- 2026-11-14 | task | I-025 S1 accepted: A and B, check named files_written; T-130 done | used: rules/docs, select-work, update-docs | helped: - | misled: - | changed: -

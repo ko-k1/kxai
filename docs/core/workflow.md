@@ -9,7 +9,7 @@ reading_order: 3
 
 # Workflow
 
-Status: **Current — code-task validation and commit workflow** as of 2026-11-14; handling an attempt that wrote no file is Proposed (I-025 S1).
+Status: **Current — code-task validation and commit workflow** as of 2026-11-14; handling an attempt that wrote no file is designed, not built (I-025 S1).
 
 ## Current execution path
 
@@ -258,7 +258,7 @@ security decisions are recorded in it as the
 
 ## An attempt that wrote no file (design)
 
-**Proposed (I-025 S1, 2026-11-14); nothing below is built.** A delegated
+**Accepted by the user 2026-11-14 (I-025 S1); nothing below is built yet.** A delegated
 task names at least one writable target, but nothing requires its worker
 to write one. A worker that answers in prose and writes no file is
 committed and reported as a merged change. I-024 S3's
@@ -322,7 +322,7 @@ no tool call.
 
 | Option | Gains | Costs |
 |---|---|---|
-| A. The workflow refuses an empty change from a worker: a soft check (for example `wrote_files`) fails with "the attempt wrote no file to its targets", so the task retries with that feedback and, once retries run out, ends `RetryExhausted` with the check named | Deterministic and in the system, not the prompt; covers every worker, sub-tasks included; reuses retry, feedback, `task stats`' failed checks, and the report's failure path; no new state or failure class | A task where nothing needed changing burns its retries and then fails; the check must not fire on a coordinator's own output |
+| A. The workflow refuses an empty change from a worker: a soft check (`files_written`) fails with "the attempt wrote no file to its targets", so the task retries with that feedback and, once retries run out, ends `RetryExhausted` with the check named | Deterministic and in the system, not the prompt; covers every worker, sub-tasks included; reuses retry, feedback, `task stats`' failed checks, and the report's failure path; no new state or failure class | A task where nothing needed changing burns its retries and then fails; the check must not fire on a coordinator's own output |
 | B. The worker pushes back once: when the loop ends with no write and no turn limit, it adds "You have written no file…" and runs the loop again in the same conversation | Fixes the common case inside one attempt, at one more model turn, with the context already read | A prompt, not a guarantee: a model can answer in prose twice; alone it fixes no report |
 | C. A distinct outcome for "nothing needed changing": a new terminal state or failure class, and a tool the worker calls to claim it | Reports a legitimate no-op honestly instead of as a failure | A wire and persisted change (`TaskState` or `FailureKind`, ask-first); a claim the system cannot check; no evidence yet that such tasks occur |
 | D. Only the report changes: a merge whose commit wrote no file says so and returns `Err` | Smallest change | The task is still `Merged`; `task stats`, a parent's verification, and `CommitAccepted` still count it as a change |
@@ -336,7 +336,7 @@ A and B together, B first in the attempt and A as the guarantee.
   written with the file tools.
 - **A** in `TransactionalWorkflowDriver::complete_task`, before
   validation: an empty `Proposed` from a worker fails a soft
-  `wrote_files` check, which costs no build. `Proposed` says whether it
+  `files_written` check, which costs no build. `Proposed` says whether it
   came from a worker, and a coordinator's own output passes it. A
   sub-task's empty change is refused like any other, so it is never
   staged.
@@ -355,7 +355,7 @@ A and B together, B first in the attempt and A as the guarantee.
 1. A worker whose scripted model answers once in prose, then writes its
    target after the push-back, merges in one attempt.
 2. A worker that answers in prose every time is retried with the
-   `wrote_files` feedback and ends `RetryExhausted`. The delegating chat's
+   `files_written` feedback and ends `RetryExhausted`. The delegating chat's
    tool result is `Err` and says no file was written.
 3. In a split task, a step that writes nothing is refused, and the parent
    does not merge with that step's targets missing.
@@ -380,11 +380,11 @@ A and B together, B first in the attempt and A as the guarantee.
 - Whether any user relies on delegating a report-only task. Nothing in the
   tool's description offers it, and C stays open if one does.
 
-### Decisions
+### Decisions (accepted 2026-11-14)
 
-- Build A and B as recommended, or another combination.
-- The check's name (`wrote_files` is a placeholder), since it appears in
-  task records and `task stats`.
+- Build A and B as recommended (the user: "both").
+- The check is named `files_written`: like `reads_unchanged`, it names the
+  condition that must hold (the user left the name to the best fit).
 
 ## Related documents
 
