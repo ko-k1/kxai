@@ -7,6 +7,11 @@
 //! repeats, and the test asserts only what must hold whatever the model
 //! answers. Run it with
 //! `KOTELI_BENCH_BUDGET_USD=0.50 cargo test -p koteli-application orchestration_benchmark_live -- --ignored --nocapture`.
+//!
+//! With `KOTELI_BENCH_TASK_SET=2` it runs task set 2 instead (I-024 S3):
+//! past multi-file koteli changes, each on a fresh checkout of its parent
+//! commit with the real code graph and the real typecheck and lint, which
+//! build in a warm slot (`KOTELI_BENCH_SLOT`, default `target/bench-slot`).
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -26,6 +31,8 @@ const BUDGET_VAR: &str = "KOTELI_BENCH_BUDGET_USD";
 const REPEATS_VAR: &str = "KOTELI_BENCH_REPEATS";
 const DEADLINE_VAR: &str = "KOTELI_BENCH_DEADLINE_SECS";
 const OUT_VAR: &str = "KOTELI_BENCH_OUT";
+const TASK_SET_VAR: &str = "KOTELI_BENCH_TASK_SET";
+const SLOT_VAR: &str = "KOTELI_BENCH_SLOT";
 /// The profile a chat delegates under unless it names another; it inherits
 /// `[default]`'s provider, model, and key.
 const DEFAULT_PROFILE: &str = "build";
@@ -58,6 +65,29 @@ enum Refusal {
         value: String,
     },
     Backend(String),
+    UnknownTaskSet(String),
+    /// A task set 2 change could not be checked out as its fixture says.
+    Checkout(String),
+}
+
+/// Which tasks a live run delegates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum TaskSet {
+    /// Task set 1: the offline scenarios with no planted defect.
+    Scenarios,
+    /// Task set 2: past koteli changes on checkouts of their parents.
+    History,
+}
+
+impl TaskSet {
+    /// `value` of `KOTELI_BENCH_TASK_SET`: 1 when unset.
+    fn parse(value: Option<String>) -> Result<Self, Refusal> {
+        match value.as_deref().map(str::trim) {
+            None | Some("1") => Ok(Self::Scenarios),
+            Some("2") => Ok(Self::History),
+            Some(other) => Err(Refusal::UnknownTaskSet(other.to_owned())),
+        }
+    }
 }
 
 impl fmt::Display for Refusal {
@@ -109,6 +139,13 @@ impl fmt::Display for Refusal {
             Self::Backend(message) => {
                 write!(formatter, "the model backend was not built: {message}")
             }
+            Self::UnknownTaskSet(value) => {
+                write!(
+                    formatter,
+                    "{TASK_SET_VAR} = `{value}` names no task set: use 1 or 2"
+                )
+            }
+            Self::Checkout(message) => write!(formatter, "task set 2: {message}"),
         }
     }
 }
@@ -124,6 +161,9 @@ struct LiveConfig {
     repeats: usize,
     deadline: Duration,
     out: Option<PathBuf>,
+    task_set: TaskSet,
+    /// Where task set 2's validation keeps its warm build.
+    slot: Option<PathBuf>,
 }
 
 impl LiveConfig {
@@ -198,6 +238,8 @@ impl LiveConfig {
             repeats: positive(REPEATS_VAR, DEFAULT_REPEATS as u64)? as usize,
             deadline: Duration::from_secs(positive(DEADLINE_VAR, DEFAULT_DEADLINE_SECS)?),
             out: set(OUT_VAR).map(PathBuf::from),
+            task_set: TaskSet::parse(set(TASK_SET_VAR))?,
+            slot: set(SLOT_VAR).map(PathBuf::from),
         })
     }
 
@@ -297,7 +339,13 @@ impl LiveRow {
 
 /// `run`'s row. Model calls come from the task records: a profile's backend
 /// is built inside the factory, so nothing outside it can count the calls.
-fn live_row(scenario: &Scenario, repeat: usize, run: &Run, prices: &PriceTable) -> LiveRow {
+fn live_row(
+    name: &'static str,
+    quality: bool,
+    repeat: usize,
+    run: &Run,
+    prices: &PriceTable,
+) -> LiveRow {
     // WHY the children: a split task's attempts are its sub-tasks'; an
     // unsplit root is its own worker.
     let root = run.summaries.iter().find(|task| task.id == run.root_id);
@@ -323,7 +371,7 @@ fn live_row(scenario: &Scenario, repeat: usize, run: &Run, prices: &PriceTable) 
         .sum::<usize>();
     let text = &run.text;
     LiveRow {
-        scenario: scenario.name,
+        scenario: name,
         repeat,
         merged: run.merged,
         mode: plan_mode(text),
@@ -356,7 +404,7 @@ fn live_row(scenario: &Scenario, repeat: usize, run: &Run, prices: &PriceTable) 
             .unwrap_or(0),
         tasks: run.summaries.len(),
         unfinished: run.unfinished,
-        quality: (scenario.quality)(&run.files),
+        quality,
         millis: run.millis,
     }
 }
@@ -543,11 +591,88 @@ fn load() -> Result<LiveConfig, Refusal> {
     LiveConfig::resolve(|name| std::env::var(name).ok(), &profiles, &prices)
 }
 
+/// One delegation a live run makes.
+enum Job<'a> {
+    Scenario(&'a Scenario),
+    Change(&'static history::PastChange),
+}
+
+impl Job<'_> {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Scenario(scenario) => scenario.name,
+            Self::Change(change) => change.name,
+        }
+    }
+
+    /// Run it once on `models`, and whether its quality requirement was
+    /// met: a scenario's own check, or a change merged `VERIFIED`.
+    async fn run(&self, models: &Models, slot: &Path) -> (Run, bool) {
+        match self {
+            Self::Scenario(scenario) => {
+                let run = harness(scenario, models).await;
+                let quality = (scenario.quality)(&run.files);
+                (run, quality)
+            }
+            Self::Change(change) => {
+                // WHY a fresh checkout each run: a merged change rewrites
+                // the files the next repeat must start from.
+                let scratch = tempfile::tempdir().unwrap();
+                let checkout = scratch.path().join("checkout");
+                history::checkout(
+                    &history::koteli_root(),
+                    change.commit,
+                    change.targets,
+                    &checkout,
+                )
+                .unwrap_or_else(|error| panic!("task set 2: {error}"));
+                let workspace = history::workspace(&checkout, &scratch.path().join("store"), slot);
+                let run = delegate(workspace, &history::delegation(change), models).await;
+                if std::env::var_os("KOTELI_BENCHMARK_REPORTS").is_some() {
+                    println!("--- {} ---\n{}", change.name, run.text);
+                }
+                let quality = run.merged && verification_of(&run.text) == "VERIFIED";
+                (run, quality)
+            }
+        }
+    }
+}
+
+/// Check out every task set 2 change once, refusing the run if one is not
+/// as its fixture says, then build the dependencies into the warm slot
+/// before any model call.
+fn prepare_history(slot: &Path) -> Result<(), Refusal> {
+    let root = history::koteli_root();
+    let scratch = tempfile::tempdir().map_err(|error| Refusal::Checkout(error.to_string()))?;
+    for change in history::TASK_SET_2 {
+        let into = scratch.path().join(change.commit);
+        history::checkout(&root, change.commit, change.targets, &into)
+            .map_err(Refusal::Checkout)?;
+    }
+    let first = scratch.path().join(history::TASK_SET_2[0].commit);
+    println!("warm-up: building dependencies into {}", slot.display());
+    let took = history::warm_up(&first, slot).map_err(Refusal::Checkout)?;
+    println!("warm-up: {}s", took.as_secs());
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "calls the real model of a ~/.koteli profile and spends up to KOTELI_BENCH_BUDGET_USD"]
 async fn orchestration_benchmark_live() {
     let config = load().unwrap_or_else(|refusal| panic!("the live benchmark refused: {refusal}"));
-    let set = task_set();
+    let scenarios = task_set();
+    let set: Vec<Job> = match config.task_set {
+        TaskSet::Scenarios => scenarios.iter().map(Job::Scenario).collect(),
+        TaskSet::History => history::TASK_SET_2.iter().map(Job::Change).collect(),
+    };
+    let slot = config
+        .slot
+        .clone()
+        .unwrap_or_else(|| history::koteli_root().join("target").join("bench-slot"));
+    if config.task_set == TaskSet::History {
+        prepare_history(&slot)
+            .unwrap_or_else(|refusal| panic!("the live benchmark refused: {refusal}"));
+    }
     let runs = set.len() * config.repeats;
     let models = config
         .models(runs)
@@ -575,13 +700,13 @@ async fn orchestration_benchmark_live() {
     let mut summaries = Vec::new();
     let mut stopped = false;
     'runs: for repeat in 1..=config.repeats {
-        for scenario in &set {
+        for job in &set {
             if !ledger.may_start() {
                 stopped = true;
                 break 'runs;
             }
-            let run = harness(scenario, &models).await;
-            let row = live_row(scenario, repeat, &run, &config.prices);
+            let (run, quality) = job.run(&models, &slot).await;
+            let row = live_row(job.name(), quality, repeat, &run, &config.prices);
             ledger.charge(row.cost.micro_usd);
             print_row(&row);
             summaries.extend(run.summaries);
@@ -703,6 +828,25 @@ mod tests {
             Ok(_) => panic!("the run started"),
             Err(refusal) => refusal,
         }
+    }
+
+    #[test]
+    fn task_set_1_by_default() {
+        let config = resolved(&[(BUDGET_VAR, "1")]).unwrap();
+        assert_eq!(config.task_set, TaskSet::Scenarios);
+    }
+
+    #[test]
+    fn task_set_2_on_request() {
+        let config = resolved(&[(BUDGET_VAR, "1"), (TASK_SET_VAR, "2")]).unwrap();
+        assert_eq!(config.task_set, TaskSet::History);
+    }
+
+    #[test]
+    fn task_set_refuses_anything_else() {
+        let refused = refusal(resolved(&[(BUDGET_VAR, "1"), (TASK_SET_VAR, "3")]));
+        assert_eq!(refused, Refusal::UnknownTaskSet("3".into()));
+        assert!(refused.to_string().contains("use 1 or 2"), "{refused}");
     }
 
     #[test]

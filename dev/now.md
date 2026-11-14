@@ -1,7 +1,7 @@
 ---
 title: Now
 description: The single active development Initiative and its slice queue, or None.
-last_updated: 2026-11-13
+last_updated: 2026-11-14
 ---
 
 # Now
@@ -61,7 +61,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | Adaptive orchestration holds a real-model benchmark design covering evidence, options, and a recommendation you approve: scenarios, how it is started, key handling, what it records, and its money and time bounds. Docs checks pass; no code. | T-127 | done |
 | S2 | One scenario runs against the configured real model under a budget cap and prints its scorecard row; with no model it refuses clearly. Unit tests seen failing first; live run shown; gate passes. | T-128 | done |
-| S3 | A recorded run on the configured model, with its numbers stated against S6's "long chains of coupled steps" question. | to create | pending |
+| S3 | A recorded run on the configured model, with its numbers stated against S6's "long chains of coupled steps" question. | T-129 | done |
 
 ## Last closed
 

@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-11-13
+last_updated: 2026-11-14
 ---
 
 # Project Tasks
@@ -27,6 +27,14 @@ None.
 ## Completed
 
 ### I-024 The orchestration benchmark runs against a real model (active)
+
+#### T-129: I-024 S3 — task set 2 replays koteli's past changes against a real model, and one run is recorded
+- **Status**: ✅ done | **Priority**: high | **Area**: application/docs
+- **Desc**: the live benchmark's task set 2 (`KOTELI_BENCH_TASK_SET=2`) runs six past multi-file koteli changes, each on a fresh `git archive` checkout of its parent with the real code graph, `check_change`, staging, and typecheck-and-lint validation in a warm slot, against the `~/.koteli` profile under a dollar cap. Plan: [.agents/plans/2026-11-14-real-model-benchmark-task-set-2.md](../.agents/plans/2026-11-14-real-model-benchmark-task-set-2.md).
+- **Acceptance passed** (2026-11-14):
+  - 8 new unit tests (checkout of a parent tree, unknown commit, missing target, validation config, fixture shape, task-set choice) seen failing at `todo!()`, then passing; the offline benchmark unchanged and passing.
+  - Recorded run on `build` (mistral, ministral-3b-2512), user cap $1.00: `runs 18 of 18 · spent $0.144222 of $1.000000`, `test result: ok. 1 passed`. Against S6: 14 of 18 plans were one coupled step (2 to 7 targets); splits had at most 2 steps (most 6 targets in a step); 0 re-planned. 51 of 64 attempts failed on Mistral 429s, so staged work is unread. Stated in [adaptive orchestration](../docs/core/adaptive-orchestration.md#recorded-run-2026-11-14-task-set-2). A first run, stopped after 2 rows ($0.025), printed no reports; reports were added and the run restarted.
+  - Seen: an empty change (worker wrote prose, no file) committed and reported merged `PARTIAL`; recorded, not fixed (out of scope).
 
 #### T-128: I-024 S2 — the orchestration benchmark's task set 1 runs against a real model
 - **Status**: ✅ done | **Priority**: high | **Area**: application/docs
