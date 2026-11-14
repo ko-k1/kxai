@@ -752,8 +752,9 @@ async fn orchestration_benchmark_live() {
             row.scenario
         );
     }
-    // WHY the run, not each row: a split task whose steps all fail on a
-    // provider outage records no worker call, and split tasks are not resumed.
+    // WHY the run, not each row: a task whose workers all fail on a
+    // provider outage that outlasts the delegation's resumptions records no
+    // worker call.
     assert!(
         rows.iter().map(LiveRow::model_calls).sum::<u64>() > 0,
         "no model call was recorded in the whole run"

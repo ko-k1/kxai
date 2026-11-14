@@ -340,9 +340,10 @@ reading does not depend on how well the model wrote code.
 What this run cannot answer:
 
 - **Re-plans and staged work across a retry.** 51 of 64 attempts failed on
-  the provider: Mistral answered 429 "Rate limit exceeded". A split task is
-  not resumed after an outage, and no sub-task passed. So "failed after a
-  sub-task passed" is 0 of 4, which is no evidence either way.
+  the provider: Mistral answered 429 "Rate limit exceeded". A split task
+  was not then resumed after an outage (I-026 resumes one now), and no
+  sub-task passed. So "failed after a sub-task passed" is 0 of 4, which is
+  no evidence either way.
 - **Model quality.** Three attempts went over the 200,000-token task budget
   while reading koteli's large files. Both merges were `PARTIAL` (tests
   disabled) after one model turn with no tool call: the worker wrote its
