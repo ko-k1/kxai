@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-130: I-025 S1 — design how a write task's empty change is handled
+- **Status**: in_progress | **Priority**: high | **Area**: docs
+- **Desc**: design only, in the [workflow](../docs/core/workflow.md): where a delegated task with write targets whose workers wrote no file is accepted today (single worker and coordinator children), with code citations, and what the delegation report, verification, and `task stats` then say; at least three options with trade-offs; constraints; unknowns; a recommended build slice with observable acceptance; the Commit proposal + merge gaps row.
 
 ## Backlog
 
