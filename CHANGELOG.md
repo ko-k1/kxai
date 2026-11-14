@@ -124,6 +124,11 @@
   `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
+- **The TUI shell is a bottom terminal pane**: `!` no longer replaces the composer and a band above
+  the transcript; the shell opens in a pane below the chat behind a line separator, resized by
+  dragging it or with `Alt+Shift+↑/↓`, and focused with `Ctrl+J`/`Ctrl+K` or a click while the
+  composer stays usable. `Ctrl+X` still hides it. Split chat panes are divided by one-cell line
+  separators instead of sitting edge to edge, so each split pane is one column or row smaller.
 - **A project's shared `.koteli/koteli.toml` may tighten but not relax, and can be committed**
   (I-016 S7; [migration guide](docs/migrations/2026-11-state-outside-repository.md)): the TUI
   ignores `allow_destructive = true` from that file and says so when a chat starts, because a
@@ -267,6 +272,12 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **TUI sidebar**: `Ctrl+B` opens a sidebar right of the chat with a **Files** tab (an expandable
+  tree of the directory the status bar shows; `Enter` on a file mentions it in the composer) and a
+  **Changes** tab (`git status` there, and a file's coloured diff on `Enter`). It resizes by
+  dragging its line separator or with `Alt+Shift+←/→`, and is hidden while the window is too narrow
+  for it ([interaction model](docs/agents/interaction-model.md#tui-koteli)).
+  `koteli_application::project_context` gains `working_tree_changes` and `file_diff` for it.
 - **A task's plan survives a daemon restart**: each task record now keeps the plan the system
   compiled for the task (mode, steps, reasons, and the complexity score), so after a `kotelid`
   restart `koteli-cli task status` still shows the plan and complexity and `task stats` counts the
