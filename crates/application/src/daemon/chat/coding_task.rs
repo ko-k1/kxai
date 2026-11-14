@@ -964,11 +964,12 @@ impl RunCodingTask {
                 .attempt(task, outages.last().copied(), progress)
                 .await?;
             let failed = matches!(&settled, Settled::Finished(reading) if reading.state == TaskState::Failed);
-            // WHY a single task only: a split task's merged sub-tasks have
-            // landed, and resuming the coordinator would plan them again.
+            // WHY a split task too: its sub-tasks staged their changes, so
+            // nothing of it landed and the resumed coordinator re-plans from
+            // the project as it was; but not one with a step that failed its
+            // checks or committed on its own (`TaskStory::resumable_outage`).
             if failed
-                && story.provider_unavailable()
-                && settled.children().is_empty()
+                && story.resumable_outage(settled.children())
                 && started_at.elapsed() < self.pipeline.limits.deadline
                 && let Some(&delay) = cooldowns.next()
             {

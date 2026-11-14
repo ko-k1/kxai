@@ -24,6 +24,12 @@
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A split delegated task that a provider outage failed is resumed**: `run_coding_task` resumed a
+  task the model provider failed (rate limited, overloaded, unreachable) only when it had not split,
+  because a split task's merged sub-tasks were thought to have landed; since sub-tasks stage their
+  changes, none had. A split task is now resumed the same way, after 30, 60, and 60 s, and its
+  coordinator re-plans from the project as it was; one with a step that failed its checks is not
+  ([provider outages](docs/agents/conversational-agent.md#provider-outages)).
 - **A delegated task that wrote no file is no longer reported merged**: a worker whose model
   described its change in prose and wrote no file was committed as an empty change, ended `Merged`,
   and the chat was told its change was committed. The worker now pushes back once per attempt,

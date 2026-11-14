@@ -1571,6 +1571,250 @@ async fn a_split_task_does_not_merge_when_a_step_writes_no_file() {
     assert!(!committed);
 }
 
+/// A model that writes as [`crate::test_support::WritesWhenPushedBack`]
+/// does, but answers the first push-back naming `src/b.rs` as a provider at
+/// capacity would, so that step fails on the provider, once.
+struct OutageOnceAtB {
+    failed: AtomicBool,
+}
+
+#[async_trait]
+impl koteli_core::model::SamplingBackend for OutageOnceAtB {
+    async fn think(
+        &self,
+        conversation: koteli_core::model::Conversation,
+    ) -> Result<koteli_core::model::Response, koteli_shared::error::LLMError> {
+        let pushed_back_at_b = conversation.messages.last().is_some_and(|last| {
+            last.content.starts_with("You have not written any file")
+                && last.content.contains("(src/b.rs)")
+        });
+        if pushed_back_at_b && !self.failed.swap(true, Ordering::AcqRel) {
+            return Err(koteli_shared::error::LLMError::provider_error(
+                "inferx",
+                koteli_shared::error::ProviderErrorKind::RateLimit,
+                Some(429),
+                None,
+                "all replicas at capacity",
+            ));
+        }
+        crate::test_support::WritesWhenPushedBack
+            .think(conversation)
+            .await
+    }
+}
+
+/// Delegate `targets` through a real runtime that stages sub-tasks' changes,
+/// as `kotelid` does, and resumes a provider outage after one zero wait.
+/// Returns the tool result, each target's contents (`None` when absent), and
+/// the commits the journal holds.
+async fn delegate_staged_through_the_runtime(
+    model: Arc<dyn koteli_core::model::SamplingBackend>,
+    targets: &[&str],
+) -> (ToolResult, Vec<Option<String>>, usize) {
+    let root = tempfile::tempdir().unwrap();
+    let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
+    let staging = Arc::new(koteli_core::staging::StagingRegistry::default());
+    let factory = Arc::new(
+        ApplicationBehaviorFactory::with_profiles_and_context(
+            model,
+            repository.clone(),
+            "offline".into(),
+            "mock".into(),
+            None,
+            Some(32_000),
+            HashMap::new(),
+        )
+        .with_staging(staging.clone()),
+    );
+    let bus = Arc::new(EventBus::new());
+    let workflow = Arc::new(
+        TransactionalWorkflowDriver::new(repository.clone(), Arc::new(BaselineValidationPipeline))
+            .with_staging(staging),
+    );
+    let mut runtime = Runtime::new(
+        bus.clone(),
+        Arc::new(RwLock::new(Scheduler::new(1))),
+        workflow,
+        factory.clone(),
+    );
+    let handle = runtime.handle();
+    factory.install_runtime(handle.clone()).unwrap();
+    let running = tokio::spawn(async move { runtime.run().await });
+    let pipeline = CodingTaskPipeline {
+        limits: WaitLimits {
+            deadline: Duration::from_secs(30),
+            poll: Duration::from_millis(5),
+        },
+        provider_cooldowns: vec![Duration::ZERO],
+        ..CodingTaskPipeline::new(
+            handle.clone(),
+            EventService::new(bus.clone()),
+            root.path().to_path_buf(),
+        )
+    };
+    let (delegating, _delegated) = turn(root.path(), delegating_grant());
+    let tool = pipeline
+        .tool_for_turn(DelegatingTurn {
+            profile: None,
+            ..delegating
+        })
+        .unwrap();
+
+    let result = tool.call(call_args(json!(targets))).await;
+
+    handle.shutdown().await.unwrap();
+    running.await.unwrap();
+    let mut files = Vec::new();
+    for target in targets {
+        files.push(
+            repository
+                .read_file(Path::new(target))
+                .await
+                .ok()
+                .map(|bytes| String::from_utf8(bytes).unwrap()),
+        );
+    }
+    let replay = bus.replay(bus.oldest_cursor().await).await.unwrap();
+    let commits = replay
+        .records
+        .iter()
+        .filter(|record| matches!(record.event, Event::CommitAccepted { .. }))
+        .count();
+    (result, files, commits)
+}
+
+/// I-026: a split task's steps stage their changes, so one an outage failed
+/// landed nothing and the delegation resumes it; the resumed attempt lands
+/// both files in one commit.
+#[tokio::test]
+async fn a_split_task_a_provider_outage_failed_is_resumed_and_lands_once() {
+    let (result, files, commits) = delegate_staged_through_the_runtime(
+        Arc::new(OutageOnceAtB {
+            failed: AtomicBool::new(false),
+        }),
+        &["src/a.rs", "src/b.rs"],
+    )
+    .await;
+
+    let ToolResult::Text(text) = result else {
+        panic!("the resumed split task merged: {result:?}");
+    };
+    assert!(
+        text.contains("Resumed by the system after the model provider was unavailable once: task-"),
+        "{text}"
+    );
+    assert!(text.contains("merged: its change is committed"), "{text}");
+    assert!(
+        text.contains("src/a.rs merged") && text.contains("src/b.rs merged"),
+        "the resumed attempt split again: {text}"
+    );
+    let written = Some(crate::test_support::WritesWhenPushedBack::CONTENT.to_owned());
+    assert_eq!(files, [written.clone(), written]);
+    assert_eq!(
+        commits, 1,
+        "only the resumed attempt committed, once for both files"
+    );
+}
+
+/// I-026: a step that failed its checks would fail them again, so a split
+/// task with one is not resumed, though another of its steps met an outage.
+#[tokio::test]
+async fn a_split_task_whose_step_failed_its_checks_is_not_resumed() {
+    let (outage, checked) = (TaskId::new(), TaskId::new());
+    let harness = resuming_harness(
+        vec![TaskReading {
+            children: vec![
+                ChildReading {
+                    id: outage,
+                    targets: vec!["src/a.rs".into()],
+                    state: TaskState::Failed,
+                    checks: Vec::new(),
+                },
+                ChildReading {
+                    id: checked,
+                    targets: vec!["src/b.rs".into()],
+                    state: TaskState::RetryExhausted,
+                    checks: vec![check(
+                        "TypeCheck",
+                        ValidationStatus::Failed,
+                        Some("mismatched types"),
+                    )],
+                },
+            ],
+            ..reading(TaskState::Failed)
+        }],
+        move |_| {
+            let mut history = rate_limited(outage);
+            history.push((
+                Event::TaskFailed(
+                    checked,
+                    SystemError::Task(TaskError::RetryExhausted {
+                        attempts: 4,
+                        last_error: Box::new(SystemError::Task(TaskError::ValidationFailed {
+                            reasons: vec!["TypeCheck: mismatched types".into()],
+                            is_fatal: false,
+                        })),
+                    }),
+                ),
+                None,
+            ));
+            history
+        },
+        3,
+    );
+
+    let ToolResult::Error(text) = harness
+        .tool
+        .call(call_args(json!(["src/a.rs", "src/b.rs"])))
+        .await
+    else {
+        panic!("the split task failed");
+    };
+
+    assert_eq!(harness.runtime.submitted.lock().unwrap().len(), 1);
+    assert!(!text.contains("Resumed by the system"), "{text}");
+}
+
+/// I-026: without staging a merged step committed on its own, so its change
+/// landed and a resumption would make it again: such a split task is not
+/// resumed, though its other step met an outage.
+#[tokio::test]
+async fn a_split_task_whose_merged_step_committed_is_not_resumed() {
+    let outage = TaskId::new();
+    let harness = resuming_harness(
+        vec![TaskReading {
+            children: vec![
+                ChildReading {
+                    id: TaskId::new(),
+                    targets: vec!["src/a.rs".into()],
+                    state: TaskState::Merged,
+                    checks: vec![check("TypeCheck", ValidationStatus::Passed, None)],
+                },
+                ChildReading {
+                    id: outage,
+                    targets: vec!["src/b.rs".into()],
+                    state: TaskState::Failed,
+                    checks: Vec::new(),
+                },
+            ],
+            ..reading(TaskState::Failed)
+        }],
+        move |_| rate_limited(outage),
+        3,
+    );
+
+    let ToolResult::Error(text) = harness
+        .tool
+        .call(call_args(json!(["src/a.rs", "src/b.rs"])))
+        .await
+    else {
+        panic!("the split task failed");
+    };
+
+    assert_eq!(harness.runtime.submitted.lock().unwrap().len(), 1);
+    assert!(!text.contains("Resumed by the system"), "{text}");
+}
+
 /// Delegate a high-risk change through a real runtime whose workflow asks
 /// the delegating turn, answering every question with `allow`; returns the
 /// tool result and the questions' names.

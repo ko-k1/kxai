@@ -1,6 +1,6 @@
 //! How a delegated coding task ended, and the tool result that says so.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use koteli_core::completion_gate::GATE_CHECK;
@@ -109,9 +109,9 @@ pub(super) struct TaskStory {
     /// delegated task's own report has none.
     reports: Vec<(Option<Vec<String>>, String)>,
     failures: HashMap<TaskId, String>,
-    /// Whether a task here failed because the model provider was
-    /// unavailable for now, so a retry can resume it.
-    provider_unavailable: bool,
+    /// The tasks here that failed because the model provider was
+    /// unavailable for now, so a retry can resume them.
+    provider_failed: HashSet<TaskId>,
     /// What the delegation's state deltas left: evidence and critical lines.
     followed: Followed,
     /// The plan the system compiled for the task, when the factory kept it.
@@ -124,8 +124,32 @@ pub(super) struct TaskStory {
 impl TaskStory {
     /// Whether a task here failed because the model provider was
     /// unavailable for now.
-    pub(super) fn provider_unavailable(&self) -> bool {
-        self.provider_unavailable
+    fn provider_unavailable(&self) -> bool {
+        !self.provider_failed.is_empty()
+    }
+
+    /// Whether the delegation may resume the task after a provider outage:
+    /// a task here failed because the provider was unavailable for now, so
+    /// did every current sub-task that failed, and every one that merged
+    /// staged its change in the task's work.
+    ///
+    /// WHY a split task too: a failed task discards its sub-tasks' staged
+    /// changes, so nothing of it landed and its resumption re-plans from the
+    /// project as it was (I-026). WHY every failed step: one that failed its
+    /// checks would fail them again. WHY staged: a sub-task that committed on
+    /// its own, where nothing stages (a benchmark workspace without it),
+    /// landed, and a resumption would make its change again.
+    pub(super) fn resumable_outage(&self, children: &[ChildReading]) -> bool {
+        self.provider_unavailable()
+            && current(children)
+                .into_iter()
+                .all(|child| match child.state {
+                    TaskState::Failed | TaskState::RetryExhausted => {
+                        self.provider_failed.contains(&child.id)
+                    }
+                    TaskState::Merged => is_staged(child),
+                    _ => true,
+                })
     }
 
     pub(super) fn follow(&mut self, followed: Followed) {
@@ -160,8 +184,10 @@ impl TaskStory {
                     }
                 }
                 Event::TaskFailed(task_id, error) | Event::TaskCompleted(task_id, Err(error)) => {
-                    if let SystemError::LLM(error) = error {
-                        self.provider_unavailable |= error.is_provider_unavailable();
+                    if let SystemError::LLM(error) = error
+                        && error.is_provider_unavailable()
+                    {
+                        self.provider_failed.insert(*task_id);
                     }
                     self.failures.insert(*task_id, error.to_string());
                 }
@@ -342,7 +368,7 @@ pub(super) fn render(
         }
         sections.push(usage);
     }
-    if !merged && story.provider_unavailable {
+    if !merged && story.provider_unavailable() {
         // WHY said here: the model only sees a failure, and would otherwise
         // delegate the work again from nothing.
         sections.push(format!(

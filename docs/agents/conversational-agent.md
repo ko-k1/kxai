@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-11-12.
+Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-11-14.
 
 ## Current implementation
 
@@ -279,11 +279,17 @@ A delegated task that fails the same way is resumed by `run_coding_task`
 itself, since the chat model cannot run `task retry`: the call waits 30 s,
 60 s, then 60 s, and resubmits the task as a retry that continues from the
 failed attempt's checkpoint (the same path as `task retry`), with the same
-targets and brief, counted as no new delegation. It resumes only a task that
-did not split (a split task's merged sub-tasks have landed) and only while
-the call is inside its task deadline. The report names every attempt
-(`Resumed by the system after the model provider was unavailable once:
-task-… → task-…`) and describes the last.
+targets and brief, counted as no new delegation. A split task is resumed
+too: its steps staged their changes, so nothing of it landed ([one commit
+per split
+task](../core/adaptive-orchestration.md#one-commit-per-split-task-design)),
+and its resumed coordinator re-plans and runs every step again from the
+project as it was. It is not resumed when one of its steps failed for
+another reason, such as its checks, which would fail again, or merged by
+committing on its own where nothing stages (a benchmark workspace without
+staging). The call resumes only while it is inside its task deadline. The
+report names every attempt (`Resumed by the system after the model provider
+was unavailable once: task-… → task-…`) and describes the last.
 
 ## Known limits
 
