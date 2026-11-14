@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-026 A split task an outage failed is resumed (active)
+### I-026 A split task an outage failed is resumed (closed 2026-11-14, feedback: closed by the user after S2)
 
 #### T-134: I-026 S2 — a split task an outage failed is resumed, live
 - **Status**: ✅ done | **Priority**: high | **Area**: docs/dev
