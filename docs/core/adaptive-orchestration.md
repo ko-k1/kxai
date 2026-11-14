@@ -281,6 +281,74 @@ row counts these as outage resumes and its cost includes every one of them.
 Quality met is the scripted scenario's check of exact file contents, so a
 real model rarely meets it; it is reported, not asserted.
 
+With `KOTELI_BENCH_TASK_SET=2` the same test runs task set 2 instead
+(I-024 S3): six past koteli changes of 2 to 7 Rust files, from one crate up
+to four (`benchmark/history.rs`). The description is each change's commit
+message, and its Rust files are the targets. Each run gets a fresh
+`git archive` checkout of the change's parent commit, which writes nothing
+to the repository's git metadata. It runs on a filesystem repository with
+the real code graph, `check_change`, staging, and `CommandValidationPipeline`
+with typecheck and lint but not tests. A workspace `cargo test` is longer
+than the 120-second warm check limit. The scripted human allows. Before any
+model call, the run checks out every change, refusing if a commit or target
+is missing, and builds the dependencies into the warm slot
+(`KOTELI_BENCH_SLOT`, by default `target/bench-slot`). Quality met is merged
+and `VERIFIED`. `KOTELI_BENCHMARK_REPORTS=1` prints each delegation's report.
+
+### Recorded run (2026-11-14, task set 2)
+
+Profile `build` (mistral, `ministral-3b-2512` at $0.04 per million tokens):
+6 changes × 3 repeats, cap $1.00, deadline 1800 s a delegation. The warm-up
+took 127 s cold and 15 s warm.
+
+| Change | Merged | Plan each repeat |
+|---|---|---|
+| split retry charged its children (2 files, 1 crate) | 0 of 3 | single, 1 step: both targets coupled |
+| split retry on one worker (3 files, 3 crates) | 0 of 3 | single, 1 step: all coupled |
+| route tasks by risk (3 files, 2 crates) | 0 of 3 | 2 steps: [factory, reviewer] coupled, [agent_profiles] |
+| audit refused command values (3 files, 2 crates) | 0 of 3 | single, 1 step: all coupled |
+| interrupted tasks keep timing (4 files, 1 crate) | 1 of 3 | single, 1 step: all coupled |
+| shared config may only tighten (7 files, 4 crates) | 1 of 3 | single twice; once 2 steps: [session] and 6 coupled |
+
+The run's `task stats`, verbatim:
+
+```text
+Tasks: 64 (56 top-level, 8 sub-tasks); 4 Cancelled, 58 Failed, 2 Merged
+Modes: 52 single, 4 small-multi-agent
+Attempts: 64 (0 tasks retried); failed by class: 4 agent, 3 budget, 51 provider; failed checks: none
+Split tasks: 4 coordinators, 8 steps (most 2), 4 coupled steps (most 6 targets), 0 re-planned (counted from sub-tasks)
+Failed after a sub-task passed: 0 of 4 parents; passed sub-tasks cost $0.0000
+Time: queued 718.9s, agent 5580.0s (human wait 0.0s), workflow 44.0s; checks: Lint 22.4s, TypeCheck 20.0s
+Cost: $0.1442
+```
+
+`runs 18 of 18 · spent $0.144222 of $1.000000`, and the test passed. The 56
+top-level tasks are the 18 delegations plus their outage resumes.
+
+**Against S6's question ("long chains of coupled steps"): the numbers do not
+show them.** On real changes the code graph's references joined the
+targets into one coupled group in 14 of 18 plans, so they ran as one step
+on one worker, with 2 to 7 targets. The 4 split plans had 2 steps each, and
+each had one coupled step of 2 or 6 targets. No plan had more than 2 steps,
+and no step was re-planned into a joined one. Coupling in these changes
+collapses into one step rather than a chain of ordered ones, so
+[S6](execution-runtime.md#delivery-slices) stays Future. The plan is decided
+before any worker call, from the code graph and, for the targets it cannot
+place, the gateway (2 of 3 repeats of *route tasks by risk*). So this
+reading does not depend on how well the model wrote code.
+
+What this run cannot answer:
+
+- **Re-plans and staged work across a retry.** 51 of 64 attempts failed on
+  the provider: Mistral answered 429 "Rate limit exceeded". A split task is
+  not resumed after an outage, and no sub-task passed. So "failed after a
+  sub-task passed" is 0 of 4, which is no evidence either way.
+- **Model quality.** Three attempts went over the 200,000-token task budget
+  while reading koteli's large files. Both merges were `PARTIAL` (tests
+  disabled) after one model turn with no tool call: the worker wrote its
+  change as prose and no file, and the empty change was committed and
+  reported as merged.
+
 ## Statistics over recorded tasks (design)
 
 **Accepted by the user 2026-11-11 (I-015, "approve all": the
@@ -395,7 +463,8 @@ against the stub model, and `koteli-cli task stats` counts them.
 
 **Accepted by the user 2026-11-13 (I-024 S1, "accept these": the four
 [decisions](#decisions-accepted-2026-11-13) below). Task set 1 is built
-(I-024 S2, [Evaluation](#evaluation)); task set 2 is not.** Two details
+(I-024 S2, [Evaluation](#evaluation)), and task set 2 with a recorded run
+(I-024 S3, [recorded run](#recorded-run-2026-11-14-task-set-2)).** Two details
 changed while building it. The default profile is `build`, because
 profiles come only from `[agent.<name>]` tables and `[default]` only
 supplies inherited fields. Model calls by role come from the task records,
@@ -1116,7 +1185,10 @@ one commit.
 - Which non-code checks give a non-Rust proposal real verification.
 - Which real tasks extend the offline benchmark set ([Evaluation](#evaluation)),
   and how it is run against real models: task set 1 runs against a real
-  model ([Evaluation](#evaluation)); real tasks (task set 2) are not built.
+  model, and task set 2 replays six past koteli changes
+  ([recorded run](#recorded-run-2026-11-14-task-set-2)). Open: a model and
+  provider whose rate limit lets split tasks and retries finish, so re-plans
+  and staged work can be read.
 
 ## Related documents
 

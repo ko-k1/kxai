@@ -1,6 +1,6 @@
 # I-024 S3 — task set 2 on koteli's history, and a recorded run
 
-Status: in progress — 2026-11-14
+Status: complete — 2026-11-14
 
 ## Goal
 
@@ -67,3 +67,4 @@ verbatim summary. CHANGELOG unchanged (test code only).
 ## Progress log
 
 - 2026-11-14 — Plan and decisions recorded.
+- 2026-11-14 — Built; unit tests seen failing first. First live run stopped after 2 rows: task set 2 printed no reports, so the failure reason was invisible; added report printing under `KOTELI_BENCHMARK_REPORTS`. Recorded run: 18 of 18, $0.1442 of $1.00; 14 of 18 plans one coupled step, splits at most 2 steps, 0 re-plans; 51 of 64 attempts rate-limited (429). Found: an empty change commits and reports merged.
