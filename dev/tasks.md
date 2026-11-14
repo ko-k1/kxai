@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-11-13
+last_updated: 2026-11-14
 ---
 
 # Project Tasks
@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-129: I-024 S3 — task set 2 replays koteli's past changes against a real model, and one run is recorded
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: application/docs
+- **Desc**: the live benchmark's task set 2 runs six past multi-file koteli changes, each on a scratch checkout of its parent commit with the real code graph and typecheck-and-lint validation, against the `~/.koteli` profile under a $1.00 cap; the recorded run's numbers are stated against S6's question. Plan: [.agents/plans/2026-11-14-real-model-benchmark-task-set-2.md](../.agents/plans/2026-11-14-real-model-benchmark-task-set-2.md).
 
 ## Backlog
 

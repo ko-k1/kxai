@@ -12,7 +12,7 @@
 //! `cargo test -p koteli-application orchestration_benchmark -- --nocapture`.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -26,9 +26,10 @@ use koteli_core::model::{Conversation, MessageRole, Response, SamplingBackend, T
 use koteli_core::repository::Repository;
 use koteli_core::runtime::Runtime;
 use koteli_core::scheduler::Scheduler;
+use koteli_core::staging::StagingRegistry;
 use koteli_core::usage::{AttemptUsage, Cost, ModelPrice, PriceTable};
 use koteli_core::validation::{
-    ValidationPipeline, ValidationReport, ValidationResult, WorkspaceView,
+    ChangeCheck, ValidationPipeline, ValidationReport, ValidationResult, WorkspaceView,
 };
 use koteli_infrastructure::repository::InMemoryRepository;
 use koteli_infrastructure::validation::BaselineValidationPipeline;
@@ -43,6 +44,7 @@ use super::tests::{delegating_grant, turn};
 use super::*;
 use crate::ApplicationBehaviorFactory;
 use crate::agent::ReviewingPipeline;
+use crate::code_graph::CodeGraphService;
 use crate::daemon::TaskService;
 
 /// What a scripted worker writes: each target's new content, given the
@@ -804,8 +806,32 @@ async fn run(scenario: &Scenario) -> Row {
 /// Runs `scenario` end to end on `models`: the real factory, runtime,
 /// workflow, review, and gate over an in-memory repository, simulated
 /// `TypeCheck`, and a human who answers with the scenario's `human_allows`.
+/// Where a harness run works: the repository, the checks a change passes
+/// before the independent review, and what the daemon adds over a project
+/// directory.
+struct Workspace {
+    repository: Arc<dyn Repository>,
+    validation: Arc<dyn ValidationPipeline>,
+    code_graph: Option<CodeGraphService>,
+    change_check: Option<Arc<dyn ChangeCheck>>,
+    /// Whether a coordinator's steps land as one commit, as in the daemon.
+    staging: bool,
+    /// The delegating turn's root directory.
+    root: PathBuf,
+}
+
+/// What the delegating turn asks for.
+struct Delegation {
+    description: String,
+    targets: Vec<String>,
+    criteria: Vec<String>,
+    /// What the scripted human answers to a merge question.
+    human_allows: bool,
+}
+
+/// One offline scenario: its seed in an in-memory repository, checked by
+/// the simulated `TypeCheck`, and its targets' files read back after.
 async fn harness(scenario: &Scenario, models: &Models) -> Run {
-    let started = Instant::now();
     let root = tempfile::tempdir().unwrap();
     let repository = Arc::new(InMemoryRepository::new());
     for (path, content) in scenario.seed {
@@ -815,33 +841,95 @@ async fn harness(scenario: &Scenario, models: &Models) -> Run {
             .unwrap();
     }
     let repository: Arc<dyn Repository> = repository;
-    let prices = Arc::new(models.prices.clone());
-    let factory = Arc::new(
-        ApplicationBehaviorFactory::with_profiles_and_context(
-            models.backend.clone(),
-            repository.clone(),
-            models.model.clone(),
-            models.provider.clone(),
-            models.api_key.clone(),
-            Some(32_000),
-            models.profiles.clone(),
-        )
-        .with_prices(prices.clone()),
-    );
-    let reviewing = Arc::new(ReviewingPipeline::new(
-        Arc::new(SimulatedTypeCheck {
+    let workspace = Workspace {
+        repository: repository.clone(),
+        validation: Arc::new(SimulatedTypeCheck {
             repository: repository.clone(),
         }),
+        code_graph: None,
+        change_check: None,
+        staging: false,
+        root: root.path().into(),
+    };
+    let delegation = Delegation {
+        description: scenario.name.into(),
+        targets: scenario
+            .targets
+            .iter()
+            .map(|target| (*target).into())
+            .collect(),
+        criteria: scenario
+            .criteria
+            .iter()
+            .map(|line| (*line).into())
+            .collect(),
+        human_allows: scenario.human_allows,
+    };
+    let mut run = delegate(workspace, &delegation, models).await;
+
+    let mut files = HashMap::new();
+    // WHY skip directories: a directory target is no file; the file its
+    // change writes is the defect's.
+    let written = scenario
+        .targets
+        .iter()
+        .filter(|target| !target.ends_with('/'))
+        .chain(scenario.defect.iter().map(|(file, _)| file));
+    for target in written {
+        let bytes = repository.read_file(Path::new(target)).await.unwrap();
+        files.insert(
+            (*target).to_owned(),
+            String::from_utf8_lossy(&bytes).into_owned(),
+        );
+    }
+    if std::env::var_os("KOTELI_BENCHMARK_REPORTS").is_some() {
+        println!("--- {} ---\n{}\n{files:#?}", scenario.name, run.text);
+    }
+    run.files = files;
+    run
+}
+
+/// Run one delegation end to end in `workspace` on `models`: the real
+/// factory, runtime, workflow, review, and gate, with a scripted human.
+async fn delegate(workspace: Workspace, delegation: &Delegation, models: &Models) -> Run {
+    let started = Instant::now();
+    let repository = workspace.repository;
+    let prices = Arc::new(models.prices.clone());
+    let mut factory = ApplicationBehaviorFactory::with_profiles_and_context(
+        models.backend.clone(),
+        repository.clone(),
+        models.model.clone(),
+        models.provider.clone(),
+        models.api_key.clone(),
+        Some(32_000),
+        models.profiles.clone(),
+    )
+    .with_prices(prices.clone());
+    let staging = workspace.staging.then(Arc::<StagingRegistry>::default);
+    if let Some(staging) = &staging {
+        factory = factory.with_staging(staging.clone());
+    }
+    if let Some(checker) = workspace.change_check {
+        factory = factory.with_change_check(checker);
+    }
+    if let Some(graph) = workspace.code_graph {
+        factory = factory.with_code_graph(graph);
+    }
+    let factory = Arc::new(factory);
+    let reviewing = Arc::new(ReviewingPipeline::new(
+        workspace.validation,
         repository.clone(),
     ));
     // WHY the factory: the review picks its model as the daemon does; with
     // no `reviewer` profile that is the default backend.
     reviewing.install(factory.clone(), factory.reviews(), factory.disputes());
     let approvals = ChatApprovals::default();
-    let workflow = Arc::new(
-        TransactionalWorkflowDriver::new(repository.clone(), reviewing)
-            .with_gate(Arc::new(approvals.clone())),
-    );
+    let mut workflow = TransactionalWorkflowDriver::new(repository.clone(), reviewing)
+        .with_gate(Arc::new(approvals.clone()));
+    if let Some(staging) = staging {
+        workflow = workflow.with_staging(staging);
+    }
+    let workflow = Arc::new(workflow);
     let bus = Arc::new(EventBus::new());
     let mut runtime = Runtime::new(
         bus.clone(),
@@ -857,12 +945,16 @@ async fn harness(scenario: &Scenario, models: &Models) -> Run {
             deadline: models.deadline,
             poll: Duration::from_millis(5),
         },
-        ..CodingTaskPipeline::new(handle.clone(), EventService::new(bus), root.path().into())
-            .with_approvals(approvals)
-            .with_plans(factory.plans())
-            .with_reviews(factory.reviews())
+        ..CodingTaskPipeline::new(
+            handle.clone(),
+            EventService::new(bus),
+            workspace.root.clone(),
+        )
+        .with_approvals(approvals)
+        .with_plans(factory.plans())
+        .with_reviews(factory.reviews())
     };
-    let (delegating, _) = turn(root.path(), delegating_grant());
+    let (delegating, _) = turn(&workspace.root, delegating_grant());
     let (sender, mut receiver) = mpsc::channel(256);
     delegating.progress.set(sender).await;
     let tool = pipeline
@@ -874,7 +966,7 @@ async fn harness(scenario: &Scenario, models: &Models) -> Run {
     let questions = Arc::new(AtomicUsize::new(0));
     let human = {
         let questions = questions.clone();
-        let allows = scenario.human_allows;
+        let allows = delegation.human_allows;
         tokio::spawn(async move {
             while let Some(event) = receiver.recv().await {
                 if let ChatEvent::ConfirmRequest { response, .. } = event {
@@ -888,9 +980,9 @@ async fn harness(scenario: &Scenario, models: &Models) -> Run {
         })
     };
 
-    let mut args = json!({"description": scenario.name, "targets": scenario.targets});
-    if !scenario.criteria.is_empty() {
-        args["acceptance_criteria"] = json!(scenario.criteria);
+    let mut args = json!({"description": delegation.description, "targets": delegation.targets});
+    if !delegation.criteria.is_empty() {
+        args["acceptance_criteria"] = json!(delegation.criteria);
     }
     let result = tool.call(args).await;
 
@@ -951,28 +1043,10 @@ async fn harness(scenario: &Scenario, models: &Models) -> Run {
         .expect("the turn's channel closes with the tool")
         .unwrap();
 
-    let mut files = HashMap::new();
-    // WHY skip directories: a directory target is no file; the file its
-    // change writes is the defect's.
-    let written = scenario
-        .targets
-        .iter()
-        .filter(|target| !target.ends_with('/'))
-        .chain(scenario.defect.iter().map(|(file, _)| file));
-    for target in written {
-        let bytes = repository.read_file(Path::new(target)).await.unwrap();
-        files.insert(
-            (*target).to_owned(),
-            String::from_utf8_lossy(&bytes).into_owned(),
-        );
-    }
     let (merged, text) = match result {
         ToolResult::Text(text) => (true, text),
         ToolResult::Error(text) => (false, text),
     };
-    if std::env::var_os("KOTELI_BENCHMARK_REPORTS").is_some() {
-        println!("--- {} ---\n{text}\n{files:#?}", scenario.name);
-    }
     Run {
         merged,
         text,
@@ -983,7 +1057,7 @@ async fn harness(scenario: &Scenario, models: &Models) -> Run {
         spent,
         unfinished,
         summaries,
-        files,
+        files: HashMap::new(),
         questions: questions.load(Ordering::SeqCst),
         millis: started.elapsed().as_millis(),
     }
@@ -1188,4 +1262,5 @@ async fn orchestration_benchmark() {
     }
 }
 
+mod history;
 mod live;
