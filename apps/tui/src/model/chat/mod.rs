@@ -4,6 +4,7 @@ mod events;
 #[cfg(test)]
 mod in_process;
 mod input;
+mod layout;
 mod notifications;
 mod session;
 mod turn_launch;
@@ -20,6 +21,9 @@ pub use self::input::{
     InputMention, MentionCandidate, MentionKind, PreparedChatTurn, SLASH_COMMANDS,
     displayed_slash_commands, matching_slash_commands,
 };
+#[cfg(test)]
+pub use self::layout::DEFAULT_TERMINAL_ROWS;
+pub use self::layout::{ChatRegion, IdeAreas, RegionSeparator};
 pub use self::notifications::ChatNotification;
 pub(crate) use self::turn_launch::{TurnInput, TurnLauncher, TurnRequest, TurnStream};
 pub use self::workspace::{ChatTabId, ChatWorkspace, PaneLayout, SpatialDirection};

@@ -340,7 +340,6 @@ impl App {
                 tab.session_id = None;
                 tab.chat.bind_conversation(None);
                 tab.shell_session_id = None;
-                tab.shell_visible = false;
                 tab.chat.reset_session_sync_tracking();
             }
         }

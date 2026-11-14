@@ -51,7 +51,6 @@ impl App {
             {
                 tab.session_id = None;
                 tab.shell_session_id = None;
-                tab.shell_visible = false;
                 tab.chat = new_chat;
             }
             if let Some(shell_id) = old_shell_id {
@@ -168,10 +167,13 @@ impl App {
     pub fn focus_chat_pane(&mut self, tab_id: ChatTabId) {
         if let Some(workspace) = self.chat.workspace.as_mut() {
             workspace.focus_pane(tab_id);
+            workspace.ide.set_focus(ChatRegion::Panes);
         }
         self.set_current_session_to_focused();
     }
 
+    /// Move focus a step in `direction` across chat panes, the terminal pane
+    /// below them, and the sidebar to their right.
     pub fn focus_chat_pane_direction(&mut self, direction: SpatialDirection) {
         let pane_hit_areas = self
             .render
@@ -180,10 +182,50 @@ impl App {
             .iter()
             .map(|hit| (hit.id, hit.area))
             .collect::<Vec<_>>();
-        if let Some(workspace) = self.chat.workspace.as_mut() {
-            workspace.focus_spatial(direction, &pane_hit_areas);
+        let Some(workspace) = self.chat.workspace.as_mut() else {
+            return;
+        };
+        let region = workspace.ide.focus();
+        let next = match (region, direction) {
+            (ChatRegion::Panes, _) if workspace.focus_spatial(direction, &pane_hit_areas) => None,
+            (ChatRegion::Panes, SpatialDirection::Down) => Some(ChatRegion::Terminal),
+            (ChatRegion::Panes | ChatRegion::Terminal, SpatialDirection::Right) => {
+                Some(ChatRegion::Sidebar)
+            }
+            (ChatRegion::Terminal, SpatialDirection::Up) => Some(ChatRegion::Panes),
+            (ChatRegion::Sidebar, SpatialDirection::Left) => Some(ChatRegion::Panes),
+            _ => None,
+        };
+        if let Some(next) = next {
+            workspace.ide.set_focus(next);
         }
         self.set_current_session_to_focused();
+    }
+
+    /// Focus the terminal pane when it is shown.
+    pub fn focus_terminal_pane(&mut self) -> bool {
+        self.chat
+            .workspace
+            .as_mut()
+            .is_some_and(|workspace| workspace.ide.set_focus(ChatRegion::Terminal))
+    }
+
+    /// Grow (positive) or shrink the shown terminal pane by `delta` rows.
+    pub fn grow_terminal_pane(&mut self, delta: i16) {
+        let area = self.render.chat_workspace.ide_area;
+        if let Some(workspace) = self.chat.workspace.as_mut()
+            && workspace.ide.terminal_visible
+        {
+            workspace.ide.grow_terminal(area, delta);
+        }
+    }
+
+    /// Move a region separator to `position` while it is dragged.
+    pub fn drag_region_separator(&mut self, separator: RegionSeparator, position: u16) {
+        let area = self.render.chat_workspace.ide_area;
+        if let Some(workspace) = self.chat.workspace.as_mut() {
+            workspace.ide.drag_separator_to(separator, area, position);
+        }
     }
 
     pub fn collapse_chat_to_focused_pane(&mut self) {

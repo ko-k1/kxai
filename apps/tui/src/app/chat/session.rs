@@ -344,7 +344,6 @@ impl App {
                 tab.chat.entries.is_empty()
                     && !tab.chat.agent_busy
                     && tab.chat.pending_confirmation.is_none()
-                    && !tab.shell_visible
             })
     }
 
@@ -416,7 +415,6 @@ impl App {
                     tab.session_id = None;
                     tab.chat.bind_conversation(None);
                     tab.shell_session_id = None;
-                    tab.shell_visible = false;
                     tab.chat.clear_deleted_current_session(message.clone());
                     tab.chat.show_session_picker = true;
                     notified = true;

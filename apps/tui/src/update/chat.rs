@@ -1,6 +1,7 @@
 mod agent_picker;
 mod bash_input;
 mod confirmation;
+mod regions;
 mod search;
 mod selection;
 mod session_picker;
@@ -455,6 +456,25 @@ fn handle_workspace_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool
         }
     }
 
+    // WHY before the Alt bindings: Alt+Left/Right switch tabs whatever else
+    // is held, so the resize chords must be claimed first.
+    if key
+        .modifiers
+        .contains(KeyModifiers::ALT | KeyModifiers::SHIFT)
+    {
+        match key.code {
+            KeyCode::Up if app.shell_pane_visible() => {
+                app.grow_terminal_pane(1);
+                return true;
+            }
+            KeyCode::Down if app.shell_pane_visible() => {
+                app.grow_terminal_pane(-1);
+                return true;
+            }
+            _ => {}
+        }
+    }
+
     if key.modifiers.contains(KeyModifiers::ALT) {
         match key.code {
             KeyCode::Left => {
@@ -519,6 +539,10 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
             MouseEventKind::Up(MouseButton::Left) => return,
             _ => {}
         }
+    }
+
+    if regions::on_mouse(app, ev) {
+        return;
     }
 
     if matches!(ev.kind, MouseEventKind::Moved) {

@@ -9,8 +9,8 @@ use crate::daemon::DaemonChatBackend;
 use crate::model::{
     Mode,
     chat::{
-        AgentType, ChatModel, ChatTabId, ChatWorkspace, InputMention, PreparedChatTurn,
-        SpatialDirection,
+        AgentType, ChatModel, ChatRegion, ChatTabId, ChatWorkspace, InputMention, PreparedChatTurn,
+        RegionSeparator, SpatialDirection,
     },
 };
 use crate::session::SessionStore;

@@ -189,6 +189,15 @@ pub struct ChatWorkspaceRenderState {
     pub tab_hit_areas: Vec<HitArea>,
     pub tab_close_hit_areas: Vec<HitArea>,
     pub pane_hit_areas: Vec<HitArea>,
+    /// Everything below the tab bar: the panes, terminal pane, and sidebar
+    /// share it, and separator drags resize within it.
+    pub ide_area: Rect,
+    /// The drawn split regions, for clicks, hover, and drags.
+    pub ide_areas: crate::model::chat::IdeAreas,
+    /// The region separator under the pointer, drawn highlighted.
+    pub hovered_separator: Option<crate::model::chat::RegionSeparator>,
+    /// The region separator held by the left button until release.
+    pub dragging_separator: Option<crate::model::chat::RegionSeparator>,
 }
 
 impl ChatWorkspaceRenderState {
@@ -197,6 +206,30 @@ impl ChatWorkspaceRenderState {
         self.tab_hit_areas.clear();
         self.tab_close_hit_areas.clear();
         self.pane_hit_areas.clear();
+        self.ide_area = Rect::default();
+        self.ide_areas = crate::model::chat::IdeAreas::default();
+        self.hovered_separator = None;
+        self.dragging_separator = None;
+    }
+
+    /// The region separator at `pos`, if any.
+    pub fn separator_at(&self, pos: Position) -> Option<crate::model::chat::RegionSeparator> {
+        use crate::model::chat::RegionSeparator;
+        if self
+            .ide_areas
+            .terminal_separator
+            .is_some_and(|area| area.contains(pos))
+        {
+            Some(RegionSeparator::Terminal)
+        } else if self
+            .ide_areas
+            .sidebar_separator
+            .is_some_and(|area| area.contains(pos))
+        {
+            Some(RegionSeparator::Sidebar)
+        } else {
+            None
+        }
     }
 
     pub fn tab_at(&self, pos: Position) -> Option<ChatTabId> {
