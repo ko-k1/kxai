@@ -7,6 +7,12 @@ use ratatui::layout::Position;
 
 use crate::app::App;
 use crate::model::chat::RegionSeparator;
+use crate::model::sidebar::{SidebarAction, SidebarTab};
+
+/// Presses this close together on one sidebar row count as a double click.
+const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(400);
+/// Rows a wheel notch moves in the sidebar.
+const WHEEL_ROWS: isize = 3;
 
 /// Handle `ev` if it belongs to a separator or the terminal pane; `true`
 /// when it was consumed.
@@ -34,6 +40,14 @@ pub(super) fn on_mouse(app: &mut App, ev: &MouseEvent) -> bool {
         }
     }
 
+    if workspace_render
+        .ide_areas
+        .sidebar
+        .is_some_and(|area| area.contains(pos))
+    {
+        return on_sidebar_mouse(app, ev, pos);
+    }
+
     match ev.kind {
         MouseEventKind::Moved => {
             // Not consumed: tab and transcript hover still follow the pointer.
@@ -59,6 +73,86 @@ pub(super) fn on_mouse(app: &mut App, ev: &MouseEvent) -> bool {
     }
 }
 
+/// A press or wheel notch over the sidebar; always consumed so it never
+/// reaches the transcript beneath.
+fn on_sidebar_mouse(app: &mut App, ev: &MouseEvent, pos: Position) -> bool {
+    let wheel = match ev.kind {
+        MouseEventKind::ScrollUp => -WHEEL_ROWS,
+        MouseEventKind::ScrollDown => WHEEL_ROWS,
+        MouseEventKind::Down(MouseButton::Left) => 0,
+        MouseEventKind::Moved => {
+            app.render.chat_workspace.hovered_separator = None;
+            return false;
+        }
+        _ => return true,
+    };
+    let model = &mut app.sidebar.model;
+    if wheel != 0 {
+        match model.tab {
+            SidebarTab::Files => model.files.move_by(wheel),
+            SidebarTab::Changes => match model.changes.diff.as_mut() {
+                Some(diff) => diff.scroll = diff.scroll.saturating_add_signed(wheel),
+                None => model.changes.move_by(wheel),
+            },
+        }
+        return true;
+    }
+
+    app.focus_sidebar();
+    let render = &mut app.render.chat_workspace;
+    if let Some(tab) = render
+        .sidebar_tabs
+        .iter()
+        .find_map(|(tab, area)| area.contains(pos).then_some(*tab))
+    {
+        render.sidebar_scroll = 0;
+        let action = app.sidebar.model.switch_to(tab);
+        app.run_sidebar_action(action);
+        return true;
+    }
+    let list = render.sidebar_list;
+    if !list.contains(pos) {
+        return true;
+    }
+    let index = render.sidebar_scroll + usize::from(pos.y - list.y);
+    let now = std::time::Instant::now();
+    let double = render
+        .sidebar_last_press
+        .is_some_and(|(at, last)| last == index && now.duration_since(at) <= DOUBLE_CLICK);
+    render.sidebar_last_press = Some((now, index));
+
+    let model = &mut app.sidebar.model;
+    let action = match model.tab {
+        SidebarTab::Files => {
+            if index >= model.files.rows().len() {
+                return true;
+            }
+            model.files.select(index);
+            let is_directory = model
+                .files
+                .selected_row()
+                .is_some_and(|row| row.is_directory);
+            // Folders open on one click; a file is mentioned on two, so a
+            // click that only selects it does not touch the draft.
+            if is_directory || double {
+                model.files.activate()
+            } else {
+                SidebarAction::None
+            }
+        }
+        SidebarTab::Changes if model.changes.diff.is_none() => {
+            if index >= model.changes.items.len() {
+                return true;
+            }
+            model.changes.select(index);
+            model.changes.open_selected()
+        }
+        SidebarTab::Changes => SidebarAction::None,
+    };
+    app.run_sidebar_action(action);
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -67,6 +161,7 @@ mod tests {
     use super::super::test_support::{test_app, test_root};
     use super::*;
     use crate::model::chat::{ChatRegion, DEFAULT_TERMINAL_ROWS};
+    use crate::model::sidebar::SidebarTab;
 
     const WIDTH: u16 = 100;
     const HEIGHT: u16 = 40;
@@ -375,5 +470,201 @@ mod tests {
         assert_eq!(app.shell.sessions.len(), 1);
         assert!(app.active_shell_is_alive());
         assert_eq!(focus(&app), ChatRegion::Terminal);
+    }
+
+    /// An app opened in a fresh project directory holding `src/main.rs`
+    /// and `README.md`, drawn once at `width` columns.
+    fn app_in_project(name: &str, width: u16) -> (App, Terminal<TestBackend>, tempfile::TempDir) {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::create_dir(project.path().join("src")).unwrap();
+        std::fs::write(project.path().join("src/main.rs"), "fn main() {}\n").unwrap();
+        std::fs::write(project.path().join("README.md"), "# hi\n").unwrap();
+        let root = test_root(name);
+        let mut app = test_app(&root);
+        let dir = project.path().to_string_lossy().to_string();
+        app.session.terminal_dir = dir.clone();
+        app.session.current_dir = dir;
+        let mut terminal = Terminal::new(TestBackend::new(width, HEIGHT)).unwrap();
+        draw(&mut terminal, &mut app);
+        (app, terminal, project)
+    }
+
+    fn wait_for_sidebar(app: &mut App) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while app.sidebar.model.is_loading() {
+            app.poll_sidebar();
+            assert!(std::time::Instant::now() < deadline, "sidebar never loaded");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    fn screen(buffer: &Buffer) -> String {
+        (0..buffer.area.height)
+            .map(|y| row_text(buffer, y) + "\n")
+            .collect()
+    }
+
+    #[test]
+    fn ctrl_b_opens_the_sidebar_on_the_opened_directory_and_closes_it() {
+        let (mut app, mut terminal, _project) = app_in_project("regions-sidebar-open", WIDTH);
+
+        key(&mut app, KeyCode::Char('b'), KeyModifiers::CONTROL);
+        assert!(app.sidebar_visible());
+        assert_eq!(focus(&app), ChatRegion::Sidebar);
+        wait_for_sidebar(&mut app);
+        let buffer = draw(&mut terminal, &mut app);
+        let sidebar = app.render.chat_workspace.ide_areas.sidebar.unwrap();
+        let shown = screen(&buffer);
+        assert!(shown.contains("Files  Changes"), "{shown}");
+        assert!(shown.contains("▸ src"), "{shown}");
+        assert!(shown.contains("README.md"), "{shown}");
+        assert!(row_text(&buffer, 5).chars().nth(usize::from(sidebar.x - 1)) == Some('│'));
+
+        key(&mut app, KeyCode::Char('b'), KeyModifiers::CONTROL);
+        assert!(!app.sidebar_visible());
+        assert_eq!(focus(&app), ChatRegion::Panes);
+    }
+
+    #[test]
+    fn the_sidebar_stays_hidden_when_the_window_is_too_narrow() {
+        let narrow = crate::model::chat::IdeLayout::min_width_with_sidebar() - 1;
+        let (mut app, mut terminal, _project) = app_in_project("regions-sidebar-narrow", narrow);
+
+        key(&mut app, KeyCode::Char('b'), KeyModifiers::CONTROL);
+
+        assert!(!app.sidebar_visible());
+        let notice = &app.chat_model().unwrap().notifications;
+        assert!(
+            notice.iter().any(|n| n.text.contains("too narrow")),
+            "{notice:?}"
+        );
+        draw(&mut terminal, &mut app);
+        assert_eq!(app.render.chat_workspace.ide_areas.sidebar, None);
+    }
+
+    #[test]
+    fn enter_on_a_file_mentions_it_in_the_composer_and_typing_never_leaks() {
+        let (mut app, mut terminal, _project) = app_in_project("regions-sidebar-mention", WIDTH);
+        key(&mut app, KeyCode::Char('b'), KeyModifiers::CONTROL);
+        wait_for_sidebar(&mut app);
+        draw(&mut terminal, &mut app);
+
+        key(&mut app, KeyCode::Char('x'), KeyModifiers::NONE);
+        assert_eq!(
+            app.chat_model().unwrap().input,
+            "",
+            "sidebar key reached the composer"
+        );
+
+        key(&mut app, KeyCode::Enter, KeyModifiers::NONE); // open `src`
+        key(&mut app, KeyCode::Down, KeyModifiers::NONE);
+        key(&mut app, KeyCode::Enter, KeyModifiers::NONE); // mention src/main.rs
+
+        let chat = app.chat_model().unwrap();
+        assert_eq!(chat.input, "@src/main.rs ");
+        assert_eq!(chat.completed_mentions()[0].target, "src/main.rs");
+        assert_eq!(focus(&app), ChatRegion::Panes);
+    }
+
+    #[test]
+    fn ctrl_l_and_ctrl_h_move_focus_to_the_sidebar_and_back() {
+        let (mut app, mut terminal, _project) = app_in_project("regions-sidebar-focus", WIDTH);
+        key(&mut app, KeyCode::Char('l'), KeyModifiers::CONTROL);
+        assert_eq!(focus(&app), ChatRegion::Panes, "hidden sidebar took focus");
+
+        key(&mut app, KeyCode::Char('b'), KeyModifiers::CONTROL);
+        draw(&mut terminal, &mut app);
+        key(&mut app, KeyCode::Char('h'), KeyModifiers::CONTROL);
+        assert_eq!(focus(&app), ChatRegion::Panes);
+        key(&mut app, KeyCode::Char('l'), KeyModifiers::CONTROL);
+        assert_eq!(focus(&app), ChatRegion::Sidebar);
+    }
+
+    #[test]
+    fn ctrl_b_inside_the_terminal_is_left_to_the_shell() {
+        let (mut app, _terminal, _project) = app_in_project("regions-sidebar-shell", WIDTH);
+        app.chat_workspace_mut().unwrap().ide.show_terminal();
+
+        key(&mut app, KeyCode::Char('b'), KeyModifiers::CONTROL);
+
+        assert!(!app.sidebar_visible());
+    }
+
+    #[test]
+    fn clicking_the_changes_tab_switches_and_reports_a_non_repository() {
+        let (mut app, mut terminal, _project) = app_in_project("regions-sidebar-tabs", WIDTH);
+        key(&mut app, KeyCode::Char('b'), KeyModifiers::CONTROL);
+        wait_for_sidebar(&mut app);
+        draw(&mut terminal, &mut app);
+        let (_, changes_tab) = app.render.chat_workspace.sidebar_tabs[1];
+
+        mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            (changes_tab.x, changes_tab.y),
+        );
+        assert_eq!(app.sidebar.model.tab, SidebarTab::Changes);
+        wait_for_sidebar(&mut app);
+        let shown = screen(&draw(&mut terminal, &mut app));
+        assert!(shown.contains("not a git repository"), "{shown}");
+    }
+
+    #[test]
+    fn dragging_the_sidebar_separator_resizes_it_and_replays_cleanly() {
+        use crate::runtime::terminal_model::{Replay, TerminalWidths};
+
+        let (mut app, mut terminal, _project) = app_in_project("regions-sidebar-drag", WIDTH);
+        let area = ratatui::layout::Rect::new(0, 0, WIDTH, HEIGHT);
+        let mut replays = [TerminalWidths::PerCluster, TerminalWidths::PerCodePoint]
+            .map(|widths| (widths, Replay::new(area, widths)));
+        let mut check = |frame: &Buffer, step: &str| {
+            for (widths, replay) in &mut replays {
+                let shown = replay.draw(frame);
+                assert_eq!(
+                    shown.rows(),
+                    shown.expected_rows(frame),
+                    "{widths:?} {step}"
+                );
+            }
+        };
+        check(&draw(&mut terminal, &mut app), "chat only");
+        key(&mut app, KeyCode::Char('b'), KeyModifiers::CONTROL);
+        wait_for_sidebar(&mut app);
+        check(&draw(&mut terminal, &mut app), "sidebar opened");
+        let separator = app
+            .render
+            .chat_workspace
+            .ide_areas
+            .sidebar_separator
+            .unwrap();
+
+        mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            (separator.x, 10),
+        );
+        mouse(
+            &mut app,
+            MouseEventKind::Drag(MouseButton::Left),
+            (separator.x - 10, 10),
+        );
+        mouse(
+            &mut app,
+            MouseEventKind::Up(MouseButton::Left),
+            (separator.x - 10, 10),
+        );
+        check(&draw(&mut terminal, &mut app), "sidebar widened");
+
+        assert_eq!(
+            app.render
+                .chat_workspace
+                .ide_areas
+                .sidebar_separator
+                .unwrap()
+                .x,
+            separator.x - 10
+        );
+        key(&mut app, KeyCode::Char('b'), KeyModifiers::CONTROL);
+        check(&draw(&mut terminal, &mut app), "sidebar closed");
     }
 }

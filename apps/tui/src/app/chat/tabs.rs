@@ -220,6 +220,16 @@ impl App {
         }
     }
 
+    /// Grow (positive) or shrink the shown sidebar by `delta` columns.
+    pub fn grow_sidebar_pane(&mut self, delta: i16) {
+        let area = self.render.chat_workspace.ide_area;
+        if let Some(workspace) = self.chat.workspace.as_mut()
+            && workspace.ide.sidebar_visible
+        {
+            workspace.ide.grow_sidebar(area, delta);
+        }
+    }
+
     /// Move a region separator to `position` while it is dragged.
     pub fn drag_region_separator(&mut self, separator: RegionSeparator, position: u16) {
         let area = self.render.chat_workspace.ide_area;

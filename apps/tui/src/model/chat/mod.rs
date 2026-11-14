@@ -23,7 +23,7 @@ pub use self::input::{
 };
 #[cfg(test)]
 pub use self::layout::DEFAULT_TERMINAL_ROWS;
-pub use self::layout::{ChatRegion, IdeAreas, RegionSeparator};
+pub use self::layout::{ChatRegion, IdeAreas, IdeLayout, RegionSeparator};
 pub use self::notifications::ChatNotification;
 pub(crate) use self::turn_launch::{TurnInput, TurnLauncher, TurnRequest, TurnStream};
 pub use self::workspace::{ChatTabId, ChatWorkspace, PaneLayout, SpatialDirection};

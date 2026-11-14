@@ -5,6 +5,7 @@ mod overlays;
 mod search;
 mod separators;
 mod shell_surface;
+mod sidebar;
 mod tool_calls;
 mod transcript;
 
@@ -710,8 +711,12 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
 
     // WHY clone: the layout is read while panes borrow the workspace mutably.
     let ide = workspace.ide.clone();
-    let focus = ide.focus();
     let ide_areas = ide.areas(pane_area);
+    // A sidebar too wide for the window is not drawn and cannot hold focus.
+    let focus = match ide.focus() {
+        ChatRegion::Sidebar if ide_areas.sidebar.is_none() => ChatRegion::Panes,
+        focus => focus,
+    };
     workspace_render.ide_area = pane_area;
     workspace_render.ide_areas = ide_areas;
     let hovered_separator = workspace_render.hovered_separator;
@@ -800,6 +805,21 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
                 look(RegionSeparator::Terminal, ChatRegion::Terminal),
             );
         }
+    }
+    if let Some(sidebar_area) = ide_areas.sidebar {
+        let home = std::env::var("HOME")
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .ok();
+        let root_label =
+            crate::view::status_bar::display_dir(&app.session.terminal_dir, home.as_deref());
+        sidebar::render_sidebar(
+            f,
+            sidebar_area,
+            &mut app.sidebar.model,
+            &root_label,
+            focus == ChatRegion::Sidebar,
+            workspace_render,
+        );
     }
     if let Some(separator_area) = ide_areas.sidebar_separator {
         let sidebar_look = look(RegionSeparator::Sidebar, ChatRegion::Sidebar);

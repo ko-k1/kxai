@@ -4,7 +4,7 @@ use super::*;
 use crate::model::chat::AutoCompaction;
 
 impl App {
-    fn mention_project_root(&self) -> std::path::PathBuf {
+    pub(in crate::app) fn mention_project_root(&self) -> std::path::PathBuf {
         resolve_project_root(Path::new(&self.session.current_dir))
     }
 

@@ -129,7 +129,12 @@ impl IdeLayout {
     /// area. WHY: below this the sidebar would squeeze the transcript into
     /// unreadable wraps, so it is not drawn at all until the window grows.
     pub fn sidebar_fits(area: Rect) -> bool {
-        area.width >= MIN_PANES_WIDTH + 1 + MIN_SIDEBAR_COLS
+        area.width >= Self::min_width_with_sidebar()
+    }
+
+    /// Columns the chat area needs before the sidebar is drawn.
+    pub fn min_width_with_sidebar() -> u16 {
+        MIN_PANES_WIDTH + 1 + MIN_SIDEBAR_COLS
     }
 
     /// Split `area` (everything below the tab bar) for this frame.

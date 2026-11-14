@@ -128,6 +128,16 @@ pub struct OverlayState {
     pub preferences_selection: usize,
 }
 
+/// The sidebar's content and the worker that loads it.
+#[derive(Default)]
+pub struct SidebarState {
+    pub model: crate::model::sidebar::SidebarModel,
+    pub(super) service: crate::sidebar::SidebarService,
+    /// Whether any chat turn ran at the last poll; a turn ending refreshes
+    /// the shown lists, since it may have changed files.
+    pub(super) any_turn_running: bool,
+}
+
 #[derive(Default)]
 pub struct ShellWorkspaceState {
     pub sessions: HashMap<Uuid, ShellSession>,
@@ -198,6 +208,14 @@ pub struct ChatWorkspaceRenderState {
     pub hovered_separator: Option<crate::model::chat::RegionSeparator>,
     /// The region separator held by the left button until release.
     pub dragging_separator: Option<crate::model::chat::RegionSeparator>,
+    /// Sidebar tab labels as drawn, for clicks.
+    pub sidebar_tabs: Vec<(crate::model::sidebar::SidebarTab, Rect)>,
+    /// The sidebar's list or diff rows, and the first item they show.
+    pub sidebar_list: Rect,
+    pub sidebar_scroll: usize,
+    /// The last left press on a sidebar row: when, and which item, so a
+    /// second press on it counts as a double click.
+    pub sidebar_last_press: Option<(std::time::Instant, usize)>,
 }
 
 impl ChatWorkspaceRenderState {
@@ -210,6 +228,8 @@ impl ChatWorkspaceRenderState {
         self.ide_areas = crate::model::chat::IdeAreas::default();
         self.hovered_separator = None;
         self.dragging_separator = None;
+        self.sidebar_tabs.clear();
+        self.sidebar_list = Rect::default();
     }
 
     /// The region separator at `pos`, if any.
