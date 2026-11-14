@@ -28,6 +28,16 @@ None.
 
 ### I-026 A split task an outage failed is resumed (active)
 
+#### T-134: I-026 S2 — a split task an outage failed is resumed, live
+- **Status**: ✅ done | **Priority**: high | **Area**: docs/dev
+- **Desc**: live check ([live-check-delegation](../.agents/skills/live-check-delegation/SKILL.md)) on a scratch daemon built from master after #272, against a copy of the skill's stub model that answers the first 6 requests of the `src/b.rs` worker (one provider call's attempts, `MAX_ATTEMPTS`) with HTTP 429 and `Retry-After: 1`, and its gateway with no coupled group; `TARGETS: src/a.rs src/b.rs`. Corrects the stale comment in the live benchmark and the recorded run's present-tense line.
+- **Acceptance passed** (2026-11-14):
+  - `ask` exited 0 after 35.8 s. The first task split into `[src/a.rs] [src/b.rs]`; `src/a.rs` merged (staged), `src/b.rs` failed after the client's 5 retries (`LLM error: Provider error: stub - Some(429) - rate_limit`); progress read `the model provider was unavailable; resuming the task in 30s`. The resumed task merged both steps.
+  - The chat's tool result, verbatim from the stub log, began `Coding task task-…c0ad merged: its change is committed (verification PARTIAL).` and `Resumed by the system after the model provider was unavailable once: task-…36f5 → task-…c0ad; the outcome above is the last attempt's.`, with `Sub-tasks: src/a.rs merged; src/b.rs merged` and both steps `Staged` passed.
+  - Nothing of the failed attempt landed: the journal holds one `CommitAccepted`, by the resumed coordinator's agent, and each file ends with one marker, though the failed attempt's `src/a.rs` worker also wrote one. The daemon logged `delegated task failed on a provider outage; resuming it … wait_ms=30000` and `delegation resumed a coding task … plan=None`.
+  - Not seen live: a split task whose step failed its checks is not resumed (S1's unit tests show it; a coordinator ends on its first failed step and cancels the rest, so both failing together is a race).
+  - Daemon and stub stopped; the scratch `daemon.json` removed; `~/.koteli/daemon.json` never written.
+
 #### T-133: I-026 S1 — a split task an outage failed is resumed
 - **Status**: ✅ done | **Priority**: high | **Area**: application/docs
 - **Desc**: `run_coding_task` resumes a split task that a provider outage failed, with the same cooldowns, deadline, and report line as a single task, when every failed step failed on the provider; the resumed coordinator re-plans through `task retry`'s path. A split task whose step failed its checks is not resumed; a single task resumes as before. Correct the stale reason in the code comment and the [provider outages](../docs/agents/conversational-agent.md#provider-outages) section, and the Multi-provider routing gaps row.

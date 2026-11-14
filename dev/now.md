@@ -29,7 +29,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Dependencies**: none.
 - **Verification**: S1 by unit tests seen failing first (the split resume, the not-resumed check failure, the single task unchanged), the full gate, and Clippy on the newest stable. S2 by the live run's report, verbatim, and the scratch project's files and commit.
 - **Feedback checkpoint**: after S2 (the live run).
-- **Feedback**: I-026 approved 2026-11-14 ("approve").
+- **Feedback**: I-026 approved 2026-11-14 ("approve"). After S1 (#272), the user merged and moved to S2 without comment. S2 evidenced the exit criteria live (T-134); the check-failure guard rests on S1's unit tests, not a live run. Closing awaits the user's word.
 - **Exit criteria**: on a scratch daemon, a split task whose step a provider outage failed is resumed and lands its files in one commit, and the report names the resumed attempt; a split task whose step failed its checks is not resumed; the provider outages section, the code comment, and the gaps row are corrected; feedback recorded.
 - **Deferred**: keeping passed steps' staged work across a resume; I-024's deferrals (re-plan and staged-work numbers, now measurable; trends across runs; threshold tuning; the TUI and GUI complexity display; one shared `allow_destructive` resolution; Podman); I-025's push-back rate on a real model.
 - **Skipped candidates**:
@@ -41,7 +41,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | A split task whose step fails once on a provider outage is resumed and merges, nothing of the failed attempt landed in between; a split task whose step failed its checks is not resumed; a single task resumes as before. Unit tests seen failing first; gate passes. | T-133 | done |
-| S2 | Live on a scratch daemon, a stub answering 429 to one step until the client gives up: the report, verbatim, names the resumed attempt, and both files land in one commit. | to create | pending |
+| S2 | Live on a scratch daemon, a stub answering 429 to one step until the client gives up: the report, verbatim, names the resumed attempt, and both files land in one commit. | T-134 | done |
 
 ## Last closed
 

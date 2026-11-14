@@ -289,7 +289,11 @@ another reason, such as its checks, which would fail again, or merged by
 committing on its own where nothing stages (a benchmark workspace without
 staging). The call resumes only while it is inside its task deadline. The
 report names every attempt (`Resumed by the system after the model provider
-was unavailable once: task-… → task-…`) and describes the last.
+was unavailable once: task-… → task-…`) and describes the last. Seen live
+2026-11-14 (I-026 S2) on a scratch daemon: a stub model answered one step's
+worker with 429 until the provider client gave up, the split task failed
+with its other step staged, and after 30 s its resumption merged both steps
+in one commit, each file changed once.
 
 ## Known limits
 
