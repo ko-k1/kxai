@@ -18,15 +18,20 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-130: I-025 S1 — design how a write task's empty change is handled
-- **Status**: in_progress | **Priority**: high | **Area**: docs
-- **Desc**: design only, in the [workflow](../docs/core/workflow.md): where a delegated task with write targets whose workers wrote no file is accepted today (single worker and coordinator children), with code citations, and what the delegation report, verification, and `task stats` then say; at least three options with trade-offs; constraints; unknowns; a recommended build slice with observable acceptance; the Commit proposal + merge gaps row.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-025 An empty change is never reported merged (active)
+
+#### T-130: I-025 S1 — design how a write task's empty change is handled
+- **Status**: ✅ done | **Priority**: high | **Area**: docs
+- **Desc**: design only, in the [workflow](../docs/core/workflow.md#an-attempt-that-wrote-no-file-design): where a delegated task with write targets whose workers wrote no file is accepted today, with code citations; options; constraints; unknowns; a recommended build slice; the Commit proposal + merge gaps row.
+- **Acceptance passed** (2026-11-14, the user: "both", name to the best fit): the design holds evidence with code citations (every task has write targets, the prompt invites prose, the loop ends on an answer without a tool call, the workflow commits an empty change, a sub-task's empty change is staged, the report says committed and `Ok`, only soft validation failures retry), four options, a recommendation (A, a soft `files_written` workflow check, and B, one worker push-back per attempt), a four-test build slice, constraints, three unknowns, and two decisions, both accepted; docs checks pass. No code.
 
 ### I-024 The orchestration benchmark runs against a real model (closed 2026-11-14, feedback: closed by the user after S3)
 

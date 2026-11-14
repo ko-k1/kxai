@@ -30,7 +30,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Dependencies**: none.
 - **Verification**: S1 by the docs checks and your review. S2 by unit tests seen failing first (single worker and coordinator child) and the full gate. S3 by the live run's report, verbatim.
 - **Feedback checkpoint**: after S1 (the option), and after S2.
-- **Feedback**: I-025 approved 2026-11-14 ("approve").
+- **Feedback**: I-025 approved 2026-11-14 ("approve"). After S1, the user accepted A and B and left the check's name to the best fit, `files_written` ([decisions](../docs/core/workflow.md#decisions-accepted-2026-11-14)).
 - **Exit criteria**: on a scratch daemon, a prose-only worker's task is not reported merged and says why; a writing worker's task merges; workflow page and gaps row updated; feedback recorded.
 - **Deferred**: from I-024: re-plan and staged-work numbers, trends across runs, threshold tuning; the TUI and GUI complexity display (I-021); one shared `allow_destructive` resolution (I-022); Podman.
 - **Skipped candidates**:
