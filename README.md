@@ -49,7 +49,7 @@ cargo run -p koteli
 ```bash
 cargo run -p koteli-cli -- chat                    # explicit chat subcommand
 cargo run -p koteli-cli -- task list               # tasks come from agents; watch and control them
-cargo run -p koteli-cli -- ask --yes "add input validation to src/parse.rs"  # one scripted turn (--yes allows delegation; its `build` profile needs a provider key or `provider = "mock"` in ~/.koteli/agents.toml)
+cargo run -p koteli-cli -- ask --yes "add input validation to src/parse.rs"  # one scripted turn (--yes allows delegation; its `build` profile needs a provider key in ~/.koteli/agents.toml: on `provider = "mock"` it answers offline and changes nothing)
 cargo run -p koteli-cli -- --output json status    # machine-readable (trace and log use NDJSON; chat/start are text-only)
 ```
 
