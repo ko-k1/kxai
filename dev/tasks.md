@@ -18,16 +18,25 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-133: I-026 S1 — a split task an outage failed is resumed
-- **Status**: in_progress | **Priority**: high | **Area**: application/docs
-- **Desc**: `run_coding_task` resumes a split task that a provider outage failed, with the same cooldowns, deadline, and report line as a single task, when every failed step failed on the provider; the resumed coordinator re-plans through `task retry`'s path. A split task whose step failed its checks is not resumed; a single task resumes as before. Correct the stale reason in the code comment and the [provider outages](../docs/agents/conversational-agent.md#provider-outages) section, and the Multi-provider routing gaps row.
-- **Acceptance**: unit tests seen failing first (split resume, check failure not resumed, single task unchanged); full gate; Clippy on the newest stable.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-026 A split task an outage failed is resumed (active)
+
+#### T-133: I-026 S1 — a split task an outage failed is resumed
+- **Status**: ✅ done | **Priority**: high | **Area**: application/docs
+- **Desc**: `run_coding_task` resumes a split task that a provider outage failed, with the same cooldowns, deadline, and report line as a single task, when every failed step failed on the provider; the resumed coordinator re-plans through `task retry`'s path. A split task whose step failed its checks is not resumed; a single task resumes as before. Correct the stale reason in the code comment and the [provider outages](../docs/agents/conversational-agent.md#provider-outages) section, and the Multi-provider routing gaps row.
+- **Acceptance passed** (2026-11-14):
+  - Seen failing first: `a_split_task_a_provider_outage_failed_is_resumed_and_lands_once`, on a real runtime that stages sub-tasks as `kotelid` does, with a model answering b's push-back once with a 429. Before the change its report read `Sub-tasks: src/a.rs merged; src/b.rs failed: LLM error: Provider error: inferx - Some(429) - rate_limit - all replicas at capacity` and `Sub-tasks' changes were staged in this task's work and discarded with it, so nothing was committed.`, and the task was not resumed. After it, the report names `Resumed by the system after the model provider was unavailable once: task-…`, both files hold the written content, and the journal holds one `CommitAccepted`.
+  - Guards: `a_split_task_whose_merged_step_committed_is_not_resumed` (a merged step without the `Staged` check, as where nothing stages) seen failing first (4 submissions, not 1); `a_split_task_whose_step_failed_its_checks_is_not_resumed` passed before the change (nothing resumed a split task) and was seen failing against a deliberately broken check that ignored the other failed steps (4, not 1). The single-task outage tests pass unchanged.
+  - The stale reason ("a split task's merged sub-tasks have landed", 2026-11-03, before I-012 S3) is corrected in the code comment and the [provider outages](../docs/agents/conversational-agent.md#provider-outages) section; Multi-provider routing gaps row and CHANGELOG updated.
+  - Full gate passed (12 steps); Clippy on Rust 1.100.0 passed.
+
 
 ### I-025 An empty change is never reported merged (closed 2026-11-14, feedback: closed by the user after S3)
 

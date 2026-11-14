@@ -40,7 +40,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A split task whose step fails once on a provider outage is resumed and merges, nothing of the failed attempt landed in between; a split task whose step failed its checks is not resumed; a single task resumes as before. Unit tests seen failing first; gate passes. | T-133 | in_progress |
+| S1 | A split task whose step fails once on a provider outage is resumed and merges, nothing of the failed attempt landed in between; a split task whose step failed its checks is not resumed; a single task resumes as before. Unit tests seen failing first; gate passes. | T-133 | done |
 | S2 | Live on a scratch daemon, a stub answering 429 to one step until the client gives up: the report, verbatim, names the resumed attempt, and both files land in one commit. | to create | pending |
 
 ## Last closed
