@@ -130,6 +130,11 @@ pub struct AgentOutput {
     /// The files the agent read and did not change, which its commit
     /// requires unchanged.
     pub reads: Vec<crate::repository::FileRead>,
+    /// Whether `changes` are the work of the agent's child tasks, not its
+    /// own edits: a coordinator's, which may rightly be empty when its
+    /// children committed theirs. A worker's empty change is refused
+    /// ([`crate::workflow::FILES_WRITTEN_CHECK`]).
+    pub coordinated: bool,
 }
 
 /// How one attempt's agent used `check_change` (S4): the data that says

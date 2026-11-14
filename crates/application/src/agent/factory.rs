@@ -2642,12 +2642,24 @@ sys = { package = "demo-sys", path = "../sys" }
     #[tokio::test]
     async fn coordinator_children_complete_with_a_single_runtime_worker() {
         let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
-        let factory = factory(repository.clone(), HashMap::new());
+        // WHY a writing model: a child that writes no file is refused.
+        let factory = Arc::new(ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(crate::test_support::WritesWhenPushedBack),
+            repository.clone(),
+            "offline".into(),
+            "mock".into(),
+            None,
+            Some(32_000),
+            HashMap::new(),
+        ));
         let mut runtime = runtime_for(factory.clone(), repository);
         let runtime_handle = runtime.handle();
         factory.install_runtime(runtime_handle.clone()).unwrap();
         let runtime_task = tokio::spawn(async move { runtime.run().await });
-        let parent = task(&["src/lib.rs", "src/config.rs"]);
+        let mut parent = task(&["src/lib.rs", "src/config.rs"]);
+        // WHY more than the default: each child's share pays for the turn
+        // the push-back adds, with the context it sends again.
+        parent.budget.max_tokens = 20_000;
         let parent_id = parent.id;
 
         runtime_handle.submit_task(parent).await.unwrap();

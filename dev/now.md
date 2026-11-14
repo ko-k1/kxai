@@ -42,7 +42,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | The workflow page holds a design for a write task's empty change: evidence with code citations, at least three options with trade-offs, constraints, unknowns, and a recommended build slice with observable acceptance. Docs checks pass; no code. | to create | pending |
-| S2 | A prose-only worker's task does not end `Merged` and its tool result says no file was written; a writing worker's task merges. Unit tests seen failing first; gate passes. | to create | pending |
+| S2 | A prose-only worker's task does not end `Merged` and its tool result says no file was written; a writing worker's task merges. Unit tests seen failing first; gate passes. | T-131 | done |
 | S3 | Live on a scratch daemon with a stub model answering in prose: the delegation report, verbatim, is not a merge. | to create | pending |
 
 ## Last closed

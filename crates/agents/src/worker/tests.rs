@@ -70,14 +70,30 @@ impl ScriptedBackend {
 #[async_trait]
 impl SamplingBackend for ScriptedBackend {
     async fn think(&self, conversation: Conversation) -> Result<Response, LLMError> {
+        // WHY: most scripts test something other than writing and end in
+        // prose with no file written; once spent, the worker's one push-back
+        // (I-025) is answered by repeating the last answer, billing nothing,
+        // as a model that ignores it would. The push-back tests script their
+        // own answers.
+        let ignored = match conversation.messages.as_slice() {
+            [.., answer, push_back]
+                if push_back
+                    .content
+                    .starts_with("You have not written any file") =>
+            {
+                Some(answer.content.clone())
+            }
+            _ => None,
+        };
         self.conversations.lock().unwrap().push(conversation);
-        self.responses
-            .lock()
-            .unwrap()
-            .pop_front()
-            .ok_or_else(|| LLMError::InvalidResponse {
+        let next = self.responses.lock().unwrap().pop_front();
+        match (next, ignored) {
+            (Some(response), _) => response,
+            (None, Some(answer)) => Ok(response(&answer, 0, vec![])),
+            (None, None) => Err(LLMError::InvalidResponse {
                 reason: "no scripted response".into(),
-            })?
+            }),
+        }
     }
 }
 
@@ -288,7 +304,8 @@ async fn a_worker_adds_each_model_call_to_its_attempt_usage() {
 
     let usage = mailbox.usage().snapshot();
     assert_eq!(usage.model.as_deref(), Some("test-model"));
-    assert_eq!((usage.model_calls, usage.tool_calls), (2, 1));
+    // The third call answers the push-back: the script writes no file.
+    assert_eq!((usage.model_calls, usage.tool_calls), (3, 1));
     assert_eq!(usage.first_call_input_tokens, Some(1_800));
     assert_eq!(usage.input_tokens, 3_800);
     assert_eq!(usage.cached_input_tokens, 1_900);
@@ -445,7 +462,8 @@ async fn worker_succeeds_after_tool_turn_continuation() {
 
     assert_eq!(output.reasoning, "completed after continuation");
     assert_eq!(output.token_usage, 26);
-    assert_eq!(backend.conversations.lock().unwrap().len(), 26);
+    // The 27th answers the push-back: the script writes no file.
+    assert_eq!(backend.conversations.lock().unwrap().len(), 27);
 }
 
 #[tokio::test]
@@ -568,6 +586,53 @@ async fn worker_tracks_created_output_change() {
     assert_eq!(output.changes[0].new_content, b"pub fn new_item() {}\n");
     assert_eq!(output.changes[0].change_type, ChangeType::Create);
     assert!(!repo.exists(&PathBuf::from("src/new.rs")).await.unwrap());
+}
+
+#[tokio::test]
+async fn a_worker_that_answers_without_writing_is_asked_once_to_write_its_change() {
+    let repo = Arc::new(TestRepository::new());
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response("add `new_item` to src/new.rs", 3, vec![]),
+        response(
+            "writing",
+            2,
+            vec![tool_call(
+                "write_file",
+                json!({"path": "src/new.rs", "content": "pub fn new_item() {}\n"}),
+            )],
+        ),
+        response("written", 1, vec![]),
+    ]));
+
+    let (output, _) = run_worker(task("src/new.rs"), backend.clone(), repo).await;
+
+    assert_eq!(output.reasoning, "written");
+    assert_eq!(output.changes.len(), 1);
+    assert_eq!(
+        output.token_usage, 6,
+        "the push-back's turn is the attempt's"
+    );
+    let conversations = backend.conversations.lock().unwrap();
+    let pushed = &conversations[1].messages.last().unwrap().content;
+    assert!(
+        pushed.contains("You have not written any file") && pushed.contains("src/new.rs"),
+        "{pushed}"
+    );
+}
+
+#[tokio::test]
+async fn a_worker_pushes_back_once_and_then_finishes_without_a_change() {
+    let repo = Arc::new(TestRepository::new());
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response("add `new_item` to src/new.rs", 3, vec![]),
+        response("nothing to write", 2, vec![]),
+    ]));
+
+    let (output, _) = run_worker(task("src/new.rs"), backend.clone(), repo).await;
+
+    assert_eq!(output.reasoning, "nothing to write");
+    assert!(output.changes.is_empty());
+    assert_eq!(backend.conversations.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -1897,7 +1962,8 @@ async fn a_worker_that_read_a_pinned_version_is_told_at_its_next_turn() {
         .unwrap();
 
     let sent = backend.inner.conversations.lock().unwrap().clone();
-    assert_eq!(sent.len(), 2);
+    // The third answers the push-back: the script writes no file.
+    assert_eq!(sent.len(), 3);
     // The turn that started before the commit read the version it started on.
     let tool_result = sent[1]
         .messages

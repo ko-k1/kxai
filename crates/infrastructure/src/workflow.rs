@@ -13,6 +13,7 @@ use koteli_core::validation::{
     CheckRun, ValidationPipeline, ValidationResult, ValidationStatus, WorkspaceView,
 };
 use koteli_core::verification::assess;
+use koteli_core::workflow::FILES_WRITTEN_CHECK;
 pub use koteli_core::workflow::{Proposed, WorkflowDriver, WorkflowResult};
 use koteli_shared::error::{RepoError, SystemError};
 use koteli_shared::event::{ChangeProposal, FileChange};
@@ -135,7 +136,21 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         reasoning: String,
         waits: &WaitClock,
     ) -> Result<WorkflowResult, SystemError> {
-        let Proposed { changes, reads } = proposed;
+        let Proposed {
+            changes,
+            reads,
+            coordinated,
+        } = proposed;
+        // WHY first, before any read or build: a worker that wrote nothing
+        // described its change instead of making it (I-025), and a fresh
+        // attempt told so is the only remedy.
+        if changes.is_empty() && !coordinated {
+            return Ok(WorkflowResult::ValidationFailed {
+                results: vec![no_file_written_result(task)],
+                is_fatal: false,
+                raised_risk: None,
+            });
+        }
         let workspace = WorkspaceView::try_new(changes).map_err(SystemError::Repository)?;
         enforce_task_scope(task, workspace.changes(), agent_id).map_err(SystemError::Repository)?;
         let reassessed = with_changed_risk(task, workspace.changes());
@@ -326,6 +341,27 @@ async fn stale_reads(repo: &dyn Repository, reads: &[FileRead]) -> Result<Vec<St
         }
     }
     Ok(stale)
+}
+
+/// The failed check for an attempt that wrote no file to `task`'s targets:
+/// soft, so the runtime retries it with this as feedback.
+fn no_file_written_result(task: &Task) -> ValidationResult {
+    let targets = task
+        .writable_paths()
+        .iter()
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    ValidationResult {
+        check_name: FILES_WRITTEN_CHECK.into(),
+        status: ValidationStatus::Failed,
+        is_hard: false,
+        message: Some(format!(
+            "no file was written: the attempt answered without changing its targets \
+             ({targets}); write the change to them with the file tools"
+        )),
+        run: None,
+    }
 }
 
 /// The failed check for `stale` paths: a hard failure the runtime retries,
@@ -573,6 +609,95 @@ mod tests {
         assert_eq!(
             repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
             b"content"
+        );
+    }
+
+    /// Passes every change and counts how often it ran.
+    #[derive(Default)]
+    struct CountingValidation(std::sync::atomic::AtomicUsize);
+
+    #[async_trait]
+    impl ValidationPipeline for CountingValidation {
+        async fn validate(
+            &self,
+            workspace: &WorkspaceView,
+            _task: &Task,
+            _waits: &WaitClock,
+        ) -> Result<ValidationReport, SystemError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(ValidationReport {
+                results: vec![ValidationResult::passed("TypeCheck", true)],
+                validated_hashes: workspace.expected_hashes().clone(),
+            })
+        }
+    }
+
+    async fn complete_empty(
+        coordinated: bool,
+    ) -> (
+        WorkflowResult,
+        Arc<CountingValidation>,
+        Arc<InMemoryRepository>,
+    ) {
+        let repo = baseline_repo().await;
+        let validation = Arc::new(CountingValidation::default());
+        let driver = TransactionalWorkflowDriver::new(repo.clone(), validation.clone());
+        let result = driver
+            .complete_task(
+                &task(),
+                AgentId::new(),
+                SnapshotId::new(),
+                super::Proposed {
+                    coordinated,
+                    ..Default::default()
+                },
+                "the change is to return 2".into(),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+        (result, validation, repo)
+    }
+
+    #[tokio::test]
+    async fn a_worker_that_wrote_no_file_fails_files_written_softly_without_validating() {
+        let (result, validation, _) = complete_empty(false).await;
+
+        let WorkflowResult::ValidationFailed {
+            results, is_fatal, ..
+        } = result
+        else {
+            panic!("an empty change from a worker is refused: {result:?}");
+        };
+        assert!(!is_fatal, "the task retries with the check's feedback");
+        assert_eq!(results.len(), 1, "{results:?}");
+        let check = &results[0];
+        assert_eq!(check.check_name, koteli_core::workflow::FILES_WRITTEN_CHECK);
+        assert!(check.is_failed() && !check.is_hard, "{check:?}");
+        let message = check.message.as_deref().unwrap_or_default();
+        assert!(
+            message.contains("no file was written") && message.contains("src/lib.rs"),
+            "{message}"
+        );
+        assert_eq!(
+            validation.0.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "the refusal costs no build"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_coordinators_empty_change_commits_as_before() {
+        let (result, validation, repo) = complete_empty(true).await;
+
+        assert!(
+            matches!(result, WorkflowResult::Committed { .. }),
+            "its children committed their changes: {result:?}"
+        );
+        assert_eq!(validation.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            b"before"
         );
     }
 
@@ -1257,6 +1382,7 @@ mod tests {
                     hash: content_hash(content),
                 })
                 .collect(),
+            coordinated: false,
         }
     }
 

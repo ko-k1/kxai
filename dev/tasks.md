@@ -28,6 +28,15 @@ None.
 
 ### I-025 An empty change is never reported merged (active)
 
+#### T-131: I-025 S2 — an attempt that wrote no file is refused, after one push-back
+- **Status**: ✅ done | **Priority**: high | **Area**: core/agents/infrastructure/docs
+- **Desc**: build the [accepted design](../docs/core/workflow.md#an-attempt-that-wrote-no-file-design): the code worker pushes back once per attempt when the model answers with no file written; `TransactionalWorkflowDriver` fails a soft `files_written` check on an empty change that is not a coordinator's, before validation, so the task retries with feedback and ends `RetryExhausted`. A default-`mock` task now ends `RetryExhausted` instead of merging an empty change (accepted by the user 2026-11-14: mock is prototype test behavior).
+- **Acceptance passed** (2026-11-14):
+  - Seen failing first: the two worker push-back tests (no push-back happened), `a_worker_that_wrote_no_file_fails_files_written_softly_without_validating` (the empty change validated), and, with the workflow check switched off, `a_delegated_task_whose_worker_writes_no_file_is_not_reported_merged` and `a_split_task_does_not_merge_when_a_step_writes_no_file`, which then reproduced the defect verbatim: `Coding task … merged: its change is committed (verification PARTIAL).` With the check on, the split task's report reads `[src/a.rs] \`files_written\` failed (no file was written: …)`, `No sub-task merged, so nothing was committed.`, `Verification (by the system): FAILED (failed: files_written)`, and the tool result is `Err`.
+  - Guarding as before: a coordinator's empty change commits; a writing worker merges (`a_delegated_task_runs_through_the_runtime_to_a_merge` on a test model that writes once pushed back). The code-prompt test was written with its change, not seen failing first.
+  - Existing tests that merged on the offline model now use a writing model or accept `RetryExhausted`; 31 worker tests whose scripts end in prose get their push-back answered by a repeat of the last answer.
+  - Full gate passed (12 steps); Clippy on Rust 1.100.0 passed.
+
 #### T-130: I-025 S1 — design how a write task's empty change is handled
 - **Status**: ✅ done | **Priority**: high | **Area**: docs
 - **Desc**: design only, in the [workflow](../docs/core/workflow.md#an-attempt-that-wrote-no-file-design): where a delegated task with write targets whose workers wrote no file is accepted today, with code citations; options; constraints; unknowns; a recommended build slice; the Commit proposal + merge gaps row.

@@ -37,6 +37,14 @@ You can have conversations, answer questions, and read or edit files as needed."
 
 pub fn build_code_system_prompt(target_paths: &[PathBuf]) -> String {
     let mut parts = vec![build_generic_system_prompt()];
+    // WHY: the generic prompt allows a findings-only answer, but a task's
+    // result is its written targets; an attempt that writes none is
+    // refused (I-025).
+    parts.push(
+        "Your task's result is the change written to its target files with the file tools. \
+A description of a change is not a change: write it."
+            .into(),
+    );
 
     let has_code = target_paths.iter().any(|path| is_code_target(path));
     if has_code {
@@ -78,6 +86,16 @@ mod tests {
         assert!(!prompt.contains("Cargo.toml"));
         assert!(!prompt.contains("fn main"));
         assert!(!prompt.contains("binary crate"));
+    }
+
+    #[test]
+    fn code_prompt_says_the_result_is_the_written_targets() {
+        let prompt = build_code_system_prompt(&[PathBuf::from("notes.md")]);
+
+        assert!(
+            prompt.contains("result is the change written to its target files"),
+            "{prompt}"
+        );
     }
 
     #[test]

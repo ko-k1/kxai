@@ -390,6 +390,7 @@ impl Runtime {
                 crate::workflow::Proposed {
                     changes: output.changes,
                     reads: output.reads,
+                    coordinated: output.coordinated,
                 },
                 output.reasoning,
                 &waits,

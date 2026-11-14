@@ -128,7 +128,8 @@ impl AgentBehavior for CodeWorkerAgent {
                 .with_checkpoints(self.context.checkpoints.clone(), turns, earlier_tokens)
                 .with_usage(mailbox.usage(), self.context.model_name.clone())
                 .with_pinned_reads(self.context.pinned_reads.clone())
-                .with_staged_writes(self.context.staged_writes.clone());
+                .with_staged_writes(self.context.staged_writes.clone())
+                .with_push_back(push_back_targets(task));
         let prompts: Vec<String> = conversation
             .messages
             .iter()
@@ -228,8 +229,21 @@ impl AgentBehavior for CodeWorkerAgent {
             snapshot_id: snapshot.id,
             change_checks: None,
             reads: Vec::new(),
+            coordinated: false,
         })
     }
+}
+
+/// The targets a worker for `task` may write, which its push-back names;
+/// none when it may write nothing.
+fn push_back_targets(task: &koteli_shared::task::Task) -> Vec<String> {
+    if !task.tool_permissions.write {
+        return Vec::new();
+    }
+    task.writable_paths()
+        .iter()
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .collect()
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ last_updated: 2026-09-29
 
 # Worker Agent
 
-Status: **Current — file-scoped worker/coordinator behavior** as of 2026-11-12.
+Status: **Current — file-scoped worker/coordinator behavior** as of 2026-11-14.
 
 ## Current Implementation
 
@@ -70,6 +70,12 @@ concrete adapters stay outside `koteli-agents`.
   a sub-agent ([authority](../core/adaptive-orchestration.md#what-exists-today));
   and an implementer whose last attempt a review sent back gets
   `dispute_review`. Workers have no shell.
+- A worker whose model answers with no file written is told once per
+  attempt that its result is the change written to its targets, and runs
+  on; if it still writes nothing, the workflow refuses the empty change
+  ([workflow](../core/workflow.md#an-attempt-that-wrote-no-file-design)). A
+  coordinator's output is marked `coordinated`, so its own empty change,
+  when its children committed theirs, is not refused.
 - Write enforcement stays layered: task writable paths are checked by the
   worker tool and repository capabilities are still enforced by
   `CapabilityEnforcer`.

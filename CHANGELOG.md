@@ -24,6 +24,14 @@
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A delegated task that wrote no file is no longer reported merged**: a worker whose model
+  described its change in prose and wrote no file was committed as an empty change, ended `Merged`,
+  and the chat was told its change was committed. The worker now pushes back once per attempt,
+  naming its targets; an attempt that still writes nothing fails a new soft `files_written` check
+  before validation, retries with that feedback, and ends `RetryExhausted`, and the chat's tool
+  result is an error naming the check. A task delegated on the default `mock` provider, which
+  writes nothing, now ends this way instead of merging
+  ([design](docs/core/workflow.md#an-attempt-that-wrote-no-file-design)).
 - **OCI isolation works under Docker**: with `[agent_shell] mode = "oci"` or `[validation] sandbox
   = "oci"`, Docker refused every container, because the mount carried a bare `rw` that only Podman
   accepts, so the daemon would not start with validation in a container and the shell never ran.

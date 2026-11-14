@@ -9,7 +9,7 @@ reading_order: 3
 
 # Workflow
 
-Status: **Current — code-task validation and commit workflow** as of 2026-11-14; handling an attempt that wrote no file is designed, not built (I-025 S1).
+Status: **Current — code-task validation and commit workflow** as of 2026-11-14.
 
 ## Current execution path
 
@@ -143,6 +143,7 @@ row.
 | `SourcePolicy` | Rejects configured secret-key marker strings in proposed bytes | hard |
 | `Tests` | `cargo test --quiet`; skipped when the materialized root has no `Cargo.toml` | soft |
 | `Semantic` | Confirms every proposed path is writable in the task scope | hard |
+| `files_written` | Fails a worker's attempt that wrote no file, before every other check and the build; never run for a coordinator's own output ([design](#an-attempt-that-wrote-no-file-design)) | soft |
 
 The names describe current behavior: `UTF-8` is not a parser, `SourcePolicy`
 is not a vulnerability scanner, and `Semantic` is not tree-sitter interface
@@ -258,7 +259,27 @@ security decisions are recorded in it as the
 
 ## An attempt that wrote no file (design)
 
-**Accepted by the user 2026-11-14 (I-025 S1); nothing below is built yet.** A delegated
+**Accepted by the user 2026-11-14 (I-025 S1); built by I-025 S2.** Where
+Evidence describes the code, it describes it before S2. What runs now:
+
+- The code prompt says a task's result is the change written to its target
+  files (`crates/agents/src/worker/prompt.rs`).
+- A worker whose model answers with no file written gets one push-back per
+  attempt, naming its targets, through the tool loop's
+  `continue_after_answer`, so the push-back's turn counts against the
+  attempt's turn and token limits (`crates/agents/src/worker/events.rs`).
+- `TransactionalWorkflowDriver::complete_task` refuses an empty change that
+  is not a coordinator's (`AgentOutput::coordinated`) with a failed soft
+  `files_written` check, before reads, validation, or the build slot. The
+  task retries with "no file was written: …" as feedback and, once its
+  retries are spent, ends `RetryExhausted`. The delegating chat's tool
+  result is then `Err`, naming the check. A split task whose step wrote
+  nothing does not merge.
+- The default `mock` provider writes nothing, so a task delegated on it now
+  ends `RetryExhausted` instead of merging an empty change (accepted by the
+  user 2026-11-14).
+
+A delegated
 task names at least one writable target, but nothing requires its worker
 to write one. A worker that answers in prose and writes no file is
 committed and reported as a merged change. I-024 S3's
@@ -270,8 +291,8 @@ no tool call.
 
 - **Every task can write.** `build_task` refuses a task with no target and
   gives every target `Scope::ReadWrite` (`crates/application/src/daemon/tasks.rs:341`,
-  `:370`). This holds for `run_coding_task` and `koteli-cli task submit`
-  alike, and the tool tells the chat the change "is validated … then
+  `:370`). Only agents create tasks (ADR-0012), through `run_coding_task`,
+  and the tool tells the chat the change "is validated … then
   committed" (`crates/application/src/chat_tools/coding_task.rs:48`). No
   task kind expects a report instead of a change: `kind` is a free label
   (`:72`).
