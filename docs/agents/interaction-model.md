@@ -372,6 +372,30 @@ sessions persist as versioned transactional index/message/archive records
 with startup recovery (see the [0.1.0 compatibility migration
 guide](../migrations/phase-12-compatibility-release.md)).
 
+The chat screen splits into the chat panes, a bottom terminal pane, and a
+right sidebar, divided by one-cell line separators rather than frames; split
+chat panes are divided the same way. `!` in an empty composer opens the
+terminal pane under the chat panes and focuses it, starting the focused
+tab's shell in the session's directory; the composer stays usable above it.
+`Ctrl+X` hides the pane and leaves its shells running; a tab without a shell
+shows a hint, and `Enter` in the focused pane starts one or restarts one that
+exited. `Ctrl+B` (outside the terminal) shows or hides the sidebar, which
+spans the full height right of the chat and is not drawn while the window is
+narrower than the chat's 40 columns, a separator, and its 24. Its **Files**
+tab is an expandable tree of the directory the TUI was opened in (the one the
+status bar shows), filtered like `@` mentions: `Enter` or a click opens a
+folder, and `Enter` or a double click on a file inserts it into the composer
+as an `@` mention. **Changes** lists `git status` below that directory (up to
+10 000 paths, agent-ignored paths left out); `Enter` or a click opens the
+file's coloured diff against `HEAD` (an untracked file's whole content, cut
+at 256 KiB), `Esc` or `←` returns to the list. In the sidebar `j/k` or the
+arrows move, `Tab` or `1`/`2` switch tabs, `r` reloads, and `Esc` returns to
+the chat; both tabs reload when shown and after a chat turn ends, off the UI
+thread. `Ctrl+H/J/K/L` move focus across chat panes, the terminal below
+them, and the sidebar to their right, and a click focuses a region. Drag a
+separator, or press `Alt+Shift+↑/↓` (terminal) and `Alt+Shift+←/→`
+(sidebar), to resize; sizes and what is shown last for the TUI run.
+
 ## GUI (`koteli-gui`)
 
 GPUI desktop app for Windows and Linux (Wayland/X11), laid out like a desktop

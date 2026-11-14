@@ -9,8 +9,12 @@
 //! bound rather than in one client's view layer.
 
 mod attachment;
+mod changes;
 
 pub use attachment::Attachment;
+pub use changes::{
+    ChangeKind, ChangesError, FileDiff, MAX_CHANGES, MAX_DIFF_BYTES, WorkingTreeChange,
+};
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};

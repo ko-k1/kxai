@@ -2,6 +2,7 @@ use ratatui::layout::Rect;
 use uuid::Uuid;
 
 use super::ChatModel;
+use super::layout::IdeLayout;
 
 pub type ChatTabId = u64;
 
@@ -13,7 +14,6 @@ pub struct ChatTab {
     pub id: ChatTabId,
     pub session_id: Option<Uuid>,
     pub shell_session_id: Option<Uuid>,
-    pub shell_visible: bool,
     pub chat: ChatModel,
 }
 
@@ -86,6 +86,8 @@ pub struct ChatWorkspace {
     full_view_tree: PaneTree,
     split_groups: Vec<SplitGroup>,
     active_group: Option<usize>,
+    /// The terminal pane, sidebar, and region focus around the panes.
+    pub ide: IdeLayout,
 }
 
 impl ChatWorkspace {
@@ -96,7 +98,6 @@ impl ChatWorkspace {
                 id: tab_id,
                 session_id: None,
                 shell_session_id: None,
-                shell_visible: false,
                 chat,
             }],
             focused_tab: tab_id,
@@ -105,6 +106,7 @@ impl ChatWorkspace {
             full_view_tree: PaneTree::Leaf(tab_id),
             split_groups: Vec::new(),
             active_group: None,
+            ide: IdeLayout::default(),
         }
     }
 
@@ -172,7 +174,6 @@ impl ChatWorkspace {
             id,
             session_id,
             shell_session_id: session_id,
-            shell_visible: false,
             chat,
         });
         id
@@ -337,7 +338,6 @@ impl ChatWorkspace {
             let tab = self.tabs.first_mut()?;
             tab.session_id = None;
             tab.shell_session_id = None;
-            tab.shell_visible = false;
             tab.chat = replacement;
             self.focused_tab = tab.id;
             self.focused_pane = tab.id;
@@ -411,6 +411,17 @@ impl ChatWorkspace {
         }
     }
 
+    /// The one-cell gaps between visible split panes, where line separators
+    /// go; empty when the panes collapse to one.
+    pub fn pane_separators(&self, area: Rect) -> Vec<Rect> {
+        if matches!(self.layout(area), PaneLayout::Collapsed { .. }) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        self.active_pane_tree().separators(area, &mut out);
+        out
+    }
+
     pub fn collapse_to_focused_pane(&mut self) {
         let Some(group_index) = self.active_group.take() else {
             return;
@@ -436,22 +447,22 @@ impl ChatWorkspace {
             *id != current.0
                 && match direction {
                     SpatialDirection::Left => {
-                        area.right() == current.1.left()
+                        edges_meet(area.right(), current.1.left())
                             && area.top().max(current.1.top())
                                 < area.bottom().min(current.1.bottom())
                     }
                     SpatialDirection::Right => {
-                        current.1.right() == area.left()
+                        edges_meet(current.1.right(), area.left())
                             && area.top().max(current.1.top())
                                 < area.bottom().min(current.1.bottom())
                     }
                     SpatialDirection::Up => {
-                        area.bottom() == current.1.top()
+                        edges_meet(area.bottom(), current.1.top())
                             && area.left().max(current.1.left())
                                 < area.right().min(current.1.right())
                     }
                     SpatialDirection::Down => {
-                        current.1.bottom() == area.top()
+                        edges_meet(current.1.bottom(), area.top())
                             && area.left().max(current.1.left())
                                 < area.right().min(current.1.right())
                     }
@@ -506,10 +517,26 @@ impl PaneTree {
                 first,
                 second,
             } => {
-                let (a, b) = split_rect(area, *direction);
+                let (a, _, b) = split_rect(area, *direction);
                 first.layout(a, out);
                 second.layout(b, out);
             }
+        }
+    }
+
+    fn separators(&self, area: Rect, out: &mut Vec<Rect>) {
+        if let PaneTree::Split {
+            direction,
+            first,
+            second,
+        } = self
+        {
+            let (a, gap, b) = split_rect(area, *direction);
+            if gap.width > 0 && gap.height > 0 {
+                out.push(gap);
+            }
+            first.separators(a, out);
+            second.separators(b, out);
         }
     }
 }
@@ -549,11 +576,19 @@ fn balanced_pane_tree(tab_ids: &[ChatTabId]) -> PaneTree {
     }
 }
 
-fn split_rect(area: Rect, direction: SplitDirection) -> (Rect, Rect) {
+/// Cells between two split panes, where the line separator is drawn.
+pub const SPLIT_GAP: u16 = 1;
+
+/// Halve `area`, leaving `SPLIT_GAP` cells between the halves for the line
+/// separator. WHY a gap rather than borders: a full frame around every pane
+/// costs two columns and two rows of transcript per pane; one shared line
+/// costs a single cell.
+fn split_rect(area: Rect, direction: SplitDirection) -> (Rect, Rect, Rect) {
     match direction {
         SplitDirection::Horizontal => {
-            let first_width = area.width / 2;
-            let second_width = area.width.saturating_sub(first_width);
+            let gap = SPLIT_GAP.min(area.width);
+            let first_width = area.width.saturating_sub(gap) / 2;
+            let second_width = area.width.saturating_sub(first_width + gap);
             (
                 Rect {
                     width: first_width,
@@ -561,14 +596,20 @@ fn split_rect(area: Rect, direction: SplitDirection) -> (Rect, Rect) {
                 },
                 Rect {
                     x: area.x + first_width,
+                    width: gap,
+                    ..area
+                },
+                Rect {
+                    x: area.x + first_width + gap,
                     width: second_width,
                     ..area
                 },
             )
         }
         SplitDirection::Vertical => {
-            let first_height = area.height / 2;
-            let second_height = area.height.saturating_sub(first_height);
+            let gap = SPLIT_GAP.min(area.height);
+            let first_height = area.height.saturating_sub(gap) / 2;
+            let second_height = area.height.saturating_sub(first_height + gap);
             (
                 Rect {
                     height: first_height,
@@ -576,12 +617,23 @@ fn split_rect(area: Rect, direction: SplitDirection) -> (Rect, Rect) {
                 },
                 Rect {
                     y: area.y + first_height,
+                    height: gap,
+                    ..area
+                },
+                Rect {
+                    y: area.y + first_height + gap,
                     height: second_height,
                     ..area
                 },
             )
         }
     }
+}
+
+/// Whether an edge ending at `end` meets one starting at `start`, directly
+/// or across a split separator.
+fn edges_meet(end: u16, start: u16) -> bool {
+    start >= end && start - end <= SPLIT_GAP
 }
 
 #[cfg(test)]
@@ -669,8 +721,13 @@ mod tests {
             PaneLayout::Expanded(layout) => layout,
             PaneLayout::Collapsed { .. } => panic!("layout should fit"),
         };
-        assert_eq!(layout[0], (first, Rect::new(0, 0, 60, 30)));
+        // Column 59 is left for the line separator between the panes.
+        assert_eq!(layout[0], (first, Rect::new(0, 0, 59, 30)));
         assert_eq!(layout[1], (second, Rect::new(60, 0, 60, 30)));
+        assert_eq!(
+            ws.pane_separators(Rect::new(0, 0, 120, 30)),
+            vec![Rect::new(59, 0, 1, 30)]
+        );
     }
 
     #[test]
@@ -812,10 +869,10 @@ mod tests {
 
     #[test]
     fn spatial_focus_is_stable_across_odd_and_even_heights() {
-        let (mut ws, ids, _) = workspace_with_panes(3, Rect::new(0, 0, 120, 24));
+        let (mut ws, ids, _) = workspace_with_panes(3, Rect::new(0, 0, 120, 25));
         let (left, upper_right) = (ids[0], ids[1]);
 
-        for height in [24, 25, 26] {
+        for height in [25, 26, 27] {
             let pane_hit_areas = layout_hit_areas(&ws, Rect::new(0, 0, 120, height));
             assert_eq!(pane_hit_areas.len(), 3);
             assert!(ws.focus_pane(upper_right));
@@ -929,8 +986,8 @@ mod tests {
         assert_eq!(
             ws.layout(Rect::new(0, 0, 120, 40)),
             PaneLayout::Expanded(vec![
-                (first, Rect::new(0, 0, 60, 40)),
-                (second, Rect::new(60, 0, 60, 20)),
+                (first, Rect::new(0, 0, 59, 40)),
+                (second, Rect::new(60, 0, 60, 19)),
                 (third, Rect::new(60, 20, 60, 20)),
             ])
         );
@@ -940,9 +997,9 @@ mod tests {
         assert_eq!(
             ws.layout(Rect::new(0, 0, 120, 40)),
             PaneLayout::Expanded(vec![
-                (first, Rect::new(0, 0, 60, 20)),
-                (second, Rect::new(60, 0, 60, 20)),
-                (third, Rect::new(0, 20, 60, 20)),
+                (first, Rect::new(0, 0, 59, 19)),
+                (second, Rect::new(60, 0, 60, 19)),
+                (third, Rect::new(0, 20, 59, 20)),
                 (fourth, Rect::new(60, 20, 60, 20)),
             ])
         );
@@ -966,8 +1023,8 @@ mod tests {
         assert_eq!(
             ws.layout(Rect::new(0, 0, 120, 40)),
             PaneLayout::Expanded(vec![
-                (first, Rect::new(0, 0, 60, 40)),
-                (third, Rect::new(60, 0, 60, 20)),
+                (first, Rect::new(0, 0, 59, 40)),
+                (third, Rect::new(60, 0, 60, 19)),
                 (fourth, Rect::new(60, 20, 60, 20)),
             ])
         );

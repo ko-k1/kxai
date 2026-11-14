@@ -1,5 +1,6 @@
 pub mod chat;
 pub mod graph;
+pub mod sidebar;
 pub mod tasks;
 pub mod thinking;
 

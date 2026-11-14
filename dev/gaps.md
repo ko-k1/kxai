@@ -353,6 +353,7 @@ Pages: [Interaction model](../docs/agents/interaction-model.md)
 | Node graph view (`Mode::Graph`) | 🟢 Done | Per-session, per-task, and overview graphs started from the daemon's graph snapshot, with an agent pane that loads the agent's history and steers workers. |
 | Session persistence | 🟢 Done | Versioned dual-read migration, multi-file transactions, Windows atomic replacement, and startup recovery fixtures. |
 | Shell ownership | 🟢 Done | Bounded input queue and retained/joined PTY workers. |
+| IDE layout (terminal pane, sidebar) | 🟢 Done | The shell opens as a bottom terminal pane and `Ctrl+B` a right sidebar with Files and Changes (diff) tabs over the opened directory, behind draggable line separators; split panes are divided the same way. Sizes and visibility are not kept between runs. |
 | Chat render/domain split | 🟢 Done | Transcript/tool caches, overlay/detail/input geometry, and workspace tab/pane hit areas live in `RenderState`; session and shell views use immutable snapshots. |
 | Phase 10 interactive matrix | 🟢 Done | The three explicit Windows ConPTY scenarios start on chat and pass (2026-09-23). |
 | Automatic compaction | 🟢 Done | Cuts to half its trigger, so it is not due again on the next turn, and is skipped with a one-time notice when the request's fixed part leaves compaction nothing to gain. |

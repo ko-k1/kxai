@@ -311,7 +311,7 @@ fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
 const LOCATION_GAP: u16 = 2;
 
 /// `dir` with the home directory written as `~`.
-fn display_dir(dir: &str, home: Option<&str>) -> String {
+pub(crate) fn display_dir(dir: &str, home: Option<&str>) -> String {
     let Some(home) = home.filter(|home| !home.is_empty()) else {
         return dir.to_string();
     };

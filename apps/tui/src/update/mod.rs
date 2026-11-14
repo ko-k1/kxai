@@ -59,6 +59,8 @@ pub fn poll_visible(app: &mut App, elapsed: Duration, animate: bool) -> bool {
         }
     }
 
+    visible_changed |= app.poll_sidebar();
+
     let shell_generation = app.active_shell_output_generation().unwrap_or(0);
     if shell_generation != app.render.last_shell_output_generation {
         app.render.last_shell_output_generation = shell_generation;
@@ -102,6 +104,7 @@ pub fn has_high_frequency_work(app: &App) -> bool {
     app.task.list.is_thinking()
         || has_pending_highlight(app)
         || app.active_shell_is_alive()
+        || app.sidebar.model.is_loading()
         || app
             .chat_workspace()
             .is_some_and(|workspace| workspace.tabs().iter().any(|tab| tab.chat.agent_busy))

@@ -128,6 +128,16 @@ pub struct OverlayState {
     pub preferences_selection: usize,
 }
 
+/// The sidebar's content and the worker that loads it.
+#[derive(Default)]
+pub struct SidebarState {
+    pub model: crate::model::sidebar::SidebarModel,
+    pub(super) service: crate::sidebar::SidebarService,
+    /// Whether any chat turn ran at the last poll; a turn ending refreshes
+    /// the shown lists, since it may have changed files.
+    pub(super) any_turn_running: bool,
+}
+
 #[derive(Default)]
 pub struct ShellWorkspaceState {
     pub sessions: HashMap<Uuid, ShellSession>,
@@ -189,6 +199,23 @@ pub struct ChatWorkspaceRenderState {
     pub tab_hit_areas: Vec<HitArea>,
     pub tab_close_hit_areas: Vec<HitArea>,
     pub pane_hit_areas: Vec<HitArea>,
+    /// Everything below the tab bar: the panes, terminal pane, and sidebar
+    /// share it, and separator drags resize within it.
+    pub ide_area: Rect,
+    /// The drawn split regions, for clicks, hover, and drags.
+    pub ide_areas: crate::model::chat::IdeAreas,
+    /// The region separator under the pointer, drawn highlighted.
+    pub hovered_separator: Option<crate::model::chat::RegionSeparator>,
+    /// The region separator held by the left button until release.
+    pub dragging_separator: Option<crate::model::chat::RegionSeparator>,
+    /// Sidebar tab labels as drawn, for clicks.
+    pub sidebar_tabs: Vec<(crate::model::sidebar::SidebarTab, Rect)>,
+    /// The sidebar's list or diff rows, and the first item they show.
+    pub sidebar_list: Rect,
+    pub sidebar_scroll: usize,
+    /// The last left press on a sidebar row: when, and which item, so a
+    /// second press on it counts as a double click.
+    pub sidebar_last_press: Option<(std::time::Instant, usize)>,
 }
 
 impl ChatWorkspaceRenderState {
@@ -197,6 +224,32 @@ impl ChatWorkspaceRenderState {
         self.tab_hit_areas.clear();
         self.tab_close_hit_areas.clear();
         self.pane_hit_areas.clear();
+        self.ide_area = Rect::default();
+        self.ide_areas = crate::model::chat::IdeAreas::default();
+        self.hovered_separator = None;
+        self.dragging_separator = None;
+        self.sidebar_tabs.clear();
+        self.sidebar_list = Rect::default();
+    }
+
+    /// The region separator at `pos`, if any.
+    pub fn separator_at(&self, pos: Position) -> Option<crate::model::chat::RegionSeparator> {
+        use crate::model::chat::RegionSeparator;
+        if self
+            .ide_areas
+            .terminal_separator
+            .is_some_and(|area| area.contains(pos))
+        {
+            Some(RegionSeparator::Terminal)
+        } else if self
+            .ide_areas
+            .sidebar_separator
+            .is_some_and(|area| area.contains(pos))
+        {
+            Some(RegionSeparator::Sidebar)
+        } else {
+            None
+        }
     }
 
     pub fn tab_at(&self, pos: Position) -> Option<ChatTabId> {

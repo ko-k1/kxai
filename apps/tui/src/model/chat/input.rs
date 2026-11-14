@@ -331,6 +331,44 @@ impl ChatModel {
         true
     }
 
+    /// Insert a finished `@target` mention at the cursor, as accepting it
+    /// from the picker would, with a space on each side where text touches
+    /// it. `false` when the draft already mentions it.
+    pub fn insert_mention(&mut self, kind: MentionKind, target: String) -> bool {
+        if self
+            .input_mentions
+            .iter()
+            .any(|mention| mention.kind == kind && mention.target == target)
+        {
+            return false;
+        }
+        self.dismiss_mention_picker();
+        let mut start = self.snap_cursor_out_of_mentions(self.cursor.min(self.input.len()), true);
+        if start > 0 && !self.input[..start].ends_with(char::is_whitespace) {
+            self.replace_plain_range(start..start, " ");
+            start += 1;
+        }
+        let display = format!("@{target}");
+        self.replace_plain_range(start..start, &display);
+        let end = start + display.len();
+        let generated_separator = end == self.input.len();
+        if generated_separator {
+            self.input.push(' ');
+        } else if !self.input[end..].starts_with(char::is_whitespace) {
+            self.replace_plain_range(end..end, " ");
+        }
+        self.input_mentions.push(InputMention {
+            range: start..end,
+            kind,
+            target,
+            generated_separator,
+        });
+        self.input_mentions
+            .sort_by_key(|mention| mention.range.start);
+        self.cursor = end + 1;
+        true
+    }
+
     pub fn clear_input(&mut self) {
         self.input.clear();
         self.cursor = 0;

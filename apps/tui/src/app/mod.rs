@@ -5,6 +5,7 @@ mod connection;
 mod git_head;
 mod project_context;
 mod shell;
+mod sidebar;
 mod state;
 
 pub(crate) use self::config::{
@@ -31,7 +32,7 @@ pub(crate) use self::state::{
 };
 use self::state::{
     ChatWorkspaceState, ConnectionState, OverlayState, RenderState, SessionState,
-    ShellWorkspaceState, TaskWorkspaceState,
+    ShellWorkspaceState, SidebarState, TaskWorkspaceState,
 };
 
 pub struct App {
@@ -42,6 +43,7 @@ pub struct App {
     pub session: SessionState,
     pub overlay: OverlayState,
     pub shell: ShellWorkspaceState,
+    pub sidebar: SidebarState,
     pub render: RenderState,
 }
 
@@ -67,6 +69,7 @@ impl App {
             },
             overlay: OverlayState::default(),
             shell: ShellWorkspaceState::default(),
+            sidebar: SidebarState::default(),
             render: RenderState::new(config::load_tui_preferences()),
         };
         // WHY: chat is the start page (offline-capable); this keeps the

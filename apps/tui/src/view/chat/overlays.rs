@@ -224,25 +224,17 @@ pub(super) fn render_chat_overlays(
     }
 }
 
-pub(super) fn should_show_slash_pane(chat: &ChatModel, shell_visible: bool) -> bool {
+pub(super) fn should_show_slash_pane(chat: &ChatModel) -> bool {
     !chat.mention_picker_active()
-        && should_show_slash_pane_for_state(
-            &chat.input,
-            chat.pending_confirmation.is_some(),
-            shell_visible,
-        )
+        && should_show_slash_pane_for_state(&chat.input, chat.pending_confirmation.is_some())
 }
 
-pub(super) fn should_show_mention_pane(chat: &ChatModel, shell_visible: bool) -> bool {
-    !shell_visible && chat.pending_confirmation.is_none() && chat.mention_picker_active()
+pub(super) fn should_show_mention_pane(chat: &ChatModel) -> bool {
+    chat.pending_confirmation.is_none() && chat.mention_picker_active()
 }
 
-fn should_show_slash_pane_for_state(
-    input: &str,
-    pending_confirmation: bool,
-    shell_visible: bool,
-) -> bool {
-    !shell_visible && !pending_confirmation && input.starts_with('/')
+fn should_show_slash_pane_for_state(input: &str, pending_confirmation: bool) -> bool {
+    !pending_confirmation && input.starts_with('/')
 }
 
 fn render_help_overlay(f: &mut Frame, help_area: &mut Rect, area: Rect) {
@@ -290,9 +282,20 @@ fn render_help_overlay(f: &mut Frame, help_area: &mut Rect, area: Rect) {
         k("/  n / N", "Find, next / previous match"),
         k("Esc", "Clear selection, then close"),
         Line::from(""),
-        hdr(" Shell Pane"),
-        k("!", "Open shell from empty input"),
-        k("Ctrl+X", "Hide shell pane"),
+        hdr(" Terminal Pane"),
+        k("!", "Open and focus the terminal from empty input"),
+        k("Ctrl+X", "Hide the terminal (the shell keeps running)"),
+        k("Ctrl+J / Ctrl+K", "Focus the terminal / back to chat"),
+        k("Alt+Shift+↑ / ↓", "Grow / shrink the terminal"),
+        k("Drag a separator", "Resize the terminal or sidebar"),
+        Line::from(""),
+        hdr(" Sidebar"),
+        k("Ctrl+B", "Show / hide the sidebar"),
+        k("Ctrl+L / Ctrl+H", "Focus the sidebar / back to chat"),
+        k("Tab  1 / 2", "Next tab / Files / Changes"),
+        k("Enter", "Open a folder or diff; mention a file"),
+        k("r  Esc", "Reload / back to chat"),
+        k("Alt+Shift+← / →", "Widen / narrow the sidebar"),
         Line::from(""),
         hdr(" Slash Commands"),
     ];
@@ -1477,9 +1480,8 @@ mod tests {
 
     #[test]
     fn slash_popup_is_hidden_while_confirmation_is_pending() {
-        assert!(should_show_slash_pane_for_state("/ag", false, false));
-        assert!(!should_show_slash_pane_for_state("/ag", true, false));
-        assert!(!should_show_slash_pane_for_state("/ag", false, true));
+        assert!(should_show_slash_pane_for_state("/ag", false));
+        assert!(!should_show_slash_pane_for_state("/ag", true));
     }
 
     #[test]

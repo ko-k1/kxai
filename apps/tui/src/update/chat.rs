@@ -1,10 +1,12 @@
 mod agent_picker;
 mod bash_input;
 mod confirmation;
+mod regions;
 mod search;
 mod selection;
 mod session_picker;
 mod shell_trigger;
+mod sidebar;
 mod slash;
 #[cfg(test)]
 mod test_support;
@@ -74,6 +76,10 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
 
     if app.shell_input_active() {
         return app.handle_shell_key(key);
+    }
+
+    if app.sidebar_input_active() {
+        return sidebar::on_key(app, key);
     }
 
     if let Some(handled) = search::on_key(app, key) {
@@ -435,6 +441,11 @@ fn handle_workspace_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool
                 crate::update::graph::open_session_graph(app);
                 return true;
             }
+            // WHY not in the terminal: readline uses Ctrl+B there.
+            KeyCode::Char('b') | KeyCode::Char('B') if !app.shell_input_active() => {
+                app.toggle_sidebar();
+                return true;
+            }
             KeyCode::Char('h') | KeyCode::Char('H') => {
                 app.focus_chat_pane_direction(SpatialDirection::Left);
                 return true;
@@ -449,6 +460,34 @@ fn handle_workspace_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool
             }
             KeyCode::Char('l') | KeyCode::Char('L') => {
                 app.focus_chat_pane_direction(SpatialDirection::Right);
+                return true;
+            }
+            _ => {}
+        }
+    }
+
+    // WHY before the Alt bindings: Alt+Left/Right switch tabs whatever else
+    // is held, so the resize chords must be claimed first.
+    if key
+        .modifiers
+        .contains(KeyModifiers::ALT | KeyModifiers::SHIFT)
+    {
+        match key.code {
+            KeyCode::Up if app.shell_pane_visible() => {
+                app.grow_terminal_pane(1);
+                return true;
+            }
+            KeyCode::Down if app.shell_pane_visible() => {
+                app.grow_terminal_pane(-1);
+                return true;
+            }
+            // The separator sits left of the sidebar: Left widens it.
+            KeyCode::Left if app.sidebar_visible() => {
+                app.grow_sidebar_pane(1);
+                return true;
+            }
+            KeyCode::Right if app.sidebar_visible() => {
+                app.grow_sidebar_pane(-1);
                 return true;
             }
             _ => {}
@@ -519,6 +558,10 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
             MouseEventKind::Up(MouseButton::Left) => return,
             _ => {}
         }
+    }
+
+    if regions::on_mouse(app, ev) {
+        return;
     }
 
     if matches!(ev.kind, MouseEventKind::Moved) {

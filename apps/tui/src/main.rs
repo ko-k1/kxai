@@ -10,6 +10,7 @@ mod render;
 mod runtime;
 mod session;
 mod shell;
+mod sidebar;
 mod supervisor;
 mod theme;
 mod update;

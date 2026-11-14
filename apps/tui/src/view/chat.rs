@@ -3,7 +3,9 @@ mod messages;
 mod new_session;
 mod overlays;
 mod search;
+mod separators;
 mod shell_surface;
+mod sidebar;
 mod tool_calls;
 mod transcript;
 
@@ -26,11 +28,10 @@ use crate::app::{
 };
 use crate::markdown;
 use crate::model::chat::{
-    AgentType, ChatEntryKind, ChatModel, ChatTabId, ChatWorkspace, PaneLayout,
+    AgentType, ChatEntryKind, ChatModel, ChatRegion, ChatTabId, ChatWorkspace, PaneLayout,
+    RegionSeparator,
 };
-use crate::shell::ShellRenderSnapshot;
 use crate::theme::*;
-use uuid::Uuid;
 
 use confirmation::{confirmation_pane_height, render_confirmation_pane};
 use messages::{
@@ -42,9 +43,8 @@ use overlays::{
     render_slash_pane, render_transcript_mode_bar, should_show_mention_pane,
     should_show_slash_pane,
 };
-use shell_surface::{
-    full_shell_layout, render_shell_surfaces, shell_input_height, shell_output_band_height,
-};
+use separators::{SeparatorLook, render_junction, render_labelled_line, render_line};
+use shell_surface::{TerminalState, render_terminal_pane};
 use tool_calls::{is_tool_toggle_line, refresh_running_tool_heading};
 
 fn render_cache_key(
@@ -652,12 +652,11 @@ fn pad_line_to_width(line: &mut Line<'static>, width: usize, style: Style) {
     }
 }
 
-fn should_show_new_session_page(chat: &ChatModel, shell_visible: bool) -> bool {
+fn should_show_new_session_page(chat: &ChatModel) -> bool {
     should_show_new_session_page_for_state(
         chat.entries.is_empty(),
         chat.agent_busy,
         chat.pending_confirmation.is_some(),
-        shell_visible,
     )
 }
 
@@ -665,27 +664,8 @@ fn should_show_new_session_page_for_state(
     entries_empty: bool,
     agent_busy: bool,
     pending_confirmation: bool,
-    shell_visible: bool,
 ) -> bool {
-    entries_empty && !agent_busy && !pending_confirmation && !shell_visible
-}
-
-fn should_show_new_session_shell_page(chat: &ChatModel, shell_visible: bool) -> bool {
-    should_show_new_session_shell_page_for_state(
-        chat.entries.is_empty(),
-        chat.agent_busy,
-        chat.pending_confirmation.is_some(),
-        shell_visible,
-    )
-}
-
-fn should_show_new_session_shell_page_for_state(
-    entries_empty: bool,
-    agent_busy: bool,
-    pending_confirmation: bool,
-    shell_visible: bool,
-) -> bool {
-    entries_empty && !agent_busy && !pending_confirmation && shell_visible
+    entries_empty && !agent_busy && !pending_confirmation
 }
 
 fn new_session_input_height(input: &str, input_width: u16, max_height: u16) -> u16 {
@@ -729,14 +709,30 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         area
     };
 
-    let layout = workspace.layout(pane_area);
+    // WHY clone: the layout is read while panes borrow the workspace mutably.
+    let ide = workspace.ide.clone();
+    let ide_areas = ide.areas(pane_area);
+    // A sidebar too wide for the window is not drawn and cannot hold focus.
+    let focus = match ide.focus() {
+        ChatRegion::Sidebar if ide_areas.sidebar.is_none() => ChatRegion::Panes,
+        focus => focus,
+    };
+    workspace_render.ide_area = pane_area;
+    workspace_render.ide_areas = ide_areas;
+    let hovered_separator = workspace_render.hovered_separator;
+    let dragging_separator = workspace_render.dragging_separator;
+    let panes_area = ide_areas.panes;
+
+    let layout = workspace.layout(panes_area);
     let collapsed = matches!(layout, PaneLayout::Collapsed { .. });
     let panes = match layout {
         PaneLayout::Expanded(panes) => panes,
         PaneLayout::Collapsed { tab_id, area } => vec![(tab_id, area)],
     };
+    let pane_separators = workspace.pane_separators(panes_area);
     workspace_render.pane_hit_areas = panes
         .iter()
+        .filter(|(_, area)| area.width > 0 && area.height > 0)
         .map(|(id, area)| HitArea {
             id: *id,
             area: *area,
@@ -751,41 +747,96 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     let shell_sessions = &mut app.shell.sessions;
 
     for (tab_id, pane_rect) in panes {
+        if pane_rect.width == 0 || pane_rect.height == 0 {
+            continue;
+        }
         let is_focused = workspace.focused_pane_tab_id() == tab_id;
-        let shell_session_id = workspace
-            .tab(tab_id)
-            .and_then(|tab| tab.shell_visible.then_some(tab.shell_session_id).flatten());
-        let active_shell_session = if is_focused {
-            shell_session_id.filter(|session_id| shell_sessions.contains_key(session_id))
-        } else {
-            None
-        };
-        let shell_visible = active_shell_session.is_some();
         let Some(tab) = workspace.tab_mut(tab_id) else {
             continue;
         };
         let pane_render = pane_render_states.entry(tab_id).or_default();
-        let mut prepare_shell = |session_id, cols, rows| {
-            crate::shell::prepare_render_snapshot(shell_sessions, session_id, cols, rows)
-        };
         draw_chat_pane(
             f,
             &mut tab.chat,
             pane_render,
-            &mut prepare_shell,
             ChatPaneRenderInput {
                 area: pane_rect,
                 thinking_wave_phase,
                 sessions: &sessions,
-                active_shell_session,
-                shell_visible,
                 is_focused,
+                composer_focused: is_focused && focus == ChatRegion::Panes,
             },
         );
     }
+    separators::render_pane_separators(f, &pane_separators);
 
     if collapsed {
-        render_collapsed_split_badge(f, pane_area);
+        render_collapsed_split_badge(f, panes_area);
+    }
+
+    let look = |separator: RegionSeparator, region: ChatRegion| SeparatorLook {
+        active: focus == region,
+        highlighted: hovered_separator == Some(separator) || dragging_separator == Some(separator),
+    };
+    if let Some(terminal_area) = ide_areas.terminal {
+        let focused_tab = workspace.focused_tab();
+        let session = focused_tab
+            .and_then(|tab| tab.shell_session_id)
+            .filter(|session_id| shell_sessions.contains_key(session_id));
+        let muted = focused_tab.is_some_and(|tab| tab.chat.pending_confirmation.is_some());
+        let mut prepare_shell = |session_id, cols, rows| {
+            crate::shell::prepare_render_snapshot(shell_sessions, session_id, cols, rows)
+        };
+        let state = render_terminal_pane(
+            f,
+            session,
+            &mut prepare_shell,
+            terminal_area,
+            focus == ChatRegion::Terminal,
+            muted,
+        );
+        if let Some(separator_area) = ide_areas.terminal_separator {
+            let (label, hint) = terminal_separator_text(state, focus == ChatRegion::Terminal);
+            render_labelled_line(
+                f,
+                separator_area,
+                label,
+                hint,
+                look(RegionSeparator::Terminal, ChatRegion::Terminal),
+            );
+        }
+    }
+    if let Some(sidebar_area) = ide_areas.sidebar {
+        let home = std::env::var("HOME")
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .ok();
+        let root_label =
+            crate::view::status_bar::display_dir(&app.session.terminal_dir, home.as_deref());
+        sidebar::render_sidebar(
+            f,
+            sidebar_area,
+            &mut app.sidebar.model,
+            &root_label,
+            focus == ChatRegion::Sidebar,
+            workspace_render,
+        );
+    }
+    if let Some(separator_area) = ide_areas.sidebar_separator {
+        let sidebar_look = look(RegionSeparator::Sidebar, ChatRegion::Sidebar);
+        render_line(f, separator_area, sidebar_look);
+        if let Some(terminal_separator) = ide_areas.terminal_separator {
+            render_junction(f, separator_area.x, terminal_separator.y, sidebar_look);
+        }
+    }
+}
+
+/// The terminal separator's label and key hint for what the pane shows.
+fn terminal_separator_text(state: TerminalState, focused: bool) -> (&'static str, &'static str) {
+    match (state, focused) {
+        (TerminalState::Exited, true) => ("Terminal · exited", "Enter restarts · Ctrl+X hide"),
+        (TerminalState::Exited, false) => ("Terminal · exited", "! restarts"),
+        (_, true) => ("Terminal", "Ctrl+X hide · Ctrl+K chat"),
+        (_, false) => ("Terminal", "Ctrl+J focus"),
     }
 }
 
@@ -1393,60 +1444,46 @@ struct ChatPaneRenderInput<'a> {
     area: Rect,
     thinking_wave_phase: f64,
     sessions: &'a SessionCatalogView,
-    active_shell_session: Option<Uuid>,
-    shell_visible: bool,
+    /// The pane is the workspace's focused pane (overlays, confirmations).
     is_focused: bool,
+    /// Keys reach this pane's composer: it is focused and the chat region,
+    /// not the terminal pane or sidebar, has focus.
+    composer_focused: bool,
 }
 
 fn draw_chat_pane(
     f: &mut Frame,
     chat: &mut ChatModel,
     pane_render: &mut ChatPaneRenderState,
-    prepare_shell: &mut dyn FnMut(Uuid, u16, u16) -> Option<ShellRenderSnapshot>,
     input: ChatPaneRenderInput<'_>,
 ) {
     let ChatPaneRenderInput {
         area,
         thinking_wave_phase,
         sessions,
-        active_shell_session,
-        shell_visible,
         is_focused,
+        composer_focused,
     } = input;
     pane_render.detail_toggle_areas.clear();
     pane_render.version_area = None;
 
-    if should_show_new_session_page(chat, shell_visible) {
-        let show_slash = is_focused && should_show_slash_pane(chat, shell_visible);
-        let show_mention = is_focused && should_show_mention_pane(chat, shell_visible);
-        let input_area =
-            render_new_session_page(f, area, chat, pane_render, thinking_wave_phase, is_focused);
+    if should_show_new_session_page(chat) {
+        let show_slash = composer_focused && should_show_slash_pane(chat);
+        let show_mention = composer_focused && should_show_mention_pane(chat);
+        let input_area = render_new_session_page(
+            f,
+            area,
+            chat,
+            pane_render,
+            thinking_wave_phase,
+            composer_focused,
+        );
         if is_focused && show_slash && input_area.width > 0 && input_area.height > 0 {
             render_slash_pane(f, chat, thinking_wave_phase, input_area);
         }
         if is_focused && show_mention && input_area.width > 0 && input_area.height > 0 {
             render_mention_pane(f, chat, thinking_wave_phase, input_area);
         }
-        if is_focused {
-            render_chat_overlays(f, chat, pane_render, sessions, area);
-        }
-        return;
-    }
-
-    if should_show_new_session_shell_page(chat, shell_visible) {
-        pane_render.input_width = area.width.saturating_sub(2).max(1) as usize;
-        pane_render.scrollbar_area = Rect::default();
-        chat.max_scroll = 0;
-
-        let shell_layout = full_shell_layout(area);
-        render_shell_surfaces(
-            f,
-            active_shell_session,
-            prepare_shell,
-            shell_layout.output_area,
-            shell_layout.input_area,
-            false,
-        );
         if is_focused {
             render_chat_overlays(f, chat, pane_render, sessions, area);
         }
@@ -1473,18 +1510,15 @@ fn draw_chat_pane(
         .is_some_and(|search| !search.parked);
     // The Find bar and the transcript mode bar each take the composer's place.
     let composer_hidden = searching || pane_render.transcript_mode.is_some();
-    let input_height = if shell_visible {
-        shell_input_height(area)
-    } else if composer_hidden {
+    let input_height = if composer_hidden {
         3
     } else {
         (input_wrapped + 2)
             .min(area.height.saturating_sub(3) as usize)
             .max(3) as u16
     };
-    let show_slash = is_focused && !composer_hidden && should_show_slash_pane(chat, shell_visible);
-    let show_mention =
-        is_focused && !composer_hidden && should_show_mention_pane(chat, shell_visible);
+    let show_slash = composer_focused && !composer_hidden && should_show_slash_pane(chat);
+    let show_mention = composer_focused && !composer_hidden && should_show_mention_pane(chat);
     let confirmation_height = if is_focused {
         confirmation_pane_height(chat, area, input_height)
     } else {
@@ -1525,31 +1559,7 @@ fn draw_chat_pane(
     f.render_widget(&msg_block, chat_area);
 
     let inner = msg_block.inner(chat_area);
-    let (shell_output_area, transcript_outer_area) = if shell_visible {
-        let shell_height = shell_output_band_height(inner);
-        if shell_height == 0 {
-            (None, inner)
-        } else {
-            let parts = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Length(shell_height), Constraint::Min(1)])
-                .split(inner);
-            (Some(parts[0]), parts[1])
-        }
-    } else {
-        (None, inner)
-    };
-
-    if let Some(shell_area) = shell_output_area {
-        render_shell_surfaces(
-            f,
-            active_shell_session,
-            prepare_shell,
-            shell_area,
-            input_area,
-            chat.pending_confirmation.is_some(),
-        );
-    }
+    let transcript_outer_area = inner;
 
     let (transcript_track_area, status_area) = if chat.agent_busy {
         let parts = Layout::default()
@@ -2003,20 +2013,22 @@ fn draw_chat_pane(
         render_confirmation_pane(f, chat, confirmation_area);
     }
 
-    if let Some(search) = pane_render
-        .search
-        .as_ref()
-        .filter(|search| !shell_visible && !search.parked)
-    {
-        render_search_bar(f, search, input_area, is_focused);
-    } else if let Some(mode) = pane_render.transcript_mode.filter(|_| !shell_visible) {
-        render_transcript_mode_bar(f, mode, pane_render.search.as_ref(), input_area, is_focused);
-    } else if !shell_visible {
-        render_input_with_focus(f, chat, thinking_wave_phase, input_area, is_focused);
-        if is_focused && show_slash {
+    if let Some(search) = pane_render.search.as_ref().filter(|search| !search.parked) {
+        render_search_bar(f, search, input_area, composer_focused);
+    } else if let Some(mode) = pane_render.transcript_mode {
+        render_transcript_mode_bar(
+            f,
+            mode,
+            pane_render.search.as_ref(),
+            input_area,
+            composer_focused,
+        );
+    } else {
+        render_input_with_focus(f, chat, thinking_wave_phase, input_area, composer_focused);
+        if show_slash {
             render_slash_pane(f, chat, thinking_wave_phase, input_area);
         }
-        if is_focused && show_mention {
+        if show_mention {
             render_mention_pane(f, chat, thinking_wave_phase, input_area);
         }
     }
@@ -2334,7 +2346,6 @@ mod tests {
                 action: None,
             })
             .collect();
-        let mut prepare_shell = |_, _, _| None;
         let mut pane_render = ChatPaneRenderState::default();
         let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
 
@@ -2344,13 +2355,11 @@ mod tests {
                     frame,
                     &mut chat,
                     &mut pane_render,
-                    &mut prepare_shell,
                     ChatPaneRenderInput {
                         area: Rect::new(0, 0, 60, 12),
                         thinking_wave_phase: 0.0,
                         sessions: &catalog,
-                        active_shell_session: None,
-                        shell_visible: false,
+                        composer_focused: true,
                         is_focused: true,
                     },
                 );
@@ -2383,7 +2392,6 @@ mod tests {
                 action: None,
             })
             .collect();
-        let mut prepare_shell = |_, _, _| None;
         let mut pane_render = ChatPaneRenderState::default();
         let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
 
@@ -2393,13 +2401,11 @@ mod tests {
                     frame,
                     &mut chat,
                     &mut pane_render,
-                    &mut prepare_shell,
                     ChatPaneRenderInput {
                         area: Rect::new(0, 0, 60, 12),
                         thinking_wave_phase: 0.0,
                         sessions: &catalog,
-                        active_shell_session: None,
-                        shell_visible: false,
+                        composer_focused: true,
                         is_focused: true,
                     },
                 );
@@ -2433,7 +2439,6 @@ mod tests {
             text: "reply".to_string(),
             action: None,
         }];
-        let mut prepare_shell = |_, _, _| None;
         let mut pane_render = ChatPaneRenderState::default();
         let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
 
@@ -2443,13 +2448,11 @@ mod tests {
                     frame,
                     &mut chat,
                     &mut pane_render,
-                    &mut prepare_shell,
                     ChatPaneRenderInput {
                         area: Rect::new(0, 0, 40, 12),
                         thinking_wave_phase: 0.0,
                         sessions: &catalog,
-                        active_shell_session: None,
-                        shell_visible: false,
+                        composer_focused: true,
                         is_focused: true,
                     },
                 );
@@ -2500,7 +2503,6 @@ mod tests {
             text: "short reply".into(),
             action: None,
         });
-        let mut prepare_shell = |_, _, _| None;
         let mut pane_render = ChatPaneRenderState::default();
         let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
 
@@ -2510,13 +2512,11 @@ mod tests {
                     frame,
                     &mut chat,
                     &mut pane_render,
-                    &mut prepare_shell,
                     ChatPaneRenderInput {
                         area: Rect::new(0, 0, 60, 12),
                         thinking_wave_phase: 0.0,
                         sessions: &catalog,
-                        active_shell_session: None,
-                        shell_visible: false,
+                        composer_focused: true,
                         is_focused: true,
                     },
                 );
@@ -2553,7 +2553,6 @@ mod tests {
             sessions: Vec::new(),
             current_id: None,
         };
-        let mut prepare_shell = |_, _, _| None;
         // WHY: return the frame as rendered, the base the real `Terminal`
         // diffs against; `TestBackend` keeps stale symbols in cells hidden
         // under wide glyphs, which a diff against it never resends.
@@ -2563,13 +2562,11 @@ mod tests {
                     frame,
                     chat,
                     pane_render,
-                    &mut prepare_shell,
                     ChatPaneRenderInput {
                         area,
                         thinking_wave_phase: 0.0,
                         sessions: &catalog,
-                        active_shell_session: None,
-                        shell_visible: false,
+                        composer_focused: true,
                         is_focused: true,
                     },
                 );
@@ -2924,25 +2921,22 @@ mod tests {
             .collect();
         // The "type a message" notice would overlay the transcript head.
         chat.notifications.clear();
-        let mut prepare_shell = |_, _, _| None;
         let mut pane_render = ChatPaneRenderState::default();
         let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
-        let mut draw = |terminal: &mut Terminal<TestBackend>,
-                        chat: &mut ChatModel,
-                        pane_render: &mut ChatPaneRenderState| {
+        let draw = |terminal: &mut Terminal<TestBackend>,
+                    chat: &mut ChatModel,
+                    pane_render: &mut ChatPaneRenderState| {
             terminal
                 .draw(|frame| {
                     draw_chat_pane(
                         frame,
                         chat,
                         pane_render,
-                        &mut prepare_shell,
                         ChatPaneRenderInput {
                             area: Rect::new(0, 0, 60, 12),
                             thinking_wave_phase: 0.0,
                             sessions: &catalog,
-                            active_shell_session: None,
-                            shell_visible: false,
+                            composer_focused: true,
                             is_focused: true,
                         },
                     );
@@ -3026,25 +3020,22 @@ mod tests {
             sessions: Vec::new(),
             current_id: None,
         };
-        let mut prepare_shell = |_, _, _| None;
         let mut pane_render = ChatPaneRenderState::default();
         let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
-        let mut draw = |terminal: &mut Terminal<TestBackend>,
-                        chat: &mut ChatModel,
-                        pane_render: &mut ChatPaneRenderState| {
+        let draw = |terminal: &mut Terminal<TestBackend>,
+                    chat: &mut ChatModel,
+                    pane_render: &mut ChatPaneRenderState| {
             terminal
                 .draw(|frame| {
                     draw_chat_pane(
                         frame,
                         chat,
                         pane_render,
-                        &mut prepare_shell,
                         ChatPaneRenderInput {
                             area: Rect::new(0, 0, 60, 12),
                             thinking_wave_phase: 0.0,
                             sessions: &catalog,
-                            active_shell_session: None,
-                            shell_visible: false,
+                            composer_focused: true,
                             is_focused: true,
                         },
                     );
@@ -3130,7 +3121,6 @@ mod tests {
                 finished(400, true, ""),
             ),
         ];
-        let mut prepare_shell = |_, _, _| None;
         let mut pane_render = ChatPaneRenderState::default();
         let mut terminal = Terminal::new(TestBackend::new(70, 20)).unwrap();
         terminal
@@ -3139,13 +3129,11 @@ mod tests {
                     frame,
                     &mut chat,
                     &mut pane_render,
-                    &mut prepare_shell,
                     ChatPaneRenderInput {
                         area: Rect::new(0, 0, 70, 20),
                         thinking_wave_phase: 0.0,
                         sessions: &catalog,
-                        active_shell_session: None,
-                        shell_visible: false,
+                        composer_focused: true,
                         is_focused: true,
                     },
                 );
@@ -3279,7 +3267,6 @@ mod tests {
                 action: Some(running("write", 4)),
             },
         ];
-        let mut prepare_shell = |_, _, _| None;
         let mut pane_render = ChatPaneRenderState::default();
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
 
@@ -3289,13 +3276,11 @@ mod tests {
                     frame,
                     &mut chat,
                     &mut pane_render,
-                    &mut prepare_shell,
                     ChatPaneRenderInput {
                         area: Rect::new(0, 0, 100, 24),
                         thinking_wave_phase: 0.0,
                         sessions: &catalog,
-                        active_shell_session: None,
-                        shell_visible: false,
+                        composer_focused: true,
                         is_focused: true,
                     },
                 );
@@ -3337,13 +3322,11 @@ mod tests {
                     frame,
                     &mut chat,
                     &mut pane_render,
-                    &mut prepare_shell,
                     ChatPaneRenderInput {
                         area: Rect::new(0, 0, 100, 24),
                         thinking_wave_phase: 0.0,
                         sessions: &catalog,
-                        active_shell_session: None,
-                        shell_visible: false,
+                        composer_focused: true,
                         is_focused: true,
                     },
                 );
@@ -3378,13 +3361,11 @@ mod tests {
                     frame,
                     &mut chat,
                     &mut pane_render,
-                    &mut prepare_shell,
                     ChatPaneRenderInput {
                         area: Rect::new(0, 0, 100, 24),
                         thinking_wave_phase: 0.0,
                         sessions: &catalog,
-                        active_shell_session: None,
-                        shell_visible: false,
+                        composer_focused: true,
                         is_focused: true,
                     },
                 );
@@ -3421,25 +3402,22 @@ mod tests {
                 expanded: false,
             }),
         });
-        let mut prepare_shell = |_, _, _| None;
         let mut pane_render = ChatPaneRenderState::default();
         let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
-        let mut draw = |terminal: &mut Terminal<TestBackend>,
-                        chat: &mut ChatModel,
-                        pane_render: &mut ChatPaneRenderState| {
+        let draw = |terminal: &mut Terminal<TestBackend>,
+                    chat: &mut ChatModel,
+                    pane_render: &mut ChatPaneRenderState| {
             terminal
                 .draw(|frame| {
                     draw_chat_pane(
                         frame,
                         chat,
                         pane_render,
-                        &mut prepare_shell,
                         ChatPaneRenderInput {
                             area: Rect::new(0, 0, 60, 12),
                             thinking_wave_phase: 0.0,
                             sessions: &catalog,
-                            active_shell_session: None,
-                            shell_visible: false,
+                            composer_focused: true,
                             is_focused: true,
                         },
                     );
@@ -3486,25 +3464,22 @@ mod tests {
                 expanded: false,
             }),
         });
-        let mut prepare_shell = |_, _, _| None;
         let mut pane_render = ChatPaneRenderState::default();
         let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
-        let mut draw = |terminal: &mut Terminal<TestBackend>,
-                        chat: &mut ChatModel,
-                        pane_render: &mut ChatPaneRenderState| {
+        let draw = |terminal: &mut Terminal<TestBackend>,
+                    chat: &mut ChatModel,
+                    pane_render: &mut ChatPaneRenderState| {
             terminal
                 .draw(|frame| {
                     draw_chat_pane(
                         frame,
                         chat,
                         pane_render,
-                        &mut prepare_shell,
                         ChatPaneRenderInput {
                             area: Rect::new(0, 0, 60, 12),
                             thinking_wave_phase: 0.0,
                             sessions: &catalog,
-                            active_shell_session: None,
-                            shell_visible: false,
+                            composer_focused: true,
                             is_focused: true,
                         },
                     );
@@ -3579,25 +3554,22 @@ mod tests {
             text: "**Inspecting repository**\n\n- first\n- second".into(),
             action: None,
         });
-        let mut prepare_shell = |_, _, _| None;
         let mut pane_render = ChatPaneRenderState::default();
         let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
-        let mut draw = |terminal: &mut Terminal<TestBackend>,
-                        chat: &mut ChatModel,
-                        pane_render: &mut ChatPaneRenderState| {
+        let draw = |terminal: &mut Terminal<TestBackend>,
+                    chat: &mut ChatModel,
+                    pane_render: &mut ChatPaneRenderState| {
             terminal
                 .draw(|frame| {
                     draw_chat_pane(
                         frame,
                         chat,
                         pane_render,
-                        &mut prepare_shell,
                         ChatPaneRenderInput {
                             area: Rect::new(0, 0, 60, 12),
                             thinking_wave_phase: 0.0,
                             sessions: &catalog,
-                            active_shell_session: None,
-                            shell_visible: false,
+                            composer_focused: true,
                             is_focused: true,
                         },
                     );
@@ -3658,26 +3630,23 @@ mod tests {
             text: "Inspecting repository".into(),
             action: None,
         });
-        let mut prepare_shell = |_, _, _| None;
         let mut pane_render = ChatPaneRenderState::default();
         let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
-        let mut draw = |terminal: &mut Terminal<TestBackend>,
-                        chat: &mut ChatModel,
-                        pane_render: &mut ChatPaneRenderState,
-                        phase: f64| {
+        let draw = |terminal: &mut Terminal<TestBackend>,
+                    chat: &mut ChatModel,
+                    pane_render: &mut ChatPaneRenderState,
+                    phase: f64| {
             terminal
                 .draw(|frame| {
                     draw_chat_pane(
                         frame,
                         chat,
                         pane_render,
-                        &mut prepare_shell,
                         ChatPaneRenderInput {
                             area: Rect::new(0, 0, 60, 12),
                             thinking_wave_phase: phase,
                             sessions: &catalog,
-                            active_shell_session: None,
-                            shell_visible: false,
+                            composer_focused: true,
                             is_focused: true,
                         },
                     );
@@ -3718,40 +3687,10 @@ mod tests {
 
     #[test]
     fn new_session_page_only_shows_for_idle_blank_chat() {
-        assert!(should_show_new_session_page_for_state(
-            true, false, false, false
-        ));
-        assert!(!should_show_new_session_page_for_state(
-            false, false, false, false
-        ));
-        assert!(!should_show_new_session_page_for_state(
-            true, true, false, false
-        ));
-        assert!(!should_show_new_session_page_for_state(
-            true, false, true, false
-        ));
-        assert!(!should_show_new_session_page_for_state(
-            true, false, false, true
-        ));
-    }
-
-    #[test]
-    fn new_session_shell_page_only_shows_for_idle_blank_chat_with_shell() {
-        assert!(should_show_new_session_shell_page_for_state(
-            true, false, false, true
-        ));
-        assert!(!should_show_new_session_shell_page_for_state(
-            false, false, false, true
-        ));
-        assert!(!should_show_new_session_shell_page_for_state(
-            true, true, false, true
-        ));
-        assert!(!should_show_new_session_shell_page_for_state(
-            true, false, true, true
-        ));
-        assert!(!should_show_new_session_shell_page_for_state(
-            true, false, false, false
-        ));
+        assert!(should_show_new_session_page_for_state(true, false, false));
+        assert!(!should_show_new_session_page_for_state(false, false, false));
+        assert!(!should_show_new_session_page_for_state(true, true, false));
+        assert!(!should_show_new_session_page_for_state(true, false, true));
     }
 
     #[test]
@@ -3766,8 +3705,7 @@ mod tests {
         assert_eq!(visible, vec![saved_tab_id]);
         assert_eq!(workspace.focused_tab_id(), blank_tab_id);
         assert!(should_show_new_session_page(
-            &workspace.focused_tab().unwrap().chat,
-            false
+            &workspace.focused_tab().unwrap().chat
         ));
     }
 
@@ -4257,26 +4195,23 @@ mod tests {
             action: None,
         }));
 
-        let mut prepare_shell = |_, _, _| None;
         let mut pane_render = ChatPaneRenderState::default();
         let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
 
-        let mut draw = |terminal: &mut Terminal<TestBackend>,
-                        chat: &mut ChatModel,
-                        pane_render: &mut ChatPaneRenderState| {
+        let draw = |terminal: &mut Terminal<TestBackend>,
+                    chat: &mut ChatModel,
+                    pane_render: &mut ChatPaneRenderState| {
             terminal
                 .draw(|frame| {
                     draw_chat_pane(
                         frame,
                         chat,
                         pane_render,
-                        &mut prepare_shell,
                         ChatPaneRenderInput {
                             area: Rect::new(0, 0, 60, 12),
                             thinking_wave_phase: 0.0,
                             sessions: &catalog,
-                            active_shell_session: None,
-                            shell_visible: false,
+                            composer_focused: true,
                             is_focused: true,
                         },
                     );
@@ -4436,7 +4371,6 @@ mod tests {
                 action: None,
             }));
 
-            let mut prepare_shell = |_, _, _| None;
             let mut pane_render = ChatPaneRenderState::default();
             let mut terminal = Terminal::new(TestBackend::new(60, height)).unwrap();
             terminal
@@ -4445,13 +4379,11 @@ mod tests {
                         frame,
                         &mut chat,
                         &mut pane_render,
-                        &mut prepare_shell,
                         ChatPaneRenderInput {
                             area: Rect::new(0, 0, 60, height),
                             thinking_wave_phase: 0.0,
                             sessions: &catalog,
-                            active_shell_session: None,
-                            shell_visible: false,
+                            composer_focused: true,
                             is_focused: true,
                         },
                     );

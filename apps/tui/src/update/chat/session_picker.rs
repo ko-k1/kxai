@@ -828,10 +828,11 @@ mod tests {
         let mut app = test_app(&root);
         let session_id = app.session.store.create_session("Ask", "active-model");
         {
-            let tab = app.chat_workspace_mut().unwrap().focused_tab_mut().unwrap();
+            let workspace = app.chat_workspace_mut().unwrap();
+            workspace.ide.show_terminal();
+            let tab = workspace.focused_tab_mut().unwrap();
             tab.session_id = Some(session_id);
             tab.shell_session_id = Some(session_id);
-            tab.shell_visible = true;
         }
         app.shell.active_session = Some(session_id);
         {

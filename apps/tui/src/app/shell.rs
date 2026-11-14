@@ -1,28 +1,31 @@
 use std::path::Path;
 
 use crate::model::Mode;
+use crate::model::chat::ChatRegion;
 use crate::shell::{ShellKeyAction, ShellSession, key_event_to_shell_action};
 use uuid::Uuid;
 
 use super::App;
 impl App {
+    /// Whether the bottom terminal pane is shown. It shows the focused
+    /// tab's shell, or a prompt to start one.
     pub fn shell_pane_visible(&self) -> bool {
-        let Some(tab) = self
-            .chat
+        self.chat
             .workspace
             .as_ref()
-            .and_then(|workspace| workspace.focused_tab())
-        else {
-            return false;
-        };
-        tab.shell_visible
-            && tab
-                .shell_session_id
-                .is_some_and(|session_id| self.shell.sessions.contains_key(&session_id))
+            .is_some_and(|workspace| workspace.ide.terminal_visible)
     }
 
+    /// Whether keys and pastes go to the terminal pane: it is shown and
+    /// focused, and no confirmation or overlay owns input.
     pub fn shell_input_active(&self) -> bool {
-        if self.mode != Mode::Chat || !self.shell_pane_visible() {
+        if self.mode != Mode::Chat
+            || !self
+                .chat
+                .workspace
+                .as_ref()
+                .is_some_and(|workspace| workspace.ide.focus() == ChatRegion::Terminal)
+        {
             return false;
         }
 
@@ -50,6 +53,8 @@ impl App {
             .is_some_and(ShellSession::is_alive)
     }
 
+    /// Show the terminal pane and focus it, starting the focused tab's shell
+    /// when it has none or the last one exited.
     pub fn open_shell_pane(&mut self) {
         self.sync_chat_session();
 
@@ -79,35 +84,37 @@ impl App {
             }
         }
 
-        if let Some(chat) = self.chat_model_mut() {
-            chat.clear_input();
-        }
-        if let Some(tab) = self
-            .chat
-            .workspace
-            .as_mut()
-            .and_then(|workspace| workspace.focused_tab_mut())
-        {
-            tab.shell_visible = true;
-            tab.shell_session_id = Some(session_id);
+        if let Some(workspace) = self.chat.workspace.as_mut() {
+            if let Some(tab) = workspace.focused_tab_mut() {
+                tab.shell_session_id = Some(session_id);
+            }
+            workspace.ide.show_terminal();
         }
         self.sync_active_shell_session();
     }
 
+    /// Hide the terminal pane; its shells keep running and `!` brings it
+    /// back.
     pub fn hide_shell_pane(&mut self) {
-        if let Some(tab) = self
-            .chat
-            .workspace
-            .as_mut()
-            .and_then(|workspace| workspace.focused_tab_mut())
-        {
-            tab.shell_visible = false;
+        if let Some(workspace) = self.chat.workspace.as_mut() {
+            workspace.ide.hide_terminal();
         }
         self.sync_active_shell_session();
     }
 
+    /// A key while the terminal pane has focus. Without a running shell
+    /// (a tab that never opened one, or one that exited) Enter starts one.
     pub fn handle_shell_key(&mut self, key: &crossterm::event::KeyEvent) -> bool {
-        match key_event_to_shell_action(key) {
+        let action = key_event_to_shell_action(key);
+        if !self.active_shell_is_alive() {
+            match action {
+                ShellKeyAction::Hide => self.hide_shell_pane(),
+                _ if key.code == crossterm::event::KeyCode::Enter => self.open_shell_pane(),
+                _ => {}
+            }
+            return false;
+        }
+        match action {
             ShellKeyAction::Hide => self.hide_shell_pane(),
             ShellKeyAction::Send(bytes) => self.send_active_shell(bytes),
             ShellKeyAction::Ignore => {}
@@ -133,8 +140,9 @@ impl App {
             .chat
             .workspace
             .as_ref()
+            .filter(|workspace| workspace.ide.terminal_visible)
             .and_then(|workspace| workspace.focused_tab())
-            .and_then(|tab| tab.shell_visible.then_some(tab.shell_session_id).flatten())
+            .and_then(|tab| tab.shell_session_id)
             .filter(|session_id| self.shell.sessions.contains_key(session_id));
     }
 
