@@ -628,6 +628,9 @@ impl Job<'_> {
                 .unwrap_or_else(|error| panic!("task set 2: {error}"));
                 let workspace = history::workspace(&checkout, &scratch.path().join("store"), slot);
                 let run = delegate(workspace, &history::delegation(change), models).await;
+                if std::env::var_os("KOTELI_BENCHMARK_REPORTS").is_some() {
+                    println!("--- {} ---\n{}", change.name, run.text);
+                }
                 let quality = run.merged && verification_of(&run.text) == "VERIFIED";
                 (run, quality)
             }
