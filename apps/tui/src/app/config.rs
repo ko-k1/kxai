@@ -118,12 +118,47 @@ impl Default for CopyPreferences {
     }
 }
 
+/// The icons the sidebar's Files tree draws left of each name
+/// (`[ui] file_icons`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileIcons {
+    /// `▸`/`▾` folders and a `▫` on files; any font.
+    #[default]
+    Plain,
+    /// `▸`/`▾` folders and a `≡` text page on files; any font.
+    Text,
+    /// Per-filetype Nerd Font glyphs in their usual colours, like a Neovim
+    /// file tree; needs a Nerd Font, or they draw as boxes.
+    Nerd,
+}
+
+impl FileIcons {
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::Plain => Self::Text,
+            Self::Text => Self::Nerd,
+            Self::Nerd => Self::Plain,
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Plain => "Plain ▫",
+            Self::Text => "Text ≡",
+            Self::Nerd => "Nerd Font",
+        }
+    }
+}
+
 /// `[ui]` in `tui.toml`: what the screen shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct UiPreferences {
     /// Show the bottom status row: daemon connection, task counts, key hints.
     pub developer_mode: bool,
+    /// The sidebar Files tree's icons.
+    pub file_icons: FileIcons,
 }
 
 /// Everything `tui.toml` holds that the TUI edits: one table each.
@@ -675,6 +710,21 @@ mod tests {
         assert!(!ui.ui.developer_mode);
         assert!(problems[0].starts_with("[ui]"), "{problems:?}");
 
+        // file_icons: plain unless set; an unknown style is reported.
+        assert_eq!(old.ui.file_icons, FileIcons::Plain);
+        for (name, icons) in [
+            ("plain", FileIcons::Plain),
+            ("text", FileIcons::Text),
+            ("nerd", FileIcons::Nerd),
+        ] {
+            let (ui, problems) = load(&format!("[ui]\nfile_icons = \"{name}\"\n"));
+            assert!(problems.is_empty(), "{problems:?}");
+            assert_eq!(ui.ui.file_icons, icons);
+        }
+        let (ui, problems) = load("[ui]\nfile_icons = \"emoji\"\n");
+        assert_eq!(ui.ui.file_icons, FileIcons::Plain);
+        assert!(problems[0].starts_with("[ui]"), "{problems:?}");
+
         // No [render]: it defaults instead of failing the file.
         let (without_render, problems) =
             load("[mouse]\nmode = \"off\"\n[copy]\non_select = false\nclipboard = \"osc52\"\n");
@@ -716,6 +766,7 @@ mod tests {
             },
             ui: UiPreferences {
                 developer_mode: true,
+                file_icons: FileIcons::Nerd,
             },
             ..TuiPreferences::default()
         };
@@ -727,6 +778,7 @@ mod tests {
         assert_eq!(saved["mouse"]["mode"].as_str(), Some("scroll"));
         assert_eq!(saved["copy"]["clipboard"].as_str(), Some("auto"));
         assert_eq!(saved["ui"]["developer_mode"].as_bool(), Some(true));
+        assert_eq!(saved["ui"]["file_icons"].as_str(), Some("nerd"));
         assert_eq!(load_tui_preferences_from(&path), (preferences, Vec::new()));
 
         let broken = "[render\nfps = 30\n";

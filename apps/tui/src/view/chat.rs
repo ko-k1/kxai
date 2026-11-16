@@ -908,6 +908,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
             &mut app.sidebar.model,
             &root_label,
             focus == ChatRegion::Sidebar,
+            app.render.ui.file_icons,
             workspace_render,
         );
     }
