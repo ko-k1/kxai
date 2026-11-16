@@ -380,3 +380,5 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-16 | review | approve change P26, applied by hand | used: - | helped: - | misled: - | changed: P26, rules/git
 - 2026-11-16 | review | approve change P27, applied by hand | used: - | helped: - | misled: - | changed: P27, rules/clients
 - 2026-11-17 | task | fix(tui): ghostty focus-report loop, faster session load, scroll, and hover frames; build-profile numbers recorded for the user | used: debug-issue, plan-change, rules/clients, rules/git, rules/rust, verify-change | helped: plan-change, verify-change | misled: - | changed: P28, P29
+- 2026-11-17 | review | approve change P28, applied by hand | used: - | helped: - | misled: - | changed: P28, verify-change
+- 2026-11-17 | review | approve change P29, applied by hand | used: - | helped: - | misled: - | changed: P29
