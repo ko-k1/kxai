@@ -34,6 +34,10 @@
   output, collapsed ones too, was split into graphemes before the TUI checked whether it fit its row.
   A line that fits now skips that work; on a 600-message, 1.5 MB session the first frame went from
   about 0.21 s to 0.12 s in a release build.
+- **Scrolling a long TUI transcript costs less per frame**: each frame re-hashed every entry's text
+  and tool output with SipHash to tell which entries changed, half of each scroll frame on a 1.5 MB
+  transcript. The render key now uses a fast in-tree hasher, which hashes that transcript in about
+  80 µs at `opt-level = 3` against 505 µs for SipHash.
 - **A split delegated task that a provider outage failed is resumed**: `run_coding_task` resumed a
   task the model provider failed (rate limited, overloaded, unreachable) only when it had not split,
   because a split task's merged sub-tasks were thought to have landed; since sub-tasks stage their
