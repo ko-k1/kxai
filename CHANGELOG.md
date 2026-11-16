@@ -142,6 +142,11 @@
   `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
+- **Debug builds run the TUI about 4x faster**: the dev profile builds dependencies at
+  `opt-level = 2` and the `koteli` crate at `opt-level = 1`, so `cargo run -p koteli` redraws a long
+  transcript in about 1.6 ms instead of 7.0 ms (`render_probe` warm frame). An edit to the TUI still
+  rebuilds in about 5 s; the first build after this change, and every cold build such as CI's,
+  compiles the dependencies optimized and takes longer. Release builds keep `opt-level = "z"`.
 - **The Rust toolchain is pinned to 1.100.0**: `rust-toolchain.toml` selects
   1.100.0 with rustfmt and Clippy, every crate inherits `rust-version = "1.100"`
   and the workspace MIT license, and Cargo 1.100's unused-dependency lint no
