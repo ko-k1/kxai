@@ -124,6 +124,12 @@
   `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
+- **The Rust toolchain is pinned to 1.100.0**: `rust-toolchain.toml` selects
+  1.100.0 with rustfmt and Clippy, every crate inherits `rust-version = "1.100"`
+  and the workspace MIT license, and Cargo 1.100's unused-dependency lint no
+  longer warns about `anyhow` in `koteli-agents`. `CONTRIBUTING.md`, the release
+  limits, the workspace reference, and the testing strategy name the pinned
+  toolchain and the bump procedure.
 - **The TUI shell is a bottom terminal pane**: `!` no longer replaces the composer and a band above
   the transcript; the shell opens in a pane below the chat behind a line separator, resized by
   dragging it or with `Alt+Shift+↑/↓`, and focused with `Ctrl+J`/`Ctrl+K` or a click while the

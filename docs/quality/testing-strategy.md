@@ -146,9 +146,10 @@ GUI excluded) runs the
 [full gate](../../.agents/reference/commands.md): fmt, the boundary, graph,
 link, docs, and agent-file scripts, the tests in `scripts/tests/`, all-target check,
 the feature-gated benchmark check, strict Clippy, all-target tests, and
-doctests. It uses the runner host's Rust toolchain, so keep that host on the
-latest stable; a job waits in the queue while no runner with the labels
-`self-hosted`, `linux`, and `x64` is online.
+doctests. It uses the toolchain pinned in `rust-toolchain.toml` (Rust 1.100.0
+with rustfmt and Clippy), which rustup installs on the runner; a job waits in
+the queue while no runner with the labels `self-hosted`, `linux`, and `x64` is
+online.
 Criterion pairs, sizes, memory, and coverage are manual; their evidence lives
 in [performance evidence](phase-12-performance-baseline.md).
 No automated percentage thresholds or scheduled real-provider evaluation exist.

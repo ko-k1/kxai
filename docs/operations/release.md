@@ -54,8 +54,10 @@ what is not automated, so nobody has to reverse-engineer the workflows.
 - It uploads workflow artifacts, which expire; it does not create a GitHub
   Release (the workflow has `contents: read` only).
 - No Linux or Windows binaries and no GUI binary are built.
-- The Rust toolchain is `stable` without a pinned version, so a rebuild of an
-  old tag may use a newer compiler.
+- The Rust toolchain is pinned to 1.100.0 in `rust-toolchain.toml`, and every
+  crate inherits the matching `rust-version`, so a rebuild of an old tag uses
+  the same compiler. Bump the pin, the workspace `rust-version`, and this note
+  together.
 
 ## Related documents
 
