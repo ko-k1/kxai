@@ -434,6 +434,11 @@ pub fn draw_preferences(f: &mut Frame, area: Rect, app: &App) {
             app.render.ui.developer_mode,
             app.overlay.preferences_selection == 7,
         ),
+        value(
+            "Sidebar file icons",
+            app.render.ui.file_icons.label().to_string(),
+            app.overlay.preferences_selection == 8,
+        ),
         Line::from(""),
         Line::from(Span::styled(
             "  ↑/↓ or j/k select · Enter/Space change · Esc close",

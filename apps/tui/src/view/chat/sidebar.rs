@@ -11,8 +11,8 @@ use ratatui::{
     widgets::{Block, Paragraph},
 };
 
-use crate::app::ChatWorkspaceRenderState;
-use crate::model::sidebar::{DiffView, LoadState, SidebarModel, SidebarTab};
+use crate::app::{ChatWorkspaceRenderState, FileIcons};
+use crate::model::sidebar::{DiffView, LoadState, SidebarModel, SidebarTab, TreeRow};
 use crate::theme::theme;
 
 use super::{display_width, truncate_to_width};
@@ -31,6 +31,7 @@ pub(super) fn render_sidebar(
     model: &mut SidebarModel,
     root_label: &str,
     focused: bool,
+    icons: FileIcons,
     render: &mut ChatWorkspaceRenderState,
 ) {
     f.render_widget(
@@ -80,7 +81,7 @@ pub(super) fn render_sidebar(
         return;
     }
     match model.tab {
-        SidebarTab::Files => render_files(f, list, model, focused, render),
+        SidebarTab::Files => render_files(f, list, model, focused, icons, render),
         SidebarTab::Changes => match model.changes.diff.as_mut() {
             Some(diff) => render_diff(f, list, diff),
             None => render_changes(f, list, model, focused, render),
@@ -162,6 +163,7 @@ fn render_files(
     area: Rect,
     model: &SidebarModel,
     focused: bool,
+    icons: FileIcons,
     render: &mut ChatWorkspaceRenderState,
 ) {
     let files = &model.files;
@@ -175,14 +177,11 @@ fn render_files(
     render.sidebar_scroll = scroll;
     for (offset, row) in rows.iter().skip(scroll).take(height).enumerate() {
         let index = scroll + offset;
-        let icon = match (row.is_directory, row.expanded) {
-            (true, true) => "▾ ",
-            (true, false) => "▸ ",
-            _ => "  ",
-        };
+        let (glyph, glyph_color) = tree_icon(row, icons);
+        let icon = format!("{glyph} ");
         // WHY a rail per level: like an expanded thought's rail, it shows
         // which open folder a row belongs to; each `│` sits under its
-        // folder's arrow, since every ancestor of a shown row is open.
+        // folder's icon, since every ancestor of a shown row is open.
         let indent = TREE_RAIL.repeat(row.depth);
         let name_style = if row.is_directory {
             Style::default()
@@ -196,26 +195,99 @@ fn render_files(
         let style = row_style(index == files.selected, focused);
         f.buffer_mut()
             .set_style(Rect::new(area.x, y, area.width, 1), style);
-        let prefix = (indent.len() + icon.len()).min(text.len());
-        // WHY the boundary check: a cut row may end inside the icon.
-        let prefix = if text.is_char_boundary(prefix) {
-            prefix
-        } else {
-            0
-        };
-        let (lead, name) = text.split_at(prefix);
-        f.buffer_mut().set_string(
-            area.x,
-            y,
-            lead,
-            Style::default().fg(theme().muted).patch(style),
-        );
-        f.buffer_mut().set_string(
-            area.x + display_width(lead) as u16,
-            y,
-            name,
-            name_style.patch(style),
-        );
+        // WHY floored boundaries: a cut row may end inside the icon.
+        let rail_end = floor_char_boundary(&text, indent.len());
+        let icon_end = floor_char_boundary(&text, indent.len() + icon.len());
+        let segments = [
+            (&text[..rail_end], Style::default().fg(theme().muted)),
+            (
+                &text[rail_end..icon_end],
+                Style::default().fg(glyph_color.unwrap_or(theme().muted)),
+            ),
+            (&text[icon_end..], name_style),
+        ];
+        let mut x = area.x;
+        for (segment, segment_style) in segments {
+            f.buffer_mut()
+                .set_string(x, y, segment, segment_style.patch(style));
+            x += display_width(segment) as u16;
+        }
+    }
+}
+
+/// The largest char boundary of `text` at or below `index`.
+fn floor_char_boundary(text: &str, index: usize) -> usize {
+    let mut index = index.min(text.len());
+    while !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
+}
+
+/// The one-cell glyph left of a Files row's name, and its colour (`None`
+/// draws it muted, like the rail).
+///
+/// WHY every style keeps one glyph and a space: rails sit under their
+/// folder's glyph, so the slot must be as wide for folders as for files.
+fn tree_icon(row: &TreeRow, icons: FileIcons) -> (&'static str, Option<Color>) {
+    match (icons, row.is_directory, row.expanded) {
+        // Nerd Font folders show open or closed instead of an arrow.
+        (FileIcons::Nerd, true, true) => ("\u{f07c}", Some(theme().accent_alt)),
+        (FileIcons::Nerd, true, false) => ("\u{f07b}", Some(theme().accent_alt)),
+        (_, true, true) => ("▾", None),
+        (_, true, false) => ("▸", None),
+        (FileIcons::Plain, false, _) => ("▫", None),
+        (FileIcons::Text, false, _) => ("≡", None),
+        (FileIcons::Nerd, false, _) => {
+            let (glyph, (red, green, blue)) = nerd_file_icon(&row.name);
+            (glyph, Some(Color::Rgb(red, green, blue)))
+        }
+    }
+}
+
+/// A file's Nerd Font glyph and colour by name, then extension, in the
+/// colours Neovim's devicons use, so the tree looks like the one users know.
+fn nerd_file_icon(name: &str) -> (&'static str, (u8, u8, u8)) {
+    const DEFAULT: (&str, (u8, u8, u8)) = ("\u{f0219}", (0x6d, 0x80, 0x86));
+    const LOCK: (&str, (u8, u8, u8)) = ("\u{f023}", (0xbb, 0xbb, 0xbb));
+    let name = name.to_lowercase();
+    match name.as_str() {
+        "dockerfile" | "containerfile" => return ("\u{f308}", (0x45, 0x8e, 0xe6)),
+        "makefile" | "justfile" => return ("\u{e779}", (0x6d, 0x80, 0x86)),
+        ".gitignore" | ".gitattributes" | ".gitmodules" | ".gitkeep" => {
+            return ("\u{e702}", (0xf1, 0x4c, 0x28));
+        }
+        "cargo.lock" => return LOCK,
+        _ => {}
+    }
+    if name.starts_with("license") || name.starts_with("copying") {
+        return ("\u{e60a}", (0xd0, 0xbf, 0x41));
+    }
+    let Some((_, extension)) = name.rsplit_once('.') else {
+        return DEFAULT;
+    };
+    match extension {
+        "rs" => ("\u{e7a8}", (0xde, 0xa5, 0x84)),
+        "md" | "markdown" => ("\u{e73e}", (0x51, 0x9a, 0xba)),
+        "toml" => ("\u{e6b2}", (0x9c, 0x42, 0x21)),
+        "json" | "jsonc" => ("\u{e60b}", (0xcb, 0xcb, 0x41)),
+        "yaml" | "yml" => ("\u{e6a8}", (0x6d, 0x80, 0x86)),
+        "py" => ("\u{e606}", (0xff, 0xbc, 0x03)),
+        "js" | "mjs" | "cjs" => ("\u{e60c}", (0xcb, 0xcb, 0x41)),
+        "ts" | "mts" | "cts" => ("\u{e628}", (0x51, 0x9a, 0xba)),
+        "jsx" | "tsx" => ("\u{e7ba}", (0x20, 0xc2, 0xe3)),
+        "html" | "htm" => ("\u{e736}", (0xe4, 0x4d, 0x26)),
+        "css" | "scss" => ("\u{e749}", (0x42, 0xa5, 0xf5)),
+        "sh" | "bash" | "zsh" | "fish" | "ps1" => ("\u{e795}", (0x89, 0xe0, 0x51)),
+        "go" => ("\u{e627}", (0x00, 0xad, 0xd8)),
+        "c" | "h" => ("\u{e61e}", (0x59, 0x9e, 0xff)),
+        "cpp" | "cc" | "hpp" => ("\u{e61d}", (0x51, 0x9a, 0xba)),
+        "java" => ("\u{e738}", (0xcc, 0x3e, 0x44)),
+        "lua" => ("\u{e620}", (0x51, 0xa0, 0xcf)),
+        "nix" => ("\u{f313}", (0x7e, 0xba, 0xe4)),
+        "lock" => LOCK,
+        "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "ico" => ("\u{f1c5}", (0xa0, 0x74, 0xc4)),
+        _ => DEFAULT,
     }
 }
 
@@ -348,6 +420,15 @@ mod tests {
         width: u16,
         height: u16,
     ) -> (Buffer, ChatWorkspaceRenderState) {
+        draw_with(model, width, height, FileIcons::Plain)
+    }
+
+    fn draw_with(
+        model: &mut SidebarModel,
+        width: u16,
+        height: u16,
+        icons: FileIcons,
+    ) -> (Buffer, ChatWorkspaceRenderState) {
         let mut render = ChatWorkspaceRenderState::default();
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let buffer = terminal
@@ -358,6 +439,7 @@ mod tests {
                     model,
                     "~/src/project",
                     true,
+                    icons,
                     &mut render,
                 );
             })
@@ -406,10 +488,13 @@ mod tests {
                 " Files  Changes",
                 " ~/src/project",
                 " ▾ src",
-                " │   main.rs",
-                "   README.md",
+                " │ ▫ main.rs",
+                " ▫ README.md",
             ]
         );
+        // The file icon is muted like the folder arrows; the name is not.
+        assert_eq!(buffer[(1, 4)].fg, theme().muted);
+        assert_eq!(buffer[(3, 4)].fg, theme().text);
         assert_eq!(
             render.sidebar_tabs[1],
             (SidebarTab::Changes, Rect::new(8, 0, 7, 1))
@@ -438,11 +523,90 @@ mod tests {
 
         assert_eq!(
             rows(&buffer)[2..6],
-            [" ▾ src", " │ ▾ app", " │ │   mod.rs", " │   main.rs"]
+            [" ▾ src", " │ ▾ app", " │ │ ▫ mod.rs", " │ ▫ main.rs"]
         );
         // Muted like the thought rail, so it recedes behind the names.
         assert_eq!(buffer[(1, 4)].fg, theme().muted);
         assert_eq!(buffer[(3, 4)].fg, theme().muted);
+    }
+
+    fn icon_tree() -> SidebarModel {
+        let entry = |target: &str, is_directory| FileEntry {
+            target: target.into(),
+            is_directory,
+        };
+        let mut model = SidebarModel::default();
+        model.files.set_entries(vec![
+            entry("docs", true),
+            entry("src", true),
+            entry("src/main.rs", false),
+            entry("Cargo.toml", false),
+            entry("notes", false),
+        ]);
+        model.files.move_by(1);
+        model.files.activate(); // open src
+        model
+    }
+
+    #[test]
+    fn text_icons_draw_a_muted_page_on_files_and_keep_the_folder_arrows() {
+        let mut model = icon_tree();
+
+        let (buffer, _) = draw_with(&mut model, 30, 7, FileIcons::Text);
+
+        assert_eq!(
+            rows(&buffer)[2..7],
+            [
+                " ▸ docs",
+                " ▾ src",
+                " │ ≡ main.rs",
+                " ≡ Cargo.toml",
+                " ≡ notes"
+            ]
+        );
+        assert_eq!(buffer[(3, 4)].fg, theme().muted);
+        assert_eq!(buffer[(3, 5)].fg, theme().text);
+    }
+
+    #[test]
+    fn nerd_icons_draw_coloured_filetype_glyphs_and_open_or_closed_folders() {
+        let mut model = icon_tree();
+
+        let (buffer, _) = draw_with(&mut model, 30, 7, FileIcons::Nerd);
+
+        assert_eq!(
+            rows(&buffer)[2..7],
+            [
+                " \u{f07b} docs",
+                " \u{f07c} src",
+                " │ \u{e7a8} main.rs",
+                " \u{e6b2} Cargo.toml",
+                " \u{f0219} notes"
+            ]
+        );
+        // Folders take the name's colour; files their filetype's.
+        assert_eq!(buffer[(1, 2)].fg, theme().accent_alt);
+        assert_eq!(buffer[(3, 4)].fg, Color::Rgb(0xde, 0xa5, 0x84));
+        assert_eq!(buffer[(1, 5)].fg, Color::Rgb(0x9c, 0x42, 0x21));
+        assert_eq!(buffer[(1, 6)].fg, Color::Rgb(0x6d, 0x80, 0x86));
+        // The rail stays muted and names keep their own colour.
+        assert_eq!(buffer[(1, 4)].fg, theme().muted);
+        assert_eq!(buffer[(5, 4)].fg, theme().text);
+
+        // A row cut inside its icon draws what fits and does not panic.
+        let (narrow, _) = draw_with(&mut model, 5, 7, FileIcons::Nerd);
+        assert_eq!(rows(&narrow)[4], " │ …");
+    }
+
+    #[test]
+    fn nerd_file_icons_match_names_before_extensions_and_fall_back() {
+        assert_eq!(nerd_file_icon("Dockerfile").0, "\u{f308}");
+        assert_eq!(nerd_file_icon(".gitignore").0, "\u{e702}");
+        assert_eq!(nerd_file_icon("LICENSE-MIT").0, "\u{e60a}");
+        assert_eq!(nerd_file_icon("Cargo.lock").0, "\u{f023}");
+        assert_eq!(nerd_file_icon("App.TSX").0, "\u{e7ba}");
+        assert_eq!(nerd_file_icon("archive.unknown").0, "\u{f0219}");
+        assert_eq!(nerd_file_icon(".bashrc").0, "\u{f0219}");
     }
 
     #[test]
@@ -484,7 +648,7 @@ mod tests {
         let (buffer, render) = draw(&mut model, 30, 6);
 
         assert_eq!(render.sidebar_scroll, 12);
-        assert_eq!(rows(&buffer)[5], "   file15.txt");
+        assert_eq!(rows(&buffer)[5], " ▫ file15.txt");
     }
 
     #[test]

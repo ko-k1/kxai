@@ -9,7 +9,7 @@ mod sidebar;
 mod state;
 
 pub(crate) use self::config::{
-    MouseMode, SynchronizedOutputMode, TuiPreferences, initialize_project_config,
+    FileIcons, MouseMode, SynchronizedOutputMode, TuiPreferences, initialize_project_config,
     persist_allow_destructive, persist_tui_preferences,
 };
 #[cfg(test)]

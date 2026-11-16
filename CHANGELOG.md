@@ -142,6 +142,12 @@
   `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
+- **TUI sidebar files show an icon**: in the **Files** tab each file row draws a muted `▫` in the
+  two cells left of its name that were blank, the slot where a folder draws its `▸`/`▾` arrow, so
+  files and folders read apart at a glance and names stay aligned. It is a one-cell glyph that needs
+  no Nerd Font. `[ui] file_icons` in `tui.toml` (also a `/preferences` row) switches it:
+  `"plain"` (default) keeps `▫`, `"text"` draws a `≡` page, and `"nerd"` draws per-filetype Nerd
+  Font glyphs in Neovim devicon colours, with open and closed folder glyphs in place of the arrows.
 - **Debug builds run the TUI about 4x faster**: the dev profile builds dependencies at
   `opt-level = 2` and the `koteli` crate at `opt-level = 1`, so `cargo run -p koteli` redraws a long
   transcript in about 1.6 ms instead of 7.0 ms (`render_probe` warm frame). An edit to the TUI still

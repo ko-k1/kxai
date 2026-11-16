@@ -357,7 +357,7 @@ fn handle_statusbar_preferences_key(
     if !app.overlay.preferences_open {
         return None;
     }
-    const PREFERENCE_ROWS: usize = 8;
+    const PREFERENCE_ROWS: usize = 9;
     match key.code {
         KeyCode::Esc => app.overlay.preferences_open = false,
         KeyCode::Up | KeyCode::Char('k') => {
@@ -392,7 +392,8 @@ fn changed_preference(mut preferences: TuiPreferences, row: usize) -> TuiPrefere
         4 => preferences.mouse.mode = preferences.mouse.mode.next(),
         5 => preferences.copy.on_select = !preferences.copy.on_select,
         6 => preferences.copy.clipboard = preferences.copy.clipboard.next(),
-        _ => preferences.ui.developer_mode = !preferences.ui.developer_mode,
+        7 => preferences.ui.developer_mode = !preferences.ui.developer_mode,
+        _ => preferences.ui.file_icons = preferences.ui.file_icons.next(),
     }
     preferences
 }
@@ -943,14 +944,41 @@ mod tests {
     }
 
     #[test]
-    fn the_last_preferences_row_toggles_developer_mode_and_the_rest_leave_it() {
+    fn the_developer_mode_row_toggles_it_and_the_rest_leave_it() {
         let off = TuiPreferences::default();
         let on = changed_preference(off, 7);
         assert!(on.ui.developer_mode);
+        assert_eq!(on.ui.file_icons, off.ui.file_icons);
         assert_eq!(TuiPreferences { ui: off.ui, ..on }, off);
         assert!(!changed_preference(on, 7).ui.developer_mode);
-        for row in 2..7 {
+        for row in (2..7).chain([8]) {
             assert!(!changed_preference(off, row).ui.developer_mode, "row {row}");
+        }
+    }
+
+    #[test]
+    fn the_last_preferences_row_cycles_file_icons_and_the_rest_leave_them() {
+        use crate::app::FileIcons;
+        let plain = TuiPreferences::default();
+        let text = changed_preference(plain, 8);
+        assert_eq!(text.ui.file_icons, FileIcons::Text);
+        assert_eq!(
+            TuiPreferences {
+                ui: plain.ui,
+                ..text
+            },
+            plain
+        );
+        assert!(!text.ui.developer_mode);
+        let nerd = changed_preference(text, 8);
+        assert_eq!(nerd.ui.file_icons, FileIcons::Nerd);
+        assert_eq!(changed_preference(nerd, 8).ui.file_icons, FileIcons::Plain);
+        for row in 2..8 {
+            assert_eq!(
+                changed_preference(plain, row).ui.file_icons,
+                FileIcons::Plain,
+                "row {row}"
+            );
         }
     }
 
@@ -1128,6 +1156,7 @@ mod tests {
         app.apply_tui_preferences(TuiPreferences {
             ui: crate::app::UiPreferences {
                 developer_mode: true,
+                ..crate::app::UiPreferences::default()
             },
             ..TuiPreferences::default()
         });
