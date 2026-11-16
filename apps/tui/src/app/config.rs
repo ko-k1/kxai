@@ -124,12 +124,13 @@ impl Default for CopyPreferences {
 #[serde(rename_all = "lowercase")]
 pub enum FileIcons {
     /// `▸`/`▾` folders and a `▫` on files; any font.
-    #[default]
     Plain,
     /// `▸`/`▾` folders and a `≡` text page on files; any font.
     Text,
     /// Per-filetype Nerd Font glyphs in their usual colours, like a Neovim
-    /// file tree; needs a Nerd Font, or they draw as boxes.
+    /// file tree; needs a Nerd Font, or they draw as boxes (then pick
+    /// `plain` or `text`).
+    #[default]
     Nerd,
 }
 
@@ -710,8 +711,8 @@ mod tests {
         assert!(!ui.ui.developer_mode);
         assert!(problems[0].starts_with("[ui]"), "{problems:?}");
 
-        // file_icons: plain unless set; an unknown style is reported.
-        assert_eq!(old.ui.file_icons, FileIcons::Plain);
+        // file_icons: nerd unless set; an unknown style is reported.
+        assert_eq!(old.ui.file_icons, FileIcons::Nerd);
         for (name, icons) in [
             ("plain", FileIcons::Plain),
             ("text", FileIcons::Text),
@@ -722,7 +723,7 @@ mod tests {
             assert_eq!(ui.ui.file_icons, icons);
         }
         let (ui, problems) = load("[ui]\nfile_icons = \"emoji\"\n");
-        assert_eq!(ui.ui.file_icons, FileIcons::Plain);
+        assert_eq!(ui.ui.file_icons, FileIcons::Nerd);
         assert!(problems[0].starts_with("[ui]"), "{problems:?}");
 
         // No [render]: it defaults instead of failing the file.
@@ -766,7 +767,7 @@ mod tests {
             },
             ui: UiPreferences {
                 developer_mode: true,
-                file_icons: FileIcons::Nerd,
+                file_icons: FileIcons::Plain,
             },
             ..TuiPreferences::default()
         };
@@ -778,7 +779,7 @@ mod tests {
         assert_eq!(saved["mouse"]["mode"].as_str(), Some("scroll"));
         assert_eq!(saved["copy"]["clipboard"].as_str(), Some("auto"));
         assert_eq!(saved["ui"]["developer_mode"].as_bool(), Some(true));
-        assert_eq!(saved["ui"]["file_icons"].as_str(), Some("nerd"));
+        assert_eq!(saved["ui"]["file_icons"].as_str(), Some("plain"));
         assert_eq!(load_tui_preferences_from(&path), (preferences, Vec::new()));
 
         let broken = "[render\nfps = 30\n";
