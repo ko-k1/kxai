@@ -138,7 +138,7 @@ children can progress even when runtime concurrency is one.
 
 ## Large targets and the token budget (design)
 
-**Proposed 2026-11-17 (I-027 S1); not accepted; nothing of it is built.**
+**Accepted by the user 2026-11-17 (I-027 S1: Option 1 as recommended); built by I-027 S2.**
 A delegated task's tokens run out on a large target file, not on its change.
 In I-024 S3's
 [recorded run](../core/adaptive-orchestration.md#recorded-run-2026-11-14-task-set-2)

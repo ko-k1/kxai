@@ -41,8 +41,8 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The measured split of an over-budget attempt's tokens (earlier tool results vs. the rest), verbatim, and a design in the worker agent page with options and a recommendation; the user accepts one. | T-135 | in_progress |
-| S2 | The accepted option built; tests seen failing first; gate passes. | to create | pending |
+| S1 | The measured split of an over-budget attempt's tokens (earlier tool results vs. the rest), verbatim, and a design in the worker agent page with options and a recommendation; the user accepts one. | T-135 | done |
+| S2 | The accepted option built; tests seen failing first; gate passes. | T-136 | in_progress |
 | S3 | An offline large-file scenario: tokens per attempt before and after, verbatim, falling by the measured share, and the change merges. | to create | pending |
 
 ## Last closed
