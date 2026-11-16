@@ -9,7 +9,7 @@ last_updated: 2026-09-29
 
 # Worker Agent
 
-Status: **Current — file-scoped worker/coordinator behavior** as of 2026-11-14.
+Status: **Current — file-scoped worker/coordinator behavior; large targets proposed (design)** as of 2026-11-17.
 
 ## Current Implementation
 
@@ -135,6 +135,106 @@ and keeps waiting for it and the other steps; a second failure fails it. A
 cancelled child, a refused completion gate, or a failure naming no sibling
 fails it as before. A waiting coordinator yields scheduler capacity so
 children can progress even when runtime concurrency is one.
+
+## Large targets and the token budget (design)
+
+**Proposed 2026-11-17 (I-027 S1); not accepted; nothing of it is built.**
+A delegated task's tokens run out on a large target file, not on its change.
+In I-024 S3's
+[recorded run](../core/adaptive-orchestration.md#recorded-run-2026-11-14-task-set-2)
+three attempts went over the 200,000-token task budget while working on
+koteli's large files, and failed as `budget`.
+
+### Evidence
+
+- **The budget counts every turn's whole prompt.** The tool loop adds each
+  response's `token_usage` to a running total and fails the attempt with
+  `TokenLimit` once it passes `max_total_tokens`
+  (`crates/core/src/tool_loop.rs:341-356`). Providers report it as their
+  total (`LlmUsage::legacy_total`), cached input included, so prompt
+  caching does not relieve the budget.
+- **Every target is preloaded in full and re-sent on every turn.**
+  `assemble_context` puts each context file's whole text, and the root
+  `Cargo.toml` for a code task, into the worker's first messages
+  (`crates/agents/src/worker/context.rs:403-480`), bounded only at 1 MiB a
+  file and 4 MiB in total. ADR-0008's context names this as the starting
+  point; its decision adds the code map and leaves the files as they are.
+- **Reading part of a file already exists.** `read_file` pages by `offset`
+  and `limit` (200 lines by default, 2,000 at most,
+  `crates/shared/src/text_window.rs:9-11`). On a preloaded target it
+  re-reads text the worker already holds.
+- **Measured 2026-11-17** with the real worker (context assembly, tools, and
+  tool loop) on koteli's own files, and a scripted model that bills each
+  turn `estimate_tokens` of the prompt it was sent (system prompt, tool
+  definitions, messages). Each scenario greps once, reads the given windows,
+  edits one line, and answers. Project instructions and the code map were
+  not included; under `kotelid` they add to the preloaded share. Command:
+  `cargo test -q -p koteli-agents --lib rebill_measure -- --ignored
+  --nocapture` (a throwaway test, kept in the
+  [I-027 plan](../../.agents/plans/2026-11-17-large-target-budget.md)).
+
+  | Scenario | Targets | Turns | Billed | Preloaded files | Re-sent tool results | Each message billed once |
+  |---|---|---|---|---|---|---|
+  | A: `runtime/mod.rs`, four 200-line reads | 157 KB | 7 | 332,021 | 88% | 6% | 51,304 (15%) |
+  | B: the same, 2,000-line reads | 157 KB | 6 | 402,444 | 62% | 25% | 85,492 (21%) |
+  | C: three targets, one 400-line read each | 358 KB | 6 | 616,786 | 92% | 4% | 108,554 (17%) |
+  | D: `worker/context.rs`, two 200-line reads | 23 KB | 5 | 50,801 | 65% | 14% | 12,261 (24%) |
+
+  A, verbatim, turn by turn (tokens):
+
+  ```text
+  turn | billed | system+tools | preloaded files | assistant | new tool results | re-sent tool results
+     0 |  43082 |         1040 |           42042 |         0 |                0 |                    0
+  ...
+     6 |  51416 |         1040 |           42042 |       205 |               33 |                 8096
+  total 332021 input tokens over 7 turns (worker reported 332230): system+tools 2%, preloaded files 88%, assistant 0%, new tool results 2%, re-sent tool results 6%
+  ```
+
+  One 157 KB target costs 42,042 tokens a turn before the model does
+  anything, so the 200,000-token budget is gone after five turns however the
+  worker reads. Re-sent tool results are the second cost (4% to 25%).
+
+### Options
+
+| Option | Effect on A / C (estimated) | Cost and risk |
+|---|---|---|
+| 1. **A large target is preloaded as an outline.** Above a size threshold, a target's preloaded message is its path, size, line count, and a numbered outline of its definitions, with "read the ranges you need with `read_file`"; smaller targets stay whole. | A: about 4,300 preloaded tokens a turn instead of 42,042, so roughly 64,000 in all, plus the extra reads the worker now makes; C: about 9,900 a turn instead of 95,318. `runtime/mod.rs`'s outline is 183 entries, 10,428 bytes (about 2,600 tokens). | The worker must read before it edits. A guessed `edit_file` fails with "not found" and costs a turn. One threshold to choose. |
+| 2. Superseded tool results become a stub: a `read_file` result whose range a later read or edit of the same file covers is replaced by one line. | At most the re-sent share: A 6%, B 25%, C 4%. | The model loses text it may still need. A checkpoint saves the shortened conversation. |
+| 3. Cached input is charged apart from new input. | None in the scripted runs; with a caching provider the preloaded prefix would be cheap. | It changes what the budget means. It helps only providers that cache and report it, and the context window still fills. |
+| 4. The budget grows with the targets' size. | The attempt passes, at the same cost. | It hides the cost instead of cutting it; a dollar cap still stops it. |
+
+### Recommendation
+
+Option 1, alone first.
+
+- **Threshold 32 KiB a file** (about 8,000 tokens). D (23 KB) and most
+  targets stay whole, and so does behavior for them. 157 KB and 47 KB
+  targets get an outline.
+- **The outline is deterministic and language-agnostic.** Each line whose
+  indentation is at most four spaces and that starts with a definition
+  keyword (`fn`, `struct`, `enum`, `impl`, `trait`, `mod`, `type`, `const`,
+  `class`, `def`, `func`, `interface`, `function`, `export`, optionally after
+  `pub`, `async`, or a visibility modifier), with its line number, capped at
+  16 KiB. If it finds fewer than ten entries, the message carries the first
+  200 lines instead. `koteli-agents` builds it, so no new dependency and no
+  boundary change.
+- **Unchanged:** the 1 MiB and 4 MiB bounds, the code map, project
+  instructions, `read_file`'s window, and a worker resumed from a checkpoint
+  (its conversation is saved with what it was built with). A retried attempt
+  is built again, with the outline.
+- Option 2 waits on S3's numbers: once the preload is cut, the re-sent share
+  is what remains, and S3 shows whether it matters.
+
+Decisions for the user: Option 1; the 32 KiB threshold; the outline's
+fallback (the first 200 lines).
+
+### Unknowns
+
+- How often a small model edits a large target without reading the range
+  first. S3's scripted scenario cannot show it; a paid replay of task set 2
+  can, only if the user asks.
+- Whether 200 lines is the right fallback for files whose definitions the
+  keywords miss (deeply indented or keyword-less languages).
 
 ## Verified Behavior
 
