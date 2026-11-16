@@ -515,6 +515,68 @@ fn handle_workspace_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool
     false
 }
 
+/// Everything a resting pointer changes on the chat screen, read from the
+/// last frame's geometry: the hovered tab (and its close button), the
+/// hovered or held region separator, and per pane the hovered toggle row,
+/// pinned prompt, version label, and copy button.
+///
+/// WHY: terminals report every pointer move once mouse capture is on, and
+/// each report drew a whole frame. A move that leaves these unchanged draws
+/// nothing new, so it needs no frame. Add a field here with any new hover
+/// look, or it will lag one frame behind the pointer.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct HoverTargets {
+    tab: Option<crate::model::chat::ChatTabId>,
+    separator: Option<crate::model::chat::RegionSeparator>,
+    dragging: Option<crate::model::chat::RegionSeparator>,
+    panes: Vec<(crate::model::chat::ChatTabId, PaneHover)>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct PaneHover {
+    toggle: Option<ratatui::layout::Rect>,
+    sticky: bool,
+    version: bool,
+    copy: Option<(usize, u16)>,
+}
+
+pub(crate) fn hover_targets(app: &App) -> HoverTargets {
+    let workspace = &app.render.chat_workspace;
+    let mut panes: Vec<(crate::model::chat::ChatTabId, PaneHover)> = app
+        .render
+        .chat_panes
+        .iter()
+        .map(|(tab_id, pane)| {
+            let at = |area: Option<ratatui::layout::Rect>| {
+                pane.hovered_position
+                    .zip(area)
+                    .is_some_and(|(position, area)| area.contains(position))
+            };
+            let hover = PaneHover {
+                toggle: pane.hovered_position.and_then(|position| {
+                    pane.detail_toggle_areas
+                        .iter()
+                        .find(|hit| hit.area.contains(position))
+                        .map(|hit| hit.area)
+                }),
+                sticky: at(pane.sticky_user_msg_area),
+                version: at(pane.version_area),
+                copy: pane
+                    .hovered_position
+                    .and_then(|position| crate::view::chat::copy_button_hit(pane, position)),
+            };
+            (*tab_id, hover)
+        })
+        .collect();
+    panes.sort_by_key(|(tab_id, _)| *tab_id);
+    HoverTargets {
+        tab: workspace.hovered_tab,
+        separator: workspace.hovered_separator,
+        dragging: workspace.dragging_separator,
+        panes,
+    }
+}
+
 pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
     use crossterm::event::{KeyModifiers, MouseButton, MouseEventKind};
     use ratatui::layout::Rect;
@@ -890,6 +952,55 @@ mod tests {
         for row in 2..7 {
             assert!(!changed_preference(off, row).ui.developer_mode, "row {row}");
         }
+    }
+
+    #[test]
+    fn a_pointer_move_draws_a_frame_only_when_it_changes_a_hover() {
+        use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
+        use ratatui::{Terminal, backend::TestBackend, layout::Position};
+
+        let moved = |app: &mut App, pos: Position| {
+            crate::event::handle_mouse(
+                MouseEvent {
+                    kind: MouseEventKind::Moved,
+                    column: pos.x,
+                    row: pos.y,
+                    modifiers: KeyModifiers::NONE,
+                },
+                app,
+            )
+        };
+        let root = test_root("hover-frames");
+        let mut app = test_app(&root);
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|f| crate::view::draw(f, &mut app)).unwrap();
+        let tab = app.chat_workspace().unwrap().focused_tab_id();
+        let label = app.render.chat_panes[&tab].version_area.unwrap();
+        let blank = Position::new(0, label.y.saturating_sub(3));
+        assert!(!label.contains(blank));
+
+        assert!(
+            !moved(&mut app, blank),
+            "nothing hoverable under the pointer"
+        );
+        assert!(!moved(&mut app, Position::new(1, blank.y)), "still nothing");
+        assert!(
+            moved(&mut app, Position::new(label.x, label.y)),
+            "onto the label"
+        );
+        assert!(
+            !moved(&mut app, Position::new(label.x + 1, label.y)),
+            "along the same label"
+        );
+        assert!(moved(&mut app, blank), "off the label");
+        assert_eq!(
+            app.render.chat_panes[&tab].hovered_position,
+            Some(blank),
+            "a move that draws nothing still records the pointer"
+        );
+
+        app.mode = Mode::TaskList;
+        assert!(moved(&mut app, blank), "other screens redraw on every move");
     }
 
     #[test]

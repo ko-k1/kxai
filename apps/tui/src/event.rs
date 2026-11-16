@@ -65,10 +65,24 @@ fn handle_manual_connect_key(key: KeyEvent, app: &mut App) -> bool {
 }
 
 /// Handle a mouse event.
-pub fn handle_mouse(ev: MouseEvent, app: &mut App) {
+///
+/// Returns whether the screen may have changed: `false` only for a pointer
+/// move on the chat screen that changes no hover target.
+pub fn handle_mouse(ev: MouseEvent, app: &mut App) -> bool {
     match app.mode {
-        Mode::Chat => update::chat::on_mouse(app, &ev),
-        _ => update::tasks::on_mouse(app, &ev),
+        Mode::Chat if ev.kind == crossterm::event::MouseEventKind::Moved => {
+            let before = update::chat::hover_targets(app);
+            update::chat::on_mouse(app, &ev);
+            update::chat::hover_targets(app) != before
+        }
+        Mode::Chat => {
+            update::chat::on_mouse(app, &ev);
+            true
+        }
+        _ => {
+            update::tasks::on_mouse(app, &ev);
+            true
+        }
     }
 }
 

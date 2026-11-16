@@ -17,7 +17,7 @@ use ratatui::{
     widgets::{Block, Padding, Paragraph},
 };
 
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -47,16 +47,79 @@ use separators::{SeparatorLook, render_junction, render_labelled_line, render_li
 use shell_surface::{TerminalState, render_terminal_pane};
 use tool_calls::{is_tool_toggle_line, refresh_running_tool_heading};
 
+/// A fast, non-cryptographic hasher for render-cache keys (the FxHash
+/// multiply-rotate scheme over 8-byte words).
+///
+/// WHY: every entry's key is recomputed on every frame, so hashing its text
+/// and tool output is per-frame work over the whole transcript; with SipHash
+/// it was half of each scroll frame on a 1.5 MB transcript. A key only tells
+/// one process's frames apart: no adversary picks the input and nothing stores
+/// the key, which is what SipHash's extra rounds guard against.
+#[derive(Default)]
+struct RenderKeyHasher(u64);
+
+impl RenderKeyHasher {
+    const MULTIPLIER: u64 = 0x517c_c1b7_2722_0a95;
+
+    fn mix(state: u64, word: u64) -> u64 {
+        (state.rotate_left(5) ^ word).wrapping_mul(Self::MULTIPLIER)
+    }
+
+    fn add(&mut self, word: u64) {
+        self.0 = Self::mix(self.0, word);
+    }
+}
+
+impl Hasher for RenderKeyHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        // WHY: four independent lanes keep several multiplies in flight; one
+        // chain waits for each multiply before the next word. `mix` is a
+        // bijection in both arguments, so a change in one lane always
+        // reaches the result.
+        let (blocks, rest) = bytes.as_chunks::<32>();
+        if !blocks.is_empty() {
+            let mut lanes = [1_u64, 2, 3, 4];
+            for block in blocks {
+                for (lane, word) in lanes.iter_mut().zip(block.as_chunks::<8>().0) {
+                    *lane = Self::mix(*lane, u64::from_le_bytes(*word));
+                }
+            }
+            for lane in lanes {
+                self.add(lane);
+            }
+        }
+        let (words, rest) = rest.as_chunks::<8>();
+        for word in words {
+            self.add(u64::from_le_bytes(*word));
+        }
+        if !rest.is_empty() {
+            let mut word = [0; 8];
+            word[..rest.len()].copy_from_slice(rest);
+            self.add(u64::from_le_bytes(word));
+        }
+        // WHY: the zero padding above would make `ab` and `ab\0` one word.
+        self.add(bytes.len() as u64);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
 fn render_cache_key(
     entry: &crate::model::chat::ChatEntry,
     mode: markdown::MarkdownRenderMode,
     thinking: bool,
 ) -> u64 {
-    let mut hasher = DefaultHasher::new();
+    let mut hasher = RenderKeyHasher::default();
     theme_revision().hash(&mut hasher);
     (mode == markdown::MarkdownRenderMode::Streaming).hash(&mut hasher);
     thinking.hash(&mut hasher);
-    format!("{:?}", entry.kind).hash(&mut hasher);
+    std::mem::discriminant(&entry.kind).hash(&mut hasher);
+    if let ChatEntryKind::Thought { duration, expanded } = &entry.kind {
+        duration.hash(&mut hasher);
+        expanded.hash(&mut hasher);
+    }
     entry.text.hash(&mut hasher);
     match entry.action.as_ref() {
         Some(crate::model::chat::ToolActionState::Running {
@@ -445,6 +508,28 @@ pub(crate) fn copy_button_at(
     pane: &ChatPaneRenderState,
     position: ratatui::layout::Position,
 ) -> Option<String> {
+    let (_, cache, meta) = copy_button_under(pane, position)?;
+    let button = meta.copy.as_ref()?;
+    cache
+        .projection
+        .get(button.text.clone())
+        .map(str::to_string)
+}
+
+/// Which copy button sits under `position` in the last frame, as its
+/// transcript row and first column, so a hover can tell buttons apart.
+pub(crate) fn copy_button_hit(
+    pane: &ChatPaneRenderState,
+    position: ratatui::layout::Position,
+) -> Option<(usize, u16)> {
+    let (row, _, meta) = copy_button_under(pane, position)?;
+    Some((row, meta.copy.as_ref()?.columns.start))
+}
+
+fn copy_button_under(
+    pane: &ChatPaneRenderState,
+    position: ratatui::layout::Position,
+) -> Option<(usize, &ChatEntryRenderCache, &crate::render::LineMeta)> {
     let geometry = &pane.transcript;
     if !geometry.area.contains(position) {
         return None;
@@ -456,13 +541,11 @@ pub(crate) fn copy_button_at(
     let meta = cache
         .meta
         .get(row.checked_sub(*geometry.entry_starts.get(idx)?)?)?;
-    let button = meta.copy.as_ref()?;
-    button
+    meta.copy
+        .as_ref()?
         .columns
         .contains(&column)
-        .then(|| cache.projection.get(button.text.clone()))
-        .flatten()
-        .map(str::to_string)
+        .then_some((row, cache, meta))
 }
 
 /// The text a pane's selection shows, laying out any entry in it that is
@@ -542,6 +625,13 @@ fn wrap_line_skip(
     skip_leading_ws: bool,
 ) -> Vec<Line<'static>> {
     let max_width = max_width.max(1);
+    // WHY: most lines fit. Checked before the per-grapheme vector below, which
+    // made restoring a session wrap every line of every tool output, collapsed
+    // ones too, grapheme by grapheme. A `\n` is always its own grapheme (or the
+    // tail of `\r\n`), so this matches the check on the vector.
+    if line.width() <= max_width && !line.spans.iter().any(|span| span.content.contains('\n')) {
+        return vec![line.clone()];
+    }
     // WHY: measured per grapheme cluster, the unit ratatui places on screen.
     // Per-`char` widths count `⚠️`/`1️⃣` as one cell while they occupy two,
     // so rows overflowed the pane and ratatui clipped their tail.
@@ -1246,7 +1336,7 @@ fn entry_render_inputs(chat: &ChatModel, thinking_wave_phase: f64) -> Vec<EntryR
                 }
                 _ => None,
             };
-            let mut hasher = DefaultHasher::new();
+            let mut hasher = RenderKeyHasher::default();
             render_cache_key(entry, markdown_mode, live_thought.is_some()).hash(&mut hasher);
             (lead_rows, indent, agent.name()).hash(&mut hasher);
             EntryRenderInput {
@@ -2151,6 +2241,44 @@ mod tests {
         ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default())
     }
 
+    fn row_texts(rows: &[Line<'static>]) -> Vec<String> {
+        rows.iter()
+            .map(|row| row.spans.iter().map(|span| span.content.as_ref()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn a_line_that_fits_wraps_to_itself() {
+        let red = Style::default().fg(ratatui::style::Color::Red);
+        let line = Line::from(vec![Span::styled("ab ", red), Span::raw("日本")]);
+
+        for rows in [wrap_line(&line, 7), wrap_line_raw(&line, 7)] {
+            assert_eq!(rows.len(), 1);
+            assert_eq!(
+                rows[0].spans, line.spans,
+                "spans and styles are kept as they are"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_with_a_newline_splits_even_when_it_fits() {
+        let line = Line::from(vec![Span::raw("ab\ncd"), Span::raw("\r\nef\n")]);
+
+        assert_eq!(
+            row_texts(&wrap_line_raw(&line, 40)),
+            ["ab", "cd\r", "ef", ""]
+        );
+        assert_eq!(
+            row_texts(&wrap_line(&Line::from("one two three"), 7)),
+            ["one ", "two ", "three"]
+        );
+        assert_eq!(
+            row_texts(&wrap_line(&Line::from("日本語"), 4)),
+            ["日本", "語"]
+        );
+    }
+
     fn entry(kind: ChatEntryKind, text: &str) -> ChatEntry {
         ChatEntry {
             kind,
@@ -2186,6 +2314,69 @@ mod tests {
             text.push('\n');
         }
         text
+    }
+
+    #[test]
+    fn render_key_hasher_tells_close_inputs_apart() {
+        let hash = |bytes: &[u8]| {
+            let mut hasher = RenderKeyHasher::default();
+            hasher.write(bytes);
+            hasher.finish()
+        };
+        assert_eq!(hash(b"same text"), hash(b"same text"));
+        assert_ne!(hash(b"ab"), hash(b"ab\0"), "zero padding is not a byte");
+        assert_ne!(hash(b""), hash(b"\0"));
+        // 78 bytes: two 32-byte lane blocks, one whole word, a 6-byte tail.
+        let base = (0..78_u8).collect::<Vec<_>>();
+        for index in 0..base.len() {
+            let mut changed = base.clone();
+            changed[index] ^= 1;
+            assert_ne!(hash(&base), hash(&changed), "byte {index} changed");
+        }
+    }
+
+    #[test]
+    fn render_cache_key_tracks_every_rendered_input() {
+        use markdown::MarkdownRenderMode::{Final, Streaming};
+        let key = |entry: &ChatEntry| render_cache_key(entry, Final, false);
+        let finished = |output: &str, expanded: bool| ToolActionState::Finished {
+            duration: Some(Duration::from_millis(5)),
+            succeeded: true,
+            output: output.into(),
+            expanded,
+        };
+        let base = entry(ChatEntryKind::AssistantToken, "abcd");
+        let mut tool = entry(ChatEntryKind::ToolCall, "bash");
+        tool.action = Some(finished("out-1", false));
+        let thought = |duration: Option<u64>, expanded: bool| ChatEntry {
+            kind: ChatEntryKind::Thought {
+                duration: duration.map(Duration::from_secs),
+                expanded,
+            },
+            text: "abcd".into(),
+            action: None,
+        };
+
+        assert_eq!(
+            key(&base),
+            key(&entry(ChatEntryKind::AssistantToken, "abcd"))
+        );
+        assert_ne!(
+            key(&base),
+            key(&entry(ChatEntryKind::AssistantToken, "abce")),
+            "same length"
+        );
+        assert_ne!(key(&base), key(&entry(ChatEntryKind::UserMessage, "abcd")));
+        assert_ne!(key(&base), render_cache_key(&base, Streaming, false));
+        assert_ne!(key(&base), render_cache_key(&base, Final, true));
+        assert_ne!(key(&thought(None, false)), key(&thought(Some(1), false)));
+        assert_ne!(key(&thought(Some(1), false)), key(&thought(Some(2), false)));
+        assert_ne!(key(&thought(Some(1), false)), key(&thought(Some(1), true)));
+        let mut changed = entry(ChatEntryKind::ToolCall, "bash");
+        changed.action = Some(finished("out-2", false));
+        assert_ne!(key(&tool), key(&changed), "tool output");
+        changed.action = Some(finished("out-1", true));
+        assert_ne!(key(&tool), key(&changed), "expanded");
     }
 
     #[test]
