@@ -18,7 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-135: I-027 S1 — design: a large target's preload stops eating the token budget
+- **Status**: in_progress | **Priority**: high | **Area**: agents/docs
+- **Desc**: Measure where an over-budget worker attempt's tokens go (preloaded files, re-sent tool results, the rest) with the real worker on koteli's large files, and write the design in [worker agent](../docs/agents/worker-agent.md#large-targets-and-the-token-budget-design) with options and a recommendation. No production code. Plan and measurement: [I-027 plan](../.agents/plans/2026-11-17-large-target-budget.md).
+- **Acceptance**: the measured split, verbatim; the design with options; the user accepts one.
 
 ## Backlog
 

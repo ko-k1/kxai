@@ -16,8 +16,8 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-027
-- **Status**: proposed
-- **Outcome**: a delegated coding task on a large file stays inside its token budget for what the worker reads, not for how many turns it re-sends it. The tool loop adds each turn's whole prompt to `max_total_tokens` (`crates/core/src/tool_loop.rs:341-356`), and the conversation keeps every earlier tool result, so a `read_file` window (up to 2,000 lines or 80,000 bytes, `crates/agents/src/repository_tools.rs:198-206`) is billed again on every later turn of the attempt.
+- **Status**: approved (by the user, 2026-11-17)
+- **Outcome**: a delegated coding task on a large file stays inside its token budget for what the worker reads, not for how many turns it re-sends it. The tool loop adds each turn's whole prompt to `max_total_tokens` (`crates/core/src/tool_loop.rs:341-356`), and the conversation keeps every earlier tool result, so a `read_file` window (up to 2,000 lines or 80,000 bytes, `crates/agents/src/repository_tools.rs:198-206`) is billed again on every later turn of the attempt. S1 measured the larger cost: every target is preloaded in full and re-sent on every turn (62–92% of the billed tokens, against 4–25% for re-sent tool results; [design](../docs/agents/worker-agent.md#large-targets-and-the-token-budget-design)).
 - **Why now**: I-026's runner-up. In I-024 S3's [recorded run](../docs/core/adaptive-orchestration.md#recorded-run-2026-11-14-task-set-2), three attempts went over the 200,000-token task budget while reading koteli's large files, and failed as `budget`. `read_file` already pages (offset, limit), so reading part of a file is not the missing piece; re-billing what was read is the likely cause. That is UNVERIFIED until S1 measures it. The tie-breakers favor it over the other Partial rows: direct user value (a real-repository task fails for cost, not for its change), and it makes the paid live runs that I-024's and I-025's deferrals wait on cheaper and readable.
 - **Source gaps**: [Execution plans per mode (AO3)](gaps.md#adaptive-orchestration) (Partial: steps share the task's token budget). Owning pages: [worker agent](../docs/agents/worker-agent.md) and the [recorded run](../docs/core/adaptive-orchestration.md#recorded-run-2026-11-14-task-set-2).
 - **Scope**:
@@ -41,7 +41,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The measured split of an over-budget attempt's tokens (earlier tool results vs. the rest), verbatim, and a design in the worker agent page with options and a recommendation; the user accepts one. | to create | pending |
+| S1 | The measured split of an over-budget attempt's tokens (earlier tool results vs. the rest), verbatim, and a design in the worker agent page with options and a recommendation; the user accepts one. | T-135 | in_progress |
 | S2 | The accepted option built; tests seen failing first; gate passes. | to create | pending |
 | S3 | An offline large-file scenario: tokens per attempt before and after, verbatim, falling by the measured share, and the change merges. | to create | pending |
 
