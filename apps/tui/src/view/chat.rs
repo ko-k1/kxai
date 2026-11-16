@@ -508,6 +508,28 @@ pub(crate) fn copy_button_at(
     pane: &ChatPaneRenderState,
     position: ratatui::layout::Position,
 ) -> Option<String> {
+    let (_, cache, meta) = copy_button_under(pane, position)?;
+    let button = meta.copy.as_ref()?;
+    cache
+        .projection
+        .get(button.text.clone())
+        .map(str::to_string)
+}
+
+/// Which copy button sits under `position` in the last frame, as its
+/// transcript row and first column, so a hover can tell buttons apart.
+pub(crate) fn copy_button_hit(
+    pane: &ChatPaneRenderState,
+    position: ratatui::layout::Position,
+) -> Option<(usize, u16)> {
+    let (row, _, meta) = copy_button_under(pane, position)?;
+    Some((row, meta.copy.as_ref()?.columns.start))
+}
+
+fn copy_button_under(
+    pane: &ChatPaneRenderState,
+    position: ratatui::layout::Position,
+) -> Option<(usize, &ChatEntryRenderCache, &crate::render::LineMeta)> {
     let geometry = &pane.transcript;
     if !geometry.area.contains(position) {
         return None;
@@ -519,13 +541,11 @@ pub(crate) fn copy_button_at(
     let meta = cache
         .meta
         .get(row.checked_sub(*geometry.entry_starts.get(idx)?)?)?;
-    let button = meta.copy.as_ref()?;
-    button
+    meta.copy
+        .as_ref()?
         .columns
         .contains(&column)
-        .then(|| cache.projection.get(button.text.clone()))
-        .flatten()
-        .map(str::to_string)
+        .then_some((row, cache, meta))
 }
 
 /// The text a pane's selection shows, laying out any entry in it that is

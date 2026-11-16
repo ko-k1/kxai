@@ -761,7 +761,9 @@ fn run_loop<C: TerminalControl>(
                         }
                     }
                     Event::Mouse(mouse) => {
-                        handle_mouse(mouse, app);
+                        if !handle_mouse(mouse, app) {
+                            continue;
+                        }
                     }
                     Event::Paste(text) => {
                         handle_paste(&text, app);
