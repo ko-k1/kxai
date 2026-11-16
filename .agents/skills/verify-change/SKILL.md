@@ -28,6 +28,7 @@ Every step below runs, or is reported as NOT RUN with its reason. "Small change"
 - Windows locks a running binary: stop `kotelid` and `koteli` before the gate, or its build steps fail ([runtime traps](../../reference/runtime.md#traps)).
 - `--exclude-gui` exists only to reproduce Linux CI; the local gate includes the GUI.
 - A `cargo` that fails before it compiles anything may be the host, not the change: [host notes](../../reference/commands.md#host-notes).
+- Run `cargo clippy` and `cargo test` unpiped, or check `${PIPESTATUS[0]}`: a check piped into `tail` inside an `&&` chain reports `tail`'s status, so a failing Clippy still let the commit run.
 
 ## Definition of Done
 
