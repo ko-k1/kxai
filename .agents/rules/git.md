@@ -8,3 +8,4 @@ description: Commits, branches, pull requests, and changelog entries.
 - One concern per commit. Reason: a mixed commit hides which change broke what.
 - Work on a topic branch named for the change (`fix-…`, `feat/…`) and land it on `master` through a pull request whose description says what changed and shows the verification result.
 - A behavior change ships with a `CHANGELOG.md` entry under `[Unreleased]` in the same change; sections and versioning follow the [release runbook](../../docs/operations/release.md).
+- When asked to commit a file you did not change, first look in the main checkout for an uncommitted edit of it by the user: a worktree session sees only its own tree. Reason: otherwise the edit the user meant stays uncommitted and unpushed.

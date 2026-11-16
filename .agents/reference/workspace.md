@@ -29,5 +29,5 @@ Layering between them: [architecture rules](../rules/architecture.md); details: 
 | `scripts/` | CI checks (dependency boundaries, generated graph, Markdown links, docs pages and index, agent files) and manual helpers |
 | `.agents/` | agent rules, skills, references, and plans ([map](../README.md)) |
 | `.github/workflows/` | `rust.yml` (Linux CI gate) and `macos-binaries.yml` (release binaries) |
-| `rust-toolchain.toml` | the stable toolchain |
+| `rust-toolchain.toml` | the pinned Rust 1.100.0 toolchain with rustfmt and Clippy |
 | `.koteli/` | local project state, never committed — layout in [local state](../../docs/operations/self-contained.md#local-state) |

@@ -7,7 +7,8 @@ rules in the form agents follow.
 
 ## Setup
 
-- **Rust:** the stable toolchain pinned in [`rust-toolchain.toml`](rust-toolchain.toml).
+- **Rust 1.100.0:** pinned with rustfmt and Clippy in
+  [`rust-toolchain.toml`](rust-toolchain.toml); rustup installs it on first use.
 - **Python 3:** runs the repository checks in `scripts/` and the full gate.
 - **Linux GUI:** `koteli-gui` needs windowing libraries; `nix develop` (or
   direnv with `.envrc`) provides them. Everything else builds with no setup:

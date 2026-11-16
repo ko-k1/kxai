@@ -2,6 +2,8 @@
 name = "koteli-agents"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
 koteli-shared = { path = "../shared" }
@@ -13,7 +15,6 @@ serde_json.workspace = true
 regex = "1"
 globset = "0.4"
 tracing.workspace = true
-anyhow.workspace = true
 chrono.workspace = true
 thiserror.workspace = true
 

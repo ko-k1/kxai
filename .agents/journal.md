@@ -375,3 +375,7 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-14 | task | README badges the user added in the main checkout committed after their correction (I had committed only my own README review); proposed P26 for the git rule | used: improve-agents, rules/docs, rules/git | helped: - | misled: - | changed: P26
 - 2026-11-14 | task | feat(tui): bottom terminal pane, Files/Changes sidebar, and line separators | used: L3, plan-change, rules/architecture, rules/clients, rules/docs, rules/git, rules/rust, verify-change | helped: rules/architecture, rules/clients | misled: - | changed: P27
 - 2026-11-14 | task | feat(tui): file tree draws a rail under open folders | used: rules/clients, verify-change | helped: rules/clients | misled: - | changed: -
+- 2026-11-16 | task | pin Rust 1.100.0 with rustfmt and Clippy, inherit rust-version and MIT license in every crate, drop the unused anyhow dependency, and update toolchain docs | used: improve-agents, plan-change | helped: plan-change | misled: - | changed: -
+- 2026-11-16 | curate | curation: L3 still fits no scoped owner; no new proposals | used: - | helped: - | misled: - | changed: -
+- 2026-11-16 | review | approve change P26, applied by hand | used: - | helped: - | misled: - | changed: P26, rules/git
+- 2026-11-16 | review | approve change P27, applied by hand | used: - | helped: - | misled: - | changed: P27, rules/clients
