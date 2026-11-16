@@ -17,6 +17,7 @@ What each client must not import or own: [architecture](architecture.md). The ru
 - GUI: a completion or command list mirrors the TUI picker — rendered above the composer, Up/Down move a wrapping highlight, Tab completes, and Esc trims the command before it stops a turn.
 - Before folding a log or command output, decide whether its head or its tail stays visible. Reason: a settled command first kept its first rows where the user wanted the last.
 - Apply a user's visual instruction only to the elements they named ("remove code block borders" does not cover tables), and check a redesign against the old renderer's widths before deleting it.
+- TUI: divide screen regions (split panes, terminal pane, sidebar) with one-cell line separators, not `Borders::ALL` frames. Reason: the user rejected full frames because they cost every region two columns and two rows of content.
 
 ## Tests
 

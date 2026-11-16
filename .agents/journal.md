@@ -377,3 +377,5 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-14 | task | feat(tui): file tree draws a rail under open folders | used: rules/clients, verify-change | helped: rules/clients | misled: - | changed: -
 - 2026-11-16 | task | pin Rust 1.100.0 with rustfmt and Clippy, inherit rust-version and MIT license in every crate, drop the unused anyhow dependency, and update toolchain docs | used: improve-agents, plan-change | helped: plan-change | misled: - | changed: -
 - 2026-11-16 | curate | curation: L3 still fits no scoped owner; no new proposals | used: - | helped: - | misled: - | changed: -
+- 2026-11-16 | review | approve change P26, applied by hand | used: - | helped: - | misled: - | changed: P26, rules/git
+- 2026-11-16 | review | approve change P27, applied by hand | used: - | helped: - | misled: - | changed: P27, rules/clients
