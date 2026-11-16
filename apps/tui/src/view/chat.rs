@@ -542,6 +542,13 @@ fn wrap_line_skip(
     skip_leading_ws: bool,
 ) -> Vec<Line<'static>> {
     let max_width = max_width.max(1);
+    // WHY: most lines fit. Checked before the per-grapheme vector below, which
+    // made restoring a session wrap every line of every tool output, collapsed
+    // ones too, grapheme by grapheme. A `\n` is always its own grapheme (or the
+    // tail of `\r\n`), so this matches the check on the vector.
+    if line.width() <= max_width && !line.spans.iter().any(|span| span.content.contains('\n')) {
+        return vec![line.clone()];
+    }
     // WHY: measured per grapheme cluster, the unit ratatui places on screen.
     // Per-`char` widths count `⚠️`/`1️⃣` as one cell while they occupy two,
     // so rows overflowed the pane and ratatui clipped their tail.
@@ -2149,6 +2156,44 @@ mod tests {
 
     pub(super) fn chat() -> ChatModel {
         ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default())
+    }
+
+    fn row_texts(rows: &[Line<'static>]) -> Vec<String> {
+        rows.iter()
+            .map(|row| row.spans.iter().map(|span| span.content.as_ref()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn a_line_that_fits_wraps_to_itself() {
+        let red = Style::default().fg(ratatui::style::Color::Red);
+        let line = Line::from(vec![Span::styled("ab ", red), Span::raw("日本")]);
+
+        for rows in [wrap_line(&line, 7), wrap_line_raw(&line, 7)] {
+            assert_eq!(rows.len(), 1);
+            assert_eq!(
+                rows[0].spans, line.spans,
+                "spans and styles are kept as they are"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_with_a_newline_splits_even_when_it_fits() {
+        let line = Line::from(vec![Span::raw("ab\ncd"), Span::raw("\r\nef\n")]);
+
+        assert_eq!(
+            row_texts(&wrap_line_raw(&line, 40)),
+            ["ab", "cd\r", "ef", ""]
+        );
+        assert_eq!(
+            row_texts(&wrap_line(&Line::from("one two three"), 7)),
+            ["one ", "two ", "three"]
+        );
+        assert_eq!(
+            row_texts(&wrap_line(&Line::from("日本語"), 4)),
+            ["日本", "語"]
+        );
     }
 
     fn entry(kind: ChatEntryKind, text: &str) -> ChatEntry {
