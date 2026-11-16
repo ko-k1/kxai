@@ -381,11 +381,16 @@ impl<C: TerminalControl> TerminalSession<C> {
             "enable raw mode",
             self.control.enable_raw_mode(),
         );
-        Self::record_failure(
-            &mut failures,
-            "enable focus reporting",
-            self.control.enable_focus_reporting(),
-        );
+        // WHY: a focus report proves reporting is on, and ghostty (among
+        // others) answers every `?1004h` with a fresh focus report. Sending
+        // it again here started a loop of reports and full repaints.
+        if reason != RecaptureReason::FocusGained {
+            Self::record_failure(
+                &mut failures,
+                "enable focus reporting",
+                self.control.enable_focus_reporting(),
+            );
+        }
         if self.mouse_wanted {
             Self::record_failure(
                 &mut failures,
@@ -612,14 +617,29 @@ enum RecaptureReason {
     Resize,
 }
 
-fn recover_for_event<C: TerminalControl>(session: &mut TerminalSession<C>, event: &Event) -> bool {
-    let reason = match event {
-        Event::FocusGained => RecaptureReason::FocusGained,
-        Event::Resize(_, _) => RecaptureReason::Resize,
-        _ => return false,
-    };
-    session.reassert_capture(reason);
-    true
+/// What the loop does with an event before the app sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SessionEvent {
+    /// Take the terminal again and repaint every cell.
+    Recapture(RecaptureReason),
+    /// A focus report while already focused: nothing changed.
+    Ignore,
+    /// The app handles it.
+    App,
+}
+
+/// WHY: terminals report focus on request as well as on change: ghostty
+/// sends one after each `?1004h`, including the one the startup capture and
+/// every resize recapture send. Only a gain after a loss is a change worth a
+/// recapture and a full repaint; treating every report as one fed a loop of
+/// full-screen frames that the terminal could not keep up with.
+fn session_event(event: &Event, focused: bool) -> SessionEvent {
+    match event {
+        Event::FocusGained if focused => SessionEvent::Ignore,
+        Event::FocusGained => SessionEvent::Recapture(RecaptureReason::FocusGained),
+        Event::Resize(_, _) => SessionEvent::Recapture(RecaptureReason::Resize),
+        _ => SessionEvent::App,
+    }
 }
 
 fn with_terminal_session<C, F>(control: C, body: F) -> anyhow::Result<()>
@@ -714,12 +734,17 @@ fn run_loop<C: TerminalControl>(
             let batch = read_event_batch(crossterm::event::read()?)?;
             metrics.input_batch(batch.total_events, batch.coalesced_events);
             for event in batch.events {
-                if recover_for_event(session, &event) {
-                    focused = true;
-                    clear_pending = true;
-                    let coalesced = schedule.request_immediate_render(Instant::now());
-                    metrics.request(coalesced);
-                    continue;
+                match session_event(&event, focused) {
+                    SessionEvent::Recapture(reason) => {
+                        session.reassert_capture(reason);
+                        focused = true;
+                        clear_pending = true;
+                        let coalesced = schedule.request_immediate_render(Instant::now());
+                        metrics.request(coalesced);
+                        continue;
+                    }
+                    SessionEvent::Ignore => continue,
+                    SessionEvent::App => {}
                 }
                 match event {
                     Event::Key(key) => {
@@ -1644,7 +1669,19 @@ mod tests {
         let mut session = TerminalSession::start(control).unwrap();
         state.borrow_mut().operations.clear();
 
-        assert!(recover_for_event(&mut session, &Event::FocusGained));
+        session.reassert_capture(RecaptureReason::FocusGained);
+        assert_eq!(
+            state.borrow().operations,
+            vec![
+                Operation::EnableRaw,
+                Operation::EnableMouse,
+                Operation::EnableBracketedPaste,
+            ],
+            "a focus report proves focus reporting is on; asking again makes ghostty report again"
+        );
+
+        state.borrow_mut().operations.clear();
+        session.reassert_capture(RecaptureReason::Resize);
         assert_eq!(
             state.borrow().operations,
             vec![
@@ -1654,22 +1691,58 @@ mod tests {
                 Operation::EnableBracketedPaste,
             ]
         );
+    }
 
-        state.borrow_mut().operations.clear();
-        assert!(recover_for_event(&mut session, &Event::Resize(120, 40)));
+    #[test]
+    fn only_a_focus_change_or_resize_recaptures_the_terminal() {
+        let gained = SessionEvent::Recapture(RecaptureReason::FocusGained);
+        let resized = SessionEvent::Recapture(RecaptureReason::Resize);
+        assert_eq!(session_event(&Event::FocusGained, false), gained);
         assert_eq!(
-            state.borrow().operations,
-            vec![
-                Operation::EnableRaw,
-                Operation::EnableFocus,
-                Operation::EnableMouse,
-                Operation::EnableBracketedPaste,
-            ]
+            session_event(&Event::FocusGained, true),
+            SessionEvent::Ignore,
+            "a focus report while focused, such as ghostty's answer to ?1004h, changes nothing"
         );
+        assert_eq!(session_event(&Event::Resize(120, 40), true), resized);
+        assert_eq!(session_event(&Event::Resize(120, 40), false), resized);
+        assert_eq!(session_event(&Event::FocusLost, true), SessionEvent::App);
+        assert_eq!(
+            session_event(&Event::Paste("x".into()), true),
+            SessionEvent::App
+        );
+    }
 
-        state.borrow_mut().operations.clear();
-        assert!(!recover_for_event(&mut session, &Event::FocusLost));
-        assert!(state.borrow().operations.is_empty());
+    /// A terminal that answers every `?1004h` with a focus report, as ghostty
+    /// does, settles after one recapture instead of looping.
+    #[test]
+    fn a_terminal_answering_focus_requests_does_not_loop() {
+        let (control, state) = RecordingControl::new();
+        let mut session = TerminalSession::start(control).unwrap();
+        let mut focused = true;
+        let mut recaptures = 0;
+        // The startup capture sent ?1004h, and the window lost focus once.
+        let mut pending = vec![Event::FocusGained, Event::FocusLost, Event::FocusGained];
+        while let Some(event) = (!pending.is_empty()).then(|| pending.remove(0)) {
+            assert!(recaptures < 10, "focus reports kept recapturing");
+            state.borrow_mut().operations.clear();
+            match session_event(&event, focused) {
+                SessionEvent::Recapture(reason) => {
+                    recaptures += 1;
+                    session.reassert_capture(reason);
+                    focused = true;
+                }
+                SessionEvent::Ignore => {}
+                SessionEvent::App => focused = !matches!(event, Event::FocusLost),
+            }
+            let answers = state
+                .borrow()
+                .operations
+                .iter()
+                .filter(|operation| **operation == Operation::EnableFocus)
+                .count();
+            pending.extend(std::iter::repeat_n(Event::FocusGained, answers));
+        }
+        assert_eq!(recaptures, 1, "only the gain after the loss recaptures");
     }
 
     #[test]
@@ -1683,7 +1756,7 @@ mod tests {
         assert_eq!(state.borrow().operations, vec![Operation::DisableMouse]);
 
         state.borrow_mut().operations.clear();
-        assert!(recover_for_event(&mut session, &Event::FocusGained));
+        session.reassert_capture(RecaptureReason::FocusGained);
         assert!(
             !state.borrow().operations.contains(&Operation::EnableMouse),
             "focus recovery keeps the terminal's selection"

@@ -24,6 +24,12 @@
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **The TUI no longer spins in a focus-report loop in ghostty**: each focus report made the TUI
+  re-send `?1004h`, which ghostty answers with another focus report, and each round forced a
+  full-screen repaint. In ghostty 1.3.1 that drew about 590 frames every 5 s with the TUI idle, past
+  the 60 fps cap, until the terminal fell behind and frames blocked for seconds on output, delaying
+  keys and mouse events. A focus report while the TUI already counts itself focused now changes
+  nothing, and a focus recapture no longer asks for focus reports again.
 - **A split delegated task that a provider outage failed is resumed**: `run_coding_task` resumed a
   task the model provider failed (rate limited, overloaded, unreachable) only when it had not split,
   because a split task's merged sub-tasks were thought to have landed; since sub-tasks stage their
