@@ -959,24 +959,25 @@ mod tests {
     #[test]
     fn the_last_preferences_row_cycles_file_icons_and_the_rest_leave_them() {
         use crate::app::FileIcons;
-        let plain = TuiPreferences::default();
-        let text = changed_preference(plain, 8);
-        assert_eq!(text.ui.file_icons, FileIcons::Text);
+        let nerd = TuiPreferences::default();
+        assert_eq!(nerd.ui.file_icons, FileIcons::Nerd, "nerd is the default");
+        let plain = changed_preference(nerd, 8);
+        assert_eq!(plain.ui.file_icons, FileIcons::Plain);
         assert_eq!(
             TuiPreferences {
-                ui: plain.ui,
-                ..text
+                ui: nerd.ui,
+                ..plain
             },
-            plain
+            nerd
         );
-        assert!(!text.ui.developer_mode);
-        let nerd = changed_preference(text, 8);
-        assert_eq!(nerd.ui.file_icons, FileIcons::Nerd);
-        assert_eq!(changed_preference(nerd, 8).ui.file_icons, FileIcons::Plain);
+        assert!(!plain.ui.developer_mode);
+        let text = changed_preference(plain, 8);
+        assert_eq!(text.ui.file_icons, FileIcons::Text);
+        assert_eq!(changed_preference(text, 8).ui.file_icons, FileIcons::Nerd);
         for row in 2..8 {
             assert_eq!(
-                changed_preference(plain, row).ui.file_icons,
-                FileIcons::Plain,
+                changed_preference(nerd, row).ui.file_icons,
+                FileIcons::Nerd,
                 "row {row}"
             );
         }

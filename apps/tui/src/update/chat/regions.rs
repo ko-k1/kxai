@@ -516,8 +516,9 @@ mod tests {
         let sidebar = app.render.chat_workspace.ide_areas.sidebar.unwrap();
         let shown = screen(&buffer);
         assert!(shown.contains("Files  Changes"), "{shown}");
-        assert!(shown.contains("▸ src"), "{shown}");
-        assert!(shown.contains("README.md"), "{shown}");
+        // Nerd Font icons by default: a closed folder glyph, not `▸`.
+        assert!(shown.contains("\u{f07b} src"), "{shown}");
+        assert!(shown.contains("\u{e73e} README.md"), "{shown}");
         assert!(row_text(&buffer, 5).chars().nth(usize::from(sidebar.x - 1)) == Some('│'));
 
         key(&mut app, KeyCode::Char('b'), KeyModifiers::CONTROL);

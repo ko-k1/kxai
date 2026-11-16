@@ -446,7 +446,7 @@ clipboard = "auto"            # "auto" | "native" | "osc52"
 
 [ui]
 developer_mode = false        # show the daemon status and key-hint row
-file_icons = "plain"          # "plain" | "text" | "nerd": sidebar Files icons
+file_icons = "nerd"           # "nerd" | "plain" | "text": sidebar Files icons
 ```
 
 `mouse.mode = "scroll"` keeps the wheel and clicks but drags select nothing;
@@ -457,10 +457,10 @@ and git branch at the left and the context meter at the right;
 `ui.developer_mode = true` adds a row below it with the daemon connection,
 task counts, and the current view's key hints, on every screen.
 `ui.file_icons` picks the glyph left of each name in the sidebar's Files tree:
-`"plain"` draws `▸`/`▾` on folders and `▫` on files, `"text"` a `≡` page on
-files, and `"nerd"` per-filetype Nerd Font glyphs in Neovim devicon colours
-with open or closed folders; it needs a Nerd Font in the terminal, or the
-glyphs draw as boxes. Each table
+`"nerd"` (the default) draws per-filetype Nerd Font glyphs in Neovim devicon
+colours with open or closed folders, and needs a Nerd Font in the terminal, or
+the glyphs draw as boxes; without one, `"plain"` draws `▸`/`▾` on folders and
+`▫` on files, and `"text"` a `≡` page on files. Each table
 loads on its own: a missing table takes its defaults, and an invalid one
 takes its defaults with a logged warning while the others still apply.
 Saving from `/preferences` rewrites only these four tables and keeps any
