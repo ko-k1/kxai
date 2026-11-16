@@ -384,3 +384,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-17 | review | approve change P28, applied by hand | used: - | helped: - | misled: - | changed: P28, verify-change
 - 2026-11-17 | review | approve change P29, applied by hand | used: - | helped: - | misled: - | changed: P29
 - 2026-11-17 | task | TUI sidebar Files rows draw a file icon; [ui] file_icons picks plain/text/nerd styles | used: plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-11-17 | task | Sidebar file icons default to nerd font | used: verify-change | helped: - | misled: - | changed: -
