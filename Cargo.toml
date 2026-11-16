@@ -29,6 +29,17 @@ lto = true
 codegen-units = 1
 panic = "abort"
 
+# WHY: an unoptimized TUI redraws a long transcript about 4x slower (render_probe
+# warm frame 7.0 ms against 1.6 ms), which made `cargo run -p koteli` feel broken.
+# Dependencies build optimized once and stay cached; an edit to the TUI crate at
+# level 1 still rebuilds in about 5 s, as it did unoptimized. Release builds keep
+# `opt-level = "z"` for size.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.koteli]
+opt-level = 1
+
 [workspace.dependencies]
 tokio = { version = "1", features = ["full"] }
 async-trait = "0.1"
