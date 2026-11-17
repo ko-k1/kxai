@@ -411,3 +411,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-17 | curate | curation: proposed P33 (promote L3 to reference/commands.md) and P34 (live-check-delegation gotcha: pty+pyte TUI sight, HOME= via script) | used: - | helped: - | misled: - | changed: P33, P34
 - 2026-11-18 | review | approve change P33, applied by hand | used: - | helped: - | misled: - | changed: P33
 - 2026-11-18 | review | approve change P34, applied by hand | used: - | helped: - | misled: - | changed: P34, live-check-delegation
+- 2026-11-18 | task | T-149 (I-030 S2): GUI task detail shows the complexity row via plan_rows; I-030 closed; GUI live sight UNVERIFIED (GPUI cannot open a window under Xvfb); pushed P33/P34 to #301 after it merged because the check only tested gh's exit code, recovered by rebasing onto master | used: plan-change, select-work, verify-change | helped: - | misled: - | changed: -
