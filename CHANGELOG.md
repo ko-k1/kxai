@@ -24,6 +24,13 @@
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **Empty messages and tool results no longer fail a provider call**: a request carried an empty
+  system prompt, an empty user message, an empty text part beside an image, or an empty tool result
+  as sent, and Cohere (behind the Kilo gateway) refused each with `400`, as Anthropic and Gemini
+  refuse empty text blocks and parts. The OpenAI-compatible, Anthropic, and Gemini adapters now
+  leave empty texts out, Gemini leaves out a turn with nothing to send, and an empty tool result is
+  sent as `(no output)`. A tool call that arrives with no arguments now means none, where it failed
+  the response as malformed JSON.
 - **A model that answers with reasoning only no longer fails the next call**: the empty assistant
   turn it left was replayed on the next OpenAI-compatible request, and Cohere (behind the Kilo
   gateway) refused it with `400` "content items of type 'thinking' must be followed by content

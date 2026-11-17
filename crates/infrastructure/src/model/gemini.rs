@@ -78,7 +78,10 @@ impl GeminiBackend {
         for message in conversation.messages {
             let (role, parts) = match message.role {
                 MessageRole::User => {
-                    let mut parts = vec![serde_json::json!({ "text": message.content })];
+                    let mut parts = Vec::new();
+                    if !message.content.is_empty() {
+                        parts.push(serde_json::json!({ "text": message.content }));
+                    }
                     parts.extend(message.images.iter().map(|image| {
                         serde_json::json!({
                             "inlineData": { "mimeType": image.media_type, "data": image.data },
@@ -147,6 +150,11 @@ impl GeminiBackend {
                     )
                 }
             };
+            // WHY: Gemini refuses a content with no parts; an empty user
+            // message or a model turn with nothing to replay has none.
+            if parts.is_empty() {
+                continue;
+            }
             contents.push(GeminiContent {
                 role: Some(role.into()),
                 parts,
@@ -705,6 +713,50 @@ mod usage_tests {
         assert_eq!(body["systemInstruction"]["parts"][0]["text"], "system");
         assert_eq!(body["contents"][0]["role"], "user");
         assert!(body.get("generation_config").is_none());
+    }
+
+    /// Gemini refuses a content with no parts and an empty text part. A
+    /// model turn with no replay state and nothing to say, such as one
+    /// another provider answered with reasoning only, had no parts.
+    #[test]
+    fn empty_turns_and_empty_texts_are_left_out() {
+        let backend = GeminiBackend::new(GeminiConfig {
+            base_url: "http://localhost".into(),
+            api_key: "test".into(),
+            model: "gemini-2.5-flash".into(),
+            max_tokens: 4000,
+            temperature: None,
+        })
+        .unwrap();
+        let image = crate::model::ImageInput {
+            media_type: "image/png".into(),
+            data: "AAAA".into(),
+        };
+        let mut reasoning_only = crate::model::Message::assistant("");
+        reasoning_only.reasoning = "thinking".into();
+        let body = serde_json::to_value(
+            backend
+                .request(Conversation::new(
+                    None,
+                    vec![
+                        crate::model::Message::user("hi"),
+                        reasoning_only,
+                        crate::model::Message::user(""),
+                        crate::model::Message::user("").with_images(vec![image]),
+                    ],
+                    0,
+                ))
+                .unwrap(),
+        )
+        .unwrap();
+
+        let contents = body["contents"].as_array().unwrap();
+        assert_eq!(contents.len(), 2, "{body}");
+        assert_eq!(contents[0]["parts"], serde_json::json!([{"text": "hi"}]));
+        assert_eq!(
+            contents[1]["parts"],
+            serde_json::json!([{"inlineData": {"mimeType": "image/png", "data": "AAAA"}}])
+        );
     }
 
     #[test]
