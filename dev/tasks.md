@@ -28,6 +28,41 @@ None.
 
 ### I-028 A paid task set 2 replay reads re-plans, staged work, push-backs, and outline reads
 
+#### T-139: I-028 S2 — a paid task set 2 replay on the `build` profile under a $1 cap
+- **Status**: ✅ done | **Priority**: high | **Area**: application/docs
+- **Desc**: replay task set 2 (6 changes × 3 repeats) with `orchestration_benchmark_live` on the user's choice, profile `build`, cap $1.00, deadline 1800 s a delegation; keep the command, scorecard, signals, and `task stats` verbatim.
+- **Acceptance passed** (2026-11-17): the run, verbatim.
+  - Command: `KOTELI_BENCH_TASK_SET=2 KOTELI_BENCH_PROFILE=build KOTELI_BENCH_BUDGET_USD=1 KOTELI_BENCH_DEADLINE_SECS=1800 KOTELI_BENCH_OUT=<scratch>/i028-s2-scorecard.json cargo test -p koteli-application --lib orchestration_benchmark_live -- --ignored --nocapture`
+  - Start line: ``live benchmark: profile `build` (mistral, ministral-3b-2512) · cap $1.000000 · 6 scenarios × 3 repeats · $0.055555 a task · prices 2026-11-13``; warm-up 45 s.
+
+```text
+| scenario | merged | modes | retries | re-plans | model calls | cost | signals p/e/o/r/s |
+|---|---|---|---|---|---|---|---|
+| split retry charged its children (2 files, 1 crate) | 0 of 3 | single | 0–0 | 0–0 | 0–26 | $0.000000–$0.016931 | 3/0/3/0/0 |
+| split retry on one worker (3 files, 3 crates) | 0 of 3 | single | 0–0 | 0–0 | 5–13 | $0.003221–$0.009738 | 0/0/6/3/0 |
+| route tasks by risk (3 files, 2 crates) | 0 of 3 | small-multi-agent | 0–0 | 0–0 | 13–19 | $0.005898–$0.010551 | 0/0/6/24/0 |
+| audit refused command values (3 files, 2 crates) | 0 of 3 | single | 0–0 | 0–0 | 0–27 | $0.000000–$0.019987 | 0/0/6/6/0 |
+| interrupted tasks keep timing (4 files, 1 crate) | 0 of 3 | single | 0–0 | 0–0 | 11–11 | $0.009237–$0.009932 | 0/0/3/6/0 |
+| shared config may only tighten (7 files, 4 crates) | 0 of 3 | single, small-multi-agent | 0–0 | 0–0 | 3–12 | $0.001396–$0.014507 | 0/0/3/0/0 |
+
+signals p/e/o/r/s: push-backs / attempts with no file written / targets shown as an outline / reads of them / sub-tasks run again after one staged a target: 3/0/27/39/0
+
+task stats over every task the run made:
+  Tasks: 70 (46 top-level, 24 sub-tasks); 12 Cancelled, 58 Failed
+  Modes: 34 single, 12 small-multi-agent
+  Attempts: 71 (1 tasks retried); failed by class: 17 agent, 7 budget, 34 provider; failed checks: 1 Lint
+  Split tasks: 12 coordinators, 24 steps (most 2), 12 coupled steps (most 6 targets), 0 re-planned (counted from sub-tasks)
+  Failed after a sub-task passed: 0 of 12 parents; passed sub-tasks cost $0.0000
+  Time: queued 1416.8s, agent 7258.8s (human wait 0.0s), workflow 8.9s; checks: Lint 8.2s, TypeCheck 0.6s
+  Cost: $0.1471
+
+runs 18 of 18 · spent $0.147105 of $1.000000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 422 filtered out; finished in 7252.11s
+```
+
+  - Read off (S3 draws the conclusions): 0 of 18 merged; provider 34 of 71 attempts (48%), agent 17, budget 7; 0 re-plans, 0 passed sub-tasks, 0 staged re-runs; 3 push-backs, none followed by a `files_written` failure; 39 reads of 27 outlined targets, in 9 of 18 runs. Two runs (*audit refused command values* 1, *split retry charged its children* 3) made no model call and ended in 9 s and 12 s; their cause is not in the output (UNVERIFIED).
+  - S1's live columns, spreads, and signals total printed as designed on a real model.
+
 #### T-138: I-028 S1 — the task set 2 runner reports push-backs, empty changes, outline reads, and re-run staged sub-tasks
 - **Status**: ✅ done | **Priority**: high | **Area**: application/docs
 - **Desc**: the orchestration benchmark's runs count, per delegation, the push-backs the worker gave, the attempts that failed `files_written`, the targets preloaded as an outline and the `read_file` calls on them, and the sub-tasks that ran again after an earlier one staged the same target; the live runner's table, spreads, and scorecard show them. Offline, no paid call.
