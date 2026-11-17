@@ -112,7 +112,8 @@ the task's record keeps both across a restart, the daemon logs it with `executio
 compiled`, `get_task` and `list_tasks` carry it as `plan.complexity` (score,
 tier, factors), and `koteli-cli task status` shows it as a `Complexity` row:
 `0.16 fast: files 2 (+0.06), dependents 1 (+0.02), coupling 1 (+0.03), new
-work 1 (+0.05)`.
+work 1 (+0.05)`. The TUI task detail shows the same text on a `Complexity:`
+line under `Plan:`, or `-` for a task with no score (I-030).
 
 When `agents.toml` declares the profile named for a task's tier (`fast`,
 `balanced`, `powerful`), the task's calls run on that profile's provider and

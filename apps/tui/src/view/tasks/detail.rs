@@ -64,7 +64,8 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
     };
     let timing = task.as_ref().map(timing_lines).unwrap_or_default();
     let info_lines = task.as_ref().map_or(1, |task| {
-        6 + task.checks.len().min(MAX_CHECK_LINES)
+        // ID, description, kind and state, created, risk, plan, complexity.
+        7 + task.checks.len().min(MAX_CHECK_LINES)
             + usize::from(task.checks.len() > MAX_CHECK_LINES)
             + timing.len()
     });
@@ -123,6 +124,17 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
                     task.plan
                         .as_ref()
                         .map_or_else(|| "-".into(), |plan| plan.line()),
+                ),
+            ]),
+            // WHY: the score tier routing picks the model by, as `task
+            // status` shows it (model router).
+            Line::from(vec![
+                Span::styled("Complexity: ", Style::default().fg(theme().muted)),
+                Span::raw(
+                    task.plan
+                        .as_ref()
+                        .and_then(|plan| plan.complexity.as_ref())
+                        .map_or_else(|| "-".into(), |complexity| complexity.line()),
                 ),
             ]),
         ];
@@ -219,7 +231,9 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
 
 #[cfg(test)]
 mod tests {
-    use koteli_protocol::{TaskAttempt, TaskCheck, TaskCost, TaskPlan, TaskSummary, TaskTiming};
+    use koteli_protocol::{
+        TaskAttempt, TaskCheck, TaskComplexity, TaskCost, TaskPlan, TaskSummary, TaskTiming,
+    };
     use koteli_shared::id::TaskId;
     use ratatui::{Terminal, backend::TestBackend};
 
@@ -281,12 +295,57 @@ mod tests {
             text.contains("Plan: single (worker), 1 step: [src/auth/session.rs]"),
             "{text}"
         );
+        assert!(text.contains("Complexity: -"), "{text}");
         assert!(text.contains("Syntax: passed"), "{text}");
         assert!(
             text.contains("TypeCheck: skipped (no materialized project checkout)"),
             "{text}"
         );
         assert!(text.contains(" Events "), "{text}");
+    }
+
+    #[test]
+    fn the_detail_shows_the_complexity_score_its_tier_and_factors() {
+        let mut app = App::new_disconnected();
+        let id = TaskId::new();
+        app.task.list.tasks = vec![TaskSummary {
+            id: id.to_string(),
+            description: "expire sessions".into(),
+            kind: "implement".into(),
+            state: "Merged".into(),
+            plan: Some(TaskPlan {
+                mode: "single".into(),
+                runs_as: "worker".into(),
+                steps: vec![vec!["src/auth/session.rs".into()]],
+                reasons: vec!["one writable target".into()],
+                unresolved: Vec::new(),
+                complexity: Some(TaskComplexity {
+                    score: "0.23".into(),
+                    tier: "fast".into(),
+                    factors: vec!["files 1 (+0.03)".into(), "security 1 (+0.15)".into()],
+                }),
+            }),
+            ..Default::default()
+        }];
+        app.mode = Mode::TaskDetail(id);
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+
+        let frame = terminal
+            .draw(|f| draw_task_detail(f, f.area(), &app))
+            .unwrap();
+        let text: String = (0..24)
+            .map(|y| {
+                (0..100)
+                    .map(|x| frame.buffer[(x, y)].symbol())
+                    .collect::<String>()
+                    + "\n"
+            })
+            .collect();
+
+        assert!(
+            text.contains("Complexity: 0.23 fast: files 1 (+0.03), security 1 (+0.15)"),
+            "{text}"
+        );
     }
 
     #[test]
