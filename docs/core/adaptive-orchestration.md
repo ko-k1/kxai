@@ -219,7 +219,7 @@ missed critical errors, wrong mode selections, verification reliability,
 cost, completion time, communication volume, and how often work is retried
 or replanned.
 
-The first benchmark task set (AO8a) is offline: twelve scripted scenarios
+The first benchmark task set (AO8a) is offline: thirteen scripted scenarios
 run end to end through the real chat delegation, policy, coordinator,
 runtime, workflow, independent review, completion gate, and re-plan —
 one low-risk file; two independent files; a high-risk change met,
@@ -231,7 +231,10 @@ docs, and a Python module and its importer, that stay together without
 asking the gateway; a directory change that
 writes an auth file, reviewed and gated as high-risk; and an elevated-risk CI
 change whose defect the review sends back and the retry fixes, merged with
-no human question. Its scorecard reports outcome,
+no human question; and a 165 KB target the worker sees only in outline, whose
+definition it looks up with `grep_code`, reads by range, and edits (I-027 S3:
+21,519 worker input tokens, where the whole file preloaded overflowed the
+32,000-token window and billed 99,122 in a larger one). Its scorecard reports outcome,
 mode, verification state,
 retries, re-plans, model calls by role, cost, human questions, quality
 met, missed critical errors (a planted defect that merged), and time, and
