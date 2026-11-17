@@ -26,6 +26,16 @@ None.
 
 ## Completed
 
+### I-030 The TUI and GUI show a task's complexity score (approved 2026-11-17)
+
+#### T-148: I-030 S1 — the TUI task detail shows the complexity score, its tier, and its factors
+- **Status**: ✅ done | **Priority**: medium | **Area**: tui
+- **Desc**: `draw_task_detail` gains a `Complexity:` line under `Plan:`, drawn by `TaskComplexity::line()` (as `koteli-cli task status` draws it), `-` when the task has no plan or no score; the info block's fixed line count grows from 6 to 7 so the checks and timing below it still fit. The model-router page and the two gaps rows say the TUI shows it.
+- **Acceptance passed** (2026-11-17):
+  - Seen failing first: `the_detail_shows_the_complexity_score_its_tier_and_factors` and the new `Complexity: -` assertion in `the_detail_shows_the_system_evidence` (both panicked at their `contains` asserts); with the line added but the count still 6, all three detail tests failed because the block cut its last line, which the count fix resolved. `cargo test -p koteli`: 730 passed, 0 failed, 2 ignored.
+  - Live: a scratch daemon on the live-check stub merged `TARGETS: src/lib.rs`; `task status` showed `Complexity | 0.08 fast: files 1 (+0.03), new work 1 (+0.05)`, and the real `koteli` in a 120×40 pseudo-terminal (`/tasks`, Enter) showed `Complexity: 0.08 fast: files 1 (+0.03), new work 1 (+0.05)` under `Plan:`, with the checks and timing rows still in the block.
+  - Not covered: a narrow terminal, where a long factor list is cut at the block's edge as the `Plan:` line already is (not seen live).
+
 ### Empty request parts no longer fail a provider call (override: the user's choice, 2026-11-17)
 
 #### T-147: the provider adapters leave out empty texts and send an empty tool result as `(no output)`

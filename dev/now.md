@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-030
-- **Status**: proposed
+- **Status**: approved (the user, 2026-11-17: "approve, start S1")
 - **Outcome**: a person using the TUI or the GUI sees each task's complexity score, its tier, and the factors behind it in the task detail, as `koteli-cli task status` already shows them, so they can see why tier routing picked the model it did.
 - **Why now**: no Design or Not Yet Documented gap is actionable (skipped candidates below), so the work comes from the Partial class. The user chose this one of three offline Partial deferrals on 2026-11-17. It was deferred at I-021 and again at I-024 and I-028 behind the real-model runs, which are now closed. Tier routing ([model router](../docs/operations/model-router.md#what-exists-today)) picks a task's model from this score, but only the CLI shows it, while the TUI and GUI task details already show the plan, risk, verification, checks, and timing next to where it belongs.
 - **Source gaps**: [Complexity scoring](gaps.md#model-router) and [Model tier definitions](gaps.md#model-router) (Partial: "shown in `task status`"). Owning page: [model router](../docs/operations/model-router.md#what-exists-today). Data already on the wire: `TaskPlan.complexity` (`crates/protocol/src/task.rs:664`), drawn by `TaskComplexity::line()` for every client.
@@ -29,6 +29,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Dependencies**: none; both slices are offline and use fields `get_task` already returns.
 - **Verification**: per slice, a render test seen failing first (a task with a score shows the line; one without shows `-`), the focused `cargo test`, and the full gate. S1 also live: the real `koteli` against a scratch daemon on the `mock` provider, captured through a pseudo-terminal; if a mock task carries no score, that live sight is UNVERIFIED and said so. S2's live GUI sight is UNVERIFIED unless a display is available.
 - **Feedback checkpoint**: after S1 (the TUI line as it looks).
+- **Feedback**: none yet on S1.
 - **Exit criteria**: both task details show the score, tested, with S1 seen live; docs and gaps rows updated; feedback recorded.
 - **Deferred**: the other two offline candidates the user was offered: `koteli-cli chat` and `ask` resolving `allow_destructive` from the same three `koteli.toml` layers as the TUI (I-022), and more complexity factors (needs a design slice). Also I-029's deferrals below; its listed provider `400` was fixed since by T-146.
 - **Skipped candidates**:
@@ -40,7 +41,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The TUI task detail shows `Complexity:` with score, tier, and factors (`-` without one); render test seen failing first; seen live through a pseudo-terminal on a scratch daemon; gate passes. | to create | pending |
+| S1 | The TUI task detail shows `Complexity:` with score, tier, and factors (`-` without one); render test seen failing first; seen live through a pseudo-terminal on a scratch daemon; gate passes. | T-148 | done |
 | S2 | The GUI task detail shows the same `Complexity:` row; test seen failing first; gate passes. | to create | pending |
 
 ## Last closed
