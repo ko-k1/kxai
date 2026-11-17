@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-11-14
+last_updated: 2026-11-17
 ---
 
 # Project Tasks
@@ -25,6 +25,18 @@ None.
 None.
 
 ## Completed
+
+### I-028 A paid task set 2 replay reads re-plans, staged work, push-backs, and outline reads
+
+#### T-138: I-028 S1 — the task set 2 runner reports push-backs, empty changes, outline reads, and re-run staged sub-tasks
+- **Status**: ✅ done | **Priority**: high | **Area**: application/docs
+- **Desc**: the orchestration benchmark's runs count, per delegation, the push-backs the worker gave, the attempts that failed `files_written`, the targets preloaded as an outline and the `read_file` calls on them, and the sub-tasks that ran again after an earlier one staged the same target; the live runner's table, spreads, and scorecard show them. Offline, no paid call.
+- **Acceptance passed** (2026-11-17):
+  - Seen failing first: `a_sub_task_counts_as_run_again_when_an_earlier_one_staged_a_target_it_writes` (`left: 0, right: 2`) and `orchestration_benchmark` (*a large target…*: all signals 0); with the push-back matcher broken on purpose, scenario 14 failed with `push_backs: 0` against `1`.
+  - Now: `| 13 | a large target is read by range and edited | merged | … | 0/0/1/1/0 |`, `| 14 | a worker that only describes its change is pushed back, then retried | merged | single | PARTIAL | 1 | … | 1/1/0/0/0 |`, `| 8 | a split rename … re-planned | … | 0/0/0/0/1 |`; 20 of 20 repeated runs pass.
+  - Found: a coordinator's steps carry its own `created_at`, so sub-tasks are ordered by their UUIDv7 id; ordering by `created_at` miscounted 4 of 12 runs.
+  - `cargo +stable clippy -p koteli-application --all-targets -- -D warnings` (rustc 1.100.0) clean; `gate.py`: `gate passed: 12 steps`.
+  - UNVERIFIED: the live runner's new table columns and spreads on a real model (S2); the JSON scorecard fields are covered by its unit test.
 
 ### I-027 A large target's preload stops eating the token budget (closed 2026-11-17, feedback: closed by the user after S3)
 
