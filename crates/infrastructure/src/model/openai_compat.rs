@@ -113,6 +113,13 @@ impl OpenAiCompatibleBackend {
                 MessageRole::Tool => "tool",
             };
             let is_assistant = msg.role == MessageRole::Assistant;
+            // WHY left out: a turn that answered with reasoning only carries
+            // nothing a provider accepts; Cohere behind Kilo refused it
+            // replayed with empty content, with or without its reasoning
+            // (T-146). The Anthropic adapter leaves it out too.
+            if is_assistant && msg.content.is_empty() && msg.tool_calls.is_empty() {
+                continue;
+            }
             let tool_calls = if is_assistant {
                 msg.tool_calls
                     .iter()
@@ -1402,6 +1409,69 @@ mod usage_tests {
         assert_eq!(parts[1]["type"], "image_url");
         assert_eq!(parts[1]["image_url"]["url"], "data:image/png;base64,AAAA");
         assert_eq!(body["messages"][2]["content"], "plain");
+    }
+
+    /// An assistant turn that answered with reasoning only, as one a worker
+    /// is then pushed back on.
+    fn reasoning_only_answer(provider: &str, text: &str) -> crate::model::Message {
+        let mut answer = crate::model::Message::assistant(text);
+        answer.reasoning = "I would change the file.".into();
+        answer.provider_state = Some(koteli_core::model::ProviderState {
+            provider: provider.into(),
+            data: serde_json::json!({ "reasoning_details": [
+                { "type": "reasoning.text", "text": "I would change the file." }
+            ] }),
+        });
+        answer
+    }
+
+    /// Cohere behind Kilo refused such a turn replayed with empty content:
+    /// with its reasoning, "content items of type 'thinking' must be
+    /// followed by content items of type 'text' for messages with empty
+    /// 'tool_calls'"; without, "must have non-empty content or tool calls".
+    #[test]
+    fn an_assistant_turn_with_no_text_and_no_tool_calls_is_left_out() {
+        let backend = zen_backend(&"127.0.0.1:1".parse().unwrap(), "kilo");
+        let conversation = Conversation::new(
+            None,
+            vec![
+                crate::model::Message::user("change it"),
+                reasoning_only_answer("kilo", ""),
+                crate::model::Message::user("you wrote no file; write it now"),
+            ],
+            0,
+        );
+
+        let body = serde_json::to_value(backend.chat_request(&conversation, false)).unwrap();
+
+        let roles: Vec<&str> = body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|message| message["role"].as_str().unwrap())
+            .collect();
+        assert_eq!(roles, ["user", "user"], "{body}");
+    }
+
+    #[test]
+    fn an_assistant_turn_with_text_keeps_its_reasoning_details() {
+        let backend = zen_backend(&"127.0.0.1:1".parse().unwrap(), "kilo");
+        let conversation = Conversation::new(
+            None,
+            vec![
+                crate::model::Message::user("change it"),
+                reasoning_only_answer("kilo", "I would change the file."),
+                crate::model::Message::user("you wrote no file; write it now"),
+            ],
+            0,
+        );
+
+        let body = serde_json::to_value(backend.chat_request(&conversation, false)).unwrap();
+
+        let answer = &body["messages"][1];
+        assert_eq!(answer["role"], "assistant", "{body}");
+        assert_eq!(answer["content"], "I would change the file.");
+        assert_eq!(answer["reasoning_details"][0]["type"], "reasoning.text");
     }
 
     #[test]

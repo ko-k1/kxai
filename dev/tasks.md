@@ -26,6 +26,17 @@ None.
 
 ## Completed
 
+### A reasoning-only answer no longer fails the next call on Cohere (override: the user's choice, 2026-11-17)
+
+#### T-146: an assistant turn with no text and no tool calls is left out of an OpenAI-compatible request
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure
+- **Desc**: the 2026-11-17 Kilo run failed 2 attempts with a provider `400`, both right after a push-back. A model that answered with reasoning only left an assistant turn with empty content and no tool calls; replayed, Cohere behind Kilo refused it: with its `reasoning_details`, "content items of type 'thinking' must be followed by content items of type 'text' for messages with empty 'tool_calls'", and without, "must have non-empty content or tool calls". `chat_request` now leaves such a turn out, as the Anthropic adapter already did.
+- **Acceptance passed** (2026-11-17):
+  - Reproduced live with direct requests to Kilo (`cohere/north-mini-code:free`, with your approval): a turn with tool calls and empty content passed in every variant; a turn with no tool calls and empty content failed with and without reasoning; the same turn left out passed.
+  - Seen failing first: `an_assistant_turn_with_no_text_and_no_tool_calls_is_left_out` (`left: ["user", "assistant", "user"]`); `an_assistant_turn_with_text_keeps_its_reasoning_details` passes either way, pinning that a turn with text keeps its reasoning.
+  - Live, through the real `OpenAiCompatibleBackend` (a throwaway ignored test, not committed): with the fix `LIVE OK: "helpers.py"`; with it reverted the original `400` verbatim.
+  - Not covered: the Gemini adapter, which builds an empty `model` turn the same way (not observed failing).
+
 ### I-029 Superseded read results stop eating the token budget
 
 #### T-144: I-029 S2 — a superseded read result is sent as a stub; outlined reads keep their ranges
