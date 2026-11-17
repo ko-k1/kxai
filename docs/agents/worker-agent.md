@@ -274,8 +274,10 @@ fallback (the first 200 lines).
   keywords miss (deeply indented or keyword-less languages).
 - Whether a real model finds a definition past a cut outline. The outline
   says how many definitions it left out, but not which; S3's scripted
-  worker greps for it, a real one may not. The paid replay counts
-  `read_file` calls, not the lines they read, so it cannot say
+  worker greps for it, a real one may not. The 2026-11-17 paid replays
+  counted `read_file` calls, not the lines they read, so they cannot say;
+  since I-029 S2 each scorecard row lists its outlined reads' ranges, to
+  hold against where the outline was cut, so the next real run can
   (UNVERIFIED).
 
 ## Read chains and re-sent tool results (design)
@@ -364,15 +366,29 @@ Option 2 with Option 6 in S2.
   which also answers I-027's open question of whether a real worker reads
   past a cut outline.
 
-Decisions for the user: accept Option 2 (S2 builds it); add Option 6 to
-S2 or not; Option 5 stays unmeasured until a real run's ranges ask for
-it.
+Decided by the user 2026-11-17: Option 2 and Option 6, built by I-029 S2.
+Option 5 stays unmeasured until a real run's ranges ask for it.
+
+### Unknowns
+
+- Which pattern a real worker follows. The Kilo run counted 13 reads but
+  not their lines; a run since S2 reports `outline_lines_again` and each
+  read's range, so the next real run answers it (UNVERIFIED until one
+  does). Pages through new lines (E, F) are untouched by the stubs.
+- Whether a real model reads a stubbed range again because it no longer
+  sees the earlier text. The stub names the later result that shows the
+  lines; the scripted worker does not need it. A real run's
+  `outline_lines_again` after S2 would show it (UNVERIFIED).
 
 ## Verified Behavior
 
 Tests cover plain responses, tool turns, cancellation, unknown tools,
 permission-specific catalogs/context, provider failures, context/path/turn
 limits, deterministic clock telemetry, output changes, and overlay isolation.
+Superseded-read tests cover a covered read becoming a stub once, and disjoint,
+sliding, other-file, error-covered, not-yet-answered, and duplicate-id reads
+staying whole (`worker::superseded`); a tool-loop test covers a shortened
+result being saved and sent as shortened.
 Coordinator tests cover decomposition, capability/profile/budget propagation,
 completion without events, failure/cancellation cleanup, incomplete queries,
 and one-worker runtime progress.
