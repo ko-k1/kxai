@@ -431,14 +431,20 @@ fn convert_messages(msgs: &[super::Message]) -> Vec<AnthropicMessage> {
                         })
                     })
                     .collect();
-                content.push(serde_json::json!({
-                    "type": "text",
-                    "text": m.content,
-                }));
-                result.push(AnthropicMessage {
-                    role: "user".into(),
-                    content,
-                });
+                // WHY: Anthropic refuses an empty or whitespace-only text
+                // block, and a message with no block at all.
+                if !m.content.trim().is_empty() {
+                    content.push(serde_json::json!({
+                        "type": "text",
+                        "text": m.content,
+                    }));
+                }
+                if !content.is_empty() {
+                    result.push(AnthropicMessage {
+                        role: "user".into(),
+                        content,
+                    });
+                }
             }
             MessageRole::Assistant => {
                 let mut blocks = m
@@ -811,6 +817,28 @@ mod usage_tests {
         });
         let replay = serde_json::to_value(convert_messages(&[message])).unwrap();
         assert_eq!(replay[0]["content"][0], redacted);
+    }
+
+    /// Anthropic refuses an empty or whitespace-only text block.
+    #[test]
+    fn an_empty_user_text_is_left_out() {
+        let image = crate::model::ImageInput {
+            media_type: "image/png".into(),
+            data: "AAAA".into(),
+        };
+        let messages = serde_json::to_value(convert_messages(&[
+            crate::model::Message::user("hi"),
+            crate::model::Message::user(" \n"),
+            crate::model::Message::user("").with_images(vec![image]),
+        ]))
+        .unwrap();
+
+        let messages = messages.as_array().unwrap();
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert_eq!(messages[0]["content"][0]["text"], "hi");
+        let content = messages[1]["content"].as_array().unwrap();
+        assert_eq!(content.len(), 1, "{content:?}");
+        assert_eq!(content[0]["type"], "image");
     }
 
     #[test]

@@ -26,6 +26,17 @@ None.
 
 ## Completed
 
+### Empty request parts no longer fail a provider call (override: the user's choice, 2026-11-17)
+
+#### T-147: the provider adapters leave out empty texts and send an empty tool result as `(no output)`
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure
+- **Desc**: the adapter audit after T-146 predicted three refusals; the user asked to fix them and to review the OpenAI-compatible adapter again for rare cases. OpenAI-compatible: an empty system prompt and an empty user message are left out, an empty text part beside images is dropped, an empty tool result is sent as `(no output)`, and blank tool-call arguments parse as `{}`. Anthropic: an empty or whitespace-only user text block is dropped, and a message left with no block is left out. Gemini: an empty user text part is dropped, and a content with no parts (an empty user message, a model turn with nothing to replay) is left out.
+- **Acceptance passed** (2026-11-17):
+  - Reproduced live on Kilo (`cohere/north-mini-code:free`, with your approval): an empty tool result got `400` "all elements in tool_results must have the 'outputs' property specified" (a placeholder passed); an empty user message got `400` "'text' field must not be empty".
+  - Seen failing first: `empty_texts_are_left_out_and_an_empty_tool_result_says_so` (`left: ["system", "user", "assistant", "tool", "user", "user"]`), `blank_tool_arguments_are_an_empty_object`, `an_empty_user_text_is_left_out` (`left: 3, right: 2`), `empty_turns_and_empty_texts_are_left_out` (`left: 4, right: 2`); `non_empty_texts_and_tool_results_are_sent_as_they_are` pins that the rest is unchanged.
+  - Live, through the real `OpenAiCompatibleBackend` (a throwaway ignored test, not committed): the refused conversation now answers, `LIVE OK: "The file a.txt appears to be empty or doesn't exist."`.
+  - Not covered: Anthropic and Gemini live (their keys in `~/.koteli/.env` are empty), so their fixes rest on the offline tests and the providers' documented refusals (UNVERIFIED); blank tool arguments from a real provider (not seen).
+
 ### A reasoning-only answer no longer fails the next call on Cohere (override: the user's choice, 2026-11-17)
 
 #### T-146: an assistant turn with no text and no tool calls is left out of an OpenAI-compatible request

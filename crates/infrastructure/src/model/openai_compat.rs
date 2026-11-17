@@ -96,7 +96,13 @@ impl OpenAiCompatibleBackend {
     /// `tool_call_id` to tool messages, as the API requires.
     fn chat_request(&self, conversation: &Conversation, stream: bool) -> ChatRequest {
         let mut messages = Vec::new();
-        if let Some(system) = &conversation.system_prompt {
+        // WHY no empty texts: Cohere behind Kilo refused an empty text
+        // ("'text' field must not be empty"); such a message says nothing.
+        if let Some(system) = conversation
+            .system_prompt
+            .as_ref()
+            .filter(|text| !text.is_empty())
+        {
             messages.push(Message {
                 role: "system".into(),
                 content: system.clone().into(),
@@ -120,6 +126,9 @@ impl OpenAiCompatibleBackend {
             if is_assistant && msg.content.is_empty() && msg.tool_calls.is_empty() {
                 continue;
             }
+            if msg.role == MessageRole::User && msg.content.is_empty() && msg.images.is_empty() {
+                continue;
+            }
             let tool_calls = if is_assistant {
                 msg.tool_calls
                     .iter()
@@ -135,9 +144,17 @@ impl OpenAiCompatibleBackend {
             } else {
                 Vec::new()
             };
+            // WHY a placeholder: a tool call needs its result, and Cohere
+            // refused an empty one ("all elements in tool_results must have
+            // the 'outputs' property specified").
+            let content = if msg.role == MessageRole::Tool && msg.content.is_empty() {
+                EMPTY_TOOL_RESULT.into()
+            } else {
+                openai_content(msg)
+            };
             messages.push(Message {
                 role: role.to_string(),
-                content: openai_content(msg),
+                content,
                 reasoning_content: (is_assistant
                     && !msg.tool_calls.is_empty()
                     && !msg.reasoning.is_empty())
@@ -243,11 +260,17 @@ struct OpenAiFunctionDef {
 /// WHY: a text-only message keeps the plain string, so every request without
 /// images is byte-identical to before and providers without vision never see
 /// the array form.
+/// What an empty tool result is sent as.
+const EMPTY_TOOL_RESULT: &str = "(no output)";
+
 fn openai_content(message: &super::Message) -> serde_json::Value {
     if message.images.is_empty() {
         return message.content.clone().into();
     }
-    let mut parts = vec![serde_json::json!({ "type": "text", "text": message.content })];
+    let mut parts = Vec::new();
+    if !message.content.is_empty() {
+        parts.push(serde_json::json!({ "type": "text", "text": message.content }));
+    }
     parts.extend(message.images.iter().map(|image| {
         serde_json::json!({
             "type": "image_url",
@@ -587,8 +610,14 @@ fn parse_tool_call(id: String, name: String, arguments: &str) -> Result<ToolCall
     if name.trim().is_empty() {
         return Err(format!("tool call '{id}' is missing a function name"));
     }
-    let args = serde_json::from_str(arguments)
-        .map_err(|error| format!("tool call '{id}' has invalid JSON arguments: {error}"))?;
+    // WHY: a call to a tool without parameters may come with no arguments
+    // at all, which means none, not malformed JSON.
+    let args = if arguments.trim().is_empty() {
+        serde_json::json!({})
+    } else {
+        serde_json::from_str(arguments)
+            .map_err(|error| format!("tool call '{id}' has invalid JSON arguments: {error}"))?
+    };
     Ok(ToolCall { id, name, args })
 }
 
@@ -1472,6 +1501,78 @@ mod usage_tests {
         assert_eq!(answer["role"], "assistant", "{body}");
         assert_eq!(answer["content"], "I would change the file.");
         assert_eq!(answer["reasoning_details"][0]["type"], "reasoning.text");
+    }
+
+    /// Cohere behind Kilo refused each of these as sent: an empty user or
+    /// system text ("'text' field must not be empty"), and an empty tool
+    /// result ("all elements in tool_results must have the 'outputs'
+    /// property specified").
+    #[test]
+    fn empty_texts_are_left_out_and_an_empty_tool_result_says_so() {
+        let backend = zen_backend(&"127.0.0.1:1".parse().unwrap(), "kilo");
+        let image = crate::model::ImageInput {
+            media_type: "image/png".into(),
+            data: "AAAA".into(),
+        };
+        let mut call = crate::model::Message::assistant("");
+        call.tool_calls = vec![ToolCall {
+            id: "call_1".into(),
+            name: "read_file".into(),
+            args: serde_json::json!({"path": "empty.txt"}),
+        }];
+        let conversation = Conversation::new(
+            Some(String::new()),
+            vec![
+                crate::model::Message::user("read it"),
+                call,
+                crate::model::Message::tool("call_1", ""),
+                crate::model::Message::user(""),
+                crate::model::Message::user("").with_images(vec![image]),
+            ],
+            0,
+        );
+
+        let body = serde_json::to_value(backend.chat_request(&conversation, false)).unwrap();
+
+        let messages = body["messages"].as_array().unwrap();
+        let roles: Vec<&str> = messages
+            .iter()
+            .map(|message| message["role"].as_str().unwrap())
+            .collect();
+        assert_eq!(roles, ["user", "assistant", "tool", "user"], "{body}");
+        assert_eq!(messages[2]["content"], "(no output)");
+        assert_eq!(
+            messages[3]["content"],
+            serde_json::json!([{"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}])
+        );
+    }
+
+    #[test]
+    fn non_empty_texts_and_tool_results_are_sent_as_they_are() {
+        let backend = zen_backend(&"127.0.0.1:1".parse().unwrap(), "kilo");
+        let conversation = Conversation::new(
+            Some("system".into()),
+            vec![
+                crate::model::Message::user("hi"),
+                crate::model::Message::tool("call_1", "result"),
+            ],
+            0,
+        );
+
+        let body = serde_json::to_value(backend.chat_request(&conversation, false)).unwrap();
+
+        assert_eq!(body["messages"][0]["content"], "system");
+        assert_eq!(body["messages"][1]["content"], "hi");
+        assert_eq!(body["messages"][2]["content"], "result");
+    }
+
+    #[test]
+    fn blank_tool_arguments_are_an_empty_object() {
+        for blank in ["", "  "] {
+            let call = parse_tool_call("call_1".into(), "list".into(), blank).unwrap();
+            assert_eq!(call.args, serde_json::json!({}), "{blank:?}");
+        }
+        assert!(parse_tool_call("call_1".into(), "list".into(), "{").is_err());
     }
 
     #[test]

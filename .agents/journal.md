@@ -405,3 +405,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-17 | review | approve change P30, applied by hand | used: - | helped: - | misled: - | changed: P30, rules/rust
 - 2026-11-17 | review | approve change P31, applied by hand | used: - | helped: - | misled: - | changed: P31
 - 2026-11-17 | review | approve change P32, applied by hand | used: - | helped: - | misled: - | changed: P32, debug-issue, live-check-delegation
+- 2026-11-17 | task | T-147: provider adapters leave out empty texts and turns, an empty tool result is sent as (no output), blank tool arguments parse as {}; two refusals reproduced live on Kilo first (following the reproduce-provider-error skill from #298), Anthropic and Gemini UNVERIFIED (empty keys) | used: debug-issue, verify-change | helped: debug-issue | misled: - | changed: -
