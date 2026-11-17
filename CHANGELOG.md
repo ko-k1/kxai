@@ -24,6 +24,11 @@
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A model that answers with reasoning only no longer fails the next call**: the empty assistant
+  turn it left was replayed on the next OpenAI-compatible request, and Cohere (behind the Kilo
+  gateway) refused it with `400` "content items of type 'thinking' must be followed by content
+  items of type 'text'", which failed a worker's attempt right after its push-back. Such a turn is
+  now left out of the request, as the Anthropic adapter already did.
 - **A model call no longer fails when its provider streams a burst**: an OpenAI-compatible,
   Anthropic, or Gemini stream parsed every event of one network read without yielding and sent
   each delta without waiting, so a gateway that buffered its stream and flushed more than 64
