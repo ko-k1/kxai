@@ -87,6 +87,24 @@ impl<'a> IndexView<'a> {
         ))
     }
 
+    /// Each `(dependent, named)` pair where an indexed file names one of
+    /// `files`, sorted: [`Self::file_dependents`] for many files at once.
+    ///
+    /// WHY one pass: resolving every use in the index is the cost, and a
+    /// directory target asks for each file under it.
+    pub fn dependents_of(&self, files: &BTreeSet<&str>) -> Vec<(&'a str, &'a str)> {
+        self.all_uses()
+            .filter_map(|used| match used.target {
+                ModuleNode::File(named) if used.file != named && files.contains(named) => {
+                    Some((used.file, named))
+                }
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
     /// The other crates of the index and the outside crates that the crate
     /// rooted at `root` names, or `None` when `root` is no crate root.
     pub fn crate_dependencies(&self, root: &str) -> Option<Vec<ModuleEdge<'a>>> {

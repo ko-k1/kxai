@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::Duration;
 
 use super::*;
@@ -148,6 +148,45 @@ fn a_files_paths_lead_to_the_files_of_the_modules_they_name() {
         ]
     );
     assert_eq!(view.file_dependencies("a/src/missing.rs"), None);
+}
+
+#[test]
+fn dependents_of_many_files_are_each_files_dependents_in_one_pass() {
+    let index = workspace();
+    let empty = BTreeMap::new();
+    let hidden = HashSet::new();
+    let view = index.view(&empty, &hidden);
+
+    let asked = BTreeSet::from([A_GRAPH, A_EDGE, "a/src/missing.rs"]);
+    let pairs = view.dependents_of(&asked);
+
+    assert_eq!(
+        pairs,
+        vec![
+            (A_GRAPH, A_EDGE),
+            (A_EDGE, A_GRAPH),
+            (A_LIB, A_GRAPH),
+            (A_MAIN, A_GRAPH),
+            (B_LIB, A_GRAPH),
+            (B_LIB, A_EDGE),
+        ]
+    );
+    // The same pairs `file_dependents` gives one file at a time.
+    let mut one_by_one: Vec<(&str, &str)> = [A_GRAPH, A_EDGE]
+        .into_iter()
+        .flat_map(|named| {
+            view.file_dependents(named)
+                .unwrap()
+                .into_iter()
+                .filter_map(move |edge| match edge.node {
+                    ModuleNode::File(dependent) => Some((dependent, named)),
+                    _ => None,
+                })
+        })
+        .collect();
+    one_by_one.sort();
+    assert_eq!(pairs, one_by_one);
+    assert!(view.dependents_of(&BTreeSet::from([A_MAIN])).is_empty());
 }
 
 #[test]

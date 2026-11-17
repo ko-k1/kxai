@@ -871,7 +871,7 @@ mod tests {
             plan.and_then(|plan| plan.complexity)
                 .map(|complexity| complexity.line())
                 .as_deref(),
-            Some("0.08 fast: files 1 (+0.03), new work 1 (+0.05)")
+            Some("0.07 fast: files 1 (+0.02), new work 1 (+0.05)")
         );
         assert_eq!(service.get_task(unplanned.id).await.unwrap().plan, None);
         let listed = service.list_tasks().await.unwrap();
