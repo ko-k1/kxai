@@ -277,7 +277,10 @@ scenario starts once the cap is spent. The run prints:
   [signals](#benchmark-signals), and time;
 - each scenario's spread: merged *n of N*, the modes seen, ranges, and the
   signals summed;
-- the signals summed over the run, and `task stats` over every task it made.
+- the signals summed over the run, and `task stats` over every task it made;
+- every failed task's message, grouped with how often it came (I-028 S2b):
+  one line each, at most 300 characters, the profile's key and ids masked.
+  The JSON scorecard keeps each run's messages and the grouped counts.
 
 ### Benchmark signals
 
