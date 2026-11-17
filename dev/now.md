@@ -44,7 +44,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S1 | The offline task set 2 runner's scorecard shows push-backs, empty-change failures, outline follow-up reads, and re-run staged sub-tasks; tests seen failing first; gate passes. | T-138 | done |
 | S2 | A paid task set 2 run on the user's chosen model under their cap: the command, scorecard, and `task stats`, verbatim. | T-139 | done |
 | S2b | (user, after S2: investigate the failures offline first) Each benchmark run keeps its failed tasks' messages, the key and ids masked, and the live runner prints them grouped with counts and writes them to the scorecard; offline tests pin it; the 32,000-token hypothesis checked. | T-140 | done |
-| S3 | The run recorded on the adaptive orchestration page, and each of the four questions answered or marked UNVERIFIED with the reason. | to create | pending |
+| S3 | The run recorded on the adaptive orchestration page, and each of the four questions answered or marked UNVERIFIED with the reason. | T-141 | done |
 
 ## Last closed
 

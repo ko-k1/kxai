@@ -403,7 +403,11 @@ A and B together, B first in the attempt and A as the guarantee.
 ### Unknowns
 
 - How often a small model ignores the push-back. S3's live check, with a
-  stub that answers only in prose, showed the refusal, not the rate.
+  stub that answers only in prose, showed the refusal, not the rate. A paid
+  replay on `ministral-3b-2512`
+  ([recorded run](adaptive-orchestration.md#recorded-run-2026-11-17-task-set-2))
+  pushed back 3 of 71 attempts and none then failed `files_written`: too
+  few for a rate.
 - Whether the independent review (AO7) ever saw an empty diff. A runs
   before it, so the review no longer can.
 - Whether any user relies on delegating a report-only task. Nothing in the
