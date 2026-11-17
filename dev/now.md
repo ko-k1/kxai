@@ -16,8 +16,8 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-029
-- **Status**: proposed
-- **Outcome**: a worker that reads a large target in many ranges no longer goes over its token budget on re-sending those reads: the re-sent share measured on a real read chain, Option 2 of the [large-target design](../docs/agents/worker-agent.md#large-targets-and-the-token-budget-design) (a superseded `read_file` result becomes a one-line stub) accepted or declined on it, and built if accepted.
+- **Status**: approved
+- **Outcome**: a worker that reads a large target in many ranges no longer goes over its token budget on re-sending those reads ([plan](../.agents/plans/2026-11-17-read-chains.md)): the re-sent share measured on a real read chain, Option 2 of the [large-target design](../docs/agents/worker-agent.md#large-targets-and-the-token-budget-design) (a superseded `read_file` result becomes a one-line stub) accepted or declined on it, and built if accepted.
 - **Why now**: Option 2's recorded condition is met. I-027 deferred it "until a real run shows long read chains", and the 2026-11-17 Kilo run (`cohere/north-mini-code:free`, task set 2, after T-142) shows them: in *split retry charged its children* the worker read its one outlined target 13 times in 14 calls and went over the budget at 218,947 tokens, in all 3 repeats; 10 of the run's 12 budget failures followed 7 to 13 reads of outlined targets. Budget failures are what still keep [Evaluation (AO8)](gaps.md#adaptive-orchestration) (Partial) from its re-plan and staged-work numbers on a cheap model, since no attempt lives long enough to retry. The other Partial candidates are unchanged from I-028's skips (each needs a design first); Design and Not Yet Documented as I-028 recorded them, rechecked 2026-11-17 (since I-028 only the adaptive orchestration, error handling, architecture, and testing strategy pages changed, and S6 still waits: the Kilo run's splits were at most 2 steps).
 - **Source gaps**: [Evaluation (AO8)](gaps.md#adaptive-orchestration) (Partial, blocked by budget failures); [Code worker agent](gaps.md#agent-hierarchy) (Done; Option 2 refines it). Owning page: [worker agent](../docs/agents/worker-agent.md#large-targets-and-the-token-budget-design).
 - **Scope**:
@@ -25,7 +25,7 @@ are evidenced, this section returns to `None` and the queue is removed.
   - S2 (if the user accepts Option 2): before each model turn, a `read_file` result whose range a later read or edit of the same file covers is sent as one line naming the file and range; a checkpoint saves it as sent; tests seen failing first; the offline benchmark gains a long-read-chain scenario whose billed tokens fall.
   - S3 (docs): the design page records what was built and measured; the gaps rows follow.
 - **Non-goals**: Options 3 and 4 (charging cached input apart, growing the budget); changing the outline or its 32 KiB threshold; another live run (the user closed live testing 2026-11-17; a re-check on a real model is the user's call after S2).
-- **Decisions to make**: (the user) approve this Initiative; after S1, accept or decline Option 2.
+- **Decisions to make**: (the user) after S1, accept or decline Option 2. Approved by the user 2026-11-17.
 - **First Vertical Slice**: S1: the measured re-sent share of a 13-read chain, turn by turn, in the design page.
 - **Dependencies**: none; S1 and S2 are offline.
 - **Verification**: S1 by the measurement command and its output, verbatim. S2 by tests seen failing first, the offline benchmark's scenario before and after, the full gate, and Clippy on the newest stable. S3 by the docs checks.
@@ -38,7 +38,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A 13-read chain on a 157 KB outlined target, measured turn by turn with the re-sent share and Option 2's estimate, in the design page with a recommendation. | to create | pending |
+| S1 | A 13-read chain on a large outlined target, measured turn by turn with the re-sent share and Option 2's estimate, in the design page with a recommendation. | T-143 | done |
 | S2 | (if accepted) A superseded `read_file` result is sent as a one-line stub; tests seen failing first; the long-read-chain benchmark scenario bills less; gate passes. | to create | pending |
 | S3 | The design page and gaps rows record what was built and measured. | to create | pending |
 

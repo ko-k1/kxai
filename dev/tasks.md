@@ -26,6 +26,16 @@ None.
 
 ## Completed
 
+### I-029 Superseded read results stop eating the token budget
+
+#### T-143: I-029 S1 — a long read chain's re-sent share measured, Option 2 recommended
+- **Status**: ✅ done | **Priority**: high | **Area**: agents/docs
+- **Desc**: measured 13-read chains of `factory.rs` at `6c44e97^` (the live run's worst scenario) through the real worker and a scripted model billing the prompt it was sent; wrote the numbers, four options, and a recommendation into the [design](../docs/agents/worker-agent.md#read-chains-and-re-sent-tool-results-design). The throwaway measurement is kept in the [plan](../.agents/plans/2026-11-17-read-chains.md).
+- **Acceptance passed** (2026-11-17):
+  - Re-sent tool results are 62–82% of the billed tokens; 13 disjoint 150-line pages bill 217,201 (the live run stopped at 218,947).
+  - Option 2 saves 0% on disjoint or sliding pages and 39–70% when windows are read again (G 260,235 → 158,936; H 255,554 → 90,521; I 1,070,211 → 325,849).
+  - Not covered: which pattern the live worker followed (the run counted reads, not ranges: UNVERIFIED).
+
 ### I-028 A paid task set 2 replay reads re-plans, staged work, push-backs, and outline reads (closed 2026-11-17, feedback: closed by the user after S3 and T-142, exit criterion unmet)
 
 #### T-142: I-028 — a provider stream's burst no longer fails the model call

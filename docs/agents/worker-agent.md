@@ -278,6 +278,83 @@ fallback (the first 200 lines).
   `read_file` calls, not the lines they read, so it cannot say
   (UNVERIFIED).
 
+## Read chains and re-sent tool results (design)
+
+**Proposed 2026-11-17 (I-029 S1); waiting on the user's decision.** Nothing
+here is built.
+
+With a large target preloaded as an outline, a worker reads what it needs
+with `read_file`, and every result stays in the conversation, re-sent on
+each later turn. On the Kilo gateway's free `cohere/north-mini-code`
+([recorded run](../core/adaptive-orchestration.md#recorded-run-2026-11-17-task-set-2)),
+10 of 12 budget failures followed 7 to 13 reads of outlined targets; in
+*split retry charged its children* the worker read its one outlined
+target (`factory.rs` at the change's parent, 74,638 bytes, 1,992 lines)
+13 times in 14 calls and stopped at 218,947 tokens. The run counted the
+reads but not their ranges, so which pattern below it followed is unknown
+(UNVERIFIED).
+
+### Evidence
+
+Measured 2026-11-17 with I-027's method (the real worker's context
+assembly, tools, and tool loop; a scripted model that bills each turn
+`estimate_tokens` of the prompt it was sent) on that scenario's two
+targets at the change's parent: 13 `read_file` calls of `factory.rs`, one
+edit, one answer, 15 calls. Project instructions and the code map were
+not included. Command: `cargo test -q -p koteli-agents --lib
+read_chain_measure -- --ignored --nocapture` (a throwaway test, kept in
+the [I-029 plan](../../.agents/plans/2026-11-17-read-chains.md)). "Covered"
+is a re-sent result whose lines a later read of the same file returns
+again: what Option 2 would replace with a one-line stub.
+
+| Scenario | Billed | Re-sent tool results | Covered | With Option 2 | Over 200,000 at call |
+|---|---|---|---|---|---|
+| E: 13 disjoint 150-line pages | 217,201 | 62% | 0% | 217,201 (0% less) | 15 (15 with Option 2) |
+| F: 150-line windows, each starting 75 lines on | 219,326 | 62% | 0% | 219,326 (0% less) | 15 (15) |
+| G: four 200-line windows, read again in turn | 260,235 | 66% | 39% | 158,936 (39% less) | 13 (never) |
+| H: the default window (lines 1–200), 13 times | 255,554 | 66% | 65% | 90,521 (65% less) | 14 (never) |
+| I: two 1,000-line halves, read again in turn | 1,070,211 | 82% | 69% | 325,849 (70% less) | 7 (10) |
+
+- **Re-sent tool results are now the main cost**: 62% to 82% of what is
+  billed, where the outline and the system prompt together are 3,905
+  tokens a turn. I-027 measured 4% to 25% while targets were preloaded
+  whole.
+- **Paging through a file costs as much as the budget.** E reads 1,950 of
+  the file's 1,992 lines once each and bills 217,201 tokens, within 1% of
+  the live run's 218,947, without one line read twice.
+- **Option 2 helps only re-reads.** With disjoint or sliding windows no
+  later read covers an earlier one, so it saves nothing (E, F); with
+  windows read again it saves 39% to 70% and keeps G and H under the
+  budget.
+
+### Options
+
+| Option | Effect (measured above) | Cost and risk |
+|---|---|---|
+| 2. **A covered read result becomes a stub** (I-027's Option 2): a re-sent `read_file` result whose lines a later read of the same file returns again is sent as one line naming the file and range. | E, F: none. G 39%, H 65%, I 70% less. | Loses nothing: the same lines are in the later result. A checkpoint saves the conversation as sent. |
+| 5. Old read results become stubs: a re-sent `read_file` result older than the last *k* reads is sent as one line, covered or not. | Would cut E and F too; not measured. | Lossy: the model must read again what it still needs, which costs a call and may repeat. One more number to choose. |
+| 3. Cached input charged apart (I-027's Option 3). | None in these runs; with a caching provider the re-sent prefix would be cheap. | Changes what the budget means; helps only providers that cache and report it. |
+| 6. Record each read's range in the benchmark's signals. | Saves nothing itself. | Tells the next real run which of E to I it follows, and so whether Option 2 or 5 fits. |
+
+### Recommendation
+
+Option 2 with Option 6 in S2.
+
+- Option 2 is the only measured option that loses nothing, and it removes
+  the cost of reading the same lines again, which small models are prone
+  to.
+- It cannot fix a worker that pages once through a whole large file (E):
+  that worker needs the file's text either way, and the budget is the
+  limit doing its job. Option 5 would trade that cost for repeated reads
+  and is not measured; it waits on Option 6's ranges from a real run.
+- Option 6 makes the outline-read signal count lines as well as calls,
+  which also answers I-027's open question of whether a real worker reads
+  past a cut outline.
+
+Decisions for the user: accept Option 2 (S2 builds it); add Option 6 to
+S2 or not; Option 5 stays unmeasured until a real run's ranges ask for
+it.
+
 ## Verified Behavior
 
 Tests cover plain responses, tool turns, cancellation, unknown tools,
