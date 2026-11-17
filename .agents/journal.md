@@ -385,3 +385,5 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-17 | review | approve change P29, applied by hand | used: - | helped: - | misled: - | changed: P29
 - 2026-11-17 | task | TUI sidebar Files rows draw a file icon; [ui] file_icons picks plain/text/nerd styles | used: plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-17 | task | Sidebar file icons default to nerd font | used: verify-change | helped: - | misled: - | changed: -
+- 2026-11-17 | task | proposed I-027 (re-billed tool results over the token budget, design first) after ranking: Design/NYD not actionable, S6 evidence negative | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-17 | task | I-027 S1 design: measured preloaded targets at 62-92% of billed tokens (not re-sent reads, as proposed); recommended an outline above 32 KiB | used: plan-change, select-work, update-docs | helped: - | misled: - | changed: -
