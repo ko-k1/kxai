@@ -18,7 +18,12 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-031 The complexity score measures the design's missing factors (approved 2026-11-18)
+
+#### T-150: I-031 S1 — design how the complexity score measures lines changed, an architecture decision, a public-API break, and a coverage gap
+- **Status**: in_progress | **Priority**: medium | **Area**: docs
+- **Desc**: a design section on the model-router page: per missing factor, the evidence (what the factory knows before an attempt and what a rejected attempt's written files add), the options, rebalanced weights and their effect on tiers, the ≥0.8 human-review threshold, the unknowns, and a recommendation with the build slices it implies; the page's stale Limits line fixed.
+- **Acceptance**: doc checks pass; each code fact the design cites is checked against the code; the user accepts or changes the recommendation.
 
 ## Backlog
 
