@@ -329,6 +329,8 @@ struct LiveRow {
     unfinished: usize,
     quality: bool,
     signals: Signals,
+    /// The run's `read_file` calls on outlined targets, `path:first-last`.
+    outline_ranges: Vec<String>,
     /// The run's failed tasks' messages ([`failure_line`]).
     failures: Vec<String>,
     millis: u128,
@@ -409,6 +411,7 @@ fn live_row(
         unfinished: run.unfinished,
         quality,
         signals: run.signals,
+        outline_ranges: run.outline_ranges.clone(),
         failures: run.failures.clone(),
         millis: run.millis,
     }
@@ -490,6 +493,8 @@ fn signals_json(signals: Signals) -> Value {
         "empty_changes": signals.empty_changes,
         "outlined_targets": signals.outlined_targets,
         "outline_reads": signals.outline_reads,
+        "outline_lines": signals.outline_lines,
+        "outline_lines_again": signals.outline_lines_again,
         "staged_reruns": signals.staged_reruns,
     })
 }
@@ -538,6 +543,7 @@ fn scorecard(
             "unpriced_tokens": row.cost.unpriced_tokens,
             "quality_met": row.quality,
             "signals": signals_json(row.signals),
+            "outline_ranges": row.outline_ranges,
             "failures": row.failures,
             "ms": row.millis as u64,
         })).collect::<Vec<_>>(),
@@ -595,7 +601,7 @@ fn print_row(row: &LiveRow) {
 fn print_spreads(rows: &[LiveRow], stats: &TaskStats) {
     println!(
         "\n| scenario | merged | modes | retries | re-plans | model calls | cost | signals \
-         p/e/o/r/s |"
+         p/e/o/r/l/a/s |"
     );
     println!("|---|---|---|---|---|---|---|---|");
     for spread in spreads(rows) {
@@ -617,8 +623,9 @@ fn print_spreads(rows: &[LiveRow], stats: &TaskStats) {
         );
     }
     println!(
-        "\nsignals p/e/o/r/s: push-backs / attempts with no file written / targets shown \
-         as an outline / reads of them / sub-tasks run again after one staged a target: {}",
+        "\nsignals p/e/o/r/l/a/s: push-backs / attempts with no file written / targets shown \
+         as an outline / reads of them / lines they asked for / of those, lines asked for \
+         again / sub-tasks run again after one staged a target: {}",
         total(rows.iter()).cell()
     );
     println!("\nfailed tasks by message:");
@@ -749,7 +756,7 @@ async fn orchestration_benchmark_live() {
     );
     println!(
         "\n| scenario | repeat | outcome | mode | verification | retries | re-plans | \
-         outage resumes | calls w/r/g | cost | quality met | signals p/e/o/r/s | ms |"
+         outage resumes | calls w/r/g | cost | quality met | signals p/e/o/r/l/a/s | ms |"
     );
     println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|");
     let mut ledger = Ledger {
@@ -1115,8 +1122,11 @@ mod tests {
                 empty_changes: usize::from(!merged),
                 outlined_targets: 1,
                 outline_reads: 2,
+                outline_lines: 40,
+                outline_lines_again: 20,
                 staged_reruns: 0,
             },
+            outline_ranges: vec!["src/large.rs:1-20".into(), "src/large.rs:1-20".into()],
             millis: 10,
         }
     }
@@ -1152,6 +1162,8 @@ mod tests {
                     empty_changes: 1,
                     outlined_targets: 2,
                     outline_reads: 4,
+                    outline_lines: 80,
+                    outline_lines_again: 40,
                     staged_reruns: 0,
                 },
             }
@@ -1204,6 +1216,7 @@ mod tests {
             "unpriced_tokens",
             "quality_met",
             "signals",
+            "outline_ranges",
             "failures",
             "ms",
         ] {
@@ -1217,7 +1230,12 @@ mod tests {
         assert_eq!(
             row["signals"],
             json!({"push_backs": 1, "empty_changes": 0, "outlined_targets": 1,
-                "outline_reads": 2, "staged_reruns": 0})
+                "outline_reads": 2, "outline_lines": 40, "outline_lines_again": 20,
+                "staged_reruns": 0})
+        );
+        assert_eq!(
+            row["outline_ranges"],
+            json!(["src/large.rs:1-20", "src/large.rs:1-20"])
         );
         assert_eq!(card["scenarios"][0]["merged"], "1 of 1");
         assert_eq!(card["scenarios"][0]["signals"], row["signals"]);

@@ -213,6 +213,13 @@ pub trait ToolLoopObserver: Send {
     async fn on_tool_result(&mut self, _call: &ToolCall, _result: &ToolResult, _elapsed: Duration) {
     }
 
+    /// Every tool call of a model turn answered, before the turn is saved
+    /// ([`Self::after_tool_results`]): the observer may shorten what
+    /// `conversation` sends from the next model turn on.
+    ///
+    /// WHY before the save: a resumed loop sends what this one would have.
+    fn shorten_tool_results(&mut self, _conversation: &mut Conversation) {}
+
     /// A model turn finished and every one of its tool calls answered:
     /// `conversation` holds them all, and the loop has spent `tokens`. The
     /// one point where the turn can be saved and later resumed.
@@ -459,6 +466,7 @@ pub async fn run_tool_loop(
         for message in deferred_user_messages {
             conversation.messages.push(ChatMessage::user(message));
         }
+        observer.shorten_tool_results(conversation);
         observer
             .after_tool_results(conversation, accumulated_tokens)
             .await;
@@ -1515,6 +1523,84 @@ mod tests {
             let last = conversation.messages.last().unwrap().role;
             self.turns.push((last, tokens));
         }
+    }
+
+    /// Shortens every tool result, and keeps what each save saw.
+    #[derive(Default)]
+    struct ShorteningObserver {
+        saved: Vec<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl ToolLoopObserver for ShorteningObserver {
+        fn shorten_tool_results(&mut self, conversation: &mut Conversation) {
+            for message in &mut conversation.messages {
+                if message.role == ChatRole::Tool {
+                    message.content = "short".into();
+                }
+            }
+        }
+
+        async fn after_tool_results(&mut self, conversation: &Conversation, _tokens: u64) {
+            self.saved.push(tool_contents(conversation));
+        }
+    }
+
+    fn tool_contents(conversation: &Conversation) -> Vec<String> {
+        conversation
+            .messages
+            .iter()
+            .filter(|message| message.role == ChatRole::Tool)
+            .map(|message| message.content.clone())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_shortened_tool_result_is_saved_and_sent_as_shortened() {
+        let backend = ScriptedBackend::new(vec![
+            response("", vec![named_call("search")]),
+            response("done", vec![]),
+        ]);
+        let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(SearchTool)];
+        let mut conversation = Conversation::new(None);
+        conversation.messages.push(ChatMessage::user("go"));
+        let mut observer = ShorteningObserver::default();
+
+        run_tool_loop(
+            &backend,
+            &tools,
+            &mut conversation,
+            ToolLoopConfig::new(4),
+            &mut observer,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(observer.saved, [vec!["short".to_string()]]);
+        assert_eq!(tool_contents(&conversation), ["short"]);
+    }
+
+    #[tokio::test]
+    async fn an_observer_that_shortens_nothing_leaves_tool_results_whole() {
+        let backend = ScriptedBackend::new(vec![
+            response("", vec![named_call("search")]),
+            response("done", vec![]),
+        ]);
+        let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(SearchTool)];
+        let mut conversation = Conversation::new(None);
+        conversation.messages.push(ChatMessage::user("go"));
+
+        run_tool_loop(
+            &backend,
+            &tools,
+            &mut conversation,
+            ToolLoopConfig::new(4),
+            &mut NoopToolLoopObserver,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(tool_contents(&conversation), ["search result"]);
     }
 
     fn named_call(name: &str) -> ToolCall {

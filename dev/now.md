@@ -39,7 +39,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | A 13-read chain on a large outlined target, measured turn by turn with the re-sent share and Option 2's estimate, in the design page with a recommendation. | T-143 | done |
-| S2 | (if accepted) A superseded `read_file` result is sent as a one-line stub; tests seen failing first; the long-read-chain benchmark scenario bills less; gate passes. | to create | pending |
+| S2 | (accepted by the user 2026-11-17, with Option 6) A superseded `read_file` result is sent as a one-line stub; the benchmark records each outlined read's range and the lines read again; tests seen failing first; the long-read-chain benchmark scenario bills less; gate passes. | T-144 | done |
 | S3 | The design page and gaps rows record what was built and measured. | to create | pending |
 
 ## Last closed

@@ -155,6 +155,14 @@
   `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
+- **A worker that reads the same lines again no longer pays for them twice**: every `read_file`
+  result stayed in a worker's conversation and was re-sent on each later turn, 62–82% of an
+  attempt's tokens when a large target is read in ranges. A result whose lines a later read of the
+  same file returns again is now re-sent as one line naming the file and range. A scripted worker
+  that reads a 165 KB target's window 13 times merges at 134,565 tokens, where it overflowed a
+  32,000-token window after 8 reads. Reading new lines each time costs what it did. The
+  orchestration benchmark's signals also count the lines outlined reads asked for and asked for
+  again, and its scorecard lists each read's range.
 - **TUI sidebar files show an icon**: in the **Files** tab each row draws an icon in the two cells
   left of its name, where files were blank and folders drew a `▸`/`▾` arrow. By default these are
   per-filetype Nerd Font glyphs in Neovim devicon colours, with open and closed folder glyphs in

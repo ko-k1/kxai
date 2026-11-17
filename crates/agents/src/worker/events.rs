@@ -13,7 +13,7 @@ use koteli_core::tool_loop::{ToolDecision, ToolLoopObserver, tool_result_message
 use koteli_core::usage::UsageTally;
 use koteli_shared::event::{AgentMessageRole, Event};
 use koteli_shared::id::{AgentId, TaskId};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use super::changes::ChangeTracker;
 use super::context::Checkpointing;
@@ -329,6 +329,13 @@ impl ToolLoopObserver for WorkerLoopObserver {
                 .await;
         }
         self.steering.before_tool_call(call).await
+    }
+
+    fn shorten_tool_results(&mut self, conversation: &mut Conversation) {
+        let replaced = super::superseded::stub_superseded_reads(&mut conversation.messages);
+        if replaced > 0 {
+            debug!(agent = %self.agent_id, task = %self.task_id, replaced, "superseded read_file results sent as stubs");
+        }
     }
 
     async fn after_tool_results(&mut self, conversation: &Conversation, tokens: u64) {
