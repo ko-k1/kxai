@@ -7,4 +7,6 @@ Instruction changes agents proposed through [improve-agents](skills/improve-agen
 - Reject: `loop.py reject <id>` drops it.
 
 <!-- pending:start -->
+- P33: .agents/reference/commands.md: move L3 (multi-line edits with an exact-match edit tool, never perl -0pi with | delimiter) into the host/tool notes with its Reason, and remove it from AGENTS.md Learned — helped 11x, misled 0, names one tool
+- P34: .agents/skills/live-check-delegation/SKILL.md: add a Gotcha — to see a TUI screen live on Linux without tmux, drive the real koteli in a Python pty (TIOCSWINSZ, answer ESC[6n) and render it with pyte from a throwaway venv; and run HOME=<scratch> commands from a script file, since a worktree-isolated session refuses inline HOME= commands — T-148 needed both
 <!-- pending:end -->
