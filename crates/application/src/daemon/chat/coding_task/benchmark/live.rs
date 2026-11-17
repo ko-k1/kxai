@@ -328,6 +328,7 @@ struct LiveRow {
     tasks: usize,
     unfinished: usize,
     quality: bool,
+    signals: Signals,
     millis: u128,
 }
 
@@ -405,6 +406,7 @@ fn live_row(
         tasks: run.summaries.len(),
         unfinished: run.unfinished,
         quality,
+        signals: run.signals,
         millis: run.millis,
     }
 }
@@ -420,6 +422,8 @@ struct Spread {
     replans: (usize, usize),
     model_calls: (u64, u64),
     micro_usd: (u64, u64),
+    /// Summed over the repeats: each is a count of rare events.
+    signals: Signals,
 }
 
 /// The least and the most of `values`; `(0, 0)` for none.
@@ -450,10 +454,27 @@ fn spreads(rows: &[LiveRow]) -> Vec<Spread> {
                 retries: range(of.clone().map(|row| row.retries)),
                 replans: range(of.clone().map(|row| row.replans)),
                 model_calls: range(of.clone().map(LiveRow::model_calls)),
-                micro_usd: range(of.map(|row| row.cost.micro_usd)),
+                micro_usd: range(of.clone().map(|row| row.cost.micro_usd)),
+                signals: total(of),
             }
         })
         .collect()
+}
+
+/// `rows`' signals summed.
+fn total<'a>(rows: impl Iterator<Item = &'a LiveRow>) -> Signals {
+    rows.fold(Signals::default(), |sum, row| sum.plus(row.signals))
+}
+
+/// `signals` for the scorecard.
+fn signals_json(signals: Signals) -> Value {
+    json!({
+        "push_backs": signals.push_backs,
+        "empty_changes": signals.empty_changes,
+        "outlined_targets": signals.outlined_targets,
+        "outline_reads": signals.outline_reads,
+        "staged_reruns": signals.staged_reruns,
+    })
 }
 
 /// Whether the run's spend stayed within `cap`: each task may overrun its
@@ -499,6 +520,7 @@ fn scorecard(
             "cost_usd": usd(row.cost.micro_usd),
             "unpriced_tokens": row.cost.unpriced_tokens,
             "quality_met": row.quality,
+            "signals": signals_json(row.signals),
             "ms": row.millis as u64,
         })).collect::<Vec<_>>(),
         "scenarios": spreads(rows).iter().map(|spread| json!({
@@ -509,7 +531,9 @@ fn scorecard(
             "replans": [spread.replans.0, spread.replans.1],
             "model_calls": pair(spread.model_calls),
             "cost_usd": [usd(spread.micro_usd.0), usd(spread.micro_usd.1)],
+            "signals": signals_json(spread.signals),
         })).collect::<Vec<_>>(),
+        "signals": signals_json(total(rows.iter())),
         "task_stats": stats,
     })
 }
@@ -527,7 +551,7 @@ fn task_set() -> Vec<Scenario> {
 
 fn print_row(row: &LiveRow) {
     println!(
-        "| {} | {} | {} | {} | {} | {} | {} | {} | {}/{}/{} | {} | {} | {} |",
+        "| {} | {} | {} | {} | {} | {} | {} | {} | {}/{}/{} | {} | {} | {} | {} |",
         row.scenario,
         row.repeat,
         if row.merged { "merged" } else { "not merged" },
@@ -541,16 +565,20 @@ fn print_row(row: &LiveRow) {
         row.gateway_calls,
         usd(row.cost.micro_usd),
         if row.quality { "yes" } else { "no" },
+        row.signals.cell(),
         row.millis
     );
 }
 
 fn print_spreads(rows: &[LiveRow], stats: &TaskStats) {
-    println!("\n| scenario | merged | modes | retries | re-plans | model calls | cost |");
-    println!("|---|---|---|---|---|---|---|");
+    println!(
+        "\n| scenario | merged | modes | retries | re-plans | model calls | cost | signals \
+         p/e/o/r/s |"
+    );
+    println!("|---|---|---|---|---|---|---|---|");
     for spread in spreads(rows) {
         println!(
-            "| {} | {} of {} | {} | {}–{} | {}–{} | {}–{} | {}–{} |",
+            "| {} | {} of {} | {} | {}–{} | {}–{} | {}–{} | {}–{} | {} |",
             spread.scenario,
             spread.merged,
             spread.runs,
@@ -563,8 +591,14 @@ fn print_spreads(rows: &[LiveRow], stats: &TaskStats) {
             spread.model_calls.1,
             usd(spread.micro_usd.0),
             usd(spread.micro_usd.1),
+            spread.signals.cell(),
         );
     }
+    println!(
+        "\nsignals p/e/o/r/s: push-backs / attempts with no file written / targets shown \
+         as an outline / reads of them / sub-tasks run again after one staged a target: {}",
+        total(rows.iter()).cell()
+    );
     println!("\ntask stats over every task the run made:");
     for line in stats.lines() {
         println!("  {line}");
@@ -689,9 +723,9 @@ async fn orchestration_benchmark_live() {
     );
     println!(
         "\n| scenario | repeat | outcome | mode | verification | retries | re-plans | \
-         outage resumes | calls w/r/g | cost | quality met | ms |"
+         outage resumes | calls w/r/g | cost | quality met | signals p/e/o/r/s | ms |"
     );
-    println!("|---|---|---|---|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|");
     let mut ledger = Ledger {
         cap_micro_usd: cap,
         spent_micro_usd: 0,
@@ -1045,6 +1079,13 @@ mod tests {
             tasks: 1,
             unfinished: 0,
             quality: merged,
+            signals: Signals {
+                push_backs: 1,
+                empty_changes: usize::from(!merged),
+                outlined_targets: 1,
+                outline_reads: 2,
+                staged_reruns: 0,
+            },
             millis: 10,
         }
     }
@@ -1075,6 +1116,13 @@ mod tests {
                 replans: (0, 0),
                 model_calls: (5, 5),
                 micro_usd: (40, 70),
+                signals: Signals {
+                    push_backs: 2,
+                    empty_changes: 1,
+                    outlined_targets: 2,
+                    outline_reads: 4,
+                    staged_reruns: 0,
+                },
             }
         );
     }
@@ -1124,6 +1172,7 @@ mod tests {
             "cost_usd",
             "unpriced_tokens",
             "quality_met",
+            "signals",
             "ms",
         ] {
             assert!(!row[field].is_null(), "{field} missing: {row}");
@@ -1133,7 +1182,14 @@ mod tests {
             row["model_calls"],
             json!({"worker": 3, "gateway": 1, "review": 1})
         );
+        assert_eq!(
+            row["signals"],
+            json!({"push_backs": 1, "empty_changes": 0, "outlined_targets": 1,
+                "outline_reads": 2, "staged_reruns": 0})
+        );
         assert_eq!(card["scenarios"][0]["merged"], "1 of 1");
+        assert_eq!(card["scenarios"][0]["signals"], row["signals"]);
+        assert_eq!(card["signals"], row["signals"]);
         assert!(!card["task_stats"].is_null());
     }
 }
