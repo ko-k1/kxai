@@ -412,3 +412,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-18 | review | approve change P33, applied by hand | used: - | helped: - | misled: - | changed: P33
 - 2026-11-18 | review | approve change P34, applied by hand | used: - | helped: - | misled: - | changed: P34, live-check-delegation
 - 2026-11-18 | task | T-149 (I-030 S2): GUI task detail shows the complexity row via plan_rows; I-030 closed; GUI live sight UNVERIFIED (GPUI cannot open a window under Xvfb); pushed P33/P34 to #301 after it merged because the check only tested gh's exit code, recovered by rebasing onto master | used: plan-change, select-work, verify-change | helped: - | misled: - | changed: -
+- 2026-11-18 | task | proposed I-031 (more complexity factors, design slice first) after the user chose it over CLI allow_destructive parity; found I-030 left a stale model-router Limits line, folded into S1 | used: select-work | helped: - | misled: - | changed: -
