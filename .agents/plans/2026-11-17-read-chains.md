@@ -1,6 +1,6 @@
 # I-029 — superseded read results stop eating the token budget
 
-Status: in progress — 2026-11-17
+Status: complete — 2026-11-17
 
 ## Goal
 
@@ -22,6 +22,7 @@ Design: [worker agent](../../docs/agents/worker-agent.md#read-chains-and-re-sent
   `outline_lines`, `outline_lines_again`, and `outline_ranges`. The new
   13-read scenario merges at 134,565 tokens; without stubs it overflowed
   32,000 after 8 reads.
+- 2026-11-17 S3 (T-145): the design records the decision and the unknowns; I-029 closed on its exit criteria.
 
 ## Measurement
 
