@@ -14,6 +14,13 @@ change. Initiative and queue: [now.md](../../dev/now.md). Design:
   tokens an attempt is billed, re-sent tool results 4–25%. Design written
   with four options; recommended Option 1 (a target above 32 KiB is preloaded
   as an outline). Waiting on the user's choice.
+- 2026-11-17: the user accepted Option 1 as recommended.
+- 2026-11-17 S2 (T-136, #285): built in `worker::outline`; this measurement
+  rerun: A 332,021 → 60,533, B 402,444 → 169,740, C 616,786 → 87,892.
+- 2026-11-17 S3 (T-137): the benchmark's large-target scenario merges at
+  21,519 worker input tokens; preloaded whole it overflowed 32,000, or billed
+  99,122 in a 1,000,000 window. Exit criteria evidenced except the user's
+  feedback.
 
 ## Measurement
 
