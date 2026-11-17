@@ -18,10 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-136: I-027 S2 — a large target is preloaded as an outline
-- **Status**: in_progress | **Priority**: high | **Area**: agents/docs
-- **Desc**: build the accepted [design](../docs/agents/worker-agent.md#large-targets-and-the-token-budget-design): `assemble_context` preloads a context file above 32 KiB as its path, size, line count, and a numbered outline of its definitions (at most 16 KiB), or its first 200 lines when the outline has fewer than ten entries, with an instruction to read ranges with `read_file`; smaller files stay whole. The 1 MiB and 4 MiB bounds still count the full size. A resumed worker keeps its saved conversation.
-- **Acceptance**: unit tests seen failing first (a large target gets the outline, a small one stays whole, a keyword-less large file gets its first 200 lines, the outline cap); the full gate; Clippy on the newest stable.
+None.
 
 ## Backlog
 
@@ -30,6 +27,14 @@ None.
 ## Completed
 
 ### I-027 A large target's preload stops eating the token budget (open)
+
+#### T-136: I-027 S2 — a large target is preloaded as an outline
+- **Status**: ✅ done | **Priority**: high | **Area**: agents/docs
+- **Desc**: built the accepted [design](../docs/agents/worker-agent.md#large-targets-and-the-token-budget-design) in `worker::outline::preload`, called by `assemble_context`: a context file above 32 KiB is preloaded as its line count, size, and a numbered outline of its definitions (at most 16 KiB, then a cut line), or `read_file`'s default 200-line window when the outline has fewer than ten entries; smaller files stay whole. The 1 MiB and 4 MiB bounds still count the full size.
+- **Acceptance passed** (2026-11-17):
+  - Five `worker::outline` unit tests failed against an unimplemented stub, and `worker_context_preloads_a_large_target_as_an_outline_and_a_small_one_whole` failed against the old `assemble_context` (the big target was preloaded whole); all pass now, with the other 127 `koteli-agents` tests.
+  - S1's measurement rerun on the built code: A 332,021 → 60,533 tokens, B 402,444 → 169,740, C 616,786 → 87,892, D unchanged (below the threshold); every change still merged.
+  - `cargo +stable clippy -p koteli-agents --all-targets -- -D warnings` (rustc 1.100.0) clean; `gate.py`: `gate passed: 12 steps`.
 
 #### T-135: I-027 S1 — design: a large target's preload stops eating the token budget
 - **Status**: ✅ done | **Priority**: high | **Area**: agents/docs
