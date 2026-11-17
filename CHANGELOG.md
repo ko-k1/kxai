@@ -341,7 +341,7 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
-- **Complexity in the TUI task detail**: a `Complexity:` line under `Plan:` shows the task's
+- **Complexity in the TUI and GUI task details**: a `Complexity:` line under `Plan:` shows the task's
   score, the tier it selects, and the factors behind it (`0.08 fast: files 1 (+0.03), new work 1
   (+0.05)`), as `koteli-cli task status` does, or `-` for a task with no score.
 - **TUI sidebar**: `Ctrl+B` opens a sidebar right of the chat with a **Files** tab (an expandable

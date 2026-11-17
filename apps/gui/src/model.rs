@@ -11,7 +11,7 @@ use koteli_graph::{AgentGraph, GraphScope};
 use koteli_protocol::{
     AgentProfileEntry, ChatAgentEvent, ChatAgentStartParams, ChatConfirmationAction,
     ChatFailedTurn, ChatMessage, DaemonEndpoint, EventFrame, GraphNodeDetail, GraphSnapshotResult,
-    TaskSummary,
+    TaskPlan, TaskSummary,
 };
 use koteli_shared::context::ContextManifest;
 use koteli_shared::event::{AgentControlMode, Event};
@@ -1876,6 +1876,20 @@ pub fn split_text_blocks(text: &str) -> Vec<TextBlock> {
     blocks
 }
 
+/// The task detail's plan rows, as `koteli-cli task status` shows them: the
+/// plan, then the complexity score tier routing picks the model by (`-` for
+/// a plan with no score).
+pub fn plan_rows(plan: &TaskPlan) -> Vec<String> {
+    let complexity = plan
+        .complexity
+        .as_ref()
+        .map_or_else(|| "-".into(), |complexity| complexity.line());
+    vec![
+        format!("Plan: {}", plan.line()),
+        format!("Complexity: {complexity}"),
+    ]
+}
+
 pub fn truncate(value: &str, max: usize) -> String {
     let total_chars = value.chars().count();
     if total_chars <= max {
@@ -1889,10 +1903,36 @@ pub fn truncate(value: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use koteli_protocol::ChatFailure;
+    use koteli_protocol::{ChatFailure, TaskComplexity};
     use koteli_shared::error::LLMError;
 
     use super::*;
+
+    #[test]
+    fn plan_rows_show_the_complexity_score_its_tier_and_factors() {
+        let mut plan = TaskPlan {
+            mode: "single".into(),
+            runs_as: "worker".into(),
+            steps: vec![vec!["src/lib.rs".into()]],
+            reasons: vec!["one writable target".into()],
+            unresolved: Vec::new(),
+            complexity: Some(TaskComplexity {
+                score: "0.08".into(),
+                tier: "fast".into(),
+                factors: vec!["files 1 (+0.03)".into(), "new work 1 (+0.05)".into()],
+            }),
+        };
+
+        assert_eq!(
+            plan_rows(&plan),
+            [
+                "Plan: single (worker), 1 step: [src/lib.rs]; because: one writable target",
+                "Complexity: 0.08 fast: files 1 (+0.03), new work 1 (+0.05)",
+            ]
+        );
+        plan.complexity = None;
+        assert_eq!(plan_rows(&plan)[1], "Complexity: -");
+    }
 
     fn connected() -> GuiModel {
         GuiModel {

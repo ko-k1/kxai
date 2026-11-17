@@ -966,19 +966,26 @@ impl App {
                     .child(format!("Verification: {}", task.verification_label()))
                     .child(div().font_family(theme::MONO_FONT).child(task.id.clone())),
             )
-            // WHY: the system's decision, as `koteli-cli task status` shows
-            // it (ADR-0013, AO2).
+            // WHY: the system's decision and the complexity score tier
+            // routing picks the model by, as `koteli-cli task status` shows
+            // them (ADR-0013, AO2, model router).
             .when_some(task.plan.as_ref(), |detail, plan| {
                 detail.child(
                     div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
                         .px(px(20.))
                         .py(px(8.))
                         .border_b_1()
                         .border_color(theme::BORDER_SUBTLE)
                         .text_size(px(12.))
                         .text_color(theme::TEXT_SECONDARY)
-                        .truncate()
-                        .child(format!("Plan: {}", plan.line())),
+                        .children(
+                            koteli_gui::model::plan_rows(plan)
+                                .into_iter()
+                                .map(|row| div().truncate().child(row)),
+                        ),
                 )
             })
             // WHY: the system's evidence, as `koteli-cli task status` shows
