@@ -266,13 +266,17 @@ fallback (the first 200 lines).
 ### Unknowns
 
 - How often a small model edits a large target without reading the range
-  first. S3's scripted scenario cannot show it; a paid replay of task set 2
-  can, only if the user asks.
+  first. A paid replay of task set 2 on `ministral-3b-2512`
+  ([recorded run](../core/adaptive-orchestration.md#recorded-run-2026-11-17-task-set-2))
+  read outlined targets 39 times, in 9 of 18 runs, but no change merged, so
+  how often it edits without reading is still unknown.
 - Whether 200 lines is the right fallback for files whose definitions the
   keywords miss (deeply indented or keyword-less languages).
 - Whether a real model finds a definition past a cut outline. The outline
   says how many definitions it left out, but not which; S3's scripted
-  worker greps for it, a real one may not.
+  worker greps for it, a real one may not. The paid replay counts
+  `read_file` calls, not the lines they read, so it cannot say
+  (UNVERIFIED).
 
 ## Verified Behavior
 

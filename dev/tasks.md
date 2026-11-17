@@ -28,6 +28,11 @@ None.
 
 ### I-028 A paid task set 2 replay reads re-plans, staged work, push-backs, and outline reads
 
+#### T-141: I-028 S3 — record the 2026-11-17 run and answer its four questions
+- **Status**: ✅ done | **Priority**: high | **Area**: docs
+- **Desc**: record S2's run beside the 2026-11-14 one and answer what it can; the user chose this over a second paid run (2026-11-17, feedback at the checkpoint after S2 and S2b).
+- **Acceptance passed** (2026-11-17): [recorded run](../docs/core/adaptive-orchestration.md#recorded-run-2026-11-17-task-set-2): S6 stays Future (12 coordinators, at most 2 steps, 0 re-planned); staged work across a retry stays deferred, UNVERIFIED (no sub-task passed); I-025's push-back held 3 of 3, too few for a rate; outlined targets read 39 times in 9 of 18 runs, finding a definition past the cut UNVERIFIED. Worker and workflow Unknowns updated.
+
 #### T-140: I-028 S2b — benchmark runs keep their failed tasks' messages
 - **Status**: ✅ done | **Priority**: high | **Area**: application/docs
 - **Desc**: S2's run kept only each failed attempt's class (17 `agent`, 7 `budget`, 34 `provider`) and two runs made no model call, with no message to say why. The harness's journal keeps every `TaskFailed` message; the live runner prints them grouped by message with counts, per run in the scorecard, the profile's key and task ids masked. Also checks whether the benchmark's 32,000-token default window caused S2's failures. Offline, no paid call; the user chose this before any re-run.

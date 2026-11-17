@@ -375,6 +375,77 @@ What this run cannot answer:
   change as prose and no file, and the empty change was committed and
   reported as merged.
 
+### Recorded run (2026-11-17, task set 2)
+
+I-028 S2 replayed task set 2 after I-026 (an outage resumes a split task),
+I-027 (a target above 32 KiB is preloaded as an outline), and I-025 (an
+attempt that wrote no file is pushed back, then fails `files_written`), to
+read what the first run could not. Same profile `build` (mistral,
+`ministral-3b-2512`), 6 changes × 3 repeats, cap $1.00, deadline 1800 s a
+delegation; the warm-up took 45 s. The run printed this table, its signals
+total, and `task stats`, verbatim:
+
+```text
+| scenario | merged | modes | retries | re-plans | model calls | cost | signals p/e/o/r/s |
+|---|---|---|---|---|---|---|---|
+| split retry charged its children (2 files, 1 crate) | 0 of 3 | single | 0–0 | 0–0 | 0–26 | $0.000000–$0.016931 | 3/0/3/0/0 |
+| split retry on one worker (3 files, 3 crates) | 0 of 3 | single | 0–0 | 0–0 | 5–13 | $0.003221–$0.009738 | 0/0/6/3/0 |
+| route tasks by risk (3 files, 2 crates) | 0 of 3 | small-multi-agent | 0–0 | 0–0 | 13–19 | $0.005898–$0.010551 | 0/0/6/24/0 |
+| audit refused command values (3 files, 2 crates) | 0 of 3 | single | 0–0 | 0–0 | 0–27 | $0.000000–$0.019987 | 0/0/6/6/0 |
+| interrupted tasks keep timing (4 files, 1 crate) | 0 of 3 | single | 0–0 | 0–0 | 11–11 | $0.009237–$0.009932 | 0/0/3/6/0 |
+| shared config may only tighten (7 files, 4 crates) | 0 of 3 | single, small-multi-agent | 0–0 | 0–0 | 3–12 | $0.001396–$0.014507 | 0/0/3/0/0 |
+
+signals p/e/o/r/s: push-backs / attempts with no file written / targets shown as an outline / reads of them / sub-tasks run again after one staged a target: 3/0/27/39/0
+
+Tasks: 70 (46 top-level, 24 sub-tasks); 12 Cancelled, 58 Failed
+Modes: 34 single, 12 small-multi-agent
+Attempts: 71 (1 tasks retried); failed by class: 17 agent, 7 budget, 34 provider; failed checks: 1 Lint
+Split tasks: 12 coordinators, 24 steps (most 2), 12 coupled steps (most 6 targets), 0 re-planned (counted from sub-tasks)
+Failed after a sub-task passed: 0 of 12 parents; passed sub-tasks cost $0.0000
+Time: queued 1416.8s, agent 7258.8s (human wait 0.0s), workflow 8.9s; checks: Lint 8.2s, TypeCheck 0.6s
+Cost: $0.1471
+```
+
+`runs 18 of 18 · spent $0.147105 of $1.000000`, and the test passed. The 46
+top-level tasks are the 18 delegations plus their outage resumes. Provider
+failures fell from 51 of 64 attempts to 34 of 71 (48%), but only 1 task
+retried, so retries still did not finish, and nothing merged. Two runs
+(*audit refused command values* 1, *split retry charged its children* 3)
+made no model call and ended in 9 s and 12 s. Their cause was not kept:
+an attempt records only its failure class, and the run predates I-028 S2b,
+which keeps each failed task's message (masked) in the scorecard. So
+neither those two runs nor the 17 `agent` failures can be explained
+(UNVERIFIED). The user chose to record this run rather than pay for
+another (I-028 S3).
+
+The four questions I-028 asked of it:
+
+- **S6 stays Future.** The split plans agree with the first run: 12
+  coordinators, every one at most 2 steps, each with one coupled step of
+  up to 6 targets, and 0 re-planned. Two runs on these changes show no
+  chain of ordered steps; [S6](execution-runtime.md#delivery-slices) waits
+  for a task set whose changes do.
+- **Keeping a parent's staged sub-task work across a retry stays
+  deferred, with no numbers.** No sub-task passed (0 of 12 parents failed
+  after one did, and 0 sub-tasks ran again after one staged its target),
+  because every attempt failed first, on the provider or the agent. The
+  run cannot say how often it would save work (UNVERIFIED).
+- **I-025's push-back held on a real model, 3 times of 3.** 3 of 71
+  attempts answered with no file written and got the push-back; none of
+  them then failed `files_written`, and no empty change merged, where the
+  first run merged two. 3 is too few for a rate, and with nothing merged
+  it does not show that the files written were right.
+- **A real worker does read outlined targets, but whether it reaches a
+  definition past the cut is unknown.** 27 targets were preloaded as an
+  outline; the worker called `read_file` on them 39 times, in 9 of 18
+  runs. The signal counts calls, not which lines they read, and no change
+  merged, so it shows reading, not finding (UNVERIFIED). 7 attempts still
+  went over the 200,000-token task budget.
+
+What would answer the rest: a model and provider whose rate limit lets
+retries finish, with S2b's messages kept, so the `agent` failures can be
+read before blaming the model.
+
 ## Statistics over recorded tasks (design)
 
 **Accepted by the user 2026-11-11 (I-015, "approve all": the
@@ -1212,9 +1283,11 @@ one commit.
 - Which real tasks extend the offline benchmark set ([Evaluation](#evaluation)),
   and how it is run against real models: task set 1 runs against a real
   model, and task set 2 replays six past koteli changes
-  ([recorded run](#recorded-run-2026-11-14-task-set-2)). Open: a model and
+  ([recorded runs](#recorded-run-2026-11-14-task-set-2) on 2026-11-14 and
+  [2026-11-17](#recorded-run-2026-11-17-task-set-2)). Open: a model and
   provider whose rate limit lets split tasks and retries finish, so re-plans
-  and staged work can be read.
+  and staged work can be read; on Mistral's `ministral-3b-2512` 48% of
+  attempts still failed on the provider and only 1 task retried.
 
 ## Related documents
 
