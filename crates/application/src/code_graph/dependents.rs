@@ -88,7 +88,7 @@ impl CodeGraphService {
 
 /// Whether `target` names `path`: the file itself, a directory above it
 /// (`crates/core/`), or the whole workspace (`.` or empty).
-fn covers(target: &str, path: &str) -> bool {
+pub(super) fn covers(target: &str, path: &str) -> bool {
     let target = target.trim_start_matches("./");
     match target {
         "" | "." => true,
