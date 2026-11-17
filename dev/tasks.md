@@ -28,6 +28,16 @@ None.
 
 ### I-028 A paid task set 2 replay reads re-plans, staged work, push-backs, and outline reads
 
+#### T-140: I-028 S2b — benchmark runs keep their failed tasks' messages
+- **Status**: ✅ done | **Priority**: high | **Area**: application/docs
+- **Desc**: S2's run kept only each failed attempt's class (17 `agent`, 7 `budget`, 34 `provider`) and two runs made no model call, with no message to say why. The harness's journal keeps every `TaskFailed` message; the live runner prints them grouped by message with counts, per run in the scorecard, the profile's key and task ids masked. Also checks whether the benchmark's 32,000-token default window caused S2's failures. Offline, no paid call; the user chose this before any re-run.
+- **Acceptance passed** (2026-11-17):
+  - The 32,000-token hypothesis is refuted: the benchmark's factory default is `Some(32_000)`, but `[default]` in `~/.koteli/agents.toml` sets `context-window = 200000`, and `agent_profiles` gives every profile `entry.context_window.or(default_context_window)`, so S2's `build` workers had 200,000. S2's messages are not recoverable: an attempt records only its class, and `agent` covers every non-outage failure of the agent or its model (`runtime/timing.rs`).
+  - Seen failing first: `a_failure_line_masks_the_key_and_ids_and_stays_short`, `the_scorecard_groups_failures_by_message_most_first`, the scorecard's `failures` field, and `orchestration_benchmark` (a failed run kept no message).
+  - Now the offline run lists, e.g., `high-risk, human denies: Task error: Validation failed: ["CompletionGate: high-risk change at PARTIAL not approved: the human declined"] (fatal: true)`; 24 benchmark tests pass.
+  - `cargo +stable clippy -p koteli-application --all-targets -- -D warnings` (rustc 1.100.0) clean; `gate.py`: `gate passed: 12 steps`.
+  - UNVERIFIED: the messages of S2's 17 `agent` failures and its two runs with no model call; the next paid run prints them.
+
 #### T-139: I-028 S2 — a paid task set 2 replay on the `build` profile under a $1 cap
 - **Status**: ✅ done | **Priority**: high | **Area**: application/docs
 - **Desc**: replay task set 2 (6 changes × 3 repeats) with `orchestration_benchmark_live` on the user's choice, profile `build`, cap $1.00, deadline 1800 s a delegation; keep the command, scorecard, signals, and `task stats` verbatim.
