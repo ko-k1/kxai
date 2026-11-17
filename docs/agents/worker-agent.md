@@ -157,6 +157,23 @@ not model the extra reads a worker now makes) billed A 60,533 tokens
 (50,801; its file is `worker/context.rs`, which S2 lengthened); every
 scenario's change still merged. In B, re-sent tool results are now 59% of
 what remains, which is Option 2's question for S3.
+
+I-027 S3 added an offline scenario to the orchestration benchmark
+(`orchestration_benchmark`, *a large target is read by range and edited*):
+a 165 KB target of 1,500 functions, one line of which the worker must
+change, through the real factory, runtime, and workflow. Its 1,500
+definitions outrun the 16 KiB outline, which stops near the 470th, so the
+scripted worker looks the definition up with `grep_code`, reads 20 lines
+from there, edits, and answers: 4 worker calls, 21,519 input tokens, merged.
+Before S2, with the threshold raised so the file was preloaded whole, the
+same task failed before its first call (`Context overflow: 49648 tokens,
+limit 32000`); in a 1,000,000-token window it merged in 2 calls and 99,122
+input tokens. That is 78% fewer, inside the 62–92% preloaded share
+measured above. The test fails if the worker's calls bill more than the
+file whole (46,320 tokens), which the whole-file run does. With the preload
+cut, re-sent tool results in this scenario are small (one 20-line read), so
+Option 2 waits until a real run shows long read chains.
+
 A delegated task's tokens run out on a large target file, not on its change.
 In I-024 S3's
 [recorded run](../core/adaptive-orchestration.md#recorded-run-2026-11-14-task-set-2)
@@ -253,6 +270,9 @@ fallback (the first 200 lines).
   can, only if the user asks.
 - Whether 200 lines is the right fallback for files whose definitions the
   keywords miss (deeply indented or keyword-less languages).
+- Whether a real model finds a definition past a cut outline. The outline
+  says how many definitions it left out, but not which; S3's scripted
+  worker greps for it, a real one may not.
 
 ## Verified Behavior
 

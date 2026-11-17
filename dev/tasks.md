@@ -26,7 +26,15 @@ None.
 
 ## Completed
 
-### I-027 A large target's preload stops eating the token budget (open)
+### I-027 A large target's preload stops eating the token budget (closed 2026-11-17, feedback: closed by the user after S3)
+
+#### T-137: I-027 S3 — an offline large-target scenario, before and after
+- **Status**: ✅ done | **Priority**: high | **Area**: application/docs
+- **Desc**: a 13th `orchestration_benchmark` scenario, *a large target is read by range and edited*: a 165 KB generated target, a `Worker::ReadThenEdit` scripted worker (outline line or `grep_code`, then a 20-line `read_file`, then `edit_file`; shown the whole file, it edits at once), and a counter of the worker's billed input tokens that the test holds below the file whole.
+- **Acceptance passed** (2026-11-17):
+  - After: `merged | single | PARTIAL | 0 | 0 | 4/0/0 | $0.065577`; `the worker's calls billed 21519 input tokens; the file whole is 46320`.
+  - Before (threshold raised so the file was preloaded whole, not committed): `failed: Agent error: Spawn failed: backend think error: Context overflow: 49648 tokens, limit 32000`; with the window raised to 1,000,000 as well, `merged … 2/0/0 | $0.297891` and `99122 input tokens`, and the new assertion failed. 78% fewer, inside S1's 62–92% preloaded share.
+  - Found: the 16 KiB outline stops near the 470th of 1,500 definitions, so the worker had to grep for the one it edits (recorded under the design's unknowns).
 
 #### T-136: I-027 S2 — a large target is preloaded as an outline
 - **Status**: ✅ done | **Priority**: high | **Area**: agents/docs
