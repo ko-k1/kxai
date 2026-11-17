@@ -1132,6 +1132,59 @@ async fn worker_context_carries_the_code_map_after_the_files() {
 }
 
 #[tokio::test]
+async fn worker_context_preloads_a_large_target_as_an_outline_and_a_small_one_whole() {
+    let big: String = (0..400)
+        .map(|index| {
+            format!(
+                "pub fn function_{index}() {{\n    let body = \"{}\";\n}}\n",
+                "b".repeat(80)
+            )
+        })
+        .collect();
+    assert!(big.len() > 32 * 1024);
+    let small = "pub fn small() {}\n";
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/big.rs"), big.as_bytes())
+        .await
+        .unwrap();
+    repo.write_file(&PathBuf::from("src/small.rs"), small.as_bytes())
+        .await
+        .unwrap();
+    let mut task = task("src/big.rs");
+    task.context_refs.push(ContextRef {
+        kind: ContextKind::File,
+        id: "src/small.rs".into(),
+        scope: Scope::ReadWrite,
+    });
+
+    let backend = Arc::new(ScriptedBackend::new(vec![response("done", 1, vec![])]));
+    let input = worker_input(task, AgentId::new(), backend.clone(), repo);
+    let messages = first_turn_messages(input, backend).await;
+
+    let unwrapped = |at: usize| -> String {
+        let wrapped: serde_json::Value = serde_json::from_str(&messages[at].1).unwrap();
+        wrapped["koteli_untrusted_data"]["content"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let big_at = position_of(&messages, "repository_file:src/big.rs").expect("big target");
+    let preloaded = unwrapped(big_at);
+    assert!(
+        preloaded.starts_with(&format!(
+            "file: src/big.rs ({} lines, {} bytes:",
+            big.lines().count(),
+            big.len()
+        )),
+        "{preloaded}"
+    );
+    assert!(preloaded.contains("\n1: pub fn function_0() {\n4: pub fn function_1() {\n"));
+    assert!(!preloaded.contains("let body"), "the body is not preloaded");
+    let small_at = position_of(&messages, "repository_file:src/small.rs").expect("small target");
+    assert_eq!(unwrapped(small_at), format!("file: src/small.rs\n{small}"));
+}
+
+#[tokio::test]
 async fn worker_context_omits_a_code_map_that_would_overflow_it_without_failing() {
     const MIB: usize = 1024 * 1024;
 

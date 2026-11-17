@@ -16,6 +16,7 @@ mod context;
 mod dispute;
 mod events;
 mod factory;
+mod outline;
 mod prompt;
 mod spawn;
 mod steering;

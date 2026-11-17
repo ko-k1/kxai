@@ -24,6 +24,13 @@
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A delegated coding task on a large file no longer spends its token budget re-sending it**: a
+  worker was shown each target file whole, and every model turn re-sent it, so one 157 KB target
+  cost about 42,000 tokens a turn and used up the default 200,000-token budget in five turns. A
+  target above 32 KiB is now shown as a numbered outline of its definitions (or its first 200
+  lines when it has fewer than ten), and the worker reads the ranges it needs with `read_file`. On
+  a scripted seven-turn task on that file the attempt went from 332,021 tokens to 60,533
+  ([design](docs/agents/worker-agent.md#large-targets-and-the-token-budget-design)).
 - **The TUI no longer spins in a focus-report loop in ghostty**: each focus report made the TUI
   re-send `?1004h`, which ghostty answers with another focus report, and each round forced a
   full-screen repaint. In ghostty 1.3.1 that drew about 590 frames every 5 s with the TUI idle, past
