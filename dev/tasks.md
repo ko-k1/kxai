@@ -20,16 +20,23 @@ Task execution and history. Which capability to work on comes from
 
 ### I-031 The complexity score measures the design's missing factors (approved 2026-11-18)
 
-#### T-150: I-031 S1 — design how the complexity score measures lines changed, an architecture decision, a public-API break, and a coverage gap
-- **Status**: in_progress | **Priority**: medium | **Area**: docs
-- **Desc**: a design section on the model-router page: per missing factor, the evidence (what the factory knows before an attempt and what a rejected attempt's written files add), the options, rebalanced weights and their effect on tiers, the ≥0.8 human-review threshold, the unknowns, and a recommendation with the build slices it implies; the page's stale Limits line fixed.
-- **Acceptance**: doc checks pass; each code fact the design cites is checked against the code; the user accepts or changes the recommendation.
+#### T-151: I-031 S2 — the complexity score counts the public API at stake, with the rebalanced weights
+- **Status**: in_progress | **Priority**: medium | **Area**: core/application
+- **Desc**: `CodeGraphService::other_package_dependents` counts the indexed files outside a target's library package that name it (a directory target stands for its indexed files); `ComplexityInputs.public_api` carries it into a `public API` factor (125, full at 5 files), and the weights become files 175, dependents 150, coupling 100, security 125, persisted or build 75, areas 75, new work 50 ([design](../docs/operations/model-router.md#measuring-the-missing-factors-design)).
+- **Acceptance**: scoring and graph tests seen failing first; `cargo test` for `koteli-core` and `koteli-application`; the gate; `task status` on a scratch daemon shows a `public API` factor.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-031 The complexity score measures the design's missing factors (approved 2026-11-18)
+
+#### T-150: I-031 S1 — design how the complexity score measures lines changed, an architecture decision, a public-API break, and a coverage gap
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs
+- **Desc**: a design section on the model-router page: per missing factor, the evidence (what the factory knows before an attempt and what a rejected attempt's written files add), the options, rebalanced weights and their effect on tiers, the ≥0.8 human-review threshold, the unknowns, and a recommendation with the build slices it implies; the page's stale Limits line fixed.
+- **Acceptance passed** (2026-11-18): `check_markdown_links.py`, `check_docs.py`, and `check_agent_files.py` pass; each cited symbol was checked against the code (a wrong type name, `AgentFactory`, corrected to `ApplicationBehaviorFactory`) and the worked examples recomputed with the scorer's integer rounding (one value corrected). The user accepted the recommendation unchanged ("accept the recommendation, start the first build slice").
 
 ### I-030 The TUI and GUI show a task's complexity score (closed 2026-11-18, feedback: "approve P33 and P34, start S2" after S1, closed on its exit criteria)
 
