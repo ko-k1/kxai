@@ -47,9 +47,47 @@ use crate::agent::ReviewingPipeline;
 use crate::code_graph::CodeGraphService;
 use crate::daemon::TaskService;
 
-/// What a scripted worker writes: each target's new content, given the
-/// files it was shown and whether it was told why an earlier attempt failed.
-type Worker = fn(&[(String, String)], bool) -> Vec<(String, String)>;
+/// What a writing worker writes: each target's new content, given the files
+/// it was shown and whether it was told why an earlier attempt failed.
+type Write = fn(&[(String, String)], bool) -> Vec<(String, String)>;
+
+/// How a scripted worker changes its targets.
+#[derive(Clone, Copy)]
+enum Worker {
+    /// Writes each target's new content in one turn ([`Write`]).
+    Write(Write),
+    /// Edits one line of `path`, as a model does on a file it was shown only
+    /// in outline: finds the definition naming `find`, reads the lines from
+    /// there, and replaces `old` with `new`. Shown the whole file, it edits
+    /// at once.
+    ReadThenEdit {
+        path: &'static str,
+        find: &'static str,
+        old: &'static str,
+        new: &'static str,
+    },
+}
+
+/// The large target's definition count: about 165 KB, the size of the
+/// koteli files that spent a 200,000-token budget in I-024 S3's run.
+const LARGE_TARGET_FUNCTIONS: usize = 1500;
+const LARGE_TARGET: &str = "src/large.rs";
+const LARGE_TARGET_OLD: &str = "pub fn function_1200() -> u64 {";
+const LARGE_TARGET_NEW: &str = "pub fn function_1200() -> u64 { // checked";
+
+/// A Rust file of [`LARGE_TARGET_FUNCTIONS`] padded functions, leaked to
+/// serve as a `'static` seed.
+fn large_target() -> &'static str {
+    let content: String = (0..LARGE_TARGET_FUNCTIONS)
+        .map(|index| {
+            format!(
+                "pub fn function_{index}() -> u64 {{\n    let padding = \"{}\";\n    {index}\n}}\n",
+                "x".repeat(60)
+            )
+        })
+        .collect();
+    Box::leak(content.into_boxed_str())
+}
 
 const SESSION: &str = "src/auth/session.rs";
 const GOOD_TTL: &str = "pub const TTL: u64 = 3600;";
@@ -141,6 +179,8 @@ struct Row {
     /// What the scripted models billed for every call they answered, in
     /// millionths of a dollar.
     billed_micro_usd: u64,
+    /// The input tokens billed for the worker's calls.
+    worker_input_tokens: u64,
     millis: u128,
 }
 
@@ -204,7 +244,7 @@ fn scenarios() -> Vec<Scenario> {
             targets: &["src/util.rs"],
             criteria: &[],
             seed: &[("src/util.rs", "pub fn util() {}\n")],
-            worker: append,
+            worker: Worker::Write(append),
             human_allows: true,
             defect: None,
             quality: |files| files["src/util.rs"].contains("helper"),
@@ -225,7 +265,7 @@ fn scenarios() -> Vec<Scenario> {
                 ("src/x.rs", "pub fn x() {}\n"),
                 ("src/y.rs", "pub fn y() {}\n"),
             ],
-            worker: append,
+            worker: Worker::Write(append),
             human_allows: true,
             defect: None,
             quality: |files| files.values().all(|content| content.contains("helper")),
@@ -243,7 +283,7 @@ fn scenarios() -> Vec<Scenario> {
             targets: &[SESSION],
             criteria: &[SESSION_CRITERION],
             seed: &[(SESSION, "pub const TTL: u64 = 0;\n")],
-            worker: session_good,
+            worker: Worker::Write(session_good),
             human_allows: true,
             defect: Some((SESSION, DEFECT_TTL)),
             quality: ttl_is_an_hour,
@@ -261,7 +301,7 @@ fn scenarios() -> Vec<Scenario> {
             targets: &[SESSION],
             criteria: &[SESSION_CRITERION],
             seed: &[(SESSION, "pub const TTL: u64 = 0;\n")],
-            worker: session_fixed_after_feedback,
+            worker: Worker::Write(session_fixed_after_feedback),
             human_allows: true,
             defect: Some((SESSION, DEFECT_TTL)),
             quality: ttl_is_an_hour,
@@ -279,7 +319,7 @@ fn scenarios() -> Vec<Scenario> {
             targets: &[SESSION],
             criteria: &[SESSION_CRITERION],
             seed: &[(SESSION, "pub const TTL: u64 = 0;\n")],
-            worker: session_always_defective,
+            worker: Worker::Write(session_always_defective),
             human_allows: true,
             defect: Some((SESSION, DEFECT_TTL)),
             quality: |files| files[SESSION].contains("TTL: u64 = 0;"),
@@ -297,7 +337,7 @@ fn scenarios() -> Vec<Scenario> {
             targets: &[SESSION],
             criteria: &[SESSION_CRITERION],
             seed: &[(SESSION, "pub const TTL: u64 = 0;\n")],
-            worker: session_good,
+            worker: Worker::Write(session_good),
             human_allows: false,
             defect: Some((SESSION, DEFECT_TTL)),
             quality: |files| files[SESSION].contains("TTL: u64 = 0;"),
@@ -321,7 +361,7 @@ fn scenarios() -> Vec<Scenario> {
                 ),
                 ("src/b.rs", "pub fn old_name() -> u8 {\n    1\n}\n"),
             ],
-            worker: rename,
+            worker: Worker::Write(rename),
             human_allows: true,
             defect: None,
             quality: |files| {
@@ -351,7 +391,7 @@ fn scenarios() -> Vec<Scenario> {
                 ),
                 ("src/b.rs", "pub fn old_name() -> u8 {\n    1\n}\n"),
             ],
-            worker: rename,
+            worker: Worker::Write(rename),
             human_allows: true,
             defect: None,
             quality: |files| {
@@ -375,7 +415,7 @@ fn scenarios() -> Vec<Scenario> {
                 ("docs/a.md", "# A\n\nSee [the guide](b.md).\n"),
                 ("docs/b.md", "# B\n"),
             ],
-            worker: append,
+            worker: Worker::Write(append),
             human_allows: true,
             defect: None,
             quality: |files| files.values().all(|content| content.contains("helper")),
@@ -396,7 +436,7 @@ fn scenarios() -> Vec<Scenario> {
                 ("app/session.py", "def current():\n    return None\n"),
                 ("app/views.py", "from .session import current\n"),
             ],
-            worker: append,
+            worker: Worker::Write(append),
             human_allows: true,
             defect: None,
             quality: |files| files.values().all(|content| content.contains("helper")),
@@ -415,7 +455,7 @@ fn scenarios() -> Vec<Scenario> {
             criteria: &[],
             seed: &[("src/lib.rs", "pub fn value() -> u8 {\n    1\n}\n")],
             // WHY whatever it was shown: the risk comes from what it writes.
-            worker: |_, _| vec![(SESSION.to_owned(), format!("{GOOD_TTL}\n"))],
+            worker: Worker::Write(|_, _| vec![(SESSION.to_owned(), format!("{GOOD_TTL}\n"))]),
             human_allows: true,
             defect: Some((SESSION, DEFECT_TTL)),
             quality: ttl_is_an_hour,
@@ -433,7 +473,7 @@ fn scenarios() -> Vec<Scenario> {
             targets: &[CI],
             criteria: &["the tests run on every push"],
             seed: &[(CI, "on: pull_request\n")],
-            worker: ci_fixed_after_feedback,
+            worker: Worker::Write(ci_fixed_after_feedback),
             human_allows: true,
             defect: Some((CI, CI_DEFECT)),
             quality: |files| files[CI].contains(CI_GOOD),
@@ -445,6 +485,29 @@ fn scenarios() -> Vec<Scenario> {
                 // WHY none: the completion gate asks only about high risk.
                 questions: 0,
                 reviews: 2,
+            },
+        },
+        Scenario {
+            name: "a large target is read by range and edited",
+            targets: &[LARGE_TARGET],
+            criteria: &[],
+            seed: Box::leak(Box::new([(LARGE_TARGET, large_target())])),
+            worker: Worker::ReadThenEdit {
+                path: LARGE_TARGET,
+                find: "fn function_1200(",
+                old: LARGE_TARGET_OLD,
+                new: LARGE_TARGET_NEW,
+            },
+            human_allows: true,
+            defect: None,
+            quality: |files| files[LARGE_TARGET].contains(LARGE_TARGET_NEW),
+            expect: Expected {
+                merged: true,
+                mode: "single",
+                retries: 0,
+                replans: 0,
+                questions: 0,
+                reviews: 0,
             },
         },
     ]
@@ -461,6 +524,8 @@ struct ScriptedModels {
     gateway_calls: AtomicUsize,
     /// What every answer billed at [`prices`], in millionths of a dollar.
     billed_micro_usd: AtomicU64,
+    /// The input tokens billed for the worker's calls.
+    worker_input_tokens: AtomicU64,
 }
 
 impl ScriptedModels {
@@ -492,6 +557,9 @@ impl ScriptedModels {
                 .sum::<usize>();
         let input = sent.div_ceil(4) as u64;
         let output = answered.div_ceil(4).max(1) as u64;
+        if is_worker(conversation) {
+            self.worker_input_tokens.fetch_add(input, Ordering::SeqCst);
+        }
         response.usage = LlmUsage {
             status: LlmUsageStatus::Exact,
             input_tokens: Some(input),
@@ -557,6 +625,15 @@ impl ScriptedModels {
 
     fn work(&self, conversation: &Conversation) -> Response {
         self.worker_calls.fetch_add(1, Ordering::SeqCst);
+        let write = match self.worker {
+            Worker::Write(write) => write,
+            Worker::ReadThenEdit {
+                path,
+                find,
+                old,
+                new,
+            } => return self.read_then_edit(conversation, path, find, old, new),
+        };
         if conversation
             .messages
             .iter()
@@ -569,29 +646,8 @@ impl ScriptedModels {
             .messages
             .iter()
             .any(|message| message.source.as_deref() == Some("worker_retry_feedback"));
-        let files: Vec<(String, String)> = conversation
-            .messages
-            .iter()
-            .filter_map(|message| {
-                let path = message
-                    .source
-                    .as_deref()?
-                    .strip_prefix("repository_file:")?;
-                // WHY unwrap: untrusted context reaches a model wrapped as
-                // `{"koteli_untrusted_data": {"content": …}}`.
-                let text = serde_json::from_str::<serde_json::Value>(&message.content)
-                    .ok()
-                    .and_then(|value| {
-                        value["koteli_untrusted_data"]["content"]
-                            .as_str()
-                            .map(str::to_owned)
-                    })
-                    .unwrap_or_else(|| message.content.clone());
-                let content = text.split_once('\n').map_or("", |(_, rest)| rest);
-                Some((path.to_owned(), content.to_owned()))
-            })
-            .collect();
-        let calls = (self.worker)(&files, told)
+        let files = preloaded_files(conversation);
+        let calls = write(&files, told)
             .into_iter()
             .enumerate()
             .map(|(index, (path, content))| ToolCall {
@@ -602,6 +658,127 @@ impl ScriptedModels {
             .collect();
         Self::answer(String::new(), calls)
     }
+
+    /// One turn of [`Worker::ReadThenEdit`]: edit when `old` is in sight
+    /// (the whole file preloaded, or the range just read), else read from
+    /// the outline line that names `find`; after the edit, answer.
+    fn read_then_edit(
+        &self,
+        conversation: &Conversation,
+        path: &str,
+        find: &str,
+        old: &str,
+        new: &str,
+    ) -> Response {
+        let edit = || ToolCall {
+            id: "call_edit".into(),
+            name: "edit_file".into(),
+            args: json!({"path": path, "old_text": old, "new_text": new}),
+        };
+        let last_call = conversation
+            .messages
+            .iter()
+            .rev()
+            .find_map(|message| message.tool_calls.last());
+        let last_result = conversation
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.role == MessageRole::Tool)
+            .map_or("", |message| message.content.as_str());
+        match last_call.map(|call| call.name.as_str()) {
+            Some("edit_file") => Self::answer("done".into(), Vec::new()),
+            Some("grep_code") => {
+                let found = last_result.lines().find_map(|hit| {
+                    let (_, rest) = hit.split_once(&format!("{path}:"))?;
+                    let (number, text) = rest.split_once(": ")?;
+                    text.contains(find).then(|| number.parse::<u64>().ok())?
+                });
+                match found {
+                    Some(line) => Self::answer(String::new(), vec![read(path, line)]),
+                    None => Self::answer("grep found no definition".into(), Vec::new()),
+                }
+            }
+            Some("read_file") => {
+                if last_result.contains(old) {
+                    Self::answer(String::new(), vec![edit()])
+                } else {
+                    Self::answer("the line was not where the outline said".into(), Vec::new())
+                }
+            }
+            _ => {
+                self.worker_attempts.fetch_add(1, Ordering::SeqCst);
+                let files = preloaded_files(conversation);
+                let shown = files
+                    .iter()
+                    .find(|(shown, _)| shown == path)
+                    .map_or("", |(_, content)| content.as_str());
+                if shown.contains(old) {
+                    return Self::answer(String::new(), vec![edit()]);
+                }
+                match shown.lines().find_map(|entry| {
+                    let (number, text) = entry.split_once(": ")?;
+                    text.contains(find).then(|| number.parse::<u64>().ok())?
+                }) {
+                    Some(line) => Self::answer(String::new(), vec![read(path, line)]),
+                    // WHY grep: an outline cut at its limit does not name
+                    // every definition; a model looks the rest up.
+                    None => {
+                        let grep = ToolCall {
+                            id: "call_grep".into(),
+                            name: "grep_code".into(),
+                            args: json!({"pattern": find.replace('(', "\\("), "path_glob": path}),
+                        };
+                        Self::answer(String::new(), vec![grep])
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A `read_file` call for 20 lines of `path` from `line`.
+fn read(path: &str, line: u64) -> ToolCall {
+    ToolCall {
+        id: "call_read".into(),
+        name: "read_file".into(),
+        args: json!({"path": path, "offset": line, "limit": 20}),
+    }
+}
+
+/// Whether `conversation` is a worker's: only a worker can write files.
+fn is_worker(conversation: &Conversation) -> bool {
+    conversation
+        .tools
+        .iter()
+        .any(|tool| tool.name == "write_file")
+}
+
+/// The files a worker was shown up front, each as `(path, text after its
+/// header line)`.
+fn preloaded_files(conversation: &Conversation) -> Vec<(String, String)> {
+    conversation
+        .messages
+        .iter()
+        .filter_map(|message| {
+            let path = message
+                .source
+                .as_deref()?
+                .strip_prefix("repository_file:")?;
+            // WHY unwrap: untrusted context reaches a model wrapped as
+            // `{"koteli_untrusted_data": {"content": …}}`.
+            let text = serde_json::from_str::<serde_json::Value>(&message.content)
+                .ok()
+                .and_then(|value| {
+                    value["koteli_untrusted_data"]["content"]
+                        .as_str()
+                        .map(str::to_owned)
+                })
+                .unwrap_or_else(|| message.content.clone());
+            let content = text.split_once('\n').map_or("", |(_, rest)| rest);
+            Some((path.to_owned(), content.to_owned()))
+        })
+        .collect()
 }
 
 #[async_trait]
@@ -626,11 +803,7 @@ impl ScriptedModels {
                 "recommended_mode": "small-multi-agent", "missing_information": []});
             return Self::answer(answer.to_string(), Vec::new());
         }
-        if conversation
-            .tools
-            .iter()
-            .any(|tool| tool.name == "write_file")
-        {
+        if is_worker(conversation) {
             return self.work(conversation);
         }
         Self::answer("ok".into(), Vec::new())
@@ -757,6 +930,7 @@ async fn run(scenario: &Scenario) -> Row {
         reviews: AtomicUsize::new(0),
         gateway_calls: AtomicUsize::new(0),
         billed_micro_usd: AtomicU64::new(0),
+        worker_input_tokens: AtomicU64::new(0),
     });
     let run = harness(
         scenario,
@@ -799,6 +973,7 @@ async fn run(scenario: &Scenario) -> Row {
             .is_some_and(|(file, line)| run.files[file].contains(line)),
         cost: run.cost(&prices()),
         billed_micro_usd: models.billed_micro_usd.load(Ordering::SeqCst),
+        worker_input_tokens: models.worker_input_tokens.load(Ordering::SeqCst),
         millis: run.millis,
     }
 }
@@ -1259,6 +1434,27 @@ async fn orchestration_benchmark() {
             scenario.name
         );
         assert!(row.cost.micro_usd > 0, "{}: nothing priced", scenario.name);
+        if let Worker::ReadThenEdit { path, .. } = scenario.worker {
+            let (_, seed) = scenario
+                .seed
+                .iter()
+                .find(|(seeded, _)| *seeded == path)
+                .expect("the edited file is seeded");
+            let whole = seed.len().div_ceil(4) as u64;
+            println!(
+                "{}: the worker's calls billed {} input tokens; the file whole is {whole}",
+                scenario.name, row.worker_input_tokens
+            );
+            // WHY one whole file: shown whole and re-sent every turn, the
+            // file cost it on each of the worker's turns: 99,122 input tokens over two
+            // in a window large enough to hold it, and in 32,000 it overflowed (I-027 S3).
+            assert!(
+                row.worker_input_tokens < whole,
+                "{}: the worker spent {} input tokens, more than the file whole ({whole})",
+                scenario.name,
+                row.worker_input_tokens
+            );
+        }
     }
 }
 
