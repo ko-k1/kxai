@@ -20,6 +20,7 @@ Only what a competent contributor gets wrong — `cargo fmt` and Clippy own styl
 - The runtime is the single writer of runtime state; broadcast lag never drives core state.
 - Every spawned task has an owner, a cancellation path, and an observed join.
 - Channels are bounded unless a documented bound exists outside the channel; never hold a lock across network, subprocess, or unrelated awaited work.
+- Never lock a `std::sync::Mutex` twice in one statement, as a struct literal that calls `lock()` for two fields does: a guard made in an expression lives to the end of the statement, so the second lock deadlocks silently. Copy the data into a `let` first. Reason: an offline benchmark hung for an hour on exactly this.
 
 ## I/O and security
 

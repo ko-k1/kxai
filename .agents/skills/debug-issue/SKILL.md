@@ -10,6 +10,7 @@ A green suite proves only what its assertions check — not that the reported bu
 1. Reproduce: get the actual failure and keep the verbatim error or output.
    - Failing gate step → rerun that exact command. It blocks the change and any release until fixed.
    - Reported behavior → reproduce it on the real binaries; how to observe them: [runtime](../../reference/runtime.md).
+   - A provider error seen only live → find the request shape it refuses with [reproduce-provider-error](../reproduce-provider-error/SKILL.md), after the user approves the calls.
    - Cannot reproduce → stop and ask for the exact steps, environment, and output. Do not fix blind.
 2. Locate: check history first — `git log --oneline -i --grep="<area>"` shows whether this broke and was fixed before. Then read the code path and its doc, and test one hypothesis at a time against evidence (logs, `trace`, a minimal input) before editing.
 3. Pin: write a regression test that fails for the reported reason, not one that is red for some other reason.

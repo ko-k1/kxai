@@ -34,6 +34,7 @@ python -B -m unittest discover -s scripts/tests
 - `--workspace` = all packages; `--all-targets` = lib + bins + tests + benches + examples. `fmt --check` is read-only; fix with `cargo fmt --all`.
 - CI ([`rust.yml`](../../.github/workflows/rust.yml)) runs the same steps on Linux with `--locked` and `--exclude koteli-gui`.
 - Low memory: `$env:CARGO_BUILD_JOBS=1; $env:RUSTFLAGS='-C debuginfo=0'; cargo test --workspace` (bash: `CARGO_BUILD_JOBS=1 RUSTFLAGS='-C debuginfo=0' cargo test --workspace`).
+- Run the full gate and the `koteli-application` tests (they hold the orchestration benchmark) in the background under `timeout` (for example `timeout 3000`), never as a foreground command. Reason: a hung test held foreground commands for about an hour and ended the session twice; a timeout turns a hang into a failure that can be debugged.
 - `terminal_acceptance` is not part of the gate: [run-terminal-acceptance](../skills/run-terminal-acceptance/SKILL.md).
 
 ## Host notes
