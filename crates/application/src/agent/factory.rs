@@ -829,22 +829,26 @@ impl ApplicationBehaviorFactory {
             .iter()
             .map(|path| path.to_string_lossy().replace('\\', "/"))
             .collect();
-        let dependents = match &self.code_graph {
-            Some(graph) => graph
-                .file_dependents(&targets)
-                .await
-                .into_iter()
-                .map(|edge| edge.path)
-                .filter(|path| !targets.contains(path))
-                .collect::<BTreeSet<_>>()
-                .len(),
-            None => 0,
+        let (dependents, public_api) = match &self.code_graph {
+            Some(graph) => (
+                graph
+                    .file_dependents(&targets)
+                    .await
+                    .into_iter()
+                    .map(|edge| edge.path)
+                    .filter(|path| !targets.contains(path))
+                    .collect::<BTreeSet<_>>()
+                    .len(),
+                graph.other_package_dependents(&targets).await,
+            ),
+            None => (0, 0),
         };
         task_complexity::score(
             task,
             &ComplexityInputs {
                 dependents,
                 coupled_pairs,
+                public_api,
             },
         )
     }
@@ -3771,11 +3775,13 @@ fn helper() {}
             "the prompt stays the task profile's"
         );
 
-        // A security directory with dependents scores powerful.
+        // A security directory with dependents other packages use scores
+        // powerful.
         let broad = assessed(&["src/auth/"], "build");
         let heavy = ComplexityInputs {
             dependents: 10,
             coupled_pairs: 0,
+            public_api: 5,
         };
         planned(&factory, &broad, heavy);
         assert_eq!(
@@ -3791,6 +3797,7 @@ fn helper() {}
         let coupled = ComplexityInputs {
             dependents: 5,
             coupled_pairs: 3,
+            public_api: 0,
         };
         planned(&factory, &middle, coupled);
         assert_eq!(factory.tier(&middle), Some(ModelTier::Balanced));

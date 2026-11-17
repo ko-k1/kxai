@@ -18,12 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### I-031 The complexity score measures the design's missing factors (approved 2026-11-18)
-
-#### T-151: I-031 S2 — the complexity score counts the public API at stake, with the rebalanced weights
-- **Status**: in_progress | **Priority**: medium | **Area**: core/application
-- **Desc**: `CodeGraphService::other_package_dependents` counts the indexed files outside a target's library package that name it (a directory target stands for its indexed files); `ComplexityInputs.public_api` carries it into a `public API` factor (125, full at 5 files), and the weights become files 175, dependents 150, coupling 100, security 125, persisted or build 75, areas 75, new work 50 ([design](../docs/operations/model-router.md#measuring-the-missing-factors-design)).
-- **Acceptance**: scoring and graph tests seen failing first; `cargo test` for `koteli-core` and `koteli-application`; the gate; `task status` on a scratch daemon shows a `public API` factor.
+None.
 
 ## Backlog
 
@@ -32,6 +27,16 @@ None.
 ## Completed
 
 ### I-031 The complexity score measures the design's missing factors (approved 2026-11-18)
+
+#### T-151: I-031 S2 — the complexity score counts the public API at stake, with the rebalanced weights
+- **Status**: ✅ done | **Priority**: medium | **Area**: core/application
+- **Desc**: `IndexView::dependents_of` (koteli-semantic) returns each (dependent, named) pair for many files in one pass over the index's uses; `CodeGraphService::other_package_dependents` uses it to count the indexed files outside a target's library package that name it (a directory target stands for its indexed files); `ComplexityInputs.public_api` carries it into a `public API` factor (125, full at 5 files), and the weights become files 175, dependents 150, coupling 100, security 125, persisted or build 75, areas 75, new work 50 ([design](../docs/operations/model-router.md#measuring-the-missing-factors-design)).
+- **Acceptance passed** (2026-11-18):
+  - Seen failing first: `only_files_of_another_package_count_as_public_api_dependents` against a stub returning 0 (`left: 0`, `right: 1`); with the package filter broken to count every dependent it failed `left: 3`, `right: 1`, and `a_target_no_other_package_names_has_no_public_api_dependents` failed `left: 1`, `right: 0` for `crates/app/src/cli.rs` (a binary's module); the same two breaks on the final one-pass code failed both again. Nine of the eleven `task_complexity` tests failed against the old weights; `dependents_of_many_files_are_each_files_dependents_in_one_pass` matches `file_dependents` file by file.
+  - `cargo test -p koteli-core -p koteli-application`: 267 + 427 + 17 passed, 0 failed (one ignored); `cargo test -p koteli-semantic`: 49 passed. Full gate: 12 steps passed, GUI included.
+  - Live, a scratch daemon on the live-check stub over a `koteli-core` library and an `app` binary (no root `Cargo.toml`): `ask "TARGETS: crates/core/src/repo.rs"` merged and `task status` showed `Complexity | 0.11 fast: files 1 (+0.02), dependents 1 (+0.01), new work 1 (+0.05), public API 1 (+0.02)`, again on the final binaries; `TARGETS: crates/app/src/main.rs` showed `0.07 fast: files 1 (+0.02), new work 1 (+0.05)`, no public API.
+  - Not explained: that second task failed with "terminal stream with no output" after the plan and score; the stub log shows `worker writes []` (it found no `file: crates/app/src/main.rs` message). This change touches only scoring, not worker context, so it is taken as the stub's matching, but the cause was not traced.
+  - Not covered: a real workspace's `.` target timing (the one-pass query bounds it to one scan of the index); a root package at `src/lib.rs` in a workspace counts a binary member's dependents as its own package.
 
 #### T-150: I-031 S1 — design how the complexity score measures lines changed, an architecture decision, a public-API break, and a coverage gap
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs

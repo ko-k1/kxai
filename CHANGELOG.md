@@ -167,6 +167,14 @@
   `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
+- **The complexity score counts the public API at stake**: a new `public API` factor counts the
+  files of other packages that name one of a task's targets (a directory target stands for its
+  indexed files), so a small change other crates use scores higher. To make room, the weights
+  change: files 0.175, dependents 0.15, coupling 0.10, security 0.125, persisted or build 0.075,
+  areas 0.075, new work 0.05, public API 0.125. A task no new factor applies to scores slightly
+  lower (`0.07 fast: files 1 (+0.02), new work 1 (+0.05)` for one file), so a task just above 0.30
+  or 0.60 can move down a tier
+  ([design](docs/operations/model-router.md#measuring-the-missing-factors-design)).
 - **A worker that reads the same lines again no longer pays for them twice**: every `read_file`
   result stayed in a worker's conversation and was re-sent on each later turn, 62–82% of an
   attempt's tokens when a large target is read in ranges. A result whose lines a later read of the

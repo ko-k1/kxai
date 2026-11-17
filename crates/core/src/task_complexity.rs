@@ -4,8 +4,8 @@
 //! ([model router](../../../docs/operations/model-router.md#complexity-scoring)):
 //! weighted factors known before the change exists — how much the task may
 //! change, what depends on it, how its targets couple, what its risk
-//! factors put at stake, how many areas it spans, and whether it is new
-//! work. No model is involved, so the same task and structure always get
+//! factors put at stake, how many areas it spans, whether it is new work,
+//! and how many files of other packages use it. No model is involved, so the same task and structure always get
 //! the same score.
 
 use std::collections::BTreeSet;
@@ -51,6 +51,9 @@ pub struct ComplexityInputs {
     pub dependents: usize,
     /// Distinct target pairs found calling or naming each other.
     pub coupled_pairs: usize,
+    /// Files outside a target's package that name one: the public API at
+    /// stake.
+    pub public_api: usize,
 }
 
 /// What one factor measured and what it added.
@@ -110,14 +113,19 @@ const FULL_DEPENDENTS: usize = 10;
 const FULL_COUPLING: usize = 5;
 /// Areas beyond the first at which the cross-area factor is full.
 const FULL_EXTRA_AREAS: usize = 3;
+/// Files of other packages naming a target at which the public API factor
+/// is full.
+const FULL_PUBLIC_API: usize = 5;
 /// Kinds that change what exists rather than add to it.
 const MAINTENANCE_KINDS: &[&str] = &["docs", "fix", "review", "test"];
 
 /// Score `task` with the structure found around its targets.
 ///
-/// Weights, in thousandths: files 250, dependents 200, coupling 150,
-/// security 150, persisted or build 100, cross-area 100, new work 50.
-/// They sum to 1000, so a task at every cap scores 1.00.
+/// Weights, in thousandths: files 175, dependents 150, coupling 100,
+/// security 125, persisted or build 75, cross-area 75, new work 50, public
+/// API 125. They sum to 875; the design's coverage gap (75) and lines
+/// changed (50) bring them to 1000, so a task at every cap would score 1.00
+/// ([design](../../../docs/operations/model-router.md#measuring-the-missing-factors-design)).
 pub fn score(task: &Task, inputs: &ComplexityInputs) -> Complexity {
     let targets: Vec<String> = task
         .writable_paths()
@@ -146,29 +154,34 @@ pub fn score(task: &Task, inputs: &ComplexityInputs) -> Complexity {
 
     let files = if broad { FULL_FILES } else { targets.len() };
     let candidates = [
-        ("files", targets.len(), share(250, files, FULL_FILES)),
+        ("files", targets.len(), share(175, files, FULL_FILES)),
         (
             "dependents",
             inputs.dependents,
-            share(200, inputs.dependents, FULL_DEPENDENTS),
+            share(150, inputs.dependents, FULL_DEPENDENTS),
         ),
         (
             "coupling",
             inputs.coupled_pairs,
-            share(150, inputs.coupled_pairs, FULL_COUPLING),
+            share(100, inputs.coupled_pairs, FULL_COUPLING),
         ),
-        ("security", usize::from(security), flag(150, security)),
+        ("security", usize::from(security), flag(125, security)),
         (
             "persisted or build",
             usize::from(persisted_or_build),
-            flag(100, persisted_or_build),
+            flag(75, persisted_or_build),
         ),
         (
             "areas",
             areas,
-            share(100, areas.saturating_sub(1), FULL_EXTRA_AREAS),
+            share(75, areas.saturating_sub(1), FULL_EXTRA_AREAS),
         ),
         ("new work", usize::from(new_work), flag(50, new_work)),
+        (
+            "public API",
+            inputs.public_api,
+            share(125, inputs.public_api, FULL_PUBLIC_API),
+        ),
     ];
     let factors: Vec<ComplexityFactor> = candidates
         .into_iter()
@@ -265,6 +278,14 @@ mod tests {
         ComplexityInputs {
             dependents,
             coupled_pairs,
+            public_api: 0,
+        }
+    }
+
+    fn with_public_api(inputs: ComplexityInputs, public_api: usize) -> ComplexityInputs {
+        ComplexityInputs {
+            public_api,
+            ..inputs
         }
     }
 
@@ -280,9 +301,9 @@ mod tests {
     fn a_one_file_change_runs_on_the_fast_tier() {
         let complexity = score(&task("implement", &["src/a.rs"]), &inputs(0, 0));
 
-        assert_eq!(complexity.thousandths, 31 + 50);
+        assert_eq!(complexity.thousandths, 21 + 50);
         assert_eq!(complexity.tier, ModelTier::Fast);
-        assert_eq!(complexity.score(), "0.08");
+        assert_eq!(complexity.score(), "0.07");
         assert_eq!(names(&complexity), ["files", "new work"]);
     }
 
@@ -290,7 +311,7 @@ mod tests {
     fn a_fix_adds_no_new_work() {
         let complexity = score(&task("fix", &["src/a.rs"]), &inputs(0, 0));
 
-        assert_eq!(complexity.thousandths, 31);
+        assert_eq!(complexity.thousandths, 21);
         assert_eq!(names(&complexity), ["files"]);
     }
 
@@ -302,23 +323,72 @@ mod tests {
             "crates/shared/src/c.rs",
             "crates/shared/src/d.rs",
         ];
-        let complexity = score(&task("implement", &targets), &inputs(5, 3));
+        let complexity = score(
+            &task("implement", &targets),
+            &with_public_api(inputs(5, 3), 1),
+        );
 
-        // files 4/8, dependents 5/10, coupling 3/5, one extra area of 3.
-        assert_eq!(complexity.thousandths, 125 + 100 + 90 + 33 + 50);
+        // files 4/8, dependents 5/10, coupling 3/5, one extra area of 3,
+        // one file of another package naming a target.
+        assert_eq!(complexity.thousandths, 87 + 75 + 60 + 25 + 50 + 25);
         assert_eq!(complexity.tier, ModelTier::Balanced);
         assert_eq!(
             names(&complexity),
-            ["files", "dependents", "coupling", "areas", "new work"]
+            [
+                "files",
+                "dependents",
+                "coupling",
+                "areas",
+                "new work",
+                "public API"
+            ]
         );
     }
 
     #[test]
+    fn without_public_api_the_same_targets_run_fast() {
+        let targets = [
+            "crates/core/src/a.rs",
+            "crates/core/src/b.rs",
+            "crates/shared/src/c.rs",
+            "crates/shared/src/d.rs",
+        ];
+        let complexity = score(&task("implement", &targets), &inputs(5, 3));
+
+        assert_eq!(complexity.thousandths, 87 + 75 + 60 + 25 + 50);
+        assert_eq!(complexity.tier, ModelTier::Fast);
+        assert!(!names(&complexity).contains(&"public API"));
+    }
+
+    #[test]
+    fn files_other_packages_use_raise_a_small_change() {
+        // The design's worked example without its coverage gap (S3): two
+        // targets in one crate, 6 dependents, 1 coupled pair, named by 3
+        // files of other crates.
+        let targets = ["crates/core/src/a.rs", "crates/core/src/b.rs"];
+        let complexity = score(
+            &task("implement", &targets),
+            &with_public_api(inputs(6, 1), 3),
+        );
+
+        assert_eq!(complexity.thousandths, 43 + 90 + 20 + 50 + 75);
+        let public_api = complexity
+            .factors
+            .iter()
+            .find(|factor| factor.name == "public API")
+            .unwrap();
+        assert_eq!(public_api.to_string(), "public API 3 (+0.07)");
+    }
+
+    #[test]
     fn a_security_directory_with_dependents_runs_powerful() {
-        let complexity = score(&task("implement", &["src/auth/"]), &inputs(10, 0));
+        let complexity = score(
+            &task("implement", &["src/auth/"]),
+            &with_public_api(inputs(10, 0), 5),
+        );
 
         // A directory fills the files factor; the risk is security-sensitive.
-        assert_eq!(complexity.thousandths, 250 + 200 + 150 + 50);
+        assert_eq!(complexity.thousandths, 175 + 150 + 125 + 50 + 125);
         assert_eq!(complexity.tier, ModelTier::Powerful);
         assert_eq!(
             complexity.factors[0].measured, 1,
@@ -338,16 +408,19 @@ mod tests {
             .iter()
             .find(|factor| factor.name == "persisted or build")
             .map(|factor| factor.thousandths);
-        assert_eq!(added, Some(100));
+        assert_eq!(added, Some(75));
     }
 
     #[test]
     fn every_factor_stops_at_its_cap() {
         let targets: Vec<String> = (0..20).map(|n| format!("area{n}/f.rs")).collect();
         let targets: Vec<&str> = targets.iter().map(String::as_str).collect();
-        let complexity = score(&task("implement", &targets), &inputs(99, 99));
+        let complexity = score(
+            &task("implement", &targets),
+            &with_public_api(inputs(99, 99), 99),
+        );
 
-        assert_eq!(complexity.thousandths, 250 + 200 + 150 + 100 + 50);
+        assert_eq!(complexity.thousandths, 175 + 150 + 100 + 75 + 50 + 125);
     }
 
     #[test]
@@ -364,7 +437,7 @@ mod tests {
     fn a_factor_reads_as_its_measure_and_share() {
         let complexity = score(&task("fix", &["src/a.rs", "src/b.rs"]), &inputs(0, 0));
 
-        assert_eq!(complexity.factors[0].to_string(), "files 2 (+0.06)");
+        assert_eq!(complexity.factors[0].to_string(), "files 2 (+0.04)");
     }
 
     #[test]
