@@ -130,8 +130,155 @@ coverage-gap factors are not measured, since they need the finished change
 or judgment; dependents come from the index as it stands, so an index not
 built yet counts none; non-Rust dependents are not counted; the first
 attempt's coupling question runs before the score exists; there is no
-`Specialized` tier, no confidence- or spend-driven escalation, and the TUI
-and GUI do not show the score.
+`Specialized` tier, and no confidence- or spend-driven escalation. A
+design for the missing factors is
+[below](#measuring-the-missing-factors-design).
+
+## Measuring the missing factors (design)
+
+**Design, I-031 S1 (2026-11-18); not built.** How the score could measure
+the four factors [complexity scoring](#complexity-scoring) names but the
+code does not, and the design's "above 0.8, Powerful plus human review".
+The score stays deterministic: no model call decides a factor.
+
+### Evidence
+
+- **What the scorer sees.** `task_complexity::score`
+  (`crates/core/src/task_complexity.rs`) takes the `Task` and
+  `ComplexityInputs { dependents, coupled_pairs }`. `ApplicationBehaviorFactory::complexity`
+  (`crates/application/src/agent/factory.rs`) fills `dependents` from
+  `CodeGraphService::file_dependents`, the module graph's files that name a
+  target; the daemon's task planning (`crates/application/src/daemon/tasks.rs`)
+  scores too. Everything is known before the change exists.
+- **What the index knows.** `koteli_semantic::Symbol`
+  (`crates/semantic/src/symbols.rs`) records each definition's
+  `visibility` (`Public`, `PubCrate`, `Restricted`, `Private`), its line
+  range, and `is_test` (a `#[test]`-style function or anything in a
+  `#[cfg(test)]` module). `CodeIndex::crates` maps each crate's `src/`
+  directory to its name, so a dependent's crate is known.
+  `IndexView::references` returns every call site naming a symbol, with the
+  calling function (`Reference::caller`), and so whether test code calls it.
+  Matching is by name, not by resolved path.
+- **What a rejected attempt leaves.** At completion the workflow driver
+  holds each written file as a `FileChange` (`path`, `old_hash`,
+  `new_content`, `change_type`; `crates/shared/src/event.rs`).
+  `with_changed_risk` (`crates/infrastructure/src/workflow.rs`) already
+  re-assesses risk from those paths, and a rejection hands the raised risk
+  back (`WorkflowResult::ValidationFailed::raised_risk`), which the runtime
+  writes into the task (`raise_risk`, `crates/core/src/runtime/outcome.rs`).
+- **A retry is scored and routed again.** Each attempt compiles a plan
+  with its own score; `ApplicationBehaviorFactory::tier` reads the tier from that plan,
+  and `resolve_task_backend` routes the attempt by it. So a factor a
+  rejected attempt measured can move the retry to a stronger tier, as a
+  raised risk already does.
+- **What persists.** `TaskRecord` (`crates/core/src/execution/task_record.rs`)
+  stores the whole `Task`, so a new field on it is a persisted-format
+  change. The factors themselves travel as strings, in
+  `StoredComplexity::factors` and the wire's `TaskComplexity::factors`
+  (`crates/protocol/src/task.rs`), so a new factor name changes neither.
+- **The gate a human answers.** `completion_gate::needs_approval`
+  (`crates/core/src/completion_gate.rs`) asks a human before a high-risk
+  change below `VERIFIED` merges, and only then: asking on every change
+  "would train people to approve without reading".
+- **No recorded real scores.** Neither recorded task set run kept its
+  plans' scores ([adaptive orchestration](../core/adaptive-orchestration.md)),
+  so the weights' effect on real tiers cannot be replayed; the worked
+  examples below stand in.
+
+### Options
+
+| Factor | A: estimate before the change | B: measure a rejected attempt's change, for the retry | C: leave unmeasured |
+|---|---|---|---|
+| lines changed | lines in the target files: the size at stake, not the change (a one-line fix in a 2,000-line file scores as large) | lines added plus removed across the written files | first attempts never count it |
+| public API | files in another crate that name a target (the module-graph edges `dependents` already counts, filtered by `CodeIndex::crates`); finer: the targets' `Public` non-test items another crate names | a `Public` item the change removed, renamed, or re-signed (old and new content both parsed) | the design's main miss stays: a small change other crates depend on scores low |
+| coverage gap | target files with no `#[cfg(test)]` module of their own whose non-test functions no test code calls (`references`, by name) | written non-test files with no test file written beside them | no signal of untested work |
+| architecture decision | a target is a workspace manifest, `docs/adr/`, or a new crate root, or the kind is `plan`; each overlaps a factor already counted (build/release risk, areas, kind) | none: judgment, not a measurement | the design's factor is dropped; its signals are already counted |
+
+### Weights
+
+Adding factors means the weights shrink to keep the sum at 1.00. Proposed
+(thousandths, with each factor's full count):
+
+| Factor | Now | Proposed | Full at |
+|---|---|---|---|
+| files | 250 | 175 | 8 targets |
+| dependents | 200 | 150 | 10 files |
+| coupling | 150 | 100 | 5 pairs |
+| security | 150 | 125 | yes |
+| persisted or build | 100 | 75 | yes |
+| areas | 100 | 75 | 3 beyond the first |
+| new work | 50 | 50 | yes |
+| public API | — | 125 | 5 files in other crates |
+| coverage gap | — | 75 | 4 untested targets |
+| lines changed | — | 50 | 400 lines (retries only) |
+
+Worked examples (scores truncated to two decimals, as shown):
+
+- One file, new work (the I-030 live check): 0.08 now; 0.07 proposed, or
+  0.08 if nothing tests it. `fast` either way.
+- Two targets in one crate, 6 dependents, 1 coupled pair, new work, named
+  by 3 files in other crates, neither tested: 0.26 `fast` now; 0.31
+  `balanced` proposed (files 0.04, dependents 0.09, coupling 0.02, new
+  work 0.05, public API 0.07, coverage gap 0.03). Its retry after a
+  rejected 300-line change: 0.35.
+- One security-sensitive file, a fix: 0.18 now, 0.14 proposed: `fast`
+  either way, and the `high-risk` profile still wins over the tier.
+- A `.` target, new work: 0.30 `balanced` now. Proposed, a directory
+  counts the indexed files under it, so in an indexed workspace public API
+  and coverage gap fill: 0.42 `balanced`; with no index built, 0.22 `fast`.
+
+A task's score drops slightly where no new factor applies, so a task just
+above 0.30 or 0.60 today can move down a tier.
+
+### Above 0.80
+
+The design says "Powerful plus human review". Options: (1) `needs_approval`
+also asks when the score is 0.80 or more and the change is below
+`VERIFIED`, reusing the gate, its `approve:unverified-merge` grant, and the
+clients' existing prompt; (2) ask at 0.80 even when verified, which the
+gate's own reasoning argues against; (3) a fourth tier with its own
+profile, which is the `Specialized` question and out of scope. Reaching
+0.80 takes most factors at once (for example full files, dependents,
+coupling, security, public API, coverage gap, and new work), so the gate
+would ask rarely.
+
+### Recommendation
+
+- **public API: A**, at file granularity (files in other crates that name
+  a target). It uses the edges the factory already fetches, needs no new
+  index data, and is the factor whose absence lets a small change many
+  crates depend on route to `fast`.
+- **coverage gap: A.** Name matching over-reports coverage (a common name
+  like `new` called from any test counts), which errs toward a lower
+  score, the same direction as today.
+- **lines changed: B**, for retries only, and **public API: B** added to
+  the same hand-back (a removed or re-signed `Public` item counts as full).
+  The measure goes back beside `raised_risk` and is kept in the runtime's
+  memory with the plan log, not in `Task`, so no persisted format changes;
+  a daemon restart loses it, as the interrupted attempt is failed anyway.
+- **architecture decision: C.** Drop it from the design: every
+  deterministic proxy is already a factor.
+- **Above 0.80: option 1**, the gate asks for a change scoring 0.80 or
+  more below `VERIFIED`, and the report names the score as the reason.
+- **Weights:** as proposed above, constants in `task_complexity.rs`.
+
+Build slices this implies, each a test seen failing first and the factor
+seen in `koteli-cli task status` on a scratch daemon: (1) the weights and
+the public API factor; (2) the coverage gap factor; (3) the gate at 0.80;
+(4) the rejected attempt's lines changed and public API break for the
+retry.
+
+### Unknowns
+
+- How real tasks' tiers shift: no recorded run kept scores. The first
+  build slice's scratch daemon shows a few; a recorded run would show more.
+- Name-matching precision for coverage gap, and how often a common name
+  hides an untested file.
+- Non-Rust targets: neither the module graph nor the symbol index covers
+  them, so public API and coverage gap measure nothing there, as
+  dependents already do.
+- An index not built yet scores both new factors at zero, as it does
+  dependents today.
 
 ## Related documents
 
