@@ -47,6 +47,7 @@ Rows follow a task's order: choose, plan, implement, verify, review, close. Open
 | touching `docs/`, `dev/`, or `README.md` | rule [docs](.agents/rules/docs.md), skill [update-docs](.agents/skills/update-docs/SKILL.md) |
 | moving, renaming, or splitting code | skill [refactor-safely](.agents/skills/refactor-safely/SKILL.md) |
 | a bug, failing test, or failing gate step | skill [debug-issue](.agents/skills/debug-issue/SKILL.md) |
+| a provider error seen only live, before changing an adapter | skill [reproduce-provider-error](.agents/skills/reproduce-provider-error/SKILL.md) |
 | before calling any change done | skill [verify-change](.agents/skills/verify-change/SKILL.md) |
 | changed TUI terminal handling or daemon wiring | skill [run-terminal-acceptance](.agents/skills/run-terminal-acceptance/SKILL.md) |
 | changed routing, workers, the coordinator, or `run_coding_task` and need a live check | skill [live-check-delegation](.agents/skills/live-check-delegation/SKILL.md) |
