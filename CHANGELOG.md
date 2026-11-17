@@ -167,6 +167,11 @@
   `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
+- **The complexity score counts the targets no test covers**: a new `coverage gap` factor (0.075,
+  full at 4 files) counts the Rust target files that define a function, hold no test code of their
+  own, and none of whose functions test code calls by name (a directory target stands for its
+  indexed files), so untested work scores higher
+  ([design](docs/operations/model-router.md#measuring-the-missing-factors-design)).
 - **The complexity score counts the public API at stake**: a new `public API` factor counts the
   files of other packages that name one of a task's targets (a directory target stands for its
   indexed files), so a small change other crates use scores higher. To make room, the weights

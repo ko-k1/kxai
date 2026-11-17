@@ -829,7 +829,7 @@ impl ApplicationBehaviorFactory {
             .iter()
             .map(|path| path.to_string_lossy().replace('\\', "/"))
             .collect();
-        let (dependents, public_api) = match &self.code_graph {
+        let (dependents, public_api, untested) = match &self.code_graph {
             Some(graph) => (
                 graph
                     .file_dependents(&targets)
@@ -840,8 +840,9 @@ impl ApplicationBehaviorFactory {
                     .collect::<BTreeSet<_>>()
                     .len(),
                 graph.other_package_dependents(&targets).await,
+                graph.untested_targets(&targets).await,
             ),
-            None => (0, 0),
+            None => (0, 0, 0),
         };
         task_complexity::score(
             task,
@@ -849,6 +850,7 @@ impl ApplicationBehaviorFactory {
                 dependents,
                 coupled_pairs,
                 public_api,
+                untested,
             },
         )
     }
@@ -3782,6 +3784,7 @@ fn helper() {}
             dependents: 10,
             coupled_pairs: 0,
             public_api: 5,
+            untested: 0,
         };
         planned(&factory, &broad, heavy);
         assert_eq!(
@@ -3798,6 +3801,7 @@ fn helper() {}
             dependents: 5,
             coupled_pairs: 3,
             public_api: 0,
+            untested: 0,
         };
         planned(&factory, &middle, coupled);
         assert_eq!(factory.tier(&middle), Some(ModelTier::Balanced));

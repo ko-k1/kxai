@@ -5,7 +5,8 @@
 //! weighted factors known before the change exists — how much the task may
 //! change, what depends on it, how its targets couple, what its risk
 //! factors put at stake, how many areas it spans, whether it is new work,
-//! and how many files of other packages use it. No model is involved, so the same task and structure always get
+//! how many files of other packages use it, and how many of its targets no
+//! test covers. No model is involved, so the same task and structure always get
 //! the same score.
 
 use std::collections::BTreeSet;
@@ -54,6 +55,8 @@ pub struct ComplexityInputs {
     /// Files outside a target's package that name one: the public API at
     /// stake.
     pub public_api: usize,
+    /// Target files no test covers.
+    pub untested: usize,
 }
 
 /// What one factor measured and what it added.
@@ -116,6 +119,8 @@ const FULL_EXTRA_AREAS: usize = 3;
 /// Files of other packages naming a target at which the public API factor
 /// is full.
 const FULL_PUBLIC_API: usize = 5;
+/// Untested target files at which the coverage gap factor is full.
+const FULL_UNTESTED: usize = 4;
 /// Kinds that change what exists rather than add to it.
 const MAINTENANCE_KINDS: &[&str] = &["docs", "fix", "review", "test"];
 
@@ -123,8 +128,8 @@ const MAINTENANCE_KINDS: &[&str] = &["docs", "fix", "review", "test"];
 ///
 /// Weights, in thousandths: files 175, dependents 150, coupling 100,
 /// security 125, persisted or build 75, cross-area 75, new work 50, public
-/// API 125. They sum to 875; the design's coverage gap (75) and lines
-/// changed (50) bring them to 1000, so a task at every cap would score 1.00
+/// API 125, coverage gap 75. They sum to 950; the design's lines changed
+/// (50) brings them to 1000, so a task at every cap would score 1.00
 /// ([design](../../../docs/operations/model-router.md#measuring-the-missing-factors-design)).
 pub fn score(task: &Task, inputs: &ComplexityInputs) -> Complexity {
     let targets: Vec<String> = task
@@ -181,6 +186,11 @@ pub fn score(task: &Task, inputs: &ComplexityInputs) -> Complexity {
             "public API",
             inputs.public_api,
             share(125, inputs.public_api, FULL_PUBLIC_API),
+        ),
+        (
+            "coverage gap",
+            inputs.untested,
+            share(75, inputs.untested, FULL_UNTESTED),
         ),
     ];
     let factors: Vec<ComplexityFactor> = candidates
@@ -279,7 +289,12 @@ mod tests {
             dependents,
             coupled_pairs,
             public_api: 0,
+            untested: 0,
         }
+    }
+
+    fn with_untested(inputs: ComplexityInputs, untested: usize) -> ComplexityInputs {
+        ComplexityInputs { untested, ..inputs }
     }
 
     fn with_public_api(inputs: ComplexityInputs, public_api: usize) -> ComplexityInputs {
@@ -362,7 +377,7 @@ mod tests {
 
     #[test]
     fn files_other_packages_use_raise_a_small_change() {
-        // The design's worked example without its coverage gap (S3): two
+        // The design's worked example without its coverage gap: two
         // targets in one crate, 6 dependents, 1 coupled pair, named by 3
         // files of other crates.
         let targets = ["crates/core/src/a.rs", "crates/core/src/b.rs"];
@@ -378,6 +393,35 @@ mod tests {
             .find(|factor| factor.name == "public API")
             .unwrap();
         assert_eq!(public_api.to_string(), "public API 3 (+0.07)");
+    }
+
+    #[test]
+    fn untested_targets_lift_the_design_example_to_balanced() {
+        // The design's worked example: the same two targets, neither tested.
+        let targets = ["crates/core/src/a.rs", "crates/core/src/b.rs"];
+        let complexity = score(
+            &task("implement", &targets),
+            &with_untested(with_public_api(inputs(6, 1), 3), 2),
+        );
+
+        assert_eq!(complexity.thousandths, 43 + 90 + 20 + 50 + 75 + 37);
+        assert_eq!(complexity.score(), "0.31");
+        assert_eq!(complexity.tier, ModelTier::Balanced);
+        assert_eq!(
+            complexity
+                .factors
+                .last()
+                .map(ToString::to_string)
+                .as_deref(),
+            Some("coverage gap 2 (+0.03)")
+        );
+    }
+
+    #[test]
+    fn tested_targets_add_no_coverage_gap() {
+        let complexity = score(&task("implement", &["src/a.rs"]), &inputs(0, 0));
+
+        assert!(!names(&complexity).contains(&"coverage gap"));
     }
 
     #[test]
@@ -417,10 +461,10 @@ mod tests {
         let targets: Vec<&str> = targets.iter().map(String::as_str).collect();
         let complexity = score(
             &task("implement", &targets),
-            &with_public_api(inputs(99, 99), 99),
+            &with_untested(with_public_api(inputs(99, 99), 99), 99),
         );
 
-        assert_eq!(complexity.thousandths, 175 + 150 + 100 + 75 + 50 + 125);
+        assert_eq!(complexity.thousandths, 175 + 150 + 100 + 75 + 50 + 125 + 75);
     }
 
     #[test]

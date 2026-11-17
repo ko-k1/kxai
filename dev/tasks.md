@@ -28,6 +28,15 @@ None.
 
 ### I-031 The complexity score measures the design's missing factors (approved 2026-11-18)
 
+#### T-152: I-031 S3 — the complexity score counts the targets no test covers
+- **Status**: ✅ done | **Priority**: medium | **Area**: core/application
+- **Desc**: `CodeGraphService::untested_targets` counts the indexed Rust target files that define functions, hold no test code of their own, and none of whose functions test code calls by name (a directory target stands for its indexed files); `ComplexityInputs.untested` carries it into a `coverage gap` factor (75, full at 4 files) ([design](../docs/operations/model-router.md#measuring-the-missing-factors-design)).
+- **Acceptance passed** (2026-11-18):
+  - Seen failing first: `a_file_whose_functions_no_test_calls_is_untested` against a stub returning 0 (`left: 0`, `right: 1`). Each exclusion broken in turn failed both coverage tests: own test code ignored (`left: 3`, `right: 2`; `tests/it.rs` counted), calls from test code ignored (`left: 3`, `right: 2`), files with no function counted (`left: 4`, `right: 2`). `untested_targets_lift_the_design_example_to_balanced` and the cap test failed before the factor existed; `tested_targets_add_no_coverage_gap` failed with the factor forced on.
+  - `cargo test -p koteli-core -p koteli-application`: 269 + 429 + 17 passed, 0 failed (one ignored). Full gate: 12 steps passed, GUI included.
+  - Live, a scratch daemon on the live-check stub: `TARGETS: crates/core/src/repo.rs` (untested, used by another package) merged with `Complexity | 0.12 fast: files 1 (+0.02), dependents 1 (+0.01), new work 1 (+0.05), public API 1 (+0.02), coverage gap 1 (+0.01)`; `TARGETS: crates/core/src/tested.rs` (its own `#[cfg(test)]` module) merged with `0.07 fast: files 1 (+0.02), new work 1 (+0.05)`.
+  - Not covered: name-matching precision on a real workspace (a common name any test calls counts as covered, by design).
+
 #### T-151: I-031 S2 — the complexity score counts the public API at stake, with the rebalanced weights
 - **Status**: ✅ done | **Priority**: medium | **Area**: core/application
 - **Desc**: `IndexView::dependents_of` (koteli-semantic) returns each (dependent, named) pair for many files in one pass over the index's uses; `CodeGraphService::other_package_dependents` uses it to count the indexed files outside a target's library package that name it (a directory target stands for its indexed files); `ComplexityInputs.public_api` carries it into a `public API` factor (125, full at 5 files), and the weights become files 175, dependents 150, coupling 100, security 125, persisted or build 75, areas 75, new work 50 ([design](../docs/operations/model-router.md#measuring-the-missing-factors-design)).
