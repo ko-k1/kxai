@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-027 A large target's preload stops eating the token budget (open)
+### I-027 A large target's preload stops eating the token budget (closed 2026-11-17, feedback: closed by the user after S3)
 
 #### T-137: I-027 S3 — an offline large-target scenario, before and after
 - **Status**: ✅ done | **Priority**: high | **Area**: application/docs

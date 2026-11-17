@@ -1,6 +1,6 @@
 # I-027 — a large target's preload stops eating the token budget
 
-Status: in progress — 2026-11-17
+Status: complete — 2026-11-17
 
 ## Goal
 
