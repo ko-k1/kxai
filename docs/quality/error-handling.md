@@ -86,10 +86,13 @@ only.
 
 ## TUI and chat backpressure (Current)
 
-Chat event/stream channels are bounded: async producers await capacity, and
-providers that cannot await use `try_send_stream_delta` — a full 64-item
-stream is `ChatStreamSaturated`, a closed presentation receiver is ignored
-because the final provider/RPC response stays authoritative. Daemon
+Chat event/stream channels are bounded: async producers await capacity. The
+HTTP providers' SSE reader (`drive_sse_stream`) collects each event's deltas
+and awaits room for them, so a burst of events in one network read waits for
+the consumer instead of failing the call. A producer that cannot await uses
+`try_send_stream_delta`, where a full 64-item stream is `ChatStreamSaturated`.
+A closed presentation receiver is ignored because the final provider/RPC
+response stays authoritative. Daemon
 command/result and shell-input failures surface as visible connection/chat
 status; dropping an owner cancels or joins its work (detached tasks are not a
 recovery strategy). GUI events flow through the bounded active-client gateway

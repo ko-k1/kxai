@@ -24,6 +24,12 @@
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A model call no longer fails when its provider streams a burst**: an OpenAI-compatible,
+  Anthropic, or Gemini stream parsed every event of one network read without yielding and sent
+  each delta without waiting, so a gateway that buffered its stream and flushed more than 64
+  events at once failed the call with "chat stream consumer could not keep up", however fast the
+  consumer drained. On the Kilo gateway this ended 6 of 28 benchmark attempts. The stream reader now
+  waits for room in the delta channel; a closed receiver still never fails the call.
 - **A delegated coding task on a large file no longer spends its token budget re-sending it**: a
   worker was shown each target file whole, and every model turn re-sent it, so one 157 KB target
   cost about 42,000 tokens a turn and used up the default 200,000-token budget in five turns. A

@@ -28,6 +28,15 @@ None.
 
 ### I-028 A paid task set 2 replay reads re-plans, staged work, push-backs, and outline reads
 
+#### T-142: I-028 — a provider stream's burst no longer fails the model call
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure/docs
+- **Desc**: override (a defect blocking the Initiative, the user's choice 2026-11-17): on the Kilo gateway 6 of 28 attempts failed with `chat stream consumer could not keep up`. `drive_sse_stream` parsed every event of one network read without yielding and each accumulator sent with `try_send`, so a gateway that flushed more than 64 events at once failed the call however fast the consumer drained. The accumulators now collect each event's deltas, and the reader awaits room for them.
+- **Acceptance passed** (2026-11-17):
+  - Seen failing first: `a_burst_larger_than_the_delta_channel_streams_every_delta` (`message: "chat stream consumer could not keep up"`); `a_burst_to_a_closed_receiver_is_still_read_to_the_end` against a forwarder that waits forever on a closed receiver (`Elapsed(())`).
+  - Live, the same Kilo mini profile on the fixed build: 0 of 48 attempts failed on the stream, against 6 of 28 before; the run then hit Kilo's free-tier usage limit (16 × 429 `Free model usage limit reached`).
+  - `cargo +stable clippy -p koteli-infrastructure --all-targets -- -D warnings` (rustc 1.100.0) clean; `gate.py`: `gate passed: 12 steps`.
+  - Not covered: 2 × 400 `content items of type 'thinking' must be followed by content items of type 'text'` from the provider behind Kilo, a different defect, not investigated.
+
 #### T-141: I-028 S3 — record the 2026-11-17 run and answer its four questions
 - **Status**: ✅ done | **Priority**: high | **Area**: docs
 - **Desc**: record S2's run beside the 2026-11-14 one and answer what it can; the user chose this over a second paid run (2026-11-17, feedback at the checkpoint after S2 and S2b).

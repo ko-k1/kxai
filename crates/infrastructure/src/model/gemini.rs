@@ -293,7 +293,7 @@ impl GeminiParts {
     fn push(
         &mut self,
         part: serde_json::Value,
-        stream_tx: Option<&Sender<ChatStreamDelta>>,
+        mut deltas: Option<&mut Vec<ChatStreamDelta>>,
     ) -> Result<(), String> {
         if let Some(signature) = part["thoughtSignature"].as_str() {
             self.reasoning_signature = Some(signature.to_string());
@@ -301,15 +301,13 @@ impl GeminiParts {
         if let Some(text) = part["text"].as_str().filter(|text| !text.is_empty()) {
             if part["thought"].as_bool().unwrap_or(false) {
                 self.reasoning.push_str(text);
-                if let Some(tx) = stream_tx {
-                    koteli_core::chat::try_send_stream_delta(tx, ChatStreamDelta::reasoning(text))
-                        .map_err(|error| error.to_string())?;
+                if let Some(deltas) = deltas.as_mut() {
+                    deltas.push(ChatStreamDelta::reasoning(text));
                 }
             } else {
                 self.content.push_str(text);
-                if let Some(tx) = stream_tx {
-                    koteli_core::chat::try_send_stream_delta(tx, ChatStreamDelta::content(text))
-                        .map_err(|error| error.to_string())?;
+                if let Some(deltas) = deltas.as_mut() {
+                    deltas.push(ChatStreamDelta::content(text));
                 }
             }
         }
@@ -377,7 +375,7 @@ impl SseAccumulator for GeminiStreamAccumulator {
     fn apply(
         &mut self,
         data: &str,
-        stream_tx: &Sender<ChatStreamDelta>,
+        deltas: &mut Vec<ChatStreamDelta>,
     ) -> Result<StreamStep, StreamApplyError> {
         let response = serde_json::from_str::<GeminiResponse>(data).map_err(|error| {
             tracing::debug!(
@@ -394,7 +392,7 @@ impl SseAccumulator for GeminiStreamAccumulator {
             &mut self.parts,
             &mut self.usage,
             &mut self.terminal,
-            stream_tx,
+            deltas,
         )?;
         Ok(if self.terminal {
             StreamStep::Stop
@@ -413,7 +411,7 @@ fn apply_stream_response(
     parts: &mut GeminiParts,
     usage: &mut Option<GeminiUsageMetadata>,
     terminal: &mut bool,
-    stream_tx: &Sender<ChatStreamDelta>,
+    deltas: &mut Vec<ChatStreamDelta>,
 ) -> Result<(), StreamApplyError> {
     if let Some(error) = &response.error {
         return Err(StreamApplyError::Provider(error.clone()));
@@ -430,7 +428,7 @@ fn apply_stream_response(
             *terminal = true;
         }
         for part in candidate.content.parts {
-            parts.push(part, Some(stream_tx))?;
+            parts.push(part, Some(&mut *deltas))?;
         }
     }
     Ok(())

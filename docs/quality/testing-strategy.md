@@ -123,8 +123,8 @@ Session fixtures cover legacy bare index, unversioned/legacy messages, raw
 archives, version-1 envelopes, future-version rejection, malformed lines, and
 Windows transaction replay/cleanup with full migration assertions. Bounded
 chat tests produce + receive concurrently past `CHAT_EVENT_CHANNEL_CAPACITY`;
-parser tests assert `ChatStreamSaturated` on full synchronous streams and
-tolerance of closed receivers.
+stream tests assert that a burst larger than the delta channel reaches the
+consumer whole and that a closed receiver neither fails nor stalls the stream.
 
 Windows-only ignored `apps/tui/tests/terminal_acceptance.rs` drives the real
 binary through ConPTY (isolated daemon, a temporary project that doubles as
