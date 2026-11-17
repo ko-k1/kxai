@@ -329,6 +329,8 @@ struct LiveRow {
     unfinished: usize,
     quality: bool,
     signals: Signals,
+    /// The run's failed tasks' messages ([`failure_line`]).
+    failures: Vec<String>,
     millis: u128,
 }
 
@@ -407,6 +409,7 @@ fn live_row(
         unfinished: run.unfinished,
         quality,
         signals: run.signals,
+        failures: run.failures.clone(),
         millis: run.millis,
     }
 }
@@ -459,6 +462,20 @@ fn spreads(rows: &[LiveRow]) -> Vec<Spread> {
             }
         })
         .collect()
+}
+
+/// Every row's failure messages with how often each came, most first.
+fn failure_counts(rows: &[LiveRow]) -> Vec<(String, usize)> {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for message in rows.iter().flat_map(|row| &row.failures) {
+        match counts.iter_mut().find(|(seen, _)| seen == message) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((message.clone(), 1)),
+        }
+    }
+    // WHY stable: equal counts keep the order they first failed in.
+    counts.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    counts
 }
 
 /// `rows`' signals summed.
@@ -521,6 +538,7 @@ fn scorecard(
             "unpriced_tokens": row.cost.unpriced_tokens,
             "quality_met": row.quality,
             "signals": signals_json(row.signals),
+            "failures": row.failures,
             "ms": row.millis as u64,
         })).collect::<Vec<_>>(),
         "scenarios": spreads(rows).iter().map(|spread| json!({
@@ -534,6 +552,10 @@ fn scorecard(
             "signals": signals_json(spread.signals),
         })).collect::<Vec<_>>(),
         "signals": signals_json(total(rows.iter())),
+        "failures": failure_counts(rows)
+            .into_iter()
+            .map(|(message, count)| json!({"message": message, "count": count}))
+            .collect::<Vec<_>>(),
         "task_stats": stats,
     })
 }
@@ -599,6 +621,10 @@ fn print_spreads(rows: &[LiveRow], stats: &TaskStats) {
          as an outline / reads of them / sub-tasks run again after one staged a target: {}",
         total(rows.iter()).cell()
     );
+    println!("\nfailed tasks by message:");
+    for (message, count) in failure_counts(rows) {
+        println!("  {count} × {message}");
+    }
     println!("\ntask stats over every task the run made:");
     for line in stats.lines() {
         println!("  {line}");
@@ -1079,6 +1105,11 @@ mod tests {
             tasks: 1,
             unfinished: 0,
             quality: merged,
+            failures: if merged {
+                Vec::new()
+            } else {
+                vec!["Agent error: Spawn failed: backend think error: 400".into()]
+            },
             signals: Signals {
                 push_backs: 1,
                 empty_changes: usize::from(!merged),
@@ -1173,6 +1204,7 @@ mod tests {
             "unpriced_tokens",
             "quality_met",
             "signals",
+            "failures",
             "ms",
         ] {
             assert!(!row[field].is_null(), "{field} missing: {row}");
@@ -1190,6 +1222,37 @@ mod tests {
         assert_eq!(card["scenarios"][0]["merged"], "1 of 1");
         assert_eq!(card["scenarios"][0]["signals"], row["signals"]);
         assert_eq!(card["signals"], row["signals"]);
+        assert_eq!(row["failures"], json!([]));
+    }
+
+    #[test]
+    fn the_scorecard_groups_failures_by_message_most_first() {
+        let rows = [
+            row("one", false, "single", 10),
+            row("two", false, "single", 10),
+            LiveRow {
+                failures: vec!["provider: 429".into()],
+                ..row("two", false, "single", 10)
+            },
+        ];
+        assert_eq!(
+            failure_counts(&rows),
+            [
+                (
+                    "Agent error: Spawn failed: backend think error: 400".to_owned(),
+                    2
+                ),
+                ("provider: 429".to_owned(), 1),
+            ]
+        );
+        let card = scorecard("m", 1, &rows, false, &TaskStats::default());
+        assert_eq!(
+            card["failures"],
+            json!([
+                {"message": "Agent error: Spawn failed: backend think error: 400", "count": 2},
+                {"message": "provider: 429", "count": 1},
+            ])
+        );
         assert!(!card["task_stats"].is_null());
     }
 }

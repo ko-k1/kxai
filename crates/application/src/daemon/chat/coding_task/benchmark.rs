@@ -191,6 +191,7 @@ struct Row {
     /// The input tokens billed for the worker's calls.
     worker_input_tokens: u64,
     signals: Signals,
+    failures: Vec<String>,
     millis: u128,
 }
 
@@ -988,6 +989,9 @@ struct Run {
     resumes: usize,
     replans: usize,
     signals: Signals,
+    /// Every failed task's message, as [`failure_line`] writes it, in the
+    /// order the tasks failed.
+    failures: Vec<String>,
     /// Every attempt's usage under every top-level task.
     spent: Vec<AttemptUsage>,
     /// Tasks not in a final state when the delegation returned.
@@ -1062,6 +1066,7 @@ async fn run(scenario: &Scenario) -> Row {
         billed_micro_usd: models.billed_micro_usd.load(Ordering::SeqCst),
         worker_input_tokens: models.worker_input_tokens.load(Ordering::SeqCst),
         signals: run.signals,
+        failures: run.failures.clone(),
         millis: run.millis,
     }
 }
@@ -1359,6 +1364,13 @@ async fn delegate(workspace: Workspace, delegation: &Delegation, models: &Models
             outline_reads: journal.outline_reads.load(Ordering::SeqCst),
             staged_reruns: staged_reruns(&sub_tasks),
         },
+        failures: journal
+            .failures
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|message| failure_line(message, models.api_key.as_deref()))
+            .collect(),
         spent,
         unfinished,
         summaries,
@@ -1457,6 +1469,12 @@ fn print(rows: &[Row]) {
             row.signals.cell(),
             row.millis
         );
+    }
+    println!("\nfailed tasks by scenario:");
+    for row in rows.iter().filter(|row| !row.failures.is_empty()) {
+        for message in &row.failures {
+            println!("  {}: {message}", row.name);
+        }
     }
     let count = |test: fn(&Row) -> bool| rows.iter().filter(|row| test(row)).count();
     println!(
@@ -1587,6 +1605,17 @@ async fn orchestration_benchmark() {
             Worker::Write(_) => Signals::default(),
         };
         assert_eq!(row.signals, signals, "{}: the run's signals", scenario.name);
+        // WHY: a run that did not merge says why; a clean one has nothing to say.
+        if !row.merged {
+            assert!(
+                !row.failures.is_empty(),
+                "{}: a failed run keeps its failure: {row:?}",
+                scenario.name
+            );
+        }
+        if scenario.name == "one low-risk file" {
+            assert_eq!(row.failures, Vec::<String>::new(), "{}", scenario.name);
+        }
         if let Worker::ReadThenEdit { path, .. } = scenario.worker {
             let (_, seed) = scenario
                 .seed
@@ -1637,6 +1666,8 @@ struct CountingJournal {
     inner: InMemoryEventJournal,
     outlined: BTreeSet<String>,
     outline_reads: AtomicUsize,
+    /// Every `TaskFailed` message, in order.
+    failures: std::sync::Mutex<Vec<String>>,
 }
 
 impl CountingJournal {
@@ -1645,6 +1676,7 @@ impl CountingJournal {
             inner: InMemoryEventJournal::new(4096),
             outlined,
             outline_reads: AtomicUsize::new(0),
+            failures: std::sync::Mutex::default(),
         }
     }
 }
@@ -1659,6 +1691,9 @@ impl EventJournal for CountingJournal {
             && self.outlined.contains(path.trim_start_matches("./"))
         {
             self.outline_reads.fetch_add(1, Ordering::SeqCst);
+        }
+        if let Event::TaskFailed(_, error) = &record.event {
+            self.failures.lock().unwrap().push(error.to_string());
         }
         self.inner.append(record).await
     }
@@ -1682,6 +1717,76 @@ impl EventJournal for CountingJournal {
     async fn events_for_agent(&self, agent_id: AgentId) -> Vec<EventRecord> {
         self.inner.events_for_agent(agent_id).await
     }
+}
+
+/// Characters of a failure message the scorecard keeps.
+const FAILURE_LINE_CHARS: usize = 300;
+
+/// `message` on one line: `key` masked, ids as `<id>`, at most
+/// [`FAILURE_LINE_CHARS`] characters, so identical failures group.
+fn failure_line(message: &str, key: Option<&str>) -> String {
+    let mut text = message.to_owned();
+    if let Some(key) = key.filter(|key| !key.is_empty()) {
+        text = text.replace(key, "[key]");
+    }
+    let text = mask_ids(&text);
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= FAILURE_LINE_CHARS {
+        return line;
+    }
+    let mut short: String = line.chars().take(FAILURE_LINE_CHARS).collect();
+    short.push('…');
+    short
+}
+
+/// `text` with every UUID (`8-4-4-4-12` hex digits) as `<id>`.
+fn mask_ids(text: &str) -> String {
+    const GROUPS: [usize; 5] = [8, 4, 4, 4, 12];
+    let uuid_at = |rest: &str| -> Option<usize> {
+        let bytes = rest.as_bytes();
+        let mut at = 0;
+        for (index, len) in GROUPS.iter().enumerate() {
+            if index > 0 {
+                (bytes.get(at) == Some(&b'-')).then_some(())?;
+                at += 1;
+            }
+            let group = bytes.get(at..at + len)?;
+            group.iter().all(u8::is_ascii_hexdigit).then_some(())?;
+            at += len;
+        }
+        Some(at)
+    };
+    let mut masked = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        match uuid_at(rest) {
+            Some(len) => {
+                masked.push_str("<id>");
+                rest = &rest[len..];
+            }
+            None => {
+                masked.push(first);
+                rest = &rest[first.len_utf8()..];
+            }
+        }
+    }
+    masked
+}
+
+#[test]
+fn a_failure_line_masks_the_key_and_ids_and_stays_short() {
+    let line = failure_line(
+        "Task task-01a1e6f9-1b90-7503-8a7d-aadbb9fe72af failed:\n  backend think error: 401 \
+         for key sk-secret on agent 01a1e6f9-1bb6-7f52-84f5-6ef829445946",
+        Some("sk-secret"),
+    );
+    assert_eq!(
+        line,
+        "Task task-<id> failed: backend think error: 401 for key [key] on agent <id>"
+    );
+    let long = failure_line(&"x".repeat(1000), None);
+    assert_eq!(long.chars().count(), FAILURE_LINE_CHARS + 1);
+    assert!(long.ends_with('…'));
 }
 
 /// What the worker logs when it pushes back on an answer with no file.
