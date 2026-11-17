@@ -72,6 +72,7 @@ Skills follow the workflow, because that is how tasks arrive, and each one owns 
 | Implement | none — the rules for the touched paths | constraints on the code being written | the plan | a diff |
 | | `refactor-safely` | restructuring without a behavior change | approval for moves, tests that pin current behavior | green slices, one execution path each |
 | | `debug-issue` | diagnosis: reproduce, then root cause | a symptom where it was observed | a regression test, a fix, the symptom re-checked |
+| | `reproduce-provider-error` | a provider error seen only live: the request shape it refuses, called from `debug-issue` | the run's failure and signals, the user's approval for live calls | the refused and the nearest passing shape |
 | | `update-docs` | documentation that matches the code | the changed behavior, the document manifest | the owning page, index and glossary entries |
 | Verify | `verify-change` | evidence: each behavior shown where it happens | the plan's Tests table, the diff | the Definition of Done with evidence, and what is UNVERIFIED |
 | | `run-terminal-acceptance`, `live-check-delegation` | one real-binary check each, called from `verify-change` | built binaries | what the real system did |
