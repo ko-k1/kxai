@@ -15,59 +15,54 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-028
-- **Status**: approved
-- **Outcome**: one capped, paid replay of task set 2 on a model and provider whose rate limit lets split tasks and retries finish, and whose recorded numbers decide what four deferrals wait on: re-plans and staged work across a retry (S6 and keeping a parent's staged sub-task work), I-025's push-back rate, and whether a real worker reads past I-027's cut outline.
-- **Why now**: the open question on the [adaptive orchestration page](../docs/core/adaptive-orchestration.md#open-questions) ("a model and provider whose rate limit lets split tasks and retries finish") blocks two decisions, and the [recorded run](../docs/core/adaptive-orchestration.md#recorded-run-2026-11-14-task-set-2) could not answer it: 51 of 64 attempts failed on Mistral's 429s, 3 on the token budget. Both blockers I-026 and I-027 recorded are now removed: a split task an outage failed is resumed (I-026), and a large target no longer spends the budget on re-sends (I-027). The tie-breakers favor it over the other Partial rows: it enables several capabilities (one run feeds the S6 Design row, the staged-work decision, threshold tuning, and two quality questions), and its First Vertical Slice is clear.
-- **Source gaps**: [Evaluation (AO8)](gaps.md#adaptive-orchestration) (Partial: re-plan and staged-work numbers missing); [Commit proposal + merge](gaps.md#workflow-pipeline) (I-025's push-back on a real model); [Code worker agent](gaps.md#agent-hierarchy) (I-027's outline on a real model). Owning pages: [real-model benchmark](../docs/core/adaptive-orchestration.md#real-model-benchmark-design), [worker agent](../docs/agents/worker-agent.md#large-targets-and-the-token-budget-design).
+- **ID**: I-029
+- **Status**: proposed
+- **Outcome**: a worker that reads a large target in many ranges no longer goes over its token budget on re-sending those reads: the re-sent share measured on a real read chain, Option 2 of the [large-target design](../docs/agents/worker-agent.md#large-targets-and-the-token-budget-design) (a superseded `read_file` result becomes a one-line stub) accepted or declined on it, and built if accepted.
+- **Why now**: Option 2's recorded condition is met. I-027 deferred it "until a real run shows long read chains", and the 2026-11-17 Kilo run (`cohere/north-mini-code:free`, task set 2, after T-142) shows them: in *split retry charged its children* the worker read its one outlined target 13 times in 14 calls and went over the budget at 218,947 tokens, in all 3 repeats; 10 of the run's 12 budget failures followed 7 to 13 reads of outlined targets. Budget failures are what still keep [Evaluation (AO8)](gaps.md#adaptive-orchestration) (Partial) from its re-plan and staged-work numbers on a cheap model, since no attempt lives long enough to retry. The other Partial candidates are unchanged from I-028's skips (each needs a design first); Design and Not Yet Documented as I-028 recorded them, rechecked 2026-11-17 (since I-028 only the adaptive orchestration, error handling, architecture, and testing strategy pages changed, and S6 still waits: the Kilo run's splits were at most 2 steps).
+- **Source gaps**: [Evaluation (AO8)](gaps.md#adaptive-orchestration) (Partial, blocked by budget failures); [Code worker agent](gaps.md#agent-hierarchy) (Done; Option 2 refines it). Owning page: [worker agent](../docs/agents/worker-agent.md#large-targets-and-the-token-budget-design).
 - **Scope**:
-  - S1 (offline, no paid call): the task set 2 runner's scorecard also reports, per run, the push-backs given and the empty-change (`files_written`) failures, whether the worker read a line range of a target preloaded as an outline, and the sub-tasks a parent's retry or resume ran again after they had staged; each counted from the run's task records and events, tested on the offline runner.
-  - S2 (paid): replay task set 2 (6 changes × 3 repeats) on the profile and model the user picks, under the dollar cap the user sets; the scorecard and `task stats` kept verbatim.
-  - S3 (docs): record the run beside the 2026-11-14 one and answer each question it can: S6 stays Future or gets a design; keeping staged work across a retry gets a design or stays deferred, with the numbers; I-025's and I-027's real-model questions answered or marked UNVERIFIED with the reason.
-- **Non-goals**: building S6 or staged-work retention (a later Initiative, if S3's numbers ask for it); tuning thresholds; task set 1; changing the benchmark's changes or repeats.
-- **Decisions to make**: (the user) the profile, provider, and model for S2, and the dollar cap; whether S2 may run before S1 if the counts can be read by hand from `task status`.
-- **First Vertical Slice**: S1: the runner's scorecard shows the four new counts on an offline run.
-- **Dependencies**: a `~/.koteli` profile with a key and prices for the chosen model (the user's environment).
-- **Verification**: S1 by tests seen failing first, the offline runner's scorecard verbatim, the full gate, and Clippy on the newest stable. S2 by the run's command, scorecard, and `task stats`, verbatim. S3 by the docs checks.
-- **Feedback checkpoint**: after S2 (the run's numbers, before S3 draws conclusions).
-- **Exit criteria**: a recorded task set 2 run where split tasks and retries finished (provider failures not the majority of attempts); the docs answer each of the four questions or say why the run could not; feedback recorded.
-- **Deferred**: trends across runs; threshold tuning; Option 2 of I-027 (stubbing superseded tool results); I-024's other deferrals (the TUI and GUI complexity display, one shared `allow_destructive` resolution, Podman).
-- **Skipped candidates**:
-  - Design: S6 (ordered plan steps) waits on this Initiative's evidence; the others as I-017 recorded them, rechecked 2026-11-17 against I-027's: no page owning a Design row changed since.
-  - Not Yet Documented: domain resource limits and complex priority scoring, unchanged (no domain model to design against).
-  - Partial: recovering an interrupted rollback (no production path calls `Repository::rollback`: chat and workspace rollbacks only clear pending writes, so no rollback can be interrupted mid-install); merge-conflict resolution, outside edits, AO3 per-step roles, AO6 low-risk criteria, repository operations in a container, the rate-limit config key, and the journal's failed-append counter, unchanged from earlier Initiatives (each needs a design first, and none enables as much as this run).
+  - S1 (offline, measurement and recommendation): replay the read chain the live run showed, 13 `read_file` windows of one 157 KB outlined target in 14 turns, through the real worker and I-027's billing script; record per turn the billed tokens split into system and tools, outline, assistant, new and re-sent tool results, and what Option 2 would bill with overlapping and with disjoint ranges; write the numbers and a recommendation into the design page.
+  - S2 (if the user accepts Option 2): before each model turn, a `read_file` result whose range a later read or edit of the same file covers is sent as one line naming the file and range; a checkpoint saves it as sent; tests seen failing first; the offline benchmark gains a long-read-chain scenario whose billed tokens fall.
+  - S3 (docs): the design page records what was built and measured; the gaps rows follow.
+- **Non-goals**: Options 3 and 4 (charging cached input apart, growing the budget); changing the outline or its 32 KiB threshold; another live run (the user closed live testing 2026-11-17; a re-check on a real model is the user's call after S2).
+- **Decisions to make**: (the user) approve this Initiative; after S1, accept or decline Option 2.
+- **First Vertical Slice**: S1: the measured re-sent share of a 13-read chain, turn by turn, in the design page.
+- **Dependencies**: none; S1 and S2 are offline.
+- **Verification**: S1 by the measurement command and its output, verbatim. S2 by tests seen failing first, the offline benchmark's scenario before and after, the full gate, and Clippy on the newest stable. S3 by the docs checks.
+- **Feedback checkpoint**: after S1 (the numbers and the recommendation, before any code).
+- **Exit criteria**: Option 2 declined on S1's numbers, or built with a long read chain shown to bill less offline; feedback recorded.
+- **Deferred**: a real-model re-check (the user's call); the 2 × `400` "content items of type 'thinking' must be followed by content items of type 'text'" the Kilo run hit (a separate defect, not investigated); I-028's deferrals below.
+- **Skipped candidates**: as Why now records.
 
 ## Queue
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The offline task set 2 runner's scorecard shows push-backs, empty-change failures, outline follow-up reads, and re-run staged sub-tasks; tests seen failing first; gate passes. | T-138 | done |
-| S2 | A paid task set 2 run on the user's chosen model under their cap: the command, scorecard, and `task stats`, verbatim. | T-139 | done |
-| S2b | (user, after S2: investigate the failures offline first) Each benchmark run keeps its failed tasks' messages, the key and ids masked, and the live runner prints them grouped with counts and writes them to the scorecard; offline tests pin it; the 32,000-token hypothesis checked. | T-140 | done |
-| S3 | The run recorded on the adaptive orchestration page, and each of the four questions answered or marked UNVERIFIED with the reason. | T-141 | done |
+| S1 | A 13-read chain on a 157 KB outlined target, measured turn by turn with the re-sent share and Option 2's estimate, in the design page with a recommendation. | to create | pending |
+| S2 | (if accepted) A superseded `read_file` result is sent as a one-line stub; tests seen failing first; the long-read-chain benchmark scenario bills less; gate passes. | to create | pending |
+| S3 | The design page and gaps rows record what was built and measured. | to create | pending |
 
 ## Last closed
 
-I-027 (a delegated task on a large target file no longer spends its token
-budget re-sending it) closed 2026-11-17 on the user's word. S1 (T-135,
-#284) measured with the real worker on koteli's files that every target
-was preloaded whole and re-sent each turn, 62–92% of the billed tokens,
-against 4–25% for re-sent tool results; the user accepted the
-recommendation, an outline above 32 KiB
-([design](../docs/agents/worker-agent.md#large-targets-and-the-token-budget-design)).
-S2 (T-136, #285) built it in `worker::outline`: a target above 32 KiB is
-preloaded as a numbered outline of its definitions, or its first 200
-lines; S1's scenarios fell from 332,021 to 60,533 tokens and from 616,786
-to 87,892. S3 (T-137) added a 165 KB target to the offline orchestration
-benchmark: it merges at 21,519 worker input tokens, where preloaded whole
-it overflowed the 32,000-token window, or billed 99,122 in a larger one.
-Feedback: the user closed it after S3. Deferred: Option 2 (stubbing
-superseded tool results) until a real run shows long read chains; whether
-a real model reads before it edits, and finds a definition past a cut
-outline (a paid replay of task set 2); keeping passed steps' staged work
-across a resume; I-025's push-back rate on a real model; I-024's
-deferrals (trends across runs, threshold tuning, the TUI and GUI
-complexity display, one shared `allow_destructive` resolution, Podman).
+I-028 (a paid task set 2 replay reads re-plans, staged work, push-backs,
+and outline reads) closed 2026-11-17 on the user's word ("close current
+actual llm test"), with its exit criterion unmet: no retry finished on a
+real model. S1 (T-138, #288) added the four signals to the scorecard; S2
+(T-139, #289) ran it on Mistral, where the provider failed 34 of 71
+attempts; S2b (T-140, #290) kept the failed tasks' messages; S3 (T-141,
+#291) recorded the run and answered the four questions
+([recorded run](../docs/core/adaptive-orchestration.md#recorded-run-2026-11-17-task-set-2)).
+T-142 (#292) fixed a defect the Kilo gateway exposed: a burst of more than
+64 stream events failed the call (6 of 28 attempts). On Kilo's free
+`cohere/north-mini-code` after it, 0 of 18 runs merged: 16 of 48 attempts
+hit Kilo's free usage limit, 12 went over the token budget after long
+read chains, 2 got a provider `400`; push-backs held 2 of 2. The heavier
+`nvidia/nemotron-3.5-super-vl:free` run was stopped by the user.
+Deferred: re-plan and staged-work numbers (a model and provider that let
+retries finish); S6 and staged-work retention (no numbers); whether a
+real worker finds a definition past a cut outline; I-024's deferrals
+(trends across runs, threshold tuning, the TUI and GUI complexity
+display, one shared `allow_destructive` resolution, Podman).
 
 ## Overrides in force
 

@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-028 A paid task set 2 replay reads re-plans, staged work, push-backs, and outline reads
+### I-028 A paid task set 2 replay reads re-plans, staged work, push-backs, and outline reads (closed 2026-11-17, feedback: closed by the user after S3 and T-142, exit criterion unmet)
 
 #### T-142: I-028 — a provider stream's burst no longer fails the model call
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure/docs

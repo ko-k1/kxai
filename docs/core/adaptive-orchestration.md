@@ -446,6 +446,17 @@ What would answer the rest: a model and provider whose rate limit lets
 retries finish, with S2b's messages kept, so the `agent` failures can be
 read before blaming the model.
 
+The same day, on the Kilo gateway's free `cohere/north-mini-code` (6
+changes × 3 repeats, after the stream fix of T-142), 0 of 18 runs merged
+and none retried: 16 of 48 attempts hit Kilo's free usage limit (`429`),
+12 went over the token budget, 2 got a provider `400`. Push-backs held 2
+of 2. The budget failures followed long read chains: in *split retry
+charged its children* the worker read its one outlined target 13 times
+in 14 calls and stopped at 218,947 tokens, in each repeat; 10 of the 12
+followed 7 to 13 reads of outlined targets. That is the condition the
+[large-target design](../agents/worker-agent.md#large-targets-and-the-token-budget-design)
+set for its Option 2.
+
 ## Statistics over recorded tasks (design)
 
 **Accepted by the user 2026-11-11 (I-015, "approve all": the
