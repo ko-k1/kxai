@@ -26,7 +26,12 @@ None.
 
 ## Completed
 
-### I-029 Superseded read results stop eating the token budget
+### I-029 Superseded read results stop eating the token budget (closed 2026-11-17, feedback: "continue" after S2, closed on its exit criteria)
+
+#### T-145: I-029 S3 — the read-chain design records the decision and what stays unknown
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs
+- **Desc**: the design's decision line records the user's choice and what S2 built; new Unknowns say which pattern a real worker follows and whether stubs make it read again, both UNVERIFIED until a real run's `outline_lines_again` and ranges; I-027's past-the-cut unknown points to the ranges now recorded; Verified Behavior names the new tests. The gaps rows were updated by S2.
+- **Acceptance passed** (2026-11-17): `check_markdown_links.py` and `check_docs.py` pass.
 
 #### T-144: I-029 S2 — a superseded read result is sent as a stub; outlined reads keep their ranges
 - **Status**: ✅ done | **Priority**: high | **Area**: core/agents/application
