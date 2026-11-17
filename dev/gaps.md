@@ -1,7 +1,7 @@
 ---
 title: Implementation Gaps
 subtitle: What the docs describe vs. what actually exists
-last_updated: 2026-11-14
+last_updated: 2026-11-17
 ---
 
 # Implementation Gaps
@@ -44,7 +44,7 @@ Pages: [Agent Model](../docs/agents/agent-model.md)
 |-----------|--------|---------|
 | Root Coordinator agent | 🟡 Partial | `CoordinatorAgent` reconciles multi-file code-task children through `RuntimeHandle`; no generic root orchestration hierarchy exists. |
 | Domain Lead agent | ⚪ Design | `AgentRole::DomainLead` is a model value only; no domain ownership behavior exists. |
-| Code worker agent | 🟢 Done | `CodeWorkerAgent` executes validated file-scoped tasks, with any number of writable targets, through an injected `SamplingBackend`, uses the shared tool loop and a capability-scoped repository, and reports deterministic changes. No generic/mock worker alias remains. |
+| Code worker agent | 🟢 Done | `CodeWorkerAgent` executes validated file-scoped tasks, with any number of writable targets, through an injected `SamplingBackend`, uses the shared tool loop and a capability-scoped repository, and reports deterministic changes. A target above 32 KiB is preloaded as an outline of its definitions, not whole (I-027 S2; [design](../docs/agents/worker-agent.md#large-targets-and-the-token-budget-design)). No generic/mock worker alias remains. |
 | Reviewer / Planner / Tester agents | ⚪ Design | Reviewer and Planner role values exist, but no dedicated production behaviors do; Tester is not a role. |
 | Agent lifecycle FSM (9 states) | 🟡 Partial | `AgentState` names nine states and validates the moves between them in the core model, but runtime execution is governed by `TaskState` and does not drive the full agent FSM. `AgentState` is deprecated: `LifecycleState` (ADR-0014) supersedes it, and the runtime drives that one. |
 | Suspension mechanism | 🟡 Partial | A human can pause a code worker (`agent.steer` interrupt) and resume it; the wait is off the task deadline and bounded at 30 minutes. The runtime never suspends agents itself, and `Suspended` states stay unused. |

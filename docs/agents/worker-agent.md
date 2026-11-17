@@ -9,7 +9,7 @@ last_updated: 2026-09-29
 
 # Worker Agent
 
-Status: **Current — file-scoped worker/coordinator behavior; large targets proposed (design)** as of 2026-11-17.
+Status: **Current — file-scoped worker/coordinator behavior; large targets preloaded as an outline** as of 2026-11-17.
 
 ## Current Implementation
 
@@ -83,6 +83,9 @@ concrete adapters stay outside `koteli-agents`.
   tool catalog. Snapshot hashes remain available for optimistic write
   conflict checks without exposing file content to a write-only worker.
 - Eager context is bounded to 1 MiB per repository file and 4 MiB in total.
+  A file above 32 KiB is shown as an outline of its definitions with line
+  numbers, or its first 200 lines, and the worker reads the rest with
+  `read_file` ([design](#large-targets-and-the-token-budget-design)).
   The code map is at most 16 KiB, counts toward the total, and is replaced by
   a note rather than failing the task when the files already fill it.
   Repository tool reads/writes are limited to 1 MiB, search output to 200
@@ -139,6 +142,21 @@ children can progress even when runtime concurrency is one.
 ## Large targets and the token budget (design)
 
 **Accepted by the user 2026-11-17 (I-027 S1: Option 1 as recommended); built by I-027 S2.**
+Where Evidence describes the code, it describes it before S2. What runs now:
+`assemble_context` preloads a context file above 32 KiB through
+`worker::outline::preload`. The file's header reads `file: <path> (<lines>
+lines, <bytes> bytes: over the 32 KiB preloaded whole, so only an outline of
+its definitions follows, …; read the ranges you need with read_file offset and
+limit before you edit them)`, followed by `<line>: <text>` entries, at most
+16 KiB of them, then a line saying how many were cut. With fewer than ten
+entries the header says only the first 200 lines follow, and the body is
+`read_file`'s default window. The 1 MiB and 4 MiB bounds still count the full
+size. Rerunning S1's measurement on the built code (same script, so it does
+not model the extra reads a worker now makes) billed A 60,533 tokens
+(332,021 before), B 169,740 (402,444), C 87,892 (616,786), and D 51,155
+(50,801; its file is `worker/context.rs`, which S2 lengthened); every
+scenario's change still merged. In B, re-sent tool results are now 59% of
+what remains, which is Option 2's question for S3.
 A delegated task's tokens run out on a large target file, not on its change.
 In I-024 S3's
 [recorded run](../core/adaptive-orchestration.md#recorded-run-2026-11-14-task-set-2)
