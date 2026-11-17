@@ -219,7 +219,7 @@ missed critical errors, wrong mode selections, verification reliability,
 cost, completion time, communication volume, and how often work is retried
 or replanned.
 
-The first benchmark task set (AO8a) is offline: thirteen scripted scenarios
+The first benchmark task set (AO8a) is offline: fourteen scripted scenarios
 run end to end through the real chat delegation, policy, coordinator,
 runtime, workflow, independent review, completion gate, and re-plan —
 one low-risk file; two independent files; a high-risk change met,
@@ -234,10 +234,13 @@ change whose defect the review sends back and the retry fixes, merged with
 no human question; and a 165 KB target the worker sees only in outline, whose
 definition it looks up with `grep_code`, reads by range, and edits (I-027 S3:
 21,519 worker input tokens, where the whole file preloaded overflowed the
-32,000-token window and billed 99,122 in a larger one). Its scorecard reports outcome,
+32,000-token window and billed 99,122 in a larger one); and a worker that only
+describes its change, is pushed back once, fails `files_written`, and writes
+it on the retry (I-028 S1). Its scorecard reports outcome,
 mode, verification state,
 retries, re-plans, model calls by role, cost, human questions, quality
-met, missed critical errors (a planted defect that merged), and time, and
+met, missed critical errors (a planted defect that merged), the
+[signals](#benchmark-signals), and time, and
 the test fails on any row that differs from its expectation, on a missed
 critical error, or on a wrong mode. The scripted models report the tokens
 a provider would bill for what the system sent them (four characters a
@@ -270,9 +273,25 @@ Each task runs under `budget-usd` set to an equal share of the cap, and no
 scenario starts once the cap is spent. The run prints:
 
 - a row per run: outcome, mode, verification, retries, re-plans, model
-  calls by role (from the task records), cost, quality, and time;
-- each scenario's spread: merged *n of N*, the modes seen, and ranges;
-- `task stats` over every task the run made.
+  calls by role (from the task records), cost, quality, the
+  [signals](#benchmark-signals), and time;
+- each scenario's spread: merged *n of N*, the modes seen, ranges, and the
+  signals summed;
+- the signals summed over the run, and `task stats` over every task it made.
+
+### Benchmark signals
+
+Five counts per delegation, shown as `p/e/o/r/s` in the tables and by name
+in the JSON scorecard, answer what a paid run is for (I-028 S1). The offline
+test asserts each exactly for the scenario that produces it.
+
+| Signal | Counted from | Answers |
+|---|---|---|
+| `push_backs` | the worker's push-back log line, while the run's thread counts it | how often a model answers with no file written ([push-back](workflow.md#an-attempt-that-wrote-no-file-design)) |
+| `empty_changes` | attempts whose `files_written` check failed, from the task records | how often it ignores the push-back |
+| `outlined_targets` | targets larger than 32 KiB when the delegation starts | which targets the worker saw only in [outline](../agents/worker-agent.md#large-targets-and-the-token-budget-design) |
+| `outline_reads` | `read_file` calls on those targets, from the journal | whether it reads past the outline |
+| `staged_reruns` | sub-tasks, in creation order, that write a target an earlier `Merged` (staged) sub-task wrote | work a parent's retry, an outage resume, or a re-plan ran again |
 
 The scorecard names the profile, provider, and model, never the key. The
 test asserts only what holds whatever the model answers: every task ended,

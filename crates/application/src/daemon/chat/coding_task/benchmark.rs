@@ -11,7 +11,7 @@
 //! context the system builds. Print the scorecard with
 //! `cargo test -p koteli-application orchestration_benchmark -- --nocapture`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -20,7 +20,9 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use koteli_core::agent::AgentProfile;
 use koteli_core::chat::{ChatEvent, ConfirmationAction};
-use koteli_core::event::EventBus;
+use koteli_core::event::{
+    EventBus, EventCursor, EventJournal, EventJournalError, EventReplay, InMemoryEventJournal,
+};
 use koteli_core::message::WaitClock;
 use koteli_core::model::{Conversation, MessageRole, Response, SamplingBackend, ToolCall};
 use koteli_core::repository::Repository;
@@ -31,12 +33,15 @@ use koteli_core::usage::{AttemptUsage, Cost, ModelPrice, PriceTable};
 use koteli_core::validation::{
     ChangeCheck, ValidationPipeline, ValidationReport, ValidationResult, WorkspaceView,
 };
+use koteli_core::workflow::FILES_WRITTEN_CHECK;
 use koteli_infrastructure::repository::InMemoryRepository;
 use koteli_infrastructure::validation::BaselineValidationPipeline;
 use koteli_infrastructure::workflow::TransactionalWorkflowDriver;
-use koteli_protocol::TaskSummary;
+use koteli_protocol::{TaskStats, TaskSummary};
 use koteli_shared::context::{LlmUsage, LlmUsageStatus};
 use koteli_shared::error::{LLMError, SystemError};
+use koteli_shared::event::{Event, EventRecord};
+use koteli_shared::id::{AgentId, TaskId};
 use serde_json::json;
 use tokio::sync::{RwLock, mpsc};
 
@@ -56,6 +61,10 @@ type Write = fn(&[(String, String)], bool) -> Vec<(String, String)>;
 enum Worker {
     /// Writes each target's new content in one turn ([`Write`]).
     Write(Write),
+    /// Describes its change in prose and writes no file, push-back or not,
+    /// until a retry tells it why the attempt failed; then writes as
+    /// [`Worker::Write`] does.
+    ProseUntilTold(Write),
     /// Edits one line of `path`, as a model does on a file it was shown only
     /// in outline: finds the definition naming `find`, reads the lines from
     /// there, and replaces `old` with `new`. Shown the whole file, it edits
@@ -181,6 +190,7 @@ struct Row {
     billed_micro_usd: u64,
     /// The input tokens billed for the worker's calls.
     worker_input_tokens: u64,
+    signals: Signals,
     millis: u128,
 }
 
@@ -510,7 +520,67 @@ fn scenarios() -> Vec<Scenario> {
                 reviews: 0,
             },
         },
+        Scenario {
+            name: "a worker that only describes its change is pushed back, then retried",
+            targets: &["src/prose.rs"],
+            criteria: &[],
+            seed: &[("src/prose.rs", "pub fn prose() {}\n")],
+            worker: Worker::ProseUntilTold(append),
+            human_allows: true,
+            defect: None,
+            quality: |files| files["src/prose.rs"].contains("helper"),
+            expect: Expected {
+                merged: true,
+                mode: "single",
+                retries: 1,
+                replans: 0,
+                questions: 0,
+                reviews: 0,
+            },
+        },
     ]
+}
+
+/// What a run's workers did that the questions of a paid run need (I-028
+/// S1), counted the same way offline and live.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Signals {
+    /// Times a worker that answered with no file written was told so once.
+    push_backs: usize,
+    /// Attempts that failed `files_written`: they ended with no file.
+    empty_changes: usize,
+    /// Targets too large to preload whole, so shown as an outline.
+    outlined_targets: usize,
+    /// `read_file` calls on those targets.
+    outline_reads: usize,
+    /// Sub-tasks that wrote a target an earlier sub-task had staged: work a
+    /// parent's retry or an outage resume ran again.
+    staged_reruns: usize,
+}
+
+impl Signals {
+    /// The tables' `p/e/o/r/s` cell: push-backs, empty changes, outlined
+    /// targets, reads of them, re-run staged sub-tasks.
+    fn cell(self) -> String {
+        format!(
+            "{}/{}/{}/{}/{}",
+            self.push_backs,
+            self.empty_changes,
+            self.outlined_targets,
+            self.outline_reads,
+            self.staged_reruns
+        )
+    }
+
+    fn plus(self, other: Self) -> Self {
+        Self {
+            push_backs: self.push_backs + other.push_backs,
+            empty_changes: self.empty_changes + other.empty_changes,
+            outlined_targets: self.outlined_targets + other.outlined_targets,
+            outline_reads: self.outline_reads + other.outline_reads,
+            staged_reruns: self.staged_reruns + other.staged_reruns,
+        }
+    }
 }
 
 /// Plays the worker, the reviewer, and the policy gateway for one
@@ -625,8 +695,9 @@ impl ScriptedModels {
 
     fn work(&self, conversation: &Conversation) -> Response {
         self.worker_calls.fetch_add(1, Ordering::SeqCst);
-        let write = match self.worker {
-            Worker::Write(write) => write,
+        let (write, prose_until_told) = match self.worker {
+            Worker::Write(write) => (write, false),
+            Worker::ProseUntilTold(write) => (write, true),
             Worker::ReadThenEdit {
                 path,
                 find,
@@ -641,11 +712,26 @@ impl ScriptedModels {
         {
             return Self::answer("done".into(), Vec::new());
         }
-        self.worker_attempts.fetch_add(1, Ordering::SeqCst);
         let told = conversation
             .messages
             .iter()
             .any(|message| message.source.as_deref() == Some("worker_retry_feedback"));
+        if prose_until_told && !told {
+            // WHY only the first call: the push-back is the same attempt's
+            // next call, not a new attempt.
+            if !conversation
+                .messages
+                .iter()
+                .any(|message| message.role == MessageRole::Assistant)
+            {
+                self.worker_attempts.fetch_add(1, Ordering::SeqCst);
+            }
+            return Self::answer(
+                "I would append a helper function to the file.".into(),
+                Vec::new(),
+            );
+        }
+        self.worker_attempts.fetch_add(1, Ordering::SeqCst);
         let files = preloaded_files(conversation);
         let calls = write(&files, told)
             .into_iter()
@@ -901,6 +987,7 @@ struct Run {
     /// outage, each a fresh task that resumes the one before.
     resumes: usize,
     replans: usize,
+    signals: Signals,
     /// Every attempt's usage under every top-level task.
     spent: Vec<AttemptUsage>,
     /// Tasks not in a final state when the delegation returned.
@@ -974,6 +1061,7 @@ async fn run(scenario: &Scenario) -> Row {
         cost: run.cost(&prices()),
         billed_micro_usd: models.billed_micro_usd.load(Ordering::SeqCst),
         worker_input_tokens: models.worker_input_tokens.load(Ordering::SeqCst),
+        signals: run.signals,
         millis: run.millis,
     }
 }
@@ -1105,7 +1193,19 @@ async fn delegate(workspace: Workspace, delegation: &Delegation, models: &Models
         workflow = workflow.with_staging(staging);
     }
     let workflow = Arc::new(workflow);
-    let bus = Arc::new(EventBus::new());
+    let mut outlined = BTreeSet::new();
+    for target in &delegation.targets {
+        if repository
+            .read_file(Path::new(target))
+            .await
+            .is_ok_and(|bytes| bytes.len() > PRELOAD_WHOLE_MAX_BYTES)
+        {
+            outlined.insert(target.clone());
+        }
+    }
+    let outlined_targets = outlined.len();
+    let journal = Arc::new(CountingJournal::new(outlined));
+    let bus = Arc::new(EventBus::with_journal(journal.clone()));
     let mut runtime = Runtime::new(
         bus.clone(),
         Arc::new(RwLock::new(Scheduler::new(1))),
@@ -1159,7 +1259,13 @@ async fn delegate(workspace: Workspace, delegation: &Delegation, models: &Models
     if !delegation.criteria.is_empty() {
         args["acceptance_criteria"] = json!(delegation.criteria);
     }
+    let push_backs = Arc::new(AtomicUsize::new(0));
+    // WHY the thread's default: the tests run on a current-thread runtime,
+    // so every worker logs on this thread, and parallel tests on others
+    // count nothing here.
+    let counting = tracing::subscriber::set_default(PushBackCounter(push_backs.clone()));
     let result = tool.call(args).await;
+    drop(counting);
 
     let snapshot = handle.snapshot().await.unwrap();
     let tasks: Vec<&Task> = snapshot.tasks().values().collect();
@@ -1195,6 +1301,18 @@ async fn delegate(workspace: Workspace, delegation: &Delegation, models: &Models
         })
         .count();
     let worker_tasks = children.len().max(1);
+    let mut sub_tasks: Vec<&Task> = tasks
+        .iter()
+        .filter(|task| task.parent.is_some())
+        .copied()
+        .collect();
+    // WHY the id: a coordinator's steps carry its own `created_at`, and
+    // task ids are UUIDv7, which one process issues in increasing order.
+    sub_tasks.sort_by_key(|task| task.id.0);
+    let sub_tasks: Vec<(bool, Vec<String>)> = sub_tasks
+        .into_iter()
+        .map(|task| (task.state == TaskState::Merged, targets_of(task)))
+        .collect();
     let spent = roots
         .iter()
         .flat_map(|root| snapshot.spent_under(root.id))
@@ -1229,6 +1347,18 @@ async fn delegate(workspace: Workspace, delegation: &Delegation, models: &Models
         root_id: root_task.id.to_string(),
         resumes: roots.len() - 1,
         replans,
+        signals: Signals {
+            push_backs: push_backs.load(Ordering::SeqCst),
+            empty_changes: TaskStats::from_tasks(&summaries)
+                .attempts
+                .failed_checks
+                .get(FILES_WRITTEN_CHECK)
+                .copied()
+                .unwrap_or(0),
+            outlined_targets,
+            outline_reads: journal.outline_reads.load(Ordering::SeqCst),
+            staged_reruns: staged_reruns(&sub_tasks),
+        },
         spent,
         unfinished,
         summaries,
@@ -1303,12 +1433,12 @@ fn print(rows: &[Row]) {
     println!(
         "\n| # | scenario | outcome | mode | verification | retries | re-plans | model calls \
          (worker/review/gateway) | cost | reviewed by | human questions | quality met | missed critical \
-         | ms |"
+         | signals p/e/o/r/s | ms |"
     );
-    println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
     for (index, row) in rows.iter().enumerate() {
         println!(
-            "| {} | {} | {} | {} | {} | {} | {} | {}/{}/{} | {} | {} | {} | {} | {} | {} |",
+            "| {} | {} | {} | {} | {} | {} | {} | {}/{}/{} | {} | {} | {} | {} | {} | {} | {} |",
             index + 1,
             row.name,
             if row.merged { "merged" } else { "not merged" },
@@ -1324,6 +1454,7 @@ fn print(rows: &[Row]) {
             row.questions,
             if row.quality { "yes" } else { "no" },
             if row.missed_critical { "YES" } else { "no" },
+            row.signals.cell(),
             row.millis
         );
     }
@@ -1434,6 +1565,28 @@ async fn orchestration_benchmark() {
             scenario.name
         );
         assert!(row.cost.micro_usd > 0, "{}: nothing priced", scenario.name);
+        // WHY exact: each scripted worker does one known thing; any other
+        // count means the signal counts something else.
+        let signals = match scenario.worker {
+            Worker::ProseUntilTold(_) => Signals {
+                push_backs: 1,
+                empty_changes: 1,
+                ..Signals::default()
+            },
+            Worker::ReadThenEdit { .. } => Signals {
+                outlined_targets: 1,
+                outline_reads: 1,
+                ..Signals::default()
+            },
+            // WHY one: the joined step writes `src/a.rs` again after its own
+            // step had merged it.
+            Worker::Write(_) if row.replans > 0 => Signals {
+                staged_reruns: 1,
+                ..Signals::default()
+            },
+            Worker::Write(_) => Signals::default(),
+        };
+        assert_eq!(row.signals, signals, "{}: the run's signals", scenario.name);
         if let Worker::ReadThenEdit { path, .. } = scenario.worker {
             let (_, seed) = scenario
                 .seed
@@ -1456,6 +1609,145 @@ async fn orchestration_benchmark() {
             );
         }
     }
+}
+
+/// Sub-tasks in creation order, each as whether it staged its change and
+/// the targets it wrote.
+fn staged_reruns(sub_tasks: &[(bool, Vec<String>)]) -> usize {
+    sub_tasks
+        .iter()
+        .enumerate()
+        .filter(|(index, (_, targets))| {
+            sub_tasks[..*index].iter().any(|(staged, earlier)| {
+                *staged && earlier.iter().any(|target| targets.contains(target))
+            })
+        })
+        .count()
+}
+
+/// The size above which a worker is shown a target as an outline, not
+/// whole. WHY a copy: `koteli-agents` keeps its own private; the
+/// *large target* scenario's `outlined_targets` fails if they part.
+const PRELOAD_WHOLE_MAX_BYTES: usize = 32 * 1024;
+
+/// The in-memory journal, counting `read_file` calls on `outlined` targets
+/// as they are appended. WHY in the journal: every event passes through it
+/// in order, where a subscriber could lag behind a worker's token stream.
+struct CountingJournal {
+    inner: InMemoryEventJournal,
+    outlined: BTreeSet<String>,
+    outline_reads: AtomicUsize,
+}
+
+impl CountingJournal {
+    fn new(outlined: BTreeSet<String>) -> Self {
+        Self {
+            inner: InMemoryEventJournal::new(4096),
+            outlined,
+            outline_reads: AtomicUsize::new(0),
+        }
+    }
+}
+
+#[async_trait]
+impl EventJournal for CountingJournal {
+    async fn append(&self, record: EventRecord) -> Result<EventCursor, EventJournalError> {
+        if let Event::AgentNodeToolCall { tool, args, .. } = &record.event
+            && tool == "read_file"
+            && let Ok(args) = serde_json::from_str::<serde_json::Value>(args)
+            && let Some(path) = args["path"].as_str()
+            && self.outlined.contains(path.trim_start_matches("./"))
+        {
+            self.outline_reads.fetch_add(1, Ordering::SeqCst);
+        }
+        self.inner.append(record).await
+    }
+
+    async fn replay(&self, cursor: EventCursor) -> Result<EventReplay, EventJournalError> {
+        self.inner.replay(cursor).await
+    }
+
+    async fn oldest_cursor(&self) -> EventCursor {
+        self.inner.oldest_cursor().await
+    }
+
+    async fn event_count(&self) -> u64 {
+        self.inner.event_count().await
+    }
+
+    async fn events_for_task(&self, task_id: TaskId) -> Vec<EventRecord> {
+        self.inner.events_for_task(task_id).await
+    }
+
+    async fn events_for_agent(&self, agent_id: AgentId) -> Vec<EventRecord> {
+        self.inner.events_for_agent(agent_id).await
+    }
+}
+
+/// What the worker logs when it pushes back on an answer with no file.
+const PUSH_BACK_LOG: &str = "pushing back once";
+
+/// Counts the worker's push-back log line while it is the thread's default
+/// subscriber. WHY a log line: the push-back is published nowhere else, and
+/// a benchmark adds no wire event for itself; the *pushed back* scenario's
+/// `push_backs` fails if the line changes.
+struct PushBackCounter(Arc<AtomicUsize>);
+
+impl tracing::Subscriber for PushBackCounter {
+    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+        metadata.is_event() && metadata.target().starts_with("koteli_agents")
+    }
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        struct Message(bool);
+        impl tracing::field::Visit for Message {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                if field.name() == "message" && format!("{value:?}").contains(PUSH_BACK_LOG) {
+                    self.0 = true;
+                }
+            }
+        }
+        let mut message = Message(false);
+        event.record(&mut message);
+        if message.0 {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+#[test]
+fn a_sub_task_counts_as_run_again_when_an_earlier_one_staged_a_target_it_writes() {
+    let task = |staged: bool, targets: &[&str]| {
+        (
+            staged,
+            targets.iter().map(|target| (*target).to_owned()).collect(),
+        )
+    };
+    // A parent's first attempt: `a` staged, `b` failed. Its retry runs both
+    // again; only `a`'s re-run repeats staged work. A re-plan that joins
+    // `a` with `c` repeats it too.
+    let sub_tasks = [
+        task(true, &["a.rs"]),
+        task(false, &["b.rs"]),
+        task(true, &["a.rs"]),
+        task(true, &["b.rs"]),
+        task(false, &["a.rs", "c.rs"]),
+    ];
+    assert_eq!(staged_reruns(&sub_tasks), 2);
+    assert_eq!(staged_reruns(&sub_tasks[..2]), 0);
+    assert_eq!(staged_reruns(&[]), 0);
 }
 
 mod history;
