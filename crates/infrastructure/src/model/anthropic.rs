@@ -226,9 +226,9 @@ impl SseAccumulator for AnthropicStreamAccumulator {
     fn apply(
         &mut self,
         data: &str,
-        stream_tx: &Sender<ChatStreamDelta>,
+        deltas: &mut Vec<ChatStreamDelta>,
     ) -> Result<StreamStep, StreamApplyError> {
-        self.apply_event(data, stream_tx)?;
+        self.apply_event(data, deltas)?;
         Ok(if self.terminal {
             StreamStep::Stop
         } else {
@@ -245,7 +245,7 @@ impl AnthropicStreamAccumulator {
     fn apply_event(
         &mut self,
         data: &str,
-        stream_tx: &Sender<ChatStreamDelta>,
+        deltas: &mut Vec<ChatStreamDelta>,
     ) -> Result<(), StreamApplyError> {
         let event: serde_json::Value = serde_json::from_str(data).map_err(|error| {
             tracing::debug!(
@@ -284,22 +284,14 @@ impl AnthropicStreamAccumulator {
                         let text = block["text"].as_str().unwrap_or_default();
                         self.content.push_str(text);
                         if !text.is_empty() {
-                            koteli_core::chat::try_send_stream_delta(
-                                stream_tx,
-                                ChatStreamDelta::content(text),
-                            )
-                            .map_err(|error| StreamApplyError::Protocol(error.to_string()))?;
+                            deltas.push(ChatStreamDelta::content(text));
                         }
                     }
                     "thinking" => {
                         let text = block["thinking"].as_str().unwrap_or_default();
                         self.reasoning.push_str(text);
                         if !text.is_empty() {
-                            koteli_core::chat::try_send_stream_delta(
-                                stream_tx,
-                                ChatStreamDelta::reasoning(text),
-                            )
-                            .map_err(|error| StreamApplyError::Protocol(error.to_string()))?;
+                            deltas.push(ChatStreamDelta::reasoning(text));
                         }
                     }
                     "tool_use" => {
@@ -344,11 +336,7 @@ impl AnthropicStreamAccumulator {
                         self.content.push_str(text);
                         append_json_string(block, "text", text);
                         if !text.is_empty() {
-                            koteli_core::chat::try_send_stream_delta(
-                                stream_tx,
-                                ChatStreamDelta::content(text),
-                            )
-                            .map_err(|error| StreamApplyError::Protocol(error.to_string()))?;
+                            deltas.push(ChatStreamDelta::content(text));
                         }
                     }
                     "thinking_delta" => {
@@ -356,11 +344,7 @@ impl AnthropicStreamAccumulator {
                         self.reasoning.push_str(text);
                         append_json_string(block, "thinking", text);
                         if !text.is_empty() {
-                            koteli_core::chat::try_send_stream_delta(
-                                stream_tx,
-                                ChatStreamDelta::reasoning(text),
-                            )
-                            .map_err(|error| StreamApplyError::Protocol(error.to_string()))?;
+                            deltas.push(ChatStreamDelta::reasoning(text));
                         }
                     }
                     "signature_delta" => {
@@ -855,28 +839,30 @@ mod usage_tests {
 
     #[test]
     fn streamed_tool_json_is_strict_and_message_stop_is_terminal() {
-        let (tx, _rx) = tokio::sync::mpsc::channel(koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
+        let mut tx = Vec::new();
         let mut malformed = AnthropicStreamAccumulator::default();
         malformed
             .apply(
                 r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call-1","name":"read","input":{}}}"#,
-                &tx,
+                &mut tx,
             )
             .unwrap();
         malformed
             .apply(
                 r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{"}}"#,
-                &tx,
+                &mut tx,
             )
             .unwrap();
         assert!(
             malformed
-                .apply(r#"{"type":"content_block_stop","index":0}"#, &tx)
+                .apply(r#"{"type":"content_block_stop","index":0}"#, &mut tx)
                 .is_err()
         );
 
         let mut complete = AnthropicStreamAccumulator::default();
-        complete.apply(r#"{"type":"message_stop"}"#, &tx).unwrap();
+        complete
+            .apply(r#"{"type":"message_stop"}"#, &mut tx)
+            .unwrap();
         assert!(complete.terminal);
     }
 

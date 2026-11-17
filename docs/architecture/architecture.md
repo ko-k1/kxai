@@ -154,7 +154,7 @@ shell I/O; `RenderState` owns frame-derived caches, geometry, hit areas, and
 animation — never domain `ChatEntry`, `ToolActionState`, or `ChatWorkspace`.
 Views take immutable session catalogs and `ShellRenderSnapshot` values.
 Cross-package chat events use a 256-item channel, provider/client stream
-deltas a 64-item channel; saturated synchronous parsers report, and a closed
+deltas a 64-item channel whose async producers await room, and a closed
 presentation receiver never invalidates the final RPC result.
 
 ## Daemon transports

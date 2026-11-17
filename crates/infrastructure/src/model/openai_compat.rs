@@ -399,9 +399,9 @@ impl SseAccumulator for OpenAiStreamAccumulator {
     fn apply(
         &mut self,
         data: &str,
-        stream_tx: &Sender<ChatStreamDelta>,
+        deltas: &mut Vec<ChatStreamDelta>,
     ) -> Result<StreamStep, StreamApplyError> {
-        Ok(if self.apply_event(data, stream_tx)? {
+        Ok(if self.apply_event(data, deltas)? {
             StreamStep::Stop
         } else {
             StreamStep::Continue
@@ -418,7 +418,7 @@ impl OpenAiStreamAccumulator {
     fn apply_event(
         &mut self,
         data: &str,
-        stream_tx: &Sender<ChatStreamDelta>,
+        deltas: &mut Vec<ChatStreamDelta>,
     ) -> Result<bool, StreamApplyError> {
         if data == "[DONE]" {
             self.terminal = true;
@@ -450,11 +450,7 @@ impl OpenAiStreamAccumulator {
             }
             if let Some(content) = choice.delta.content {
                 self.content.push_str(&content);
-                koteli_core::chat::try_send_stream_delta(
-                    stream_tx,
-                    ChatStreamDelta::content(content),
-                )
-                .map_err(|error| StreamApplyError::Protocol(error.to_string()))?;
+                deltas.push(ChatStreamDelta::content(content));
             }
             if let Some(delta) = choice
                 .delta
@@ -463,11 +459,7 @@ impl OpenAiStreamAccumulator {
                 .filter(|text| !text.is_empty())
             {
                 self.reasoning.push_str(&delta);
-                koteli_core::chat::try_send_stream_delta(
-                    stream_tx,
-                    ChatStreamDelta::reasoning(delta),
-                )
-                .map_err(|error| StreamApplyError::Protocol(error.to_string()))?;
+                deltas.push(ChatStreamDelta::reasoning(delta));
             }
             if let Some(details) = choice.delta.reasoning_details {
                 match details {
@@ -934,14 +926,14 @@ mod usage_tests {
         .unwrap();
         assert_eq!(alias.choices[0].delta.reasoning.as_deref(), Some("alias"));
 
-        let (tx, _rx) = tokio::sync::mpsc::channel(koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
+        let mut tx = Vec::new();
         let mut accumulator = OpenAiStreamAccumulator::default();
         // A finish is terminal, but the usage chunk after it is still read.
         assert!(
             !accumulator
                 .apply_event(
                     r#"{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}"#,
-                    &tx,
+                    &mut tx,
                 )
                 .unwrap()
         );
@@ -950,11 +942,11 @@ mod usage_tests {
             !accumulator
                 .apply_event(
                     r#"{"choices":[],"usage":{"prompt_tokens":41,"completion_tokens":40,"total_tokens":81,"completion_tokens_details":{"reasoning_tokens":28}}}"#,
-                    &tx,
+                    &mut tx,
                 )
                 .unwrap()
         );
-        assert!(accumulator.apply_event("[DONE]", &tx).unwrap());
+        assert!(accumulator.apply_event("[DONE]", &mut tx).unwrap());
         let usage = accumulator.usage.take().unwrap().normalized();
         assert_eq!(
             (usage.output_tokens, usage.reasoning_tokens),
@@ -965,7 +957,7 @@ mod usage_tests {
         let mut groq = OpenAiStreamAccumulator::default();
         groq.apply_event(
             r#"{"choices":[],"x_groq":{"usage":{"prompt_tokens":5,"completion_tokens":7}}}"#,
-            &tx,
+            &mut tx,
         )
         .unwrap();
         assert_eq!(
@@ -989,12 +981,12 @@ mod usage_tests {
         let (_, _, _, state) = message.into_parts("openrouter").unwrap();
         assert_eq!(state.unwrap().data["reasoning_details"], encrypted);
 
-        let (tx, _rx) = tokio::sync::mpsc::channel(koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
+        let mut tx = Vec::new();
         let mut accumulator = OpenAiStreamAccumulator::default();
-        assert!(accumulator.apply_event("not json", &tx).is_err());
+        assert!(accumulator.apply_event("not json", &mut tx).is_err());
         assert!(
             accumulator
-                .apply_event(r#"{"error":{"message":"failed in band"}}"#, &tx)
+                .apply_event(r#"{"error":{"message":"failed in band"}}"#, &mut tx)
                 .is_err()
         );
         assert!(parse_tool_call(String::new(), "tool".into(), "{}").is_err());
@@ -1044,18 +1036,17 @@ mod usage_tests {
 
         // Reasoning (private) vs answer (visible) streaming stays separated
         // even when the chunk carries explicit nulls elsewhere.
-        let (tx, mut rx) =
-            tokio::sync::mpsc::channel(koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
+        let mut tx = Vec::new();
         let mut accumulator = OpenAiStreamAccumulator::default();
         let zen_like = r#"{"id":"chatcmpl-zen-1-abcdef1234567890","object":"chat.completion.chunk","created":1750000000,"model":"big-pickle","system_fingerprint":"fp_zen_big_pickle_1234567890","choices":[{"index":0,"delta":{"role":"assistant","content":"answer-part","reasoning_content":"reason-part","tool_calls":null},"finish_reason":null}]}"#;
         assert!(zen_like.len() > 265, "repro chunk should cover col 265");
-        assert!(!accumulator.apply_event(zen_like, &tx).unwrap());
+        assert!(!accumulator.apply_event(zen_like, &mut tx).unwrap());
         assert_eq!(accumulator.content, "answer-part");
         assert_eq!(accumulator.reasoning, "reason-part");
         assert!(accumulator.tool_calls.is_empty());
         let mut saw_content = false;
         let mut saw_reasoning = false;
-        while let Ok(delta) = rx.try_recv() {
+        for delta in tx.drain(..) {
             if delta.content == "answer-part" {
                 assert!(delta.reasoning.is_empty());
                 saw_content = true;
@@ -1069,7 +1060,7 @@ mod usage_tests {
 
         // Malformed JSON still errors, but now carries a chunk snippet.
         let mut accumulator = OpenAiStreamAccumulator::default();
-        let err = accumulator.apply_event("not json", &tx).unwrap_err();
+        let err = accumulator.apply_event("not json", &mut tx).unwrap_err();
         match err {
             StreamApplyError::Protocol(reason) => {
                 assert!(reason.contains("malformed JSON in provider stream"));
@@ -1160,6 +1151,62 @@ mod usage_tests {
             response.tool_calls[0].args,
             serde_json::json!({"path":"a.rs"})
         );
+        server.await.unwrap();
+    }
+
+    /// A gateway that buffers its stream and flushes more events in one read
+    /// than the delta channel holds (seen live on Kilo, I-028) must not fail
+    /// the call while its consumer drains.
+    #[tokio::test]
+    async fn a_burst_larger_than_the_delta_channel_streams_every_delta() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let burst = koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY * 3;
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            read_request(&mut stream).await;
+            let mut body: String = (0..burst)
+                .map(|index| {
+                    let event =
+                        serde_json::json!({"choices":[{"delta":{"content":format!("{index} ")}}]});
+                    format!("data: {event}\n\n")
+                })
+                .collect();
+            body.push_str("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n");
+            body.push_str("data: [DONE]\n\n");
+            write_response(&mut stream, 200, &body).await;
+        });
+        let backend = OpenAiCompatibleBackend::new(OpenAiCompatConfig {
+            base_url: format!("http://{address}"),
+            api_key: String::new(),
+            model: "bursty-model".into(),
+            provider_name: "test".into(),
+            temperature: None,
+        })
+        .unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<ChatStreamDelta>(
+            koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY,
+        );
+        let consumer = async move {
+            let mut streamed = String::new();
+            while let Some(delta) = rx.recv().await {
+                streamed.push_str(&delta.content);
+            }
+            streamed
+        };
+
+        let (response, streamed) = tokio::join!(
+            backend.think_stream(
+                Conversation::new(None, vec![crate::model::Message::user("count")], 0),
+                tx,
+            ),
+            consumer
+        );
+
+        let response = response.expect("a burst must not fail the call");
+        let expected: String = (0..burst).map(|index| format!("{index} ")).collect();
+        assert_eq!(response.content, expected);
+        assert_eq!(streamed, expected, "every delta reaches the consumer");
         server.await.unwrap();
     }
 

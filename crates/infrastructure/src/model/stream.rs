@@ -46,11 +46,12 @@ pub(crate) enum StreamStep {
 
 /// A provider's incremental response state.
 pub(crate) trait SseAccumulator {
-    /// Apply one decoded SSE `data` payload, forwarding deltas to `stream_tx`.
+    /// Apply one decoded SSE `data` payload, appending the deltas it carries
+    /// to `deltas`; the caller forwards them.
     fn apply(
         &mut self,
         data: &str,
-        stream_tx: &Sender<ChatStreamDelta>,
+        deltas: &mut Vec<ChatStreamDelta>,
     ) -> Result<StreamStep, StreamApplyError>;
 
     /// Whether the provider sent the event that marks a complete response.
@@ -162,13 +163,16 @@ pub(crate) async fn drive_sse_stream<A: SseAccumulator>(
     let mut decoder = SseDecoder::default();
     let mut size = StreamSizeBudget::default();
     let mut stream = response.bytes_stream();
-    let mut apply = |data: &str| -> Result<(StreamStep, bool), ClassifiedProviderError> {
+    let mut deltas = Vec::new();
+    let mut apply = |data: &str,
+                     deltas: &mut Vec<ChatStreamDelta>|
+     -> Result<(StreamStep, bool), ClassifiedProviderError> {
         // INVARIANT: every provider's accumulated response is bounded by the
         // same byte budget, charged before the event is parsed.
         size.charge(data.len())
             .map_err(|reason| attempt.invalid_response(reason))?;
         let step = accumulator
-            .apply(data, stream_tx)
+            .apply(data, deltas)
             .map_err(|error| attempt.apply_error(error))?;
         Ok((step, accumulator.is_terminal()))
     };
@@ -213,7 +217,8 @@ pub(crate) async fn drive_sse_stream<A: SseAccumulator>(
             .push(&chunk)
             .map_err(|error| attempt.invalid_response(error.to_string()))?;
         for data in events {
-            let (step, now_terminal) = apply(&data)?;
+            let (step, now_terminal) = apply(&data, &mut deltas)?;
+            forward_deltas(&mut deltas, stream_tx).await;
             terminal = now_terminal;
             if step == StreamStep::Stop {
                 stopped = true;
@@ -226,13 +231,30 @@ pub(crate) async fn drive_sse_stream<A: SseAccumulator>(
             .finish()
             .map_err(|error| attempt.invalid_response(error.to_string()))?;
         for data in events {
-            apply(&data)?;
+            apply(&data, &mut deltas)?;
+            forward_deltas(&mut deltas, stream_tx).await;
         }
     }
     if !accumulator.is_terminal() {
         return Err(attempt.retryable(ProviderErrorKind::Network, incomplete.to_string()));
     }
     Ok(())
+}
+
+/// Send `deltas` to the stream's consumer, waiting for room in its channel.
+///
+/// WHY await: one network read can hold more events than the channel has
+/// slots (a gateway that buffers, then flushes), and they are parsed without
+/// yielding, so a non-waiting send failed the whole call however fast the
+/// consumer drained. A closed receiver is ignored: the final response stays
+/// authoritative.
+async fn forward_deltas(deltas: &mut Vec<ChatStreamDelta>, stream_tx: &Sender<ChatStreamDelta>) {
+    // INVARIANT: dropping the drain on a closed receiver discards the rest.
+    for delta in deltas.drain(..) {
+        if stream_tx.send(delta).await.is_err() {
+            break;
+        }
+    }
 }
 
 /// A provider response that does not match its documented shape.
@@ -289,12 +311,13 @@ mod tests {
         fn apply(
             &mut self,
             data: &str,
-            _stream_tx: &Sender<ChatStreamDelta>,
+            deltas: &mut Vec<ChatStreamDelta>,
         ) -> Result<StreamStep, StreamApplyError> {
             if data == "BAD" {
                 return Err("bad payload".to_string().into());
             }
             self.seen.push(data.to_string());
+            deltas.push(ChatStreamDelta::content(data));
             if data == "END" {
                 self.terminal = true;
                 return Ok(StreamStep::Stop);
@@ -396,6 +419,29 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+    }
+
+    /// Waiting for room stops at a closed receiver: a consumer that went
+    /// away neither fails nor stalls the stream, and every event is applied.
+    #[tokio::test]
+    async fn a_burst_to_a_closed_receiver_is_still_read_to_the_end() {
+        let mut events = vec!["a"; 64 * 3];
+        events.push("END");
+        let response = sse_response(&events).await;
+        let attempt = StreamAttempt::new("test", "Test", "model", 1, &response);
+        let (tx, rx) = channel(16);
+        drop(rx);
+        let mut recording = Recording::default();
+
+        let result = tokio::time::timeout(
+            Duration::from_secs(10),
+            drive_sse_stream(response, &attempt, &mut recording, &tx, "ended early"),
+        )
+        .await
+        .expect("a closed receiver must not stall the stream");
+
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(recording.seen.len(), events.len());
     }
 
     #[test]
