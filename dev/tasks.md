@@ -18,16 +18,28 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-135: I-027 S1 — design: a large target's preload stops eating the token budget
-- **Status**: in_progress | **Priority**: high | **Area**: agents/docs
-- **Desc**: Measure where an over-budget worker attempt's tokens go (preloaded files, re-sent tool results, the rest) with the real worker on koteli's large files, and write the design in [worker agent](../docs/agents/worker-agent.md#large-targets-and-the-token-budget-design) with options and a recommendation. No production code. Plan and measurement: [I-027 plan](../.agents/plans/2026-11-17-large-target-budget.md).
-- **Acceptance**: the measured split, verbatim; the design with options; the user accepts one.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-027 A large target's preload stops eating the token budget (open)
+
+#### T-136: I-027 S2 — a large target is preloaded as an outline
+- **Status**: ✅ done | **Priority**: high | **Area**: agents/docs
+- **Desc**: built the accepted [design](../docs/agents/worker-agent.md#large-targets-and-the-token-budget-design) in `worker::outline::preload`, called by `assemble_context`: a context file above 32 KiB is preloaded as its line count, size, and a numbered outline of its definitions (at most 16 KiB, then a cut line), or `read_file`'s default 200-line window when the outline has fewer than ten entries; smaller files stay whole. The 1 MiB and 4 MiB bounds still count the full size.
+- **Acceptance passed** (2026-11-17):
+  - Five `worker::outline` unit tests failed against an unimplemented stub, and `worker_context_preloads_a_large_target_as_an_outline_and_a_small_one_whole` failed against the old `assemble_context` (the big target was preloaded whole); all pass now, with the other 127 `koteli-agents` tests.
+  - S1's measurement rerun on the built code: A 332,021 → 60,533 tokens, B 402,444 → 169,740, C 616,786 → 87,892, D unchanged (below the threshold); every change still merged.
+  - `cargo +stable clippy -p koteli-agents --all-targets -- -D warnings` (rustc 1.100.0) clean; `gate.py`: `gate passed: 12 steps`.
+
+#### T-135: I-027 S1 — design: a large target's preload stops eating the token budget
+- **Status**: ✅ done | **Priority**: high | **Area**: agents/docs
+- **Desc**: measured where an over-budget worker attempt's tokens go with the real worker on koteli's large files, and wrote the design in [worker agent](../docs/agents/worker-agent.md#large-targets-and-the-token-budget-design). No production code. Plan and measurement: [I-027 plan](../.agents/plans/2026-11-17-large-target-budget.md).
+- **Acceptance passed** (2026-11-17): preloaded files were 62–92% of the billed tokens and re-sent tool results 4–25% across four scenarios (the table in the design); the user accepted Option 1 as recommended (32 KiB threshold, a first-200-lines fallback below ten outline entries).
 
 ### I-026 A split task an outage failed is resumed (closed 2026-11-14, feedback: closed by the user after S2)
 

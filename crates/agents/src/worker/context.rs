@@ -20,6 +20,7 @@ use koteli_shared::task::{ContextKind, Scope, Task};
 use crate::task_shape::{FileContextError, validate_file_context_refs};
 
 use super::clock::WorkerClock;
+use super::outline::preload;
 use super::prompt::{is_binary_target, is_code_target};
 
 const MAX_TOOL_TURNS: u32 = 25;
@@ -429,23 +430,27 @@ async fn assemble_context(
 
         match repo.read_file(&path).await {
             Ok(bytes) => {
+                // WHY the full size: the bounds limit what a worker may be
+                // given to work on, not what it is shown up front.
                 track_context_bytes(&path, bytes.len(), &mut total_context_bytes)?;
                 let content = String::from_utf8_lossy(&bytes);
-                if is_binary_target(&path) {
-                    messages.push(ChatMessage::untrusted_user(
-                        format!(
-                            "file: {} (binary crate entry point -- requires fn main())\n{}",
-                            path.display(),
-                            content
-                        ),
-                        format!("repository_file:{}", path.display()),
-                    ));
-                } else {
-                    messages.push(ChatMessage::untrusted_user(
-                        format!("file: {}\n{}", path.display(), content),
-                        format!("repository_file:{}", path.display()),
-                    ));
+                let preloaded = preload(&content);
+                let mut notes = Vec::new();
+                if let Some(note) = &preloaded.note {
+                    notes.push(note.as_str());
                 }
+                if is_binary_target(&path) {
+                    notes.push("binary crate entry point -- requires fn main()");
+                }
+                let header = if notes.is_empty() {
+                    format!("file: {}", path.display())
+                } else {
+                    format!("file: {} ({})", path.display(), notes.join("; "))
+                };
+                messages.push(ChatMessage::untrusted_user(
+                    format!("{header}\n{}", preloaded.body),
+                    format!("repository_file:{}", path.display()),
+                ));
             }
             Err(RepoError::FileNotFound(_)) if context.scope == Scope::ReadWrite => {
                 messages.push(ChatMessage::untrusted_user(
