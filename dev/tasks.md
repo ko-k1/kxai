@@ -26,7 +26,14 @@ None.
 
 ## Completed
 
-### I-030 The TUI and GUI show a task's complexity score (approved 2026-11-17)
+### I-030 The TUI and GUI show a task's complexity score (closed 2026-11-18, feedback: "approve P33 and P34, start S2" after S1, closed on its exit criteria)
+
+#### T-149: I-030 S2 — the GUI task detail shows the complexity score, its tier, and its factors
+- **Status**: ✅ done | **Priority**: medium | **Area**: gui
+- **Desc**: `koteli_gui::model::plan_rows` returns the detail's `Plan:` and `Complexity:` rows (`-` for a plan with no score), as `task status` draws them; `render_task_detail` shows one truncated row each inside the existing plan block, which is still drawn only when the task has a plan. The model-router page, the two gaps rows, and the changelog entry name the GUI too.
+- **Acceptance passed** (2026-11-18):
+  - Seen failing first: `plan_rows_show_the_complexity_score_its_tier_and_factors` against a stub returning only the plan row (`left: ["Plan: single (worker), 1 step: [src/lib.rs]; because: one writable target"]`). `cargo test -p koteli-gui`: 56 passed, 0 failed.
+  - Not covered: the GUI seen live (UNVERIFIED). Under Xvfb, GPUI panicked with `failed to open window: Failed to create surface: PlatformNotSupported` (no DRI3 for Vulkan presentation); the user's own display was not used.
 
 #### T-148: I-030 S1 — the TUI task detail shows the complexity score, its tier, and its factors
 - **Status**: ✅ done | **Priority**: medium | **Area**: tui

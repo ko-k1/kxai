@@ -39,6 +39,7 @@ python -B -m unittest discover -s scripts/tests
 
 ## Host notes
 
+- Any host: make multi-line source edits with an exact-match edit tool, not `perl -0pi`. Reason: with `|` as the delimiter an escaped `\|` becomes regex alternation and rewrites matches across the whole file (was L3).
 - Windows: a running `kotelid` or `koteli` locks its `.exe`, so stop it before any build step ([runtime traps](runtime.md#traps)).
 - NixOS only — `which -a cargo` lists a Nix profile path: run cargo from `$HOME/.cargo/bin` with `RUSTFLAGS='-C link-arg=-fuse-ld=bfd'`, because the Nix profile's cargo and Clippy versions differ and rustup's lld wrapper is missing. On any other host use the `cargo` on `PATH`: `$HOME/.cargo/bin` may not exist there, and a missing `cargo` piped through `tail` still exits 0, which reads as a pass.
 - Linux hosts whose `/tmp` is a RAM tmpfs: put extra `cargo --target-dir` builds under the repository's ignored `target/` (for example `target/perf-<name>`), never in `/tmp` or the session scratchpad, because one release target filled a 7.6 GB `/tmp`.

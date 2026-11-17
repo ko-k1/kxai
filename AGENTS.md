@@ -60,5 +60,4 @@ Rows follow a task's order: choose, plan, implement, verify, review, close. Open
 Lessons that can recur in any kind of task, approved by the user through [improve-agents](.agents/skills/improve-agents/SKILL.md) as `- L<n>: <lesson>`: one line each, at most 5, checked by `scripts/check_agent_files.py`. A lesson about some paths, one procedure, or one tool never waits here: it goes to the rule, skill, or reference that owns it.
 
 <!-- learned:start -->
-- L3: Make multi-line source edits with an exact-match edit tool, not perl -0pi: with | as the delimiter an escaped \| becomes regex alternation and rewrites matches across the whole file.
 <!-- learned:end -->
