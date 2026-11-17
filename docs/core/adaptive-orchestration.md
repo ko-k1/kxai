@@ -219,7 +219,7 @@ missed critical errors, wrong mode selections, verification reliability,
 cost, completion time, communication volume, and how often work is retried
 or replanned.
 
-The first benchmark task set (AO8a) is offline: fourteen scripted scenarios
+The first benchmark task set (AO8a) is offline: fifteen scripted scenarios
 run end to end through the real chat delegation, policy, coordinator,
 runtime, workflow, independent review, completion gate, and re-plan —
 one low-risk file; two independent files; a high-risk change met,
@@ -234,7 +234,11 @@ change whose defect the review sends back and the retry fixes, merged with
 no human question; and a 165 KB target the worker sees only in outline, whose
 definition it looks up with `grep_code`, reads by range, and edits (I-027 S3:
 21,519 worker input tokens, where the whole file preloaded overflowed the
-32,000-token window and billed 99,122 in a larger one); and a worker that only
+32,000-token window and billed 99,122 in a larger one); the same target
+read 13 times, 400 lines each, as the 2026-11-17 Kilo run's worker read its
+target (I-029 S2: merged at 134,565 worker input tokens, where without
+[stubs for superseded reads](../agents/worker-agent.md#read-chains-and-re-sent-tool-results-design)
+it overflowed the 32,000-token window after 8 reads); and a worker that only
 describes its change, is pushed back once, fails `files_written`, and writes
 it on the retry (I-028 S1). Its scorecard reports outcome,
 mode, verification state,
@@ -284,9 +288,12 @@ scenario starts once the cap is spent. The run prints:
 
 ### Benchmark signals
 
-Five counts per delegation, shown as `p/e/o/r/s` in the tables and by name
-in the JSON scorecard, answer what a paid run is for (I-028 S1). The offline
-test asserts each exactly for the scenario that produces it.
+Seven counts per delegation, shown as `p/e/o/r/l/a/s` in the tables and by
+name in the JSON scorecard, answer what a paid run is for (I-028 S1; `l` and
+`a` I-029 S2). The offline test asserts each exactly for the scenario that
+produces it. Each row of the scorecard also lists its outlined reads as
+`outline_ranges` (`path:first-last`, in order), to hold against where an
+outline was cut.
 
 | Signal | Counted from | Answers |
 |---|---|---|
@@ -294,6 +301,8 @@ test asserts each exactly for the scenario that produces it.
 | `empty_changes` | attempts whose `files_written` check failed, from the task records | how often it ignores the push-back |
 | `outlined_targets` | targets larger than 32 KiB when the delegation starts | which targets the worker saw only in [outline](../agents/worker-agent.md#large-targets-and-the-token-budget-design) |
 | `outline_reads` | `read_file` calls on those targets, from the journal | whether it reads past the outline |
+| `outline_lines` | the lines those calls asked for (`offset`, `limit`, and `read_file`'s defaults) | how much of the target it read |
+| `outline_lines_again` | of them, lines an earlier call asked for in the same file | whether it reads the same lines again, which a stub spares re-sending, or pages on ([read chains](../agents/worker-agent.md#read-chains-and-re-sent-tool-results-design)) |
 | `staged_reruns` | sub-tasks, in creation order, that write a target an earlier `Merged` (staged) sub-task wrote | work a parent's retry, an outage resume, or a re-plan ran again |
 
 The scorecard names the profile, provider, and model, never the key. The

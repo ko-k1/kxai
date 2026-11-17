@@ -9,7 +9,7 @@ last_updated: 2026-09-29
 
 # Worker Agent
 
-Status: **Current — file-scoped worker/coordinator behavior; large targets preloaded as an outline** as of 2026-11-17.
+Status: **Current — file-scoped worker/coordinator behavior; large targets preloaded as an outline; superseded reads re-sent as stubs** as of 2026-11-17.
 
 ## Current Implementation
 
@@ -280,8 +280,21 @@ fallback (the first 200 lines).
 
 ## Read chains and re-sent tool results (design)
 
-**Proposed 2026-11-17 (I-029 S1); waiting on the user's decision.** Nothing
-here is built.
+**Accepted by the user 2026-11-17 (I-029 S1: Option 2, with Option 6);
+built by I-029 S2.** Where Evidence describes the code, it describes it
+before S2. What runs now: after each turn's tool calls answer, and before
+the turn is saved, `worker::superseded` replaces each `read_file` result
+whose lines a later successful read of the same file asks for again with
+`[superseded: read_file <path> lines <first>-<last>: a later read_file
+result shows these lines again]`, through the tool loop's
+`ToolLoopObserver::shorten_tool_results`. An error result, a stub, or a
+call id used twice never covers, and a call id used twice is never
+stubbed. A checkpoint saves the conversation as sent. The orchestration
+benchmark's *a large target read again and again is sent once* reads a
+165 KB target's 400-line window 13 times: it merges at 134,565 worker
+input tokens; with the stubbing turned off it overflowed the 32,000-token
+window after 8 reads and merged nothing. Its signals record the reads'
+lines (Option 6: 5,200 asked for, 4,800 again) and ranges.
 
 With a large target preloaded as an outline, a worker reads what it needs
 with `read_file`, and every result stays in the conversation, re-sent on

@@ -20,6 +20,7 @@ mod outline;
 mod prompt;
 mod spawn;
 mod steering;
+mod superseded;
 
 use backend::SamplingWorkerBackend;
 use changes::ChangeTracker;

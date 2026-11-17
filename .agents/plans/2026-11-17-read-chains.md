@@ -16,6 +16,12 @@ Design: [worker agent](../../docs/agents/worker-agent.md#read-chains-and-re-sent
   saves 0% on disjoint or sliding pages and 39–70% when windows are read
   again. Recommended Option 2, with each read's range recorded in the
   benchmark's signals (Option 6). Waiting on the user's choice.
+- 2026-11-17: the user accepted Option 2 and Option 6 for S2.
+- 2026-11-17 S2 (T-144): built `worker::superseded` through
+  `ToolLoopObserver::shorten_tool_results`, and the benchmark's
+  `outline_lines`, `outline_lines_again`, and `outline_ranges`. The new
+  13-read scenario merges at 134,565 tokens; without stubs it overflowed
+  32,000 after 8 reads.
 
 ## Measurement
 

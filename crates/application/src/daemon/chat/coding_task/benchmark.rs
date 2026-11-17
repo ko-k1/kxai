@@ -42,6 +42,7 @@ use koteli_shared::context::{LlmUsage, LlmUsageStatus};
 use koteli_shared::error::{LLMError, SystemError};
 use koteli_shared::event::{Event, EventRecord};
 use koteli_shared::id::{AgentId, TaskId};
+use koteli_shared::text_window::LineWindow;
 use serde_json::json;
 use tokio::sync::{RwLock, mpsc};
 
@@ -66,14 +67,16 @@ enum Worker {
     /// [`Worker::Write`] does.
     ProseUntilTold(Write),
     /// Edits one line of `path`, as a model does on a file it was shown only
-    /// in outline: finds the definition naming `find`, reads the lines from
-    /// there, and replaces `old` with `new`. Shown the whole file, it edits
-    /// at once.
+    /// in outline: finds the definition naming `find`, reads `limit` lines
+    /// from there `reads` times, and replaces `old` with `new`. Shown the
+    /// whole file, it edits at once.
     ReadThenEdit {
         path: &'static str,
         find: &'static str,
         old: &'static str,
         new: &'static str,
+        reads: usize,
+        limit: u64,
     },
 }
 
@@ -508,6 +511,36 @@ fn scenarios() -> Vec<Scenario> {
                 find: "fn function_1200(",
                 old: LARGE_TARGET_OLD,
                 new: LARGE_TARGET_NEW,
+                reads: 1,
+                limit: 20,
+            },
+            human_allows: true,
+            defect: None,
+            quality: |files| files[LARGE_TARGET].contains(LARGE_TARGET_NEW),
+            expect: Expected {
+                merged: true,
+                mode: "single",
+                retries: 0,
+                replans: 0,
+                questions: 0,
+                reviews: 0,
+            },
+        },
+        // WHY 13 reads of 400 lines: the live run's worst scenario read its
+        // outlined target 13 times in 14 calls (I-029). A stub keeps each
+        // read's lines in the prompt once.
+        Scenario {
+            name: "a large target read again and again is sent once",
+            targets: &[LARGE_TARGET],
+            criteria: &[],
+            seed: Box::leak(Box::new([(LARGE_TARGET, large_target())])),
+            worker: Worker::ReadThenEdit {
+                path: LARGE_TARGET,
+                find: "fn function_1200(",
+                old: LARGE_TARGET_OLD,
+                new: LARGE_TARGET_NEW,
+                reads: 13,
+                limit: 400,
             },
             human_allows: true,
             defect: None,
@@ -554,21 +587,30 @@ struct Signals {
     outlined_targets: usize,
     /// `read_file` calls on those targets.
     outline_reads: usize,
+    /// Lines those calls asked for (I-029 S2, Option 6).
+    outline_lines: usize,
+    /// Of them, lines an earlier call had asked for: a worker reading the
+    /// same lines again, which a stub spares re-sending, where paging on
+    /// through new lines is not.
+    outline_lines_again: usize,
     /// Sub-tasks that wrote a target an earlier sub-task had staged: work a
     /// parent's retry or an outage resume ran again.
     staged_reruns: usize,
 }
 
 impl Signals {
-    /// The tables' `p/e/o/r/s` cell: push-backs, empty changes, outlined
-    /// targets, reads of them, re-run staged sub-tasks.
+    /// The tables' `p/e/o/r/l/a/s` cell: push-backs, empty changes,
+    /// outlined targets, reads of them, the lines they asked for and of
+    /// those the lines asked for again, re-run staged sub-tasks.
     fn cell(self) -> String {
         format!(
-            "{}/{}/{}/{}/{}",
+            "{}/{}/{}/{}/{}/{}/{}",
             self.push_backs,
             self.empty_changes,
             self.outlined_targets,
             self.outline_reads,
+            self.outline_lines,
+            self.outline_lines_again,
             self.staged_reruns
         )
     }
@@ -579,6 +621,8 @@ impl Signals {
             empty_changes: self.empty_changes + other.empty_changes,
             outlined_targets: self.outlined_targets + other.outlined_targets,
             outline_reads: self.outline_reads + other.outline_reads,
+            outline_lines: self.outline_lines + other.outline_lines,
+            outline_lines_again: self.outline_lines_again + other.outline_lines_again,
             staged_reruns: self.staged_reruns + other.staged_reruns,
         }
     }
@@ -704,7 +748,11 @@ impl ScriptedModels {
                 find,
                 old,
                 new,
-            } => return self.read_then_edit(conversation, path, find, old, new),
+                reads,
+                limit,
+            } => {
+                return self.read_then_edit(conversation, path, find, (old, new), (reads, limit));
+            }
         };
         if conversation
             .messages
@@ -754,8 +802,8 @@ impl ScriptedModels {
         conversation: &Conversation,
         path: &str,
         find: &str,
-        old: &str,
-        new: &str,
+        (old, new): (&str, &str),
+        (reads, limit): (usize, u64),
     ) -> Response {
         let edit = || ToolCall {
             id: "call_edit".into(),
@@ -782,11 +830,23 @@ impl ScriptedModels {
                     text.contains(find).then(|| number.parse::<u64>().ok())?
                 });
                 match found {
-                    Some(line) => Self::answer(String::new(), vec![read(path, line)]),
+                    Some(line) => Self::answer(String::new(), vec![read(path, line, limit)]),
                     None => Self::answer("grep found no definition".into(), Vec::new()),
                 }
             }
             Some("read_file") => {
+                let read_so_far = conversation
+                    .messages
+                    .iter()
+                    .flat_map(|message| &message.tool_calls)
+                    .filter(|call| call.name == "read_file")
+                    .count();
+                if read_so_far < reads {
+                    // WHY a fresh id: a provider names each call once.
+                    let mut again = last_call.expect("a read_file call").clone();
+                    again.id = format!("call_read_{read_so_far}");
+                    return Self::answer(String::new(), vec![again]);
+                }
                 if last_result.contains(old) {
                     Self::answer(String::new(), vec![edit()])
                 } else {
@@ -807,7 +867,7 @@ impl ScriptedModels {
                     let (number, text) = entry.split_once(": ")?;
                     text.contains(find).then(|| number.parse::<u64>().ok())?
                 }) {
-                    Some(line) => Self::answer(String::new(), vec![read(path, line)]),
+                    Some(line) => Self::answer(String::new(), vec![read(path, line, limit)]),
                     // WHY grep: an outline cut at its limit does not name
                     // every definition; a model looks the rest up.
                     None => {
@@ -824,12 +884,12 @@ impl ScriptedModels {
     }
 }
 
-/// A `read_file` call for 20 lines of `path` from `line`.
-fn read(path: &str, line: u64) -> ToolCall {
+/// A `read_file` call for `limit` lines of `path` from `line`.
+fn read(path: &str, line: u64, limit: u64) -> ToolCall {
     ToolCall {
         id: "call_read".into(),
         name: "read_file".into(),
-        args: json!({"path": path, "offset": line, "limit": 20}),
+        args: json!({"path": path, "offset": line, "limit": limit}),
     }
 }
 
@@ -989,6 +1049,9 @@ struct Run {
     resumes: usize,
     replans: usize,
     signals: Signals,
+    /// Each `read_file` call on an outlined target as `path:first-last`, in
+    /// order (I-029 S2, Option 6).
+    outline_ranges: Vec<String>,
     /// Every failed task's message, as [`failure_line`] writes it, in the
     /// order the tasks failed.
     failures: Vec<String>,
@@ -1345,6 +1408,10 @@ async fn delegate(workspace: Workspace, delegation: &Delegation, models: &Models
         ToolResult::Text(text) => (true, text),
         ToolResult::Error(text) => (false, text),
     };
+    // WHY copied out first: a guard taken inside the struct expression would
+    // live to its end, and a second lock of the same mutex there deadlocks.
+    let ranges = journal.outline_ranges.lock().unwrap().clone();
+    let (outline_lines, outline_lines_again) = outline_lines(&ranges);
     Run {
         merged,
         text,
@@ -1362,8 +1429,14 @@ async fn delegate(workspace: Workspace, delegation: &Delegation, models: &Models
                 .unwrap_or(0),
             outlined_targets,
             outline_reads: journal.outline_reads.load(Ordering::SeqCst),
+            outline_lines,
+            outline_lines_again,
             staged_reruns: staged_reruns(&sub_tasks),
         },
+        outline_ranges: ranges
+            .iter()
+            .map(|(path, first, last)| format!("{path}:{first}-{last}"))
+            .collect(),
         failures: journal
             .failures
             .lock()
@@ -1445,7 +1518,7 @@ fn print(rows: &[Row]) {
     println!(
         "\n| # | scenario | outcome | mode | verification | retries | re-plans | model calls \
          (worker/review/gateway) | cost | reviewed by | human questions | quality met | missed critical \
-         | signals p/e/o/r/s | ms |"
+         | signals p/e/o/r/l/a/s | ms |"
     );
     println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
     for (index, row) in rows.iter().enumerate() {
@@ -1591,9 +1664,11 @@ async fn orchestration_benchmark() {
                 empty_changes: 1,
                 ..Signals::default()
             },
-            Worker::ReadThenEdit { .. } => Signals {
+            Worker::ReadThenEdit { reads, limit, .. } => Signals {
                 outlined_targets: 1,
-                outline_reads: 1,
+                outline_reads: reads,
+                outline_lines: reads * limit as usize,
+                outline_lines_again: (reads - 1) * limit as usize,
                 ..Signals::default()
             },
             // WHY one: the joined step writes `src/a.rs` again after its own
@@ -1616,7 +1691,24 @@ async fn orchestration_benchmark() {
         if scenario.name == "one low-risk file" {
             assert_eq!(row.failures, Vec::<String>::new(), "{}", scenario.name);
         }
-        if let Worker::ReadThenEdit { path, .. } = scenario.worker {
+        if let Worker::ReadThenEdit { reads, .. } = scenario.worker
+            && reads > 1
+        {
+            println!(
+                "{}: the worker's calls billed {} input tokens over {reads} reads",
+                scenario.name, row.worker_input_tokens
+            );
+            // WHY the default task budget: the live run's worker read its
+            // outlined target 13 times and went over 200,000 (I-029). Without
+            // stubs this scenario overflowed the 32,000-token window after 8
+            // reads and merged nothing; with them it merges at 134,565.
+            assert!(
+                row.worker_input_tokens < 200_000,
+                "{}: the worker spent {} input tokens, more than the default budget",
+                scenario.name,
+                row.worker_input_tokens
+            );
+        } else if let Worker::ReadThenEdit { path, .. } = scenario.worker {
             let (_, seed) = scenario
                 .seed
                 .iter()
@@ -1638,6 +1730,23 @@ async fn orchestration_benchmark() {
             );
         }
     }
+}
+
+/// The lines `ranges` asked for, and of them the lines an earlier range of
+/// the same file had asked for.
+fn outline_lines(ranges: &[(String, usize, usize)]) -> (usize, usize) {
+    let mut seen: HashMap<&str, BTreeSet<usize>> = HashMap::new();
+    let (mut lines, mut again) = (0, 0);
+    for (path, first, last) in ranges {
+        let seen = seen.entry(path.as_str()).or_default();
+        for line in *first..=*last {
+            lines += 1;
+            if !seen.insert(line) {
+                again += 1;
+            }
+        }
+    }
+    (lines, again)
 }
 
 /// Sub-tasks in creation order, each as whether it staged its change and
@@ -1666,6 +1775,8 @@ struct CountingJournal {
     inner: InMemoryEventJournal,
     outlined: BTreeSet<String>,
     outline_reads: AtomicUsize,
+    /// Each of those calls' file and the lines it asked for, in order.
+    outline_ranges: std::sync::Mutex<Vec<(String, usize, usize)>>,
     /// Every `TaskFailed` message, in order.
     failures: std::sync::Mutex<Vec<String>>,
 }
@@ -1676,6 +1787,7 @@ impl CountingJournal {
             inner: InMemoryEventJournal::new(4096),
             outlined,
             outline_reads: AtomicUsize::new(0),
+            outline_ranges: std::sync::Mutex::default(),
             failures: std::sync::Mutex::default(),
         }
     }
@@ -1691,6 +1803,12 @@ impl EventJournal for CountingJournal {
             && self.outlined.contains(path.trim_start_matches("./"))
         {
             self.outline_reads.fetch_add(1, Ordering::SeqCst);
+            let window = LineWindow::new(args["offset"].as_u64(), args["limit"].as_u64());
+            self.outline_ranges.lock().unwrap().push((
+                path.trim_start_matches("./").to_string(),
+                window.offset(),
+                window.offset() + window.limit() - 1,
+            ));
         }
         if let Event::TaskFailed(_, error) = &record.event {
             self.failures.lock().unwrap().push(error.to_string());
@@ -1853,6 +1971,31 @@ fn a_sub_task_counts_as_run_again_when_an_earlier_one_staged_a_target_it_writes(
     assert_eq!(staged_reruns(&sub_tasks), 2);
     assert_eq!(staged_reruns(&sub_tasks[..2]), 0);
     assert_eq!(staged_reruns(&[]), 0);
+}
+
+#[test]
+fn outline_lines_count_lines_asked_for_again_per_file() {
+    let ranges = |list: &[(&str, usize, usize)]| {
+        list.iter()
+            .map(|(path, first, last)| (path.to_string(), *first, *last))
+            .collect::<Vec<_>>()
+    };
+    // Pages through new lines: none again.
+    assert_eq!(
+        outline_lines(&ranges(&[("a", 1, 10), ("a", 11, 20)])),
+        (20, 0)
+    );
+    // The same lines in another file are not again.
+    assert_eq!(
+        outline_lines(&ranges(&[("a", 1, 10), ("b", 1, 10)])),
+        (20, 0)
+    );
+    // A window read again, and one overlapping by half.
+    assert_eq!(
+        outline_lines(&ranges(&[("a", 1, 10), ("a", 1, 10), ("a", 6, 15)])),
+        (30, 15)
+    );
+    assert_eq!(outline_lines(&[]), (0, 0));
 }
 
 mod history;

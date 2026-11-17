@@ -28,6 +28,15 @@ None.
 
 ### I-029 Superseded read results stop eating the token budget
 
+#### T-144: I-029 S2 — a superseded read result is sent as a stub; outlined reads keep their ranges
+- **Status**: ✅ done | **Priority**: high | **Area**: core/agents/application
+- **Desc**: the user accepted Option 2 and Option 6 (2026-11-17). Before a worker's turn is saved, each `read_file` result whose lines a later successful read of the same file returns is replaced by one line (`worker::superseded`, through a new defaulted `ToolLoopObserver::shorten_tool_results`); the benchmark's signals count the lines outlined reads asked for and of them the lines asked for again, and the scorecard lists each read's range.
+- **Acceptance passed** (2026-11-17):
+  - Seen failing first: `a_shortened_tool_result_is_saved_and_sent_as_shortened` without the hook's call (`left: [["search result"]]`); `a_read_a_later_read_covers_becomes_a_stub` against a stub that changes nothing; `a_read_nothing_later_covers_is_kept_whole` against coverage that is always true, and against a guard that lets a call id used twice be stubbed (`left: 2, right: 0`); `outline_lines_count_lines_asked_for_again_per_file` and the benchmark's signals against a count that never counts again.
+  - Benchmark: *a large target read again and again is sent once* merged at 134,565 worker input tokens; with the hook's call removed it overflowed (`Context overflow: 32069 tokens, limit 32000`) after 8 reads and merged nothing. Its signals: `0/0/1/13/5200/4800/0`.
+  - `gate.py`: `gate passed: 12 steps`; `cargo +stable clippy -p koteli-core -p koteli-agents -p koteli-application --all-targets -- -D warnings` (rustc 1.100.0) clean.
+  - Not covered: a real model (the user closed live runs; a re-check is the user's call).
+
 #### T-143: I-029 S1 — a long read chain's re-sent share measured, Option 2 recommended
 - **Status**: ✅ done | **Priority**: high | **Area**: agents/docs
 - **Desc**: measured 13-read chains of `factory.rs` at `6c44e97^` (the live run's worst scenario) through the real worker and a scripted model billing the prompt it was sent; wrote the numbers, four options, and a recommendation into the [design](../docs/agents/worker-agent.md#read-chains-and-re-sent-tool-results-design). The throwaway measurement is kept in the [plan](../.agents/plans/2026-11-17-read-chains.md).
