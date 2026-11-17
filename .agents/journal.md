@@ -409,3 +409,5 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-17 | task | select-work: proposed I-030 (complexity score in TUI/GUI task detail) after the user chose it from three offline Partial candidates; noted now.md's deferred thinking 400 was already fixed by T-146 | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-17 | task | T-148 (I-030 S1): TUI task detail shows the complexity line; seen failing first, live through a pyte-rendered pty on a stub daemon; worktree guard refused HOME=… inline commands, a script file ran them | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-17 | curate | curation: proposed P33 (promote L3 to reference/commands.md) and P34 (live-check-delegation gotcha: pty+pyte TUI sight, HOME= via script) | used: - | helped: - | misled: - | changed: P33, P34
+- 2026-11-18 | review | approve change P33, applied by hand | used: - | helped: - | misled: - | changed: P33
+- 2026-11-18 | review | approve change P34, applied by hand | used: - | helped: - | misled: - | changed: P34, live-check-delegation
