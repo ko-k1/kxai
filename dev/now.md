@@ -28,7 +28,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **First Vertical Slice**: S1: the design section, checkable against the code it cites, with a recommendation the user accepts or changes.
 - **Dependencies**: none for S1. Build slices use the existing re-plan path and the scripted stub of [live-check-delegation](../.agents/skills/live-check-delegation/SKILL.md).
 - **Verification**: S1: `check_docs.py` and `check_markdown_links.py`, with each code fact the design cites checked against the code. Build slices: tests seen failing first, focused `cargo test`, the full gate, and the trigger seen firing on a scratch daemon (logged, in `task status`, in the report).
-- **Feedback checkpoint**: after S1 (the design and its recommendation).
+- **Feedback checkpoint**: after S1 (the design and its recommendation). Recorded 2026-11-18: the user accepted the recommendation unchanged ("P + B1 + B2"; P ends as `RetryExhausted` with text, no new failure kind).
 - **Exit criteria**: S1 accepted, and each trigger it recommends is built and seen firing live, or recorded as not built with the reason; docs and gaps rows updated; feedback recorded.
 - **Deferred**: I-033's deferrals (staleness through dependents; records before S4 never going stale); whether real delegating models write I-032's criterion forms (needs a paid run); the journal's failed-append counter and scan-free task lookups; the rate-limit config key; CLI `allow_destructive` parity (offered at I-030 and I-031, not chosen); the `Specialized` tier.
 - **Skipped candidates**:
@@ -40,7 +40,10 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The adaptive-orchestration page has a design section for progress and budget re-evaluation triggers and escalation: evidence with code citations, trigger options and their risks, actions and the downgrade rule, readers, wire and persisted effects, unknowns, a recommendation; doc checks pass; the user accepts or changes the recommendation. | T-163 | in_progress |
+| S1 | The adaptive-orchestration page has a design section for progress and budget re-evaluation triggers and escalation: evidence with code citations, trigger options and their risks, actions and the downgrade rule, readers, wire and persisted effects, unknowns, a recommendation; doc checks pass; the user accepts or changes the recommendation. | T-163 | done |
+| S2 | P: two consecutive rejected attempts on the same model failing the same checks with the same messages stop the retries; the task ends `RetryExhausted` and the log, `task status`, and the report say retries stopped early and why; tests seen failing first; seen on a scratch daemon with a stub that fails the same check twice; gate passes. | to create | pending |
+| S3 | B1: an attempt that crosses 80 % of its token budget gets one message saying what it spent and what is left; logged and visible in the attempt's record or log; tests seen failing first; seen on a scratch daemon; gate passes. | to create | pending |
+| S4 | B2: a retry whose time or tokens left are below the cheapest earlier attempt is refused before any model call, saying both numbers; tests seen failing first; seen on a scratch daemon; gate passes. | to create | pending |
 
 ## Last closed
 

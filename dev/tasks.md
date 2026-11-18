@@ -18,18 +18,20 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### I-034 A task failing without progress, or running out of budget, is re-evaluated by the system (approved 2026-11-18)
-
-#### T-163: I-034 S1 — design progress and budget re-evaluation triggers and escalation
-- **Status**: 🔄 in_progress | **Priority**: medium | **Area**: docs/core
-- **Desc**: a design section on [adaptive orchestration](../docs/core/adaptive-orchestration.md#runtime-adaptation): the progress and budget facts recorded per attempt today and those to add, trigger rules and their risks, actions (re-plan, escalate, ask) and the downgrade rule, readers, wire and persisted effects, unknowns, and a recommendation with build slices.
-- **Progress** (2026-11-18): drafted as [re-evaluation from progress and budget (design)](../docs/core/adaptive-orchestration.md#re-evaluation-from-progress-and-budget-design), each code fact checked against the code; doc checks pass. Finding: the `escalate` profile chain already moves each rejected retry to a stronger model, so the design recommends a no-progress stop (P), an in-attempt budget warning (B1), and refusing a retry that cannot fit (B2), and not mode escalation. Waiting on the user's decisions.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-034 A task failing without progress, or running out of budget, is re-evaluated by the system (approved 2026-11-18)
+
+#### T-163: I-034 S1 — design progress and budget re-evaluation triggers and escalation
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs/core
+- **Desc**: a design section on [adaptive orchestration](../docs/core/adaptive-orchestration.md#runtime-adaptation): the progress and budget facts recorded per attempt today and those to add, trigger rules and their risks, actions (re-plan, escalate, ask) and the downgrade rule, readers, wire and persisted effects, unknowns, and a recommendation with build slices.
+- **Progress** (2026-11-18): drafted as [re-evaluation from progress and budget (design)](../docs/core/adaptive-orchestration.md#re-evaluation-from-progress-and-budget-design), each code fact checked against the code; doc checks pass. Finding: the `escalate` profile chain already moves each rejected retry to a stronger model, so the design recommends a no-progress stop (P), an in-attempt budget warning (B1), and refusing a retry that cannot fit (B2), and not mode escalation. The user accepted the recommendation 2026-11-18 ("P + B1 + B2", P ending as `RetryExhausted` with the reason in text).
 
 ### I-033 A task's verification state says when its evidence is stale, conflicting, or unknown (closed 2026-11-18, feedback: "accept your recommendation" after S1, closed on its exit criteria)
 

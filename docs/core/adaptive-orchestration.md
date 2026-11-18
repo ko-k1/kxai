@@ -1483,7 +1483,7 @@ Build slices, each with its own acceptance:
 
 ## Re-evaluation from progress and budget (design)
 
-**Proposed 2026-11-18 (I-034 S1); waiting for the user's decisions below.**
+**Accepted by the user 2026-11-18 (I-034 S1), with the recommended decisions; build slices S2 (P), S3 (B1), S4 (B2) pending.**
 The aim is the [runtime adaptation](#runtime-adaptation) rule that the
 mode, and how a task spends what is left, is re-evaluated "as progress
 … changes it". Today a task changes course on two triggers only (AO6c's
@@ -1622,7 +1622,7 @@ Build slices: S2 = P, S3 = B1, S4 = B2, each seen on a scratch daemon.
   line numbers that move between attempts (a normalized message would
   catch more and stop more wrongly).
 
-### Decisions to make
+### Decisions (accepted 2026-11-18)
 
 1. Build P, B1, and B2 as recommended, or a subset.
 2. For P: end as `RetryExhausted` with the reason in text (recommended),
