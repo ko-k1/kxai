@@ -28,6 +28,15 @@ None.
 
 ### I-033 A task's verification state says when its evidence is stale, conflicting, or unknown (approved 2026-11-18)
 
+#### T-161: I-033 S3 — a contested review finding makes the verification state CONFLICT
+- **Status**: ✅ done | **Priority**: medium | **Area**: core
+- **Desc**: `VerificationState::Conflict` sits between `Failed` and `Unverified`; `verification::assess` returns it when no check failed and the attempt recorded a `ReviewDispute` check (a finding and the implementer's dispute both quoting the change). A passed completion gate merges it but keeps the state ([design](../docs/semantic/verification-model.md#recommended-shape)).
+- **Acceptance passed** (2026-11-18):
+  - Seen failing first: with the variant but without the rule, `a_contested_finding_makes_the_state_conflict` (`left: Partial`, `right: Conflict`) and `the_states_order_weakest_first` (`left: Unknown`, `right: Conflict`) failed. Two existing tests pinned the old `PARTIAL` for a contest (`dispute::tests::a_grounded_dispute_turns_a_standing_unmet_into_a_contest_for_a_human`, `a_contested_finding_is_quoted_with_both_sides` in the report); both now assert `CONFLICT`, the accepted change.
+  - `cargo test -p koteli-core -p koteli-infrastructure -p koteli-application -p koteli-protocol`: 290 + 481 + 444 + 57 passed (plus integration binaries), 0 failed. Full gate: 12 steps passed.
+  - Live, a scratch daemon on a stub copy that reviews (criterion 1 unmet on the marker line) and disputes once on the retry, over a high-risk `src/auth/session.rs`: attempt 1 was sent back by the review, attempt 2 disputed it and the review stood, the gate asked and `ask --yes` approved; `task status` showed `Verification | CONFLICT`, `Check ReviewDispute | skipped (criterion contested: …)`, and `Check CompletionGate | passed (approved by the human in chat session … at CONFLICT)`; the report said `merged: its change is committed (verification CONFLICT)`, `Verification (by the system): CONFLICT (skipped: ReviewDispute)`, and "High-risk change merged at CONFLICT because a human approved it".
+  - Not seen live: an elevated-risk contest merging at `CONFLICT` without a question (the stub cannot write an elevated-risk file); covered by the reviewer's existing elevated-risk contest test, which records the same check.
+
 #### T-160: I-033 S2 — a check that ran out of time makes the verification state UNKNOWN
 - **Status**: ✅ done | **Priority**: medium | **Area**: core
 - **Desc**: `VerificationState::Unknown` sits between `Unverified` and `Partial`; `verification::assess` returns it when no check failed and a skipped check's run timed out, so a check that gave no verdict no longer reads like one turned off ([design](../docs/semantic/verification-model.md#recommended-shape)).

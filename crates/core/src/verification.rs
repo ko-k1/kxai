@@ -9,6 +9,7 @@
 use std::fmt;
 
 use crate::completion_gate::GATE_CHECK;
+use crate::dispute::DISPUTE_CHECK;
 use crate::review::REVIEW_CHECK;
 use crate::validation::{ValidationResult, ValidationStatus};
 
@@ -19,6 +20,12 @@ use crate::validation::{ValidationResult, ValidationStatus};
 pub enum VerificationState {
     /// A check failed.
     Failed,
+    /// Nothing failed, but grounded evidence contradicts itself: a review
+    /// finding and the implementer's dispute of it both quote the change.
+    ///
+    /// WHY just above `Failed`: contradicting evidence is closer to failure
+    /// than missing evidence (I-033 design, decision 3).
+    Conflict,
     /// No check ran.
     Unverified,
     /// Nothing failed, but a check ran out of time and gave no verdict.
@@ -37,6 +44,7 @@ impl fmt::Display for VerificationState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Failed => "FAILED",
+            Self::Conflict => "CONFLICT",
             Self::Unverified => "UNVERIFIED",
             Self::Unknown => "UNKNOWN",
             Self::Partial => "PARTIAL",
@@ -89,7 +97,8 @@ fn distinct<'a>(names: impl Iterator<Item = &'a String>) -> Vec<String> {
 }
 
 /// The verification state `checks` earn: `FAILED` if one failed, else
-/// `UNKNOWN` if a skipped one ran out of time, else `PARTIAL` if one was
+/// `CONFLICT` if a review finding stays contested, else `UNKNOWN` if a
+/// skipped one ran out of time, else `PARTIAL` if one was
 /// skipped, else `VERIFIED`; `UNVERIFIED` when there are none.
 ///
 /// A passed [`GATE_CHECK`] is a human's decision, not evidence, so it is
@@ -122,6 +131,11 @@ pub fn assess(checks: &[ValidationResult]) -> Verification {
         VerificationState::Unverified
     } else if !failed.is_empty() {
         VerificationState::Failed
+    } else if checks.iter().any(|check| check.check_name == DISPUTE_CHECK) {
+        // WHY the check alone: it is recorded only when a review finding and
+        // the implementer's dispute both quote the change, so both sides
+        // stand on evidence and neither outweighs the other.
+        VerificationState::Conflict
     } else if checks
         .iter()
         .any(|check| check.status == ValidationStatus::Skipped && check.timed_out())
@@ -220,12 +234,49 @@ mod tests {
         );
     }
 
+    fn contested() -> ValidationResult {
+        ValidationResult::skipped(
+            crate::dispute::DISPUTE_CHECK,
+            false,
+            "criterion contested: the tests run on every push — reviewer …; implementer …",
+        )
+    }
+
+    #[test]
+    fn a_contested_finding_makes_the_state_conflict() {
+        let passed = check("Tests", ValidationStatus::Passed);
+        let conflict = assess(&[passed.clone(), contested()]);
+        assert_eq!(conflict.state, VerificationState::Conflict);
+        assert_eq!(conflict.state.to_string(), "CONFLICT");
+        assert_eq!(
+            assess(&[timed_out("Tests"), contested()]).state,
+            VerificationState::Conflict,
+            "contradicting evidence outranks a missing verdict"
+        );
+        assert_eq!(
+            assess(&[contested(), check("TypeCheck", ValidationStatus::Failed)]).state,
+            VerificationState::Failed
+        );
+        let approved = check(crate::completion_gate::GATE_CHECK, ValidationStatus::Passed);
+        assert_eq!(
+            assess(&[passed, approved, contested()]).state,
+            VerificationState::Conflict,
+            "a human's approval settles the merge, not the evidence"
+        );
+    }
+
     #[test]
     fn the_states_order_weakest_first() {
         use VerificationState::*;
         assert!(
-            Failed < Unverified && Unverified < Unknown && Unknown < Partial && Partial < Verified
+            Failed < Conflict
+                && Conflict < Unverified
+                && Unverified < Unknown
+                && Unknown < Partial
+                && Partial < Verified
         );
+        let split = [assess(&[contested()]), assess(&[timed_out("Tests")])];
+        assert_eq!(Verification::weakest(&split).state, Conflict);
         let parts = [
             assess(&[timed_out("Tests")]),
             assess(&[check("Lint", ValidationStatus::Skipped)]),

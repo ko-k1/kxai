@@ -1334,7 +1334,10 @@ async fn a_contested_finding_is_quoted_with_both_sides() {
         text.contains(&format!("`ReviewDispute` skipped ({contested})")),
         "the implementer's side is not cut off: {text}"
     );
-    assert!(text.contains("(verification PARTIAL)"), "{text}");
+    assert!(
+        text.contains("(verification CONFLICT)"),
+        "a contest is contradicting evidence, not a partial check: {text}"
+    );
 }
 
 #[tokio::test]

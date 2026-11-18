@@ -42,7 +42,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | The verification-model page has a design section for `STALE`, `CONFLICT`, and `UNKNOWN`: evidence with code citations, options, order, readers, wire and persisted effects, unknowns, a recommendation; doc checks pass; the user accepts or changes the recommendation. | T-159 | done |
 | S2 | `UNKNOWN` and the new order (`FAILED` < `CONFLICT` < `UNVERIFIED` < `UNKNOWN` < `PARTIAL` < `VERIFIED`): a skipped check whose run timed out gives `UNKNOWN`; tests seen failing first; a scratch-daemon task whose `Tests` hits its limit shows `UNKNOWN` in `task status`; gate passes. | T-160 | done |
-| S3 | `CONFLICT` from a recorded `ReviewDispute` check: tests seen failing first; seen in `task status` for a contested finding; gate passes. | to create | pending |
+| S3 | `CONFLICT` from a recorded `ReviewDispute` check: tests seen failing first; seen in `task status` for a contested finding; gate passes. | T-161 | done |
 | S4 | `STALE` as an overlay in `task status` and `task list` from the committed files' hashes the task record keeps (its optional field asked first): tests seen failing first; seen on a scratch daemon after a later change rewrites the task's file; gate passes. | to create | pending |
 
 ## Last closed
