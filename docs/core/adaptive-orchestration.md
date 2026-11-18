@@ -1297,6 +1297,156 @@ one commit.
 3. A failed parent's retry re-runs its children (recommended, simple), or
    keeps staged work whose reads still hold.
 
+## System-checked acceptance criteria (design)
+
+**Proposed 2026-11-18 (I-032 S1), awaiting the user's decisions below.**
+The aim is completion integrity ([Integrity and verification](#integrity-and-verification)) at
+every risk level. When an acceptance criterion names something koteli can
+check itself, koteli checks it after validation, and the result counts
+toward the task's verification state. Today only a model reads criteria,
+and only for some tasks.
+
+### Evidence
+
+- **Criteria are free text.** `run_coding_task` takes
+  `acceptance_criteria` as up to 8 strings of up to 512 bytes, described
+  as "checkable statements", with the example
+  `parse returns Err on empty input`
+  (`crates/application/src/chat_tools/coding_task.rs:29`, `:76`). They
+  are stored as `TaskBrief::acceptance_criteria: Vec<String>`
+  (`crates/shared/src/task.rs:138`), which the daemon's task creation also
+  takes (`crates/application/src/daemon/tasks.rs:44`). Workers see them in
+  their context (`crates/agents/src/worker/context.rs:561`).
+- **Only a model reads them, and only for some tasks.** `reviewer::reviews`
+  sends a high-risk change, or an elevated-risk change with criteria, to a
+  model. It never sends a low-risk change
+  (`crates/application/src/agent/reviewer.rs:400`). The model rates each
+  criterion and specialist check (`checks_for`, `:420`). A delegation of a
+  high-risk task without criteria is refused
+  (`crates/application/src/daemon/chat/coding_task.rs:1156`).
+- **Criteria never move the verification state.** `verification::assess`
+  ignores a passed or skipped `Review` check, so only a grounded `unmet`
+  counts (`crates/core/src/verification.rs:91`). The same function
+  returns `VERIFIED` when every recorded check passed, whatever the
+  criteria say. The report then says the criteria "were not checked by
+  the system" or "were reviewed by an independent model, which is not
+  verification"
+  (`crates/application/src/daemon/chat/coding_task/report.rs:659`).
+- **What validation already runs.** `CommandValidationPipeline` runs
+  UTF-8, `TypeCheck`, `Lint`, `SourcePolicy`, `Tests` (`cargo test
+  --quiet`, a soft check), and `Semantic` in a materialized checkout of
+  the project with the change applied, in the container when one is
+  configured (`crates/infrastructure/src/validation.rs:667`). In a
+  non-Rust project the cargo checks are skipped. With `--quiet`, a passing
+  `Tests` run prints no test names, so today nothing records which tests
+  ran. Any failed check rejects the change, hard or soft
+  (`ValidationReport::accepted`, `crates/core/src/validation.rs:209`), and
+  the retry gets the check's message.
+- **Public items can be read from a written file.** `retry_measure`
+  extracts a file's `Public` non-test items with `koteli-semantic`, from
+  its content before and after the change
+  (`crates/application/src/agent/retry_measure.rs:33`, I-031 S5).
+- **No recorded run used criteria.** The replay task set delegates with
+  `criteria: Vec::new()`
+  (`crates/application/src/daemon/chat/coding_task/benchmark/history.rs:271`).
+  The offline set states only prose criteria, such as
+  `a session older than an hour is rejected`. So there is no sample of
+  what real delegating models write.
+
+### Options
+
+| Option | For | Against |
+|---|---|---|
+| A. Typed criterion kinds, as a new optional field in the `run_coding_task` schema and in `TaskBrief` | Unambiguous, and checked when the task is delegated | A tool-schema, persisted, and task-creation wire change (ask first). Criteria would live in two places, and worker and reviewer contexts would change |
+| B. A few fixed forms inside today's criterion strings (`test: …`, `file: …`), listed in the tool description | No wire or persisted change. Worker, reviewer, and report all see the same text. A malformed form stays prose | The convention lives in prose: a typo goes unchecked (the report says so), and the delegating model has to learn the forms |
+| C. Recognize checkable intent in free prose ("test X passes", "returns Err") | Nothing for the delegator to learn | It is guessing: no pattern maps the tool's own example, and a misread criterion gives a false `FAILED` or `VERIFIED` |
+| D. Leave criteria to the model, and extend the review to low-risk changes | The criteria wording stays unchanged | A model call on most delegations, which the owner refused at I-011. A rating is an opinion, not evidence |
+| E. A command form (`run: <command>`) whose exit code decides | Very general | The delegating model picks command lines that run in the checkout, possibly outside a container. That widens a security boundary beyond `Tests`, which runs only `cargo test` |
+
+### Recommended shape (option B)
+
+1. **The forms.** A criterion counts as checkable when its whole text
+   matches one of these forms. Anything else stays prose.
+   - `test: <name>`: a Rust test whose full path is `<name>`, or ends in
+     `::<name>`, exists and is not ignored, and the `Tests` check passed.
+   - `file: <path>` and `no file: <path>`: the path exists, or does not
+     exist, in the project with the change applied. The path goes through
+     the project path policy ([security model](security-model.md)).
+   - `pub: <file>::<item>`: after the change, the Rust file declares a
+     public, non-test item named `<item>`. This is read the way
+     `retry_measure` reads public items.
+2. **One `Criteria` check.** It is a soft check, like `Tests`, recorded
+   with the other checks. Its message names each checkable criterion and
+   its result. If any criterion is unmet, the check fails, the change is
+   rejected, and the retry gets the message. If a criterion could not be
+   checked (`Tests` skipped, a non-Rust project), the check is skipped,
+   which gives `PARTIAL`. If every criterion is met, the check passes. A
+   task with no checkable criteria gets no `Criteria` check, so its state
+   is the same as today. This runs at every risk level, because it costs
+   no model call.
+3. **Where it runs.** `test:` runs in the `Tests` check's checkout, in the
+   same sandbox or container and time limit, after `Tests` passed. It adds
+   one `cargo test --quiet -- --list` and one with `--ignored`, both
+   against the build `Tests` just made. `file:` and `pub:` run in a
+   wrapper pipeline in `koteli-application`, the way `ReviewingPipeline`
+   wraps validation. Parsing the forms and mapping the results to a check
+   belong in `koteli-core`, which does no I/O.
+4. **The reviewer reads only prose.** Criteria the system checked are
+   left out of the review. An elevated-risk change whose criteria are all
+   checkable is not reviewed.
+5. **The report and the tool say so.** The report replaces "were not
+   checked by the system" with what was checked and what was left to a
+   model or to the reader. The tool description lists the forms with one
+   example each.
+
+Build slices, each with its own acceptance:
+
+- **S2**: `test:`, the `Criteria` check and its state mapping, the report
+  line, and the tool description. On a scratch daemon with the
+  live-check stub, `test: <a test the stub writes>` shows `Criteria`
+  passed in `task status`, and a name no test has shows it failed, with a
+  retry.
+- **S3**: `file:`, `no file:`, and `pub:`, each seen met and unmet in
+  `task status`.
+- **S4**: the reviewer leaves system-checked criteria out, and an
+  elevated-risk change with only checkable criteria is not reviewed.
+
+### Constraints
+
+- No new dependency, and no wire or persisted change: criteria stay
+  strings, and `Criteria` is one more recorded check.
+- No model judgment: every check is a lookup in the change or a `cargo`
+  run that validation already allows.
+- A path in a criterion is read, never written, and stays inside the
+  project's path policy.
+
+### Unknowns
+
+- Whether real delegating models write the forms when the tool
+  description asks for them. No recorded run used criteria (see
+  Evidence), so the first real run after S2 is the evidence.
+- The exact output of libtest's `--list` across a workspace, with doc
+  tests and ignored tests. S2 must pin it with a test on a real cargo
+  project.
+- How long the two `--list` runs take on a large workspace. They reuse
+  `Tests`' build, but they start every test binary.
+- Whether criteria for non-Rust projects need a form of their own beyond
+  `file:`. That depends on the open question below about non-code checks.
+
+### Decisions (to make)
+
+1. Option B (recommended) or A. A would need its own yes as a wire
+   change ([compatibility](../../.agents/rules/compatibility.md)).
+2. When some criteria stay prose and unchecked, either the state stays
+   as today and the report names them (recommended), or any unchecked
+   prose criterion holds a task at `PARTIAL`. That second choice would
+   lower every task with a prose criterion, including every high-risk
+   one.
+3. Either an unmet criterion rejects the change so the retry can fix it
+   (recommended), or it is only reported.
+4. Which forms: `test:`, `file:` and `no file:`, and `pub:`
+   (recommended), with no command form (E).
+
 ## Open questions
 
 - The root of a delegated task's subtree: the session's chat agent for the
