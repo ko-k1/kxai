@@ -18,7 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-033 A task's verification state says when its evidence is stale, conflicting, or unknown (approved 2026-11-18)
+
+#### T-159: I-033 S1 — design how the system derives STALE, CONFLICT, and UNKNOWN
+- **Status**: 🔄 in_progress | **Priority**: medium | **Area**: docs
+- **Desc**: a design section on the verification-model page: per state, the recorded facts that could decide it, the options, its order among the states, its readers and what changes for them, wire and persisted effects, unknowns, and a recommendation with the build slices it implies.
 
 ## Backlog
 
