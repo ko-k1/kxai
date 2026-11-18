@@ -175,7 +175,10 @@ impl WorkspaceView {
                 _ => {}
             }
 
-            change.path = path.to_string_lossy().to_string();
+            // WHY: repository paths are always `/`-separated, but on Windows a
+            // `PathBuf` holds backslashes. Normalize so the stored path is
+            // identical on every platform.
+            change.path = path.to_string_lossy().replace('\\', "/");
             let expected = match change.change_type {
                 ChangeType::Create | ChangeType::Modify => Some(content_hash(&change.new_content)),
                 ChangeType::Delete => None,
