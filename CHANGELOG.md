@@ -371,6 +371,12 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **The system checks `file:`, `no file:`, and `pub:` acceptance criteria**: `file: <path>` and
+  `no file: <path>` hold when the path exists, or not, after the change; `pub: <file>::<item>` when
+  that Rust file declares the public item. They are decided in the validated checkout, without
+  waiting for `Tests`, into the same `Criteria` check; a path outside the project or through a link
+  is left unchecked. `koteli_infrastructure::validation::CommandValidationPipeline` gains
+  `with_public_items`, and `koteli_application::agent::RustPublicItems` reads the items.
 - **The system checks `test:` acceptance criteria**: a delegated task's criterion written as
   `test: <name>` is checked by koteli itself at every risk level. After `Tests` passed, the named
   test must be listed by `cargo test` and not ignored. A new soft `Criteria` check records the

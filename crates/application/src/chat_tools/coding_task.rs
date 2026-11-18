@@ -77,7 +77,7 @@ pub fn definition() -> ToolDef {
                     "type": "array",
                     "items": { "type": "string" },
                     "maxItems": MAX_BRIEF_ITEMS,
-                    "description": "Checkable statements that must hold when the change is done, such as 'parse returns Err on empty input'. Write 'test: <name>' (for example 'test: parser::rejects_empty') for a Rust test that must exist and pass: the system checks that form itself, and a reviewer or the reader checks the rest. Required when a target touches security, secrets, migrations, or schemas."
+                    "description": "Checkable statements that must hold when the change is done, such as 'parse returns Err on empty input'. The system checks these forms itself: 'test: parser::rejects_empty' (that Rust test exists and passes), 'file: src/parser.rs' and 'no file: src/old.rs' (that path exists, or not, after the change), 'pub: src/parser.rs::parse' (that file declares that public item); a reviewer or the reader checks the rest. Required when a target touches security, secrets, migrations, or schemas."
                 },
                 "constraints": {
                     "type": "array",
@@ -326,14 +326,32 @@ mod tests {
         let text = schema["properties"]["acceptance_criteria"]["description"]
             .as_str()
             .unwrap();
-        let example = "test: parser::rejects_empty";
-        assert!(text.contains(&format!("'{example}'")), "{text}");
-        assert_eq!(
-            koteli_core::criteria::parse(example),
-            Some(koteli_core::criteria::Checkable::Test(
-                "parser::rejects_empty".into()
-            ))
-        );
+        use koteli_core::criteria::{Checkable, parse};
+        let examples = [
+            (
+                "test: parser::rejects_empty",
+                Checkable::Test("parser::rejects_empty".into()),
+            ),
+            (
+                "file: src/parser.rs",
+                Checkable::File("src/parser.rs".into()),
+            ),
+            (
+                "no file: src/old.rs",
+                Checkable::NoFile("src/old.rs".into()),
+            ),
+            (
+                "pub: src/parser.rs::parse",
+                Checkable::Pub {
+                    file: "src/parser.rs".into(),
+                    item: "parse".into(),
+                },
+            ),
+        ];
+        for (example, form) in examples {
+            assert!(text.contains(&format!("'{example}'")), "{example}: {text}");
+            assert_eq!(parse(example), Some(form));
+        }
     }
 
     #[test]

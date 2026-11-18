@@ -40,7 +40,9 @@ use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
 use crate::ApplicationBehaviorFactory;
-use crate::agent::{PlanKeepingStore, PlanLog, Resumes, ReviewingPipeline, RuntimeInstallError};
+use crate::agent::{
+    PlanKeepingStore, PlanLog, Resumes, ReviewingPipeline, RuntimeInstallError, RustPublicItems,
+};
 use crate::code_graph::CodeGraphService;
 use crate::workspace::WorkspaceService;
 
@@ -376,7 +378,7 @@ pub async fn bootstrap_daemon_runtime(
                 })?;
                 info!("validation builds in the OCI sandbox");
             }
-            let pipeline = Arc::new(pipeline);
+            let pipeline = Arc::new(pipeline.with_public_items(Arc::new(RustPublicItems)));
             // WHY the same pipeline: worker checks and validations take
             // turns in its one slot, so each reuses the other's build.
             if pipeline.checks_changes() {
