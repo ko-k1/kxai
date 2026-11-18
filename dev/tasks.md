@@ -18,17 +18,20 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### I-032 The system checks the acceptance criteria it can (approved 2026-11-18)
-
-#### T-155: I-032 S1 — design how koteli checks acceptance criteria itself
-- **Status**: 🔄 in_progress | **Priority**: medium | **Area**: docs
-- **Desc**: a design section on the adaptive-orchestration page: the evidence (criteria's form in `run_coding_task` and recorded runs; the checks validation already runs), the options (schema criterion kinds; recognising checkable free text; leave to the model), the mapping to result states, where checks run, unknowns, and a recommendation with the build slices it implies.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-032 The system checks the acceptance criteria it can (approved 2026-11-18)
+
+#### T-155: I-032 S1 — design how koteli checks acceptance criteria itself
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs
+- **Desc**: a design section on the adaptive-orchestration page: the evidence (criteria's form in `run_coding_task` and recorded runs; the checks validation already runs), the options (schema criterion kinds; recognising checkable free text; leave to the model), the mapping to result states, where checks run, unknowns, and a recommendation with the build slices it implies.
+- **Acceptance passed** (2026-11-18): `check_markdown_links.py`, `check_docs.py`, and `check_agent_files.py` pass; each cited symbol and line was checked against the code. The user accepted the recommendation unchanged ("accept").
 
 ### I-031 The complexity score measures the design's missing factors (closed 2026-11-18, feedback: "accept the recommendation, start the first build slice" after S1, closed on its exit criteria)
 

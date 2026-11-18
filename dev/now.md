@@ -24,7 +24,7 @@ are evidenced, this section returns to `None` and the queue is removed.
   - S1 (design, docs only): a design section on the adaptive-orchestration page: the evidence (what form criteria take in `run_coding_task` today and in the recorded runs' briefs; which checks the validation pipeline already runs and records), the options (criterion kinds stated in the `run_coding_task` schema, a wire change; recognising checkable forms in today's free-text criteria; leaving criteria to the model reviewer and dropping the gap's wording), how a checked, failed, or uncheckable criterion maps to the result states, what runs where (sandbox, container, time bounds), the unknowns, and a recommendation with the build slices it implies.
   - S2 onward (build): the slices S1 recommends, each one criterion kind or one state mapping, each added to this queue only after the user accepts S1.
 - **Non-goals**: the `UNKNOWN`, `CONFLICT`, and `STALE` states; re-evaluation triggers from progress or budget; changing the model reviewer or the high-risk refusal of a delegation without criteria; any model judgment in the new checks.
-- **Decisions to make**: after S1, choose the options; a `run_coding_task` schema change, if recommended, is a wire change and needs its own yes ([compatibility](../.agents/rules/compatibility.md)).
+- **Decisions to make**: none open: the user accepted S1's four recommended decisions on 2026-11-18 (fixed forms in the criterion strings, prose criteria leave the state as today, an unmet criterion rejects the change, forms `test:`, `file:`/`no file:`, `pub:` with no command form).
 - **First Vertical Slice**: S1: the design section, which a reader can check against the code it cites, with a recommendation the user accepts or changes.
 - **Dependencies**: none for S1. Build slices reuse the validation pipeline's sandbox and the code graph's public items (I-031 S2); S1 says whether they suffice.
 - **Verification**: S1: `check_docs.py` and `check_markdown_links.py`, with each code fact the design cites checked against the code (file and symbol). Build slices: a test seen failing first per criterion kind, the focused `cargo test`, the full gate, and a checked criterion seen in `task status` and the delegation report on a scratch daemon ([live-check-delegation](../.agents/skills/live-check-delegation/SKILL.md)).
@@ -40,7 +40,10 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The adaptive-orchestration page has a design section for system-checked acceptance criteria: evidence with code citations, options, the result-state mapping, where checks run, unknowns, a recommendation; doc checks pass; the user accepts or changes the recommendation. | T-155 | in_progress |
+| S1 | The adaptive-orchestration page has a design section for system-checked acceptance criteria: evidence with code citations, options, the result-state mapping, where checks run, unknowns, a recommendation; doc checks pass; the user accepts or changes the recommendation. | T-155 | done |
+| S2 | The `test:` form, the `Criteria` check and its state mapping, the report line, and the tool description: tests seen failing first; on a scratch daemon `task status` shows `Criteria` passed for a test the stub writes and failed, with a retry, for a name no test has; gate passes. | to create | pending |
+| S3 | The `file:`, `no file:`, and `pub:` forms: tests seen failing first; each seen met and unmet in `task status`; gate passes. | to create | pending |
+| S4 | The reviewer leaves system-checked criteria out, and an elevated-risk change with only checkable criteria is not reviewed: tests seen failing first; gate passes. | to create | pending |
 
 ## Last closed
 

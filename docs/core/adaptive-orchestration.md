@@ -1299,7 +1299,7 @@ one commit.
 
 ## System-checked acceptance criteria (design)
 
-**Proposed 2026-11-18 (I-032 S1), awaiting the user's decisions below.**
+**Accepted by the user 2026-11-18 (I-032 S1), with the four recommended decisions; not built yet.**
 The aim is completion integrity ([Integrity and verification](#integrity-and-verification)) at
 every risk level. When an acceptance criterion names something koteli can
 check itself, koteli checks it after validation, and the result counts
@@ -1433,7 +1433,7 @@ Build slices, each with its own acceptance:
 - Whether criteria for non-Rust projects need a form of their own beyond
   `file:`. That depends on the open question below about non-code checks.
 
-### Decisions (to make)
+### Decisions (accepted 2026-11-18)
 
 1. Option B (recommended) or A. A would need its own yes as a wire
    change ([compatibility](../../.agents/rules/compatibility.md)).
