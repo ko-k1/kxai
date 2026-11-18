@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use koteli_core::criteria;
 use koteli_core::dispute::{self, Dispute, DisputeLedger, Settler};
 use koteli_core::message::WaitClock;
 use koteli_core::model::{Conversation, Message, SamplingBackend};
@@ -388,19 +389,20 @@ impl ReviewingPipeline {
 }
 
 /// Whether an accepted change under `brief` gets the independent review:
-/// every high-risk one, and an elevated-risk one that states acceptance
-/// criteria. The delegation report reads the same rule to tell a review the
+/// every high-risk one, and an elevated-risk one that states a prose
+/// acceptance criterion (one the system does not check itself). The delegation report reads the same rule to tell a review the
 /// declared risk asked for from one the written files' raised risk did.
 ///
 /// WHY not an elevated-risk change without criteria: it has nothing to be
 /// reviewed against (specialist checks come only with high-risk factors),
 /// and a skipped `Review` check would lower its verification for nothing.
+/// The same holds when the system checks all its criteria (I-032 S4).
 /// WHY not low risk: a model call on most delegations, for changes whose
 /// checks already say enough (I-011, the owner's decision).
 pub(crate) fn reviews(brief: &TaskBrief) -> bool {
     match brief.risk.level {
         RiskLevel::High => true,
-        RiskLevel::Elevated => !brief.acceptance_criteria.is_empty(),
+        RiskLevel::Elevated => !prose_criteria(brief).is_empty(),
         RiskLevel::Low => false,
     }
 }
@@ -414,11 +416,24 @@ fn settler(task: &Task) -> Settler {
     }
 }
 
-/// What the review checks: the delegator's acceptance criteria, then the
-/// specialist checks for what made the task high-risk, numbered in that
+/// The acceptance criteria of `brief` the system does not check itself.
+///
+/// WHY: a criterion the `Criteria` check decides has evidence already; a
+/// model's rating of it adds a call and an opinion, never more evidence.
+fn prose_criteria(brief: &TaskBrief) -> Vec<String> {
+    brief
+        .acceptance_criteria
+        .iter()
+        .filter(|criterion| criteria::parse(criterion).is_none())
+        .cloned()
+        .collect()
+}
+
+/// What the review checks: the delegator's prose acceptance criteria, then
+/// the specialist checks for what made the task high-risk, numbered in that
 /// order for the reviewer.
 fn checks_for(task: &Task) -> Vec<String> {
-    let mut checks = task.brief.acceptance_criteria.clone();
+    let mut checks = prose_criteria(&task.brief);
     checks.extend(review::specialist_checks(&task.brief.risk));
     checks
 }
@@ -994,6 +1009,79 @@ mod tests {
         );
         assert_eq!(models.asked.load(Ordering::SeqCst), 0, "no model call");
         assert!(report.accepted());
+    }
+
+    #[tokio::test]
+    async fn an_elevated_risk_change_whose_criteria_the_system_checks_is_not_reviewed() {
+        let (pipeline, models) = pipeline(ScriptedBackend::answering(CI_UNMET));
+        let ci_task = task(CI, &["test: ci::runs_on_push", "test: ci::dispatches"]);
+        assert_eq!(ci_task.brief.risk.level, RiskLevel::Elevated);
+
+        let report = pipeline
+            .validate(
+                &workspace(CI, "on: workflow_dispatch\n"),
+                &ci_task,
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+
+        assert!(review_of(&report).is_none(), "{report:?}");
+        assert_eq!(models.asked.load(Ordering::SeqCst), 0, "no model call");
+    }
+
+    #[tokio::test]
+    async fn the_review_numbers_only_the_criteria_the_system_does_not_check() {
+        let (pipeline, models) = pipeline(ScriptedBackend::answering(CI_UNMET));
+        let ci_task = task(CI, &["test: ci::runs_on_push", CI_CRITERION]);
+
+        let report = pipeline
+            .validate(
+                &workspace(CI, "on: workflow_dispatch\n"),
+                &ci_task,
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(models.asked.load(Ordering::SeqCst), 1, "one review call");
+        let review = review_of(&report).expect("the prose criterion is reviewed");
+        assert_eq!(review.status, ValidationStatus::Failed, "{review:?}");
+        let seen = models.model.seen.lock().unwrap();
+        let question = &seen[0].messages[0].content;
+        assert!(
+            question.contains("1. the tests run on every push\n")
+                && !question.contains("2. ")
+                && !question.contains("ci::runs_on_push"),
+            "{question}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_high_risk_change_whose_criteria_the_system_checks_is_reviewed_on_specialist_checks()
+    {
+        let (pipeline, models) = pipeline(ScriptedBackend::answering(
+            "{\"findings\": [{\"index\": 1, \"verdict\": \"met\"}, {\"index\": 2, \"verdict\": \"met\"}]}",
+        ));
+        let session = task("src/auth/session.rs", &["test: session::expires"]);
+        assert_eq!(session.brief.risk.level, RiskLevel::High);
+
+        pipeline
+            .validate(
+                &workspace("src/auth/session.rs", "pub fn expire() {}\n"),
+                &session,
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(models.asked.load(Ordering::SeqCst), 1, "still reviewed");
+        let seen = models.model.seen.lock().unwrap();
+        let question = &seen[0].messages[0].content;
+        assert!(
+            question.contains("1. [security]") && !question.contains("session::expires"),
+            "{question}"
+        );
     }
 
     #[tokio::test]

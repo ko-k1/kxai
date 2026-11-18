@@ -1082,8 +1082,8 @@ What a run works on:
   fills with `RustPublicItems` over `koteli-semantic`, so the pipeline that
   holds the checkout decides every form into one `Criteria` check (the
   design's wrapper pipeline was not needed). These three do not wait for
-  `Tests`. The `run_coding_task` description teaches every form. Not
-  covered yet: the reviewer still rates checked criteria (S4).
+  `Tests`. The `run_coding_task` description teaches every form. The
+  independent review (AO7a) leaves these criteria out (I-032 S4).
 - **Completion gate (AO6b)** — between an accepted validation and the
   commit, the workflow asks `koteli_core::completion_gate::CompletionGate`
   about a task whose checks assess below `VERIFIED` when its risk is high or
@@ -1161,7 +1161,10 @@ What a run works on:
   grounded unmet one is sent back to the implementer, and a high-risk task
   without criteria is still reviewed on them. An elevated-risk change has
   no such factors, so its review covers its criteria alone, and one
-  without criteria is not reviewed (a skipped review would lower its
+  without prose criteria is not reviewed. A criterion the system checks
+  itself (System-checked criteria above) is never sent to the reviewer, so
+  an elevated-risk change whose criteria are all checkable is not reviewed
+  (I-032 S4) (a skipped review would lower its
   verification for nothing); a low-risk change is never reviewed. The
   delegation report says "the files the change wrote made it high-risk"
   only for a gate or a review its declared risk would not have had. Not covered: specialist
@@ -1323,7 +1326,7 @@ one commit.
 
 ## System-checked acceptance criteria (design)
 
-**Accepted by the user 2026-11-18 (I-032 S1), with the four recommended decisions; `test:` and the `Criteria` check built by I-032 S2, `file:`, `no file:`, and `pub:` by S3 ([What exists today](#what-exists-today)).**
+**Accepted by the user 2026-11-18 (I-032 S1), with the four recommended decisions; `test:` and the `Criteria` check built by I-032 S2, `file:`, `no file:`, and `pub:` by S3, the review leaving them out by S4 ([What exists today](#what-exists-today)).**
 The aim is completion integrity ([Integrity and verification](#integrity-and-verification)) at
 every risk level. When an acceptance criterion names something koteli can
 check itself, koteli checks it after validation, and the result counts
