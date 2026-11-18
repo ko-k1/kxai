@@ -40,7 +40,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The consistency-model page has a design section for resolving commit conflicts: today's behavior per conflict source with code references, options with costs and risks, the decision boundary, recording, compatibility effects, unknowns, and a recommendation with build slices; doc checks pass; the user accepts, changes, or rejects it. | to create | pending |
+| S1 | The consistency-model page has a design section for resolving commit conflicts: today's behavior per conflict source with code references, options with costs and risks, the decision boundary, recording, compatibility effects, unknowns, and a recommendation with build slices; doc checks pass; the user accepts, changes, or rejects it. | T-168 | in_progress |
 | S2+ | Named by S1's accepted recommendation, each with a scratch-daemon acceptance. | to create | pending |
 
 ## Last closed

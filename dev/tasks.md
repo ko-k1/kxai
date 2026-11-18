@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-11-18
+last_updated: 2026-11-19
 ---
 
 # Project Tasks
@@ -18,7 +18,12 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-036 A commit conflict is resolved by the system, not retried from scratch
+
+#### T-168: I-036 S1 — design resolving commit conflicts
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: docs (consistency model, workflow)
+- **Desc**: A design section on `docs/core/consistency-model.md`: where commit conflicts arise today and how each ends, options with costs and risks, what the system decides alone, how the result is recorded, compatibility effects, unknowns, and a recommendation with build slices. Docs only.
+- **Acceptance**: doc checks pass; every claim about today's behavior names a file and function; the user accepts, changes, or rejects the recommendation.
 
 ## Backlog
 
