@@ -18,18 +18,23 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### I-036 A commit conflict is resolved by the system, not retried from scratch
-
-#### T-168: I-036 S1 — design resolving commit conflicts
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: docs (consistency model, workflow)
-- **Desc**: A design section on `docs/core/consistency-model.md`: where commit conflicts arise today and how each ends, options with costs and risks, what the system decides alone, how the result is recorded, compatibility effects, unknowns, and a recommendation with build slices. Docs only.
-- **Acceptance**: doc checks pass; every claim about today's behavior names a file and function; the user accepts, changes, or rejects the recommendation.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-036 A commit conflict is resolved by the system, not retried from scratch (active)
+
+#### T-168: I-036 S1 — design resolving commit conflicts
+- **Status**: ✅ done | **Priority**: high | **Area**: docs (consistency model)
+- **Desc**: The [commit conflict resolution design](../docs/core/consistency-model.md#commit-conflict-resolution-design): a conflict on a file the task read retries and continues; one on a file it wrote fails the task at once (`RepoError::MergeConflict` is an error, not a check, so `handle_task_failure_as` does not retry it, and the checks are dropped). Options R0–R4 and base-byte sources B1–B2; recommended R1 (`writes_unchanged`, retryable) then R2 (system line merge with re-validation, base bytes kept by the overlay).
+- **Acceptance passed** (2026-11-19):
+  - Seen in two throwaway tests (reverted): the driver over an `InMemoryRepository` whose written file moved on printed `result = Err(Repository(MergeConflict { path: "src/lib.rs", ... }))`; the runtime with that result printed `max_retries=3 final=Failed`.
+  - `check_markdown_links.py`, `check_docs.py`, `check_agent_files.py` pass.
+  - The user accepted: "S2 then S3, write the merge here, 32 KiB cap".
 
 ### I-035 A third recorded real-model run answers the deferred questions (closed 2026-11-19 on its exit criteria; the user declined the paid run for now)
 

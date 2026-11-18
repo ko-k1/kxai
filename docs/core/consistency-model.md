@@ -332,7 +332,7 @@ change).
 
 ## Commit conflict resolution design
 
-**Future. Proposed 2026-11-19 (I-036 S1); awaiting the user's decision.**
+**Future. Accepted by the user 2026-11-19 (I-036 S1): R1 then R2 with B1, a line merge written here, a 32 KiB cap per file.**
 What the system does when a task's validated change cannot commit because
 the project moved on under it. The recommendation turns that conflict from
 a failure into a retry, then lets the system merge the two versions itself
@@ -475,12 +475,14 @@ with the completion gate.
 - Whether the human should be told about a system merge beyond the
   `rebased` check (for example in the chat's stale notice).
 
-### Decisions to make
+### Decisions (accepted 2026-11-19)
 
-1. R1 then R2 with B1 (recommended), R1 only, or another combination.
-2. The diff for R2: a new dependency, or one written here.
-3. The base-byte cap (proposed: the worker's 32 KiB outline threshold per
-   file, or a total per attempt).
+1. R1, then R2 with B1: "S2 then S3".
+2. The line-level three-way merge is written here, in `koteli-core`, with
+   table-driven tests; no new dependency.
+3. Base bytes are kept for a staged file of at most 32 KiB (the worker's
+   outline threshold); a larger file is not merged and fails
+   `writes_unchanged` as in R1.
 
 Build slices the recommendation implies:
 
