@@ -1062,17 +1062,21 @@ What a run works on:
   the mode.
 - **Completion gate (AO6b)** — between an accepted validation and the
   commit, the workflow asks `koteli_core::completion_gate::CompletionGate`
-  about a high-risk task whose checks assess below `VERIFIED`. The daemon's
+  about a task whose checks assess below `VERIFIED` when its risk is high or
+  its plan's complexity score is at least `HUMAN_REVIEW_SCORE` (0.80, read
+  from the plan log through `TaskScores`;
+  [model router](../operations/model-router.md#above-080)). The daemon's
   gate (`ChatApprovals`) asks the human whose chat delegated the task, or
   its parent for a sub-task, through that turn's confirmation channel: a
-  `merge_unverified` confirmation naming the risk factors and the skipped
-  or failed checks. An allow (including `ask --yes`) merges and records a
+  `merge_unverified` confirmation naming the risk factors or the score and
+  its factors, and the skipped or failed checks. An allow (including `ask --yes`) merges and records a
   passed `CompletionGate` result naming the approver, which never raises
   the verification state; a deny, 300 s without an answer, or no human to
   ask — a `task retry` of a delegated task, or a delegation whose chat has
   ended — records a failed one and discards the change as a fatal
-  validation failure. Lower-risk and `VERIFIED` changes are never asked
-  about. Not covered: approvers other than the delegating human, and
+  validation failure; the result names the score when the score asked.
+  `VERIFIED` changes, and lower-risk ones scoring below 0.80, are never
+  asked about. Not covered: approvers other than the delegating human, and
   approving anything but this merge.
 - **Adaptation (AO6c)** — the policy decides once, when the task's behavior
   is built, and the gateway is asked at most once per task. One runtime

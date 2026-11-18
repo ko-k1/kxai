@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use koteli_core::completion_gate::{
-    CompletionGate, GATE_CHECK, GateDecision, RefuseAll, needs_approval,
+    CompletionGate, GATE_CHECK, GateDecision, RefuseAll, TaskScores, needs_approval,
 };
 use koteli_core::message::WaitClock;
 use koteli_core::repository::{FileRead, Repository, content_hash, enforce_task_scope};
@@ -36,8 +36,12 @@ pub struct TransactionalWorkflowDriver {
     /// WHY: another commit through this driver landing in between could
     /// change a file the change was checked to have read unchanged.
     commit_lock: Arc<Mutex<()>>,
-    /// Asked before a high-risk change below `VERIFIED` commits.
+    /// Asked before a high-risk or high-scoring change below `VERIFIED`
+    /// commits.
     completion: Arc<dyn CompletionGate>,
+    /// Where each task's complexity score is found; none means only risk
+    /// asks the gate.
+    scores: Option<Arc<dyn TaskScores>>,
     /// Sub-tasks whose accepted change goes to their parent, not the
     /// project (I-012).
     staging: Option<Arc<StagingRegistry>>,
@@ -52,6 +56,7 @@ impl TransactionalWorkflowDriver {
             commit_gate: Arc::new(RwLock::new(false)),
             commit_lock: Arc::new(Mutex::new(())),
             completion: Arc::new(RefuseAll),
+            scores: None,
             staging: None,
         }
     }
@@ -68,6 +73,7 @@ impl TransactionalWorkflowDriver {
             commit_gate: Arc::new(RwLock::new(false)),
             commit_lock: Arc::new(Mutex::new(())),
             completion: Arc::new(RefuseAll),
+            scores: None,
             staging: None,
         }
     }
@@ -78,6 +84,14 @@ impl TransactionalWorkflowDriver {
     /// the system could not verify must not merge on an agent's word.
     pub fn with_gate(mut self, gate: Arc<dyn CompletionGate>) -> Self {
         self.completion = gate;
+        self
+    }
+
+    /// Look each task's complexity score up in `scores`, so a change
+    /// scoring at least `HUMAN_REVIEW_SCORE` below `VERIFIED` asks the gate
+    /// too.
+    pub fn with_scores(mut self, scores: Arc<dyn TaskScores>) -> Self {
+        self.scores = Some(scores);
         self
     }
 
@@ -187,11 +201,17 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         }
         let mut checks = report.results;
         let verification = assess(&checks);
-        if needs_approval(task, &verification) {
+        let complexity = self
+            .scores
+            .as_ref()
+            .and_then(|scores| scores.complexity(task.id));
+        if let Some(need) = needs_approval(task, &verification, complexity.as_ref()) {
             let asked = std::time::Instant::now();
             let decision = {
                 let _waiting = waits.waiting();
-                self.completion.decide(task, &verification, &checks).await
+                self.completion
+                    .decide(task, &verification, &checks, &need)
+                    .await
             };
             // WHY measured: the human's answer is part of the workflow's
             // time, and S1's baseline must show it apart from validation.
@@ -200,16 +220,23 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
             let (status, message) = match decision {
                 GateDecision::Approved { by } => {
                     tracing::info!(task = %task.id, %state, %by, "unverified merge approved");
+                    // WHY name the score: a high score, not the risk, may be
+                    // what asked, and the report must say why.
+                    let scored = need
+                        .complexity
+                        .as_ref()
+                        .map(|complexity| format!(" for a change scoring {}", complexity.score()))
+                        .unwrap_or_default();
                     (
                         ValidationStatus::Passed,
-                        format!("approved by {by} at {state}"),
+                        format!("approved by {by} at {state}{scored}"),
                     )
                 }
                 GateDecision::Refused { reason } => {
                     tracing::warn!(task = %task.id, %state, %reason, "unverified merge refused");
                     (
                         ValidationStatus::Failed,
-                        format!("high-risk change at {state} not approved: {reason}"),
+                        format!("{} at {state} not approved: {reason}", need.subject()),
                     )
                 }
             };
@@ -421,7 +448,10 @@ mod tests {
         BaselineValidationPipeline, CommandValidationPipeline, ValidationConfig,
     };
 
-    use koteli_core::completion_gate::{CompletionGate, GATE_CHECK, GateDecision, NO_APPROVER};
+    use koteli_core::completion_gate::{
+        ApprovalNeed, CompletionGate, GATE_CHECK, GateDecision, NO_APPROVER, TaskScores,
+    };
+    use koteli_core::task_complexity::{Complexity, ModelTier};
     use koteli_core::verification::{Verification, VerificationState};
     use koteli_shared::task::{RiskAssessment, RiskFactor};
 
@@ -838,6 +868,8 @@ mod tests {
     struct ScriptedGate {
         decision: GateDecision,
         asked: std::sync::atomic::AtomicUsize,
+        /// Why it was last asked.
+        need: std::sync::Mutex<Option<ApprovalNeed>>,
     }
 
     impl ScriptedGate {
@@ -845,6 +877,7 @@ mod tests {
             Arc::new(Self {
                 decision,
                 asked: std::sync::atomic::AtomicUsize::new(0),
+                need: std::sync::Mutex::new(None),
             })
         }
 
@@ -860,9 +893,11 @@ mod tests {
             _task: &Task,
             verification: &Verification,
             _checks: &[ValidationResult],
+            need: &ApprovalNeed,
         ) -> GateDecision {
             assert_eq!(verification.state, VerificationState::Partial);
             self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            *self.need.lock().unwrap() = Some(need.clone());
             self.decision.clone()
         }
     }
@@ -942,6 +977,7 @@ mod tests {
             _task: &Task,
             _verification: &Verification,
             _checks: &[ValidationResult],
+            _need: &ApprovalNeed,
         ) -> GateDecision {
             self.marked
                 .store(self.waits.is_waiting(), std::sync::atomic::Ordering::SeqCst);
@@ -983,6 +1019,93 @@ mod tests {
             panic!("an approved change commits");
         };
         assert!(gate_result(&checks).run.as_ref().unwrap().duration_ms >= 20);
+    }
+
+    /// Every task's plan scores the same.
+    struct FixedScore(u16);
+
+    impl TaskScores for FixedScore {
+        fn complexity(&self, _task: TaskId) -> Option<Complexity> {
+            Some(Complexity {
+                thousandths: self.0,
+                tier: ModelTier::for_score(self.0),
+                factors: Vec::new(),
+            })
+        }
+    }
+
+    fn scored_driver(
+        repo: Arc<InMemoryRepository>,
+        gate: Arc<ScriptedGate>,
+        score: u16,
+    ) -> TransactionalWorkflowDriver {
+        TransactionalWorkflowDriver::new(repo, Arc::new(BaselineValidationPipeline))
+            .with_gate(gate)
+            .with_scores(Arc::new(FixedScore(score)))
+    }
+
+    #[tokio::test]
+    async fn a_low_risk_change_scoring_0_80_below_verified_asks_and_names_its_score() {
+        let repo = baseline_repo().await;
+        let gate = ScriptedGate::new(GateDecision::Approved {
+            by: "a human".into(),
+        });
+        let driver = scored_driver(repo.clone(), gate.clone(), 850);
+
+        let WorkflowResult::Committed { checks, .. } = complete(&driver, &task()).await else {
+            panic!("an approved change commits");
+        };
+        assert_eq!(gate.asked(), 1);
+        let need = gate.need.lock().unwrap().clone().unwrap();
+        assert!(!need.high_risk);
+        assert_eq!(
+            need.complexity.map(|complexity| complexity.thousandths),
+            Some(850)
+        );
+        assert_eq!(
+            gate_result(&checks).message.as_deref(),
+            Some("approved by a human at PARTIAL for a change scoring 0.85")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_high_scoring_change_says_its_score_and_is_not_committed() {
+        let repo = baseline_repo().await;
+        let gate = ScriptedGate::new(GateDecision::Refused {
+            reason: "denied".into(),
+        });
+        let driver = scored_driver(repo.clone(), gate.clone(), 850);
+
+        let WorkflowResult::ValidationFailed {
+            results, is_fatal, ..
+        } = complete(&driver, &task()).await
+        else {
+            panic!("a refused change does not commit");
+        };
+        assert!(is_fatal);
+        assert_eq!(
+            gate_result(&results).message.as_deref(),
+            Some("change scoring 0.85 (powerful) at PARTIAL not approved: denied")
+        );
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            b"before"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_low_risk_change_scoring_below_0_80_is_not_asked_about() {
+        let repo = baseline_repo().await;
+        let gate = ScriptedGate::new(GateDecision::Refused {
+            reason: "must not be asked".into(),
+        });
+        let driver = scored_driver(repo.clone(), gate.clone(), 799);
+
+        let WorkflowResult::Committed { checks, .. } = complete(&driver, &task()).await else {
+            panic!("a change below the line commits unasked");
+        };
+        assert_eq!(gate.asked(), 0);
+        assert!(checks.iter().all(|check| check.check_name != GATE_CHECK));
     }
 
     #[tokio::test]

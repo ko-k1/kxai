@@ -403,11 +403,6 @@ pub async fn bootstrap_daemon_runtime(
     // One registry: an implementer's sub-tasks stage their change through
     // the workflow, and the implementer takes it into its own commit.
     let staging = Arc::new(StagingRegistry::default());
-    let workflow: Arc<dyn WorkflowDriver> = Arc::new(
-        TransactionalWorkflowDriver::new(repository.clone(), validation)
-            .with_gate(Arc::new(approvals.clone()))
-            .with_staging(staging.clone()),
-    );
 
     let mut profiles = koteli_infrastructure::agent_profiles::load_user_agent_profiles();
     for profile in profiles.values_mut() {
@@ -473,8 +468,16 @@ pub async fn bootstrap_daemon_runtime(
             change_check,
             resumes,
             events: event_bus.clone(),
-            staging,
+            staging: staging.clone(),
         },
+    );
+    // WHY after the factory: the completion gate reads each task's score
+    // from the plan log the factory keeps.
+    let workflow: Arc<dyn WorkflowDriver> = Arc::new(
+        TransactionalWorkflowDriver::new(repository.clone(), validation)
+            .with_gate(Arc::new(approvals.clone()))
+            .with_staging(staging)
+            .with_scores(Arc::new(behaviors.plans())),
     );
     reviewing.install(behaviors.clone(), behaviors.reviews(), behaviors.disputes());
     let workspaces = WorkspaceService::new(repository).with_audit(event_bus.clone());

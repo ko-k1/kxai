@@ -84,6 +84,13 @@ struct Plans {
     restored: HashMap<TaskId, StoredPlan>,
 }
 
+/// The gate asks for the score of a task's latest plan.
+impl koteli_core::completion_gate::TaskScores for PlanLog {
+    fn complexity(&self, task: TaskId) -> Option<koteli_core::task_complexity::Complexity> {
+        self.get(task).and_then(|plan| plan.complexity)
+    }
+}
+
 impl PlanLog {
     /// Keep `record` as `task`'s plan; a retry's plan replaces its last.
     pub fn record(&self, task: TaskId, record: PlanRecord) {
@@ -313,6 +320,30 @@ mod tests {
             log.shown(restored.id),
             Some(plan("full-orchestrated").stored())
         );
+    }
+
+    #[test]
+    fn the_gate_reads_the_score_of_a_tasks_latest_plan() {
+        use koteli_core::completion_gate::TaskScores;
+
+        let log = PlanLog::default();
+        let planned = task();
+        let scored = |thousandths| Complexity {
+            thousandths,
+            tier: koteli_core::task_complexity::ModelTier::for_score(thousandths),
+            factors: Vec::new(),
+        };
+        assert_eq!(log.complexity(planned.id), None, "no plan yet");
+
+        let mut first = plan("single");
+        first.complexity = Some(scored(120));
+        log.record(planned.id, first);
+        let mut retry = plan("single");
+        retry.complexity = Some(scored(850));
+        log.record(planned.id, retry);
+
+        assert_eq!(log.complexity(planned.id), Some(scored(850)));
+        assert_eq!(log.complexity(task().id), None, "another task");
     }
 
     #[test]

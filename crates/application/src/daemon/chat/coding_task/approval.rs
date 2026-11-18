@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use koteli_core::audit::publish_decision;
 use koteli_core::chat::{ChatEvent, ConfirmationAction};
-use koteli_core::completion_gate::{Approver, CompletionGate, GateDecision, NO_APPROVER};
+use koteli_core::completion_gate::{
+    ApprovalNeed, Approver, CompletionGate, GateDecision, NO_APPROVER,
+};
 use koteli_core::dispute::DISPUTE_CHECK;
 use koteli_core::event::EventBus;
 use koteli_core::validation::ValidationResult;
@@ -108,6 +110,7 @@ impl ChatApprovals {
         task: &Task,
         verification: &Verification,
         checks: &[ValidationResult],
+        need: &ApprovalNeed,
     ) -> (GateDecision, DecidedBy, Option<String>) {
         let Some(asker) = self
             .asker(task)
@@ -122,7 +125,7 @@ impl ChatApprovals {
         let id = format!("{GATE_CONFIRMATION}-{}", task.id);
         let (decision, by) = match asker
             .turn
-            .ask(id, question(task, verification, checks))
+            .ask(id, question(task, verification, checks, need))
             .await
         {
             Some(true) => (
@@ -181,8 +184,9 @@ impl CompletionGate for ChatApprovals {
         task: &Task,
         verification: &Verification,
         checks: &[ValidationResult],
+        need: &ApprovalNeed,
     ) -> GateDecision {
-        let (decision, by, session) = self.ask(task, verification, checks).await;
+        let (decision, by, session) = self.ask(task, verification, checks, need).await;
         if let Some(events) = &self.events {
             publish_decision(events, gate_decision(task, &decision, by, session)).await;
         }
@@ -200,10 +204,16 @@ fn allows(action: &ConfirmationAction) -> bool {
     )
 }
 
-/// What the human is asked: why the task is high-risk, what the system
+/// What the human is asked: why the task is high-risk, or the score and
+/// factors that put it at or above the human-review line, what the system
 /// could not check, and each criterion the reviewer and the implementer
 /// still dispute, with both sides' lines.
-fn question(task: &Task, verification: &Verification, checks: &[ValidationResult]) -> String {
+fn question(
+    task: &Task,
+    verification: &Verification,
+    checks: &[ValidationResult],
+    need: &ApprovalNeed,
+) -> String {
     let factors: Vec<String> = task
         .brief
         .risk
@@ -229,12 +239,28 @@ fn question(task: &Task, verification: &Verification, checks: &[ValidationResult
         .filter_map(|check| check.message.as_deref())
         .map(|message| format!(" The reviewer and the implementer disagree: {message}."))
         .collect();
+    let mut why = Vec::new();
+    if need.high_risk {
+        why.push(format!("is high-risk ({})", factors.join(", ")));
+    }
+    if let Some(complexity) = &need.complexity {
+        let factors: Vec<String> = complexity.factors.iter().map(ToString::to_string).collect();
+        why.push(format!(
+            "scores {} ({}: {})",
+            complexity.score(),
+            complexity.tier.as_str(),
+            factors.join(", ")
+        ));
+    }
+    let why = match why.as_slice() {
+        [one] => format!("{one} and"),
+        parts => format!("{}, and", parts.join(", ")),
+    };
     format!(
-        "Coding task {} is high-risk ({}) and the system verified its change only as {} ({}).\
+        "Coding task {} {why} the system verified its change only as {} ({}).\
          {disputed} Merge it anyway? Allowing approves this one merge \
          (approve:unverified-merge); denying discards the change.",
         task.id,
-        factors.join(", "),
         verification.state,
         unchecked.join("; ")
     )
@@ -260,6 +286,7 @@ impl ProgressSink {
 
 #[cfg(test)]
 mod tests {
+    use koteli_core::task_complexity::{Complexity, ComplexityFactor, ModelTier};
     use koteli_core::validation::{ValidationResult, ValidationStatus};
     use koteli_core::verification::assess;
     use tokio::sync::mpsc;
@@ -315,6 +342,12 @@ mod tests {
         assert!(matches!(answers, (Some(_), Some(_))), "{answers:?}");
     }
 
+    /// The need of a high-risk change.
+    static RISKY: ApprovalNeed = ApprovalNeed {
+        high_risk: true,
+        complexity: None,
+    };
+
     async fn listening() -> (ProgressSink, mpsc::Receiver<ChatEvent>) {
         let turn = ProgressSink::default();
         let (sender, receiver) = mpsc::channel(4);
@@ -352,7 +385,7 @@ mod tests {
 
         let verification = partial();
         let (decision, (name, details)) = tokio::join!(
-            approvals.decide(&task, &verification, &[]),
+            approvals.decide(&task, &verification, &[], &RISKY),
             answer(&mut receiver, Some(ConfirmationAction::AllowOnce))
         );
 
@@ -372,6 +405,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_high_scoring_change_is_asked_about_by_its_score_and_factors() {
+        let approvals = ChatApprovals::default();
+        let (turn, mut receiver) = listening().await;
+        let task = high_risk();
+        let _registered = approvals.register(task.id, "session-1", turn);
+        let verification = partial();
+        let need = ApprovalNeed {
+            high_risk: false,
+            complexity: Some(Complexity {
+                thousandths: 850,
+                tier: ModelTier::Powerful,
+                factors: vec![ComplexityFactor {
+                    name: "files",
+                    measured: 8,
+                    thousandths: 175,
+                }],
+            }),
+        };
+
+        let (_, (_, details)) = tokio::join!(
+            approvals.decide(&task, &verification, &[], &need),
+            answer(&mut receiver, Some(ConfirmationAction::Deny))
+        );
+
+        assert!(
+            details.contains(&format!(
+                "Coding task {} scores 0.85 (powerful: files 8 (+0.17)) and the system verified \
+                 its change only as PARTIAL",
+                task.id
+            )),
+            "{details}"
+        );
+        assert!(!details.contains("high-risk"), "{details}");
+
+        let both = ApprovalNeed {
+            high_risk: true,
+            ..need
+        };
+        let (_, (_, details)) = tokio::join!(
+            approvals.decide(&task, &verification, &[], &both),
+            answer(&mut receiver, Some(ConfirmationAction::Deny))
+        );
+        assert!(
+            details.contains(
+                "(security-sensitive)), scores 0.85 (powerful: files 8 (+0.17)), and the system"
+            ),
+            "{details}"
+        );
+    }
+
+    #[tokio::test]
     async fn the_question_quotes_both_sides_of_a_contested_criterion() {
         let approvals = ChatApprovals::default();
         let (turn, mut receiver) = listening().await;
@@ -387,7 +471,7 @@ mod tests {
         let verification = assess(&checks);
 
         let (_, (_, details)) = tokio::join!(
-            approvals.decide(&task, &verification, &checks),
+            approvals.decide(&task, &verification, &checks, &RISKY),
             answer(&mut receiver, Some(ConfirmationAction::Deny))
         );
 
@@ -413,7 +497,7 @@ mod tests {
 
         let verification = partial();
         let (decision, _) = tokio::join!(
-            approvals.decide(&child, &verification, &[]),
+            approvals.decide(&child, &verification, &[], &RISKY),
             answer(&mut receiver, Some(ConfirmationAction::Deny))
         );
 
@@ -434,7 +518,7 @@ mod tests {
 
         let verification = partial();
         let (decision, _) = tokio::join!(
-            approvals.decide(&task, &verification, &[]),
+            approvals.decide(&task, &verification, &[], &RISKY),
             answer(&mut receiver, None)
         );
 
@@ -453,11 +537,17 @@ mod tests {
         let refused = GateDecision::Refused {
             reason: NO_APPROVER.into(),
         };
-        assert_eq!(approvals.decide(&task, &partial(), &[]).await, refused);
+        assert_eq!(
+            approvals.decide(&task, &partial(), &[], &RISKY).await,
+            refused
+        );
 
         let (turn, _receiver) = listening().await;
         drop(approvals.register(task.id, "session-1", turn));
-        assert_eq!(approvals.decide(&task, &partial(), &[]).await, refused);
+        assert_eq!(
+            approvals.decide(&task, &partial(), &[], &RISKY).await,
+            refused
+        );
     }
 
     #[tokio::test]
@@ -475,13 +565,15 @@ mod tests {
             let _registered = approvals.register(task.id, "session-1", turn);
             let verification = partial();
             tokio::join!(
-                approvals.decide(&task, &verification, &[]),
+                approvals.decide(&task, &verification, &[], &RISKY),
                 answer(&mut receiver, answer_with)
             );
             tasks.push(task);
         }
         let unregistered = high_risk();
-        approvals.decide(&unregistered, &partial(), &[]).await;
+        approvals
+            .decide(&unregistered, &partial(), &[], &RISKY)
+            .await;
         tasks.push(unregistered);
 
         let mut recorded = Vec::new();

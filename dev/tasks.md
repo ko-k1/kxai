@@ -28,6 +28,14 @@ None.
 
 ### I-031 The complexity score measures the design's missing factors (approved 2026-11-18)
 
+#### T-153: I-031 S4 — the completion gate asks a human about a change scoring 0.80 or more below VERIFIED
+- **Status**: ✅ done | **Priority**: medium | **Area**: core/infrastructure/application
+- **Desc**: `completion_gate::needs_approval` also asks when the task's plan scores at least `HUMAN_REVIEW_SCORE` (0.80) and its checks assess below `VERIFIED`, returning what triggered it (`ApprovalNeed`); the workflow driver looks the score up through `TaskScores` (the plan log) and passes the need to the gate; the `merge_unverified` question and the `CompletionGate` result name the score ([design](../docs/operations/model-router.md#above-080)).
+- **Acceptance passed** (2026-11-18):
+  - Seen failing first: `a_change_scoring_0_80_or_more_below_verified_needs_approval` (`left: false`, `right: true`) and `the_need_names_the_risk_and_the_score_that_asked` (`left: None`) against a `needs_approval` that ignored the score. In the driver, never looking the score up failed `a_low_risk_change_scoring_0_80_below_verified_asks_and_names_its_score` (`left: 0`, `right: 1`) and `a_refused_high_scoring_change_says_its_score_and_is_not_committed`; moving the line to 0.70 failed `a_low_risk_change_scoring_below_0_80_is_not_asked_about`. Dropping the score from the question failed `a_high_scoring_change_is_asked_about_by_its_score_and_factors`; a `PlanLog` lookup returning `None` failed `the_gate_reads_the_score_of_a_tasks_latest_plan`. `VERIFIED` is never asked (table rows at 0.80 with passed checks).
+  - `cargo test -p koteli-core -p koteli-infrastructure -p koteli-application`: 271 + 470 + 430 passed (plus integration binaries), 0 failed. Full gate: 12 steps passed, GUI included.
+  - Not covered (UNVERIFIED): the gate asking live at 0.80 on a daemon. Without high risk, 0.80 needs the build factor, i.e. a `Cargo.toml` target the live-check stub cannot edit; a security directory in a scratch project reaches about 0.55. So the bootstrap line `.with_scores(behaviors.plans())` is shown by compilation and the `PlanLog` test, not by a running daemon.
+
 #### T-152: I-031 S3 — the complexity score counts the targets no test covers
 - **Status**: ✅ done | **Priority**: medium | **Area**: core/application
 - **Desc**: `CodeGraphService::untested_targets` counts the indexed Rust target files that define functions, hold no test code of their own, and none of whose functions test code calls by name (a directory target stands for its indexed files); `ComplexityInputs.untested` carries it into a `coverage gap` factor (75, full at 4 files) ([design](../docs/operations/model-router.md#measuring-the-missing-factors-design)).

@@ -43,7 +43,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S1 | The model-router page has a design section for the four missing factors and the ≥0.8 threshold: evidence with code citations, options, weights, unknowns, a recommendation; the stale Limits line fixed; doc checks pass; the user accepts or changes the recommendation. | T-150 | done |
 | S2 | The new weights and the `public API` factor (files in other crates that name a target): a scoring test and a graph test seen failing first; `task status` on a scratch daemon shows `public API`; gate passes. | T-151 | done |
 | S3 | The `coverage gap` factor (target files with no test module that no test code calls): tests seen failing first; seen in `task status`; gate passes. | T-152 | done |
-| S4 | The completion gate asks a human for a change scoring 0.80 or more below `VERIFIED`, naming the score: tests seen failing first; gate passes. | to create | pending |
+| S4 | The completion gate asks a human for a change scoring 0.80 or more below `VERIFIED`, naming the score: tests seen failing first; gate passes. | T-153 | done |
 | S5 | A rejected attempt's lines changed and public-API break raise its retry's score: tests seen failing first; seen in `task status` on a retry; gate passes. | to create | pending |
 
 ## Last closed

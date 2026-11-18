@@ -72,8 +72,9 @@ Deterministic verification of code changes is current: the
 proposal before it can merge, and `koteli_core::verification` derives
 `VERIFIED`, `PARTIAL`, `UNVERIFIED`, or `FAILED` for each task from the
 checks the runtime recorded ([adaptive orchestration](../core/adaptive-orchestration.md#what-exists-today)).
-A high-risk change below `VERIFIED` merges only when a human approves it
-(the completion gate); the approval is recorded beside the checks and never
+A high-risk change below `VERIFIED`, or one whose task scores 0.80 or more
+([model router](../operations/model-router.md#above-080)), merges only when
+a human approves it (the completion gate); the approval is recorded beside the checks and never
 raises the state. A model's independent review of a high-risk change is
 recorded the same way: it can fail a change only through an `unmet`
 criterion that quotes a line of the change, and never raises the state.
