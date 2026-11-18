@@ -28,6 +28,15 @@ None.
 
 ### I-033 A task's verification state says when its evidence is stale, conflicting, or unknown (approved 2026-11-18)
 
+#### T-160: I-033 S2 — a check that ran out of time makes the verification state UNKNOWN
+- **Status**: ✅ done | **Priority**: medium | **Area**: core
+- **Desc**: `VerificationState::Unknown` sits between `Unverified` and `Partial`; `verification::assess` returns it when no check failed and a skipped check's run timed out, so a check that gave no verdict no longer reads like one turned off ([design](../docs/semantic/verification-model.md#recommended-shape)).
+- **Acceptance passed** (2026-11-18):
+  - Seen failing first: with the variant but without the rule, `a_check_that_ran_out_of_time_makes_the_state_unknown` and `the_states_order_weakest_first` failed (`left: Partial`, `right: Unknown`); with the rule removed again, the pipeline test `a_soft_check_that_never_finishes_is_skipped_not_failed` failed on its new `UNKNOWN` assertion.
+  - `cargo test -p koteli-core -p koteli-infrastructure -p koteli-application -p koteli-protocol`: 289 + 481 + 444 + 57 passed (plus integration binaries), 0 failed. Full gate: 12 steps passed.
+  - Live, a scratch daemon on the stub copy with `[validation] cache = false` (one 120 s run per check) over a Cargo project with a test that sleeps 200 s: the task merged, and `task status` showed `Verification | UNKNOWN` and `Check Tests | skipped (did not finish within 120s (1 run); not a verdict on the change)`; the report said `merged: its change is committed (verification UNKNOWN)` and `Verification (by the system): UNKNOWN (skipped: Tests)`.
+  - Not changed: the completion gate still asks below `VERIFIED`, as it did when this was `PARTIAL`.
+
 #### T-159: I-033 S1 — design how the system derives STALE, CONFLICT, and UNKNOWN
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs
 - **Desc**: a design section on the verification-model page: per state, the recorded facts that could decide it, the options, its order among the states, its readers and what changes for them, wire and persisted effects, unknowns, and a recommendation with the build slices it implies.
