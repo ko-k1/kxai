@@ -18,7 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-033 A task's verification state says when its evidence is stale, conflicting, or unknown (approved 2026-11-18)
+
+#### T-162: I-033 S4 — a merged task whose committed files changed shows STALE
+- **Status**: 🔄 in_progress | **Priority**: medium | **Area**: core/protocol/application/clients
+- **Desc**: the task record keeps each committed file's path and hash (optional field, approved 2026-11-18); `task status`, `task list`, and the clients show `STALE` with a `verification_detail` (optional wire field, approved 2026-11-18) when a committed file changed or is gone. Plan: [S4 plan](../.agents/plans/2026-11-18-verification-stale.md).
 
 ## Backlog
 
