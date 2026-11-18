@@ -167,6 +167,11 @@
   `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
+- **TUI agent graph restyle**: the graph canvas has no frame; a bold title row names the scope
+  (`Session <id> · <chat title>`) and turns muted while the side pane has focus. Agent cards keep
+  rounded corners when selected or waiting, matching the wires' rounded elbows, and mark those
+  states by border colour and weight instead of heavy square glyphs. The `Chat agent` pane has
+  square corners.
 - **A retry's complexity score counts what its rejected attempt changed**: after validation rejects
   a change, the retry's plan gains a `lines changed` factor (lines added plus removed, 0.05, full
   at 400) and, when the attempt removed or re-signed a `pub` item, a `public API break` factor that
