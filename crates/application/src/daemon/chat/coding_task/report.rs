@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use koteli_core::completion_gate::GATE_CHECK;
+use koteli_core::criteria::{self, CRITERIA_CHECK};
 use koteli_core::dispute::DISPUTE_CHECK;
 use koteli_core::review::REVIEW_CHECK;
 use koteli_core::staging::STAGED_CHECK;
@@ -341,6 +342,7 @@ pub(super) fn render(
         merged,
         gate_of(settled),
         decided(settled, REVIEW_CHECK),
+        decided(settled, CRITERIA_CHECK),
     ));
     sections.extend(followed_lines(&story.followed, prefix));
     // WHY added here: the gateway asks before the task's agent exists and
@@ -610,13 +612,14 @@ fn verification_of(settled: &Settled, targets: &[String]) -> Verification {
 ///
 /// WHY: the state is the system's, from recorded checks (ADR-0013, AO6); a
 /// high-risk change that merged on partial evidence must say so plainly,
-/// and acceptance criteria are text no check evaluates.
+/// and acceptance criteria the system did not check must say so too.
 fn verification_lines(
     verification: &Verification,
     brief: &TaskBrief,
     merged: bool,
     gate: Option<ValidationStatus>,
     review: Option<ValidationStatus>,
+    checked: Option<ValidationStatus>,
 ) -> Vec<String> {
     let mut detail = Vec::new();
     if !verification.failed.is_empty() {
@@ -657,12 +660,51 @@ fn verification_lines(
         );
     }
     if !brief.acceptance_criteria.is_empty() {
-        lines.push(match review {
-            Some(ValidationStatus::Passed) => "The acceptance criteria were reviewed by an independent model, which is not verification; confirm them by reading the change.",
-            _ => "The acceptance criteria were not checked by the system; confirm them by reading the change.",
-        }.into());
+        lines.push(criteria_line(&brief.acceptance_criteria, review, checked));
     }
     lines
+}
+
+/// What became of the acceptance criteria: those the system checked
+/// (`checked`, the `Criteria` check's status) and the prose ones, which a
+/// model reviewed or nobody checked.
+///
+/// WHY both halves: a reader must not take a model's rating, or silence, for
+/// the system's check, nor overlook a criterion the system found unmet.
+fn criteria_line(
+    all: &[String],
+    review: Option<ValidationStatus>,
+    checked: Option<ValidationStatus>,
+) -> String {
+    let prose = match review {
+        Some(ValidationStatus::Passed) => {
+            "reviewed by an independent model, which is not verification"
+        }
+        _ => "not checked by the system",
+    };
+    let checkable = criteria::count(all);
+    if checkable == 0 {
+        return format!(
+            "The acceptance criteria were {prose}; confirm them by reading the change."
+        );
+    }
+    let system = match checked {
+        Some(ValidationStatus::Passed) => "met, as the system checked (`Criteria`)",
+        Some(ValidationStatus::Failed) => {
+            "checked by the system, and not all were met (`Criteria` failed)"
+        }
+        Some(ValidationStatus::Skipped) | None => {
+            "not checked: the system could not check them (`Criteria` skipped)"
+        }
+    };
+    if checkable == all.len() {
+        format!("The acceptance criteria were {system}.")
+    } else {
+        format!(
+            "{checkable} of {} acceptance criteria were {system}; the others were {prose}; confirm them by reading the change.",
+            all.len()
+        )
+    }
 }
 
 /// What the completion gate decided for the task or any sub-task: a
@@ -748,8 +790,11 @@ fn describe_checks(checks: &[ValidationResult]) -> String {
                 .as_deref()
                 .map(|message| truncate_chars(message.trim(), limit));
             match (check.status, message) {
-                // WHY the message: the gate's says who approved the merge.
-                (ValidationStatus::Passed, Some(message)) if name == GATE_CHECK => {
+                // WHY the message: the gate's says who approved the merge,
+                // and the criteria check's which criteria were met.
+                (ValidationStatus::Passed, Some(message))
+                    if name == GATE_CHECK || name == CRITERIA_CHECK =>
+                {
                     format!("`{name}` passed ({message})")
                 }
                 (ValidationStatus::Passed, Some(message)) if name == REVIEW_CHECK => {

@@ -1223,6 +1223,80 @@ async fn a_reviewed_high_risk_merge_says_the_review_is_no_verification() {
     );
 }
 
+/// A low-risk delegation whose recorded checks are `checks`, with
+/// `criteria`: the report it gets back.
+async fn report_with_criteria(checks: Vec<ValidationResult>, criteria: &[&str]) -> String {
+    let merged = TaskReading {
+        checks,
+        ..reading(TaskState::Merged)
+    };
+    let harness = harness(vec![merged], |task_id| {
+        vec![(Event::TaskCompleted(task_id, Ok(())), None)]
+    });
+    let result = harness
+        .tool
+        .call(json!({
+            "description": "double the value",
+            "targets": ["src/lib.rs"],
+            "acceptance_criteria": criteria
+        }))
+        .await;
+    let ToolResult::Text(text) = result else {
+        panic!("the change merged: {result:?}");
+    };
+    text
+}
+
+#[tokio::test]
+async fn criteria_the_system_checked_and_met_are_reported_as_its_check() {
+    let text = report_with_criteria(
+        vec![
+            check("Tests", ValidationStatus::Passed, None),
+            check(
+                koteli_core::criteria::CRITERIA_CHECK,
+                ValidationStatus::Passed,
+                Some("met: `test: tests::doubles`"),
+            ),
+        ],
+        &["test: tests::doubles"],
+    )
+    .await;
+    assert!(text.contains("(verification VERIFIED)"), "{text}");
+    assert!(
+        text.contains("`Criteria` passed (met: `test: tests::doubles`)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("The acceptance criteria were met, as the system checked (`Criteria`)."),
+        "{text}"
+    );
+    assert!(!text.contains("not checked by the system"), "{text}");
+}
+
+#[tokio::test]
+async fn an_unmet_checked_criterion_and_unchecked_prose_are_both_reported() {
+    let text = report_with_criteria(
+        vec![
+            check("Tests", ValidationStatus::Passed, None),
+            check(
+                koteli_core::criteria::CRITERIA_CHECK,
+                ValidationStatus::Failed,
+                Some("unmet: `test: halves` (no test is named `halves`)"),
+            ),
+        ],
+        &["test: halves", "the value doubles"],
+    )
+    .await;
+    assert!(
+        text.contains(
+            "1 of 2 acceptance criteria were checked by the system, and not all were met \
+             (`Criteria` failed); the others were not checked by the system"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("no test is named `halves`"), "{text}");
+}
+
 #[tokio::test]
 async fn a_contested_finding_is_quoted_with_both_sides() {
     let contested = "criterion contested: a session older than an hour is rejected — reviewer \

@@ -371,6 +371,13 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **The system checks `test:` acceptance criteria**: a delegated task's criterion written as
+  `test: <name>` is checked by koteli itself at every risk level. After `Tests` passed, the named
+  test must be listed by `cargo test` and not ignored. A new soft `Criteria` check records the
+  outcome: an unmet criterion rejects the change and its retry gets the reason, one that could not
+  be checked keeps the task at `PARTIAL`. The delegation report says which criteria the system
+  checked, and the `run_coding_task` description teaches the form
+  ([design](docs/core/adaptive-orchestration.md#system-checked-acceptance-criteria-design)).
 - **Complexity in the TUI and GUI task details**: a `Complexity:` line under `Plan:` shows the task's
   score, the tier it selects, and the factors behind it (`0.08 fast: files 1 (+0.03), new work 1
   (+0.05)`), as `koteli-cli task status` does, or `-` for a task with no score.

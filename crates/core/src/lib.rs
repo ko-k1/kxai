@@ -4,6 +4,7 @@ pub mod authority;
 pub mod chat;
 pub mod completion_gate;
 pub mod cost_report;
+pub mod criteria;
 pub mod dispute;
 pub mod event;
 pub mod execution;

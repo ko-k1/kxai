@@ -77,7 +77,7 @@ pub fn definition() -> ToolDef {
                     "type": "array",
                     "items": { "type": "string" },
                     "maxItems": MAX_BRIEF_ITEMS,
-                    "description": "Checkable statements that must hold when the change is done, such as 'parse returns Err on empty input'. Required when a target touches security, secrets, migrations, or schemas."
+                    "description": "Checkable statements that must hold when the change is done, such as 'parse returns Err on empty input'. Write 'test: <name>' (for example 'test: parser::rejects_empty') for a Rust test that must exist and pass: the system checks that form itself, and a reviewer or the reader checks the rest. Required when a target touches security, secrets, migrations, or schemas."
                 },
                 "constraints": {
                     "type": "array",
@@ -316,6 +316,24 @@ mod tests {
         assert_eq!(defaulted.kind, "implement");
         assert!(defaulted.acceptance_criteria.is_empty());
         assert!(defaulted.constraints.is_empty());
+    }
+
+    /// WHY: the delegating model learns the checkable form only from this
+    /// description, so its example must be one the system recognizes.
+    #[test]
+    fn the_criteria_description_teaches_a_form_the_system_checks() {
+        let schema = definition().input_schema;
+        let text = schema["properties"]["acceptance_criteria"]["description"]
+            .as_str()
+            .unwrap();
+        let example = "test: parser::rejects_empty";
+        assert!(text.contains(&format!("'{example}'")), "{text}");
+        assert_eq!(
+            koteli_core::criteria::parse(example),
+            Some(koteli_core::criteria::Checkable::Test(
+                "parser::rejects_empty".into()
+            ))
+        );
     }
 
     #[test]
