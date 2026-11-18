@@ -434,3 +434,6 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-18 | task | I-035 proposed (third real-model benchmark run) and approved by the user; S1 next | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-18 | task | I-035 S1: benchmark scorecard counts budget warnings, warned-finished, no-progress stops, budget refusals; counter test caught a quoted-&str bug; gate passed after pinning the JSON fields | used: verify-change | helped: - | misled: - | changed: -
 - 2026-11-19 | task | I-035 closed without the paid run: the user declined it for now (2026-11-19); S1 shipped; questions stay deferred | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-19 | task | proposed I-036 (merge-conflict resolution) in now.md after ranking; user picked it over R1 and allow_destructive parity | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-19 | task | I-036 S1: designed commit-conflict resolution; found a written-file conflict fails the task with no retry (seen in two throwaway tests) | used: plan-change, select-work, update-docs | helped: - | misled: - | changed: -
+- 2026-11-19 | task | recorded I-036 S1 decisions (R1 then R2, in-house merge, 32 KiB cap); queued S2/S3 | used: select-work, update-docs | helped: - | misled: - | changed: -

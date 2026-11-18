@@ -152,6 +152,10 @@ handled errors, not a durable cross-process transaction log.
   the version its model reasoned from: a later read moves that version
   forward;
 - there is no automatic rebase;
+- a task whose change was made from a version of a file it wrote that has
+  since moved on (a chat turn's commit or undo, or an outside edit) fails
+  at once, after its validation ran, with no retry and no checks kept
+  ([conflict resolution design](#commit-conflict-resolution-design));
 - there are no semantic, symbol, interface, or ownership locks;
 - no cross-process/distributed transaction coordinator exists;
 - no configurable Strong/Eventual/Causal consistency levels exist;
@@ -325,6 +329,167 @@ and leave chat-turn commits and their notices to a later slice. That slice
 `TaskStaleByChat`. I-009 commits a chat undo (`crates/application/src/chat_undo.rs`)
 through the same pins and reuses `TaskStaleByChat` (user decision, no schema
 change).
+
+## Commit conflict resolution design
+
+**Future. Accepted by the user 2026-11-19 (I-036 S1): R1 then R2 with B1, a line merge written here, a 32 KiB cap per file.**
+What the system does when a task's validated change cannot commit because
+the project moved on under it. The recommendation turns that conflict from
+a failure into a retry, then lets the system merge the two versions itself
+when they do not touch the same lines, and checks the merged change again.
+It keeps commit rule S ([decisions above](#decisions-accepted-2026-11-10)),
+and adds no locks, world versions, or consistency levels.
+
+### Evidence
+
+- **Two kinds of conflict, two endings.** At commit the workflow checks
+  two things (`complete_task`, `crates/infrastructure/src/workflow.rs`):
+  - A file the attempt *read and left unchanged* moved on. `stale_reads`
+    fails the hard, non-fatal `reads_unchanged` check, before validation
+    and again under the commit lock. The runtime retries, and when nothing
+    else failed the next attempt continues from its checkpoint
+    (`continuing`, `crates/core/src/runtime/outcome.rs`;
+    `continue_behavior`, `crates/core/src/agent.rs`).
+  - A file the attempt *wrote* moved on. `unstaged_reads` leaves written
+    files out (`crates/core/src/repository.rs`), so no check sees it
+    before validation. The repository's own recheck of each change's
+    `old_hash` refuses the commit with `RepoError::MergeConflict`
+    (`FilesystemRepository::commit`, `InMemoryRepository`). The driver
+    returns that as an error, not as a failed check. The runtime retries
+    only `ValidationFailed { is_fatal: false }` (`handle_task_failure_as`),
+    so the task goes to `Failed` at once (`fail_now`,
+    `FailureKind::Commit`), and the attempt's checks are dropped (the
+    `Err` arm of the workflow outcome removes `task_checks`).
+- **Observed, 2026-11-19, with two throwaway tests (not committed).**
+  - A `TransactionalWorkflowDriver` over an `InMemoryRepository` whose
+    `src/lib.rs` changed after the worker's change was made from it
+    printed `result = Err(Repository(MergeConflict { path: "src/lib.rs",
+    details: "content changed since snapshot (expected 18c52a…, found
+    2c4391…)" }))` and `file = Ok("someone else")`. Validation ran first.
+  - A `Runtime` whose scripted workflow returned that error, for a task
+    with `max_retries=3`, printed `max_retries=3 final=Failed`.
+- **Who collides on a written file.** Two tasks never do: overlapping
+  writable targets wait for each other
+  ([scheduler](scheduler.md#overlapping-writes)), and a sub-task's change
+  is staged into its parent's. What is left is a **chat turn's commit or
+  undo** on a file a running task wrote (the common case: the user keeps
+  chatting while the task the chat delegated runs) and an **edit outside
+  the daemon** (an editor, `git checkout`).
+- **The worker is told, but cannot repair it.** A chat commit's notice
+  covers written files too: `stale_paths` uses `read_hash`, which keeps the
+  base hash of a staged file. But a staged file reads back from the
+  overlay, and its `old_hash` stays the version it first changed. A worker
+  that heeds the notice still makes a change that cannot commit.
+- **A retry from scratch is the only remedy even once it retries.**
+  `Resumes::own` (`crates/application/src/agent/resumes.rs`) drops the
+  checkpoint when a file the last attempt edited changed ("a file the last
+  attempt edited changed; starting over").
+- **No base bytes at the workflow.** `FileChange` carries the `old_hash`
+  only. The overlay remembers the hashes of originals, not their bytes.
+  The pin registry's pre-images (`crates/core/src/snapshot_pins.rs`) go only
+  to overlays that have *not* staged the path, and are freed when the
+  worker advances or ends. So nothing at the workflow holds the version
+  the change was made from.
+- **No merge code.** The workspace has no diff or merge library, and no
+  three-way merge of its own.
+- **How often.** Unknown. No benchmark scenario commits a chat edit during
+  a task, and the recorded real-model runs used no chat turns meanwhile.
+
+### Options
+
+| Option | For | Against |
+|---|---|---|
+| R0. Keep: the task fails | Nothing to build | A whole attempt and its validation are lost, with retries left; the checks that passed vanish from `task status` |
+| R1. A retryable check: a written file that moved on fails `writes_unchanged` (hard, not fatal), checked before validation like `reads_unchanged` and again under the commit lock | Small; uses the existing retry, budget, and no-progress rules; checks are kept; the build slot is not held for a change that cannot land | The retry starts over (the checkpoint is dropped), so a full attempt is spent again |
+| R2. System three-way merge: base = the version the change was made from, ours = the staged bytes, theirs = the current file; when no hunk overlaps, the merged bytes go through the full validation again and commit against theirs | Deterministic and costs no model call; typical edits to different functions of one file land at once; a bad merge is caught by the same checks (and review, for high risk) as any change | Needs the base bytes kept, and a line-level three-way merge (a new dependency, or written here); a clean text merge can still be wrong where validation is thin (no tests) |
+| R3. Continue with the new version: the next attempt continues its checkpoint with the conflicted files reset to the current version, and is shown the other side's change and its own | Handles overlapping hunks; far fewer model turns than starting over | Spends model turns; changes the checkpoint's start-over rule; the model may drop one side |
+| R4. Ask the human | Human judgment on hard conflicts | Stops unattended runs; the completion gate already asks where risk calls for it |
+
+Where the base bytes come from (for R2):
+
+| Source | For | Against |
+|---|---|---|
+| B1. The overlay keeps the bytes of each file when it first stages it (it reads them then to compute `old_hash`) | Covers outside edits too; memory bounded by the files the task writes; no hook | Grows `WorkspaceRepository`; must survive a resumed attempt (the checkpoint keeps `old_hash`, not bytes) |
+| B2. Extend the pin hook to staged paths | Reuses the registry | Daemon commits only (outside edits are missed); pre-images are freed when the worker ends, before the workflow runs |
+
+### Recommended shape (R1, then R2 with B1)
+
+1. **A conflict is a check, not an error.** Before validation the driver
+   compares each written file's `old_hash` with the base. On a mismatch it
+   fails `writes_unchanged` (hard, not fatal), naming the files and saying
+   who is known to have changed them. It checks again under the commit
+   lock. A `MergeConflict` that still reaches `commit` (an outside edit
+   between the check and the write) is mapped to the same check. The
+   runtime retries as for any check, under the existing retry, budget, and
+   no-progress rules, and keeps the checks.
+2. **Keep the base bytes.** The overlay keeps the bytes of each file it
+   stages, as it first found them (B1), and hands them to the workflow
+   with the change. Past a byte cap it keeps none and the file is not
+   merged. A resumed attempt has none for files staged before the restart.
+3. **Merge before failing.** On `writes_unchanged`, for each conflicted
+   file with base bytes, the driver merges base, ours, and theirs by line.
+   If every file merges with no overlapping hunk, the merged change
+   replaces the proposal and goes through the full validation again, with
+   `reads_unchanged` checked as before, and commits with theirs as
+   `old_hash`. A passed soft check `rebased` names the files and the
+   versions merged. If any file overlaps, has no base, or is not UTF-8,
+   the attempt fails `writes_unchanged` as in step 1. At most two merges
+   per attempt: a file that moves again during the second validation
+   fails the check.
+4. **Readers.** `task status`, the delegation report, and the clients
+   already list checks by name; the new names need no change there. The
+   runtime's no-progress stop (`no_progress`) treats `writes_unchanged`
+   like any other repeated failure.
+
+R3 is deferred until a run shows overlapping merges are common. R4 stays
+with the completion gate.
+
+### Constraints
+
+- No persisted format change: check names are strings in existing check
+  lists, and the checkpoint is unchanged (a resumed attempt simply has no
+  base bytes).
+- No wire change: no new event. `CommitRejected` stays unpublished, since
+  the checks carry the outcome and its `CommitId` names a commit that
+  never happened.
+- `crate::workflow::Proposed` (`koteli-core`) gains the base bytes: an
+  additive change to an in-workspace API.
+- The merge runs in `koteli-infrastructure` (the workflow driver) or as a
+  pure function in `koteli-core`. Either way it does no I/O of its own and
+  needs no provider.
+- A three-way merge needs a diff. That is either a new production
+  dependency (asked first; for example `diffy`, which has `merge`) or a
+  line-level diff3 written in `koteli-core` with table-driven tests.
+- `kotelid` runs on Linux and Windows: line endings are kept as each side
+  has them, and a file whose sides disagree on line endings is not merged.
+
+### Unknowns
+
+- How often a chat turn or an outside edit lands on a running task's
+  written file. S2's scratch-daemon check shows it can; only a real run
+  with chat turns during a task can count it.
+- How often a merge is clean for real edits. Two edits to one Rust
+  function, or a reformat, overlap.
+- What the second validation costs in the warm slot, against a retry's
+  model calls plus a validation.
+- Whether the human should be told about a system merge beyond the
+  `rebased` check (for example in the chat's stale notice).
+
+### Decisions (accepted 2026-11-19)
+
+1. R1, then R2 with B1: "S2 then S3".
+2. The line-level three-way merge is written here, in `koteli-core`, with
+   table-driven tests; no new dependency.
+3. Base bytes are kept for a staged file of at most 32 KiB (the worker's
+   outline threshold); a larger file is not merged and fails
+   `writes_unchanged` as in R1.
+
+Build slices the recommendation implies:
+
+| Slice | Observable acceptance |
+|---|---|
+| S2 (R1) | On a scratch daemon, a task whose target a chat turn (or an outside edit) changes while it runs ends its attempt with a failed `writes_unchanged` in `task status`, retries, and merges, instead of `Failed`; tests seen failing first; gate passes |
+| S3 (R2, B1) | On a scratch daemon, the same race on a different function of the target merges with no retry: `rebased` is listed in `task status` and the file holds both edits; an overlapping edit still fails `writes_unchanged` and retries; tests seen failing first; gate passes |
 
 ## Related documents
 
