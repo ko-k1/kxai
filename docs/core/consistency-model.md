@@ -154,8 +154,9 @@ handled errors, not a durable cross-process transaction log.
 - there is no automatic rebase;
 - a task whose change was made from a version of a file it wrote that has
   since moved on (a chat turn's commit or undo, or an outside edit) fails
-  at once, after its validation ran, with no retry and no checks kept
-  ([conflict resolution design](#commit-conflict-resolution-design));
+  the retryable `writes_unchanged` check, before validation when it is
+  seen then, and its next attempt starts over; nothing merges the two
+  versions yet ([conflict resolution design](#commit-conflict-resolution-design));
 - there are no semantic, symbol, interface, or ownership locks;
 - no cross-process/distributed transaction coordinator exists;
 - no configurable Strong/Eventual/Causal consistency levels exist;
@@ -332,7 +333,9 @@ change).
 
 ## Commit conflict resolution design
 
-**Future. Accepted by the user 2026-11-19 (I-036 S1): R1 then R2 with B1, a line merge written here, a 32 KiB cap per file.**
+**Accepted by the user 2026-11-19 (I-036 S1): R1 then R2 with B1, a line
+merge written here, a 32 KiB cap per file. R1 is built (I-036 S2, step 1
+below); R2 is Future.** The Evidence below describes the code before S2.
 What the system does when a task's validated change cannot commit because
 the project moved on under it. The recommendation turns that conflict from
 a failure into a retry, then lets the system merge the two versions itself
@@ -415,11 +418,13 @@ Where the base bytes come from (for R2):
 ### Recommended shape (R1, then R2 with B1)
 
 1. **A conflict is a check, not an error.** Before validation the driver
-   compares each written file's `old_hash` with the base. On a mismatch it
-   fails `writes_unchanged` (hard, not fatal), naming the files and saying
-   who is known to have changed them. It checks again under the commit
-   lock. A `MergeConflict` that still reaches `commit` (an outside edit
-   between the check and the write) is mapped to the same check. The
+   compares each written file's `old_hash` with the base (a created file
+   must still be absent). On a mismatch it fails `writes_unchanged` (hard,
+   not fatal), naming the files. Under the commit lock it rechecks reads
+   only: the repository rechecks every written file under its own mutation
+   lock, and the `MergeConflict` it returns (a change between the first
+   check and the write) is mapped to the same check, after the checks the
+   change passed. The
    runtime retries as for any check, under the existing retry, budget, and
    no-progress rules, and keeps the checks.
 2. **Keep the base bytes.** The overlay keeps the bytes of each file it
@@ -438,8 +443,10 @@ Where the base bytes come from (for R2):
    fails the check.
 4. **Readers.** `task status`, the delegation report, and the clients
    already list checks by name; the new names need no change there. The
-   runtime's no-progress stop (`no_progress`) treats `writes_unchanged`
-   like any other repeated failure.
+   runtime's no-progress stop (`no_progress`) ignores `writes_unchanged`,
+   as it ignores `reads_unchanged`: someone else moved the file, so two in
+   a row say nothing about the change getting closer (corrected while
+   building S2).
 
 R3 is deferred until a run shows overlapping merges are common. R4 stays
 with the completion gate.
