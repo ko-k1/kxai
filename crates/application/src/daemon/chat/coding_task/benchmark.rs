@@ -599,22 +599,40 @@ struct Signals {
     /// Sub-tasks that wrote a target an earlier sub-task had staged: work a
     /// parent's retry or an outage resume ran again.
     staged_reruns: usize,
+    /// Times a worker past most of its token budget was told to write now
+    /// (I-034 S3).
+    budget_warnings: usize,
+    /// Of the tasks told so, those whose last attempt did not fail for its
+    /// budget: they finished, or failed for something else, within it.
+    warned_finished: usize,
+    /// Times the system stopped retries because two attempts failed the
+    /// same way on one model (I-034 S2).
+    no_progress_stops: usize,
+    /// Retries refused because the time or tokens left could not cover the
+    /// cheapest attempt (I-034 S4).
+    budget_refusals: usize,
 }
 
 impl Signals {
-    /// The tables' `p/e/o/r/l/a/s` cell: push-backs, empty changes,
-    /// outlined targets, reads of them, the lines they asked for and of
-    /// those the lines asked for again, re-run staged sub-tasks.
+    /// The tables' `p/e/o/r/l/a/s/w/f/n/u` cell: push-backs, empty
+    /// changes, outlined targets, reads of them, the lines they asked for
+    /// and of those the lines asked for again, re-run staged sub-tasks,
+    /// budget warnings, warned tasks that finished within their budget,
+    /// no-progress stops, and budget refusals.
     fn cell(self) -> String {
         format!(
-            "{}/{}/{}/{}/{}/{}/{}",
+            "{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}",
             self.push_backs,
             self.empty_changes,
             self.outlined_targets,
             self.outline_reads,
             self.outline_lines,
             self.outline_lines_again,
-            self.staged_reruns
+            self.staged_reruns,
+            self.budget_warnings,
+            self.warned_finished,
+            self.no_progress_stops,
+            self.budget_refusals
         )
     }
 
@@ -627,6 +645,10 @@ impl Signals {
             outline_lines: self.outline_lines + other.outline_lines,
             outline_lines_again: self.outline_lines_again + other.outline_lines_again,
             staged_reruns: self.staged_reruns + other.staged_reruns,
+            budget_warnings: self.budget_warnings + other.budget_warnings,
+            warned_finished: self.warned_finished + other.warned_finished,
+            no_progress_stops: self.no_progress_stops + other.no_progress_stops,
+            budget_refusals: self.budget_refusals + other.budget_refusals,
         }
     }
 }
@@ -1330,11 +1352,11 @@ async fn delegate(workspace: Workspace, delegation: &Delegation, models: &Models
     if !delegation.criteria.is_empty() {
         args["acceptance_criteria"] = json!(delegation.criteria);
     }
-    let push_backs = Arc::new(AtomicUsize::new(0));
+    let logged = Arc::new(LoggedSignals::default());
     // WHY the thread's default: the tests run on a current-thread runtime,
     // so every worker logs on this thread, and parallel tests on others
     // count nothing here.
-    let counting = tracing::subscriber::set_default(PushBackCounter(push_backs.clone()));
+    let counting = tracing::subscriber::set_default(SignalCounter(logged.clone()));
     let result = tool.call(args).await;
     drop(counting);
 
@@ -1423,7 +1445,11 @@ async fn delegate(workspace: Workspace, delegation: &Delegation, models: &Models
         resumes: roots.len() - 1,
         replans,
         signals: Signals {
-            push_backs: push_backs.load(Ordering::SeqCst),
+            push_backs: logged.push_backs.load(Ordering::SeqCst),
+            budget_warnings: logged.budget_warnings.load(Ordering::SeqCst),
+            warned_finished: warned_finished(&logged, &snapshot),
+            no_progress_stops: logged.no_progress_stops.load(Ordering::SeqCst),
+            budget_refusals: logged.budget_refusals.load(Ordering::SeqCst),
             empty_changes: TaskStats::from_tasks(&summaries)
                 .attempts
                 .failed_checks
@@ -1521,7 +1547,7 @@ fn print(rows: &[Row]) {
     println!(
         "\n| # | scenario | outcome | mode | verification | retries | re-plans | model calls \
          (worker/review/gateway) | cost | reviewed by | human questions | quality met | missed critical \
-         | signals p/e/o/r/l/a/s | ms |"
+         | signals p/e/o/r/l/a/s/w/f/n/u | ms |"
     );
     println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
     for (index, row) in rows.iter().enumerate() {
@@ -1678,6 +1704,12 @@ async fn orchestration_benchmark() {
             // step had merged it.
             Worker::Write(_) if row.replans > 0 => Signals {
                 staged_reruns: 1,
+                ..Signals::default()
+            },
+            // WHY one: its second attempt fails the review exactly as the
+            // first did, so the system stops the retries (I-034 S2).
+            Worker::Write(_) if scenario.name == "high-risk, defect on every attempt" => Signals {
+                no_progress_stops: 1,
                 ..Signals::default()
             },
             Worker::Write(_) => Signals::default(),
@@ -1912,16 +1944,73 @@ fn a_failure_line_masks_the_key_and_ids_and_stays_short() {
 
 /// What the worker logs when it pushes back on an answer with no file.
 const PUSH_BACK_LOG: &str = "pushing back once";
+/// What the worker logs when it warns that most of its budget is spent.
+const BUDGET_WARNING_LOG: &str = "budget warning sent";
+/// What the runtime logs when it stops retries for no progress.
+const NO_PROGRESS_LOG: &str = "retries stopped: no progress";
+/// What the runtime or the factory logs when it refuses a retry.
+const BUDGET_REFUSAL_LOG: &str = "retry refused: the budget cannot cover another attempt";
 
-/// Counts the worker's push-back log line while it is the thread's default
-/// subscriber. WHY a log line: the push-back is published nowhere else, and
-/// a benchmark adds no wire event for itself; the *pushed back* scenario's
-/// `push_backs` fails if the line changes.
-struct PushBackCounter(Arc<AtomicUsize>);
+/// The signals a run's log lines carry.
+#[derive(Default)]
+struct LoggedSignals {
+    push_backs: AtomicUsize,
+    budget_warnings: AtomicUsize,
+    no_progress_stops: AtomicUsize,
+    budget_refusals: AtomicUsize,
+    /// The `task` field of each budget warning.
+    warned_tasks: std::sync::Mutex<Vec<String>>,
+}
 
-impl tracing::Subscriber for PushBackCounter {
+/// Of the tasks `logged` warned about their budget, those whose last
+/// attempt in `snapshot` did not fail for its budget.
+fn warned_finished(
+    logged: &LoggedSignals,
+    snapshot: &koteli_core::runtime::RuntimeSnapshot,
+) -> usize {
+    let last = snapshot
+        .tasks()
+        .values()
+        .filter_map(|task| {
+            let outcome = snapshot.timing(task.id)?.attempts.last()?.outcome;
+            Some((task.id.to_string(), outcome))
+        })
+        .collect();
+    count_warned_finished(&logged.warned_tasks.lock().unwrap(), &last)
+}
+
+/// How many distinct tasks of `warned` have a last attempt in `last` that
+/// did not fail for its budget; a task `last` does not know counts none.
+fn count_warned_finished(
+    warned: &[String],
+    last: &HashMap<String, koteli_core::runtime::AttemptOutcome>,
+) -> usize {
+    let warned: std::collections::BTreeSet<&String> = warned.iter().collect();
+    warned
+        .into_iter()
+        .filter(|id| {
+            last.get(*id).is_some_and(|outcome| {
+                *outcome
+                    != koteli_core::runtime::AttemptOutcome::Failed(
+                        koteli_core::runtime::FailureKind::Budget,
+                    )
+            })
+        })
+        .count()
+}
+
+/// Counts the log lines of [`LoggedSignals`] while it is the thread's
+/// default subscriber. WHY log lines: these decisions are published nowhere
+/// else, and a benchmark adds no wire event for itself; the scenarios that
+/// produce them fail if a line changes.
+struct SignalCounter(Arc<LoggedSignals>);
+
+impl tracing::Subscriber for SignalCounter {
     fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
-        metadata.is_event() && metadata.target().starts_with("koteli_agents")
+        metadata.is_event()
+            && ["koteli_agents", "koteli_core", "koteli_application"]
+                .iter()
+                .any(|target| metadata.target().starts_with(target))
     }
 
     fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
@@ -1933,24 +2022,98 @@ impl tracing::Subscriber for PushBackCounter {
     fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
 
     fn event(&self, event: &tracing::Event<'_>) {
-        struct Message(bool);
-        impl tracing::field::Visit for Message {
+        #[derive(Default)]
+        struct Fields {
+            message: String,
+            task: Option<String>,
+        }
+        impl tracing::field::Visit for Fields {
             fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-                if field.name() == "message" && format!("{value:?}").contains(PUSH_BACK_LOG) {
-                    self.0 = true;
+                match field.name() {
+                    "message" => self.message = format!("{value:?}"),
+                    "task" => self.task = Some(format!("{value:?}")),
+                    _ => {}
+                }
+            }
+
+            // WHY: a `&str` field arrives here, without the quotes its
+            // `Debug` form would add.
+            fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                match field.name() {
+                    "message" => self.message = value.to_owned(),
+                    "task" => self.task = Some(value.to_owned()),
+                    _ => {}
                 }
             }
         }
-        let mut message = Message(false);
-        event.record(&mut message);
-        if message.0 {
-            self.0.fetch_add(1, Ordering::SeqCst);
-        }
+        let mut fields = Fields::default();
+        event.record(&mut fields);
+        let signals = &self.0;
+        let counter = if fields.message.contains(PUSH_BACK_LOG) {
+            &signals.push_backs
+        } else if fields.message.contains(BUDGET_WARNING_LOG) {
+            signals.warned_tasks.lock().unwrap().extend(fields.task);
+            &signals.budget_warnings
+        } else if fields.message.contains(NO_PROGRESS_LOG) {
+            &signals.no_progress_stops
+        } else if fields.message.contains(BUDGET_REFUSAL_LOG) {
+            &signals.budget_refusals
+        } else {
+            return;
+        };
+        counter.fetch_add(1, Ordering::SeqCst);
     }
 
     fn enter(&self, _: &tracing::span::Id) {}
 
     fn exit(&self, _: &tracing::span::Id) {}
+}
+
+#[test]
+fn the_signal_counter_counts_each_decision_line_and_keeps_the_warned_tasks() {
+    let logged = Arc::new(LoggedSignals::default());
+    let counting = tracing::subscriber::set_default(SignalCounter(logged.clone()));
+    // The lines as their sources log them, under their sources' targets.
+    tracing::info!(target: "koteli_agents::worker::events", task = "task-1", spent = 170u64, budget = 200u64, "budget warning sent");
+    tracing::warn!(target: "koteli_core::runtime::outcome", task = "task-2", earlier = 1, last = 2, "retries stopped: no progress");
+    tracing::warn!(target: "koteli_core::runtime::outcome", task = "task-3", "retry refused: the budget cannot cover another attempt");
+    tracing::warn!(target: "koteli_application::agent::factory", task = "task-4", "retry refused: the budget cannot cover another attempt");
+    tracing::info!(target: "koteli_agents::worker", "pushing back once");
+    tracing::info!(target: "koteli_infrastructure", "budget warning sent");
+    tracing::info!(target: "koteli_core::runtime", "task retry budget exhausted");
+    drop(counting);
+
+    assert_eq!(logged.budget_warnings.load(Ordering::SeqCst), 1);
+    assert_eq!(*logged.warned_tasks.lock().unwrap(), ["task-1"]);
+    assert_eq!(logged.no_progress_stops.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        logged.budget_refusals.load(Ordering::SeqCst),
+        2,
+        "runtime and factory"
+    );
+    assert_eq!(logged.push_backs.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_warned_task_counts_as_finished_unless_its_last_attempt_ran_out_of_budget() {
+    use koteli_core::runtime::{AttemptOutcome, FailureKind};
+    let last = HashMap::from([
+        ("committed".to_owned(), AttemptOutcome::Committed),
+        (
+            "checks".to_owned(),
+            AttemptOutcome::Failed(FailureKind::Checks),
+        ),
+        (
+            "ran out".to_owned(),
+            AttemptOutcome::Failed(FailureKind::Budget),
+        ),
+    ]);
+    let warned = ["committed", "checks", "ran out", "unknown", "committed"].map(str::to_owned);
+    assert_eq!(
+        count_warned_finished(&warned, &last),
+        2,
+        "committed and checks; a repeat warning counts its task once"
+    );
 }
 
 #[test]

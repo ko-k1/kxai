@@ -41,7 +41,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The benchmark scorecard (live table, JSON, offline table) counts budget warnings sent and attempts that wrote after one, retries stopped for no progress, and retries refused for budget; the offline benchmark prints them with the scripted scenarios' expected counts; tests seen failing first; gate passes. | to create | pending |
+| S1 | The benchmark scorecard (live table, JSON, offline table) counts budget warnings sent and attempts that wrote after one, retries stopped for no progress, and retries refused for budget; the offline benchmark prints them with the scripted scenarios' expected counts; tests seen failing first; gate passes. | T-167 | done |
 | S2 | A paid run of task set 2 on a profile and cap the user picks finishes with the runner's assertions passing, and its output is kept verbatim. | to create | pending |
 | S3 | The run is recorded on the adaptive-orchestration page with each of the five questions answered from its output or marked UNVERIFIED with the reason; deferred decisions settled or re-deferred; doc checks pass. | to create | pending |
 

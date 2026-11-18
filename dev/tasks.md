@@ -26,6 +26,17 @@ None.
 
 ## Completed
 
+### I-035 A third recorded real-model run answers the deferred questions (approved 2026-11-18)
+
+#### T-167: I-035 S1 — the benchmark scorecard counts I-034's decisions
+- **Status**: ✅ done | **Priority**: medium | **Area**: application (benchmark)
+- **Desc**: `Signals` gains `budget_warnings`, `warned_finished`, `no_progress_stops`, and `budget_refusals`, counted from the decision log lines by `SignalCounter` (was `PushBackCounter`, now reading `koteli_core` and `koteli_application` targets too) and from the runtime's attempts; the cell becomes `p/e/o/r/l/a/s/w/f/n/u` in the offline and live tables, and the JSON scorecard names each. Test-only; no product format change.
+- **Acceptance passed** (2026-11-18):
+  - Seen failing first: the offline benchmark failed on "high-risk, defect on every attempt" with `no_progress_stops: 1` against an expectation of none, the run's real stop being counted; the expectation now says one. `the_signal_counter_counts_each_decision_line_and_keeps_the_warned_tasks` caught a real bug (a `&str` task field kept its quotes), fixed with `record_str`. Breaks each caught: ignoring `koteli_core` lines, counting a repeated warning twice, counting a budget failure as finished.
+  - The offline table prints the new cell: `one low-risk file | 0/0/0/0/0/0/0/0/0/0/0`, `high-risk, defect on every attempt | 0/0/0/0/0/0/0/0/0/1/0`, `… pushed back, then retried | 1/1/0/0/0/0/0/0/0/0/0`.
+  - Full gate: 12 steps passed (a first run failed on `the_scorecard_names_the_model_and_every_metric_but_never_the_key`, which pins the JSON signals and now names the four new ones).
+  - Not seen: `w`, `f`, and `u` from a whole delegation offline (no scripted scenario spends 80 % of its budget or runs out of time); covered by the counter's unit tests, and the paid run is what they are for.
+
 ### I-034 A task failing without progress, or running out of budget, is re-evaluated by the system (closed 2026-11-18 on its exit criteria; feedback: accepted the S1 design unchanged)
 
 #### T-166: I-034 S4 — a retry the time or tokens left cannot cover is refused
