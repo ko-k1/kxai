@@ -423,3 +423,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-18 | task | I-032 S2: test: criteria checked by the system as a soft Criteria check; seen met and unmet live; gate passed | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-18 | task | I-032 S3: file:/no file:/pub: criteria decided in the validated checkout via an injected PublicItems reader; seen met and unmet live; gate passed after a Clippy fix | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-18 | task | I-032 S4: review leaves system-checked criteria out; I-032 closed on exit criteria | used: plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-11-18 | task | I-033 approved in advance; S1 design (STALE/CONFLICT/UNKNOWN) accepted unchanged; S2-S4 queued | used: select-work, update-docs | helped: - | misled: - | changed: -
