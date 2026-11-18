@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-036 A commit conflict is resolved by the system, not retried from scratch (active)
+### I-036 A commit conflict is resolved by the system, not retried from scratch (closed 2026-11-19 on its exit criteria; no feedback)
 
 #### T-170: I-036 S3 — a change whose written file moved on elsewhere is merged, checked again, and committed
 - **Status**: ✅ done | **Priority**: high | **Area**: core (merge, repository, runtime), infrastructure (workflow)

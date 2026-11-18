@@ -441,3 +441,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-19 | curate | curation: no lessons; no skill or rule misled, none due for promotion or retirement; nothing proposed | used: - | helped: - | misled: - | changed: -
 - 2026-11-19 | task | feat(infrastructure): a change whose written file moved on elsewhere is merged, checked again, and committed (I-036 S3); live race found and fixed a STALE-after-merge bug | used: live-check-delegation, plan-change, rules/architecture, rules/rust, rules/workers, verify-change | helped: live-check-delegation | misled: - | changed: -
 - 2026-11-19 | review | approve change P35, applied by hand | used: - | helped: - | misled: - | changed: P35, live-check-delegation
+- 2026-11-19 | task | closed I-036 on its exit criteria at the user's word, no feedback | used: select-work | helped: - | misled: - | changed: -
