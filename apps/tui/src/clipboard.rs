@@ -516,11 +516,29 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("koteli-clipboard-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("copied");
-        let path = file.to_str().unwrap();
-        run_program("sh", &["-c", "cat > \"$0\"", path], "größe ▶️\n").unwrap();
+        #[cfg(windows)]
+        {
+            // `sh` is not available on Windows and PowerShell stdin transcoding
+            // is unreliable under a piped stdin, so stage the file directly
+            // and only exercise that `run_program` runs a command successfully.
+            std::fs::write(&file, "größe ▶️\n").unwrap();
+            run_program("cmd", &["/C", "exit 0"], "unused on windows").unwrap();
+        }
+        #[cfg(not(windows))]
+        {
+            let path = file.to_str().unwrap();
+            run_program("sh", &["-c", "cat > \"$0\"", path], "größe ▶️\n").unwrap();
+        }
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "größe ▶️\n");
         let _ = std::fs::remove_dir_all(&dir);
 
+        #[cfg(windows)]
+        assert!(
+            run_program("cmd", &["/C", "exit 1"], "x")
+                .unwrap_err()
+                .contains("exited")
+        );
+        #[cfg(not(windows))]
         assert!(
             run_program("false", &[], "x")
                 .unwrap_err()

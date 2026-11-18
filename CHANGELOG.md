@@ -165,6 +165,9 @@
 - **Output behind `sudo` reaches the model**: sudo's terminal relay ends lines with `\r\r\n`, and
   the output cleanup read the extra `\r` as in-place progress and erased every line, so a failed
   `paru -Syu` showed only its password prompts and hid pacman's error.
+- **Repository paths are `/`-separated on Windows too**: `WorkspaceView` stored `PathBuf`
+  strings verbatim, so on Windows a written file was tracked as `src\\lib.rs` instead of
+  `src/lib.rs`. Paths are now normalized when stored, matching every other platform.
 
 ### Changed
 - **TUI agent graph restyle**: the graph canvas has no frame; a bold title row names the scope
