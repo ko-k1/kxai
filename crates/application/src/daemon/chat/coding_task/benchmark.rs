@@ -337,13 +337,16 @@ fn scenarios() -> Vec<Scenario> {
             human_allows: true,
             defect: Some((SESSION, DEFECT_TTL)),
             quality: |files| files[SESSION].contains("TTL: u64 = 0;"),
+            // WHY one retry, not three: the second attempt fails the review
+            // exactly as the first did on the same model, so the system
+            // stops retrying (I-034 S2, no progress).
             expect: Expected {
                 merged: false,
                 mode: "single",
-                retries: 3,
+                retries: 1,
                 replans: 0,
                 questions: 0,
-                reviews: 4,
+                reviews: 2,
             },
         },
         Scenario {

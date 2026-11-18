@@ -660,7 +660,8 @@ pub struct TaskSummary {
     pub verification: Option<String>,
     /// Why `verification` reads as it does when the state alone does not
     /// say, such as `was VERIFIED; changed since: src/a.rs` for `STALE`
-    /// (I-033 S4); absent otherwise. Older clients ignore it.
+    /// (I-033 S4), or why a `FAILED` task's retries stopped early (I-034
+    /// S2); absent otherwise. Older clients ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification_detail: Option<String>,
     /// The checks the system ran on the task's last attempt, in order.

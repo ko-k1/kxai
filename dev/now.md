@@ -41,7 +41,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | The adaptive-orchestration page has a design section for progress and budget re-evaluation triggers and escalation: evidence with code citations, trigger options and their risks, actions and the downgrade rule, readers, wire and persisted effects, unknowns, a recommendation; doc checks pass; the user accepts or changes the recommendation. | T-163 | done |
-| S2 | P: two consecutive rejected attempts on the same model failing the same checks with the same messages stop the retries; the task ends `RetryExhausted` and the log, `task status`, and the report say retries stopped early and why; tests seen failing first; seen on a scratch daemon with a stub that fails the same check twice; gate passes. | to create | pending |
+| S2 | P: two consecutive rejected attempts on the same model failing the same checks with the same messages stop the retries; the task ends `RetryExhausted` and the log, `task status`, and the report say retries stopped early and why; tests seen failing first; seen on a scratch daemon with a stub that fails the same check twice; gate passes. | T-164 | done |
 | S3 | B1: an attempt that crosses 80 % of its token budget gets one message saying what it spent and what is left; logged and visible in the attempt's record or log; tests seen failing first; seen on a scratch daemon; gate passes. | to create | pending |
 | S4 | B2: a retry whose time or tokens left are below the cheapest earlier attempt is refused before any model call, saying both numbers; tests seen failing first; seen on a scratch daemon; gate passes. | to create | pending |
 

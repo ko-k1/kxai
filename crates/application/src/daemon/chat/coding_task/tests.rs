@@ -80,6 +80,7 @@ struct Harness {
 
 fn reading(state: TaskState) -> TaskReading {
     TaskReading {
+        stopped: None,
         state,
         agents: Vec::new(),
         children: Vec::new(),
@@ -562,12 +563,14 @@ async fn a_coordinator_whose_steps_staged_answers_for_its_own_checks() {
         ],
     };
     let running = TaskReading {
+        stopped: None,
         state: TaskState::Running,
         agents: vec![AgentId::new()],
         children: Vec::new(),
         checks: Vec::new(),
     };
     let finished = TaskReading {
+        stopped: None,
         state: TaskState::Failed,
         agents: Vec::new(),
         children: vec![
@@ -617,12 +620,14 @@ async fn a_coordinator_whose_steps_staged_answers_for_its_own_checks() {
 async fn a_failed_task_whose_merged_sub_task_was_staged_says_nothing_landed() {
     let staged = TaskId::new();
     let running = TaskReading {
+        stopped: None,
         state: TaskState::Running,
         agents: vec![AgentId::new()],
         children: Vec::new(),
         checks: Vec::new(),
     };
     let finished = TaskReading {
+        stopped: None,
         state: TaskState::Failed,
         agents: Vec::new(),
         children: vec![ChildReading {
@@ -680,12 +685,14 @@ async fn a_failed_split_task_names_the_sub_tasks_that_merged_with_all_their_targ
     let (merged, failed) = (TaskId::new(), TaskId::new());
     let coordinator = AgentId::new();
     let running = TaskReading {
+        stopped: None,
         state: TaskState::Running,
         agents: vec![coordinator],
         children: Vec::new(),
         checks: Vec::new(),
     };
     let finished = TaskReading {
+        stopped: None,
         state: TaskState::Failed,
         agents: Vec::new(),
         children: vec![
@@ -781,6 +788,7 @@ async fn a_re_planned_task_reads_merged_with_its_superseded_sub_tasks_marked() {
         (TaskId::new(), TaskId::new(), TaskId::new(), TaskId::new());
     let coordinator = AgentId::new();
     let running = TaskReading {
+        stopped: None,
         state: TaskState::Running,
         agents: vec![coordinator],
         children: Vec::new(),
@@ -788,6 +796,7 @@ async fn a_re_planned_task_reads_merged_with_its_superseded_sub_tasks_marked() {
     };
     let passed = vec![check("TypeCheck", ValidationStatus::Passed, None)];
     let finished = TaskReading {
+        stopped: None,
         state: TaskState::Merged,
         agents: Vec::new(),
         children: vec![
@@ -875,6 +884,7 @@ async fn a_re_planned_task_reads_merged_with_its_superseded_sub_tasks_marked() {
 #[tokio::test]
 async fn a_merged_report_says_which_checks_ran_and_which_were_skipped() {
     let merged = TaskReading {
+        stopped: None,
         checks: vec![
             check("UTF-8", ValidationStatus::Passed, None),
             check(
@@ -917,6 +927,7 @@ async fn a_merged_report_says_which_checks_ran_and_which_were_skipped() {
 async fn an_implementer_that_handed_files_off_answers_for_its_own_checks_too() {
     let child = TaskId::new();
     let merged = TaskReading {
+        stopped: None,
         children: vec![ChildReading {
             id: child,
             targets: vec!["src/parser.rs".into()],
@@ -953,6 +964,7 @@ async fn an_implementer_that_handed_files_off_answers_for_its_own_checks_too() {
 #[tokio::test]
 async fn a_failed_task_whose_sub_tasks_merged_nothing_says_nothing_landed() {
     let finished = TaskReading {
+        stopped: None,
         children: vec![ChildReading {
             id: TaskId::new(),
             targets: vec!["src/a.rs".into()],
@@ -977,6 +989,7 @@ async fn a_failed_task_whose_sub_tasks_merged_nothing_says_nothing_landed() {
 #[tokio::test]
 async fn a_task_whose_every_check_passed_is_verified() {
     let merged = TaskReading {
+        stopped: None,
         checks: vec![
             check("TypeCheck", ValidationStatus::Passed, None),
             check("Tests", ValidationStatus::Passed, None),
@@ -1003,6 +1016,7 @@ async fn only_a_merge_whose_tests_ran_says_not_to_re_run_them() {
     let report = |checks: Vec<ValidationResult>, state| async move {
         let harness = harness(
             vec![TaskReading {
+                stopped: None,
                 checks,
                 ..reading(state)
             }],
@@ -1181,6 +1195,7 @@ async fn a_high_risk_task_with_acceptance_criteria_carries_them_and_reports_its_
 #[tokio::test]
 async fn a_reviewed_high_risk_merge_says_the_review_is_no_verification() {
     let merged = TaskReading {
+        stopped: None,
         checks: vec![
             check("TypeCheck", ValidationStatus::Passed, None),
             check(
@@ -1227,6 +1242,7 @@ async fn a_reviewed_high_risk_merge_says_the_review_is_no_verification() {
 /// `criteria`: the report it gets back.
 async fn report_with_criteria(checks: Vec<ValidationResult>, criteria: &[&str]) -> String {
     let merged = TaskReading {
+        stopped: None,
         checks,
         ..reading(TaskState::Merged)
     };
@@ -1304,6 +1320,7 @@ async fn a_contested_finding_is_quoted_with_both_sides() {
         src/auth/session.rs: `pub const TTL: u64 = 7200;` (the constant is in half-seconds); \
         a human decides";
     let merged = TaskReading {
+        stopped: None,
         checks: vec![
             check("TypeCheck", ValidationStatus::Passed, None),
             check(
@@ -1800,6 +1817,7 @@ async fn a_split_task_whose_step_failed_its_checks_is_not_resumed() {
     let (outage, checked) = (TaskId::new(), TaskId::new());
     let harness = resuming_harness(
         vec![TaskReading {
+            stopped: None,
             children: vec![
                 ChildReading {
                     id: outage,
@@ -1860,6 +1878,7 @@ async fn a_split_task_whose_merged_step_committed_is_not_resumed() {
     let outage = TaskId::new();
     let harness = resuming_harness(
         vec![TaskReading {
+            stopped: None,
             children: vec![
                 ChildReading {
                     id: TaskId::new(),
@@ -2557,4 +2576,45 @@ fn a_sub_agents_own_children_descend_from_the_delegated_task() {
     assert!(descends_from(&tasks, &grandchild, root.id));
     assert!(!descends_from(&tasks, &unrelated, root.id));
     assert!(!descends_from(&tasks, &root, root.id));
+}
+
+#[tokio::test]
+async fn a_report_says_when_the_system_stopped_the_retries() {
+    let failed = |task_id| {
+        vec![(
+            Event::TaskFailed(
+                task_id,
+                SystemError::Task(TaskError::RetryExhausted {
+                    attempts: 2,
+                    last_error: Box::new(SystemError::Task(TaskError::ValidationFailed {
+                        reasons: vec!["TypeCheck: mismatched types".into()],
+                        is_fatal: false,
+                    })),
+                }),
+            ),
+            None,
+        )]
+    };
+    let stopped = harness(
+        vec![TaskReading {
+            stopped: Some((1, 2)),
+            ..reading(TaskState::RetryExhausted)
+        }],
+        failed,
+    );
+    let ToolResult::Error(text) = stopped.tool.call(call_args(json!(["src/lib.rs"]))).await else {
+        panic!("the task failed");
+    };
+    assert!(
+        text.contains(
+            "Retries stopped by the system: attempts 1 and 2 failed the same checks the same way"
+        ),
+        "{text}"
+    );
+
+    let ran_out = harness(vec![reading(TaskState::RetryExhausted)], failed);
+    let ToolResult::Error(text) = ran_out.tool.call(call_args(json!(["src/lib.rs"]))).await else {
+        panic!("the task failed");
+    };
+    assert!(!text.contains("Retries stopped"), "{text}");
 }

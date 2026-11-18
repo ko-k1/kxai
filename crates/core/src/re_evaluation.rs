@@ -11,7 +11,9 @@ use std::fmt;
 
 use crate::completion_gate::GATE_CHECK;
 use crate::execution_plan::PlanStep;
+use crate::runtime::{AttemptOutcome, AttemptTiming, FailureKind};
 use crate::validation::{ValidationResult, ValidationStatus};
+use crate::workflow::READS_CHECK;
 
 /// The other steps whose targets `checks`' failures name, in step order;
 /// empty when the failure names none.
@@ -105,6 +107,52 @@ impl fmt::Display for ReEvaluation {
     }
 }
 
+/// The numbers (from 1) of `attempts`' last two when they failed the same
+/// way: the earlier one was retried, both failed the same checks with the
+/// same messages, and both ran on the same model. `None` otherwise.
+///
+/// WHY the same model: a profile's `escalate` chain moves a rejected
+/// attempt's retry to a stronger model, which may well fix what the last
+/// one could not, so only a repeat on one model shows retrying has stopped
+/// helping (I-034 design, trigger P). WHY exact messages: a message that
+/// changed is some sign of change, and a missed repeat only retries as
+/// before.
+pub fn no_progress(attempts: &[AttemptTiming]) -> Option<(usize, usize)> {
+    type Failures<'a> = std::collections::BTreeSet<(&'a str, Option<&'a str>)>;
+    fn failures(attempt: &AttemptTiming) -> Option<Failures<'_>> {
+        let failed: Failures<'_> = attempt
+            .checks
+            .iter()
+            .filter(|check| check.is_failed())
+            .map(|check| (check.check_name.as_str(), check.message.as_deref()))
+            .collect();
+        // WHY: reads gone stale and a human's refusal say nothing about
+        // whether the change is getting closer.
+        (!failed.is_empty()
+            && failed
+                .iter()
+                .all(|(name, _)| *name != READS_CHECK && *name != GATE_CHECK))
+        .then_some(failed)
+    }
+    let [.., earlier, last] = attempts else {
+        return None;
+    };
+    if earlier.outcome != AttemptOutcome::Retried
+        || !matches!(
+            last.outcome,
+            AttemptOutcome::Running | AttemptOutcome::Failed(FailureKind::Checks)
+        )
+    {
+        return None;
+    }
+    let model =
+        |attempt: &AttemptTiming| attempt.usage.as_ref().and_then(|usage| usage.model.clone());
+    if model(earlier) != model(last) {
+        return None;
+    }
+    (failures(earlier)? == failures(last)?).then_some((attempts.len() - 1, attempts.len()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,6 +173,137 @@ mod tests {
             is_hard: true,
             message: Some(message.into()),
             run: None,
+        }
+    }
+
+    fn attempt(
+        outcome: AttemptOutcome,
+        model: &str,
+        checks: Vec<ValidationResult>,
+    ) -> AttemptTiming {
+        AttemptTiming {
+            agent: None,
+            human_wait: std::time::Duration::ZERO,
+            workflow: None,
+            checks,
+            outcome,
+            change_checks: None,
+            usage: Some(crate::usage::AttemptUsage {
+                model: Some(model.into()),
+                ..Default::default()
+            }),
+            stale: Vec::new(),
+            chat_stale: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn two_attempts_failing_the_same_way_on_one_model_show_no_progress() {
+        let same = || {
+            vec![
+                failed("error[E0308]: mismatched types"),
+                failed_named("Tests", "1 failed"),
+            ]
+        };
+        let retried = attempt(AttemptOutcome::Retried, "m", same());
+        let first = attempt(AttemptOutcome::Retried, "m", vec![failed("other")]);
+        assert_eq!(
+            no_progress(&[
+                first.clone(),
+                retried.clone(),
+                attempt(AttemptOutcome::Running, "m", same())
+            ]),
+            Some((2, 3))
+        );
+        let ended = attempt(AttemptOutcome::Failed(FailureKind::Checks), "m", same());
+        assert_eq!(
+            no_progress(&[retried.clone(), ended]),
+            Some((1, 2)),
+            "read after it ended"
+        );
+    }
+
+    #[test]
+    fn a_change_of_failure_model_or_cause_is_not_a_repeat() {
+        let same = || vec![failed("error[E0308]: mismatched types")];
+        let retried = attempt(AttemptOutcome::Retried, "m", same());
+        let running = |model: &str, checks| attempt(AttemptOutcome::Running, model, checks);
+        let cases: Vec<(&str, Vec<AttemptTiming>)> = vec![
+            ("one attempt", vec![running("m", same())]),
+            (
+                "another message",
+                vec![retried.clone(), running("m", vec![failed("error[E0425]")])],
+            ),
+            (
+                "one more failed check",
+                vec![
+                    retried.clone(),
+                    running(
+                        "m",
+                        vec![
+                            failed("error[E0308]: mismatched types"),
+                            failed_named("Tests", "x"),
+                        ],
+                    ),
+                ],
+            ),
+            (
+                "escalated model",
+                vec![retried.clone(), running("stronger", same())],
+            ),
+            (
+                "stale reads",
+                vec![
+                    attempt(
+                        AttemptOutcome::Retried,
+                        "m",
+                        vec![failed_named(READS_CHECK, "src/a.rs changed")],
+                    ),
+                    running("m", vec![failed_named(READS_CHECK, "src/a.rs changed")]),
+                ],
+            ),
+            (
+                "a human refused",
+                vec![
+                    attempt(
+                        AttemptOutcome::Retried,
+                        "m",
+                        vec![failed_named(GATE_CHECK, "denied")],
+                    ),
+                    running("m", vec![failed_named(GATE_CHECK, "denied")]),
+                ],
+            ),
+            (
+                "nothing failed",
+                vec![
+                    attempt(AttemptOutcome::Retried, "m", Vec::new()),
+                    running("m", Vec::new()),
+                ],
+            ),
+            (
+                "earlier not retried",
+                vec![
+                    attempt(AttemptOutcome::Failed(FailureKind::Agent), "m", same()),
+                    running("m", same()),
+                ],
+            ),
+            (
+                "last ended otherwise",
+                vec![
+                    retried.clone(),
+                    attempt(AttemptOutcome::Failed(FailureKind::Budget), "m", same()),
+                ],
+            ),
+        ];
+        for (case, attempts) in cases {
+            assert_eq!(no_progress(&attempts), None, "{case}");
+        }
+    }
+
+    fn failed_named(name: &str, message: &str) -> ValidationResult {
+        ValidationResult {
+            check_name: name.into(),
+            ..failed(message)
         }
     }
 
