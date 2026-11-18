@@ -371,6 +371,12 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Retries stop when nothing changes**: when a delegated task's last two attempts fail the same checks
+  with the same messages on the same model, the system stops retrying instead of spending the rest of
+  its retries; the task ends `RetryExhausted`, the daemon logs `retries stopped: no progress`,
+  `task status` shows `FAILED (retries stopped early: …)`, and the delegation report says so. An
+  `escalate` profile chain is used up first, since it changes the model
+  ([design](docs/core/adaptive-orchestration.md#re-evaluation-from-progress-and-budget-design)).
 - **`STALE` verification state**: a merged task whose committed file was changed or deleted since its
   commit, by a later task, a chat turn, or an outside edit, reads as `STALE` in `task status`,
   `task list`, the TUI, and the GUI, with what it earned and what changed (`STALE (was VERIFIED;

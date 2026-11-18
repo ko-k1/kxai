@@ -238,6 +238,9 @@ pub(super) struct TaskReading {
     pub(super) children: Vec<ChildReading>,
     /// The checks the system ran on the task's latest validated attempt.
     pub(super) checks: Vec<ValidationResult>,
+    /// The two attempts that failed the same way, when the system stopped
+    /// the retries for it (I-034 S2).
+    pub(super) stopped: Option<(usize, usize)>,
 }
 
 /// One sub-task a coordinator split a delegated task into.
@@ -317,6 +320,12 @@ impl CodingTaskRuntime for RuntimeHandle {
             agents,
             children,
             checks: snapshot.checks(task_id).to_vec(),
+            // WHY only when retries ended: the same attempts on a task still
+            // retrying, or merged, are no stop.
+            stopped: (state == TaskState::RetryExhausted)
+                .then(|| snapshot.timing(task_id))
+                .flatten()
+                .and_then(|timing| koteli_core::re_evaluation::no_progress(&timing.attempts)),
         })
     }
 }

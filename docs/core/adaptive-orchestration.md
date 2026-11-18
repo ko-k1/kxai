@@ -1130,9 +1130,20 @@ What a run works on:
   risk on the task (`task risk raised by its rejected change`), so the
   retry is reviewed, gated, and routed to a model at it and `task status`
   shows it. A stored risk never drops.
+  A third trigger is no progress (I-034 S2): before a retry, when the
+  attempt just rejected and the one before it failed the same checks with
+  the same messages on the same model (`re_evaluation::no_progress`; reads
+  gone stale and a refused gate never count), the runtime stops retrying
+  and ends the task `RetryExhausted`. The daemon logs `retries stopped: no
+  progress`, `task status` shows `FAILED (retries stopped early: attempts
+  1 and 2 failed the same checks the same way)` (derived from the recorded
+  attempts, so it survives a restart), and the delegation report adds
+  `Retries stopped by the system: …`. An `escalate` chain changes the
+  model, so it is used up first. A hard check's failure is fatal and was
+  never retried, so only soft failures (tests, review, criteria) reach it.
   Not covered: escalation to Full Orchestrated, splitting a Single task,
-  widening targets, triggers from progress or budget, and more than one
-  re-plan per task.
+  widening targets, triggers from budget, and more than one re-plan per
+  task.
 - **Independent review (AO7a)** — after every validation check accepted a
   high-risk change, or an elevated-risk change whose brief states
   acceptance criteria (I-011; `reviewer::reviews`), `ReviewingPipeline` asks the task profile's model, in a
@@ -1483,7 +1494,7 @@ Build slices, each with its own acceptance:
 
 ## Re-evaluation from progress and budget (design)
 
-**Accepted by the user 2026-11-18 (I-034 S1), with the recommended decisions; build slices S2 (P), S3 (B1), S4 (B2) pending.**
+**Accepted by the user 2026-11-18 (I-034 S1), with the recommended decisions; P built by S2 ([What exists today](#what-exists-today)); S3 (B1) and S4 (B2) pending.**
 The aim is the [runtime adaptation](#runtime-adaptation) rule that the
 mode, and how a task spends what is left, is re-evaluated "as progress
 … changes it". Today a task changes course on two triggers only (AO6c's

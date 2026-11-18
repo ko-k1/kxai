@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::agent::ChangeCheckUse;
+use crate::re_evaluation::no_progress;
 use crate::repository::content_hash;
 use crate::verification::assess;
 use crate::workflow::READS_CHECK;
@@ -642,18 +643,37 @@ impl Runtime {
                     SystemError::Internal(format!("task {task_id} missing while handling retry"))
                 })?;
 
-            if attempt > max_retries {
+            // WHY before the count: retrying the same failure on the same
+            // model rarely ends otherwise, and spends the rest of the budget
+            // (I-034 design, trigger P). An escalation chain changes the
+            // model, so a configured chain is used up first.
+            let stalled = self
+                .task_timing
+                .read()
+                .await
+                .get(&task_id)
+                .and_then(|timing| no_progress(&timing.attempts));
+            if attempt > max_retries || stalled.is_some() {
                 self.end_attempt(
                     task_id,
                     AttemptOutcome::Failed(kind.unwrap_or_else(|| FailureKind::of(&failure))),
                 )
                 .await;
-                warn!(
-                    task = %task_id,
-                    attempts = attempt,
-                    retries = max_retries,
-                    "task retry budget exhausted"
-                );
+                match stalled {
+                    Some((earlier, last)) => warn!(
+                        task = %task_id,
+                        earlier,
+                        last,
+                        retries = max_retries,
+                        "retries stopped: no progress"
+                    ),
+                    None => warn!(
+                        task = %task_id,
+                        attempts = attempt,
+                        retries = max_retries,
+                        "task retry budget exhausted"
+                    ),
+                }
                 self.transition_task(task_id, TaskState::Retry).await?;
                 self.transition_task(task_id, TaskState::RetryExhausted)
                     .await?;

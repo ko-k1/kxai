@@ -344,6 +344,15 @@ pub(super) fn render(
         decided(settled, REVIEW_CHECK),
         decided(settled, CRITERIA_CHECK),
     ));
+    if let Settled::Finished(TaskReading {
+        stopped: Some((earlier, last)),
+        ..
+    }) = settled
+    {
+        sections.push(format!(
+            "Retries stopped by the system: attempts {earlier} and {last} failed the same checks the same way on the same model, so another attempt was not started."
+        ));
+    }
     sections.extend(followed_lines(&story.followed, prefix));
     // WHY added here: the gateway asks before the task's agent exists and
     // the reviewer is no agent, so no journaled agent event carries their

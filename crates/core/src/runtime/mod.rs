@@ -1473,6 +1473,92 @@ mod tests {
         stop_runtime(&api, handle).await;
     }
 
+    /// Runs `task` with up to three retries against a workflow that rejects
+    /// it with `rejections` in turn, then commits; the attempts it made.
+    async fn attempts_after(
+        rejections: Vec<Vec<ValidationResult>>,
+    ) -> (TaskState, Vec<AttemptTiming>) {
+        let workflow = Arc::new(ScriptedWorkflow::with_results(
+            rejections
+                .into_iter()
+                .map(|results| {
+                    Ok(WorkflowResult::ValidationFailed {
+                        results,
+                        is_fatal: false,
+                        raised_risk: None,
+                    })
+                })
+                .collect(),
+        ));
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            workflow,
+            Arc::new(ImmediateFactory),
+        );
+        let api = runtime.handle();
+        let mut retried = task();
+        retried.budget.max_retries = 3;
+        let task_id = retried.id;
+        let handle = tokio::spawn(async move { runtime.run().await });
+        api.submit_task(retried).await.unwrap();
+        let state = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let state = api.snapshot().await.unwrap().tasks()[&task_id].state;
+                if state.is_terminal() {
+                    return state;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the task ended");
+        let attempts = api
+            .snapshot()
+            .await
+            .unwrap()
+            .timing(task_id)
+            .unwrap()
+            .attempts
+            .clone();
+        stop_runtime(&api, handle).await;
+        (state, attempts)
+    }
+
+    #[tokio::test]
+    async fn a_repeated_failure_stops_the_retries_before_the_budget_runs_out() {
+        let same = || {
+            vec![ValidationResult::failed(
+                "TypeCheck",
+                true,
+                "error[E0308]: mismatched types",
+            )]
+        };
+        let (state, attempts) = attempts_after(vec![same(), same(), same(), same()]).await;
+        assert_eq!(state, TaskState::RetryExhausted);
+        assert_eq!(
+            attempts
+                .iter()
+                .map(|attempt| attempt.outcome)
+                .collect::<Vec<_>>(),
+            [
+                AttemptOutcome::Retried,
+                AttemptOutcome::Failed(FailureKind::Checks)
+            ],
+            "two attempts, not four"
+        );
+        assert_eq!(crate::re_evaluation::no_progress(&attempts), Some((1, 2)));
+    }
+
+    #[tokio::test]
+    async fn a_changing_failure_keeps_retrying() {
+        let failing = |message: &str| vec![ValidationResult::failed("TypeCheck", true, message)];
+        let (state, attempts) =
+            attempts_after(vec![failing("error[E0308]"), failing("error[E0425]")]).await;
+        assert_eq!(state, TaskState::Merged);
+        assert_eq!(attempts.len(), 3);
+    }
+
     /// Spends one model call through its mailbox, then completes, or fails
     /// with `fail`.
     struct SpendingFactory {
@@ -1763,13 +1849,15 @@ mod tests {
     async fn a_risk_a_rejected_change_raised_carries_into_the_retry_and_never_drops() {
         use koteli_shared::task::{RiskAssessment, RiskFactor, RiskLevel};
 
-        let failed = |raised_risk: Option<RiskAssessment>| {
+        // WHY a message per attempt: two identical rejections would stop
+        // the retries as no progress (I-034), and this test is about risk.
+        let failed = |raised_risk: Option<RiskAssessment>, message: &str| {
             Ok(WorkflowResult::ValidationFailed {
                 results: vec![ValidationResult {
                     check_name: "Review".into(),
                     status: ValidationStatus::Failed,
                     is_hard: false,
-                    message: Some("unmet".into()),
+                    message: Some(message.into()),
                     run: None,
                 }],
                 is_fatal: false,
@@ -1780,9 +1868,9 @@ mod tests {
             "src/auth/session.rs".into(),
         )]);
         let workflow = Arc::new(ScriptedWorkflow::with_results(vec![
-            failed(Some(high.clone())),
+            failed(Some(high.clone()), "unmet: criterion 1"),
             // A lower re-assessment later never lowers the stored risk.
-            failed(Some(RiskAssessment::default())),
+            failed(Some(RiskAssessment::default()), "unmet: criterion 2"),
         ]));
         let mut runtime = Runtime::new(
             Arc::new(EventBus::new()),

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use koteli_core::execution::StoredPlan;
+use koteli_core::re_evaluation::no_progress;
 use koteli_core::repository::{Repository, content_hash, validate_workspace_path};
 use koteli_core::runtime::{
     AttemptOutcome, AttemptTiming, FailureKind, RuntimeError, RuntimeHandle, TaskTiming,
@@ -125,6 +126,21 @@ impl RuntimeTaskApi for RuntimeHandle {
             })
             .collect())
     }
+}
+
+/// Why `reading`'s task ended before its retries ran out, when the system
+/// stopped them because two attempts failed the same way (I-034 S2).
+///
+/// WHY derived when read: the attempts' checks and models are recorded, so
+/// a stopped task needs no field of its own and a restart still says why.
+fn stopped_early(reading: &TaskReading) -> Option<String> {
+    if reading.task.state != TaskState::RetryExhausted {
+        return None;
+    }
+    let (earlier, last) = no_progress(&reading.timing.as_ref()?.attempts)?;
+    Some(format!(
+        "retries stopped early: attempts {earlier} and {last} failed the same checks the same way"
+    ))
 }
 
 /// One task as the runtime recorded it.
@@ -257,6 +273,7 @@ impl TaskService {
                 tree_cost: tree_cost(reading.task.id, readings, &self.prices),
                 ..task_timing(timing, &self.prices)
             }),
+            verification_detail: stopped_early(reading),
             ..task_summary(&reading.task, &reading.checks)
         }
     }
@@ -857,6 +874,50 @@ mod tests {
             service.get_task(task_id).await.unwrap(),
             service.list_tasks().await.unwrap(),
         )
+    }
+
+    #[test]
+    fn a_task_whose_retries_stopped_early_says_why() {
+        let attempt = |outcome, message: &str| AttemptTiming {
+            agent: None,
+            human_wait: std::time::Duration::ZERO,
+            workflow: None,
+            checks: vec![ValidationResult::failed("TypeCheck", true, message)],
+            outcome,
+            change_checks: None,
+            usage: None,
+            stale: Vec::new(),
+            chat_stale: Vec::new(),
+        };
+        let reading = |state, last: &str| {
+            let mut task = build_task(TaskRequest::new("work", ["src/a.rs"], "implement")).unwrap();
+            task.state = state;
+            TaskReading {
+                task,
+                checks: Vec::new(),
+                timing: Some(TaskTiming {
+                    queued: None,
+                    attempts: vec![
+                        attempt(AttemptOutcome::Retried, "error[E0308]"),
+                        attempt(AttemptOutcome::Failed(FailureKind::Checks), last),
+                    ],
+                }),
+                committed: Vec::new(),
+            }
+        };
+        assert_eq!(
+            stopped_early(&reading(TaskState::RetryExhausted, "error[E0308]")).as_deref(),
+            Some("retries stopped early: attempts 1 and 2 failed the same checks the same way")
+        );
+        assert_eq!(
+            stopped_early(&reading(TaskState::RetryExhausted, "error[E0425]")),
+            None,
+            "retries that ran out with a changing failure are not called stopped"
+        );
+        assert_eq!(
+            stopped_early(&reading(TaskState::Failed, "error[E0308]")),
+            None
+        );
     }
 
     #[tokio::test]

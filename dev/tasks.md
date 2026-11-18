@@ -28,6 +28,16 @@ None.
 
 ### I-034 A task failing without progress, or running out of budget, is re-evaluated by the system (approved 2026-11-18)
 
+#### T-164: I-034 S2 — two attempts failing the same way on one model stop the retries
+- **Status**: ✅ done | **Priority**: medium | **Area**: core/application
+- **Desc**: `re_evaluation::no_progress` over the recorded attempts; the runtime ends the task `RetryExhausted` before a retry when it fires; `task status` derives `verification_detail` ("retries stopped early: …") and the delegation report adds "Retries stopped by the system: …". No wire or persisted change (the user chose `RetryExhausted` with text, 2026-11-18).
+- **Acceptance passed** (2026-11-18):
+  - Seen failing first: `a_repeated_failure_stops_the_retries_before_the_budget_runs_out` failed before the runtime change (`left: [Retried, Retried, Retried, Failed(Checks)]`). Breaks each caught: ignoring the model or a refused gate (`a_change_of_failure_model_or_cause_is_not_a_repeat`), ignoring messages (`a_changing_failure_keeps_retrying`), the detail on any state (`a_task_whose_retries_stopped_early_says_why`), no report line (`a_report_says_when_the_system_stopped_the_retries`).
+  - Changed expectations: the offline benchmark's "high-risk, defect on every attempt" now ends after 1 retry and 2 reviews instead of 3 and 4 (the feature's effect); `a_risk_a_rejected_change_raised_carries_into_the_retry_and_never_drops` now gives its two rejections different messages, since identical ones stop the retries.
+  - `cargo test -p koteli-core -p koteli-application -p koteli-agents`: all passed. Full gate: 12 steps passed.
+  - Live, a scratch daemon on a stub copy whose marker is a test that always fails (a hard `TypeCheck` failure is fatal and never retried, seen first): the task ended `RetryExhausted` after 2 of its 4 allowed attempts; the daemon logged `retries stopped: no progress … earlier=1 last=2 retries=3`; `task status` showed `Verification | FAILED (retries stopped early: attempts 1 and 2 failed the same checks the same way)`, also after a daemon restart; the report said "Retries stopped by the system: attempts 1 and 2 failed the same checks the same way on the same model, so another attempt was not started."
+  - Not seen live: a stop after an `escalate` chain (covered by the model case of the rule's table test).
+
 #### T-163: I-034 S1 — design progress and budget re-evaluation triggers and escalation
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs/core
 - **Desc**: a design section on [adaptive orchestration](../docs/core/adaptive-orchestration.md#runtime-adaptation): the progress and budget facts recorded per attempt today and those to add, trigger rules and their risks, actions (re-plan, escalate, ask) and the downgrade rule, readers, wire and persisted effects, unknowns, and a recommendation with build slices.
