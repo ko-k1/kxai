@@ -13,7 +13,39 @@ Status: **Partial — binaries build on demand; no published releases yet** as o
 ## Goal
 
 Describe how a version of koteli is cut today, what the automation does, and
-what is not automated, so nobody has to reverse-engineer the workflows.
+what is not automated, so nobody has to reverse-engineer the workflows, and
+the milestones that lead to the pre-release and the official release.
+
+## Release milestones
+
+Milestones are counted in commits on `master`
+(`git rev-list --count origin/master`), not in dates. The user set them on
+2026-11-19, when `master` had 1,491 commits.
+
+| Phase | Commits | What it is for |
+|-------|---------|----------------|
+| Implementation | now to about 2,300 | Bring every row in [release scope](../../dev/gaps.md#release-scope) to Done, chosen by the [development flow](../quality/agent-development-flow.md). |
+| Consistency and polish | about 2,300 to 2,500 | Make the systems agree with each other: names, options, and messages across `koteli-cli`, the TUI, and the GUI; docs that state shipped behavior. It runs as Initiatives the user approves, since consistency is not a gap class. |
+| Pre-release | about 2,500 | Cut a pre-release version (such as `0.2.0-rc.1`; the number is chosen when it is cut) by the [steps below](#steps-to-cut-a-release). |
+| Feedback and operational testing | about 2,500 to 3,000 | Fix what user feedback and real-world runs find. No new systems: a row deferred past the official release stays deferred. |
+| Official release | about 3,000 | Cut the first version that is not a pre-release. |
+
+The pre-release is ready when:
+
+- every `dev/gaps.md` row in release scope is Done, and every other row is
+  deferred there with the user's approval;
+- the consistency and polish Initiatives are closed;
+- the [full gate](../../.agents/skills/verify-change/SKILL.md) is green,
+  including the Windows-only checks.
+
+The official release is ready when:
+
+- nothing that feedback or operational testing found is still open as
+  blocking;
+- each item under [Limits](#limits) is either resolved or accepted by the
+  user for this release, for example binaries for Linux and Windows, where
+  the GUI runs;
+- the full gate is green, and `CHANGELOG.md` lists the release.
 
 ## Versioning
 
