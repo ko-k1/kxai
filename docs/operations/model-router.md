@@ -120,6 +120,12 @@ a binary of another package uses. The TUI and GUI task details show the same tex
 `Complexity:` line under `Plan:`, or `-` for a task whose plan has no score
 (I-030).
 
+A change whose task scores 0.80 or more and whose checks assess below
+`VERIFIED` merges only when a human approves it: the completion gate reads
+the score from the plan log (`TaskScores`), asks with the score and its
+factors, and records the score in its result
+([adaptive orchestration](../core/adaptive-orchestration.md#what-exists-today), I-031 S4).
+
 When `agents.toml` declares the profile named for a task's tier (`fast`,
 `balanced`, `powerful`), the task's calls run on that profile's provider and
 model, with the task profile's prompt and tools; a declared risk profile
@@ -142,9 +148,8 @@ design for the missing factors is
 ## Measuring the missing factors (design)
 
 **Design, I-031 S1 (2026-11-18); partly built:** the weights, the public
-API factor (S2), and the coverage gap factor (S3) are
-[current](#what-exists-today); the gate at 0.80 and the retry's measures
-are not. How the score could measure
+API factor (S2), the coverage gap factor (S3), and the gate at 0.80 (S4)
+are [current](#what-exists-today); the retry's measures are not. How the score could measure
 the four factors [complexity scoring](#complexity-scoring) names but the
 code does not, and the design's "above 0.8, Powerful plus human review".
 The score stays deterministic: no model call decides a factor.

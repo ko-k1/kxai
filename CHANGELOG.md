@@ -167,6 +167,12 @@
   `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
+- **A change scoring 0.80 or more asks a human before it merges unverified**: the completion gate
+  now also asks when the task's complexity score is at least 0.80 and its checks assess below
+  `VERIFIED`, not only for a high-risk task. The `merge_unverified` question names the score and
+  its factors (`scores 0.85 (powerful: …)`), and the `CompletionGate` result names the score
+  (`change scoring 0.85 (powerful) at PARTIAL not approved: …`). A high-risk change's wording is
+  unchanged ([design](docs/operations/model-router.md#above-080)).
 - **The complexity score counts the targets no test covers**: a new `coverage gap` factor (0.075,
   full at 4 files) counts the Rust target files that define a function, hold no test code of their
   own, and none of whose functions test code calls by name (a directory target stands for its
