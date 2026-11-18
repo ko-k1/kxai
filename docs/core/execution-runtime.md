@@ -101,13 +101,17 @@ score as `task status` shows it; not the gateway's model output). `kotelid`
 attaches the plan as each record is saved (`PlanKeepingStore`), and a
 record with no plan omits the field, so it is written as before. A record
 with a plan is refused by a daemon older than I-021 (unknown field), which
-logs it and leaves it in place;
+logs it and leaves it in place. Since I-033 S4, a merged task's record also
+keeps `committed`: each file its commit changed, with the content hash it
+held after the commit (`null` for a deletion), which `task status` compares
+with the project to tell `STALE`; a record without it omits the field, and a
+daemon older than I-033 S4 refuses one that has it, as with `plan`;
 `TaskRecord::decode` reads the version first and refuses another version,
 unknown fields, and torn files. Unreadable records are logged and left in
 place.
 
 At start (`Runtime::with_previous_tasks`) a finished task returns to the
-registry as it ended, with its checks and timing, and publishes nothing;
+registry as it ended, with its checks, timing, and committed files, and publishes nothing;
 every restored task's kept plan goes back to the plan log, so `get_task`,
 `list_tasks`, `task status`, and `task stats` show and count it again. The
 daemon keeps the newest 200 finished records and deletes older ones. Each

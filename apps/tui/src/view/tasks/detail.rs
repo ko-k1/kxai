@@ -113,7 +113,7 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
                 Span::raw("  "),
                 Span::styled("Verification: ", Style::default().fg(theme().muted)),
                 Span::styled(
-                    task.verification_label(),
+                    task.verification_line(),
                     Style::default().add_modifier(Modifier::BOLD),
                 ),
             ]),
@@ -302,6 +302,40 @@ mod tests {
             "{text}"
         );
         assert!(text.contains(" Events "), "{text}");
+    }
+
+    #[test]
+    fn a_stale_task_shows_what_it_earned_and_what_changed_since() {
+        let mut app = App::new_disconnected();
+        let id = TaskId::new();
+        app.task.list.tasks = vec![TaskSummary {
+            id: id.to_string(),
+            description: "expire sessions".into(),
+            kind: "implement".into(),
+            state: "Merged".into(),
+            verification: Some("STALE".into()),
+            verification_detail: Some("was VERIFIED; changed since: src/a.rs".into()),
+            ..Default::default()
+        }];
+        app.mode = Mode::TaskDetail(id);
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+
+        let frame = terminal
+            .draw(|f| draw_task_detail(f, f.area(), &app))
+            .unwrap();
+        let text: String = (0..24)
+            .map(|y| {
+                (0..100)
+                    .map(|x| frame.buffer[(x, y)].symbol())
+                    .collect::<String>()
+                    + "\n"
+            })
+            .collect();
+
+        assert!(
+            text.contains("Verification: STALE (was VERIFIED; changed since: src/a.rs)"),
+            "{text}"
+        );
     }
 
     #[test]

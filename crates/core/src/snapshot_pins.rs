@@ -28,10 +28,11 @@ use crate::repository::{Repository, WorkspaceRepository, content_hash};
 /// its replaced versions into.
 pub type PinnedOverlays = Arc<RwLock<HashMap<AgentId, Arc<WorkspaceRepository>>>>;
 
-/// A file a chat turn's commit changed: its project-relative,
-/// `/`-separated path and the hash of what it holds now, `None` when the
-/// commit deleted it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A file a commit changed (a chat turn's, or a task's as its record keeps
+/// it): its project-relative, `/`-separated path and the hash of what it
+/// held after the commit, `None` when the commit deleted it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CommittedFile {
     pub path: String,
     pub hash: Option<String>,

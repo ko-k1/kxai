@@ -526,6 +526,7 @@ mod tests {
             parent_id: None,
             risk: None,
             verification: None,
+            verification_detail: None,
             checks: Vec::new(),
             plan: None,
             timing: Some(TaskTiming {

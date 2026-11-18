@@ -1061,8 +1061,10 @@ What a run works on:
   puts the state in a merged headline and a `Verification (by the
   system):` line naming failed and skipped checks. A high-risk task that
   merged below `VERIFIED` gets a warning, and the report says which
-  acceptance criteria the system checked and which it did not. Not
-  covered: `STALE`, clients showing the state, and
+  acceptance criteria the system checked and which it did not. A merged
+  task whose committed file changed since reads as `STALE` when it is read
+  (`TaskService`, from the files and hashes its record keeps; I-033 S4). Not
+  covered: clients showing the state, and
   re-evaluating the mode.
 - **System-checked criteria (AO6, I-032 S2)** — a criterion whose whole
   text is `test: <name>` is checked by the system at every risk level

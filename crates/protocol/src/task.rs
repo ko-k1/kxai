@@ -509,6 +509,7 @@ mod tests {
         };
 
         let value = serde_json::to_value(&summary).unwrap();
+        assert!(value.get("verification_detail").is_none(), "{value}");
         assert_eq!(value["risk"], "high");
         assert_eq!(value["verification"], "PARTIAL");
         assert_eq!(value["checks"][0]["status"], "skipped");
@@ -517,6 +518,40 @@ mod tests {
             summary
         );
         assert_eq!(summary.verification_label(), "PARTIAL");
+    }
+
+    #[test]
+    fn a_stale_summary_carries_what_changed_and_older_summaries_decode() {
+        let stale = TaskSummary {
+            verification: Some("STALE".into()),
+            verification_detail: Some("was VERIFIED; changed since: src/a.rs".into()),
+            ..summary("task-1", None)
+        };
+        let value = serde_json::to_value(&stale).unwrap();
+        assert_eq!(value["verification"], "STALE");
+        assert_eq!(
+            value["verification_detail"],
+            "was VERIFIED; changed since: src/a.rs"
+        );
+        assert_eq!(
+            serde_json::from_value::<TaskSummary>(value.clone()).unwrap(),
+            stale
+        );
+
+        let mut older = value;
+        older.as_object_mut().unwrap().remove("verification_detail");
+        let older = serde_json::from_value::<TaskSummary>(older).unwrap();
+        assert_eq!(older.verification_detail, None);
+        assert_eq!(older.verification_line(), "STALE");
+        assert_eq!(
+            stale.verification_line(),
+            "STALE (was VERIFIED; changed since: src/a.rs)"
+        );
+        assert_eq!(
+            stale.verification_label(),
+            "STALE",
+            "list columns stay short"
+        );
     }
 
     fn summary(id: &str, parent: Option<&str>) -> TaskSummary {
@@ -623,6 +658,11 @@ pub struct TaskSummary {
     /// restarted since and kept no record of the task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification: Option<String>,
+    /// Why `verification` reads as it does when the state alone does not
+    /// say, such as `was VERIFIED; changed since: src/a.rs` for `STALE`
+    /// (I-033 S4); absent otherwise. Older clients ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_detail: Option<String>,
     /// The checks the system ran on the task's last attempt, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<TaskCheck>,
@@ -1155,6 +1195,16 @@ impl TaskSummary {
     /// The verification state for a list column, or `-` without one.
     pub fn verification_label(&self) -> &str {
         self.verification.as_deref().unwrap_or("-")
+    }
+
+    /// The verification state for a task detail: the label, then its
+    /// detail in parentheses when there is one, such as
+    /// `STALE (was VERIFIED; changed since: src/a.rs)`.
+    pub fn verification_line(&self) -> String {
+        match &self.verification_detail {
+            Some(detail) => format!("{} ({detail})", self.verification_label()),
+            None => self.verification_label().to_owned(),
+        }
     }
 
     /// The task's session for a list column: its first eight characters,

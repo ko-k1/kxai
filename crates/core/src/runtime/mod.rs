@@ -23,6 +23,7 @@ use crate::execution::{CheckpointStore, ExecutionStore, TaskRecord, TaskRecordSt
 use crate::message::{Mailbox, WaitClock};
 use crate::repository::WorkspaceRepository;
 use crate::scheduler::{Scheduler, SchedulerError};
+use crate::snapshot_pins::CommittedFile;
 use crate::task::TaskStateMachine;
 use crate::usage::{AttemptUsage, UsageTally};
 use crate::validation::ValidationResult;
@@ -88,6 +89,7 @@ pub struct RuntimeSnapshot {
     queued_count: usize,
     running_count: usize,
     checks: HashMap<TaskId, Vec<ValidationResult>>,
+    committed: HashMap<TaskId, Vec<CommittedFile>>,
     timing: HashMap<TaskId, TaskTiming>,
     /// What each task's running attempt has spent so far.
     live_usage: HashMap<TaskId, AttemptUsage>,
@@ -139,6 +141,12 @@ impl RuntimeSnapshot {
     /// empty when none ran.
     pub fn checks(&self, task_id: TaskId) -> &[ValidationResult] {
         self.checks.get(&task_id).map_or(&[], Vec::as_slice)
+    }
+
+    /// The files `task_id`'s commit changed, with the hash each held after
+    /// it; empty when it committed nothing.
+    pub fn committed(&self, task_id: TaskId) -> &[CommittedFile] {
+        self.committed.get(&task_id).map_or(&[], Vec::as_slice)
     }
 
     pub fn tasks(&self) -> &HashMap<TaskId, Task> {
@@ -372,6 +380,9 @@ pub struct Runtime {
     /// Each task's checks from its latest validated attempt: evidence the
     /// system recorded, kept as long as the task itself (ADR-0013, AO5).
     task_checks: Arc<RwLock<HashMap<TaskId, Vec<ValidationResult>>>>,
+    /// The files each merged task's commit changed, with the hash each held
+    /// after it, so a later read can tell when they changed (`STALE`).
+    task_committed: Arc<RwLock<HashMap<TaskId, Vec<CommittedFile>>>>,
     /// Where each task's time went, attempt by attempt.
     task_timing: Arc<RwLock<HashMap<TaskId, TaskTiming>>>,
     /// The sum each running attempt adds its model calls to.
@@ -477,9 +488,16 @@ impl Runtime {
                     .cloned()
                     .unwrap_or_default();
                 let timing = self.task_timing.read().await.get(task_id).cloned();
-                agent_lifecycle::SnapshotCommand::SaveTask(Box::new(TaskRecord::finished(
-                    task, checks, timing,
-                )))
+                let committed = self
+                    .task_committed
+                    .read()
+                    .await
+                    .get(task_id)
+                    .cloned()
+                    .unwrap_or_default();
+                agent_lifecycle::SnapshotCommand::SaveTask(Box::new(
+                    TaskRecord::finished(task, checks, timing).with_committed(committed),
+                ))
             }
             _ => return,
         };
@@ -592,6 +610,12 @@ impl Runtime {
                 }
                 if let Some(timing) = record.timing {
                     self.task_timing.write().await.insert(task_id, timing);
+                }
+                if !record.committed.is_empty() {
+                    self.task_committed
+                        .write()
+                        .await
+                        .insert(task_id, record.committed);
                 }
                 continue;
             }
@@ -1301,6 +1325,69 @@ mod tests {
         .map(|state| assert_eq!(state, TaskState::Merged))
         .unwrap();
         stop_runtime(&api, handle).await;
+    }
+
+    /// Writes `src/a.rs` as `new` for every task.
+    struct WritesAFile;
+
+    #[async_trait]
+    impl BehaviorFactory for WritesAFile {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            Ok(Box::new(WritingBehavior(output(
+                task.id,
+                agent_id,
+                vec![koteli_shared::event::FileChange {
+                    path: "src/a.rs".into(),
+                    old_hash: Some(crate::repository::content_hash(b"old")),
+                    new_content: b"new".to_vec(),
+                    change_type: koteli_shared::event::ChangeType::Modify,
+                }],
+            ))))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_merged_task_keeps_its_committed_files_across_a_restart() {
+        let store = Arc::new(RecordingTaskStore::default());
+        let (_, mut runtime) = recorded_runtime(Arc::new(WritesAFile), &store);
+        let api = runtime.handle();
+        let task = task();
+        let task_id = task.id;
+        let handle = tokio::spawn(async move { runtime.run().await });
+        api.submit_task(task).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Merged).await;
+        let committed = vec![CommittedFile {
+            path: "src/a.rs".into(),
+            hash: Some(crate::repository::content_hash(b"new")),
+        }];
+        assert_eq!(
+            api.snapshot().await.unwrap().committed(task_id),
+            &committed[..]
+        );
+        stop_runtime(&api, handle).await;
+
+        let record = store.records.lock().unwrap()[&task_id].clone();
+        assert_eq!(
+            record.committed, committed,
+            "the finished record keeps them"
+        );
+
+        let restarted = Arc::new(RecordingTaskStore::default());
+        let (_, runtime) = recorded_runtime(Arc::new(ImmediateFactory), &restarted);
+        let mut runtime = runtime.with_previous_tasks(vec![record]);
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let snapshot = api.snapshot().await.unwrap();
+        stop_runtime(&api, handle).await;
+        assert_eq!(
+            snapshot.committed(task_id),
+            &committed[..],
+            "a restart restores them"
+        );
     }
 
     #[tokio::test]
@@ -3744,6 +3831,7 @@ mod tests {
             queued_count: 0,
             running_count: 0,
             checks: HashMap::new(),
+            committed: HashMap::new(),
             timing,
             live_usage,
         };

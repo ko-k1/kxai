@@ -1,18 +1,20 @@
 //! Typed task use cases shared by daemon transports.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use koteli_core::execution::StoredPlan;
-use koteli_core::repository::validate_workspace_path;
+use koteli_core::repository::{Repository, content_hash, validate_workspace_path};
 use koteli_core::runtime::{
     AttemptOutcome, AttemptTiming, FailureKind, RuntimeError, RuntimeHandle, TaskTiming,
 };
+use koteli_core::snapshot_pins::CommittedFile;
 use koteli_core::task_risk;
 use koteli_core::usage::PriceTable;
 use koteli_core::validation::{ValidationResult, ValidationStatus};
-use koteli_core::verification::assess;
+use koteli_core::verification::{assess, stale};
 use koteli_protocol::{
     TaskAttempt as WireAttempt, TaskChangeChecks as WireChangeChecks,
     TaskChatStaleRead as WireChatStaleRead, TaskCheckRun as WireCheckRun, TaskCost as WireCost,
@@ -20,6 +22,7 @@ use koteli_protocol::{
     TaskStaleRead as WireStaleRead, TaskTiming as WireTiming, TaskUsage as WireUsage,
 };
 use koteli_protocol::{TaskCheck, TaskComplexity, TaskPlan, TaskSummary};
+use koteli_shared::error::RepoError;
 use koteli_shared::id::TaskId;
 use koteli_shared::task::{
     ContextKind, ContextRef, RiskAssessment, RiskLevel, Scope, Task, TaskBrief, TaskBudget,
@@ -84,6 +87,7 @@ pub trait RuntimeTaskApi: Send + Sync {
                 task,
                 checks: Vec::new(),
                 timing: None,
+                committed: Vec::new(),
             })
             .collect())
     }
@@ -117,6 +121,7 @@ impl RuntimeTaskApi for RuntimeHandle {
                 task: task.clone(),
                 checks: snapshot.checks(task.id).to_vec(),
                 timing: snapshot.timing(task.id).cloned(),
+                committed: snapshot.committed(task.id).to_vec(),
             })
             .collect())
     }
@@ -129,6 +134,8 @@ pub struct TaskReading {
     pub checks: Vec<ValidationResult>,
     /// Where its time went; `None` before its first dispatch.
     pub timing: Option<TaskTiming>,
+    /// The files its commit changed, with the hash each held after it.
+    pub committed: Vec<CommittedFile>,
 }
 
 #[derive(Clone)]
@@ -140,6 +147,9 @@ pub struct TaskService {
     resumes: Resumes,
     /// What models cost, for costing each task's usage when it is read.
     prices: Arc<PriceTable>,
+    /// The project, read to tell whether a merged task's committed files
+    /// changed since (`STALE`); without it no task goes stale.
+    repository: Option<Arc<dyn Repository>>,
 }
 
 /// A retry's new task, and what it does with an interrupted attempt.
@@ -161,7 +171,57 @@ impl TaskService {
             plans: PlanLog::default(),
             resumes: Resumes::default(),
             prices: Arc::new(PriceTable::default()),
+            repository: None,
         }
+    }
+
+    /// Read `repository` to tell when a merged task's committed files
+    /// changed since its commit.
+    pub fn with_repository(mut self, repository: Arc<dyn Repository>) -> Self {
+        self.repository = Some(repository);
+        self
+    }
+
+    /// `summary` as `STALE` when `reading`'s task merged and a file it
+    /// committed changed or is gone since; unchanged otherwise.
+    ///
+    /// WHY on read, never stored: a file can change at any time and by
+    /// anything (a later task, a chat turn, an outside edit), so only the
+    /// project as it is now can say (I-033 design, decision 4).
+    async fn overlay_stale(&self, reading: &TaskReading, summary: &mut TaskSummary) {
+        let Some(repository) = &self.repository else {
+            return;
+        };
+        if reading.task.state != TaskState::Merged || reading.committed.is_empty() {
+            return;
+        }
+        let mut current = HashMap::new();
+        for file in &reading.committed {
+            let now = match repository.read_file(Path::new(&file.path)).await {
+                Ok(content) => Some(content_hash(&content)),
+                Err(RepoError::FileNotFound(_)) => None,
+                Err(error) => {
+                    // WHY keep the earned state: a file that cannot be read
+                    // is not evidence that it changed.
+                    summary.verification_detail = Some(format!(
+                        "could not tell whether {} changed since the commit: {error}",
+                        file.path
+                    ));
+                    return;
+                }
+            };
+            current.insert(file.path.clone(), now);
+        }
+        let changed = stale(&reading.committed, &current);
+        if changed.is_empty() {
+            return;
+        }
+        summary.verification_detail = Some(format!(
+            "was {}; changed since: {}",
+            summary.verification.as_deref().unwrap_or("-"),
+            changed.join(", ")
+        ));
+        summary.verification = Some("STALE".into());
     }
 
     /// Cost each task's usage at `prices`.
@@ -207,10 +267,12 @@ impl TaskService {
             .readings()
             .await
             .map_err(|error| map_runtime_error("list tasks", error))?;
-        let mut summaries: Vec<_> = readings
-            .iter()
-            .map(|reading| self.summary(reading, &readings))
-            .collect();
+        let mut summaries = Vec::with_capacity(readings.len());
+        for reading in &readings {
+            let mut summary = self.summary(reading, &readings);
+            self.overlay_stale(reading, &mut summary).await;
+            summaries.push(summary);
+        }
         summaries.sort_by(|left, right| {
             left.created_at
                 .cmp(&right.created_at)
@@ -225,11 +287,13 @@ impl TaskService {
             .readings()
             .await
             .map_err(|error| map_runtime_error("get task", error))?;
-        readings
+        let reading = readings
             .iter()
             .find(|reading| reading.task.id == task_id)
-            .map(|reading| self.summary(reading, &readings))
-            .ok_or_else(|| DaemonApplicationError::NotFound(format!("task {task_id} not found")))
+            .ok_or_else(|| DaemonApplicationError::NotFound(format!("task {task_id} not found")))?;
+        let mut summary = self.summary(reading, &readings);
+        self.overlay_stale(reading, &mut summary).await;
+        Ok(summary)
     }
 
     pub async fn task_contract(&self, task_id: TaskId) -> Result<Task, DaemonApplicationError> {
@@ -436,6 +500,7 @@ fn task_summary(task: &Task, checks: &[ValidationResult]) -> TaskSummary {
         parent_id: task.parent.map(|parent| parent.to_string()),
         risk: (risk.level > RiskLevel::Low).then(|| risk.level.as_str().to_owned()),
         verification: (!checks.is_empty()).then(|| assess(checks).state.to_string()),
+        verification_detail: None,
         checks: checks
             .iter()
             .map(|check| TaskCheck {
@@ -733,6 +798,104 @@ mod tests {
         }
     }
 
+    /// Reads back fixed tasks, each with its checks and committed files.
+    struct ReadingRuntime(Vec<(Task, Vec<ValidationResult>, Vec<CommittedFile>)>);
+
+    #[async_trait]
+    impl RuntimeTaskApi for ReadingRuntime {
+        async fn submit_task(&self, _: Task) -> Result<TaskId, RuntimeError> {
+            unreachable!("read only")
+        }
+
+        async fn cancel_task(&self, _: TaskId) -> Result<(), RuntimeError> {
+            unreachable!("read only")
+        }
+
+        async fn tasks(&self) -> Result<Vec<Task>, RuntimeError> {
+            Ok(self.0.iter().map(|(task, _, _)| task.clone()).collect())
+        }
+
+        async fn readings(&self) -> Result<Vec<TaskReading>, RuntimeError> {
+            Ok(self
+                .0
+                .iter()
+                .map(|(task, checks, committed)| TaskReading {
+                    task: task.clone(),
+                    checks: checks.clone(),
+                    timing: None,
+                    committed: committed.clone(),
+                })
+                .collect())
+        }
+    }
+
+    /// A task in `state` that committed `src/a.rs` as `committed`, read
+    /// against a project where `src/a.rs` holds `now` (absent when `None`).
+    async fn stale_summary(
+        state: TaskState,
+        now: Option<&[u8]>,
+    ) -> (TaskSummary, Vec<TaskSummary>) {
+        let mut task = build_task(TaskRequest::new("work", ["src/a.rs"], "implement")).unwrap();
+        task.state = state;
+        let task_id = task.id;
+        let committed = vec![CommittedFile {
+            path: "src/a.rs".into(),
+            hash: Some(content_hash(b"committed")),
+        }];
+        let checks = vec![ValidationResult::passed("Tests", false)];
+        let repository = Arc::new(koteli_infrastructure::repository::InMemoryRepository::new());
+        if let Some(now) = now {
+            repository
+                .write_file(Path::new("src/a.rs"), now)
+                .await
+                .unwrap();
+        }
+        let service =
+            TaskService::with_runtime(Arc::new(ReadingRuntime(vec![(task, checks, committed)])))
+                .with_repository(repository);
+        (
+            service.get_task(task_id).await.unwrap(),
+            service.list_tasks().await.unwrap(),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_merged_task_whose_committed_file_changed_is_stale() {
+        let (summary, listed) = stale_summary(TaskState::Merged, Some(b"edited later")).await;
+        assert_eq!(summary.verification.as_deref(), Some("STALE"));
+        assert_eq!(
+            summary.verification_detail.as_deref(),
+            Some("was VERIFIED; changed since: src/a.rs")
+        );
+        assert_eq!(
+            listed[0].verification.as_deref(),
+            Some("STALE"),
+            "task list too"
+        );
+
+        let (gone, _) = stale_summary(TaskState::Merged, None).await;
+        assert_eq!(
+            gone.verification.as_deref(),
+            Some("STALE"),
+            "a deleted file counts"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_or_unmerged_task_keeps_its_earned_state() {
+        let (unchanged, _) = stale_summary(TaskState::Merged, Some(b"committed")).await;
+        assert_eq!(unchanged.verification.as_deref(), Some("VERIFIED"));
+        assert_eq!(unchanged.verification_detail, None);
+
+        let (failed, _) = stale_summary(TaskState::Failed, Some(b"edited later")).await;
+        assert_eq!(
+            failed.verification.as_deref(),
+            Some("VERIFIED"),
+            "only a merge goes stale"
+        );
+        assert_eq!(failed.verification_detail, None);
+    }
+
     #[test]
     fn a_request_builds_the_expected_task() {
         let mut params = TaskRequest::new(" Fix bug ", ["src/lib.rs"], "FIX");
@@ -1016,6 +1179,7 @@ mod tests {
             },
             checks: Vec::new(),
             timing,
+            committed: Vec::new(),
         };
         let root = reading(None, Some(spent(100)));
         let child = reading(Some(root.task.id), Some(spent(20)));

@@ -1,6 +1,6 @@
 # I-033 S4: a merged task whose committed files changed shows STALE
 
-Status: agreed — 2026-11-18
+Status: complete — 2026-11-18
 
 ## Goal
 
@@ -84,3 +84,11 @@ shows `STALE`, timed with many merged tasks listed.
   (`TaskRecord::finished`, `handle_committed`'s `ChangedFile`,
   `TaskService::summary`); the user approved both format changes. Next: build,
   tests first.
+- 2026-11-18 — Built: record field, runtime keep/save/restore, `stale()`,
+  `verification_detail` with `TaskSummary::verification_line`, the
+  `TaskService` overlay, CLI/TUI/GUI details. Every new test seen failing
+  first; affected suites green; live: `STALE (was VERIFIED; changed since:
+  src/d.rs)` after an outside edit, kept across a restart, cleared when the
+  edit was undone; `task list` 191 ms. Deviation: one shared
+  `verification_line` helper instead of per-client formatting. UNVERIFIED:
+  GUI detail on screen. Gate after `cargo clean` (disk at 4.8 GB free): Clippy refused an eighth `DaemonApplication::new` argument, so the repository comes from `WorkspaceService::base`; gate then passed, rechecked live.

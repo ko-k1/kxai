@@ -13,6 +13,7 @@ use koteli_shared::task::Task;
 use serde::{Deserialize, Serialize};
 
 use crate::runtime::TaskTiming;
+use crate::snapshot_pins::CommittedFile;
 use crate::validation::ValidationResult;
 
 /// The record schema this build writes and the only one it reads.
@@ -41,6 +42,13 @@ pub struct TaskRecord {
     /// refused by an older daemon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<StoredPlan>,
+    /// The files the task's commit changed, with the hash each held after
+    /// it, so `task status` can tell when they changed since (`STALE`).
+    ///
+    /// WHY optional within version 1 (approved 2026-11-18, I-033 S4), as
+    /// `plan` is: a record without it decodes and is written as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub committed: Vec<CommittedFile>,
 }
 
 /// A compiled plan as a task record keeps it: what `task status` and
@@ -92,7 +100,14 @@ impl TaskRecord {
             checks: Vec::new(),
             timing: None,
             plan: None,
+            committed: Vec::new(),
         }
+    }
+
+    /// This record, keeping the files its task committed.
+    pub fn with_committed(mut self, committed: Vec<CommittedFile>) -> Self {
+        self.committed = committed;
+        self
     }
 
     /// The record of a task that ended, with its evidence.
@@ -252,6 +267,53 @@ pub(crate) mod tests {
         // predates the field.
         let bare = serde_json::to_value(TaskRecord::new(task())).unwrap();
         assert!(bare.get("plan").is_none(), "{bare}");
+    }
+
+    #[test]
+    fn a_record_keeps_its_committed_files_and_one_without_writes_no_field() {
+        let committed = vec![
+            CommittedFile {
+                path: "src/a.rs".into(),
+                hash: Some("abc".into()),
+            },
+            CommittedFile {
+                path: "src/gone.rs".into(),
+                hash: None,
+            },
+        ];
+        let record = TaskRecord::new(task()).with_committed(committed.clone());
+        let encoded = serde_json::to_value(&record).unwrap();
+        assert_eq!(
+            encoded["committed"],
+            serde_json::json!([{"path": "src/a.rs", "hash": "abc"}, {"path": "src/gone.rs", "hash": null}])
+        );
+        let decoded = TaskRecord::decode(&record.encode().unwrap()).unwrap();
+        assert_eq!(decoded.committed, committed);
+
+        // WHY: a record with nothing committed must stay readable by a
+        // daemon that predates the field.
+        let bare = serde_json::to_value(TaskRecord::new(task())).unwrap();
+        assert!(bare.get("committed").is_none(), "{bare}");
+        assert!(
+            TaskRecord::decode(V1_FIXTURE.as_bytes())
+                .unwrap()
+                .committed
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_committed_file_with_an_unknown_field_is_refused() {
+        let record = TaskRecord::new(task()).with_committed(vec![CommittedFile {
+            path: "src/a.rs".into(),
+            hash: None,
+        }]);
+        let mut value = serde_json::to_value(&record).unwrap();
+        value["committed"][0]["mode"] = "0644".into();
+        assert!(matches!(
+            TaskRecord::decode(&serde_json::to_vec(&value).unwrap()),
+            Err(TaskRecordDecodeError::Malformed(_))
+        ));
     }
 
     #[test]

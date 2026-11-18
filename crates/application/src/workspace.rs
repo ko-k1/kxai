@@ -76,6 +76,11 @@ pub struct WorkspaceService {
 }
 
 impl WorkspaceService {
+    /// The project repository every workspace stages over.
+    pub(crate) fn base(&self) -> Arc<dyn Repository> {
+        self.base.clone()
+    }
+
     pub fn new(base: Arc<dyn Repository>) -> Self {
         Self {
             base,

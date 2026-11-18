@@ -423,6 +423,18 @@ impl Runtime {
         commit_id: CommitId,
         changed: &[ChangedFile],
     ) -> Result<(), SystemError> {
+        // WHY before the merge: a reader that sees the task merged finds its
+        // committed files too, as it finds its checks.
+        self.task_committed.write().await.insert(
+            task_id,
+            changed
+                .iter()
+                .map(|file| crate::snapshot_pins::CommittedFile {
+                    path: file.path.clone(),
+                    hash: file.hash.clone(),
+                })
+                .collect(),
+        );
         self.merge_task(task_id).await?;
 
         self.publish_event(

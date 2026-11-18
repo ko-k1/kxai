@@ -371,6 +371,13 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **`STALE` verification state**: a merged task whose committed file was changed or deleted since its
+  commit, by a later task, a chat turn, or an outside edit, reads as `STALE` in `task status`,
+  `task list`, the TUI, and the GUI, with what it earned and what changed (`STALE (was VERIFIED;
+  changed since: src/a.rs)`). The task record keeps a new optional `committed` field (each file and
+  its hash after the commit); a daemon older than this refuses a record that has it. The task summary
+  gains an optional `verification_detail`; `TaskSummary::verification_line` formats both
+  ([design](docs/semantic/verification-model.md#deriving-stale-conflict-and-unknown-design)).
 - **`CONFLICT` verification state**: a change whose review finding the implementer disputed, both
   sides quoting the change (a `ReviewDispute` check), is now `CONFLICT` instead of `PARTIAL`, just
   above `FAILED`: `FAILED` < `CONFLICT` < `UNVERIFIED` < `UNKNOWN` < `PARTIAL` < `VERIFIED`. A

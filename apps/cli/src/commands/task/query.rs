@@ -78,7 +78,7 @@ pub(super) async fn task_status(
         return format::render_json(&summary);
     }
     let risk = summary.risk_label().to_owned();
-    let verification = summary.verification_label().to_owned();
+    let verification = summary.verification_line();
     let plan = summary
         .plan
         .as_ref()
@@ -254,6 +254,7 @@ mod tests {
                 parent_id: None,
                 risk: Some("high".into()),
                 verification: Some("PARTIAL".into()),
+                verification_detail: None,
                 checks: vec![
                     TaskCheck {
                         name: "Syntax".into(),
@@ -339,6 +340,38 @@ mod tests {
         assert!(
             lines.iter().any(|line| line.contains("| Session ")),
             "{list}"
+        );
+    }
+
+    #[tokio::test]
+    async fn task_status_shows_a_stale_task_with_what_changed_and_the_list_keeps_the_label() {
+        let task_id = TaskId::new();
+        let mut gateway = fake_gateway(task_id);
+        gateway.tasks[0].verification = Some("STALE".into());
+        gateway.tasks[0].verification_detail =
+            Some("was VERIFIED; changed since: src/cli.rs".into());
+
+        let status = task_status(&mut gateway, &task_id, OutputFormat::Text)
+            .await
+            .unwrap();
+        let list = list_tasks(&mut gateway, OutputFormat::Text).await.unwrap();
+
+        let verification = status
+            .lines()
+            .find(|line| line.trim_start().starts_with("Verification "))
+            .unwrap_or_else(|| panic!("no Verification row: {status}"));
+        assert!(
+            verification.contains("STALE (was VERIFIED; changed since: src/cli.rs)"),
+            "{status}"
+        );
+        assert!(
+            list.lines()
+                .any(|line| line.contains("Refactor CLI") && line.contains("STALE")),
+            "{list}"
+        );
+        assert!(
+            !list.contains("changed since"),
+            "the list column stays short: {list}"
         );
     }
 
