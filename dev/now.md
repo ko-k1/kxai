@@ -41,7 +41,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | The adaptive-orchestration page has a design section for system-checked acceptance criteria: evidence with code citations, options, the result-state mapping, where checks run, unknowns, a recommendation; doc checks pass; the user accepts or changes the recommendation. | T-155 | done |
-| S2 | The `test:` form, the `Criteria` check and its state mapping, the report line, and the tool description: tests seen failing first; on a scratch daemon `task status` shows `Criteria` passed for a test the stub writes and failed, with a retry, for a name no test has; gate passes. | to create | pending |
+| S2 | The `test:` form, the `Criteria` check and its state mapping, the report line, and the tool description: tests seen failing first; on a scratch daemon `task status` shows `Criteria` passed for a test the stub writes and failed, with a retry, for a name no test has; gate passes. | T-156 | done |
 | S3 | The `file:`, `no file:`, and `pub:` forms: tests seen failing first; each seen met and unmet in `task status`; gate passes. | to create | pending |
 | S4 | The reviewer leaves system-checked criteria out, and an elevated-risk change with only checkable criteria is not reviewed: tests seen failing first; gate passes. | to create | pending |
 

@@ -5,6 +5,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use koteli_core::criteria::{self, Checkable, Outcome};
 use koteli_core::message::WaitClock;
 use koteli_core::repository::{content_hash, is_reserved_repository_path};
 pub use koteli_core::validation::{
@@ -36,9 +37,10 @@ impl ValidationPipeline for BaselineValidationPipeline {
     async fn validate(
         &self,
         workspace: &WorkspaceView,
-        _task: &Task,
+        task: &Task,
         _waits: &WaitClock,
     ) -> Result<ValidationReport, SystemError> {
+        let checkable = criteria::checkable(&task.brief.acceptance_criteria);
         Ok(ValidationReport {
             results: [
                 ValidationResult::skipped("TypeCheck", true, "no materialized project checkout"),
@@ -47,6 +49,12 @@ impl ValidationPipeline for BaselineValidationPipeline {
                 ValidationResult::skipped("Semantic", false, "semantic validation is unavailable"),
             ]
             .into_iter()
+            // WHY recorded as skipped: a criterion the system could not
+            // check must keep the task below `VERIFIED`, not vanish.
+            .chain(criteria::check(&criteria::all_unchecked(
+                &checkable,
+                "no materialized project checkout",
+            )))
             .collect(),
             validated_hashes: workspace.expected_hashes().clone(),
         })
@@ -349,41 +357,7 @@ impl CommandValidationPipeline {
         hard: bool,
         max_lines: usize,
     ) -> Result<ValidationResult, ContainerFailure> {
-        let Some((slot_root, cargo_home)) = site.slot else {
-            return Err(ContainerFailure::new(
-                "container validation needs the warm validation slot",
-            ));
-        };
-        let tmp = site.target.join("tmp");
-        if let Err(error) = fs::create_dir_all(&tmp).and_then(|()| fs::create_dir_all(cargo_home)) {
-            return Err(ContainerFailure::new(format!(
-                "container validation: {error}"
-            )));
-        }
-        let build = BuildContainer {
-            mounts: vec![
-                ContainerMount {
-                    source: site.target.clone(),
-                    target: "/target".into(),
-                    read_only: false,
-                },
-                ContainerMount {
-                    source: cargo_home.to_path_buf(),
-                    target: "/cargo-home".into(),
-                    read_only: true,
-                },
-            ],
-            env: vec![
-                ("CARGO_HOME".into(), "/cargo-home".into()),
-                ("CARGO_TARGET_DIR".into(), "/target".into()),
-                ("CARGO_NET_OFFLINE".into(), "true".into()),
-                // WHY not /tmp: doctests compile into the temporary
-                // directory and run from it, and the sandbox's /tmp is
-                // mounted noexec.
-                ("TMPDIR".into(), "/target/tmp".into()),
-            ],
-            user: host_user(slot_root),
-        };
+        let build = Self::container_build(site)?;
         let command: Vec<String> = std::iter::once(program.to_owned())
             .chain(args.iter().map(|arg| (*arg).to_owned()))
             .collect();
@@ -416,6 +390,132 @@ impl CommandValidationPipeline {
             first_lines(&stderr, max_lines)
         };
         Ok(ValidationResult::failed(name, hard, message).with_run(run))
+    }
+
+    /// The outcome of each `test:` criterion of `checkable`, given the
+    /// status of the `Tests` check this validation ran.
+    ///
+    /// WHY only after `Tests` passed: a listed test passed only if the
+    /// suite that runs it passed; otherwise the criterion is unchecked, not
+    /// unmet, since the evidence is missing rather than against it.
+    async fn test_criteria(
+        &self,
+        site: &BuildSite<'_>,
+        checkable: &[(String, Checkable)],
+        tests: Option<ValidationStatus>,
+    ) -> Vec<(String, Outcome)> {
+        match tests {
+            Some(ValidationStatus::Passed) => {}
+            Some(ValidationStatus::Failed) => {
+                return criteria::all_unchecked(checkable, "`Tests` failed");
+            }
+            Some(ValidationStatus::Skipped) | None => {
+                return criteria::all_unchecked(checkable, "`Tests` did not run");
+            }
+        }
+        // WHY the same `cargo test --quiet` as `Tests`: the list then covers
+        // exactly the tests that ran, and reuses the build it just made.
+        let listed = self
+            .capture_stdout(site, &["test", "--quiet", "--", "--list"])
+            .await;
+        let ignored = self
+            .capture_stdout(site, &["test", "--quiet", "--", "--list", "--ignored"])
+            .await;
+        let (listed, ignored) = match (listed, ignored) {
+            (Ok(listed), Ok(ignored)) => (listed, ignored),
+            (Err(error), _) | (_, Err(error)) => {
+                let reason = format!("the tests could not be listed: {error}");
+                return criteria::all_unchecked(checkable, &reason);
+            }
+        };
+        let listed = criteria::listed_tests(&listed);
+        let ignored = criteria::listed_tests(&ignored);
+        checkable
+            .iter()
+            .map(|(text, form)| {
+                let outcome = match form {
+                    Checkable::Test(name) => criteria::test_outcome(name, &listed, &ignored),
+                };
+                (text.clone(), outcome)
+            })
+            .collect()
+    }
+
+    /// The standard output of `cargo <args>` at `site`, in the container
+    /// when one is configured; `Err` with the reason when it did not exit
+    /// successfully within the site's limit.
+    async fn capture_stdout(&self, site: &BuildSite<'_>, args: &[&str]) -> Result<String, String> {
+        let (succeeded, stdout, stderr) = if let Some(runner) = &self.container {
+            let build = Self::container_build(site).map_err(|failure| failure.reason)?;
+            let command: Vec<String> = std::iter::once("cargo".to_owned())
+                .chain(args.iter().map(|arg| (*arg).to_owned()))
+                .collect();
+            let output = runner
+                .run_build(site.root, &command, &build, site.timeout)
+                .await
+                .map_err(|error| error.to_string())?;
+            (output.exit_code == 0, output.stdout, output.stderr)
+        } else {
+            let mut command = Command::new("cargo");
+            command
+                .args(args)
+                .current_dir(site.root)
+                .env("CARGO_TARGET_DIR", &site.target)
+                .kill_on_drop(true)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            scrub_secrets(&mut command);
+            let output = run_bounded_output(command, site.timeout, MAX_PROCESS_STREAM_BYTES)
+                .await
+                .map_err(|error| error.to_string())?;
+            (output.status.success(), output.stdout, output.stderr)
+        };
+        if succeeded {
+            Ok(String::from_utf8_lossy(&stdout).into_owned())
+        } else {
+            Err(first_lines(&String::from_utf8_lossy(&stderr), REPORT_LINES))
+        }
+    }
+
+    /// How a container build at `site` is set up: the slot's target
+    /// directory and its fetched dependencies, with no network and no host
+    /// variable.
+    fn container_build(site: &BuildSite<'_>) -> Result<BuildContainer, ContainerFailure> {
+        let Some((slot_root, cargo_home)) = site.slot else {
+            return Err(ContainerFailure::new(
+                "container validation needs the warm validation slot",
+            ));
+        };
+        let tmp = site.target.join("tmp");
+        if let Err(error) = fs::create_dir_all(&tmp).and_then(|()| fs::create_dir_all(cargo_home)) {
+            return Err(ContainerFailure::new(format!(
+                "container validation: {error}"
+            )));
+        }
+        Ok(BuildContainer {
+            mounts: vec![
+                ContainerMount {
+                    source: site.target.clone(),
+                    target: "/target".into(),
+                    read_only: false,
+                },
+                ContainerMount {
+                    source: cargo_home.to_path_buf(),
+                    target: "/cargo-home".into(),
+                    read_only: true,
+                },
+            ],
+            env: vec![
+                ("CARGO_HOME".into(), "/cargo-home".into()),
+                ("CARGO_TARGET_DIR".into(), "/target".into()),
+                ("CARGO_NET_OFFLINE".into(), "true".into()),
+                // WHY not /tmp: doctests compile into the temporary
+                // directory and run from it, and the sandbox's /tmp is
+                // mounted noexec.
+                ("TMPDIR".into(), "/target/tmp".into()),
+            ],
+            user: host_user(slot_root),
+        })
     }
 
     /// Fetch the checkout's dependencies on the host into the slot's own
@@ -677,6 +777,13 @@ impl ValidationPipeline for CommandValidationPipeline {
         } else {
             self.disabled_result("Semantic", true)
         });
+        let checkable = criteria::checkable(&task.brief.acceptance_criteria);
+        if !checkable.is_empty() {
+            let tests = results.iter().find(|result| result.check_name == "Tests");
+            let tests = tests.map(|result| result.status);
+            let outcomes = self.test_criteria(&site, &checkable, tests).await;
+            results.extend(criteria::check(&outcomes));
+        }
 
         let validated_hashes = hashes_in(site.root, workspace)?;
         if let Some(mut built) = built
@@ -1357,6 +1464,112 @@ mod tests {
 
         assert_eq!(required.status, ValidationStatus::Failed);
         assert_eq!(optional.status, ValidationStatus::Skipped);
+    }
+
+    fn task_with_criteria(criteria: &[&str]) -> koteli_shared::task::Task {
+        let mut task = task();
+        task.brief.acceptance_criteria = criteria.iter().map(|c| (*c).to_owned()).collect();
+        task
+    }
+
+    const TESTED_LIB: &[u8] = b"pub fn value() -> u8 { 2 }\n\
+        #[cfg(test)]\nmod tests {\n\
+        #[test] fn doubles() { assert_eq!(super::value(), 2); }\n\
+        #[test] #[ignore = \"slow\"] fn slow() {}\n}\n";
+
+    async fn criteria_check(
+        config: ValidationConfig,
+        criteria: &[&str],
+    ) -> Option<koteli_core::validation::ValidationResult> {
+        let project = rust_project();
+        let pipeline = CommandValidationPipeline::new(project.path().to_path_buf(), config);
+        let report = pipeline
+            .validate(
+                &change(TESTED_LIB),
+                &task_with_criteria(criteria),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+        report
+            .results
+            .into_iter()
+            .find(|result| result.check_name == koteli_core::criteria::CRITERIA_CHECK)
+    }
+
+    #[tokio::test]
+    async fn a_test_criterion_the_change_meets_passes_the_criteria_check() {
+        let check = criteria_check(
+            tests_only(Duration::from_secs(300)),
+            &["test: tests::doubles", "test: doubles"],
+        )
+        .await
+        .expect("a Criteria check");
+        assert_eq!(check.status, ValidationStatus::Passed, "{check:?}");
+        assert_eq!(
+            check.message.as_deref(),
+            Some("met: `test: tests::doubles`, `test: doubles`")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_or_ignored_test_fails_the_criteria_check() {
+        let check = criteria_check(
+            tests_only(Duration::from_secs(300)),
+            &["test: doubles", "test: tests::halves", "test: slow"],
+        )
+        .await
+        .expect("a Criteria check");
+        assert_eq!(check.status, ValidationStatus::Failed, "{check:?}");
+        assert!(!check.is_hard);
+        assert_eq!(
+            check.message.as_deref(),
+            Some(
+                "unmet: `test: tests::halves` (no test is named `tests::halves`), \
+                 `test: slow` (the test `slow` is ignored, so it never ran); met: `test: doubles`"
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn test_criteria_are_unchecked_when_tests_do_not_run() {
+        let check = criteria_check(typecheck_only(), &["test: doubles"])
+            .await
+            .expect("a Criteria check");
+        assert_eq!(check.status, ValidationStatus::Skipped, "{check:?}");
+        assert_eq!(
+            check.message.as_deref(),
+            Some("not checked: `test: doubles` (`Tests` did not run)")
+        );
+    }
+
+    #[tokio::test]
+    async fn prose_criteria_record_no_criteria_check() {
+        let check = criteria_check(typecheck_only(), &["value returns 2"]).await;
+        assert_eq!(check, None);
+    }
+
+    #[tokio::test]
+    async fn the_baseline_pipeline_leaves_test_criteria_unchecked() {
+        let workspace = change(b"pub fn value() -> u8 { 2 }\n");
+        let report = BaselineValidationPipeline
+            .validate(
+                &workspace,
+                &task_with_criteria(&["test: doubles"]),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+        let check = report
+            .results
+            .iter()
+            .find(|result| result.check_name == koteli_core::criteria::CRITERIA_CHECK)
+            .expect("a Criteria check");
+        assert_eq!(check.status, ValidationStatus::Skipped);
+        assert_eq!(
+            check.message.as_deref(),
+            Some("not checked: `test: doubles` (no materialized project checkout)")
+        );
     }
 
     #[tokio::test]

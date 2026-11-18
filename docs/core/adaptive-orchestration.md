@@ -1056,10 +1056,25 @@ What a run works on:
   `task verification` per validated attempt, and the delegation report
   puts the state in a merged headline and a `Verification (by the
   system):` line naming failed and skipped checks. A high-risk task that
-  merged below `VERIFIED` gets a warning, and acceptance criteria are
-  marked as not checked by the system. Not covered: `UNKNOWN`, `CONFLICT`,
-  `STALE`, checking criteria, clients showing the state, and re-evaluating
-  the mode.
+  merged below `VERIFIED` gets a warning, and the report says which
+  acceptance criteria the system checked and which it did not. Not
+  covered: `UNKNOWN`, `CONFLICT`, `STALE`, clients showing the state, and
+  re-evaluating the mode.
+- **System-checked criteria (AO6, I-032 S2)** — a criterion whose whole
+  text is `test: <name>` is checked by the system at every risk level
+  (`koteli_core::criteria`). After `Tests` passed,
+  `CommandValidationPipeline` lists the suite with `cargo test --quiet --
+  --list` and `--list --ignored` in the same checkout, sandbox, and time
+  limit. The criterion is met when a listed test's full path is the name or
+  ends in `::<name>` and that test is not ignored. The outcomes form one
+  soft `Criteria` check: any unmet criterion fails it, so the change is
+  rejected and the retry gets the reason; otherwise any criterion the
+  system could not check (`Tests` failed or did not run, the listing
+  failed, no checkout) skips it, which gives `PARTIAL`; otherwise it passes.
+  A task with no checkable criterion gets no `Criteria` check. Other
+  criteria stay prose. The `run_coding_task` description teaches the form.
+  Not covered yet: the `file:`, `no file:`, and `pub:` forms (S3), and the
+  reviewer still rates checked criteria (S4).
 - **Completion gate (AO6b)** — between an accepted validation and the
   commit, the workflow asks `koteli_core::completion_gate::CompletionGate`
   about a task whose checks assess below `VERIFIED` when its risk is high or
@@ -1299,7 +1314,7 @@ one commit.
 
 ## System-checked acceptance criteria (design)
 
-**Accepted by the user 2026-11-18 (I-032 S1), with the four recommended decisions; not built yet.**
+**Accepted by the user 2026-11-18 (I-032 S1), with the four recommended decisions; `test:` and the `Criteria` check built by I-032 S2 ([What exists today](#what-exists-today)).**
 The aim is completion integrity ([Integrity and verification](#integrity-and-verification)) at
 every risk level. When an acceptance criterion names something koteli can
 check itself, koteli checks it after validation, and the result counts
