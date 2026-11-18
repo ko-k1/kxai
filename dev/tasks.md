@@ -18,17 +18,20 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### I-033 A task's verification state says when its evidence is stale, conflicting, or unknown (approved 2026-11-18)
-
-#### T-159: I-033 S1 — design how the system derives STALE, CONFLICT, and UNKNOWN
-- **Status**: 🔄 in_progress | **Priority**: medium | **Area**: docs
-- **Desc**: a design section on the verification-model page: per state, the recorded facts that could decide it, the options, its order among the states, its readers and what changes for them, wire and persisted effects, unknowns, and a recommendation with the build slices it implies.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-033 A task's verification state says when its evidence is stale, conflicting, or unknown (approved 2026-11-18)
+
+#### T-159: I-033 S1 — design how the system derives STALE, CONFLICT, and UNKNOWN
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs
+- **Desc**: a design section on the verification-model page: per state, the recorded facts that could decide it, the options, its order among the states, its readers and what changes for them, wire and persisted effects, unknowns, and a recommendation with the build slices it implies.
+- **Acceptance passed** (2026-11-18): `check_markdown_links.py`, `check_docs.py`, and `check_agent_files.py` pass; each cited line was checked against the code (one corrected, `verification.rs:18` to `:19`). The user accepted the recommendation unchanged ("accept your recommendation").
 
 ### I-032 The system checks the acceptance criteria it can (closed 2026-11-18, feedback: "accept" after S1, closed on its exit criteria)
 
