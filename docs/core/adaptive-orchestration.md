@@ -1072,9 +1072,18 @@ What a run works on:
   system could not check (`Tests` failed or did not run, the listing
   failed, no checkout) skips it, which gives `PARTIAL`; otherwise it passes.
   A task with no checkable criterion gets no `Criteria` check. Other
-  criteria stay prose. The `run_coding_task` description teaches the form.
-  Not covered yet: the `file:`, `no file:`, and `pub:` forms (S3), and the
-  reviewer still rates checked criteria (S4).
+  criteria stay prose. `file: <path>` and `no file: <path>` (I-032 S3) hold
+  when the path exists, or not, in the same checkout with the change
+  applied; the path must pass `validate_workspace_path`, and a path that
+  runs through a link is left unchecked. `pub: <file>::<item>` holds when
+  that Rust file declares a public, non-test item whose path in the file
+  (inline modules, owning type, name) is `<item>` or ends in `::<item>`; it
+  is read through `koteli_core::criteria::PublicItems`, which the daemon
+  fills with `RustPublicItems` over `koteli-semantic`, so the pipeline that
+  holds the checkout decides every form into one `Criteria` check (the
+  design's wrapper pipeline was not needed). These three do not wait for
+  `Tests`. The `run_coding_task` description teaches every form. Not
+  covered yet: the reviewer still rates checked criteria (S4).
 - **Completion gate (AO6b)** — between an accepted validation and the
   commit, the workflow asks `koteli_core::completion_gate::CompletionGate`
   about a task whose checks assess below `VERIFIED` when its risk is high or
@@ -1314,7 +1323,7 @@ one commit.
 
 ## System-checked acceptance criteria (design)
 
-**Accepted by the user 2026-11-18 (I-032 S1), with the four recommended decisions; `test:` and the `Criteria` check built by I-032 S2 ([What exists today](#what-exists-today)).**
+**Accepted by the user 2026-11-18 (I-032 S1), with the four recommended decisions; `test:` and the `Criteria` check built by I-032 S2, `file:`, `no file:`, and `pub:` by S3 ([What exists today](#what-exists-today)).**
 The aim is completion integrity ([Integrity and verification](#integrity-and-verification)) at
 every risk level. When an acceptance criterion names something koteli can
 check itself, koteli checks it after validation, and the result counts

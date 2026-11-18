@@ -2,12 +2,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use koteli_core::criteria::{self, Checkable, Outcome};
+use koteli_core::criteria::{self, Checkable, Outcome, PublicItems};
 use koteli_core::message::WaitClock;
-use koteli_core::repository::{content_hash, is_reserved_repository_path};
+use koteli_core::repository::{content_hash, is_reserved_repository_path, validate_workspace_path};
 pub use koteli_core::validation::{
     ChangeCheck, CheckRun, ValidationPipeline, ValidationReport, ValidationResult,
     ValidationStatus, WorkspaceView,
@@ -97,6 +98,8 @@ pub struct CommandValidationPipeline {
     slot: Option<WarmSlot>,
     /// Run cargo checks in this sandbox instead of on the host.
     container: Option<OciSandboxRunner>,
+    /// Reads Rust items for `pub:` criteria; without one they are unchecked.
+    public_items: Option<Arc<dyn PublicItems>>,
 }
 
 /// A persistent checkout and build directory that validations take turns
@@ -159,7 +162,14 @@ impl CommandValidationPipeline {
             cargo_available,
             slot: None,
             container: None,
+            public_items: None,
         }
+    }
+
+    /// Decide `pub:` acceptance criteria with `reader`.
+    pub fn with_public_items(mut self, reader: Arc<dyn PublicItems>) -> Self {
+        self.public_items = Some(reader);
+        self
     }
 
     /// Run the cargo checks in `runner`'s sandbox: dependencies are fetched
@@ -392,26 +402,61 @@ impl CommandValidationPipeline {
         Ok(ValidationResult::failed(name, hard, message).with_run(run))
     }
 
-    /// The outcome of each `test:` criterion of `checkable`, given the
-    /// status of the `Tests` check this validation ran.
-    ///
-    /// WHY only after `Tests` passed: a listed test passed only if the
-    /// suite that runs it passed; otherwise the criterion is unchecked, not
-    /// unmet, since the evidence is missing rather than against it.
-    async fn test_criteria(
+    /// The outcome of each criterion of `checkable`, in order, given the
+    /// status of the `Tests` check this validation ran. `file:`, `no file:`,
+    /// and `pub:` read the checkout these checks built, so they hold for the
+    /// project with the change applied.
+    async fn criteria_outcomes(
         &self,
         site: &BuildSite<'_>,
         checkable: &[(String, Checkable)],
         tests: Option<ValidationStatus>,
     ) -> Vec<(String, Outcome)> {
+        let wants_tests = checkable
+            .iter()
+            .any(|(_, form)| matches!(form, Checkable::Test(_)));
+        let listing = match wants_tests {
+            true => self.list_tests(site, tests).await,
+            false => Ok(Default::default()),
+        };
+        checkable
+            .iter()
+            .map(|(text, form)| {
+                let outcome = match form {
+                    Checkable::Test(name) => match &listing {
+                        Ok((listed, ignored)) => criteria::test_outcome(name, listed, ignored),
+                        Err(reason) => Outcome::Unchecked(reason.clone()),
+                    },
+                    Checkable::File(path) => match path_exists(site.root, path) {
+                        Ok(exists) => criteria::file_outcome(path, true, exists),
+                        Err(reason) => Outcome::Unchecked(reason),
+                    },
+                    Checkable::NoFile(path) => match path_exists(site.root, path) {
+                        Ok(exists) => criteria::file_outcome(path, false, exists),
+                        Err(reason) => Outcome::Unchecked(reason),
+                    },
+                    Checkable::Pub { file, item } => self.pub_outcome(site.root, file, item),
+                };
+                (text.clone(), outcome)
+            })
+            .collect()
+    }
+
+    /// Every test `cargo test` lists, and the ignored ones.
+    ///
+    /// WHY only after `Tests` passed: a listed test passed only if the
+    /// suite that runs it passed; otherwise a `test:` criterion is
+    /// unchecked, not unmet, since the evidence is missing rather than
+    /// against it.
+    async fn list_tests(
+        &self,
+        site: &BuildSite<'_>,
+        tests: Option<ValidationStatus>,
+    ) -> Result<(Vec<String>, Vec<String>), String> {
         match tests {
             Some(ValidationStatus::Passed) => {}
-            Some(ValidationStatus::Failed) => {
-                return criteria::all_unchecked(checkable, "`Tests` failed");
-            }
-            Some(ValidationStatus::Skipped) | None => {
-                return criteria::all_unchecked(checkable, "`Tests` did not run");
-            }
+            Some(ValidationStatus::Failed) => return Err("`Tests` failed".into()),
+            Some(ValidationStatus::Skipped) | None => return Err("`Tests` did not run".into()),
         }
         // WHY the same `cargo test --quiet` as `Tests`: the list then covers
         // exactly the tests that ran, and reuses the build it just made.
@@ -421,24 +466,49 @@ impl CommandValidationPipeline {
         let ignored = self
             .capture_stdout(site, &["test", "--quiet", "--", "--list", "--ignored"])
             .await;
-        let (listed, ignored) = match (listed, ignored) {
-            (Ok(listed), Ok(ignored)) => (listed, ignored),
+        match (listed, ignored) {
+            (Ok(listed), Ok(ignored)) => Ok((
+                criteria::listed_tests(&listed),
+                criteria::listed_tests(&ignored),
+            )),
             (Err(error), _) | (_, Err(error)) => {
-                let reason = format!("the tests could not be listed: {error}");
-                return criteria::all_unchecked(checkable, &reason);
+                Err(format!("the tests could not be listed: {error}"))
             }
+        }
+    }
+
+    /// Whether `file` in the checkout at `root` declares the public item
+    /// `item`, read with the configured reader.
+    fn pub_outcome(&self, root: &Path, file: &str, item: &str) -> Outcome {
+        let exists = match path_exists(root, file) {
+            Ok(exists) => exists,
+            Err(reason) => return Outcome::Unchecked(reason),
         };
-        let listed = criteria::listed_tests(&listed);
-        let ignored = criteria::listed_tests(&ignored);
-        checkable
-            .iter()
-            .map(|(text, form)| {
-                let outcome = match form {
-                    Checkable::Test(name) => criteria::test_outcome(name, &listed, &ignored),
-                };
-                (text.clone(), outcome)
-            })
-            .collect()
+        if !exists {
+            return criteria::pub_outcome(file, item, None);
+        }
+        let Some(reader) = &self.public_items else {
+            return Outcome::Unchecked("no Rust item reader is configured".into());
+        };
+        // INVARIANT: `path_exists` accepted `file`, so it validates again.
+        let path = match validate_workspace_path(Path::new(file)) {
+            Ok(relative) => root.join(relative),
+            Err(error) => return Outcome::Unchecked(format!("`{file}`: {error}")),
+        };
+        let source = match fs::metadata(&path) {
+            Ok(metadata) if metadata.len() > MAX_MATERIALIZED_FILE_BYTES => {
+                return Outcome::Unchecked(format!("`{file}` is too large to read"));
+            }
+            Ok(_) => match fs::read(&path) {
+                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                Err(error) => return Outcome::Unchecked(format!("`{file}`: {error}")),
+            },
+            Err(error) => return Outcome::Unchecked(format!("`{file}`: {error}")),
+        };
+        match reader.public_items(&source) {
+            Some(items) => criteria::pub_outcome(file, item, Some(&items)),
+            None => Outcome::Unchecked(format!("`{file}` does not parse")),
+        }
     }
 
     /// The standard output of `cargo <args>` at `site`, in the container
@@ -781,7 +851,7 @@ impl ValidationPipeline for CommandValidationPipeline {
         if !checkable.is_empty() {
             let tests = results.iter().find(|result| result.check_name == "Tests");
             let tests = tests.map(|result| result.status);
-            let outcomes = self.test_criteria(&site, &checkable, tests).await;
+            let outcomes = self.criteria_outcomes(&site, &checkable, tests).await;
             results.extend(criteria::check(&outcomes));
         }
 
@@ -955,6 +1025,29 @@ fn host_user(slot: &Path) -> Option<String> {
 }
 
 /// The first `max` lines of `text`.
+/// Whether the project path `path` exists in the checkout at `root`;
+/// `Err` with the reason when it is no project path or runs through a link.
+///
+/// WHY links refused: a criterion is the delegating model's text, and a link
+/// could point the check at a file outside the project.
+fn path_exists(root: &Path, path: &str) -> Result<bool, String> {
+    let relative = validate_workspace_path(Path::new(path))
+        .map_err(|error| format!("`{path}` is not a project path: {error}"))?;
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        current.push(component);
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() || is_reparse_point(&metadata) => {
+                return Err(format!("`{path}` runs through a link"));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(format!("`{path}`: {error}")),
+        }
+    }
+    Ok(true)
+}
+
 fn first_lines(text: &str, max: usize) -> String {
     text.lines().take(max).collect::<Vec<_>>().join("\n")
 }
@@ -1569,6 +1662,173 @@ mod tests {
         assert_eq!(
             check.message.as_deref(),
             Some("not checked: `test: doubles` (no materialized project checkout)")
+        );
+    }
+
+    /// A Rust item reader that names each line's `pub fn`; `None` for a
+    /// source holding `unparsable`.
+    struct PubFnNames;
+
+    impl koteli_core::criteria::PublicItems for PubFnNames {
+        fn public_items(&self, source: &str) -> Option<Vec<String>> {
+            if source.contains("unparsable") {
+                return None;
+            }
+            Some(
+                source
+                    .lines()
+                    .filter_map(|line| line.trim().strip_prefix("pub fn "))
+                    .filter_map(|rest| rest.split('(').next())
+                    .map(str::to_owned)
+                    .collect(),
+            )
+        }
+    }
+
+    fn no_commands() -> ValidationConfig {
+        ValidationConfig {
+            run_typecheck: false,
+            ..typecheck_only()
+        }
+    }
+
+    /// The `Criteria` check a change that writes `src/lib.rs` as `lib` and
+    /// creates `src/new.rs` earns for `criteria`.
+    async fn file_criteria_check(
+        reader: bool,
+        lib: &[u8],
+        criteria: &[&str],
+    ) -> koteli_core::validation::ValidationResult {
+        let project = rust_project();
+        let mut pipeline =
+            CommandValidationPipeline::new(project.path().to_path_buf(), no_commands());
+        if reader {
+            pipeline = pipeline.with_public_items(std::sync::Arc::new(PubFnNames));
+        }
+        let workspace = WorkspaceView::try_new(vec![
+            FileChange {
+                path: "src/lib.rs".into(),
+                old_hash: Some(content_hash(b"pub fn value() -> u8 { 1 }\n")),
+                new_content: lib.to_vec(),
+                change_type: ChangeType::Modify,
+            },
+            FileChange {
+                path: "src/new.rs".into(),
+                old_hash: None,
+                new_content: b"pub fn fresh() {}\n".to_vec(),
+                change_type: ChangeType::Create,
+            },
+        ])
+        .unwrap();
+        let report = pipeline
+            .validate(
+                &workspace,
+                &task_with_criteria(criteria),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+        report
+            .results
+            .into_iter()
+            .find(|result| result.check_name == koteli_core::criteria::CRITERIA_CHECK)
+            .expect("a Criteria check")
+    }
+
+    #[tokio::test]
+    async fn file_and_pub_criteria_the_change_meets_pass_without_tests() {
+        let check = file_criteria_check(
+            true,
+            b"pub fn value() -> u8 { 2 }\n",
+            &[
+                "file: src/new.rs",
+                "no file: src/old.rs",
+                "pub: src/lib.rs::value",
+                "pub: src/new.rs::fresh",
+            ],
+        )
+        .await;
+        assert_eq!(check.status, ValidationStatus::Passed, "{check:?}");
+        assert_eq!(
+            check.message.as_deref(),
+            Some(
+                "met: `file: src/new.rs`, `no file: src/old.rs`, `pub: src/lib.rs::value`, \
+                 `pub: src/new.rs::fresh`"
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn file_and_pub_criteria_the_change_misses_fail() {
+        let check = file_criteria_check(
+            true,
+            b"fn value() -> u8 { 2 }\n",
+            &[
+                "file: src/gone.rs",
+                "no file: Cargo.toml",
+                "pub: src/lib.rs::value",
+                "pub: src/gone.rs::value",
+            ],
+        )
+        .await;
+        assert_eq!(check.status, ValidationStatus::Failed, "{check:?}");
+        assert_eq!(
+            check.message.as_deref(),
+            Some(
+                "unmet: `file: src/gone.rs` (`src/gone.rs` does not exist after the change), \
+                 `no file: Cargo.toml` (`Cargo.toml` still exists after the change), \
+                 `pub: src/lib.rs::value` (`src/lib.rs` declares no public item `value`), \
+                 `pub: src/gone.rs::value` (`src/gone.rs` does not exist after the change)"
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn criteria_the_system_cannot_read_are_unchecked() {
+        let check = file_criteria_check(
+            false,
+            b"pub fn value() -> u8 { 2 }\n",
+            &["file: ../outside.rs", "pub: src/lib.rs::value"],
+        )
+        .await;
+        assert_eq!(check.status, ValidationStatus::Skipped, "{check:?}");
+        let message = check.message.unwrap();
+        assert!(
+            message.starts_with(
+                "not checked: `file: ../outside.rs` (`../outside.rs` is not a project path: "
+            ),
+            "{message}"
+        );
+        assert!(
+            message.ends_with("`pub: src/lib.rs::value` (no Rust item reader is configured)"),
+            "{message}"
+        );
+        let unparsable = file_criteria_check(
+            true,
+            b"pub fn value() -> u8 { 2 } // unparsable\n",
+            &["pub: src/lib.rs::value"],
+        )
+        .await;
+        assert_eq!(
+            unparsable.message.as_deref(),
+            Some("not checked: `pub: src/lib.rs::value` (`src/lib.rs` does not parse)")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_criterion_path_through_a_link_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("secret.rs"), "pub fn key() {}\n").unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("linked")).unwrap();
+        fs::write(root.path().join("real.rs"), "").unwrap();
+
+        assert_eq!(super::path_exists(root.path(), "real.rs"), Ok(true));
+        assert_eq!(super::path_exists(root.path(), "missing/x.rs"), Ok(false));
+        assert_eq!(
+            super::path_exists(root.path(), "linked/secret.rs"),
+            Err("`linked/secret.rs` runs through a link".into())
         );
     }
 

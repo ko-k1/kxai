@@ -14,16 +14,23 @@ use crate::validation::ValidationResult;
 /// The name of the check the system's criterion outcomes are recorded under.
 pub const CRITERIA_CHECK: &str = "Criteria";
 
-/// The prefix of a criterion naming a Rust test that must exist and pass.
-const TEST_PREFIX: &str = "test:";
-
 /// What a checkable criterion asks the system to confirm.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Checkable {
     /// A Rust test whose full path is the name, or ends in `::name`, exists,
     /// is not ignored, and passed.
     Test(String),
+    /// The project path exists after the change.
+    File(String),
+    /// The project path does not exist after the change.
+    NoFile(String),
+    /// After the change, the Rust file declares a public, non-test item
+    /// whose path within the file is `item` or ends in `::item`.
+    Pub { file: String, item: String },
 }
+
+/// Reads what follows a form's prefix, or `None` when it does not fit.
+type FormParser = fn(&str) -> Option<Checkable>;
 
 /// The form `criterion` takes, or `None` when it is prose.
 ///
@@ -31,9 +38,50 @@ pub enum Checkable {
 /// wrongly would give a false verdict, so anything short of the form stays
 /// prose rather than being guessed at.
 pub fn parse(criterion: &str) -> Option<Checkable> {
-    let name = criterion.trim().strip_prefix(TEST_PREFIX)?.trim();
-    (!name.is_empty() && !name.contains(char::is_whitespace))
-        .then(|| Checkable::Test(name.to_owned()))
+    let criterion = criterion.trim();
+    // WHY `no file:` first: `file:` is not its prefix, but keeping the
+    // longer form first keeps that true if forms are added.
+    let forms: [(&str, FormParser); 4] = [
+        ("test:", |rest| Some(Checkable::Test(word(rest)?))),
+        ("no file:", |rest| Some(Checkable::NoFile(word(rest)?))),
+        ("file:", |rest| Some(Checkable::File(word(rest)?))),
+        ("pub:", |rest| {
+            let (file, item) = word(rest)?
+                .split_once("::")
+                .map(|(f, i)| (f.to_owned(), i.to_owned()))?;
+            (file.ends_with(".rs") && !item.is_empty() && !item.starts_with(':'))
+                .then_some(Checkable::Pub { file, item })
+        }),
+    ];
+    forms
+        .iter()
+        .find_map(|(prefix, form)| form(criterion.strip_prefix(prefix)?))
+}
+
+/// `text` trimmed, when it is one non-empty word.
+fn word(text: &str) -> Option<String> {
+    let text = text.trim();
+    (!text.is_empty() && !text.contains(char::is_whitespace)).then(|| text.to_owned())
+}
+
+/// Whether `path`, a `::`-separated path, is `name` or ends in `::name`.
+fn names(path: &str, name: &str) -> bool {
+    path == name
+        || path
+            .strip_suffix(name)
+            .is_some_and(|rest| rest.ends_with("::"))
+}
+
+/// Reads the public, non-test items a Rust source declares.
+///
+/// WHY a trait: reading Rust items takes the semantic parser, which only
+/// `koteli-application` may use; the validation pipeline that holds the
+/// checkout receives it from there.
+pub trait PublicItems: Send + Sync {
+    /// Each public, non-test item's path within the file (inline modules,
+    /// then the owning type for an associated item, then its name); `None`
+    /// when `source` could not be read as Rust at all.
+    fn public_items(&self, source: &str) -> Option<Vec<String>>;
 }
 
 /// Each checkable criterion of `criteria`, with its text, in order.
@@ -81,9 +129,7 @@ pub fn listed_tests(stdout: &str) -> Vec<String> {
 /// WHY a passed suite is enough: `cargo test` runs every test it lists that
 /// is not ignored, so a listed, not-ignored test in a passing suite passed.
 pub fn test_outcome(name: &str, listed: &[String], ignored: &[String]) -> Outcome {
-    let suffix = format!("::{name}");
-    let matches = |test: &&String| test.as_str() == name || test.ends_with(&suffix);
-    let found: Vec<&String> = listed.iter().filter(matches).collect();
+    let found: Vec<&String> = listed.iter().filter(|test| names(test, name)).collect();
     if found.is_empty() {
         return Outcome::Unmet(format!("no test is named `{name}`"));
     }
@@ -91,6 +137,26 @@ pub fn test_outcome(name: &str, listed: &[String], ignored: &[String]) -> Outcom
         return Outcome::Unmet(format!("the test `{name}` is ignored, so it never ran"));
     }
     Outcome::Met
+}
+
+/// Whether a `file:` (`wanted` true) or `no file:` criterion for `path`
+/// holds, given whether the path exists after the change.
+pub fn file_outcome(path: &str, wanted: bool, exists: bool) -> Outcome {
+    match (wanted, exists) {
+        (true, true) | (false, false) => Outcome::Met,
+        (true, false) => Outcome::Unmet(format!("`{path}` does not exist after the change")),
+        (false, true) => Outcome::Unmet(format!("`{path}` still exists after the change")),
+    }
+}
+
+/// Whether a `pub:` criterion holds, given the file's public items after the
+/// change (`None` when the file does not exist).
+pub fn pub_outcome(file: &str, item: &str, items: Option<&[String]>) -> Outcome {
+    match items {
+        None => Outcome::Unmet(format!("`{file}` does not exist after the change")),
+        Some(items) if items.iter().any(|path| names(path, item)) => Outcome::Met,
+        Some(_) => Outcome::Unmet(format!("`{file}` declares no public item `{item}`")),
+    }
 }
 
 /// Every one of `criteria` unchecked for `reason`.
@@ -153,7 +219,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_whole_test_form_is_checkable() {
+    fn only_whole_forms_are_checkable() {
         let cases: &[(&str, Option<Checkable>)] = &[
             ("test: tests::adds", Some(test("tests::adds"))),
             ("  test:adds  ", Some(test("adds"))),
@@ -165,6 +231,35 @@ mod tests {
             ("the test adds passes", None),
             ("parse returns Err on empty input", None),
             ("tests: adds", None),
+            (
+                "file: src/new.rs",
+                Some(Checkable::File("src/new.rs".into())),
+            ),
+            (
+                "no file: src/old.rs",
+                Some(Checkable::NoFile("src/old.rs".into())),
+            ),
+            ("file: two words.rs", None),
+            ("no file:", None),
+            (
+                "pub: src/lib.rs::parse",
+                Some(Checkable::Pub {
+                    file: "src/lib.rs".into(),
+                    item: "parse".into(),
+                }),
+            ),
+            (
+                "pub: src/parse.rs::Parser::new",
+                Some(Checkable::Pub {
+                    file: "src/parse.rs".into(),
+                    item: "Parser::new".into(),
+                }),
+            ),
+            ("pub: src/lib.rs", None),
+            ("pub: src/lib.rs::", None),
+            ("pub: src/lib.rs:::parse", None),
+            ("pub: README.md::parse", None),
+            ("pub: src/lib.rs::parse returns Err", None),
         ];
         for (criterion, expected) in cases {
             assert_eq!(&parse(criterion), expected, "{criterion:?}");
@@ -246,6 +341,40 @@ mod tests {
         assert_eq!(
             test_outcome("slow_adds", &listed, &ignored),
             Outcome::Unmet("the test `slow_adds` is ignored, so it never ran".into())
+        );
+    }
+
+    #[test]
+    fn a_file_criterion_holds_only_when_existence_matches() {
+        assert_eq!(file_outcome("src/new.rs", true, true), Outcome::Met);
+        assert_eq!(file_outcome("src/old.rs", false, false), Outcome::Met);
+        assert_eq!(
+            file_outcome("src/new.rs", true, false),
+            Outcome::Unmet("`src/new.rs` does not exist after the change".into())
+        );
+        assert_eq!(
+            file_outcome("src/old.rs", false, true),
+            Outcome::Unmet("`src/old.rs` still exists after the change".into())
+        );
+    }
+
+    #[test]
+    fn a_pub_criterion_needs_a_public_item_by_path_or_path_suffix() {
+        let items = vec!["parse".to_owned(), "inner::Parser::new".to_owned()];
+        for item in ["parse", "Parser::new", "inner::Parser::new", "new"] {
+            assert_eq!(
+                pub_outcome("src/lib.rs", item, Some(&items)),
+                Outcome::Met,
+                "{item}"
+            );
+        }
+        assert_eq!(
+            pub_outcome("src/lib.rs", "arse", Some(&items)),
+            Outcome::Unmet("`src/lib.rs` declares no public item `arse`".into())
+        );
+        assert_eq!(
+            pub_outcome("src/gone.rs", "parse", None),
+            Outcome::Unmet("`src/gone.rs` does not exist after the change".into())
         );
     }
 
