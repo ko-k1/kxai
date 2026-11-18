@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-035 A third recorded real-model run answers the deferred questions (approved 2026-11-18)
+### I-035 A third recorded real-model run answers the deferred questions (closed 2026-11-19 on its exit criteria; the user declined the paid run for now)
 
 #### T-167: I-035 S1 — the benchmark scorecard counts I-034's decisions
 - **Status**: ✅ done | **Priority**: medium | **Area**: application (benchmark)
