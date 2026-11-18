@@ -371,6 +371,10 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Budget warning for workers**: a delegated task's worker that has spent 80 % of its attempt's token
+  budget is told once, with its next model turn, what it spent and to write its change now; the daemon
+  logs `budget warning sent`
+  ([design](docs/core/adaptive-orchestration.md#re-evaluation-from-progress-and-budget-design)).
 - **Retries stop when nothing changes**: when a delegated task's last two attempts fail the same checks
   with the same messages on the same model, the system stops retrying instead of spending the rest of
   its retries; the task ends `RetryExhausted`, the daemon logs `retries stopped: no progress`,

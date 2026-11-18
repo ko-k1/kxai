@@ -1141,9 +1141,16 @@ What a run works on:
   `Retries stopped by the system: …`. An `escalate` chain changes the
   model, so it is used up first. A hard check's failure is fatal and was
   never retried, so only soft failures (tests, review, criteria) reach it.
+  A fourth is budget (I-034 S3): once a worker's attempt has spent 80 %
+  of its token budget (`BUDGET_WARNING_PERCENT`, counted after each round
+  of tool results), its next model turn gets one message saying what it
+  spent of the budget and to write its change now; the daemon logs
+  `budget warning sent`. The budget is the one the tool loop enforces, so
+  a resumed attempt counts against what it has left. Whether a model acts
+  on it is not measured offline.
   Not covered: escalation to Full Orchestrated, splitting a Single task,
-  widening targets, triggers from budget, and more than one re-plan per
-  task.
+  widening targets, refusing a retry the budget cannot cover, and more
+  than one re-plan per task.
 - **Independent review (AO7a)** — after every validation check accepted a
   high-risk change, or an elevated-risk change whose brief states
   acceptance criteria (I-011; `reviewer::reviews`), `ReviewingPipeline` asks the task profile's model, in a
@@ -1494,7 +1501,7 @@ Build slices, each with its own acceptance:
 
 ## Re-evaluation from progress and budget (design)
 
-**Accepted by the user 2026-11-18 (I-034 S1), with the recommended decisions; P built by S2 ([What exists today](#what-exists-today)); S3 (B1) and S4 (B2) pending.**
+**Accepted by the user 2026-11-18 (I-034 S1), with the recommended decisions; P built by S2 and B1 by S3 ([What exists today](#what-exists-today)); S4 (B2) pending.**
 The aim is the [runtime adaptation](#runtime-adaptation) rule that the
 mode, and how a task spends what is left, is re-evaluated "as progress
 … changes it". Today a task changes course on two triggers only (AO6c's
