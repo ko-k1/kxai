@@ -26,7 +26,15 @@ None.
 
 ## Completed
 
-### I-032 The system checks the acceptance criteria it can (approved 2026-11-18)
+### I-032 The system checks the acceptance criteria it can (closed 2026-11-18, feedback: "accept" after S1, closed on its exit criteria)
+
+#### T-158: I-032 S4 — the independent review leaves system-checked criteria out
+- **Status**: ✅ done | **Priority**: medium | **Area**: application
+- **Desc**: `reviewer::checks_for` numbers only the criteria `koteli_core::criteria::parse` does not recognize, then the specialist checks; `reviewer::reviews` reviews an elevated-risk change only when it states such a prose criterion. A high-risk change is still reviewed on its specialist checks ([design](../docs/core/adaptive-orchestration.md#recommended-shape-option-b)).
+- **Acceptance passed** (2026-11-18):
+  - Seen failing first: the elevated-risk rule counting every criterion failed `an_elevated_risk_change_whose_criteria_the_system_checks_is_not_reviewed` (a `Review` check was recorded); the review listing every criterion failed `the_review_numbers_only_the_criteria_the_system_does_not_check` and `a_high_risk_change_whose_criteria_the_system_checks_is_reviewed_on_specialist_checks` (the question named the `test:` criterion).
+  - `cargo test -p koteli-application --lib reviewer`: 21 passed, 0 failed. Full gate: 12 steps passed; the doc and agent-file checks rerun after the closing tracker edits also pass.
+  - Not seen live (UNVERIFIED): the live-check stub edits only `.rs` and `.md` targets, so it cannot make an elevated-risk (CI or build file) change, and it logs no reviewer prompt; the acceptance asked for tests and the gate only.
 
 #### T-157: I-032 S3 — the system checks `file:`, `no file:`, and `pub:` acceptance criteria
 - **Status**: ✅ done | **Priority**: medium | **Area**: core/infrastructure/application

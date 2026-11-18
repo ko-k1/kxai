@@ -371,6 +371,10 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **The independent review leaves system-checked criteria out**: a criterion the `Criteria` check
+  decides is no longer sent to the reviewer model, and an elevated-risk change whose criteria are all
+  system-checked is not reviewed (no model call). A high-risk change is still reviewed on its
+  specialist checks.
 - **The system checks `file:`, `no file:`, and `pub:` acceptance criteria**: `file: <path>` and
   `no file: <path>` hold when the path exists, or not, after the change; `pub: <file>::<item>` when
   that Rust file declares the public item. They are decided in the validated checkout, without
