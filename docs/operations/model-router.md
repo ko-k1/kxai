@@ -93,9 +93,10 @@ escalation savings (ROI of cheap-first).
 
 **Current.** `koteli_core::task_complexity::score` gives each attempt's plan a
 score from 0.00 to 1.00, computed when the factory compiles the plan from
-what is known before the change exists. Each factor is normalized to 0..1
-and weighted; the weights sum to 0.95 until the designed lines-changed
-factor (0.05) is built ([design](#measuring-the-missing-factors-design)):
+what is known before the change exists, and for a retry from what its
+rejected attempt changed. Each factor is normalized to 0..1 and weighted;
+the weights sum to 1.00
+([design](#measuring-the-missing-factors-design)):
 
 | Factor | Weight | Measure |
 |---|---|---|
@@ -108,6 +109,15 @@ factor (0.05) is built ([design](#measuring-the-missing-factors-design)):
 | new work | 0.05 | the kind is not `fix`, `test`, `docs`, or `review` |
 | public API | 0.125 | files outside a target's library package that name it (`CodeGraphService::other_package_dependents`; a directory target or `.` stands for its indexed files; a target outside every library counts none) ÷ 5, capped |
 | coverage gap | 0.075 | Rust target files that define a function, hold no test code of their own, and none of whose functions test code calls by name (`CodeGraphService::untested_targets`; a directory target or `.` stands for its indexed files) ÷ 4, capped |
+| lines changed | 0.05 | retries only: lines added plus removed by the last rejected attempt, compared per file as a multiset of lines ÷ 400, capped |
+| public API break | the rest of public API's 0.125 | retries only: the last rejected attempt removed a `pub` non-test item of a Rust file, or changed its signature (its text up to `{`, `=`, or `;`) |
+
+When validation rejects a change, the workflow driver hands each written
+file's content before and after to `koteli_core::rejected_change::RejectedChanges`;
+the plan log measures it (`rejected change measured for the retry` in the
+daemon log) and keeps the measure in memory for the task's next plan, so
+`task status` on a retry shows, for example, `lines changed 250 (+0.03)`
+(I-031 S5).
 
 The tier follows the thresholds above: below 0.30 `fast`, below 0.60
 `balanced`, else `powerful`. The plan log keeps the score with the plan, and
@@ -135,9 +145,12 @@ tier, and `escalate` chains start from whichever profile the task started on
 The daemon logs `task model routed` with the tier, and the model that ran is
 in the task's usage.
 
-Limits: the design's lines-changed factor is not measured yet, nor a
-public-API break by a rejected change; dependents, public API, and coverage
-gap come from the index as it stands, so an index not built yet counts
+Limits: lines changed and a public API break are measured only from a
+change validation rejected (not one refused for stale reads or by a human),
+and a daemon restart forgets them; a public item's signature is its text,
+so a struct's fields or an item reached only through a private module are
+not compared; dependents, public API, and coverage gap come from the index
+as it stands, so an index not built yet counts
 none; the coverage gap matches calls by name, so a common name any test
 calls counts as covered; non-Rust dependents are not counted; the first
 attempt's coupling question runs before the score exists; there is no
@@ -147,9 +160,9 @@ design for the missing factors is
 
 ## Measuring the missing factors (design)
 
-**Design, I-031 S1 (2026-11-18); partly built:** the weights, the public
-API factor (S2), the coverage gap factor (S3), and the gate at 0.80 (S4)
-are [current](#what-exists-today); the retry's measures are not. How the score could measure
+**Design, I-031 S1 (2026-11-18); built** by S2–S5: the weights, the public
+API and coverage gap factors, the gate at 0.80, and the retry's lines
+changed and public API break are [current](#what-exists-today). How the score could measure
 the four factors [complexity scoring](#complexity-scoring) names but the
 code does not, and the design's "above 0.8, Powerful plus human review".
 The score stays deterministic: no model call decides a factor.

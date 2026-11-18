@@ -14,6 +14,7 @@ pub mod message;
 pub mod model;
 pub mod re_evaluation;
 pub mod reference_coupling;
+pub mod rejected_change;
 pub mod repository;
 pub mod review;
 pub mod runtime;

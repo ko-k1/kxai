@@ -472,12 +472,14 @@ pub async fn bootstrap_daemon_runtime(
         },
     );
     // WHY after the factory: the completion gate reads each task's score
-    // from the plan log the factory keeps.
+    // from the plan log the factory keeps, and a rejected change is
+    // measured into it for the retry's score.
     let workflow: Arc<dyn WorkflowDriver> = Arc::new(
         TransactionalWorkflowDriver::new(repository.clone(), validation)
             .with_gate(Arc::new(approvals.clone()))
             .with_staging(staging)
-            .with_scores(Arc::new(behaviors.plans())),
+            .with_scores(Arc::new(behaviors.plans()))
+            .with_rejections(Arc::new(behaviors.plans())),
     );
     reviewing.install(behaviors.clone(), behaviors.reviews(), behaviors.disputes());
     let workspaces = WorkspaceService::new(repository).with_audit(event_bus.clone());

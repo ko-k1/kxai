@@ -5,8 +5,8 @@
 //! weighted factors known before the change exists — how much the task may
 //! change, what depends on it, how its targets couple, what its risk
 //! factors put at stake, how many areas it spans, whether it is new work,
-//! how many files of other packages use it, and how many of its targets no
-//! test covers. No model is involved, so the same task and structure always get
+//! how many files of other packages use it, how many of its targets no
+//! test covers, and, for a retry, what the rejected attempt changed. No model is involved, so the same task and structure always get
 //! the same score.
 
 use std::collections::BTreeSet;
@@ -57,6 +57,11 @@ pub struct ComplexityInputs {
     pub public_api: usize,
     /// Target files no test covers.
     pub untested: usize,
+    /// Lines added plus removed by the task's last rejected attempt; 0 on a
+    /// first attempt.
+    pub lines_changed: usize,
+    /// `Public` items the last rejected attempt removed or re-signed.
+    pub public_api_break: usize,
 }
 
 /// What one factor measured and what it added.
@@ -121,6 +126,9 @@ const FULL_EXTRA_AREAS: usize = 3;
 const FULL_PUBLIC_API: usize = 5;
 /// Untested target files at which the coverage gap factor is full.
 const FULL_UNTESTED: usize = 4;
+/// Lines a rejected attempt changed at which the lines changed factor is
+/// full.
+const FULL_LINES_CHANGED: usize = 400;
 /// Kinds that change what exists rather than add to it.
 const MAINTENANCE_KINDS: &[&str] = &["docs", "fix", "review", "test"];
 
@@ -128,8 +136,10 @@ const MAINTENANCE_KINDS: &[&str] = &["docs", "fix", "review", "test"];
 ///
 /// Weights, in thousandths: files 175, dependents 150, coupling 100,
 /// security 125, persisted or build 75, cross-area 75, new work 50, public
-/// API 125, coverage gap 75. They sum to 950; the design's lines changed
-/// (50) brings them to 1000, so a task at every cap would score 1.00
+/// API 125, coverage gap 75, lines changed 50. They sum to 1000, so a task
+/// at every cap scores 1.00. Lines changed and a public API break (the rest
+/// of the public API weight) measure the task's last rejected attempt, so
+/// only a retry has them
 /// ([design](../../../docs/operations/model-router.md#measuring-the-missing-factors-design)).
 pub fn score(task: &Task, inputs: &ComplexityInputs) -> Complexity {
     let targets: Vec<String> = task
@@ -158,6 +168,14 @@ pub fn score(task: &Task, inputs: &ComplexityInputs) -> Complexity {
     let new_work = !MAINTENANCE_KINDS.contains(&task.kind.as_str());
 
     let files = if broad { FULL_FILES } else { targets.len() };
+    let public_api = share(125, inputs.public_api, FULL_PUBLIC_API);
+    // WHY the remainder: a removed or re-signed public item puts the whole
+    // public API at stake, however few files name it today.
+    let public_api_break = if inputs.public_api_break > 0 {
+        125 - public_api
+    } else {
+        0
+    };
     let candidates = [
         ("files", targets.len(), share(175, files, FULL_FILES)),
         (
@@ -182,15 +200,21 @@ pub fn score(task: &Task, inputs: &ComplexityInputs) -> Complexity {
             share(75, areas.saturating_sub(1), FULL_EXTRA_AREAS),
         ),
         ("new work", usize::from(new_work), flag(50, new_work)),
-        (
-            "public API",
-            inputs.public_api,
-            share(125, inputs.public_api, FULL_PUBLIC_API),
-        ),
+        ("public API", inputs.public_api, public_api),
         (
             "coverage gap",
             inputs.untested,
             share(75, inputs.untested, FULL_UNTESTED),
+        ),
+        (
+            "lines changed",
+            inputs.lines_changed,
+            share(50, inputs.lines_changed, FULL_LINES_CHANGED),
+        ),
+        (
+            "public API break",
+            inputs.public_api_break,
+            public_api_break,
         ),
     ];
     let factors: Vec<ComplexityFactor> = candidates
@@ -290,6 +314,20 @@ mod tests {
             coupled_pairs,
             public_api: 0,
             untested: 0,
+            lines_changed: 0,
+            public_api_break: 0,
+        }
+    }
+
+    fn after_rejection(
+        inputs: ComplexityInputs,
+        lines_changed: usize,
+        public_api_break: usize,
+    ) -> ComplexityInputs {
+        ComplexityInputs {
+            lines_changed,
+            public_api_break,
+            ..inputs
         }
     }
 
@@ -418,6 +456,65 @@ mod tests {
     }
 
     #[test]
+    fn a_rejected_300_line_change_raises_the_design_examples_retry() {
+        // The design's worked example: its retry after a rejected 300-line
+        // change.
+        let targets = ["crates/core/src/a.rs", "crates/core/src/b.rs"];
+        let complexity = score(
+            &task("implement", &targets),
+            &after_rejection(with_untested(with_public_api(inputs(6, 1), 3), 2), 300, 0),
+        );
+
+        assert_eq!(complexity.thousandths, 43 + 90 + 20 + 50 + 75 + 37 + 37);
+        assert_eq!(complexity.score(), "0.35");
+        assert_eq!(
+            complexity
+                .factors
+                .last()
+                .map(ToString::to_string)
+                .as_deref(),
+            Some("lines changed 300 (+0.03)")
+        );
+    }
+
+    #[test]
+    fn a_public_api_break_fills_the_public_api_weight() {
+        let targets = ["crates/core/src/a.rs"];
+        let used = score(
+            &task("fix", &targets),
+            &after_rejection(with_public_api(inputs(0, 0), 3), 0, 1),
+        );
+        // 3 files of other packages give 75 of 125; the break adds the rest.
+        assert_eq!(
+            used.factors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            vec![
+                "files 1 (+0.02)",
+                "public API 3 (+0.07)",
+                "public API break 1 (+0.05)"
+            ]
+        );
+        assert_eq!(used.thousandths, 21 + 75 + 50);
+
+        let unused = score(&task("fix", &targets), &after_rejection(inputs(0, 0), 0, 2));
+        assert_eq!(
+            unused.factors.last().map(ToString::to_string).as_deref(),
+            Some("public API break 2 (+0.12)")
+        );
+    }
+
+    #[test]
+    fn a_first_attempt_has_no_retry_factors() {
+        let complexity = score(&task("implement", &["src/a.rs"]), &inputs(0, 0));
+
+        let names = names(&complexity);
+        assert!(!names.contains(&"lines changed"), "{names:?}");
+        assert!(!names.contains(&"public API break"), "{names:?}");
+    }
+
+    #[test]
     fn tested_targets_add_no_coverage_gap() {
         let complexity = score(&task("implement", &["src/a.rs"]), &inputs(0, 0));
 
@@ -461,10 +558,18 @@ mod tests {
         let targets: Vec<&str> = targets.iter().map(String::as_str).collect();
         let complexity = score(
             &task("implement", &targets),
-            &with_untested(with_public_api(inputs(99, 99), 99), 99),
+            &after_rejection(
+                with_untested(with_public_api(inputs(99, 99), 99), 99),
+                9999,
+                99,
+            ),
         );
 
-        assert_eq!(complexity.thousandths, 175 + 150 + 100 + 75 + 50 + 125 + 75);
+        // A break adds nothing once other packages fill the public API.
+        assert_eq!(
+            complexity.thousandths,
+            175 + 150 + 100 + 75 + 50 + 125 + 75 + 50
+        );
     }
 
     #[test]
