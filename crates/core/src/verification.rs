@@ -21,6 +21,12 @@ pub enum VerificationState {
     Failed,
     /// No check ran.
     Unverified,
+    /// Nothing failed, but a check ran out of time and gave no verdict.
+    ///
+    /// WHY above `Unverified` and below `Partial`: a check that tried and
+    /// could not tell says less than one knowingly not run, but more than
+    /// no check at all (I-033 design, decision 3).
+    Unknown,
     /// Nothing failed, but some checks were skipped.
     Partial,
     /// Every check ran and passed.
@@ -32,6 +38,7 @@ impl fmt::Display for VerificationState {
         f.write_str(match self {
             Self::Failed => "FAILED",
             Self::Unverified => "UNVERIFIED",
+            Self::Unknown => "UNKNOWN",
             Self::Partial => "PARTIAL",
             Self::Verified => "VERIFIED",
         })
@@ -81,7 +88,9 @@ fn distinct<'a>(names: impl Iterator<Item = &'a String>) -> Vec<String> {
     seen
 }
 
-/// The verification state `checks` earn.
+/// The verification state `checks` earn: `FAILED` if one failed, else
+/// `UNKNOWN` if a skipped one ran out of time, else `PARTIAL` if one was
+/// skipped, else `VERIFIED`; `UNVERIFIED` when there are none.
 ///
 /// A passed [`GATE_CHECK`] is a human's decision, not evidence, so it is
 /// ignored: an approved change keeps the state its checks earned. A refused
@@ -113,6 +122,14 @@ pub fn assess(checks: &[ValidationResult]) -> Verification {
         VerificationState::Unverified
     } else if !failed.is_empty() {
         VerificationState::Failed
+    } else if checks
+        .iter()
+        .any(|check| check.status == ValidationStatus::Skipped && check.timed_out())
+    {
+        // WHY only a timed-out run: it is the one skip the runtime records
+        // as "tried, no verdict"; a check turned off or unavailable was
+        // knowingly not run, which is `PARTIAL`.
+        VerificationState::Unknown
     } else if !skipped.is_empty() {
         VerificationState::Partial
     } else {
@@ -165,6 +182,55 @@ mod tests {
                 .collect();
             assert_eq!(assess(&checks).state, *expected, "{checks:?}");
         }
+    }
+
+    fn timed_out(name: &str) -> ValidationResult {
+        ValidationResult::skipped(name, false, "did not finish within 300s; not a verdict")
+            .with_run(crate::validation::CheckRun::new(
+                std::time::Duration::from_secs(300),
+                true,
+            ))
+    }
+
+    #[test]
+    fn a_check_that_ran_out_of_time_makes_the_state_unknown() {
+        let passed = check("TypeCheck", ValidationStatus::Passed);
+        let skipped = check("Lint", ValidationStatus::Skipped);
+        let unknown = assess(&[passed.clone(), timed_out("Tests")]);
+        assert_eq!(unknown.state, VerificationState::Unknown);
+        assert_eq!(unknown.state.to_string(), "UNKNOWN");
+        assert_eq!(unknown.skipped, ["Tests"]);
+        assert_eq!(
+            assess(&[skipped.clone(), timed_out("Tests")]).state,
+            VerificationState::Unknown,
+            "a timeout says less than a check knowingly not run"
+        );
+        assert_eq!(
+            assess(&[
+                timed_out("Tests"),
+                check("TypeCheck", ValidationStatus::Failed)
+            ])
+            .state,
+            VerificationState::Failed
+        );
+        assert_eq!(
+            assess(&[passed, skipped]).state,
+            VerificationState::Partial,
+            "a skip without a timed-out run stays partial"
+        );
+    }
+
+    #[test]
+    fn the_states_order_weakest_first() {
+        use VerificationState::*;
+        assert!(
+            Failed < Unverified && Unverified < Unknown && Unknown < Partial && Partial < Verified
+        );
+        let parts = [
+            assess(&[timed_out("Tests")]),
+            assess(&[check("Lint", ValidationStatus::Skipped)]),
+        ];
+        assert_eq!(Verification::weakest(&parts).state, Unknown);
     }
 
     #[test]

@@ -1047,18 +1047,19 @@ What a run works on:
 - **Verification state (AO6a)** — `koteli_core::verification::assess`
   derives a task's state from its recorded checks alone: none →
   `UNVERIFIED`, any failed → `FAILED`, all passed → `VERIFIED`, none failed
-  but some skipped → `PARTIAL`; a task with sub-tasks takes the weakest of
+  but a skipped one whose run timed out (a check that gave no verdict) →
+  `UNKNOWN` (I-033 S2), else some skipped → `PARTIAL`; a task with sub-tasks takes the weakest of
   every current descendant's and, unless its sub-tasks took all its
   targets (a coordinator's steps do) and none of them staged its change,
   its own, which the report's
   `Checks` line then lists under the task's targets
-  (`FAILED` < `UNVERIFIED` < `PARTIAL` < `VERIFIED`). The runtime logs
+  (`FAILED` < `UNVERIFIED` < `UNKNOWN` < `PARTIAL` < `VERIFIED`). The runtime logs
   `task verification` per validated attempt, and the delegation report
   puts the state in a merged headline and a `Verification (by the
   system):` line naming failed and skipped checks. A high-risk task that
   merged below `VERIFIED` gets a warning, and the report says which
   acceptance criteria the system checked and which it did not. Not
-  covered: `UNKNOWN`, `CONFLICT`, `STALE`, clients showing the state, and
+  covered: `CONFLICT`, `STALE`, clients showing the state, and
   re-evaluating the mode.
 - **System-checked criteria (AO6, I-032 S2)** — a criterion whose whole
   text is `test: <name>` is checked by the system at every risk level

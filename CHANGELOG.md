@@ -371,6 +371,11 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **`UNKNOWN` verification state**: a task whose checks failed nothing but one ran out of its time
+  limit ("not a verdict on the change") is now `UNKNOWN` instead of `PARTIAL`, in `task status`,
+  `task list`, the clients, and the delegation report. The order is `FAILED` < `UNVERIFIED` <
+  `UNKNOWN` < `PARTIAL` < `VERIFIED`; the completion gate still asks below `VERIFIED`
+  ([design](docs/semantic/verification-model.md#deriving-stale-conflict-and-unknown-design)).
 - **The independent review leaves system-checked criteria out**: a criterion the `Criteria` check
   decides is no longer sent to the reviewer model, and an elevated-risk change whose criteria are all
   system-checked is not reviewed (no model call). A high-risk change is still reviewed on its

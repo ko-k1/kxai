@@ -2152,6 +2152,11 @@ mod tests {
             "{tests:?}"
         );
         assert!(report.accepted(), "a timeout must not send the agent back");
+        assert_eq!(
+            koteli_core::verification::assess(&report.results).state,
+            koteli_core::verification::VerificationState::Unknown,
+            "a check that gave no verdict leaves the change unknown, not partial"
+        );
     }
 
     #[tokio::test]

@@ -70,7 +70,8 @@ Verification is an evidence operation, not an opinion vote.
 Deterministic verification of code changes is current: the
 [validation pipeline](../core/workflow.md) builds, lints, and tests a
 proposal before it can merge, and `koteli_core::verification` derives
-`VERIFIED`, `PARTIAL`, `UNVERIFIED`, or `FAILED` for each task from the
+`VERIFIED`, `PARTIAL`, `UNKNOWN` (a check ran out of time and gave no
+verdict), `UNVERIFIED`, or `FAILED` for each task from the
 checks the runtime recorded ([adaptive orchestration](../core/adaptive-orchestration.md#what-exists-today)).
 A high-risk change below `VERIFIED`, or one whose task scores 0.80 or more
 ([model router](../operations/model-router.md#above-080)), merges only when
@@ -79,11 +80,12 @@ raises the state. A model's independent review of a high-risk change is
 recorded the same way: it can fail a change only through an `unmet`
 criterion that quotes a line of the change, and never raises the state.
 There is no prover/falsifier arrangement and no verification state for
-claims; `UNKNOWN`, `CONFLICT`, and `STALE` are not derived.
+claims; `CONFLICT` and `STALE` are not derived yet
+([design](#deriving-stale-conflict-and-unknown-design)).
 
 ## Deriving STALE, CONFLICT, and UNKNOWN (design)
 
-**Accepted by the user 2026-11-18 (I-033 S1), with the four recommended decisions; not built yet.**
+**Accepted by the user 2026-11-18 (I-033 S1), with the four recommended decisions; `UNKNOWN` and the order built by I-033 S2.**
 The aim is a task state that stops saying `VERIFIED` once the evidence
 behind it no longer holds. The system derives three more of the
 [result states](#result-states) from facts it already records, or could
