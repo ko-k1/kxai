@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-035
-- **Status**: proposed
+- **Status**: approved (by the user 2026-11-18: "Approve")
 - **Outcome**: a third recorded real-model run of the orchestration benchmark, on a model and provider whose limits let retries finish, answers from evidence the questions the last three Initiatives deferred, and the decisions waiting on them are settled or re-deferred with numbers.
 - **Why now**: no Design or Not Yet Documented gap is actionable (skipped candidates below), so the work comes from the Partial class; the user chose this one on 2026-11-18. It enables the most: five open questions wait on it. (1) Whether a real worker writes its change after I-034's budget warning (I-034 S3). (2) How often real retries repeat a failure, which decides whether I-034's no-progress stop matters (S2). (3) AO8's re-plan numbers. (4) S6's evidence of long chains of coupled steps. (5) Whether provider failures still hide the rest: the last run lost 34 of 71 attempts to the provider and recorded "a model and provider whose rate limit lets retries finish" as what would answer it ([recorded run 2026-11-17](../docs/core/adaptive-orchestration.md#recorded-run-2026-11-17-task-set-2)).
 - **Source gaps**: [Evaluation (AO8)](gaps.md#adaptive-orchestration) (Partial). Owning page: [adaptive orchestration](../docs/core/adaptive-orchestration.md#real-model-benchmark-design) (the real-model benchmark design, accepted 2026-11-13, and the recorded runs). Code: `orchestration_benchmark_live` (`crates/application/src/daemon/chat/coding_task/benchmark/live.rs`), the scorecard's `Signals` (`benchmark.rs`).
