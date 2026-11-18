@@ -195,6 +195,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         let Proposed {
             changes,
             reads,
+            bases,
             coordinated,
         } = proposed;
         // WHY first, before any read or build: a worker that wrote nothing
@@ -207,7 +208,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
                 raised_risk: None,
             });
         }
-        let workspace = WorkspaceView::try_new(changes).map_err(SystemError::Repository)?;
+        let mut workspace = WorkspaceView::try_new(changes).map_err(SystemError::Repository)?;
         enforce_task_scope(task, workspace.changes(), agent_id).map_err(SystemError::Repository)?;
         let reassessed = with_changed_risk(task, workspace.changes());
         let raised_risk = reassessed.as_ref().map(|task| task.brief.risk.clone());
@@ -217,18 +218,50 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         let stale = Stale::find(self.repo.as_ref(), &reads, workspace.changes())
             .await
             .map_err(SystemError::Repository)?;
+        let mut rebased = None;
+        let mut merged_changes = Vec::new();
         if !stale.is_empty() {
-            return Ok(WorkflowResult::ValidationFailed {
-                results: stale.results(),
-                is_fatal: false,
-                raised_risk,
-            });
+            // WHY only when every read still holds: a read that moved on
+            // means the change may rest on what is gone, which no text
+            // merge can tell; the retry continues from its checkpoint.
+            let merged = if stale.reads.is_empty() {
+                rebase(
+                    self.repo.as_ref(),
+                    workspace.changes(),
+                    &bases,
+                    &stale.writes,
+                )
+                .await
+                .map_err(SystemError::Repository)?
+            } else {
+                None
+            };
+            let Some((changes, check)) = merged else {
+                return Ok(WorkflowResult::ValidationFailed {
+                    results: stale.results(),
+                    is_fatal: false,
+                    raised_risk,
+                });
+            };
+            tracing::info!(task = %task.id, files = ?stale.writes, "change merged onto newer versions of its files");
+            merged_changes = changes
+                .iter()
+                .filter(|change| stale.writes.contains(&change.path))
+                .cloned()
+                .collect();
+            workspace = WorkspaceView::try_new(changes).map_err(SystemError::Repository)?;
+            rebased = Some(check);
         }
-        let report = self.validation.validate(&workspace, task, waits).await?;
+        let mut report = self.validation.validate(&workspace, task, waits).await?;
         if !report.hashes_match(&workspace) {
             return Err(SystemError::Internal(
                 "validated workspace hashes do not match the proposed commit bytes".into(),
             ));
+        }
+        // WHY first: the merge happened before every check that follows,
+        // and they ran on the merged bytes.
+        if let Some(check) = rebased {
+            report.results.insert(0, check);
         }
         if !report.accepted() {
             self.report_rejection(task, workspace.changes()).await;
@@ -396,6 +429,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         Ok(WorkflowResult::Committed {
             commit: commit_id,
             checks,
+            rebased: merged_changes,
         })
     }
 
@@ -411,7 +445,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
     }
 }
 
-pub use koteli_core::workflow::{READS_CHECK, WRITES_CHECK};
+pub use koteli_core::workflow::{READS_CHECK, REBASED_CHECK, WRITES_CHECK};
 
 /// At most this many stale paths are named in the check's message.
 const STALE_PATHS_SHOWN: usize = 10;
@@ -449,6 +483,65 @@ impl Stale {
         }
         results
     }
+}
+
+/// `changes` with each `stale` file merged onto what `repo` holds now, and
+/// the passed [`REBASED_CHECK`] naming them; `None` when any of them cannot
+/// be merged: not a modification, no base kept (or not the one its
+/// `old_hash` names), gone now, not UTF-8, or edited by both on one region
+/// ([`koteli_core::merge::merge3`]).
+///
+/// WHY each merged change is based on the current version: the commit then
+/// refuses it if the file moves again before it lands (I-036 R2).
+async fn rebase(
+    repo: &dyn Repository,
+    changes: &[FileChange],
+    bases: &std::collections::BTreeMap<String, Vec<u8>>,
+    stale: &[String],
+) -> Result<Option<(Vec<FileChange>, ValidationResult)>, RepoError> {
+    let mut merged = changes.to_vec();
+    for change in merged
+        .iter_mut()
+        .filter(|change| stale.contains(&change.path))
+    {
+        let Some(base) = bases.get(&change.path) else {
+            return Ok(None);
+        };
+        if change.change_type != ChangeType::Modify
+            || change.old_hash.as_deref() != Some(content_hash(base).as_str())
+        {
+            return Ok(None);
+        }
+        let theirs = match repo.read_file(std::path::Path::new(&change.path)).await {
+            Ok(theirs) => theirs,
+            Err(RepoError::FileNotFound(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let (Ok(base), Ok(ours), Ok(current)) = (
+            std::str::from_utf8(base),
+            std::str::from_utf8(&change.new_content),
+            std::str::from_utf8(&theirs),
+        ) else {
+            return Ok(None);
+        };
+        let Some(text) = koteli_core::merge::merge3(base, ours, current) else {
+            return Ok(None);
+        };
+        change.old_hash = Some(content_hash(&theirs));
+        change.new_content = text.into_bytes();
+    }
+    let check = ValidationResult {
+        check_name: REBASED_CHECK.into(),
+        status: ValidationStatus::Passed,
+        is_hard: false,
+        message: Some(format!(
+            "merged onto the newer versions made meanwhile by someone else: {}; every check \
+             that follows ran on the merged files",
+            named_paths(stale)
+        )),
+        run: None,
+    };
+    Ok(Some((merged, check)))
 }
 
 /// The paths of `changes` whose file in `repo` no longer holds the version
@@ -1746,6 +1839,7 @@ mod tests {
                     hash: content_hash(content),
                 })
                 .collect(),
+            bases: Default::default(),
             coordinated: false,
         }
     }
@@ -2020,5 +2114,149 @@ mod tests {
         assert_eq!(failed.len(), 1, "{failed:?}");
         assert_eq!(failed[0].0, super::WRITES_CHECK);
         assert!(failed[0].1.as_deref().unwrap().contains("src/lib.rs"));
+    }
+
+    const BASE: &[u8] = b"fn a() {\n    1\n}\n\nfn b() {\n    2\n}\n";
+    const OURS: &[u8] = b"fn a() {\n    10\n}\n\nfn b() {\n    2\n}\n";
+    const THEIRS: &[u8] = b"fn a() {\n    1\n}\n\nfn b() {\n    20\n}\n";
+    const MERGED: &[u8] = b"fn a() {\n    10\n}\n\nfn b() {\n    20\n}\n";
+
+    /// A change of `src/lib.rs` from [`BASE`] to `ours`, with `base` kept
+    /// as its version when given, while the project holds `theirs`.
+    async fn merge_fixture(
+        theirs: &'static [u8],
+        during: Option<(&'static str, &'static [u8])>,
+    ) -> (
+        Arc<InMemoryRepository>,
+        Arc<ConcurrentWriteValidation>,
+        TransactionalWorkflowDriver,
+    ) {
+        let (repo, validation, driver) = reads_fixture(during).await;
+        repo.write_file(Path::new("src/lib.rs"), theirs)
+            .await
+            .unwrap();
+        (repo, validation, driver)
+    }
+
+    fn changing(ours: &[u8], base: Option<&[u8]>) -> super::Proposed {
+        super::Proposed {
+            changes: modify_lib(BASE, ours),
+            bases: base
+                .map(|base| [("src/lib.rs".to_owned(), base.to_vec())].into())
+                .unwrap_or_default(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_written_file_moved_on_elsewhere_is_merged_checked_again_and_committed() {
+        let (repo, validation, driver) = merge_fixture(THEIRS, None).await;
+
+        let result = propose(&driver, changing(OURS, Some(BASE))).await;
+
+        let WorkflowResult::Committed {
+            checks, rebased, ..
+        } = &result
+        else {
+            panic!("a clean merge commits: {result:?}");
+        };
+        assert_eq!(
+            rebased
+                .iter()
+                .map(|change| (change.path.as_str(), change.new_content.as_slice()))
+                .collect::<Vec<_>>(),
+            [("src/lib.rs", MERGED)],
+            "the runtime is told what landed"
+        );
+        assert_eq!(rebased[0].old_hash, Some(content_hash(THEIRS)));
+        let rebased = checks
+            .iter()
+            .find(|check| check.check_name == super::REBASED_CHECK)
+            .expect("the merge is recorded");
+        assert_eq!(rebased.status, ValidationStatus::Passed);
+        assert!(!rebased.is_hard);
+        assert!(rebased.message.as_deref().unwrap().contains("src/lib.rs"));
+        assert_eq!(validation.runs.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            MERGED,
+            "both edits land"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_written_file_that_cannot_be_merged_still_fails_writes_unchanged() {
+        let overlapping: &'static [u8] = b"fn a() {\n    11\n}\n\nfn b() {\n    2\n}\n";
+        let cases: [(&str, &'static [u8], super::Proposed); 3] = [
+            (
+                "both edited one line",
+                overlapping,
+                changing(OURS, Some(BASE)),
+            ),
+            ("no base kept", THEIRS, changing(OURS, None)),
+            ("not UTF-8", b"\xff\xfe", changing(OURS, Some(BASE))),
+        ];
+        for (name, theirs, proposed) in cases {
+            let (repo, validation, driver) = merge_fixture(theirs, None).await;
+
+            let result = propose(&driver, proposed).await;
+
+            assert_eq!(failed_names(&result), [super::WRITES_CHECK], "{name}");
+            assert_eq!(
+                validation.runs.load(std::sync::atomic::Ordering::SeqCst),
+                0,
+                "{name}"
+            );
+            assert_eq!(
+                repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+                theirs,
+                "{name}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn stale_reads_beside_a_mergeable_write_are_retried_unmerged() {
+        let (repo, _, driver) = merge_fixture(THEIRS, None).await;
+        repo.write_file(Path::new("src/api.rs"), b"api v2")
+            .await
+            .unwrap();
+        let mut proposed = changing(OURS, Some(BASE));
+        proposed.reads = vec![koteli_core::repository::FileRead {
+            path: "src/api.rs".into(),
+            hash: content_hash(b"api v1"),
+        }];
+
+        let result = propose(&driver, proposed).await;
+
+        assert_eq!(
+            failed_names(&result),
+            [super::READS_CHECK, super::WRITES_CHECK]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_merged_file_that_moves_again_during_validation_is_retried() {
+        let (repo, validation, driver) =
+            merge_fixture(THEIRS, Some(("src/lib.rs", b"third version\n"))).await;
+
+        let result = propose(&driver, changing(OURS, Some(BASE))).await;
+
+        let names = failed_names(&result);
+        assert_eq!(names, [super::WRITES_CHECK]);
+        let WorkflowResult::ValidationFailed { results, .. } = &result else {
+            unreachable!()
+        };
+        assert!(
+            results
+                .iter()
+                .any(|check| check.check_name == super::REBASED_CHECK),
+            "the merge that was checked is still recorded: {results:?}"
+        );
+        assert_eq!(validation.runs.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            b"third version\n"
+        );
     }
 }

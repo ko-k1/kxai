@@ -151,8 +151,25 @@ impl Runtime {
                 };
                 self.record_workflow(task_id, elapsed, checks).await;
                 match result {
-                    Ok(WorkflowResult::Committed { commit, checks }) => {
+                    Ok(WorkflowResult::Committed {
+                        commit,
+                        checks,
+                        rebased,
+                    }) => {
                         self.record_checks(task_id, checks).await;
+                        // WHY: a merged file holds the merge, not the
+                        // agent's bytes; staleness and stale-read notices
+                        // must compare against what landed (I-036 R2).
+                        let changed: Vec<ChangedFile> = changed
+                            .into_iter()
+                            .map(|file| {
+                                rebased
+                                    .iter()
+                                    .find(|change| change.path == file.path)
+                                    .map(ChangedFile::of)
+                                    .unwrap_or(file)
+                            })
+                            .collect();
                         self.handle_committed(task_id, agent_id, commit, &changed)
                             .await
                     }
@@ -418,6 +435,7 @@ impl Runtime {
                 crate::workflow::Proposed {
                     changes: output.changes,
                     reads: output.reads,
+                    bases: output.bases,
                     coordinated: output.coordinated,
                 },
                 output.reasoning,

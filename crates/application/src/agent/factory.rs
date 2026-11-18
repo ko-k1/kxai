@@ -1203,6 +1203,9 @@ impl AgentBehavior for Authorized {
             output.reads = workspace
                 .unstaged_reads()
                 .map_err(koteli_shared::error::SystemError::Repository)?;
+            output.bases = workspace
+                .change_bases()
+                .map_err(koteli_shared::error::SystemError::Repository)?;
         }
         Ok(output)
     }

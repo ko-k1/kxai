@@ -524,3 +524,67 @@ async fn staging_refuses_a_path_outside_the_project() {
     );
     assert!(workspace.pending_changes().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn an_overlay_keeps_the_version_each_modified_file_was_changed_from() {
+    let root = tempfile::tempdir().unwrap();
+    let big = vec![b'x'; koteli_core::repository::MERGE_BASE_MAX_BYTES + 1];
+    std::fs::write(root.path().join("read_first.txt"), b"v1").unwrap();
+    std::fs::write(root.path().join("written_blind.txt"), b"blind").unwrap();
+    std::fs::write(root.path().join("big.txt"), &big).unwrap();
+    std::fs::write(root.path().join("staged.txt"), b"sub-task base").unwrap();
+    std::fs::write(root.path().join("deleted.txt"), b"gone").unwrap();
+    std::fs::write(root.path().join("only_read.txt"), b"read").unwrap();
+    let (_base, workspace, _transaction) = workspace(root.path());
+
+    // Read at v1; the file moves on outside the overlay before the write.
+    workspace
+        .read_file(Path::new("read_first.txt"))
+        .await
+        .unwrap();
+    std::fs::write(root.path().join("read_first.txt"), b"v2").unwrap();
+    workspace
+        .write_file(Path::new("read_first.txt"), b"mine")
+        .await
+        .unwrap();
+    workspace
+        .write_file(Path::new("written_blind.txt"), b"mine")
+        .await
+        .unwrap();
+    workspace.read_file(Path::new("big.txt")).await.unwrap();
+    workspace
+        .write_file(Path::new("big.txt"), b"mine")
+        .await
+        .unwrap();
+    workspace
+        .write_file(Path::new("created.txt"), b"new")
+        .await
+        .unwrap();
+    workspace.read_file(Path::new("deleted.txt")).await.unwrap();
+    workspace
+        .delete_file(Path::new("deleted.txt"))
+        .await
+        .unwrap();
+    workspace
+        .read_file(Path::new("only_read.txt"))
+        .await
+        .unwrap();
+    workspace.read_file(Path::new("staged.txt")).await.unwrap();
+    workspace
+        .stage(&[staged(
+            "staged.txt",
+            Some(b"sub-task base"),
+            b"sub-task edit",
+        )])
+        .unwrap();
+
+    let bases: Vec<(String, Vec<u8>)> = workspace.change_bases().unwrap().into_iter().collect();
+    assert_eq!(
+        bases,
+        [
+            ("read_first.txt".to_owned(), b"v1".to_vec()),
+            ("written_blind.txt".to_owned(), b"blind".to_vec()),
+        ],
+        "the version the change was made from, for modified files that fit"
+    );
+}

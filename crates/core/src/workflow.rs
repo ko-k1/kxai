@@ -17,6 +17,11 @@ pub const READS_CHECK: &str = "reads_unchanged";
 /// outside the daemon changed, created, or removed it meanwhile.
 pub const WRITES_CHECK: &str = "writes_unchanged";
 
+/// The passed, soft check of a change the workflow merged onto a newer
+/// version of a file it wrote, then validated again (I-036 R2): it names
+/// the files merged.
+pub const REBASED_CHECK: &str = "rebased";
+
 /// The check an attempt fails when it wrote no file and is not a
 /// coordinator's (I-025): a task's result is the change to its targets.
 pub const FILES_WRITTEN_CHECK: &str = "files_written";
@@ -27,6 +32,9 @@ pub const FILES_WRITTEN_CHECK: &str = "files_written";
 pub struct Proposed {
     pub changes: Vec<FileChange>,
     pub reads: Vec<FileRead>,
+    /// The version each modified file of `changes` was made from, by path,
+    /// where it was kept ([`crate::agent::AgentOutput::bases`]).
+    pub bases: std::collections::BTreeMap<String, Vec<u8>>,
     /// Whether `changes` are child tasks' work, which may be empty
     /// ([`crate::agent::AgentOutput::coordinated`]).
     pub coordinated: bool,
@@ -39,6 +47,7 @@ impl From<Vec<FileChange>> for Proposed {
         Self {
             changes,
             reads: Vec::new(),
+            bases: Default::default(),
             coordinated: false,
         }
     }
@@ -68,6 +77,10 @@ pub enum WorkflowResult {
     Committed {
         commit: CommitId,
         checks: Vec<ValidationResult>,
+        /// The changes the workflow merged onto newer versions before it
+        /// committed them ([`REBASED_CHECK`]), which replace the agent's
+        /// change to the same paths; empty when nothing was merged.
+        rebased: Vec<FileChange>,
     },
     ValidationFailed {
         results: Vec<ValidationResult>,
