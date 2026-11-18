@@ -83,7 +83,7 @@ claims; `UNKNOWN`, `CONFLICT`, and `STALE` are not derived.
 
 ## Deriving STALE, CONFLICT, and UNKNOWN (design)
 
-**Proposed 2026-11-18 (I-033 S1), awaiting the user's decisions below.**
+**Accepted by the user 2026-11-18 (I-033 S1), with the four recommended decisions; not built yet.**
 The aim is a task state that stops saying `VERIFIED` once the evidence
 behind it no longer holds. The system derives three more of the
 [result states](#result-states) from facts it already records, or could
@@ -199,7 +199,7 @@ Build slices, each with its own acceptance:
 - How often contests and timeouts happen in real runs. No recorded run
   counted them.
 
-### Decisions (to make)
+### Decisions (accepted 2026-11-18)
 
 1. `CONFLICT` from the `ReviewDispute` check (recommended), or leave it
    out.
