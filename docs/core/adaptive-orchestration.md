@@ -1047,19 +1047,22 @@ What a run works on:
 - **Verification state (AO6a)** — `koteli_core::verification::assess`
   derives a task's state from its recorded checks alone: none →
   `UNVERIFIED`, any failed → `FAILED`, all passed → `VERIFIED`, none failed
-  but a skipped one whose run timed out (a check that gave no verdict) →
-  `UNKNOWN` (I-033 S2), else some skipped → `PARTIAL`; a task with sub-tasks takes the weakest of
+  but a recorded `ReviewDispute` (a contested review finding) →
+  `CONFLICT` (I-033 S3), else a skipped one whose run timed out (a check
+  that gave no verdict) → `UNKNOWN` (I-033 S2), else some skipped →
+  `PARTIAL`; a task with sub-tasks takes the weakest of
   every current descendant's and, unless its sub-tasks took all its
   targets (a coordinator's steps do) and none of them staged its change,
   its own, which the report's
   `Checks` line then lists under the task's targets
-  (`FAILED` < `UNVERIFIED` < `UNKNOWN` < `PARTIAL` < `VERIFIED`). The runtime logs
+  (`FAILED` < `CONFLICT` < `UNVERIFIED` < `UNKNOWN` < `PARTIAL` <
+  `VERIFIED`). The runtime logs
   `task verification` per validated attempt, and the delegation report
   puts the state in a merged headline and a `Verification (by the
   system):` line naming failed and skipped checks. A high-risk task that
   merged below `VERIFIED` gets a warning, and the report says which
   acceptance criteria the system checked and which it did not. Not
-  covered: `CONFLICT`, `STALE`, clients showing the state, and
+  covered: `STALE`, clients showing the state, and
   re-evaluating the mode.
 - **System-checked criteria (AO6, I-032 S2)** — a criterion whose whole
   text is `test: <name>` is checked by the system at every risk level
@@ -1185,10 +1188,11 @@ What a run works on:
   implementer's reasoning — and may concede. When it still finds the
   criterion unmet on a quoted line, both sides stand on the change: the
   finding no longer sends the change back; instead a skipped
-  `ReviewDispute` check quotes both lines, so the change is `PARTIAL`. For
+  `ReviewDispute` check quotes both lines, so the change is `CONFLICT`
+  (I-033 S3). For
   a high-risk change the completion gate then asks the delegating human,
   whose question quotes the dispute. An elevated-risk change merges at
-  `PARTIAL` without a question, and the check says no human is asked, so
+  `CONFLICT` without a question, and the check says no human is asked, so
   the report's quoted sides are what the delegating chat reads (I-011).
   For a high-risk change, allow merges it, deny or no human discards it, and the gate
   check records the decision. A worker checkpoint keeps the task's dispute

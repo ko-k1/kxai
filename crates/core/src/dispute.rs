@@ -530,8 +530,8 @@ mod tests {
         );
         assert_eq!(
             assess(&[ValidationResult::passed("Tests", false), check]).state,
-            VerificationState::Partial,
-            "a contest leaves the change short of VERIFIED, so the gate asks"
+            VerificationState::Conflict,
+            "a contest is CONFLICT, short of VERIFIED, so the gate asks"
         );
         assert!(super::check(&[], Settler::Human).is_none());
     }

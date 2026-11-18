@@ -371,6 +371,11 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **`CONFLICT` verification state**: a change whose review finding the implementer disputed, both
+  sides quoting the change (a `ReviewDispute` check), is now `CONFLICT` instead of `PARTIAL`, just
+  above `FAILED`: `FAILED` < `CONFLICT` < `UNVERIFIED` < `UNKNOWN` < `PARTIAL` < `VERIFIED`. A
+  human's approval at the completion gate merges it but keeps the state
+  ([design](docs/semantic/verification-model.md#deriving-stale-conflict-and-unknown-design)).
 - **`UNKNOWN` verification state**: a task whose checks failed nothing but one ran out of its time
   limit ("not a verdict on the change") is now `UNKNOWN` instead of `PARTIAL`, in `task status`,
   `task list`, the clients, and the delegation report. The order is `FAILED` < `UNVERIFIED` <
