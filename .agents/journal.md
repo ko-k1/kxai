@@ -437,3 +437,5 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-19 | task | proposed I-036 (merge-conflict resolution) in now.md after ranking; user picked it over R1 and allow_destructive parity | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-19 | task | I-036 S1: designed commit-conflict resolution; found a written-file conflict fails the task with no retry (seen in two throwaway tests) | used: plan-change, select-work, update-docs | helped: - | misled: - | changed: -
 - 2026-11-19 | task | recorded I-036 S1 decisions (R1 then R2, in-house merge, 32 KiB cap); queued S2/S3 | used: select-work, update-docs | helped: - | misled: - | changed: -
+- 2026-11-19 | task | fix(infrastructure): a task whose written file moved on is retried, not failed (I-036 S2); seen on a scratch daemon | used: live-check-delegation, plan-change, rules/architecture, rules/rust, rules/workers, verify-change | helped: live-check-delegation | misled: - | changed: P35
+- 2026-11-19 | curate | curation: no lessons; no skill or rule misled, none due for promotion or retirement; nothing proposed | used: - | helped: - | misled: - | changed: -
