@@ -26,7 +26,17 @@ None.
 
 ## Completed
 
-### I-033 A task's verification state says when its evidence is stale, conflicting, or unknown (approved 2026-11-18)
+### I-033 A task's verification state says when its evidence is stale, conflicting, or unknown (closed 2026-11-18, feedback: "accept your recommendation" after S1, closed on its exit criteria)
+
+#### T-162: I-033 S4 — a merged task whose committed files changed shows STALE
+- **Status**: ✅ done | **Priority**: medium | **Area**: core/protocol/application/clients
+- **Desc**: the task record keeps each committed file's path and hash (optional field, approved 2026-11-18); `task status`, `task list`, and the clients show `STALE` with a `verification_detail` (optional wire field, approved 2026-11-18) when a committed file changed or is gone. Plan: [S4 plan](../.agents/plans/2026-11-18-verification-stale.md).
+- **Acceptance passed** (2026-11-18):
+  - Seen failing first: in core, keeping no committed files at the commit failed `a_merged_task_keeps_its_committed_files_across_a_restart`, as did the finished record dropping them and a restart not restoring them; deletions never counting failed `only_committed_files_whose_content_changed_are_stale`; always writing the field failed the bare-record test. In the task service, the list never overlaying, any state going stale, and a deleted file read as unreadable each failed a test. In the clients, the CLI and TUI task details showing the plain label failed their new tests.
+  - `cargo test` over koteli-core, koteli-infrastructure, koteli-application, koteli-protocol, koteli-cli, koteli, kotelid: 294 + 481 + 446 + 58 + 88 + 732 + 61 passed (plus integration binaries), 0 failed. Full gate: 12 steps passed after `cargo clean` (a first run failed at Clippy `too_many_arguments` on `DaemonApplication::new`; the task service now takes the repository from `WorkspaceService::base` instead of a new parameter, rechecked live: `STALE (was VERIFIED; changed since: src/e.rs)`).
+  - Live, a scratch daemon on the live-check stub: task A on `src/d.rs` merged `VERIFIED`; after an outside edit of `src/d.rs`, `task status` showed `Verification | STALE (was VERIFIED; changed since: src/d.rs)` and `task list` showed `STALE` (the listing took 191 ms, CLI start included, over 7 tasks); after a daemon restart it still showed `STALE`, and the record held `committed: [{path: src/d.rs, hash: …}]`; undoing the edit brought `VERIFIED` back.
+  - Seen: records from builds before this one carry no `committed`, so those tasks keep their earned state even after their files changed (the scratch project's older tasks).
+  - Not seen (UNVERIFIED): the GUI task detail (GPUI cannot open a window here; it calls the same tested `verification_line`); a read error other than a missing file (keeps the earned state; covered by reading the code only).
 
 #### T-161: I-033 S3 — a contested review finding makes the verification state CONFLICT
 - **Status**: ✅ done | **Priority**: medium | **Area**: core

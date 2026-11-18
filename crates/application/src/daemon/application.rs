@@ -52,7 +52,10 @@ impl DaemonApplication {
         status: DaemonStatusSettings,
         chat: ChatService,
     ) -> Self {
+        // WHY the workspaces' base: it is the project repository, so a
+        // merged task's committed files are read where they were committed.
         let tasks = TaskService::new(runtime.clone())
+            .with_repository(workspaces.base())
             .with_plans(behaviors.plans())
             .with_resumes(behaviors.resumes())
             .with_prices(status.prices.clone());

@@ -81,12 +81,16 @@ raises the state. A model's independent review of a high-risk change is
 recorded the same way: it can fail a change only through an `unmet`
 criterion that quotes a line of the change, and never raises the state.
 There is no prover/falsifier arrangement and no verification state for
-claims; `STALE` is not derived yet
+claims. A merged task whose committed file changed or is gone since its
+commit, by anything, reads as `STALE` in `task status`, `task list`, and the
+clients, with `verification_detail` saying what it earned and what changed
+(`was VERIFIED; changed since: src/a.rs`); its earned state is unchanged
+underneath, so the gate and the delegation report never see it
 ([design](#deriving-stale-conflict-and-unknown-design)).
 
 ## Deriving STALE, CONFLICT, and UNKNOWN (design)
 
-**Accepted by the user 2026-11-18 (I-033 S1), with the four recommended decisions; `UNKNOWN` and the order built by I-033 S2, `CONFLICT` by S3.**
+**Accepted by the user 2026-11-18 (I-033 S1), with the four recommended decisions; `UNKNOWN` and the order built by I-033 S2, `CONFLICT` by S3, `STALE` by S4.**
 The aim is a task state that stops saying `VERIFIED` once the evidence
 behind it no longer holds. The system derives three more of the
 [result states](#result-states) from facts it already records, or could

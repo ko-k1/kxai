@@ -963,7 +963,7 @@ impl App {
                     .child(format!("Kind: {}", task.kind))
                     .child(format!("Created: {}", task.created_at))
                     .child(format!("Risk: {}", task.risk_label()))
-                    .child(format!("Verification: {}", task.verification_label()))
+                    .child(format!("Verification: {}", task.verification_line()))
                     .child(div().font_family(theme::MONO_FONT).child(task.id.clone())),
             )
             // WHY: the system's decision and the complexity score tier

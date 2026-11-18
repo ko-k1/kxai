@@ -11,6 +11,7 @@ use std::fmt;
 use crate::completion_gate::GATE_CHECK;
 use crate::dispute::DISPUTE_CHECK;
 use crate::review::REVIEW_CHECK;
+use crate::snapshot_pins::CommittedFile;
 use crate::validation::{ValidationResult, ValidationStatus};
 
 /// The verification model's result states this runtime can derive today.
@@ -156,6 +157,24 @@ pub fn assess(checks: &[ValidationResult]) -> Verification {
     }
 }
 
+/// The paths of `committed` whose content changed since the commit:
+/// `current` maps a path to the hash it holds now, `None` when it is gone.
+/// A path `current` does not name is not judged.
+///
+/// WHY any change counts, whoever made it: the verification was of that
+/// content, so a later task, a chat turn, or an outside edit all leave it
+/// unverified (I-033 design, decision 4).
+pub fn stale(
+    committed: &[CommittedFile],
+    current: &std::collections::HashMap<String, Option<String>>,
+) -> Vec<String> {
+    committed
+        .iter()
+        .filter(|file| current.get(&file.path).is_some_and(|now| *now != file.hash))
+        .map(|file| file.path.clone())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,6 +259,33 @@ mod tests {
             false,
             "criterion contested: the tests run on every push — reviewer …; implementer …",
         )
+    }
+
+    #[test]
+    fn only_committed_files_whose_content_changed_are_stale() {
+        let file = |path: &str, hash: Option<&str>| CommittedFile {
+            path: path.into(),
+            hash: hash.map(str::to_owned),
+        };
+        let committed = [
+            file("src/same.rs", Some("a")),
+            file("src/edited.rs", Some("b")),
+            file("src/removed.rs", Some("c")),
+            file("src/deleted.rs", None),
+            file("src/recreated.rs", None),
+            file("src/unread.rs", Some("d")),
+        ];
+        let current = std::collections::HashMap::from([
+            ("src/same.rs".to_owned(), Some("a".to_owned())),
+            ("src/edited.rs".to_owned(), Some("b2".to_owned())),
+            ("src/removed.rs".to_owned(), None),
+            ("src/deleted.rs".to_owned(), None),
+            ("src/recreated.rs".to_owned(), Some("e".to_owned())),
+        ]);
+        assert_eq!(
+            stale(&committed, &current),
+            ["src/edited.rs", "src/removed.rs", "src/recreated.rs"]
+        );
     }
 
     #[test]
