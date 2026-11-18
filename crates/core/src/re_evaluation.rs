@@ -13,7 +13,7 @@ use crate::completion_gate::GATE_CHECK;
 use crate::execution_plan::PlanStep;
 use crate::runtime::{AttemptOutcome, AttemptTiming, FailureKind};
 use crate::validation::{ValidationResult, ValidationStatus};
-use crate::workflow::READS_CHECK;
+use crate::workflow::{READS_CHECK, WRITES_CHECK};
 
 /// The other steps whose targets `checks`' failures name, in step order;
 /// empty when the failure names none.
@@ -126,12 +126,12 @@ pub fn no_progress(attempts: &[AttemptTiming]) -> Option<(usize, usize)> {
             .filter(|check| check.is_failed())
             .map(|check| (check.check_name.as_str(), check.message.as_deref()))
             .collect();
-        // WHY: reads gone stale and a human's refusal say nothing about
-        // whether the change is getting closer.
+        // WHY: files moved on by someone else and a human's refusal say
+        // nothing about whether the change is getting closer.
         (!failed.is_empty()
             && failed
                 .iter()
-                .all(|(name, _)| *name != READS_CHECK && *name != GATE_CHECK))
+                .all(|(name, _)| ![READS_CHECK, WRITES_CHECK, GATE_CHECK].contains(name)))
         .then_some(failed)
     }
     let [.., earlier, last] = attempts else {
@@ -280,6 +280,17 @@ mod tests {
                         vec![failed_named(READS_CHECK, "src/a.rs changed")],
                     ),
                     running("m", vec![failed_named(READS_CHECK, "src/a.rs changed")]),
+                ],
+            ),
+            (
+                "written files moved on",
+                vec![
+                    attempt(
+                        AttemptOutcome::Retried,
+                        "m",
+                        vec![failed_named(WRITES_CHECK, "src/a.rs changed")],
+                    ),
+                    running("m", vec![failed_named(WRITES_CHECK, "src/a.rs changed")]),
                 ],
             ),
             (

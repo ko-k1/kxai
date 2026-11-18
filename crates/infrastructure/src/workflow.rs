@@ -214,12 +214,12 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         let task = reassessed.as_ref().unwrap_or(task);
         // WHY before validation too: a change made from a file that moved on
         // is retried either way, so it need not hold the build slot first.
-        let stale = stale_reads(self.repo.as_ref(), &reads)
+        let stale = Stale::find(self.repo.as_ref(), &reads, workspace.changes())
             .await
             .map_err(SystemError::Repository)?;
         if !stale.is_empty() {
             return Ok(WorkflowResult::ValidationFailed {
-                results: vec![stale_reads_result(&stale)],
+                results: stale.results(),
                 is_fatal: false,
                 raised_risk,
             });
@@ -347,19 +347,36 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         let commit = tokio::spawn(async move {
             let _gate = gate;
             let _serial = commit_lock.lock().await;
-            let stale = stale_reads(base.as_ref(), &reads)
+            // WHY reads only: the repository rechecks every written file's
+            // version under its own mutation lock, and its conflict is
+            // mapped to the same check below.
+            let reads = stale_reads(base.as_ref(), &reads)
                 .await
                 .map_err(SystemError::Repository)?;
-            if !stale.is_empty() {
-                return Ok(Err(stale));
+            if !reads.is_empty() {
+                return Ok(Err(Stale {
+                    reads,
+                    writes: Vec::new(),
+                }));
             }
-            repo.propose_change(proposal)
-                .await
-                .map_err(SystemError::Repository)?;
-            repo.commit(proposal_id)
-                .await
-                .map(Ok)
-                .map_err(SystemError::Repository)
+            // WHY a conflict is a check here, not an error: an edit outside
+            // the daemon can land between the check above and the write, and
+            // a fresh attempt on the new version is the remedy (I-036).
+            let committed = match repo.propose_change(proposal).await {
+                Ok(()) => repo.commit(proposal_id).await,
+                Err(error) => Err(error),
+            };
+            match committed {
+                Ok(commit_id) => Ok(Ok(commit_id)),
+                Err(RepoError::MergeConflict { path, details }) => {
+                    tracing::info!(path = %path.display(), %details, "commit refused: a written file moved on");
+                    Ok(Err(Stale {
+                        reads: Vec::new(),
+                        writes: vec![path.to_string_lossy().replace('\\', "/")],
+                    }))
+                }
+                Err(error) => Err(SystemError::Repository(error)),
+            }
         });
         let commit_id = match commit
             .await
@@ -367,7 +384,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         {
             Ok(commit_id) => commit_id,
             Err(stale) => {
-                checks.push(stale_reads_result(&stale));
+                checks.extend(stale.results());
                 return Ok(WorkflowResult::ValidationFailed {
                     results: checks,
                     is_fatal: false,
@@ -394,10 +411,109 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
     }
 }
 
-pub use koteli_core::workflow::READS_CHECK;
+pub use koteli_core::workflow::{READS_CHECK, WRITES_CHECK};
 
 /// At most this many stale paths are named in the check's message.
 const STALE_PATHS_SHOWN: usize = 10;
+
+/// What moved on in the project since an attempt made its change: files it
+/// read and left unchanged, and files it wrote, by path.
+struct Stale {
+    reads: Vec<String>,
+    writes: Vec<String>,
+}
+
+impl Stale {
+    async fn find(
+        repo: &dyn Repository,
+        reads: &[FileRead],
+        changes: &[FileChange],
+    ) -> Result<Self, RepoError> {
+        Ok(Self {
+            reads: stale_reads(repo, reads).await?,
+            writes: stale_writes(repo, changes).await?,
+        })
+    }
+
+    fn is_empty(&self) -> bool {
+        self.reads.is_empty() && self.writes.is_empty()
+    }
+
+    fn results(&self) -> Vec<ValidationResult> {
+        let mut results = Vec::new();
+        if !self.reads.is_empty() {
+            results.push(stale_reads_result(&self.reads));
+        }
+        if !self.writes.is_empty() {
+            results.push(stale_writes_result(&self.writes));
+        }
+        results
+    }
+}
+
+/// The paths of `changes` whose file in `repo` no longer holds the version
+/// the change was made from: a modified or deleted file changed or gone, or
+/// a created file that now exists. The repository refuses each of these at
+/// commit; checked here, they are a retryable check instead.
+async fn stale_writes(
+    repo: &dyn Repository,
+    changes: &[FileChange],
+) -> Result<Vec<String>, RepoError> {
+    let mut stale = Vec::new();
+    for change in changes {
+        let path = std::path::Path::new(&change.path);
+        let moved_on = match change.change_type {
+            ChangeType::Create => repo.exists(path).await?,
+            ChangeType::Modify | ChangeType::Delete => match repo.read_file(path).await {
+                Ok(content) => change
+                    .old_hash
+                    .as_ref()
+                    .is_some_and(|hash| *hash != content_hash(&content)),
+                Err(RepoError::FileNotFound(_)) => true,
+                Err(error) => return Err(error),
+            },
+            // WHY: the repository refuses a rename outright; that is not a
+            // conflict with anyone.
+            ChangeType::Rename => false,
+        };
+        if moved_on {
+            stale.push(change.path.clone());
+        }
+    }
+    Ok(stale)
+}
+
+/// The failed check for `stale` written paths: hard, not fatal, so the
+/// runtime retries and the next attempt makes its change on the version
+/// the project holds now.
+fn stale_writes_result(stale: &[String]) -> ValidationResult {
+    ValidationResult {
+        check_name: WRITES_CHECK.into(),
+        status: ValidationStatus::Failed,
+        is_hard: true,
+        message: Some(format!(
+            "files this attempt changed were changed by someone else before its change \
+             could commit: {}. The change was made from their older versions; read them \
+             again and make the change on what they hold now.",
+            named_paths(stale)
+        )),
+        run: None,
+    }
+}
+
+/// `paths` joined, at most [`STALE_PATHS_SHOWN`] of them, then a count.
+fn named_paths(paths: &[String]) -> String {
+    let mut named = paths
+        .iter()
+        .take(STALE_PATHS_SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if paths.len() > STALE_PATHS_SHOWN {
+        named.push_str(&format!(" and {} more", paths.len() - STALE_PATHS_SHOWN));
+    }
+    named
+}
 
 /// The paths of `reads` whose file in `repo` no longer holds the version
 /// read: changed, or gone.
@@ -437,15 +553,7 @@ fn no_file_written_result(task: &Task) -> ValidationResult {
 /// The failed check for `stale` paths: a hard failure the runtime retries,
 /// since a fresh attempt reads the files again.
 fn stale_reads_result(stale: &[String]) -> ValidationResult {
-    let mut named = stale
-        .iter()
-        .take(STALE_PATHS_SHOWN)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if stale.len() > STALE_PATHS_SHOWN {
-        named.push_str(&format!(" and {} more", stale.len() - STALE_PATHS_SHOWN));
-    }
+    let named = named_paths(stale);
     ValidationResult {
         check_name: READS_CHECK.into(),
         status: ValidationStatus::Failed,
@@ -1740,5 +1848,177 @@ mod tests {
             repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
             b"before"
         );
+    }
+
+    fn failed_names(result: &WorkflowResult) -> Vec<String> {
+        failed(result).0.into_iter().map(|(name, _)| name).collect()
+    }
+
+    #[tokio::test]
+    async fn a_change_to_a_written_file_that_moved_on_is_retried_unvalidated() {
+        let (repo, validation, driver) = reads_fixture(None).await;
+        repo.write_file(Path::new("src/lib.rs"), b"theirs")
+            .await
+            .unwrap();
+
+        let result = propose(&driver, reading(&[])).await;
+
+        let (failed, is_fatal) = failed(&result);
+        assert!(
+            !is_fatal,
+            "a fresh attempt makes its change on the new version"
+        );
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert_eq!(failed[0].0, super::WRITES_CHECK);
+        let message = failed[0].1.as_deref().unwrap();
+        assert!(message.contains("src/lib.rs"), "{message}");
+        assert_eq!(validation.runs.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            b"theirs"
+        );
+    }
+
+    #[tokio::test]
+    async fn moved_on_reads_and_writes_are_both_named() {
+        let (repo, _, driver) = reads_fixture(None).await;
+        repo.write_file(Path::new("src/lib.rs"), b"theirs")
+            .await
+            .unwrap();
+        repo.write_file(Path::new("src/api.rs"), b"api v2")
+            .await
+            .unwrap();
+
+        let result = propose(&driver, reading(&[("src/api.rs", b"api v1")])).await;
+
+        assert_eq!(
+            failed_names(&result),
+            [super::READS_CHECK, super::WRITES_CHECK]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_created_file_that_now_exists_fails_writes_unchanged() {
+        // `src/lib.rs` exists in the fixture: someone created it first.
+        let (_, validation, driver) = reads_fixture(None).await;
+
+        let result = propose(
+            &driver,
+            super::Proposed {
+                changes: vec![FileChange {
+                    path: "src/lib.rs".into(),
+                    old_hash: None,
+                    new_content: b"mine".to_vec(),
+                    change_type: ChangeType::Create,
+                }],
+                ..Default::default()
+            },
+        )
+        .await;
+
+        assert_eq!(failed_names(&result), [super::WRITES_CHECK]);
+        assert_eq!(validation.runs.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_written_file_changed_during_validation_fails_and_keeps_the_checks() {
+        let (repo, validation, driver) = reads_fixture(Some(("src/lib.rs", b"theirs"))).await;
+
+        let result = propose(&driver, reading(&[])).await;
+
+        let (failed, is_fatal) = failed(&result);
+        assert!(!is_fatal);
+        assert_eq!(
+            failed
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>(),
+            [super::WRITES_CHECK]
+        );
+        let WorkflowResult::ValidationFailed { results, .. } = &result else {
+            unreachable!()
+        };
+        assert!(
+            results
+                .iter()
+                .any(|result| result.check_name == "TypeCheck" && !result.is_failed()),
+            "the checks the change passed are kept: {results:?}"
+        );
+        assert_eq!(validation.runs.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            b"theirs"
+        );
+    }
+
+    /// Passes every read through, but refuses each commit as a conflict on
+    /// `src/lib.rs`: an edit outside the daemon landing between the
+    /// driver's last check and the write.
+    struct ConflictingCommitRepository(InMemoryRepository);
+
+    #[async_trait]
+    impl Repository for ConflictingCommitRepository {
+        async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError> {
+            self.0.read_file(path).await
+        }
+        async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
+            self.0.write_file(path, content).await
+        }
+        async fn snapshot(&self, scope: &[PathBuf]) -> Result<RepoSnapshot, RepoError> {
+            self.0.snapshot(scope).await
+        }
+        async fn propose_change(&self, proposal: ChangeProposal) -> Result<(), RepoError> {
+            self.0.propose_change(proposal).await
+        }
+        async fn commit(&self, _proposal_id: ProposalId) -> Result<CommitId, RepoError> {
+            Err(RepoError::MergeConflict {
+                path: PathBuf::from("src/lib.rs"),
+                details: "content changed since snapshot".into(),
+            })
+        }
+        async fn rollback(&self, snapshot: RepoSnapshot) -> Result<(), RepoError> {
+            self.0.rollback(snapshot).await
+        }
+        async fn exists(&self, path: &Path) -> Result<bool, RepoError> {
+            self.0.exists(path).await
+        }
+        async fn glob(&self, pattern: &str) -> Result<Vec<PathBuf>, RepoError> {
+            self.0.glob(pattern).await
+        }
+        async fn diff(
+            &self,
+            from: &SnapshotId,
+            to: &SnapshotId,
+        ) -> Result<Vec<FileChange>, RepoError> {
+            self.0.diff(from, to).await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_conflict_the_repository_finds_at_commit_is_a_failed_check_not_an_error() {
+        let repo = ConflictingCommitRepository(InMemoryRepository::new());
+        repo.write_file(Path::new("src/lib.rs"), b"before")
+            .await
+            .unwrap();
+        let driver =
+            TransactionalWorkflowDriver::new(Arc::new(repo), Arc::new(BaselineValidationPipeline));
+
+        let result = driver
+            .complete_task(
+                &task(),
+                AgentId::new(),
+                SnapshotId::new(),
+                reading(&[]),
+                "reason".into(),
+                &WaitClock::default(),
+            )
+            .await;
+
+        let result = result.expect("a conflict is a check the runtime retries");
+        let (failed, is_fatal) = failed(&result);
+        assert!(!is_fatal);
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert_eq!(failed[0].0, super::WRITES_CHECK);
+        assert!(failed[0].1.as_deref().unwrap().contains("src/lib.rs"));
     }
 }

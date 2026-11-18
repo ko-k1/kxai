@@ -24,6 +24,14 @@
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A task whose written file moved on is retried, not failed**: when a chat turn's commit or undo,
+  or an edit outside the daemon, changed a file a running task had changed, the task's commit was
+  refused as a merge conflict and the task failed at once, after its validation, with retries left
+  and its checks dropped. The workflow now fails a `writes_unchanged` check instead (hard, not
+  fatal): before validation when the change is seen then, or when the repository refuses the
+  commit. The task retries on the file's new version and keeps its checks in `task status`; the
+  no-progress stop ignores the check, as it ignores `reads_unchanged`
+  ([design](docs/core/consistency-model.md#commit-conflict-resolution-design)).
 - **Empty messages and tool results no longer fail a provider call**: a request carried an empty
   system prompt, an empty user message, an empty text part beside an image, or an empty tool result
   as sent, and Cohere (behind the Kilo gateway) refused each with `400`, as Anthropic and Gemini

@@ -12,6 +12,11 @@ use crate::validation::ValidationResult;
 /// unchanged no longer holds the version read.
 pub const READS_CHECK: &str = "reads_unchanged";
 
+/// The check a change fails when a file its attempt wrote no longer holds
+/// the version the change was made from (I-036): another commit or an edit
+/// outside the daemon changed, created, or removed it meanwhile.
+pub const WRITES_CHECK: &str = "writes_unchanged";
+
 /// The check an attempt fails when it wrote no file and is not a
 /// coordinator's (I-025): a task's result is the change to its targets.
 pub const FILES_WRITTEN_CHECK: &str = "files_written";

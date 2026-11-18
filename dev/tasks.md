@@ -28,6 +28,14 @@ None.
 
 ### I-036 A commit conflict is resolved by the system, not retried from scratch (active)
 
+#### T-169: I-036 S2 — a written file that moved on fails a retryable `writes_unchanged`
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (workflow), core
+- **Desc**: `stale_writes` (`crates/infrastructure/src/workflow.rs`) fails `writes_unchanged` (hard, not fatal) before validation for a written file whose base no longer matches its `old_hash` (or a created file that now exists); a `MergeConflict` from `propose_change`/`commit` maps to the same check after the passed checks. `WRITES_CHECK` in `koteli_core::workflow`; `no_progress` ignores it. The lock-held recheck stays reads-only: a test against a version without it showed the repository's own check covers writes.
+- **Acceptance passed** (2026-11-19):
+  - Five workflow tests and one `no_progress` row, seen failing first (four on the old `Err(MergeConflict)`, one on `Some((1, 2))`); breaks caught: a create never conflicting, a commit conflict staying an error.
+  - Scratch daemon (stub model holding the worker 20 s, `src/lib.rs` edited outside the daemon meanwhile): `ask` printed `task … Merged`; the daemon logged `state=FAILED failed=["writes_unchanged"]` then `retrying task after validation failure attempt=1 retries=3`; `task status --output json` showed attempt 1 `retried`, `workflow_ms: 0`, checks `[writes_unchanged: failed]`, attempt 2 `committed`; the file held both the outside edit and the worker's marker.
+  - Full gate: 12 steps passed.
+
 #### T-168: I-036 S1 — design resolving commit conflicts
 - **Status**: ✅ done | **Priority**: high | **Area**: docs (consistency model)
 - **Desc**: The [commit conflict resolution design](../docs/core/consistency-model.md#commit-conflict-resolution-design): a conflict on a file the task read retries and continues; one on a file it wrote fails the task at once (`RepoError::MergeConflict` is an error, not a check, so `handle_task_failure_as` does not retry it, and the checks are dropped). Options R0–R4 and base-byte sources B1–B2; recommended R1 (`writes_unchanged`, retryable) then R2 (system line merge with re-validation, base bytes kept by the overlay).
