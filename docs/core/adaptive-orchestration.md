@@ -288,9 +288,9 @@ scenario starts once the cap is spent. The run prints:
 
 ### Benchmark signals
 
-Seven counts per delegation, shown as `p/e/o/r/l/a/s` in the tables and by
-name in the JSON scorecard, answer what a paid run is for (I-028 S1; `l` and
-`a` I-029 S2). The offline test asserts each exactly for the scenario that
+Eleven counts per delegation, shown as `p/e/o/r/l/a/s/w/f/n/u` in the
+tables and by name in the JSON scorecard, answer what a paid run is for
+(I-028 S1; `l` and `a` I-029 S2; `w`, `f`, `n`, and `u` I-035 S1). The offline test asserts each exactly for the scenario that
 produces it. Each row of the scorecard also lists its outlined reads as
 `outline_ranges` (`path:first-last`, in order), to hold against where an
 outline was cut.
@@ -304,6 +304,10 @@ outline was cut.
 | `outline_lines` | the lines those calls asked for (`offset`, `limit`, and `read_file`'s defaults) | how much of the target it read |
 | `outline_lines_again` | of them, lines an earlier call asked for in the same file | whether it reads the same lines again, which a stub spares re-sending, or pages on ([read chains](../agents/worker-agent.md#read-chains-and-re-sent-tool-results-design)) |
 | `staged_reruns` | sub-tasks, in creation order, that write a target an earlier `Merged` (staged) sub-task wrote | work a parent's retry, an outage resume, or a re-plan ran again |
+| `budget_warnings` | the worker's `budget warning sent` log line | how often a worker reaches 80 % of its token budget ([re-evaluation](#re-evaluation-from-progress-and-budget-design), B1) |
+| `warned_finished` | of the tasks warned, those whose last attempt did not fail `budget`, from the runtime's attempts | whether a warned worker then finishes within its budget |
+| `no_progress_stops` | the runtime's `retries stopped: no progress` log line | how often real retries repeat a failure (P) |
+| `budget_refusals` | the `retry refused: the budget cannot cover another attempt` line of the runtime or the factory | how often a retry would not have fit (B2) |
 
 The scorecard names the profile, provider, and model, never the key. The
 test asserts only what holds whatever the model answers: every task ended,

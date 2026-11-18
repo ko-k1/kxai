@@ -496,6 +496,10 @@ fn signals_json(signals: Signals) -> Value {
         "outline_lines": signals.outline_lines,
         "outline_lines_again": signals.outline_lines_again,
         "staged_reruns": signals.staged_reruns,
+        "budget_warnings": signals.budget_warnings,
+        "warned_finished": signals.warned_finished,
+        "no_progress_stops": signals.no_progress_stops,
+        "budget_refusals": signals.budget_refusals,
     })
 }
 
@@ -601,7 +605,7 @@ fn print_row(row: &LiveRow) {
 fn print_spreads(rows: &[LiveRow], stats: &TaskStats) {
     println!(
         "\n| scenario | merged | modes | retries | re-plans | model calls | cost | signals \
-         p/e/o/r/l/a/s |"
+         p/e/o/r/l/a/s/w/f/n/u |"
     );
     println!("|---|---|---|---|---|---|---|---|");
     for spread in spreads(rows) {
@@ -623,9 +627,10 @@ fn print_spreads(rows: &[LiveRow], stats: &TaskStats) {
         );
     }
     println!(
-        "\nsignals p/e/o/r/l/a/s: push-backs / attempts with no file written / targets shown \
+        "\nsignals p/e/o/r/l/a/s/w/f/n/u: push-backs / attempts with no file written / targets shown \
          as an outline / reads of them / lines they asked for / of those, lines asked for \
-         again / sub-tasks run again after one staged a target: {}",
+         again / sub-tasks run again after one staged a target / budget warnings / warned \
+         tasks that finished within their budget / no-progress stops / budget refusals: {}",
         total(rows.iter()).cell()
     );
     println!("\nfailed tasks by message:");
@@ -756,7 +761,7 @@ async fn orchestration_benchmark_live() {
     );
     println!(
         "\n| scenario | repeat | outcome | mode | verification | retries | re-plans | \
-         outage resumes | calls w/r/g | cost | quality met | signals p/e/o/r/l/a/s | ms |"
+         outage resumes | calls w/r/g | cost | quality met | signals p/e/o/r/l/a/s/w/f/n/u | ms |"
     );
     println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|");
     let mut ledger = Ledger {
@@ -1125,6 +1130,7 @@ mod tests {
                 outline_lines: 40,
                 outline_lines_again: 20,
                 staged_reruns: 0,
+                ..Signals::default()
             },
             outline_ranges: vec!["src/large.rs:1-20".into(), "src/large.rs:1-20".into()],
             millis: 10,
@@ -1165,6 +1171,7 @@ mod tests {
                     outline_lines: 80,
                     outline_lines_again: 40,
                     staged_reruns: 0,
+                    ..Signals::default()
                 },
             }
         );
@@ -1231,7 +1238,8 @@ mod tests {
             row["signals"],
             json!({"push_backs": 1, "empty_changes": 0, "outlined_targets": 1,
                 "outline_reads": 2, "outline_lines": 40, "outline_lines_again": 20,
-                "staged_reruns": 0})
+                "staged_reruns": 0, "budget_warnings": 0,
+                "warned_finished": 0, "no_progress_stops": 0, "budget_refusals": 0})
         );
         assert_eq!(
             row["outline_ranges"],

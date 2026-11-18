@@ -371,6 +371,9 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Benchmark counts I-034's decisions**: the orchestration benchmark's signals (offline table, live
+  table, and JSON scorecard) also count budget warnings sent, warned tasks that finished within their
+  budget, retries stopped for no progress, and retries refused for budget (`p/e/o/r/l/a/s/w/f/n/u`).
 - **Retries the budget cannot cover are refused**: before a delegated task retries, the system refuses
   the retry when the time left is less than its cheapest attempt took, or the tokens left are fewer than
   its cheapest attempt spent; the task fails for its budget at once, saying both numbers, instead of
