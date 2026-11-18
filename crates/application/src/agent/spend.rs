@@ -117,17 +117,42 @@ impl TaskSpend {
             return 0;
         };
         task_attempts.iter().fold(0u64, |used, attempt| {
-            let children = match depth {
-                0 => 0,
-                _ => attempt.children.iter().fold(0u64, |sum, child| {
-                    sum.saturating_add(self.used_in(attempts, *child, depth - 1))
-                        .saturating_add(self.reviews.spent(*child))
-                }),
-            };
-            used.saturating_add(attempt.meter.as_ref().map_or(0, |meter| meter.used()))
-                .saturating_add(attempt.gateway_tokens)
-                .saturating_add(children)
+            used.saturating_add(self.attempt_used(attempts, attempt, depth))
         })
+    }
+
+    /// What one `attempt` spent, a coordinator attempt's children followed
+    /// `depth` levels down.
+    fn attempt_used(&self, attempts: &Attempts, attempt: &Attempt, depth: usize) -> u64 {
+        let children = match depth {
+            0 => 0,
+            _ => attempt.children.iter().fold(0u64, |sum, child| {
+                sum.saturating_add(self.used_in(attempts, *child, depth - 1))
+                    .saturating_add(self.reviews.spent(*child))
+            }),
+        };
+        attempt
+            .meter
+            .as_ref()
+            .map_or(0, |meter| meter.used())
+            .saturating_add(attempt.gateway_tokens)
+            .saturating_add(children)
+    }
+
+    /// The fewest tokens one of `task`'s recorded attempts spent, with its
+    /// gateway question and children; `None` before its first attempt.
+    ///
+    /// WHY the cheapest, not the last: a retry is refused when even the
+    /// cheapest attempt would not fit, so one that would have been cheaper
+    /// than all of them is refused only rarely (I-034 design, B2).
+    pub fn cheapest_attempt(&self, task: TaskId) -> Option<u64> {
+        let attempts = self.lock();
+        attempts
+            .by_task
+            .get(&task)?
+            .iter()
+            .map(|attempt| self.attempt_used(&attempts, attempt, ROLL_UP_DEPTH))
+            .min()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Attempts> {
@@ -172,6 +197,28 @@ mod tests {
         reviews.add(task, 50);
 
         assert_eq!(spend.used(task), Some(7_350));
+    }
+
+    #[test]
+    fn the_cheapest_attempt_is_the_fewest_tokens_one_attempt_spent() {
+        let spend = TaskSpend::new(ReviewSpend::default());
+        let task = TaskId::new();
+        assert_eq!(spend.cheapest_attempt(task), None, "no attempt yet");
+        let (first, second) = (
+            Arc::new(TokenMeter::default()),
+            Arc::new(TokenMeter::default()),
+        );
+        spend.record(task, first.clone(), 300);
+        spend.record(task, second.clone(), 0);
+        first.record_spent(5_000);
+        second.record_spent(2_000);
+        assert_eq!(spend.cheapest_attempt(task), Some(2_000));
+        first.record_spent(1_000);
+        assert_eq!(
+            spend.cheapest_attempt(task),
+            Some(1_300),
+            "its gateway question counts"
+        );
     }
 
     #[test]

@@ -2,11 +2,11 @@
 
 use super::*;
 use crate::agent::ChangeCheckUse;
-use crate::re_evaluation::no_progress;
+use crate::re_evaluation::{cheapest_attempt_time, no_progress};
 use crate::repository::content_hash;
 use crate::verification::assess;
 use crate::workflow::READS_CHECK;
-use koteli_shared::error::RepoError;
+use koteli_shared::error::{BudgetKind, RepoError};
 use koteli_shared::event::{ChangeType, ChatStaleRead, FileChange, ReadDependency, StaleRead};
 use koteli_shared::task::RiskAssessment;
 
@@ -270,6 +270,33 @@ impl Runtime {
             }
             attempt.checks = checks;
         }
+    }
+
+    /// Why `task_id` may not retry when the time it has left is less than
+    /// its cheapest attempt took, as a budget failure; `None` when it fits.
+    async fn unfit_for_time(&self, task_id: TaskId) -> Option<SystemError> {
+        let task = self.tasks.read().await.get(&task_id).cloned()?;
+        let cheapest = self
+            .task_timing
+            .read()
+            .await
+            .get(&task_id)
+            .and_then(|timing| cheapest_attempt_time(&timing.attempts))?;
+        let left = self.remaining_task_time(&task);
+        if left >= cheapest {
+            return None;
+        }
+        warn!(
+            task = %task_id,
+            left_ms = left.as_millis() as u64,
+            cheapest_ms = cheapest.as_millis() as u64,
+            "retry refused: the budget cannot cover another attempt"
+        );
+        Some(SystemError::Task(TaskError::BudgetExceeded {
+            kind: BudgetKind::Duration,
+            limit: left.as_secs(),
+            actual: cheapest.as_secs(),
+        }))
     }
 
     /// End `task_id`'s running attempt with `outcome`.
@@ -694,6 +721,14 @@ impl Runtime {
                 return Ok(());
             }
 
+            // WHY before the retry is queued: an attempt the time left
+            // cannot cover would only run into the deadline after spending
+            // its tokens (I-034 design, B2).
+            if let Some(refusal) = self.unfit_for_time(task_id).await {
+                return self
+                    .fail_now(task_id, agent_id, refusal, Some(FailureKind::Budget))
+                    .await;
+            }
             self.end_attempt(task_id, AttemptOutcome::Retried).await;
             if continuing {
                 self.continuing.insert(task_id);
@@ -737,6 +772,17 @@ impl Runtime {
             return Ok(());
         }
 
+        self.fail_now(task_id, agent_id, failure, kind).await
+    }
+
+    /// Fail `task_id` for `failure` without a retry.
+    async fn fail_now(
+        &mut self,
+        task_id: TaskId,
+        agent_id: Option<AgentId>,
+        failure: SystemError,
+        kind: Option<FailureKind>,
+    ) -> Result<(), SystemError> {
         warn!(task = %task_id, error = %failure, "task failed");
         self.end_attempt(
             task_id,

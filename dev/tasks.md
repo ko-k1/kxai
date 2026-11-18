@@ -26,7 +26,16 @@ None.
 
 ## Completed
 
-### I-034 A task failing without progress, or running out of budget, is re-evaluated by the system (approved 2026-11-18)
+### I-034 A task failing without progress, or running out of budget, is re-evaluated by the system (closed 2026-11-18 on its exit criteria; feedback: accepted the S1 design unchanged)
+
+#### T-166: I-034 S4 — a retry the time or tokens left cannot cover is refused
+- **Status**: ✅ done | **Priority**: medium | **Area**: core/application
+- **Desc**: time: `re_evaluation::cheapest_attempt_time` and `unfit_for_time` in the runtime fail the task with `BudgetExceeded { kind: Duration }` before a retry is queued; tokens: `TaskSpend::cheapest_attempt` and the factory's `UnfitRetry` refusal, a `BudgetRefusal`, so the attempt fails `budget` and is not retried. Resumed attempts are exempt. The runtime's generic failure tail is now `fail_now`, shared by both paths. No format change.
+- **Acceptance passed** (2026-11-18):
+  - Seen failing first, by breaks each caught: the time check off (`a_retry_the_time_left_cannot_cover_is_refused_as_a_budget_failure`), human waits counted (`the_cheapest_attempt_time_counts_whole_attempts_without_human_waits`), the last attempt instead of the cheapest (`the_cheapest_attempt_is_the_fewest_tokens_one_attempt_spent`), the token check off and the refusal not a budget one (`a_retry_the_budget_left_cannot_cover_is_refused_as_a_budget_failure`). Successes: `a_retry_the_time_left_covers_runs`, the factory test's 11 000-of-9 000 case.
+  - `cargo test -p koteli-core -p koteli-application -p koteli-agents`: all passed. Full gate: 12 steps passed.
+  - Live (tokens), a scratch daemon on a stub copy whose worker calls report 60 000 tokens and whose change fails a test: attempt 1 spent 119.9k and was rejected; the factory logged `retry refused: the budget cannot cover another attempt … left=80000 cheapest=120000`; attempt 2 is `failed (budget); agent 0ms`, with no model call; the report said "the task's token budget has 80000 tokens left, fewer than its cheapest attempt spent (120000), so another attempt was not started".
+  - Not seen live: the time half (a delegated task has 600 s, so it needs an attempt over 300 s); covered by the runtime test with real 600 ms attempts against a 1 s budget.
 
 #### T-165: I-034 S3 — a worker past 80 % of its token budget is told once to write now
 - **Status**: ✅ done | **Priority**: medium | **Area**: agents
