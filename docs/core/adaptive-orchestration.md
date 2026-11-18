@@ -1148,9 +1148,20 @@ What a run works on:
   `budget warning sent`. The budget is the one the tool loop enforces, so
   a resumed attempt counts against what it has left. Whether a model acts
   on it is not measured offline.
+  The same trigger refuses a retry the budget cannot cover (I-034 S4):
+  before a retry is queued, when the time the task has left is less than
+  its cheapest attempt took to the end of its workflow, human waits aside
+  (`re_evaluation::cheapest_attempt_time`), the runtime fails the task
+  with `BudgetExceeded { kind: Duration }`; and when building a retry, when
+  the tokens left are fewer than its cheapest attempt spent
+  (`TaskSpend::cheapest_attempt`), the factory refuses it as a budget
+  failure (`BudgetRefusal`), saying both numbers. Either way the attempt
+  is recorded `failed (budget)` and the daemon logs `retry refused: the
+  budget cannot cover another attempt`. A resumed attempt is exempt: it
+  continues the interrupted one with what that one left.
   Not covered: escalation to Full Orchestrated, splitting a Single task,
-  widening targets, refusing a retry the budget cannot cover, and more
-  than one re-plan per task.
+  widening targets, asking the human mid-task, and more than one re-plan
+  per task.
 - **Independent review (AO7a)** — after every validation check accepted a
   high-risk change, or an elevated-risk change whose brief states
   acceptance criteria (I-011; `reviewer::reviews`), `ReviewingPipeline` asks the task profile's model, in a
@@ -1501,7 +1512,7 @@ Build slices, each with its own acceptance:
 
 ## Re-evaluation from progress and budget (design)
 
-**Accepted by the user 2026-11-18 (I-034 S1), with the recommended decisions; P built by S2 and B1 by S3 ([What exists today](#what-exists-today)); S4 (B2) pending.**
+**Accepted by the user 2026-11-18 (I-034 S1), with the recommended decisions; P built by S2, B1 by S3, and B2 by S4 ([What exists today](#what-exists-today)).**
 The aim is the [runtime adaptation](#runtime-adaptation) rule that the
 mode, and how a task spends what is left, is re-evaluated "as progress
 … changes it". Today a task changes course on two triggers only (AO6c's

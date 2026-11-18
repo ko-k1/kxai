@@ -371,6 +371,11 @@
   the already-muted thought rail keeps its default colour instead of being dimmed away.
 
 ### Added
+- **Retries the budget cannot cover are refused**: before a delegated task retries, the system refuses
+  the retry when the time left is less than its cheapest attempt took, or the tokens left are fewer than
+  its cheapest attempt spent; the task fails for its budget at once, saying both numbers, instead of
+  starting an attempt that would run out
+  ([design](docs/core/adaptive-orchestration.md#re-evaluation-from-progress-and-budget-design)).
 - **Budget warning for workers**: a delegated task's worker that has spent 80 % of its attempt's token
   budget is told once, with its next model turn, what it spent and to write its change now; the daemon
   logs `budget warning sent`

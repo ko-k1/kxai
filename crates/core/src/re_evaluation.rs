@@ -153,6 +153,26 @@ pub fn no_progress(attempts: &[AttemptTiming]) -> Option<(usize, usize)> {
     (failures(earlier)? == failures(last)?).then_some((attempts.len() - 1, attempts.len()))
 }
 
+/// The shortest time one of `attempts` ran to the end of its workflow:
+/// its agent's run with human waits taken out, then its workflow. `None`
+/// when none got that far.
+///
+/// WHY human waits out: a human answering is off the task's deadline, so
+/// it is no measure of what another attempt would take.
+pub fn cheapest_attempt_time(attempts: &[AttemptTiming]) -> Option<std::time::Duration> {
+    attempts
+        .iter()
+        .filter_map(|attempt| {
+            Some(
+                attempt
+                    .agent?
+                    .saturating_sub(attempt.human_wait)
+                    .saturating_add(attempt.workflow?),
+            )
+        })
+        .min()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,6 +318,31 @@ mod tests {
         for (case, attempts) in cases {
             assert_eq!(no_progress(&attempts), None, "{case}");
         }
+    }
+
+    #[test]
+    fn the_cheapest_attempt_time_counts_whole_attempts_without_human_waits() {
+        use std::time::Duration;
+        let timed = |agent: Option<u64>, wait: u64, workflow: Option<u64>| AttemptTiming {
+            agent: agent.map(Duration::from_secs),
+            human_wait: Duration::from_secs(wait),
+            workflow: workflow.map(Duration::from_secs),
+            ..attempt(AttemptOutcome::Retried, "m", Vec::new())
+        };
+        assert_eq!(cheapest_attempt_time(&[]), None);
+        assert_eq!(
+            cheapest_attempt_time(&[timed(Some(5), 0, None)]),
+            None,
+            "an attempt that never reached its workflow is no measure"
+        );
+        assert_eq!(
+            cheapest_attempt_time(&[
+                timed(Some(40), 0, Some(20)),
+                timed(Some(90), 60, Some(5)),
+                timed(Some(1), 0, None),
+            ]),
+            Some(Duration::from_secs(35))
+        );
     }
 
     fn failed_named(name: &str, message: &str) -> ValidationResult {

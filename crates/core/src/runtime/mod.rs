@@ -3505,6 +3505,77 @@ mod tests {
         (event_bus, runtime)
     }
 
+    /// Runs a task whose every attempt takes about 600 ms and is rejected
+    /// with a new message, with `budget_secs` of time; its end state and
+    /// attempts.
+    async fn slow_rejected(budget_secs: u64) -> (TaskState, Vec<AttemptTiming>) {
+        let rejected = |message: &str| {
+            Ok(WorkflowResult::ValidationFailed {
+                results: vec![ValidationResult::failed("Tests", false, message)],
+                is_fatal: false,
+                raised_risk: None,
+            })
+        };
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::with_results(vec![
+                rejected("1 failed"),
+                rejected("2 failed"),
+            ])),
+            Arc::new(SlowFactory(Duration::from_millis(600))),
+        );
+        let api = runtime.handle();
+        let mut slow = task();
+        slow.budget.max_duration_secs = budget_secs;
+        slow.budget.max_retries = 3;
+        let task_id = slow.id;
+        let handle = tokio::spawn(async move { runtime.run().await });
+        api.submit_task(slow).await.unwrap();
+        let state = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let state = api.snapshot().await.unwrap().tasks()[&task_id].state;
+                if state.is_terminal() {
+                    return state;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the task ended");
+        let attempts = api
+            .snapshot()
+            .await
+            .unwrap()
+            .timing(task_id)
+            .unwrap()
+            .attempts
+            .clone();
+        stop_runtime(&api, handle).await;
+        (state, attempts)
+    }
+
+    #[tokio::test]
+    async fn a_retry_the_time_left_cannot_cover_is_refused_as_a_budget_failure() {
+        let (state, attempts) = slow_rejected(1).await;
+        assert_eq!(state, TaskState::Failed);
+        assert_eq!(
+            attempts
+                .iter()
+                .map(|attempt| attempt.outcome)
+                .collect::<Vec<_>>(),
+            [AttemptOutcome::Failed(FailureKind::Budget)],
+            "about 400 ms left is less than the 600 ms attempt, so no retry ran"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_retry_the_time_left_covers_runs() {
+        let (state, attempts) = slow_rejected(30).await;
+        assert_eq!(state, TaskState::Merged);
+        assert_eq!(attempts.len(), 3);
+    }
+
     #[tokio::test]
     async fn queue_wait_is_not_charged_to_the_execution_budget() {
         let (_bus, mut runtime) = slow_runtime(Duration::from_millis(700));

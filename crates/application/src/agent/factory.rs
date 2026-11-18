@@ -102,6 +102,11 @@ pub enum ApplicationBehaviorCreationError {
     #[error("the interrupted attempt's checkpoint could not be restored: {0}")]
     Resume(String),
     #[error(
+        "the task's token budget has {left} tokens left, fewer than its cheapest attempt \
+         spent ({cheapest}), so another attempt was not started"
+    )]
+    UnfitRetry { left: u64, cheapest: u64 },
+    #[error(
         "{}, with this attempt's planning, spent {} budget: {} of {} at the daemon's prices{}",
         spenders(*holder),
         budget_owner(*holder),
@@ -138,7 +143,8 @@ fn budget_owner(holder: Option<TaskId>) -> &'static str {
 /// [`BudgetRefusal`], so the attempt is recorded as failed for its budget.
 fn creation_error(error: ApplicationBehaviorCreationError) -> BehaviorCreationError {
     match error {
-        ApplicationBehaviorCreationError::SpentMoney { .. } => {
+        ApplicationBehaviorCreationError::SpentMoney { .. }
+        | ApplicationBehaviorCreationError::UnfitRetry { .. } => {
             Box::new(BudgetRefusal(Box::new(error)))
         }
         error => Box::new(error),
@@ -670,6 +676,24 @@ impl ApplicationBehaviorFactory {
                 // it gets what that attempt left.
                 charged.budget.max_tokens = remaining;
             }
+        }
+        // WHY not for a resumed attempt: it continues the interrupted one
+        // with what that one left, rather than starting over.
+        if resume.is_none()
+            && let Some(cheapest) = self.spend.cheapest_attempt(task.id)
+            && cheapest > 0
+            && charged.budget.max_tokens < cheapest
+        {
+            warn!(
+                task = %task.id,
+                left = charged.budget.max_tokens,
+                cheapest,
+                "retry refused: the budget cannot cover another attempt"
+            );
+            return Err(ApplicationBehaviorCreationError::UnfitRetry {
+                left: charged.budget.max_tokens,
+                cheapest,
+            });
         }
         self.charge_spend_budget(task, &gateway, &mut charged)
             .await?;
@@ -2502,6 +2526,43 @@ sys = { package = "demo-sys", path = "../sys" }
             factory.spend.attempts_used(spent_less.id),
             5_000,
             "the retry's own meter starts at nothing"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_retry_the_budget_left_cannot_cover_is_refused_as_a_budget_failure() {
+        let factory = factory(Arc::new(InMemoryRepository::new()), HashMap::new());
+        let mut docs = task(&["docs/a.md"]);
+        docs.budget.max_tokens = 20_000;
+        let first = Arc::new(TokenMeter::default());
+        factory.spend.record(docs.id, first.clone(), 0);
+        first.record_spent(12_000);
+
+        let refusal = BehaviorFactory::create_behavior(factory.as_ref(), &docs, AgentId::new())
+            .await
+            .err()
+            .expect("8 000 left is fewer than the 12 000 the only attempt spent");
+        assert!(
+            refusal.downcast_ref::<BudgetRefusal>().is_some(),
+            "the runtime records it as a budget failure: {refusal}"
+        );
+        assert_eq!(
+            refusal.to_string(),
+            "the task's token budget has 8000 tokens left, fewer than its cheapest attempt \
+             spent (12000), so another attempt was not started"
+        );
+
+        let mut fits = task(&["docs/a.md"]);
+        fits.budget.max_tokens = 20_000;
+        let meter = Arc::new(TokenMeter::default());
+        factory.spend.record(fits.id, meter.clone(), 0);
+        meter.record_spent(9_000);
+        assert!(
+            factory
+                .create_application_behavior(&fits, AgentId::new())
+                .await
+                .is_ok(),
+            "11 000 left covers an attempt like the 9 000 one"
         );
     }
 
