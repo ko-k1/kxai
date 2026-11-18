@@ -1481,6 +1481,157 @@ Build slices, each with its own acceptance:
 4. Which forms: `test:`, `file:` and `no file:`, and `pub:`
    (recommended), with no command form (E).
 
+## Re-evaluation from progress and budget (design)
+
+**Accepted by the user 2026-11-18 (I-034 S1), with the recommended decisions; build slices S2 (P), S3 (B1), S4 (B2) pending.**
+The aim is the [runtime adaptation](#runtime-adaptation) rule that the
+mode, and how a task spends what is left, is re-evaluated "as progress
+… changes it". Today a task changes course on two triggers only (AO6c's
+missed coupling and AO6d's new risk, [What exists today](#what-exists-today)),
+and nothing reads progress or what is left of a budget.
+
+### Evidence
+
+- **Retries.** The runtime retries only a non-fatal validation failure
+  (`handle_task_failure_as` in `crates/core/src/runtime/outcome.rs`),
+  up to `budget.max_retries`, adding the checks' reasons to
+  `task.retry_feedback`; past it the task ends `RetryExhausted`. Nothing
+  compares one attempt's failure with the last.
+- **What each attempt records.** `AttemptTiming`
+  (`crates/core/src/runtime/timing.rs`) keeps the attempt's agent,
+  workflow, and human-wait times, its checks, its outcome
+  (`AttemptOutcome`, with a `FailureKind` for a failure), its model usage
+  (`AttemptUsage`: calls, input and output tokens), and its stale reads.
+  The task record persists all of it, so the attempts' checks survive a
+  restart. A rejected change's size and API break are measured for the
+  retry's complexity score (`RejectedChanges`, in memory only;
+  [model router](../operations/model-router.md#what-exists-today)).
+- **Budgets.** The time budget spans all attempts: the clock starts at
+  first dispatch and a retry keeps it (`dispatch.rs`,
+  `remaining_task_time`). The token budget is enforced per agent run by
+  the tool loop (`max_total_tokens`; going over is
+  `TaskError::BudgetExceeded { kind: Tokens }`, which is not retried), and
+  the factory charges earlier attempts, the policy gateway, and earlier
+  reviews against it before each attempt, refusing one whose budget is
+  already spent (`ApplicationBehaviorCreationError::SpentBudget`). A
+  profile's `budget-usd` is priced the same way
+  ([configuration](../architecture/configuration.md#agentstoml-and-prompts)).
+  No agent is told how much it has left while it runs.
+- **Model escalation exists.** A profile's `escalate` chain already moves
+  each rejected attempt's retry one link up, to a stronger profile; the
+  last profile in the chain keeps the remaining retries
+  ([configuration](../architecture/configuration.md#agentstoml-and-prompts)).
+  So "escalate when an attempt fails" is built as configuration; what no
+  rule decides is when retrying the same way has stopped helping.
+- **Plans per attempt.** The factory recompiles the plan for every
+  attempt (`build_behavior`, `execution_plan_and_coupling` in
+  `crates/application/src/agent/factory.rs`), asking the policy gateway
+  only when the rules leave coupling unresolved. The coordinator re-plans
+  at most once (`re_planned` in `crates/agents/src/coordinator.rs`).
+- **Real runs.** The two recorded real-model runs retried 0 and 1 tasks
+  ([2026-11-14](#recorded-run-2026-11-14-task-set-2),
+  [2026-11-17](#recorded-run-2026-11-17-task-set-2)): attempts failed
+  first on the provider or the agent. But 3 and 7 attempts went over the
+  200 000-token task budget, and the first run's attempts record only
+  their failure class, so whether they had written anything is unknown.
+
+### Triggers considered
+
+| Trigger | Decided from | False positives | Evidence |
+|---|---|---|---|
+| **P, no progress**: two consecutive rejected attempts on the same model failed the same checks with the same messages | the attempts' recorded checks and the model each ran on (`AttemptUsage.model`), both persisted | a message that differs only in a timestamp or path hides a repeat (safe: the task retries as today); a genuinely different change that fails identically is stopped, which a third attempt with the same feedback rarely fixes | offline only; real runs show almost no retries |
+| **B1, budget warning in an attempt**: the attempt's spend crosses a share of its token budget (for example 80 %) | the tool loop's running total against `max_total_tokens` | none for the rule; whether the model acts on it is a model question | 3 and 7 real attempts ran out of tokens |
+| **B2, a retry that cannot fit**: before a retry, the time or tokens left are below what the cheapest earlier attempt used | `remaining_task_time` and the factory's charged total against each attempt's recorded time and usage | a retry that would have been cheaper than every earlier attempt is refused; using the cheapest attempt, not the last, keeps that rare | none recorded (retries were rare) |
+| **M, mode escalation**: Single → Small Multi-Agent or Full Orchestrated on "complex dependencies or missing context" | no recorded fact names either | high: nothing the system records tells a missing-context failure from a model mistake | none; AO6c already covers the one shape evidence showed (a split that missed a coupling) |
+
+### Actions considered
+
+- **Stop retrying (for P).** End the task now instead of spending its
+  remaining retries on the same failure. The `escalate` chain still runs
+  first: P counts only attempts on the same model, so a configured chain
+  is used up before P can fire.
+- **Tell the agent (for B1).** One message in the running conversation:
+  what it has spent and what is left, and that it should write its change
+  now. The rule is deterministic; what the model does with it is not.
+- **Refuse the attempt (for B2).** Fail before any model call, as
+  `SpentBudget` does today, saying what is left and what the cheapest
+  attempt used.
+- **Ask the delegating human.** No channel exists to ask mid-task; the
+  completion gate asks only at the merge. Deferred.
+- **Re-plan again or escalate the mode (for M).** Not recommended: no
+  recorded fact decides it, so the decision would fall to a model, which
+  [ADR-0013](../adr/0013-adaptive-orchestration.md) keeps out of policy.
+- **Downgrades.** None of these lowers a mode, a risk, or a model, and none
+  skips a check, so the rule that mandatory verification is never skipped
+  for budget pressure holds.
+
+### Readers and formats
+
+- **Daemon log**: one line per trigger (`retries stopped: no progress`,
+  `budget warning sent`, `retry refused: the budget cannot cover another
+  attempt`).
+- **`task status` and the delegation report**: the last attempt's row and
+  the report's failure line say why. For P this can be derived when read
+  from the attempts' recorded checks and models, so it needs no new
+  field.
+- **Persisted**: `FailureKind` and `TaskError` are serialized (task record
+  and event journal). A new variant (`NoProgress`) is a persisted change
+  that an older daemon refuses
+  ([compatibility](../../.agents/rules/compatibility.md)). Without one, P
+  ends the task as `RetryExhausted` with `FailureKind::Checks`, which is
+  true (its checks failed) but whose attempts count is below
+  `max_retries + 1`, so the report has to say retries were stopped early.
+  B2 maps to the existing `BudgetExceeded` (tokens) or the deadline
+  (time). B1 changes no format.
+- **Wire**: none; the report and `task status` carry text.
+
+### Recommended shape
+
+1. **P, stop on no progress**, without a new variant: the task ends
+   `RetryExhausted`, and the daemon log, the report, and `task status` say
+   "retries stopped: attempts N−1 and N failed the same checks the same
+   way". Offline-checkable with the scripted stub, which can fail the same
+   check twice.
+2. **B1, budget warning**, once per attempt at 80 % of its token budget.
+   It answers the failure real runs show; it needs a real-model run to
+   know whether it helps (see unknowns).
+3. **B2, refuse a retry that cannot fit**, for time and tokens, measured
+   against the cheapest earlier attempt.
+4. **Not built**: mode escalation (M), asking the human mid-task, and more
+   than one re-plan, each recorded with its reason here.
+
+Build slices: S2 = P, S3 = B1, S4 = B2, each seen on a scratch daemon.
+
+### Constraints
+
+- Every trigger reads facts the runtime or factory records; no model
+  decides one ([ADR-0013](../adr/0013-adaptive-orchestration.md)).
+- `koteli-core` keeps the rule as a pure function over recorded attempts,
+  as `re_evaluation::missed_coupling` does; the runtime and factory call
+  it ([architecture](../../.agents/rules/architecture.md)).
+- A trigger may end or shorten a task, never widen its targets or skip a
+  check.
+
+### Unknowns
+
+- How often real tasks repeat a failure: real runs so far rarely reached a
+  retry.
+- Whether a model given B1's warning writes its change instead of reading
+  on; only a paid run can tell.
+- Whether "same messages" is too strict for checks whose output carries
+  line numbers that move between attempts (a normalized message would
+  catch more and stop more wrongly).
+
+### Decisions (accepted 2026-11-18)
+
+1. Build P, B1, and B2 as recommended, or a subset.
+2. For P: end as `RetryExhausted` with the reason in text (recommended),
+   or add a `NoProgress` failure kind, a persisted change needing its own
+   yes.
+3. For B1: the threshold (80 % recommended) and whether it is sent once
+   or again at a second threshold.
+4. Leave M, asking mid-task, and repeated re-plans unbuilt (recommended).
+
 ## Open questions
 
 - The root of a delegated task's subtree: the session's chat agent for the
