@@ -17,8 +17,12 @@ use koteli_core::execution::{
     StoredComplexity, StoredPlan, StoredTaskRecords, TaskRecord, TaskRecordStore,
     TaskRecordStoreError,
 };
+use koteli_core::rejected_change::{RejectedChanges, WrittenFile};
 use koteli_core::task_complexity::Complexity;
 use koteli_shared::id::TaskId;
+use tracing::info;
+
+use super::retry_measure::{RetryMeasure, measure};
 
 /// How many tasks' plans are kept; the oldest is dropped past it.
 ///
@@ -82,6 +86,29 @@ struct Plans {
     /// INVARIANT bounded: filled only at start, from the records the daemon
     /// keeps (its newest finished tasks and the unfinished ones).
     restored: HashMap<TaskId, StoredPlan>,
+    /// What each task's last rejected attempt changed, for its retry.
+    ///
+    /// INVARIANT bounded: kept only for a task `records` holds, and dropped
+    /// with its record.
+    rejected: HashMap<TaskId, RetryMeasure>,
+}
+
+/// The workflow driver hands over each rejected change, measured here for
+/// the retry's score.
+impl RejectedChanges for PlanLog {
+    fn rejected(&self, task: TaskId, files: &[WrittenFile]) {
+        let measured = measure(files);
+        let mut plans = self.lock();
+        if plans.records.contains_key(&task) {
+            info!(
+                task = %task,
+                lines_changed = measured.lines_changed,
+                public_api_break = measured.public_api_break,
+                "rejected change measured for the retry"
+            );
+            plans.rejected.insert(task, measured);
+        }
+    }
 }
 
 /// The gate asks for the score of a task's latest plan.
@@ -101,6 +128,7 @@ impl PlanLog {
         while plans.order.len() > PLAN_LOG_CAPACITY {
             if let Some(oldest) = plans.order.pop_front() {
                 plans.records.remove(&oldest);
+                plans.rejected.remove(&oldest);
             }
         }
     }
@@ -115,7 +143,14 @@ impl PlanLog {
         let mut plans = self.lock();
         let record = plans.records.remove(&task)?;
         plans.order.retain(|kept| *kept != task);
+        plans.rejected.remove(&task);
         Some(record)
+    }
+
+    /// What `task`'s last rejected attempt changed; zero before any was
+    /// rejected.
+    pub fn retry_measure(&self, task: TaskId) -> RetryMeasure {
+        self.lock().rejected.get(&task).copied().unwrap_or_default()
     }
 
     /// Keep `plan`, read from `task`'s record, for a task this run has not
@@ -344,6 +379,29 @@ mod tests {
 
         assert_eq!(log.complexity(planned.id), Some(scored(850)));
         assert_eq!(log.complexity(task().id), None, "another task");
+    }
+
+    #[test]
+    fn a_rejected_change_is_measured_for_a_planned_task_until_its_record_goes() {
+        use koteli_core::rejected_change::{RejectedChanges, WrittenFile};
+
+        let log = PlanLog::default();
+        let planned = task();
+        let unplanned = task();
+        let files = [WrittenFile {
+            path: "src/a.rs".into(),
+            before: Some(b"a\n".to_vec()),
+            after: Some(b"b\nc\n".to_vec()),
+        }];
+        log.record(planned.id, plan("single"));
+
+        log.rejected(planned.id, &files);
+        log.rejected(unplanned.id, &files);
+
+        assert_eq!(log.retry_measure(planned.id).lines_changed, 3);
+        assert_eq!(log.retry_measure(unplanned.id), RetryMeasure::default());
+        log.take(planned.id);
+        assert_eq!(log.retry_measure(planned.id), RetryMeasure::default());
     }
 
     #[test]

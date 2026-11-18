@@ -844,6 +844,9 @@ impl ApplicationBehaviorFactory {
             ),
             None => (0, 0, 0),
         };
+        // WHY from the plan log: a retry is scored by what its rejected
+        // attempt changed; a first attempt has nothing there.
+        let retry = self.plans.retry_measure(task.id);
         task_complexity::score(
             task,
             &ComplexityInputs {
@@ -851,6 +854,8 @@ impl ApplicationBehaviorFactory {
                 coupled_pairs,
                 public_api,
                 untested,
+                lines_changed: retry.lines_changed,
+                public_api_break: retry.public_api_break,
             },
         )
     }
@@ -1689,6 +1694,63 @@ mod tests {
         assert_eq!(
             complexity.tier,
             koteli_core::task_complexity::ModelTier::Fast
+        );
+    }
+
+    #[tokio::test]
+    async fn a_retry_is_scored_by_what_its_rejected_attempt_changed() {
+        use koteli_core::rejected_change::{RejectedChanges, WrittenFile};
+
+        let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(OfflineBackend),
+            Arc::new(InMemoryRepository::new()),
+            "offline".into(),
+            "mock".into(),
+            None,
+            None,
+            HashMap::new(),
+        );
+        let retried = task(&["src/x.rs"]);
+        let factors = |factory: &ApplicationBehaviorFactory| -> Vec<String> {
+            factory
+                .plans
+                .get(retried.id)
+                .and_then(|plan| plan.complexity)
+                .map(|complexity| complexity.factors.iter().map(ToString::to_string).collect())
+                .unwrap_or_default()
+        };
+        factory
+            .create_application_behavior(&retried, AgentId::new())
+            .await
+            .unwrap();
+        assert!(
+            !factors(&factory)
+                .iter()
+                .any(|factor| factor.starts_with("lines changed")),
+            "a first attempt: {:?}",
+            factors(&factory)
+        );
+
+        // The attempt wrote 200 new lines and removed its only public item.
+        let written: String = (0..200).map(|n| format!("// line {n}\n")).collect();
+        factory.plans.rejected(
+            retried.id,
+            &[WrittenFile {
+                path: "src/x.rs".into(),
+                before: Some(b"pub fn go() {}\n".to_vec()),
+                after: Some(written.into_bytes()),
+            }],
+        );
+        factory
+            .create_application_behavior(&retried, AgentId::new())
+            .await
+            .unwrap();
+
+        let factors = factors(&factory);
+        assert!(
+            factors.contains(&"lines changed 201 (+0.02)".to_owned())
+                && factors.contains(&"public API break 1 (+0.12)".to_owned()),
+            "{factors:?}"
         );
     }
 
@@ -3784,7 +3846,7 @@ fn helper() {}
             dependents: 10,
             coupled_pairs: 0,
             public_api: 5,
-            untested: 0,
+            ..ComplexityInputs::default()
         };
         planned(&factory, &broad, heavy);
         assert_eq!(
@@ -3800,8 +3862,7 @@ fn helper() {}
         let coupled = ComplexityInputs {
             dependents: 5,
             coupled_pairs: 3,
-            public_api: 0,
-            untested: 0,
+            ..ComplexityInputs::default()
         };
         planned(&factory, &middle, coupled);
         assert_eq!(factory.tier(&middle), Some(ModelTier::Balanced));

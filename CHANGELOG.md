@@ -167,6 +167,12 @@
   `paru -Syu` showed only its password prompts and hid pacman's error.
 
 ### Changed
+- **A retry's complexity score counts what its rejected attempt changed**: after validation rejects
+  a change, the retry's plan gains a `lines changed` factor (lines added plus removed, 0.05, full
+  at 400) and, when the attempt removed or re-signed a `pub` item, a `public API break` factor that
+  fills the public API weight to its full 0.125, so a large or API-breaking failed attempt can move
+  its retry to a stronger tier. The measure is kept in memory with the plan, not in the task's
+  record ([design](docs/operations/model-router.md#recommendation)).
 - **A change scoring 0.80 or more asks a human before it merges unverified**: the completion gate
   now also asks when the task's complexity score is at least 0.80 and its checks assess below
   `VERIFIED`, not only for a high-risk task. The `merge_unverified` question names the score and

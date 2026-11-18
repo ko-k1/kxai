@@ -6,6 +6,7 @@ use koteli_core::completion_gate::{
     CompletionGate, GATE_CHECK, GateDecision, RefuseAll, TaskScores, needs_approval,
 };
 use koteli_core::message::WaitClock;
+use koteli_core::rejected_change::{RejectedChanges, WrittenFile};
 use koteli_core::repository::{FileRead, Repository, content_hash, enforce_task_scope};
 use koteli_core::staging::{STAGED_CHECK, StagingRegistry};
 use koteli_core::task_risk::assess_changes;
@@ -16,7 +17,7 @@ use koteli_core::verification::assess;
 use koteli_core::workflow::FILES_WRITTEN_CHECK;
 pub use koteli_core::workflow::{Proposed, WorkflowDriver, WorkflowResult};
 use koteli_shared::error::{RepoError, SystemError};
-use koteli_shared::event::{ChangeProposal, FileChange};
+use koteli_shared::event::{ChangeProposal, ChangeType, FileChange};
 use koteli_shared::id::{AgentId, ProposalId, SnapshotId};
 use koteli_shared::task::Task;
 use tokio::sync::{Mutex, RwLock};
@@ -42,6 +43,9 @@ pub struct TransactionalWorkflowDriver {
     /// Where each task's complexity score is found; none means only risk
     /// asks the gate.
     scores: Option<Arc<dyn TaskScores>>,
+    /// Told what each change validation rejected wrote, so the retry is
+    /// scored by it; none tells no one.
+    rejections: Option<Arc<dyn RejectedChanges>>,
     /// Sub-tasks whose accepted change goes to their parent, not the
     /// project (I-012).
     staging: Option<Arc<StagingRegistry>>,
@@ -57,6 +61,7 @@ impl TransactionalWorkflowDriver {
             commit_lock: Arc::new(Mutex::new(())),
             completion: Arc::new(RefuseAll),
             scores: None,
+            rejections: None,
             staging: None,
         }
     }
@@ -74,6 +79,7 @@ impl TransactionalWorkflowDriver {
             commit_lock: Arc::new(Mutex::new(())),
             completion: Arc::new(RefuseAll),
             scores: None,
+            rejections: None,
             staging: None,
         }
     }
@@ -93,6 +99,42 @@ impl TransactionalWorkflowDriver {
     pub fn with_scores(mut self, scores: Arc<dyn TaskScores>) -> Self {
         self.scores = Some(scores);
         self
+    }
+
+    /// Tell `rejections` what each change validation rejected wrote.
+    pub fn with_rejections(mut self, rejections: Arc<dyn RejectedChanges>) -> Self {
+        self.rejections = Some(rejections);
+        self
+    }
+
+    /// Hand `changes`, with each file's content before them, to the
+    /// rejection listener.
+    ///
+    /// WHY only for a rejected validation: a change refused for stale reads
+    /// or by the human is not one the retry's model got wrong.
+    async fn report_rejection(&self, task: &Task, changes: &[FileChange]) {
+        let Some(rejections) = &self.rejections else {
+            return;
+        };
+        let mut files = Vec::with_capacity(changes.len());
+        for change in changes {
+            let before = match change.change_type {
+                ChangeType::Create => None,
+                _ => self
+                    .repo
+                    .read_file(std::path::Path::new(&change.path))
+                    .await
+                    .ok(),
+            };
+            let after =
+                (change.change_type != ChangeType::Delete).then(|| change.new_content.clone());
+            files.push(WrittenFile {
+                path: change.path.clone(),
+                before,
+                after,
+            });
+        }
+        rejections.rejected(task.id, &files);
     }
 
     /// Stage, rather than commit, the accepted change of each task
@@ -189,6 +231,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
             ));
         }
         if !report.accepted() {
+            self.report_rejection(task, workspace.changes()).await;
             let is_fatal = report
                 .results
                 .iter()
@@ -451,6 +494,7 @@ mod tests {
     use koteli_core::completion_gate::{
         ApprovalNeed, CompletionGate, GATE_CHECK, GateDecision, NO_APPROVER, TaskScores,
     };
+    use koteli_core::rejected_change::{RejectedChanges, WrittenFile};
     use koteli_core::task_complexity::{Complexity, ModelTier};
     use koteli_core::verification::{Verification, VerificationState};
     use koteli_shared::task::{RiskAssessment, RiskFactor};
@@ -761,6 +805,95 @@ mod tests {
             change_type: ChangeType::Modify,
         };
         (repo, change)
+    }
+
+    /// Keeps what each rejection handed over.
+    #[derive(Default)]
+    struct RememberedRejections(std::sync::Mutex<Vec<(TaskId, Vec<WrittenFile>)>>);
+
+    impl RejectedChanges for RememberedRejections {
+        fn rejected(&self, task: TaskId, files: &[WrittenFile]) {
+            self.0.lock().unwrap().push((task, files.to_vec()));
+        }
+    }
+
+    async fn complete_with(
+        driver: &TransactionalWorkflowDriver,
+        task: &Task,
+        changes: Vec<FileChange>,
+    ) -> WorkflowResult {
+        driver
+            .complete_task(
+                task,
+                AgentId::new(),
+                SnapshotId::new(),
+                changes.into(),
+                "reason".into(),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_rejected_change_hands_each_files_before_and_after_to_the_listener() {
+        let repo = baseline_repo().await;
+        let rejections = Arc::new(RememberedRejections::default());
+        let driver = TransactionalWorkflowDriver::new(repo.clone(), Arc::new(FailingValidation))
+            .with_rejections(rejections.clone());
+        let mut rejected = task();
+        rejected.context_refs.push(ContextRef {
+            kind: ContextKind::File,
+            id: "src/new.rs".into(),
+            scope: Scope::ReadWrite,
+        });
+        let mut changes = modify_lib(b"before", b"after");
+        changes.push(FileChange {
+            path: "src/new.rs".into(),
+            old_hash: None,
+            new_content: b"fresh".to_vec(),
+            change_type: ChangeType::Create,
+        });
+
+        let result = complete_with(&driver, &rejected, changes).await;
+
+        assert!(matches!(result, WorkflowResult::ValidationFailed { .. }));
+        let handed = rejections.0.lock().unwrap().clone();
+        assert_eq!(
+            handed,
+            vec![(
+                rejected.id,
+                vec![
+                    WrittenFile {
+                        path: "src/lib.rs".into(),
+                        before: Some(b"before".to_vec()),
+                        after: Some(b"after".to_vec()),
+                    },
+                    WrittenFile {
+                        path: "src/new.rs".into(),
+                        before: None,
+                        after: Some(b"fresh".to_vec()),
+                    },
+                ]
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_accepted_change_hands_nothing_to_the_listener() {
+        let repo = baseline_repo().await;
+        let rejections = Arc::new(RememberedRejections::default());
+        let driver =
+            TransactionalWorkflowDriver::new(repo.clone(), Arc::new(BaselineValidationPipeline))
+                .with_rejections(rejections.clone());
+
+        let result = complete_with(&driver, &task(), modify_lib(b"before", b"after")).await;
+
+        assert!(
+            matches!(result, WorkflowResult::Committed { .. }),
+            "{result:?}"
+        );
+        assert!(rejections.0.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -28,6 +28,15 @@ None.
 
 ### I-031 The complexity score measures the design's missing factors (approved 2026-11-18)
 
+#### T-154: I-031 S5 — a rejected attempt's lines changed and public-API break raise its retry's score
+- **Status**: ✅ done | **Priority**: medium | **Area**: core/infrastructure/application
+- **Desc**: on a rejected change the workflow driver hands each written file's content before and after to `RejectedChanges` (koteli-core); the plan log implements it, measuring lines added plus removed and the `Public` non-test items removed or re-signed, kept in memory per task, not in `Task`; the factory scores the retry with a `lines changed` factor (50, full at 400 lines) and a `public API break` factor that fills the public API weight to its full 125 ([design](../docs/operations/model-router.md#recommendation)).
+- **Acceptance passed** (2026-11-18):
+  - Seen failing first: both `lines_changed` tests against a stub returning 0 (`left: 0`); the design-example retry, public API break, and cap tests before the factors existed; `a_first_attempt_has_no_retry_factors` with `lines changed` forced on; the driver's rejection test with the hand-off call removed (`left: []`), and `an_accepted_change_hands_nothing_to_the_listener` with the driver reporting every change; both break tests in `retry_measure` against a stub returning 0 (`left: 0`, `right: 2` and `right: 5`). Six more breaks each failed a test: the factory ignoring the measure, a measure kept for an unplanned task, a measure not dropped with its record, a signature keeping body and value, private items counted, test items counted.
+  - `cargo test -p koteli-core -p koteli-infrastructure -p koteli-application`: 276 + 472 + 436 passed (plus integration binaries), 0 failed. Full gate: 12 steps passed, GUI included (a first run failed at Clippy on a test's `clone`, fixed).
+  - Live, a scratch daemon on a copy of the live-check stub that appends 250 lines, over a Cargo project whose one test always fails (the soft Tests check rejects, so the task retries): 4 attempts, each `rejected change measured for the retry … lines_changed=250 public_api_break=0` in the daemon log, and `task status` showed `Complexity | 0.12 fast: files 1 (+0.02), new work 1 (+0.05), coverage gap 1 (+0.01), lines changed 250 (+0.03)` on the retry's plan.
+  - Not seen live: `public API break` (the stub only appends lines); covered by the `retry_measure` and factory tests.
+
 #### T-153: I-031 S4 — the completion gate asks a human about a change scoring 0.80 or more below VERIFIED
 - **Status**: ✅ done | **Priority**: medium | **Area**: core/infrastructure/application
 - **Desc**: `completion_gate::needs_approval` also asks when the task's plan scores at least `HUMAN_REVIEW_SCORE` (0.80) and its checks assess below `VERIFIED`, returning what triggered it (`ApprovalNeed`); the workflow driver looks the score up through `TaskScores` (the plan log) and passes the need to the gate; the `merge_unverified` question and the `CompletionGate` result name the score ([design](../docs/operations/model-router.md#above-080)).
