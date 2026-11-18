@@ -363,6 +363,21 @@ Pages: [Interaction model](../docs/agents/interaction-model.md)
 
 ---
 
+## Release scope
+
+Pages: [Release](../docs/operations/release.md)
+
+The pre-release ([release milestones](../docs/operations/release.md#release-milestones))
+waits on every Design and Partial row above reaching Done, unless the row is
+listed below. A row, or part of a Partial row's "Missing" list, is deferred
+past the official release only when the user approves it. The approval is
+recorded here with its reason. Deferring a row does not change its class: it
+stays Design or Partial and describes what exists.
+
+Deferred past the official release: none yet.
+
+---
+
 ## Removed rows
 
 Removed on 2026-11-05 because no document designs them and the current
