@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-034
-- **Status**: proposed
+- **Status**: approved (by the user 2026-11-18: "Approve")
 - **Outcome**: a delegated task that is failing without progress, or running out of its budget, is re-evaluated by the system instead of spending its remaining retries the same way: the runtime records progress and budget facts per attempt, a deterministic rule decides when they trigger a re-evaluation, and what follows (re-plan, escalation of the mode, or asking the delegating human) is logged, shown in `task status`, and named in the delegation report.
 - **Why now**: no Design or Not Yet Documented gap is actionable (skipped candidates below), so the work comes from the Partial class, where every row needs a design first. This one is AO6's last missing part after I-033 ("other re-evaluation triggers (progress, budget) and escalation"), and enables the most: escalation to Full Orchestrated, more than one re-plan per task, and spend-aware routing all need a trigger to start from. Today the only triggers are a sub-task's failed checks naming another step's target (`koteli_core::re_evaluation::missed_coupling`) and changed files raising risk (AO6d); a Single task that fails the same check on every attempt retries until `RetryExhausted`, and the [runtime adaptation](../docs/core/adaptive-orchestration.md#runtime-adaptation) rules (Single → Small Multi-Agent or Full Orchestrated, cautious downgrades) are not built.
 - **Source gaps**: [Evidence-based completion (AO6)](gaps.md#adaptive-orchestration) (Partial; missing: other re-evaluation triggers (progress, budget) and escalation) and [Policy engine and mode selection (AO2)](gaps.md#adaptive-orchestration) (the policy decides once). Owning page: [adaptive orchestration](../docs/core/adaptive-orchestration.md#runtime-adaptation). Code: `koteli_core::re_evaluation`, the coordinator's re-plan, the runtime's retry path and per-attempt timing and usage (`TaskTiming`, `AttemptUsage`), the task budget (`max_tokens`, `max_duration_secs`, `max_retries`).
@@ -40,7 +40,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The adaptive-orchestration page has a design section for progress and budget re-evaluation triggers and escalation: evidence with code citations, trigger options and their risks, actions and the downgrade rule, readers, wire and persisted effects, unknowns, a recommendation; doc checks pass; the user accepts or changes the recommendation. | to create | pending |
+| S1 | The adaptive-orchestration page has a design section for progress and budget re-evaluation triggers and escalation: evidence with code citations, trigger options and their risks, actions and the downgrade rule, readers, wire and persisted effects, unknowns, a recommendation; doc checks pass; the user accepts or changes the recommendation. | T-163 | in_progress |
 
 ## Last closed
 
