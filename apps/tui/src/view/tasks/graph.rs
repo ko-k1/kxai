@@ -232,22 +232,26 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &mut App) {
             )
         }
     };
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if pane_focused {
-            theme().border
-        } else {
-            theme().accent
-        }))
-        .title(title)
-        .title_style(
+    // WHY: the canvas has no frame; its title row alone names the scope, and
+    // its colour shows whether the canvas or the pane has focus.
+    let canvas_rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(1), Constraint::Min(1)])
+        .split(columns[0]);
+    f.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            title,
             Style::default()
-                .fg(theme().accent)
+                .fg(if pane_focused {
+                    theme().muted
+                } else {
+                    theme().accent
+                })
                 .add_modifier(Modifier::BOLD),
-        );
-    let canvas_area = block.inner(columns[0]);
-    f.render_widget(block, columns[0]);
+        ))),
+        canvas_rows[0],
+    );
+    let canvas_area = canvas_rows[1];
     let pane_area = pane_open.then(|| columns[1]);
     app.task.list.graph.areas = GraphAreas {
         canvas: canvas_area,
@@ -331,7 +335,7 @@ struct CardFace {
     tag: String,
     tag_color: Color,
     color: Color,
-    /// Waiting for a human: a heavy border in the state's color.
+    /// Waiting for a human: a bold border in the state's color.
     alert: bool,
     /// The border takes the state's color (waiting or failed).
     tinted: bool,
@@ -434,22 +438,20 @@ fn draw_card(
         Style::default()
             .fg(theme().text)
             .add_modifier(Modifier::BOLD)
+    } else if face.alert {
+        Style::default().fg(color).add_modifier(Modifier::BOLD)
     } else if face.tinted {
         Style::default().fg(color)
     } else {
         Style::default().fg(theme().border)
     };
     let inner = (CARD_WIDTH - 2) as usize;
+    // WHY: corners stay rounded in every state, like the wires' elbows; the
+    // border's colour and weight, not heavy square glyphs, mark a selected or
+    // waiting card.
     let horizontal = "─".repeat(inner);
-    let (top, bottom) = if face.alert || selected {
-        (
-            format!("┏{}┓", "━".repeat(inner)),
-            format!("┗{}┛", "━".repeat(inner)),
-        )
-    } else {
-        (format!("╭{horizontal}╮"), format!("╰{horizontal}╯"))
-    };
-    let side = if face.alert || selected { "┃" } else { "│" };
+    let (top, bottom) = (format!("╭{horizontal}╮"), format!("╰{horizontal}╯"));
+    let side = "│";
     painter.put((card.x, card.y), &top, border);
     for row in 1..card.height - 1 {
         painter.put((card.x, card.y + row), side, border);
@@ -929,7 +931,7 @@ fn draw_pane(f: &mut Frame, area: Rect, app: &mut App) {
 fn draw_root_pane(f: &mut Frame, area: Rect, app: &App, root: &SessionRoot) {
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(BorderType::Plain)
         .border_style(Style::default().fg(theme().border))
         .title(" Chat agent ")
         .title_style(
@@ -1167,7 +1169,8 @@ mod tests {
         assert!(text.contains("tidy both files"), "{text}");
         assert!(text.contains("chat"), "{text}");
         assert!(text.contains("working"), "{text}");
-        assert!(text.contains(" Chat agent "), "{text}");
+        assert!(text.contains("┌ Chat agent "), "{text}");
+        assert!(!text.contains("╭ Chat agent "), "{text}");
         assert!(text.contains("Delegated"), "{text}");
         assert!(text.contains("Its chat is not open in this TUI"), "{text}");
     }
@@ -1293,14 +1296,35 @@ mod tests {
     }
 
     #[test]
+    fn the_canvas_has_no_frame_and_a_selected_card_keeps_round_corners() {
+        let (mut app, coordinator, _) = graph_app();
+        app.task.list.graph.selected = Some(coordinator.to_string());
+        let buffer = draw(&mut app, 100, 20);
+        let text = screen(&buffer);
+        let first_row = text.lines().next().unwrap();
+        assert!(first_row.starts_with(" Agents · every session "), "{text}");
+        assert!(
+            !first_row.contains('╭') && !first_row.contains('─'),
+            "{text}"
+        );
+        let canvas = app.task.list.graph.areas.canvas;
+        assert_eq!(canvas.x, 0, "no left frame column");
+        for heavy in ['┏', '┓', '┗', '┛', '━', '┃'] {
+            assert!(!text.contains(heavy), "{heavy} in\n{text}");
+        }
+        assert!(text.contains('╭') && text.contains('╯'), "{text}");
+    }
+
+    #[test]
     fn cards_partly_outside_the_canvas_are_clipped_to_it() {
         let (mut app, _, _) = graph_app();
         app.task.list.graph.canvas_mut(GraphScope::All).offset = (12, -2);
         let buffer = draw(&mut app, 60, 14);
         let canvas = app.task.list.graph.areas.canvas;
-        // The canvas border column stays a border: no card cell spills over.
-        for y in canvas.y..canvas.bottom() {
-            assert_eq!(buffer[(canvas.x - 1, y)].symbol(), "│", "row {y}");
-        }
+        // A card pushed above the canvas never draws over its title row.
+        let title: String = (canvas.x..canvas.right())
+            .map(|x| buffer[(x, canvas.y - 1)].symbol().to_string())
+            .collect();
+        assert!(title.starts_with(" Agents · every session "), "{title}");
     }
 }
