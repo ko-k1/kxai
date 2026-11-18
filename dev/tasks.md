@@ -28,6 +28,14 @@ None.
 
 ### I-036 A commit conflict is resolved by the system, not retried from scratch (active)
 
+#### T-170: I-036 S3 — a change whose written file moved on elsewhere is merged, checked again, and committed
+- **Status**: ✅ done | **Priority**: high | **Area**: core (merge, repository, runtime), infrastructure (workflow)
+- **Desc**: `koteli_core::merge::merge3`, a line-level three-way merge written here (prefix/suffix trim, then an LCS bounded at 4M cells); the overlay keeps the bytes of each read or first-written file of at most `MERGE_BASE_MAX_BYTES` (32 KiB, `BASE_BYTES_CAP` 4 MiB in all) and hands `change_bases` to the workflow through `AgentOutput::bases` and `Proposed::bases`; when only written files moved on and each merges, `rebase` (`crates/infrastructure/src/workflow.rs`) bases the change on the current version, validation runs on the merged bytes, a passed soft `rebased` check is listed first, and `WorkflowResult::Committed::rebased` hands the merged changes to the runtime, which records their hashes as the committed files. One merge per attempt (the design said at most two; changed so the completion gate never asks twice).
+- **Acceptance passed** (2026-11-19):
+  - Seen failing first: merge table tests (against a stub, and a break taking ours on overlap); the workflow merge tests on the old `writes_unchanged`; the runtime test on the agent's hash (`left: … b20ab0…`, `right: … 2dac97…`); breaks caught: a missing base skipped, merging when reads moved on, the overlay not keeping a read's bytes, an empty `rebased`.
+  - Scratch daemon, stub holding the worker while `src/lib.rs` was edited outside the daemon: edit in another region → one attempt `committed` with `rebased` passed first, verification `PARTIAL` (before the runtime fix it read `STALE`), the file holding both edits; edit at the same place → attempt 1 `retried` with `writes_unchanged` failed (`workflow_ms 0`), attempt 2 `committed`.
+  - Full gate: 12 steps passed.
+
 #### T-169: I-036 S2 — a written file that moved on fails a retryable `writes_unchanged`
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (workflow), core
 - **Desc**: `stale_writes` (`crates/infrastructure/src/workflow.rs`) fails `writes_unchanged` (hard, not fatal) before validation for a written file whose base no longer matches its `old_hash` (or a created file that now exists); a `MergeConflict` from `propose_change`/`commit` maps to the same check after the passed checks. `WRITES_CHECK` in `koteli_core::workflow`; `no_progress` ignores it. The lock-held recheck stays reads-only: a test against a version without it showed the repository's own check covers writes.

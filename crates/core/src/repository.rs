@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
@@ -45,6 +45,45 @@ pub struct WorkspaceRepository {
     tombstones: RwLock<HashSet<PathBuf>>,
     originals: RwLock<HashMap<PathBuf, Option<String>>>,
     pins: RwLock<Pins>,
+    bases: RwLock<Bases>,
+}
+
+/// The largest file whose base version an overlay keeps for a merge
+/// ([`WorkspaceRepository::change_bases`]); a larger one is not merged.
+pub const MERGE_BASE_MAX_BYTES: usize = 32 * 1024;
+
+/// At most this many bytes of base versions per overlay; past it, files
+/// read later keep none and are not merged.
+pub const BASE_BYTES_CAP: usize = 4 * 1024 * 1024;
+
+/// The bytes of the version each file's original hash names, by path, for
+/// files of at most [`MERGE_BASE_MAX_BYTES`].
+///
+/// WHY bytes, not just the hash: a change whose file moved on can be
+/// merged onto the new version only from the version it was made from,
+/// and once the file moved on nothing else holds those bytes (I-036 B1).
+#[derive(Default)]
+struct Bases {
+    files: HashMap<PathBuf, Vec<u8>>,
+    bytes: usize,
+}
+
+impl Bases {
+    /// Keep `content` as `path`'s base, replacing what it had, when it fits.
+    fn keep(&mut self, path: &Path, content: &[u8]) {
+        self.forget(path);
+        if content.len() > MERGE_BASE_MAX_BYTES || self.bytes + content.len() > BASE_BYTES_CAP {
+            return;
+        }
+        self.bytes += content.len();
+        self.files.insert(path.to_path_buf(), content.to_vec());
+    }
+
+    fn forget(&mut self, path: &Path) {
+        if let Some(old) = self.files.remove(path) {
+            self.bytes -= old.len();
+        }
+    }
 }
 
 /// At most this many bytes of pinned versions per overlay; a pin that would
@@ -97,6 +136,7 @@ impl WorkspaceRepository {
             tombstones: RwLock::new(HashSet::new()),
             originals: RwLock::new(HashMap::new()),
             pins: RwLock::new(Pins::default()),
+            bases: RwLock::new(Bases::default()),
         }
     }
 
@@ -223,13 +263,18 @@ impl WorkspaceRepository {
         }
         // WHY the pin first: a write is based on the version the worker
         // sees, and the commit check then refuses it if the file moved on.
-        let original = match self.pinned(path)? {
-            Some(pinned) => pinned.map(|content| content_hash(&content)),
-            None if self.base.exists(path).await? => {
-                Some(content_hash(&self.base.read_file(path).await?))
-            }
+        let content: Option<Vec<u8>> = match self.pinned(path)? {
+            Some(pinned) => pinned.map(|content| content.to_vec()),
+            None if self.base.exists(path).await? => Some(self.base.read_file(path).await?),
             None => None,
         };
+        let original = content.as_ref().map(|content| content_hash(content));
+        if let Some(content) = &content {
+            self.bases
+                .write()
+                .map_err(workspace_lock("base write"))?
+                .keep(path, content);
+        }
         self.originals
             .write()
             .map_err(workspace_lock("original write"))?
@@ -264,6 +309,10 @@ impl WorkspaceRepository {
                 .write()
                 .map_err(workspace_lock("read original write"))?
                 .insert(path.to_path_buf(), Some(content_hash(content)));
+            self.bases
+                .write()
+                .map_err(workspace_lock("read base write"))?
+                .keep(path, content);
         }
         Ok(())
     }
@@ -369,7 +418,11 @@ impl WorkspaceRepository {
             .originals
             .write()
             .map_err(workspace_lock("stage originals"))?;
+        let mut bases = self.bases.write().map_err(workspace_lock("stage bases"))?;
         for (path, change) in paths.into_iter().zip(changes) {
+            // WHY no base: the sub-task's base bytes are not in hand, and
+            // its checks ran on that version only.
+            bases.forget(&path);
             originals.insert(path.clone(), change.old_hash.clone());
             if change.change_type == ChangeType::Delete {
                 files.remove(&path);
@@ -498,6 +551,32 @@ impl WorkspaceRepository {
         paths.sort();
         paths.dedup();
         Ok(paths)
+    }
+
+    /// The version each modified file's change was made from, by
+    /// `/`-separated path, for the files whose bytes this overlay kept (at
+    /// most [`MERGE_BASE_MAX_BYTES`] each, [`BASE_BYTES_CAP`] in all).
+    /// Created and deleted files have none.
+    ///
+    /// WHY checked against the original hash: the bytes must be exactly
+    /// the version the commit expects, or a merge would rebuild the change
+    /// on a version it was not made from.
+    pub fn change_bases(&self) -> Result<BTreeMap<String, Vec<u8>>, RepoError> {
+        let files = self.files.read().map_err(workspace_lock("base files"))?;
+        let originals = self
+            .originals
+            .read()
+            .map_err(workspace_lock("base originals"))?;
+        let bases = self.bases.read().map_err(workspace_lock("base read"))?;
+        Ok(files
+            .keys()
+            .filter_map(|path| {
+                let hash = originals.get(path)?.as_ref()?;
+                let base = bases.files.get(path)?;
+                (content_hash(base) == *hash)
+                    .then(|| (path.to_string_lossy().replace('\\', "/"), base.clone()))
+            })
+            .collect())
     }
 
     /// The files this overlay read from the base and has not written or

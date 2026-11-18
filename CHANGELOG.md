@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+- **A task's change is merged onto a file that moved on meanwhile**: when a chat turn's commit or
+  undo, or an edit outside the daemon, changed a file a running task had also changed, in other
+  lines, the workflow now merges the two by line, validates the merged files again, and commits
+  them with no retry; `task status` lists a passed `rebased` check first. Edits to the same or
+  adjacent lines, files over 32 KiB, non-UTF-8 files, or a read file that also moved on still fail
+  `writes_unchanged` and retry. The merge is written in `koteli-core` (`koteli_core::merge`), with
+  no new dependency ([design](docs/core/consistency-model.md#commit-conflict-resolution-design)).
+
 ### Removed
 - **`dev/status.md` and `dev/progress.md`**: both restated facts other files own (component state,
   product phases, packages, commands, test counts) and had drifted from them, e.g. "No rate

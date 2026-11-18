@@ -11,6 +11,7 @@ pub mod execution;
 pub mod execution_plan;
 pub mod handoff;
 pub mod memory;
+pub mod merge;
 pub mod message;
 pub mod model;
 pub mod re_evaluation;

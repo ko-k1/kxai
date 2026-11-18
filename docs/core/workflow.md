@@ -144,7 +144,8 @@ row.
 | `Tests` | `cargo test --quiet`; skipped when the materialized root has no `Cargo.toml` | soft |
 | `Semantic` | Confirms every proposed path is writable in the task scope | hard |
 | `files_written` | Fails a worker's attempt that wrote no file, before every other check and the build; never run for a coordinator's own output ([design](#an-attempt-that-wrote-no-file-design)) | soft |
-| `writes_unchanged` | Fails a change whose written file no longer holds the version it was made from (changed, removed, or created by someone else): before validation, and when the repository refuses the commit as a `MergeConflict`; retried, never fatal ([design](consistency-model.md#commit-conflict-resolution-design)) | hard |
+| `writes_unchanged` | Fails a change whose written file no longer holds the version it was made from and cannot be merged onto the new one (changed, removed, or created by someone else): before validation, and when the repository refuses the commit as a `MergeConflict`; retried, never fatal ([design](consistency-model.md#commit-conflict-resolution-design)) | hard |
+| `rebased` | Passes, soft, when the workflow merged the change onto newer versions of files it wrote and every check after it ran on the merged files; listed first ([design](consistency-model.md#commit-conflict-resolution-design)) | soft |
 
 The names describe current behavior: `UTF-8` is not a parser, `SourcePolicy`
 is not a vulnerability scanner, and `Semantic` is not tree-sitter interface

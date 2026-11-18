@@ -786,6 +786,7 @@ mod tests {
                 snapshot_id: SnapshotId::new(),
                 change_checks: None,
                 reads: Vec::new(),
+                bases: Default::default(),
                 coordinated: false,
             })
         }
@@ -853,6 +854,7 @@ mod tests {
                 Ok(WorkflowResult::Committed {
                     commit: CommitId::new(),
                     checks: Vec::new(),
+                    rebased: Vec::new(),
                 })
             })
         }
@@ -1293,6 +1295,7 @@ mod tests {
             Ok(WorkflowResult::Committed {
                 commit: CommitId::new(),
                 checks: Vec::new(),
+                rebased: Vec::new(),
             })
         }
     }
@@ -1391,6 +1394,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_merged_change_records_the_files_as_the_workflow_committed_them() {
+        let merged = koteli_shared::event::FileChange {
+            path: "src/a.rs".into(),
+            old_hash: Some(crate::repository::content_hash(b"theirs")),
+            new_content: b"merged".to_vec(),
+            change_type: koteli_shared::event::ChangeType::Modify,
+        };
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::with_results(vec![Ok(
+                WorkflowResult::Committed {
+                    commit: CommitId::new(),
+                    checks: Vec::new(),
+                    rebased: vec![merged],
+                },
+            )])),
+            Arc::new(WritesAFile),
+        );
+        let api = runtime.handle();
+        let task = task();
+        let task_id = task.id;
+        let handle = tokio::spawn(async move { runtime.run().await });
+        api.submit_task(task).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Merged).await;
+
+        assert_eq!(
+            api.snapshot().await.unwrap().committed(task_id),
+            &[CommittedFile {
+                path: "src/a.rs".into(),
+                hash: Some(crate::repository::content_hash(b"merged")),
+            }][..],
+            "the merged bytes, not the agent's, are what the project holds"
+        );
+        stop_runtime(&api, handle).await;
+    }
+
+    #[tokio::test]
     async fn a_committed_task_records_its_queue_wait_agent_run_and_workflow() {
         let typecheck = ValidationResult::passed("TypeCheck", true).with_run(CheckRun {
             duration_ms: 63_000,
@@ -1402,6 +1443,7 @@ mod tests {
             WorkflowResult::Committed {
                 commit: CommitId::new(),
                 checks: vec![typecheck.clone()],
+                rebased: Vec::new(),
             },
         )]));
         let mut runtime = Runtime::new(
@@ -1603,6 +1645,7 @@ mod tests {
                         snapshot_id: SnapshotId::new(),
                         change_checks: None,
                         reads: Vec::new(),
+                        bases: Default::default(),
                         coordinated: false,
                     })
                 }
@@ -1710,6 +1753,7 @@ mod tests {
                         snapshot_id: SnapshotId::new(),
                         change_checks: None,
                         reads: Vec::new(),
+                        bases: Default::default(),
                         coordinated: false,
                     })
                 }
@@ -1816,6 +1860,7 @@ mod tests {
             Ok(WorkflowResult::Committed {
                 commit: CommitId::new(),
                 checks: passing.clone(),
+                rebased: Vec::new(),
             }),
         ]));
         let scheduler = Arc::new(RwLock::new(Scheduler::new(1)));
@@ -2289,6 +2334,7 @@ mod tests {
                             failed: 1,
                         }),
                         reads: vec![checked_read()],
+                        bases: Default::default(),
                         coordinated: false,
                     })
                 }
@@ -3259,6 +3305,7 @@ mod tests {
                     snapshot_id: SnapshotId::new(),
                     change_checks: None,
                     reads: Vec::new(),
+                    bases: Default::default(),
                     coordinated: false,
                 }),
             }
@@ -3339,6 +3386,7 @@ mod tests {
             Ok(WorkflowResult::Committed {
                 commit: CommitId::new(),
                 checks: Vec::new(),
+                rebased: Vec::new(),
             })
         }
     }
@@ -3472,6 +3520,7 @@ mod tests {
                 snapshot_id: SnapshotId::new(),
                 change_checks: None,
                 reads: Vec::new(),
+                bases: Default::default(),
                 coordinated: false,
             })
         }
@@ -4101,6 +4150,7 @@ mod tests {
             snapshot_id: SnapshotId::new(),
             change_checks: None,
             reads: Vec::new(),
+            bases: Default::default(),
             coordinated: false,
         }
     }

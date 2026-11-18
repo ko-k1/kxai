@@ -42,7 +42,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | The consistency-model page has a design section for resolving commit conflicts: today's behavior per conflict source with code references, options with costs and risks, the decision boundary, recording, compatibility effects, unknowns, and a recommendation with build slices; doc checks pass; the user accepts, changes, or rejects it. | T-168 | done |
 | S2 | On a scratch daemon, a task whose target a chat turn (or an outside edit) changes while it runs ends that attempt with a failed `writes_unchanged` in `task status`, keeps its checks, retries, and merges, instead of `Failed`; the check runs before validation; tests seen failing first; gate passes. | T-169 | done |
-| S3 | On a scratch daemon, the same race on a different function of the target merges with no retry (`rebased` in `task status`, both edits in the file); an overlapping edit, a file over 32 KiB, or a resumed attempt's file still fails `writes_unchanged` and retries; the line merge is written in `koteli-core` with table-driven tests seen failing first; gate passes. | to create | pending |
+| S3 | On a scratch daemon, the same race on a different function of the target merges with no retry (`rebased` in `task status`, both edits in the file); an overlapping edit, a file over 32 KiB, or a resumed attempt's file still fails `writes_unchanged` and retries; the line merge is written in `koteli-core` with table-driven tests seen failing first; gate passes. | T-170 | done |
 
 ## Last closed
 

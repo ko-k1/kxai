@@ -130,6 +130,11 @@ pub struct AgentOutput {
     /// The files the agent read and did not change, which its commit
     /// requires unchanged.
     pub reads: Vec<crate::repository::FileRead>,
+    /// The version each modified file's change was made from, by path,
+    /// where the agent's overlay kept it
+    /// ([`crate::repository::WorkspaceRepository::change_bases`]): what a
+    /// merge needs when the file moved on before the commit (I-036).
+    pub bases: std::collections::BTreeMap<String, Vec<u8>>,
     /// Whether `changes` are the work of the agent's child tasks, not its
     /// own edits: a coordinator's, which may rightly be empty when its
     /// children committed theirs. A worker's empty change is refused

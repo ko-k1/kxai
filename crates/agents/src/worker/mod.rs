@@ -232,6 +232,7 @@ impl AgentBehavior for CodeWorkerAgent {
             snapshot_id: snapshot.id,
             change_checks: None,
             reads: Vec::new(),
+            bases: Default::default(),
             coordinated: false,
         })
     }

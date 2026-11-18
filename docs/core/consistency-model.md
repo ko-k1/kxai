@@ -10,10 +10,12 @@ reading_order: 5
 # Consistency model
 
 Status: **Current — file-level behavior with per-turn stable reads for task
-workers, held against task commits, chat-turn commits, and chat undo; Future
+workers, held against task commits, chat-turn commits, and chat undo, and a
+line merge of a task's change onto a written file that moved on; Future
 semantic design
-([stable snapshot reads design](#stable-snapshot-reads-design))** as of
-2026-11-10.
+([stable snapshot reads design](#stable-snapshot-reads-design),
+[commit conflict resolution design](#commit-conflict-resolution-design))**
+as of 2026-11-19.
 
 ## Current behavior
 
@@ -151,12 +153,17 @@ handled errors, not a durable cross-process transaction log.
 - a chat turn's change is checked against the last version the turn read, not
   the version its model reasoned from: a later read moves that version
   forward;
-- there is no automatic rebase;
-- a task whose change was made from a version of a file it wrote that has
-  since moved on (a chat turn's commit or undo, or an outside edit) fails
-  the retryable `writes_unchanged` check, before validation when it is
-  seen then, and its next attempt starts over; nothing merges the two
-  versions yet ([conflict resolution design](#commit-conflict-resolution-design));
+- rebase is a line merge of written files only
+  ([conflict resolution design](#commit-conflict-resolution-design)): a task
+  whose change was made from a version of a file it wrote that has since
+  moved on (a chat turn's commit or undo, or an outside edit) is merged onto
+  the new version and validated again when only written files moved on,
+  each is a modified UTF-8 file of at most 32 KiB whose base the overlay
+  kept (4 MiB in all), and no region was edited by both; otherwise it
+  fails the retryable `writes_unchanged` check and its next attempt starts
+  over. A file that moves again during the merged change's validation
+  fails the check too (one merge per attempt). A resumed attempt has no
+  bases for files staged before the restart;
 - there are no semantic, symbol, interface, or ownership locks;
 - no cross-process/distributed transaction coordinator exists;
 - no configurable Strong/Eventual/Causal consistency levels exist;
@@ -334,8 +341,10 @@ change).
 ## Commit conflict resolution design
 
 **Accepted by the user 2026-11-19 (I-036 S1): R1 then R2 with B1, a line
-merge written here, a 32 KiB cap per file. R1 is built (I-036 S2, step 1
-below); R2 is Future.** The Evidence below describes the code before S2.
+merge written here, a 32 KiB cap per file. Built: R1 (I-036 S2, step 1
+below) and R2 with B1 (S3, steps 2 and 3); see
+[current limits](#current-limits).** The Evidence below describes the code
+before S2.
 What the system does when a task's validated change cannot commit because
 the project moved on under it. The recommendation turns that conflict from
 a failure into a retry, then lets the system merge the two versions itself
@@ -438,9 +447,13 @@ Where the base bytes come from (for R2):
    `reads_unchanged` checked as before, and commits with theirs as
    `old_hash`. A passed soft check `rebased` names the files and the
    versions merged. If any file overlaps, has no base, or is not UTF-8,
-   the attempt fails `writes_unchanged` as in step 1. At most two merges
-   per attempt: a file that moves again during the second validation
-   fails the check.
+   the attempt fails `writes_unchanged` as in step 1. One merge per
+   attempt: a file that moves again during the merged change's validation
+   fails the check (changed from "at most two" while building S3, so the
+   completion gate never asks a human twice for one attempt). The workflow
+   returns the merged changes with the commit, so the task's committed
+   files, its `STALE` state, and other tasks' stale-read notices use the
+   bytes that landed.
 4. **Readers.** `task status`, the delegation report, and the clients
    already list checks by name; the new names need no change there. The
    runtime's no-progress stop (`no_progress`) ignores `writes_unchanged`,
