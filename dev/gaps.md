@@ -46,7 +46,6 @@ Pages: [Agent Model](../docs/agents/agent-model.md)
 | Domain Lead agent | ⚪ Design | `AgentRole::DomainLead` is a model value only; no domain ownership behavior exists. |
 | Code worker agent | 🟢 Done | `CodeWorkerAgent` executes validated file-scoped tasks, with any number of writable targets, through an injected `SamplingBackend`, uses the shared tool loop and a capability-scoped repository, and reports deterministic changes. A target above 32 KiB is preloaded as an outline of its definitions, not whole (I-027 S2; [design](../docs/agents/worker-agent.md#large-targets-and-the-token-budget-design)). A `read_file` result that a later read of the same file returns again is re-sent as one line (I-029 S2; [design](../docs/agents/worker-agent.md#read-chains-and-re-sent-tool-results-design)). No generic/mock worker alias remains. |
 | Reviewer / Planner / Tester agents | ⚪ Design | Reviewer and Planner role values exist, but no dedicated production behaviors do; Tester is not a role. |
-| Agent lifecycle FSM (9 states) | 🟡 Partial | `AgentState` names nine states and validates the moves between them in the core model, but runtime execution is governed by `TaskState` and does not drive the full agent FSM. `AgentState` is deprecated: `LifecycleState` (ADR-0014) supersedes it, and the runtime drives that one. |
 | Suspension mechanism | 🟡 Partial | A human can pause a code worker (`agent.steer` interrupt) and resume it; the wait is off the task deadline and bounded at 30 minutes. The runtime never suspends agents itself, and `Suspended` states stay unused. |
 | Spawn conditions (complexity, impact) | 🟢 Done | The [AO2 policy](../docs/core/adaptive-orchestration.md#decision-sequence) decides whether a task is split from its target count, code-graph coupling, and risk (file impact, dependencies, parallelizability). The complexity score is not an input, by the user's choice on 2026-11-13: it is built from the same inputs and picks the model tier ([model router](../docs/operations/model-router.md)). |
 
@@ -374,7 +373,67 @@ past the official release only when the user approves it. The approval is
 recorded here with its reason. Deferring a row does not change its class: it
 stays Design or Partial and describes what exists.
 
-Deferred past the official release: none yet.
+The scope below was approved by the user on 2026-11-19. Rows not named here
+are in pre-release scope with everything their Reality says is missing.
+
+**Whole rows deferred** past the official release:
+
+| Row | Section | Why |
+|-----|---------|-----|
+| Domain Lead agent | [Agent Hierarchy](#agent-hierarchy) | Needs a generic orchestration hierarchy, which is deferred too. |
+| Reviewer / Planner / Tester agents | [Agent Hierarchy](#agent-hierarchy) | The independent review ([AO7](#adaptive-orchestration)) already reviews risky changes. |
+| `MemoryStore` trait | [Memory](#memory) | No implementation; it waits on semantic memory. |
+| Semantic memory | [Memory](#memory) | Part of the Semantic World. |
+| Semantic World, world state, world versions | [Semantic World](#semantic-world) | The Semantic World is post-release research. |
+| Semantic blocks and entities | [Semantic World](#semantic-world) | Same. |
+| Cognitive state and cognitive transactions | [Semantic World](#semantic-world) | Same. |
+| Evidence graph and verification | [Semantic World](#semantic-world) | Same. |
+| Causal graph | [Semantic World](#semantic-world) | Same. |
+| Interaction routing | [Semantic World](#semantic-world) | Same. |
+| Input messages, deduplication, async tool dispatch, mailboxes, distributed runtime | [Durable Execution Runtime](#durable-execution-runtime) | The pre-release is a single-process runtime. |
+| Semantic conflict detection in scheduler | [Scheduler](#scheduler) | Depends on the semantic index. |
+| Semantic locking | [Consistency Model](#consistency-model) | Depends on the semantic index. |
+| MVCC semantics with rebase | [Consistency Model](#consistency-model) | A change whose written file moved on is merged at commit ([Workflow Pipeline](#workflow-pipeline), I-036); full MVCC waits on world versions. |
+| Consistency levels (Strong/Eventual/Causal) | [Consistency Model](#consistency-model) | Only matters for a distributed runtime. |
+| Distributed tracing (OpenTelemetry) | [Observability](#observability) | `GET /metrics` and the journal cover the pre-release; a stretch candidate if time allows. |
+| Sandbox (Firecracker microVM) | [Security Model](#security-model) | OCI containers cover isolation for the pre-release. |
+| Signed capability grants | [Security Model](#security-model) | Only matters across processes or hosts. |
+| All five rows | [MCP / Distributed Protocol](#mcp--distributed-protocol) | Distributed. |
+
+**Partial rows whose missing parts are deferred**: what each row already
+does is the pre-release scope, and the rest of its Reality is deferred.
+
+| Row | Section | Deferred |
+|-----|---------|----------|
+| Root Coordinator agent | [Agent Hierarchy](#agent-hierarchy) | A generic root orchestration hierarchy. |
+| Suspension mechanism | [Agent Hierarchy](#agent-hierarchy) | The runtime suspending agents itself. |
+| Context Compiler | [Semantic World](#semantic-world) | A general compiler. |
+| Dependency Graph | [Semantic Analysis](#semantic-analysis) | `#[path]` and macro- or `cfg`-made modules. |
+| Call Graph | [Semantic Analysis](#semantic-analysis) | Type resolution. |
+| Impact Analysis Engine | [Semantic Analysis](#semantic-analysis) | Transitive and symbol-level impact, `invalid` and `affected plan` branches (stretch: transitive impact). |
+| All five rows | [Model Router](#model-router) | `Specialized`, routing by cost, task, or tier, re-routing within an attempt, escalation by spend and back down, non-Rust structure in scoring (stretch: routing by cost or tier). |
+| Policy engine and mode selection (AO2) | [Adaptive Orchestration](#adaptive-orchestration) | Imports in other languages, aliases, and Rust re-exports it misses. |
+| Execution plans per mode (AO3) | [Adaptive Orchestration](#adaptive-orchestration) | Roles, per-step permissions, the Full Orchestrated shape. |
+| Authority protocol (AO4) | [Adaptive Orchestration](#adaptive-orchestration) | Everything except recovering an interrupted rollback and keeping a parent's staged sub-task work across its retry, which stay in scope. |
+| State deltas and evidence store (AO5) | [Adaptive Orchestration](#adaptive-orchestration) | Decision deltas, deltas to a coordinator, acknowledgments, a persistent evidence store. |
+| Evidence-based completion (AO6) | [Adaptive Orchestration](#adaptive-orchestration) | Escalation of the mode, asking a human mid-task (stretch), more re-plans. |
+| Full Orchestrated specialists (AO7) | [Adaptive Orchestration](#adaptive-orchestration) | Specialists, prover/falsifier pairs, other conflict resolution. |
+| Evaluation (AO8) | [Adaptive Orchestration](#adaptive-orchestration) | Re-plan and staged-work numbers, trends, threshold tuning. |
+| Container sandbox | [Workflow Pipeline](#workflow-pipeline) | Repository operations in a container. |
+| File-level snapshot isolation | [Consistency Model](#consistency-model) | Pins across a whole attempt, and outside edits read live. |
+| Durable or distributed event journal | [Event System](#event-system) | Distributed or shared journals only. |
+| Reasoning log viewer | [Observability](#observability) | A dedicated queryable product. |
+| Sandbox isolation (temp dir) | [Security Model](#security-model) | OS-level isolation, which the container row covers. |
+| Audit trail (security events) | [Security Model](#security-model) | Tamper evidence and authenticated approver identity only. |
+| `/undo` command | [CLI (koteli-cli)](#cli-koteli-cli) | Undo records for `koteli-cli chat` across processes. |
+
+Three Partial rows state no missing part, so their scope is checked before
+the pre-release, which makes them Done or names what is missing: Parallel
+execution, Structural memory (tree-sitter), and Prometheus/metrics endpoint.
+
+**Stretch**, taken back into scope in this order if the pace allows: routing
+by cost or tier, asking a human mid-task (AO6), OpenTelemetry, transitive
+impact analysis.
 
 ---
 
@@ -397,3 +456,9 @@ Removed on 2026-11-11 because another row or file already owns the fact.
 |-----|-----|
 | Task submission via RPC (Daemon), `task create` (CLI), Submit form (TUI) | They described the human task-creation paths as working. ADR-0012 removed those paths; the "Only agents create tasks" row under [Sessions and Task Ownership](#sessions-and-task-ownership) records it. |
 | The "Documents with Future Scope" table | It restated each page's `Status` line and had drifted from them; the [documentation index](../docs/INDEX.md) lists every page's label. |
+
+Removed on 2026-11-19 because another row owns the fact.
+
+| Row | Why |
+|-----|-----|
+| Agent lifecycle FSM (9 states) | `AgentState` is deprecated; `LifecycleState` (ADR-0014) supersedes it, and the Lifecycle model row under [Durable Execution Runtime](#durable-execution-runtime) records it. |
