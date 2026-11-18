@@ -2355,3 +2355,45 @@ async fn project_instructions_that_do_not_fit_beside_the_files_are_replaced_by_a
     );
     assert_eq!(sent[1].source.as_deref(), Some(GUIDANCE_SOURCE));
 }
+
+#[tokio::test]
+async fn a_worker_past_most_of_its_token_budget_is_told_once_to_write_now() {
+    let repo = Arc::new(TestRepository::new());
+    let write = |content: &str| {
+        vec![tool_call(
+            "write_file",
+            json!({"path": "src/new.rs", "content": content}),
+        )]
+    };
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response("first", 50, write("pub fn a() {}\n")),
+        response("second", 35, write("pub fn b() {}\n")),
+        response("third", 5, write("pub fn c() {}\n")),
+        response("written", 1, vec![]),
+    ]));
+    let mut budgeted = task("src/new.rs");
+    budgeted.budget.max_tokens = 100;
+
+    let (output, _) = run_worker(budgeted, backend.clone(), repo).await;
+
+    assert_eq!(output.reasoning, "written");
+    let conversations = backend.conversations.lock().unwrap();
+    let warnings = |index: usize| {
+        conversations[index]
+            .messages
+            .iter()
+            .filter(|message| message.content.starts_with("You have used"))
+            .map(|message| message.content.clone())
+            .collect::<Vec<_>>()
+    };
+    assert!(warnings(1).is_empty(), "50 of 100 is below the threshold");
+    let told = warnings(2);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].contains("85 of this attempt's 100 tokens")
+            && told[0].contains("Write your change"),
+        "{}",
+        told[0]
+    );
+    assert_eq!(warnings(3).len(), 1, "told once, not again at 90");
+}

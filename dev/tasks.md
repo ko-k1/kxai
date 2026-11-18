@@ -28,6 +28,15 @@ None.
 
 ### I-034 A task failing without progress, or running out of budget, is re-evaluated by the system (approved 2026-11-18)
 
+#### T-165: I-034 S3 — a worker past 80 % of its token budget is told once to write now
+- **Status**: ✅ done | **Priority**: medium | **Area**: agents
+- **Desc**: `WorkerLoopObserver::with_budget_warning` queues one message after the tool round that crosses `BUDGET_WARNING_PERCENT` (80) of the attempt's `max_tokens`, delivered with the next model turn through `take_user_messages`; the daemon logs `budget warning sent`. No format change.
+- **Acceptance passed** (2026-11-18):
+  - Seen failing first: `a_worker_past_most_of_its_token_budget_is_told_once_to_write_now` failed with no warning (`left: 0, right: 1`). Breaks each caught by it: warning every turn, warning at 40 %, never delivering it, not wiring it in `worker/mod.rs`.
+  - `cargo test -p koteli-agents`: 136 passed, 0 failed. Full gate: 12 steps passed.
+  - Live, a scratch daemon on a stub copy whose worker calls report 170 000 tokens of the 200 000 budget: the daemon logged `budget warning sent … spent=170000 budget=200000`, and the stub saw "You have used 170000 of this attempt's 200000 tokens (85%). Write your change …" on the worker's next call. The task then failed `budget` at 339.9k (the stub reports 170 000 again), as scripted.
+  - Not measured (UNVERIFIED): whether a real model writes its change after the warning; needs a paid run (the design's unknown).
+
 #### T-164: I-034 S2 — two attempts failing the same way on one model stop the retries
 - **Status**: ✅ done | **Priority**: medium | **Area**: core/application
 - **Desc**: `re_evaluation::no_progress` over the recorded attempts; the runtime ends the task `RetryExhausted` before a retry when it fires; `task status` derives `verification_detail` ("retries stopped early: …") and the delegation report adds "Retries stopped by the system: …". No wire or persisted change (the user chose `RetryExhausted` with text, 2026-11-18).

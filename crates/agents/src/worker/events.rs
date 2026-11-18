@@ -65,6 +65,29 @@ pub struct WorkerLoopObserver {
     /// The targets named by the one push-back an attempt gets when it
     /// answers with no file written; `None` once it was given.
     push_back: Option<Vec<String>>,
+    /// The attempt's token budget, until the one warning that most of it
+    /// is spent was queued (I-034 S3).
+    budget_warning: Option<u64>,
+    /// That warning, waiting for the next model turn.
+    budget_told: Option<String>,
+}
+
+/// The share of an attempt's token budget, in percent, past which the
+/// worker is told once to write its change now.
+///
+/// WHY 80: real runs' attempts that ran out of tokens failed at the limit
+/// having spent it all; a fifth left is room for a write and a check
+/// (I-034 design, B1, accepted 2026-11-18).
+pub const BUDGET_WARNING_PERCENT: u64 = 80;
+
+/// The message telling a worker it spent `spent` of `budget` tokens.
+fn budget_warning(spent: u64, budget: u64) -> String {
+    format!(
+        "You have used {spent} of this attempt's {budget} tokens ({}%). Write your change to the \
+         targets with the file tools now, then finish: reading on may spend the rest before \
+         anything is written, and the attempt then fails with nothing to show.",
+        spent.saturating_mul(100) / budget.max(1)
+    )
 }
 
 impl WorkerLoopObserver {
@@ -88,7 +111,17 @@ impl WorkerLoopObserver {
             pinned_reads: None,
             staged_writes: None,
             push_back: None,
+            budget_warning: None,
+            budget_told: None,
         }
+    }
+
+    /// Tell the model once when the attempt has spent
+    /// [`BUDGET_WARNING_PERCENT`] of `budget` tokens; no warning for a
+    /// budget of zero.
+    pub(super) fn with_budget_warning(mut self, budget: u64) -> Self {
+        self.budget_warning = (budget > 0).then_some(budget);
+        self
     }
 
     /// Push back once when the model answers with no file written, naming
@@ -341,10 +374,28 @@ impl ToolLoopObserver for WorkerLoopObserver {
     async fn after_tool_results(&mut self, conversation: &Conversation, tokens: u64) {
         self.turns = self.turns.saturating_add(1);
         self.save_checkpoint(conversation, tokens).await;
+        // WHY after tool results, sent with the next turn: the loop can only
+        // add a message before a model call, and a warning must not split a
+        // tool call from its result.
+        if let Some(budget) = self.budget_warning
+            && tokens.saturating_mul(100) >= budget.saturating_mul(BUDGET_WARNING_PERCENT)
+        {
+            self.budget_warning = None;
+            info!(
+                agent = %self.agent_id,
+                task = %self.task_id,
+                spent = tokens,
+                budget,
+                "budget warning sent"
+            );
+            self.budget_told = Some(budget_warning(tokens, budget));
+        }
     }
 
     async fn take_user_messages(&mut self) -> Vec<String> {
-        self.steering.take_pending()
+        let mut messages = self.steering.take_pending();
+        messages.extend(self.budget_told.take());
+        messages
     }
 
     async fn continue_after_answer(
