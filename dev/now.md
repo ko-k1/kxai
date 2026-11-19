@@ -43,7 +43,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | `GET /metrics` carries the journal's failed appends as a counter (a metrics test seen failing first); on a scratch `kotelid` whose events directory is made unwritable, publishing an event moves the counter to 1 or more in `curl` output; docs and the journal row updated; gate passes. | T-172 | done |
 | S2 | Parallel execution, Structural memory (tree-sitter), and Prometheus/metrics endpoint each read Done, or Partial with what is missing, with the code paths and a command run cited; the release scope's "rows to check" paragraph is removed. | T-173 | done |
-| S3 | Rate limiting, Commit proposal + merge's events, and Execution snapshots and store each carry the class or deferral the user chose, quoted, and no "Missing" item that its design decided against. | to create | pending |
+| S3 | Rate limiting, Commit proposal + merge's events, and Execution snapshots and store each carry the class or deferral the user chose, quoted, and no "Missing" item that its design decided against. | T-174 | done |
 
 ## Last closed
 

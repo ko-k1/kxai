@@ -28,6 +28,11 @@ None.
 
 ### I-038 In-scope Partial rows say what the pre-release still needs (active)
 
+#### T-174: I-038 S3 — rows whose missing parts their designs decided against are reconciled
+- **Status**: ✅ done | **Priority**: medium | **Area**: dev (gaps ledger)
+- **Desc**: present Rate limiting, Commit proposal + merge's unpublished events, and Execution snapshots and store with what their designs decided; record the user's class or deferral.
+- **Acceptance passed** (2026-11-19): the user chose, by AskUserQuestion, "Done" for Rate limiting (its design fixed the defaults with no config key, left authenticated connections uncapped, and rejected a request rate), "Done, events declared-only" for Commit proposal + merge (the accepted decision keeps `CommitRejected` unpublished), and "Defer resuming" for Execution snapshots and store (added to the release scope's partial-deferral table). Each row quotes the choice. `check_docs.py`, `check_markdown_links.py`, `check_agent_files.py` passed.
+
 #### T-173: I-038 S2 — the three unchecked release-scope rows are checked
 - **Status**: ✅ done | **Priority**: medium | **Area**: dev (gaps ledger), docs where a row's page disagrees with the code
 - **Desc**: hold Parallel execution, Structural memory (tree-sitter), and Prometheus/metrics endpoint against their owning pages and the code; each becomes Done, or Partial naming what is missing, with code paths and a command run cited; the release scope's "rows to check" paragraph is removed.
