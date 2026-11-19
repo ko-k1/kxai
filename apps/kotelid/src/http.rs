@@ -549,7 +549,8 @@ async fn metrics_handler(State(state): State<HttpState>) -> Result<Response, Api
             &graph,
             &application.chat().usage(),
             &application.chat().turn_times(),
-        ) + &crate::metrics::render_connections(&state.connections.counts()),
+        ) + &crate::metrics::render_connections(&state.connections.counts())
+            + &crate::metrics::render_journal(application.journal_failed_appends()),
     )
         .into_response())
 }
@@ -1601,6 +1602,55 @@ mod tests {
 
         shutdown_tx.send(true).unwrap();
         server.await.unwrap().unwrap();
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn metrics_count_failed_journal_appends_only_with_a_durable_journal() {
+        async fn scrape(application: Arc<DaemonApplication>) -> String {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+            let (shutdown_tx, shutdown) = watch::channel(false);
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::spawn(serve_http(
+                listener,
+                application,
+                test_support::token(),
+                shutdown,
+            ));
+            let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+            let request = format!(
+                "GET /metrics HTTP/1.1\r\nHost: {address}\r\n{BEARER}\r\n\
+                 Connection: close\r\n\r\n"
+            );
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut body = String::new();
+            stream.read_to_string(&mut body).await.unwrap();
+            shutdown_tx.send(true).unwrap();
+            server.await.unwrap().unwrap();
+            body
+        }
+
+        let (_project_root, _home, runtime, application) = test_support::daemon_with_home().await;
+        let durable = scrape(application).await;
+        assert!(
+            durable.contains("# TYPE koteli_journal_failed_appends_total counter\n"),
+            "{durable}"
+        );
+        assert!(
+            durable.contains("\nkoteli_journal_failed_appends_total 0\n"),
+            "{durable}"
+        );
+        runtime.shutdown().await.unwrap();
+
+        let (_project_root, runtime, application) = test_support::daemon().await;
+        let in_memory = scrape(application).await;
+        assert!(in_memory.contains("koteli_tasks"), "{in_memory}");
+        assert!(
+            !in_memory.contains("koteli_journal_failed_appends_total"),
+            "{in_memory}"
+        );
         runtime.shutdown().await.unwrap();
     }
 

@@ -288,3 +288,25 @@ async fn closing_releases_the_lock_and_refuses_later_appends() {
         Err(EventJournalError::Storage(_))
     ));
 }
+
+#[tokio::test]
+async fn a_failed_append_is_counted_and_the_next_one_retries() {
+    let root = tempfile::tempdir().unwrap();
+    let journal = FileEventJournal::open(root.path(), EventJournalSettings::default()).unwrap();
+    assert_eq!(journal.failed_appends(), 0);
+    // WHY a directory: segment files are created new, so one in the way of
+    // the first segment makes starting it fail, as a full or read-only
+    // disk would.
+    let blocker = root.path().join(segment_name(0));
+    std::fs::create_dir(&blocker).unwrap();
+
+    assert!(journal.append(record(Event::Tick)).await.is_err());
+    assert!(journal.append(record(Event::Tick)).await.is_err());
+    assert_eq!(journal.failed_appends(), 2);
+    assert_eq!(journal.event_count().await, 0, "no cursor was consumed");
+
+    std::fs::remove_dir(&blocker).unwrap();
+    let cursor = journal.append(record(Event::Tick)).await.unwrap();
+    assert_eq!(cursor.value(), 0);
+    assert_eq!(journal.failed_appends(), 2, "a success adds nothing");
+}

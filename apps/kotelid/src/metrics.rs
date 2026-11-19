@@ -264,6 +264,23 @@ pub fn render_connections(listeners: &[(&str, usize, u64)]) -> String {
     out.0
 }
 
+/// The durable event journal's appends that failed since the daemon
+/// started: each one an event neither stored nor broadcast. `None`, a
+/// daemon with no durable journal, renders nothing.
+pub fn render_journal(failed_appends: Option<u64>) -> String {
+    let Some(failed) = failed_appends else {
+        return String::new();
+    };
+    let mut out = Metrics::default();
+    out.family(
+        "koteli_journal_failed_appends_total",
+        "counter",
+        "Events the durable journal failed to append, so neither stored nor broadcast.",
+    );
+    out.sample("koteli_journal_failed_appends_total", &[], failed);
+    out.0
+}
+
 /// Histograms of where the daemon's tasks spent their time, from the timing
 /// each task records; an attempt still running has no agent or workflow
 /// time yet and is left out.
@@ -513,6 +530,18 @@ mod tests {
              koteli_connections_evicted_total{listener=\"tcp\"} 41\n\
              koteli_connections_evicted_total{listener=\"http\"} 9000\n"
         );
+    }
+
+    #[test]
+    fn journal_failed_appends_are_a_counter_only_with_a_durable_journal() {
+        assert_eq!(
+            render_journal(Some(3)),
+            "# HELP koteli_journal_failed_appends_total Events the durable journal failed to append, so neither stored nor broadcast.\n\
+             # TYPE koteli_journal_failed_appends_total counter\n\
+             koteli_journal_failed_appends_total 3\n"
+        );
+        assert!(render_journal(Some(0)).contains("koteli_journal_failed_appends_total 0\n"));
+        assert_eq!(render_journal(None), "");
     }
 
     fn task(state: &str, attempts: Vec<TaskAttempt>, cost: Option<TaskCost>) -> TaskSummary {

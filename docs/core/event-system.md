@@ -146,7 +146,10 @@ records.
   cursors stay contiguous. A cursor older than the oldest kept segment is a
   `HistoryGap`.
 - **Failures.** A failed write fails the publish without consuming the
-  cursor, and is logged and counted (`FileEventJournal::failed_appends`). A
+  cursor, so the event is neither stored nor broadcast. It is logged and
+  counted, and `GET /metrics` serves the count as
+  `koteli_journal_failed_appends_total` (I-038 S1). The next append tries
+  again, in a new segment when the failed write broke the old one. A
   journal that cannot be opened, or that another daemon holds (its
   `journal.lock` names the PID), stops `kotelid` from starting. Shutdown
   closes the journal: it syncs, releases the lock, and refuses later appends.
@@ -165,8 +168,10 @@ records.
 Limits: masking misses secrets in shapes it does not know, and personal
 data, so the files are as private as the checkpoints and must not be shared;
 a task or agent whose first event left the cache is looked up by scanning
-every segment; failed appends are not on `GET /metrics` yet; a slow disk
-slows `publish`.
+every segment; a failed periodic sync is logged but not counted, so lines
+already broadcast that it could not write are missing from the file without
+showing in `koteli_journal_failed_appends_total`; a slow disk slows
+`publish`.
 
 ## In-process filters
 

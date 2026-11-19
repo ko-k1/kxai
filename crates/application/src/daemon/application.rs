@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use koteli_core::runtime::RuntimeHandle;
+use koteli_infrastructure::event_journal::FileEventJournal;
 use koteli_protocol::DaemonStatusResult;
 
 use crate::ApplicationBehaviorFactory;
@@ -40,6 +41,9 @@ pub struct DaemonApplication {
     behaviors: Arc<ApplicationBehaviorFactory>,
     status: DaemonStatusSettings,
     started_at: Instant,
+    /// The durable event journal, read for its failed appends; `None` when
+    /// events are kept in memory only.
+    event_journal: Option<Arc<FileEventJournal>>,
 }
 
 impl DaemonApplication {
@@ -71,7 +75,23 @@ impl DaemonApplication {
             behaviors,
             status,
             started_at: Instant::now(),
+            event_journal: None,
         }
+    }
+
+    /// Report `journal`'s failed appends ([`Self::journal_failed_appends`]).
+    pub(crate) fn with_event_journal(mut self, journal: Option<Arc<FileEventJournal>>) -> Self {
+        self.event_journal = journal;
+        self
+    }
+
+    /// How many events the durable journal failed to append since the
+    /// daemon started, each neither stored nor broadcast; `None` without a
+    /// durable journal.
+    pub fn journal_failed_appends(&self) -> Option<u64> {
+        self.event_journal
+            .as_ref()
+            .map(|journal| journal.failed_appends())
     }
 
     /// Keep the agent graph between daemon runs at `path`: start from the
