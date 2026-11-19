@@ -327,7 +327,7 @@ unmatched name runs as typed. For users coming from Claude Code, OpenCode,
 Codex, or Gemini CLI, the TUI takes their names when typed in full, without
 listing them in completion or `/help`: `/q` runs `/exit`; `/resume`,
 `/continue`, and `/history` open the session picker; `/project` runs
-`/model`; `/settings` and `/config` run `/preferences`; `/usage` runs
+`/status`; `/model` runs `/models`; `/settings` and `/config` run `/preferences`; `/usage` runs
 `/cost`; `/themes` runs `/theme`; `/mode` and `/agents` run `/agent`;
 `/compress` runs `/compact`; `/thinking` runs `/details`; and `/effort` and
 `/variants` run `/models`, arguments kept.

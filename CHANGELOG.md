@@ -17,7 +17,7 @@
   footer show `model · level` (I-043;
   [choosing the model and thinking level](docs/agents/conversational-agent.md#choosing-the-model-and-thinking-level)).
 - **The TUI takes other harnesses' slash commands**: typed in full, `/q`, `/resume`, `/continue`,
-  `/history`, `/project`, `/settings`, `/config`, `/usage`, `/themes`, `/mode`, `/agents`,
+  `/history`, `/project`, `/model`, `/settings`, `/config`, `/usage`, `/themes`, `/mode`, `/agents`,
   `/compress`, `/thinking`, `/effort`, and `/variants` run the koteli command they mean, and
   `/btw`, `/plugins`, `/mcp`, `/permissions`, `/approvals`, `/memory`, `/login`, and
   `/logout` say how koteli covers that need instead of reporting an unknown command. New
@@ -77,6 +77,9 @@
   no new dependency ([design](docs/core/consistency-model.md#commit-conflict-resolution-design)).
 
 ### Removed
+- **The TUI's `/model` command**: it only printed the project directory, which `/status` already
+  shows. Typed in full, `/model` now opens the `/models` pane, and `/project` runs `/status`
+  ([slash commands](docs/agents/interaction-model.md)).
 - **`dev/status.md` and `dev/progress.md`**: both restated facts other files own (component state,
   product phases, packages, commands, test counts) and had drifted from them, e.g. "No rate
   limiting" beside a ledger row for the built connection bounds. Component state is in
