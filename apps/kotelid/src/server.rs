@@ -4,7 +4,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use koteli_application::daemon::{DaemonApplication, bootstrap_daemon_runtime, load_daemon_config};
+use koteli_application::daemon::{
+    DaemonApplication, OTLP_ENDPOINT_ENV, bootstrap_daemon_runtime, load_daemon_config,
+};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
@@ -18,7 +20,8 @@ use crate::waiting::{Connections, DEFAULT_WAITING_CONNECTIONS, WaitingConnection
 
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
     let project_root = std::env::current_dir().context("failed to determine current directory")?;
-    let mut config = load_daemon_config(cli.into_overrides(), project_root)?;
+    let mut config = load_daemon_config(cli.into_overrides(), project_root)?
+        .with_otlp_endpoint_env(std::env::var(OTLP_ENDPOINT_ENV).ok())?;
     // WHY here, not in the resolver: only the real daemon saves agent
     // snapshots under the user's home; daemons in tests keep them in memory.
     config.execution_home = koteli_shared::config_dir::home();

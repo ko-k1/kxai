@@ -10,6 +10,7 @@ mod graph;
 mod provider_health;
 mod state;
 mod tasks;
+mod trace_export;
 mod usage;
 
 pub use agents::AgentService;
@@ -24,9 +25,9 @@ pub use chat::{
 pub use config::{
     AgentSandboxConfig, AgentShellConfig, DEFAULT_AUTO_COMPACT_THRESHOLD, DEFAULT_HTTP_PORT,
     DEFAULT_PORT, DEFAULT_PROVIDER, DEFAULT_WORKERS, DaemonConfigError, DaemonConfigOverrides,
-    DaemonFileConfig, RepositoryMode, ResolvedDaemonConfig, ValidationSandbox,
-    initialize_project_config, load_daemon_config, load_daemon_file, load_user_daemon_file,
-    resolve_daemon_config, write_project_gitignore,
+    DaemonFileConfig, OTLP_ENDPOINT_ENV, RepositoryMode, ResolvedDaemonConfig, TelemetryFileConfig,
+    ValidationSandbox, initialize_project_config, load_daemon_config, load_daemon_file,
+    load_user_daemon_file, resolve_daemon_config, write_project_gitignore,
 };
 pub use config_sources::{
     ConfigFile, ConfigLevel, IgnoredReason, IgnoredSetting, LayeredDaemonFile,
@@ -40,4 +41,5 @@ pub(crate) use provider_health::{now_rfc3339, record_outcome};
 pub use state::StateRoot;
 pub(crate) use tasks::clone_for_retry;
 pub use tasks::{Retried, TaskRequest, TaskService, build_task, parse_task_id};
+pub use trace_export::{TraceCounts, TraceExport};
 pub use usage::{UsageSummary, UsageSummaryError, usage_summary};

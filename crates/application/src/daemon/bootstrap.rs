@@ -601,6 +601,19 @@ pub async fn bootstrap_daemon_runtime(
         chat,
     );
     let application = application.with_event_journal(event_journal.clone());
+    // WHY only when configured: off, nothing reads the journal and nothing
+    // connects anywhere (observability design, "Configuration and cost").
+    // The endpoint was validated with the config, so only building the
+    // HTTP client can fail here; the daemon then runs without export.
+    let exporter = config.otlp_endpoint.as_deref().and_then(|endpoint| {
+        koteli_infrastructure::otlp::OtlpHttpExporter::new(endpoint)
+            .inspect_err(|error| warn!(%error, "trace export not started"))
+            .ok()
+    });
+    let application = match exporter {
+        Some(exporter) => application.with_trace_export(exporter),
+        None => application,
+    };
     let application = Arc::new(match graph_store {
         Some(path) => application.with_graph_store(path),
         None => application,

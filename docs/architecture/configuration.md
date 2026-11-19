@@ -229,7 +229,7 @@ port, http_port, workers, repository_mode, repo_path,
 llm_provider, llm_api_key, llm_model, llm_base_url,
 llm_temperature, context_window, auto_compact, auto_compact_threshold,
 sandbox, agent_shell, agent_sandbox, image, command_tool, orchestration,
-allow_destructive, validation, events, prices
+allow_destructive, validation, events, prices, telemetry
 ```
 
 `[image]` accepts `provider` (`openai_compat` or `mock`, required),
@@ -283,6 +283,15 @@ clippy, or the daemon refuses to start
 oldest first, are deleted when the daemon starts and when it begins a new
 segment. Both must be greater than zero
 ([event system](../core/event-system.md#durable-journal)).
+
+`[telemetry]` sets `otlp_endpoint`, the OTLP/HTTP base URL (`http://` or
+`https://`, for example `http://127.0.0.1:4318`) that `kotelid` exports each
+delegated task's trace to, posting to `<otlp_endpoint>/v1/traces`. Without
+it the daemon takes the standard `OTEL_EXPORTER_OTLP_ENDPOINT` from its
+environment; with neither, nothing is exported and no exporter runs. Any
+other value refuses to start the daemon. Like every daemon setting it is
+read from `~/.koteli/koteli.toml` only, so a project cannot send its user's
+traces elsewhere ([trace export](../operations/observability.md#trace-export)).
 
 `[prices]` costs each task attempt's recorded model usage in `task status`
 and `get_task`. Each `[prices.models."<model>"]` table is keyed by the model

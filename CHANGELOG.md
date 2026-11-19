@@ -3,6 +3,16 @@
 ## [Unreleased]
 
 ### Added
+- **Delegated tasks export as OpenTelemetry traces**: with `[telemetry] otlp_endpoint` in
+  `~/.koteli/koteli.toml` (or `OTEL_EXPORTER_OTLP_ENDPOINT` in the daemon's environment) set to
+  an OTLP/HTTP endpoint such as `http://127.0.0.1:4318`, `kotelid` posts each chat turn's work
+  to `<endpoint>/v1/traces` as one trace: the turn, each task and sub-task, every attempt, the
+  agent, its model and tool calls, and the workflow's checks, as nested spans with durations,
+  tokens, outcome, and cost. Only ids, names, states, counts, durations, and costs are sent, never
+  prompts, tool text, file contents, errors, descriptions, or paths. Export is bounded and never
+  slows or fails a task; `GET /metrics` counts `koteli_trace_spans_exported_total` and
+  `koteli_trace_spans_dropped_total`. Without an endpoint nothing runs
+  ([trace export](docs/operations/observability.md#trace-export)).
 - **A delegated worker can ask the human who delegated it**: a worker whose task a chat delegated
   gets an `ask_human` tool while that delegation runs. Its question appears in the chat as a
   prompt named `ask_human`; a typed reply (the TUI's ask mode) reaches the worker as the answer,

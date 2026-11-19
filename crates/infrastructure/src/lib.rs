@@ -3,6 +3,7 @@ pub mod checkpoint_store;
 pub mod event_journal;
 pub mod execution_store;
 pub mod model;
+pub mod otlp;
 pub mod process;
 pub mod project_path;
 pub mod repository;

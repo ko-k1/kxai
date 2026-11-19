@@ -44,6 +44,9 @@ pub struct DaemonApplication {
     /// The durable event journal, read for its failed appends; `None` when
     /// events are kept in memory only.
     event_journal: Option<Arc<FileEventJournal>>,
+    /// The OTLP trace exporter, when an endpoint is configured (I-042);
+    /// dropped with the application, which stops it.
+    trace_export: Option<super::TraceExport>,
 }
 
 impl DaemonApplication {
@@ -76,6 +79,7 @@ impl DaemonApplication {
             status,
             started_at: Instant::now(),
             event_journal: None,
+            trace_export: None,
         }
     }
 
@@ -92,6 +96,25 @@ impl DaemonApplication {
         self.event_journal
             .as_ref()
             .map(|journal| journal.failed_appends())
+    }
+
+    /// Export traces through `exporter` from now on.
+    pub(crate) fn with_trace_export(
+        mut self,
+        exporter: koteli_infrastructure::otlp::OtlpHttpExporter,
+    ) -> Self {
+        self.trace_export = Some(super::TraceExport::start(
+            self.events.clone(),
+            self.tasks.clone(),
+            exporter,
+        ));
+        self
+    }
+
+    /// Spans the trace exporter exported and dropped since the daemon
+    /// started, `(exported, dropped)`; `None` when no endpoint is configured.
+    pub fn trace_span_counts(&self) -> Option<(u64, u64)> {
+        self.trace_export.as_ref().map(super::TraceExport::counts)
     }
 
     /// Keep the agent graph between daemon runs at `path`: start from the
