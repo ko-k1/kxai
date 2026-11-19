@@ -28,6 +28,11 @@ None.
 
 ### I-039 Journal task lookups without a scan (active)
 
+#### T-177: I-039 S3 — rows waiting on evidence, a request, or a host carry the user's deferral
+- **Status**: ✅ done | **Priority**: medium | **Area**: dev (gaps ledger)
+- **Desc**: present the evidence for Ordered plan steps (S6), a parent's staged sub-task work across its retry, audit retention and the per-task denial cap, and Podman, with a proposed class or deferral each; record the user's choices in the [release scope](gaps.md#release-scope).
+- **Acceptance passed** (2026-11-19): the user chose "Defer past release" for S6 (two recorded runs: plans of at most 2 steps, 0 re-planned) and for staged work across a retry (no sub-task passed in either run), "Defer both" for audit retention and the denial cap (no request; 0 `SecurityDecision` records in the 4 local journals), and "Defer Podman" (not installed here; rootful Docker verified in I-023 S1); each is recorded in the release scope.
+
 #### T-176: I-039 S2 — a task lookup reads only the journal segments since the task's creation
 - **Status**: ✅ done | **Priority**: medium | **Area**: infrastructure (event journal), docs (event system)
 - **Desc**: build the accepted [design](../docs/core/event-system.md#task-lookups-without-a-scan-design): `FileEventJournal` remembers each `TaskCreated`'s and `AgentSpawned`'s cursor (forgotten when retention deletes its segment); a lookup whose records left the cache reads the segments from that cursor on, on `spawn_blocking`; an unknown id still reads every segment. No trait, wire, persisted, or config change.

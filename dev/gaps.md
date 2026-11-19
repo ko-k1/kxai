@@ -401,6 +401,7 @@ are in pre-release scope with everything their Reality says is missing.
 | Deadlock detection | [Scheduler](#scheduler) | Its design is wait-for cycle detection over locks, and only the deferred semantic locking makes locks; dependency cycles are refused at registration and a task never waits on its own family. Deferred by the user 2026-11-19. |
 | Domain resource limits | [Scheduler](#scheduler) | Domains come from the deferred Domain Lead. Deferred by the user 2026-11-19. |
 | Complex priority scoring (deadline urgency, depth, etc.) | [Scheduler](#scheduler) | No input: agents create every task (ADR-0012), with priority 100, no deadline, and no dependencies. Deferred by the user 2026-11-19. |
+| Ordered plan steps (S6) | [Durable Execution Runtime](#durable-execution-runtime) | Its design builds it only on evidence of long chains of coupled steps; two recorded real-model runs planned at most 2 steps and re-planned none ([recorded run](../docs/core/adaptive-orchestration.md#recorded-run-2026-11-17-task-set-2)). Deferred by the user 2026-11-19 (I-039 S3). |
 
 **Partial rows whose missing parts are deferred**: what each row already
 does is the pre-release scope, and the rest of its Reality is deferred.
@@ -416,7 +417,7 @@ does is the pre-release scope, and the rest of its Reality is deferred.
 | All five rows | [Model Router](#model-router) | `Specialized`, routing by cost, task, or tier, re-routing within an attempt, escalation by spend and back down, non-Rust structure in scoring (stretch: routing by cost or tier). |
 | Policy engine and mode selection (AO2) | [Adaptive Orchestration](#adaptive-orchestration) | Imports in other languages, aliases, and Rust re-exports it misses. |
 | Execution plans per mode (AO3) | [Adaptive Orchestration](#adaptive-orchestration) | Roles, per-step permissions, the Full Orchestrated shape. |
-| Authority protocol (AO4) | [Adaptive Orchestration](#adaptive-orchestration) | Everything except keeping a parent's staged sub-task work across its retry, which stays in scope; recovering an interrupted rollback is built (I-037 S1), except one that replaced a directory, which is deferred. |
+| Authority protocol (AO4) | [Adaptive Orchestration](#adaptive-orchestration) | Everything still missing. Keeping a parent's staged sub-task work across its retry: in two real-model runs no sub-task passed (0 of 12 parents failed after one did), so the work it would save is UNVERIFIED and a retry re-runs its sub-tasks; deferred by the user 2026-11-19 (I-039 S3). Recovering an interrupted rollback is built (I-037 S1), except one that replaced a directory. |
 | State deltas and evidence store (AO5) | [Adaptive Orchestration](#adaptive-orchestration) | Decision deltas, deltas to a coordinator, acknowledgments, a persistent evidence store. |
 | Evidence-based completion (AO6) | [Adaptive Orchestration](#adaptive-orchestration) | Escalation of the mode, asking a human mid-task (stretch), more re-plans. |
 | Full Orchestrated specialists (AO7) | [Adaptive Orchestration](#adaptive-orchestration) | Specialists, prover/falsifier pairs, other conflict resolution. |
@@ -426,7 +427,8 @@ does is the pre-release scope, and the rest of its Reality is deferred.
 | Durable or distributed event journal | [Event System](#event-system) | Distributed or shared journals only. |
 | Reasoning log viewer | [Observability](#observability) | A dedicated queryable product. |
 | Sandbox isolation (temp dir) | [Security Model](#security-model) | OS-level isolation, which the container row covers. |
-| Audit trail (security events) | [Security Model](#security-model) | Tamper evidence and authenticated approver identity only. |
+| Audit trail (security events) | [Security Model](#security-model) | Tamper evidence and authenticated approver identity; retention longer than the journal's and a per-task cap on repeated denials, which their [design](../docs/core/security-model.md#audit-trail) builds on a request or on denial loops showing, and neither has (the local journals hold no `SecurityDecision`), deferred by the user 2026-11-19 (I-039 S3). |
+| Sandbox (container) | [Security Model](#security-model) | Running under Podman: Podman is not installed on the development host, and rootful Docker is the verified OCI runtime for the pre-release (I-023 S1). Deferred by the user 2026-11-19 (I-039 S3). |
 | `/undo` command | [CLI (koteli-cli)](#cli-koteli-cli) | Undo records for `koteli-cli chat` across processes. |
 | Execution snapshots and store (R1, S2b) | [Durable Execution Runtime](#durable-execution-runtime) | Resuming from a snapshot: rebuilding in-flight work is ADR-0014's execution slices, whose row is deferred; code workers resume between turns from checkpoints (S7b). Deferred by the user 2026-11-19 (I-038 S3). |
 
