@@ -29,7 +29,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **First Vertical Slice**: S1: the design section names the span tree, the exporter and its dependencies, the configuration, what is redacted, and the acceptance S2 must show.
 - **Dependencies**: none beyond the current code.
 - **Verification**: S1: code citations, check_docs and the link check; S2: a test seen failing first, a delegated task's spans received by a fake collector (commands and output), off-by-default shown to export nothing, focused tests, the full gate; S3: the live run's commands and the collector's received trace verbatim.
-- **Feedback checkpoint**: after S1 (the design and the dependency need acceptance), and after S3.
+- **Feedback checkpoint**: after S1 (the design and the dependency need acceptance), and after S3. S1: the user accepted the recommendation ("confirm recommendation"): option B with no new dependency, the span tree and attribute allowlist without target paths, and the user-level `[telemetry] otlp_endpoint` key with `OTEL_EXPORTER_OTLP_ENDPOINT` as fallback, 2026-11-19.
 - **Exit criteria**: S1 to S3 done; a delegated task's trace, with nested spans for its attempt, model calls, and checks, is received by a local OTLP collector, seen live; feedback recorded.
 - **Deferred**: the rest of the Observability rows; the last Stretch item (transitive impact analysis), ranked next.
 - **Skipped candidates**:
@@ -41,7 +41,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The [observability](../docs/operations/observability.md) page has a design section with code citations, options, the span tree, configuration, redaction, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it and any new dependency; `check_docs.py` and the link check pass. | T-184 | in_progress |
+| S1 | The [observability](../docs/operations/observability.md) page has a design section with code citations, options, the span tree, configuration, redaction, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it and any new dependency; `check_docs.py` and the link check pass. | T-184 | done |
 | S2 | The accepted recommendation is built: a test seen failing first; a delegated task's nested spans reach a fake OTLP collector, and with no endpoint nothing is exported; docs, the Observability row, and `CHANGELOG.md` updated; gate passes. | to create | pending |
 | S3 | A live delegated task through the stub-model check is exported to a local collector, the received spans recorded in the observability page. | to create | pending |
 

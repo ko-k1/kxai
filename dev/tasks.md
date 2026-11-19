@@ -18,18 +18,20 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### I-042 Export a delegated task as an OpenTelemetry trace
-
-#### T-184: I-042 S1 — design OpenTelemetry trace export
-- **Status**: in_progress | **Priority**: medium | **Area**: docs (observability)
-- **Desc**: in the [observability](../docs/operations/observability.md) page, design exporting a delegated task as an OpenTelemetry trace: evidence with code citations (where turns, tasks, attempts, model calls, tool calls, checks, and commits start and end; what the journal and timing record), options, the span tree and attributes, configuration, redaction, cost when off, constraints, unknowns, and a recommended S2 with observable acceptance.
-- **Acceptance**: the design section exists with all of the above; the user accepts it and any new dependency; `check_docs.py` and the link check pass.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-042 Export a delegated task as an OpenTelemetry trace (open)
+
+#### T-184: I-042 S1 — design OpenTelemetry trace export
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs (observability)
+- **Desc**: in the [observability](../docs/operations/observability.md) page, design exporting a delegated task as an OpenTelemetry trace: evidence with code citations (where turns, tasks, attempts, model calls, tool calls, checks, and commits start and end; what the journal and timing record), options, the span tree and attributes, configuration, redaction, cost when off, constraints, unknowns, and a recommended S2 with observable acceptance.
+- **Acceptance passed** (2026-11-19): the [trace export](../docs/operations/observability.md#trace-export-design) section has the evidence, options, span tree, allowlist, configuration and cost, constraints, unknowns, and S2's acceptance; the user chose "confirm recommendation" (option B, no new dependency; allowlist without target paths; the `[telemetry] otlp_endpoint` key, approved as a config addition); `check_docs.py` and the link check pass.
 
 ### I-041 Ask the delegating human mid-task (closed 2026-11-19)
 
