@@ -358,6 +358,7 @@ Pages: [Interaction model](../docs/agents/interaction-model.md)
 | Project chat settings | 🟢 Done | `allow_destructive` applies from `~/.koteli/koteli.toml`, the project's shared `.koteli/koteli.toml` (which may only set it false; a true there is ignored with a notice), and the personal `.koteli/koteli.local.toml`, where "allow for this directory" writes; `/init` writes `.koteli/.gitignore` (I-016 S7; [configuration levels](../docs/architecture/configuration.md#configuration-levels)). `koteli-cli config show` names the file each key came from and what a file sets that does not apply (I-022 S1). |
 | Keyboard navigation | 🟢 Done | In the task views: j/k or arrows, Enter, Esc (back to chat), r, c or Delete, t, g (graph), q. |
 | Auto-refresh | 🟢 Done | 5-second timer. |
+| Per-chat model and thinking level | ❌ Not Yet Documented | Each agent role sends one fixed daemon profile (`agent_start_params`), which fixes the model; `chat_agent.start` has no model or reasoning-effort field and no adapter sends a thinking setting. `/models` only shows the model, and `/effort` and `/variants` answer with a hint. Planned by I-043 ([plan](../.agents/plans/2026-11-19-tui-model-picker.md)). |
 
 ---
 
