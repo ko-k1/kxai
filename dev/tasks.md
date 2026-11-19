@@ -18,12 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### I-043 Per-chat model and thinking level
-
-#### T-189: I-043 S3 — `/models` picker in the TUI
-- **Status**: ⏳ pending | **Priority**: medium | **Area**: tui, docs
-- **Desc**: `/models` opens a pane where `↑`/`↓` pick the model and `←`/`→` the level; Enter applies to the focused chat, Esc cancels; the status bar and turn footer show `model · effort`; the choice is saved in the session index; `/effort` and `/variants` open the pane; hidden on a daemon without overrides.
-- **Acceptance**: reducer, view, and session round-trip tests, seen failing first; a pty run against a scratch daemon and the scripted stub model shows the chosen model and effort in the request the stub received; docs and `CHANGELOG.md`; the gate passes.
+None.
 
 ## Backlog
 
@@ -32,6 +27,11 @@ None.
 ## Completed
 
 ### I-043 Per-chat model and thinking level (open)
+
+#### T-189: I-043 S3 — `/models` picker in the TUI
+- **Status**: ✅ done | **Priority**: medium | **Area**: tui, docs
+- **Desc**: `/models` opens a pane where `↑`/`↓` pick the model and `←`/`→` the level; Enter applies to the focused chat, Esc cancels; the status bar and turn footer show `model · effort`; the choice is saved in the session index; `/effort` and `/variants` open the pane; hidden on a daemon without overrides.
+- **Acceptance passed** (2026-11-19): model tests (rows only from an override-capable daemon, arrows stepping only declared levels and clamping, opening on the current choice, restoring a saved choice only while its profile is declared, the label), `models_opens_the_pane_and_enter_applies_and_records_the_choice` (`/models`, `/effort`, `/variants` open it; ↓ → l Enter sets `powerful · high`, notifies, writes the session index; back to the agent's row clears it), `an_older_daemon_gets_a_notice_instead_of_the_pane`, `a_turn_carries_the_chats_model_choice_across_an_agent_switch`, `the_chosen_model_and_level_travel_as_start_fields`, `the_model_pane_lists_models_and_reverses_the_chosen_level` (view, from the buffer `draw` returns), and `the_model_choice_is_optional_in_the_index_both_ways`; the start-field, launch, and persistence tests were seen failing against a broken build. Live: the real `koteli` in a pty against a scratch `kotelid` and the scripted stub (`architect` read-only, `zz-thinker` = `stub-large` with `reasoning = ["low", "high"]`): `/models`, ↑, →, →, Enter showed `Model: stub-large · high.`, the input title `Ask (stub-large · high)`, and after `hello` the stub logged `request model=stub-large reasoning_effort=high`, offered no `write_file` (the role's read-only tools held), and the footer read `stub-large · high · 0s`; daemon and stub stopped, scratch `daemon.json` removed. Docs and `CHANGELOG.md`; the gate passed (all 12 steps, tests per package for disk space).
 
 #### T-188: I-043 S2 — send the reasoning effort to each provider
 - **Status**: ✅ done | **Priority**: medium | **Area**: infrastructure

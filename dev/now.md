@@ -29,7 +29,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **First Vertical Slice**: S1: a `chat_agent.start` naming another profile and a level runs the turn on that profile's backend with the level in its request context, offline, with the role's permissions.
 - **Dependencies**: #367 (the `/models`, `/effort`, and `/variants` commands S3 replaces).
 - **Verification**: tests seen failing first in each slice; S2 request-shape tests per provider; S3 the pty run's commands and the request the stub received, verbatim; the full gate per slice.
-- **Feedback checkpoint**: after S3, the user tries the pane.
+- **Feedback checkpoint**: after S3, the user tries the pane. S3 is built (2026-11-19); feedback pending.
 - **Exit criteria**: S1 to S3 done; a TUI chat switched with `/models` sends the chosen model and level, seen in the stub's received request; feedback recorded.
 - **Deferred**: GUI and CLI pickers; per-task model choice; live checks against each real provider beyond any the user approves.
 - **Skipped candidates**: the default order (the last Stretch item, transitive impact analysis) waits behind this explicit instruction.
@@ -40,7 +40,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | An override in `chat_agent.start` runs the turn on the named profile's backend with the level in its request context and the role's permissions; unknown profiles and undeclared levels are refused; old and new payloads decode; docs, `CHANGELOG.md`; gate passes. | T-187 | done |
 | S2 | Each level reaches the OpenAI-compatible, Anthropic, and Gemini requests in their documented shape, `off` sends nothing; gate passes. | T-188 | done |
-| S3 | `/models` switches the focused chat's model and level, saved with the session; a pty run shows them in the stub model's received request; gate passes. | T-189 | pending |
+| S3 | `/models` switches the focused chat's model and level, saved with the session; a pty run shows them in the stub model's received request; gate passes. | T-189 | done |
 
 ## Last closed
 
