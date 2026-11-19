@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-041 Ask the delegating human mid-task (open)
+### I-041 Ask the delegating human mid-task (closed 2026-11-19)
 
 #### T-183: I-041 S3 — live check of asking the delegating human
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs (adaptive orchestration), live check
