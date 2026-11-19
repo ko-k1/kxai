@@ -444,3 +444,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-19 | task | closed I-036 on its exit criteria at the user's word, no feedback | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-19 | task | release milestones (pre-release ~2,500, official ~3,000 commits) recorded in release.md; gaps.md gets a release-scope section | used: update-docs | helped: - | misled: - | changed: -
 - 2026-11-19 | task | recorded the user-approved pre-release deferrals in dev/gaps.md Release scope; removed the superseded agent FSM row | used: update-docs | helped: - | misled: - | changed: -
+- 2026-11-19 | task | I-037 S1: interrupted rollbacks recovered at daemon start; fault-injection tests, 5 deliberate breaks, gate passed | used: plan-change, select-work, verify-change | helped: - | misled: - | changed: -
