@@ -300,9 +300,9 @@ in one commit, each file changed once.
 - Path checks reduce accidental escape but not a hostile same-user process
   racing entries after validation.
 - Process authorization is not an OS sandbox.
-- `kotelid` undoes a commit or an undo a crash interrupted at its next
-  start; residue it cannot prove safe, such as an undo that replaced a
-  directory, is kept and stops startup ([repository model](../core/repository-model.md#multi-file-transaction-behavior)).
+- `kotelid` undoes a commit a crash interrupted at its next start, a
+  turn's or an undo's (an undo commits the reverted files); residue it
+  cannot prove safe is kept and stops startup ([repository model](../core/repository-model.md#multi-file-transaction-behavior)).
 - TUI session/compaction persistence is a separate versioned boundary outside
   repository transactions.
 
