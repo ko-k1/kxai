@@ -76,6 +76,10 @@
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **Each model call of a delegated task is its own trace span**: an agent that called its model
+  twice exported one `model.call` span over its whole think loop, with the last call's tokens;
+  each call is now a span of its own with that call's tokens, its start reconstructed from the
+  agent's previous call or tool call.
 - **A task whose written file moved on is retried, not failed**: when a chat turn's commit or undo,
   or an edit outside the daemon, changed a file a running task had changed, the task's commit was
   refused as a merge conflict and the task failed at once, after its validation, with retries left
