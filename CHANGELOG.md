@@ -201,6 +201,13 @@
   `src/lib.rs`. Paths are now normalized when stored, matching every other platform.
 
 ### Changed
+- **A delegated task's report no longer waits on a read of the whole event journal**: when a
+  task's first records have left `kotelid`'s 4096-record event cache, the journal now reads only
+  the segments written since the task was created, on a blocking thread, instead of parsing every
+  segment on an async worker. On a 250 MiB journal (the default cap), a task created three
+  segments before the newest is read in 148 ms instead of 1.24 s. A task created before the
+  daemon started is still found by reading every segment. No change to the journal's files or
+  settings ([durable journal](docs/core/event-system.md#durable-journal)).
 - **TUI agent graph restyle**: the graph canvas has no frame; a bold title row names the scope
   (`Session <id> · <chat title>`) and turns muted while the side pane has focus. Agent cards keep
   rounded corners when selected or waiting, matching the wires' rounded elbows, and mark those

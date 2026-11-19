@@ -41,8 +41,8 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The [durable journal](../docs/core/event-system.md#durable-journal) page has a design section with code citations, the measured lookup time on a synthetic journal at the 256 MiB cap (command and output), options, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it; `check_docs.py` and the link check pass. | T-175 | in_progress |
-| S2 | The accepted recommendation is built: a test seen failing first; the S1 measurement re-run shows the lookup no longer parsing every segment; docs, the journal row, and `CHANGELOG.md` updated; gate passes. | to create | pending |
+| S1 | The [durable journal](../docs/core/event-system.md#durable-journal) page has a design section with code citations, the measured lookup time on a synthetic journal at the 256 MiB cap (command and output), options, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it; `check_docs.py` and the link check pass. | T-175 | done |
+| S2 | The accepted recommendation is built: a test seen failing first; the S1 measurement re-run shows the lookup no longer parsing every segment; docs, the journal row, and `CHANGELOG.md` updated; gate passes. | T-176 | done |
 | S3 | S6, staged work across a retry, audit retention and the denial cap, and Podman each carry the class or deferral the user chose, quoted, in [`gaps.md`](gaps.md). | to create | pending |
 
 ## Last closed
