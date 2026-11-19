@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-038 In-scope Partial rows say what the pre-release still needs (active)
+### I-038 In-scope Partial rows say what the pre-release still needs (closed 2026-11-19)
 
 #### T-174: I-038 S3 — rows whose missing parts their designs decided against are reconciled
 - **Status**: ✅ done | **Priority**: medium | **Area**: dev (gaps ledger)
