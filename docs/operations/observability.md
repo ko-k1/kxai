@@ -59,8 +59,11 @@ distributed viewer.
 
 ## Trace export (design)
 
-Status of this section: design, I-042 S1 (2026-11-19). Nothing in it is
-built. It makes the [tracing architecture](#tracing-architecture-future)'s
+Status of this section: design, I-042 S1 (2026-11-19); accepted by the
+user ("confirm recommendation": option B, the span tree and allowlist
+without target paths, and the user-level `[telemetry] otlp_endpoint` key
+with `OTEL_EXPORTER_OTLP_ENDPOINT` as fallback), to be built by S2. Nothing
+in it is built. It makes the [tracing architecture](#tracing-architecture-future)'s
 last stage, "OTel export", buildable for one case: a delegated task followed
 as one trace in a standard OpenTelemetry viewer (Jaeger, Grafana Tempo, an
 OpenTelemetry Collector), from the chat turn that delegated it to each
@@ -226,7 +229,7 @@ local receiver.
 - Whether OTLP JSON is accepted unchanged by every viewer users run; S3
   checks one receiver, not all.
 
-### Decisions (to accept)
+### Decisions (accepted 2026-11-19)
 
 1. Option B (recommended), A, or C. A and C need new production crates.
 2. The span tree and the attribute allowlist above, target paths left out
