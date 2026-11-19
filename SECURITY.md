@@ -2,12 +2,12 @@
 
 ## Supported versions
 
-koteli has one release line. Security fixes go to `master` and ship in the
+koteli has one release line. Security fixes go to `dev` and ship in the
 next release; older releases do not receive backports.
 
 | Version | Supported |
 |---|---|
-| `master` (unreleased) | Yes |
+| `dev` (unreleased) | Yes |
 | 0.1.0 | Fixed by upgrading to the next release |
 
 ## Reporting a vulnerability
