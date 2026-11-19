@@ -3,6 +3,15 @@
 ## [Unreleased]
 
 ### Added
+- **A delegated worker can ask the human who delegated it**: a worker whose task a chat delegated
+  gets an `ask_human` tool while that delegation runs. Its question appears in the chat as a
+  prompt named `ask_human`; a typed reply (the TUI's ask mode) reaches the worker as the answer,
+  and a deny, an allow, no client, or 5 minutes without a reply tell it to decide alone and say
+  what it assumed, failing nothing. A task asks at most 2 questions across its attempts, and the
+  wait is not charged to its deadline. `task status`, `get_task` (`questions` on each attempt),
+  and the TUI and GUI task details show each question, its reply, and the wait; the daemon logs
+  `worker asked the delegating human` and `the delegating human's reply`
+  ([asking mid-task](docs/core/adaptive-orchestration.md#what-exists-today)).
 - **A budgeted task runs on a cheaper model instead of a starved one**: when a profile's
   `budget-usd` would cap a worker attempt's routed model below the attempt's token limit, the
   attempt now runs on a cheaper declared `fast`, `balanced`, or `powerful` profile, or the task's

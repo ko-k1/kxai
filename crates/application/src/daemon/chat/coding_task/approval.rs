@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use koteli_core::audit::publish_decision;
@@ -16,6 +17,7 @@ use koteli_core::completion_gate::{
 };
 use koteli_core::dispute::DISPUTE_CHECK;
 use koteli_core::event::EventBus;
+use koteli_core::human_question::{ASK_HUMAN_TOOL, HumanAsker, HumanReply};
 use koteli_core::validation::ValidationResult;
 use koteli_core::verification::Verification;
 use koteli_shared::event::{
@@ -32,13 +34,29 @@ pub(crate) const GATE_CONFIRMATION: &str = "merge_unverified";
 
 /// Who may approve each delegated task's merge: the human of the chat turn
 /// that delegated it, while that delegation runs.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct ChatApprovals {
     askers: Arc<Mutex<HashMap<TaskId, Asker>>>,
     /// Where each decision is recorded for the audit trail; none records
     /// nothing.
     events: Option<Arc<EventBus>>,
+    /// How long a worker's question waits for a reply, queueing included.
+    question_limit: Duration,
 }
+
+impl Default for ChatApprovals {
+    fn default() -> Self {
+        Self {
+            askers: Arc::default(),
+            events: None,
+            question_limit: QUESTION_LIMIT,
+        }
+    }
+}
+
+/// How long a worker's question waits for a reply: the confirmation
+/// timeout every other prompt has, so the prompt and the wait end together.
+pub(crate) const QUESTION_LIMIT: Duration = super::super::agent::CONFIRMATION_TIMEOUT;
 
 #[derive(Clone)]
 struct Asker {
@@ -62,6 +80,12 @@ impl Drop for Registration {
 }
 
 impl ChatApprovals {
+    /// Wait at most `limit` for a reply to a worker's question.
+    pub fn with_question_limit(mut self, limit: Duration) -> Self {
+        self.question_limit = limit;
+        self
+    }
+
     /// Record each gate decision on `events`.
     pub fn with_events(mut self, events: Arc<EventBus>) -> Self {
         self.events = Some(events);
@@ -194,6 +218,49 @@ impl CompletionGate for ChatApprovals {
     }
 }
 
+#[async_trait]
+impl HumanAsker for ChatApprovals {
+    fn can_ask(&self, task: &Task) -> bool {
+        self.asker(task).is_some()
+    }
+
+    async fn ask(&self, task: &Task, question: &str) -> HumanReply {
+        let Some(asker) = self.asker(task) else {
+            return HumanReply::Unanswered;
+        };
+        let id = format!("{ASK_HUMAN_TOOL}-{}-{}", task.id, question_number());
+        let details = format!("A worker on coding task {} asks: {question}", task.id);
+        // WHY the limit around the queue too: a sibling's question or the
+        // gate may hold the turn's one prompt, and the worker's wait must
+        // stay bounded however long that takes.
+        match tokio::time::timeout(
+            self.question_limit,
+            asker.turn.ask_action(id, ASK_HUMAN_TOOL, details),
+        )
+        .await
+        {
+            Ok(Some(ConfirmationAction::AskAgent(text))) if !text.trim().is_empty() => {
+                HumanReply::Answered(text)
+            }
+            Ok(Some(ConfirmationAction::Deny)) => HumanReply::Declined,
+            Ok(Some(
+                ConfirmationAction::AllowOnce
+                | ConfirmationAction::AllowSession
+                | ConfirmationAction::AllowDir
+                | ConfirmationAction::AskAgent(_),
+            )) => HumanReply::Approved,
+            Ok(None) | Err(_) => HumanReply::Unanswered,
+        }
+    }
+}
+
+/// A number unique in this daemon, so two questions of one task never share
+/// a confirmation id.
+fn question_number() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Whether `action` lets the change merge.
 fn allows(action: &ConfirmationAction) -> bool {
     matches!(
@@ -270,17 +337,30 @@ impl ProgressSink {
     /// Ask the turn's human `details`; `None` when no turn listens or the
     /// question expires unanswered.
     async fn ask(&self, id: String, details: String) -> Option<bool> {
+        self.ask_action(id, GATE_CONFIRMATION, details)
+            .await
+            .map(|action| allows(&action))
+    }
+
+    /// Ask the turn's human `details` under the confirmation `name`; the
+    /// reply as given, or `None` when no turn listens or it expires.
+    async fn ask_action(
+        &self,
+        id: String,
+        name: &str,
+        details: String,
+    ) -> Option<ConfirmationAction> {
         let _one_question = self.asking.lock().await;
         let sender = self.sender().await?;
         let (response, answer) = tokio::sync::oneshot::channel();
         let request = ChatEvent::ConfirmRequest {
             id,
-            name: GATE_CONFIRMATION.into(),
+            name: name.into(),
             details,
             response,
         };
         sender.send(request).await.ok()?;
-        answer.await.ok().map(|action| allows(&action))
+        answer.await.ok()
     }
 }
 
@@ -547,6 +627,76 @@ mod tests {
         assert_eq!(
             approvals.decide(&task, &partial(), &[], &RISKY).await,
             refused
+        );
+    }
+
+    #[tokio::test]
+    async fn a_workers_question_reaches_its_roots_human_and_each_reply_maps_to_one_kind() {
+        let cases = [
+            (
+                Some(ConfirmationAction::AskAgent("use seconds".into())),
+                HumanReply::Answered("use seconds".into()),
+            ),
+            (
+                Some(ConfirmationAction::AskAgent("  ".into())),
+                HumanReply::Approved,
+            ),
+            (Some(ConfirmationAction::AllowOnce), HumanReply::Approved),
+            (Some(ConfirmationAction::Deny), HumanReply::Declined),
+            (None, HumanReply::Unanswered),
+        ];
+        for (action, expected) in cases {
+            let approvals = ChatApprovals::default();
+            let (turn, mut receiver) = listening().await;
+            let root = high_risk();
+            let mut child = high_risk();
+            child.parent = Some(root.id);
+            let _registered = approvals.register(root.id, "session-1", turn);
+            assert!(approvals.can_ask(&child));
+
+            let (reply, (name, details)) = tokio::join!(
+                HumanAsker::ask(&approvals, &child, "seconds or milliseconds?"),
+                answer(&mut receiver, action)
+            );
+
+            assert_eq!(reply, expected);
+            assert_eq!(name, ASK_HUMAN_TOOL);
+            assert!(details.contains("seconds or milliseconds?"), "{details}");
+            assert!(details.contains(&child.id.to_string()), "{details}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_question_nobody_answers_ends_unanswered_at_the_limit() {
+        let approvals = ChatApprovals::default().with_question_limit(Duration::from_millis(50));
+        let (turn, mut receiver) = listening().await;
+        let task = high_risk();
+        let _registered = approvals.register(task.id, "session-1", turn);
+
+        let started = std::time::Instant::now();
+        let reply = HumanAsker::ask(&approvals, &task, "which?").await;
+
+        assert_eq!(reply, HumanReply::Unanswered);
+        assert!(started.elapsed() >= Duration::from_millis(50));
+        // WHY held: the prompt is still open, as for a human who looked away.
+        assert!(receiver.try_recv().is_ok(), "the question was asked");
+    }
+
+    #[tokio::test]
+    async fn with_no_registered_human_a_worker_cannot_ask() {
+        let approvals = ChatApprovals::default();
+        let task = high_risk();
+        assert!(!approvals.can_ask(&task));
+        assert_eq!(
+            HumanAsker::ask(&approvals, &task, "which?").await,
+            HumanReply::Unanswered
+        );
+
+        let (turn, _receiver) = listening().await;
+        drop(approvals.register(task.id, "session-1", turn));
+        assert!(
+            !approvals.can_ask(&task),
+            "not after the delegation returns"
         );
     }
 

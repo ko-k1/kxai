@@ -140,7 +140,8 @@ and decides nothing from it:
 
 - the wait from the task's creation to its first dispatch;
 - one record per dispatch (attempt): how long the agent ran, the part of that
-  spent waiting for a human, how long the workflow took (validation, the
+  spent waiting for a human (steering, or the worker's `ask_human`
+  questions, each recorded with its reply and wait), how long the workflow took (validation, the
   completion gate, the commit), each check with its duration and whether it
   timed out, and how the attempt ended: `committed`, `retried`, `failed`
   (with its kind: `checks`, `deadline`, `budget`, `agent`, `commit`,

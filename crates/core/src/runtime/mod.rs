@@ -357,6 +357,7 @@ struct AgentRun {
     elapsed: Duration,
     human_wait: Duration,
     usage: crate::usage::AttemptUsage,
+    questions: Vec<crate::human_question::AskedQuestion>,
 }
 
 pub struct Runtime {
@@ -1712,6 +1713,69 @@ mod tests {
             .as_ref()
             .expect("the second attempt's usage");
         assert_eq!((second.model_calls, second.review_tokens), (1, 0));
+    }
+
+    /// Asks its delegating human one question (recorded, unanswered), then
+    /// fails.
+    struct AsksThenFailsFactory;
+
+    #[async_trait]
+    impl BehaviorFactory for AsksThenFailsFactory {
+        async fn create_behavior(
+            &self,
+            _task: &Task,
+            _agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            struct AsksThenFails;
+            #[async_trait]
+            impl AgentBehavior for AsksThenFails {
+                async fn execute(
+                    &self,
+                    mailbox: &mut Mailbox,
+                    _bus: &EventBus,
+                ) -> Result<AgentOutput, SystemError> {
+                    mailbox
+                        .questions()
+                        .add(crate::human_question::AskedQuestion::new(
+                            "seconds or milliseconds?".into(),
+                            &crate::human_question::HumanReply::Unanswered,
+                            Duration::from_millis(5),
+                        ));
+                    Err(AgentError::SpawnFailed("failed after asking".into()).into())
+                }
+            }
+            Ok(Box::new(AsksThenFails))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_attempt_keeps_the_questions_its_worker_asked() {
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(AsksThenFailsFactory),
+        );
+        let api = runtime.handle();
+        let asking = task();
+        let task_id = asking.id;
+        let handle = tokio::spawn(async move { runtime.run().await });
+
+        api.submit_task(asking).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Failed).await;
+        let snapshot = api.snapshot().await.unwrap();
+        let attempts = &snapshot.timing(task_id).expect("timed").attempts;
+
+        assert!(matches!(attempts[0].outcome, AttemptOutcome::Failed(_)));
+        let asked: Vec<&str> = attempts[0]
+            .questions
+            .iter()
+            .map(|question| question.question.as_str())
+            .collect();
+        assert_eq!(asked, ["seconds or milliseconds?"]);
+
+        api.shutdown().await.unwrap();
+        handle.await.unwrap();
     }
 
     /// Spends one model call, then waits until the test releases it.
@@ -3961,6 +4025,7 @@ mod tests {
             change_checks: None,
             usage,
             stale: Vec::new(),
+            questions: Vec::new(),
             chat_stale: Vec::new(),
         };
         let root = task();

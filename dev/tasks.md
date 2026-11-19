@@ -28,6 +28,11 @@ None.
 
 ### I-041 Ask the delegating human mid-task (open)
 
+#### T-182: I-041 S2 — a worker asks the delegating human mid-task
+- **Status**: ✅ done | **Priority**: medium | **Area**: core, agents, application, protocol
+- **Desc**: build the accepted [design](../docs/core/adaptive-orchestration.md#asking-the-delegating-human-mid-task-design): an `ask_human` worker tool over the delegating turn's confirmation channel, 2 questions per task, 300 s each off the deadline, and an optional per-attempt `questions` field shown in `task status`. Plan: [2026-11-19-ask-human](../.agents/plans/2026-11-19-ask-human.md).
+- **Acceptance passed** (2026-11-19): `a_worker_asks_the_delegating_human_and_continues_with_the_answer` and `a_worker_whose_question_goes_unanswered_goes_on_after_the_limit` (a real runtime, the real worker and factory, a scripted model) failed first with `unknown tool: ask_human`, then pass: the answer reaches the worker's next turn and the attempt records the question, reply, and wait (human wait above zero); with no reply the worker goes on after the limit and the task merges. The tool's limits and reply table, the asker's lookup and limit, the factory's offering and per-task count, a failed attempt keeping its questions (seen failing against a broken recorder), record and wire compatibility, and `TaskAttempt::line` (every client's attempt row) have unit tests. Docs, the AO6 row, and `CHANGELOG.md` updated; the gate passed (12 steps, with `CARGO_INCREMENTAL=0` after the disk filled). The daemon log lines are seen live in S3.
+
 #### T-181: I-041 S1 — design asking the delegating human mid-task
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs (adaptive orchestration)
 - **Desc**: in the [adaptive orchestration](../docs/core/adaptive-orchestration.md) page, design how a delegated worker asks the human whose chat delegated it: evidence with code citations (the completion gate's channel, `AskAgent`, steering's wait clock and limit, per-attempt human wait), options, limits on asking, the no-answer and no-human cases, constraints, unknowns, and a recommended S2 with observable acceptance.

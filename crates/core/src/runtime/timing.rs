@@ -9,6 +9,7 @@ use koteli_shared::error::{SystemError, TaskError};
 use koteli_shared::event::{ChatStaleRead, StaleRead};
 
 use crate::agent::ChangeCheckUse;
+use crate::human_question::AskedQuestion;
 use crate::usage::AttemptUsage;
 use crate::validation::ValidationResult;
 
@@ -50,6 +51,14 @@ pub struct AttemptTiming {
     /// entry per commit, in order; empty in records older than it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chat_stale: Vec<ChatStaleRead>,
+    /// What the attempt's worker asked its delegating human, in order;
+    /// empty in records older than it.
+    ///
+    /// WHY optional within record version 1 (approved 2026-11-19, I-041
+    /// S1): an older daemon ignores it and a newer one reads its absence
+    /// as no question.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<AskedQuestion>,
 }
 
 /// How an attempt ended.
@@ -126,6 +135,7 @@ impl TaskTiming {
                     change_checks: None,
                     usage: None,
                     stale: Vec::new(),
+                    questions: Vec::new(),
                     chat_stale: Vec::new(),
                 })
                 .into_iter()
@@ -161,6 +171,7 @@ impl TaskTiming {
             change_checks: None,
             usage: None,
             stale: Vec::new(),
+            questions: Vec::new(),
             chat_stale: Vec::new(),
         });
     }
@@ -188,6 +199,27 @@ mod tests {
     use super::*;
     use koteli_shared::error::{AgentError, RepoError};
     use std::path::PathBuf;
+
+    #[test]
+    fn an_attempt_keeps_its_questions_and_one_without_writes_no_field() {
+        let mut attempt = TaskTiming::interrupted(true).attempts.remove(0);
+        let bare = serde_json::to_value(&attempt).unwrap();
+        assert!(bare.get("questions").is_none(), "{bare}");
+        // WHY: an attempt stored before the field must still read.
+        let older: AttemptTiming = serde_json::from_value(bare).unwrap();
+        assert!(older.questions.is_empty());
+
+        attempt.questions.push(AskedQuestion::new(
+            "seconds or milliseconds?".into(),
+            &crate::human_question::HumanReply::Answered("seconds".into()),
+            Duration::from_millis(1_500),
+        ));
+        let encoded = serde_json::to_value(&attempt).unwrap();
+        assert_eq!(encoded["questions"][0]["reply"], "answered");
+        assert_eq!(encoded["questions"][0]["answer"], "seconds");
+        let decoded: AttemptTiming = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded, attempt);
+    }
 
     #[test]
     fn the_first_attempt_records_the_queue_wait_and_later_ones_keep_it() {

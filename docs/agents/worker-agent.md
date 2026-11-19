@@ -45,6 +45,7 @@ concrete adapters stay outside `koteli-agents`.
 | `koteli-agents::worker::context` | Task-shape/path/resource validation and immutable context assembly |
 | `koteli-agents::worker::factory` | Agent-owned `CodeBehaviorFactory` and injected monotonic clock |
 | `koteli-agents::worker` | `CodeWorkerAgent` execution, backend adapter, event observer, deterministic change extraction, steering, and the `spawn_subtask` and `dispute_review` tools |
+| `koteli-agents::ask_human` | The `ask_human` tool: a worker asks its delegating human, within the system's limits |
 | `koteli-agents::check_change` | The `check_change` tool: a worker builds its own edits before it finishes |
 | `koteli-agents::coordinator` | One child per step of the task's plan, with runtime-snapshot outcome reconciliation |
 | `koteli-application::agent` | Profile resolution, backend cache/health, repository scope, and `ApplicationBehaviorFactory` routing |
@@ -64,12 +65,15 @@ concrete adapters stay outside `koteli-agents`.
   gets `find_symbol`, `find_references`, `call_graph`, and `module_graph`,
   which answer over its
   private overlay and so see its own unmerged edits.
-- Three more tools depend on the task: a writing worker under `kotelid` gets
+- Four more tools depend on the task: a writing worker under `kotelid` gets
   `check_change` ([workflow](../core/workflow.md#worker-change-check)); the
   implementer of a directory step gets `spawn_subtask`, which hands files to
   a sub-agent ([authority](../core/adaptive-orchestration.md#what-exists-today));
-  and an implementer whose last attempt a review sent back gets
-  `dispute_review`. Workers have no shell.
+  an implementer whose last attempt a review sent back gets
+  `dispute_review`; and a worker whose task a chat delegated, while that
+  delegation runs, gets `ask_human`, which asks that chat's human and waits
+  off the deadline ([asking mid-task](../core/adaptive-orchestration.md#what-exists-today)).
+  Workers have no shell.
 - A worker whose model answers with no file written is told once per
   attempt that its result is the change written to its targets, and runs
   on; if it still writes nothing, the workflow refuses the empty change

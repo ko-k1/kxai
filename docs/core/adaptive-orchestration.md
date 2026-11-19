@@ -15,7 +15,7 @@ rule-based risk), AO2's rule-based policy and its LLM gateway, AO3's
 execution plans on today's worker and coordinator, AO4's typed grants
 for files, tools, and spawning and its `approve:unverified-merge` grant,
 AO5's first state deltas to a delegating chat and check evidence, and AO6's
-verification states, completion gate, plan re-evaluation, and re-assessment of risk from changed files, and AO7's independent review of high-risk changes and the implementer's disputes of its findings are built** as of 2026-10-29. [What exists today](#what-exists-today)
+verification states, completion gate, plan re-evaluation, re-assessment of risk from changed files, and a worker asking its delegating human mid-task, and AO7's independent review of high-risk changes and the implementer's disputes of its findings are built** as of 2026-10-29. [What exists today](#what-exists-today)
 lists the substrate it builds on, and [`dev/gaps.md`](../../dev/gaps.md#adaptive-orchestration)
 tracks each slice.
 
@@ -1235,6 +1235,28 @@ What a run works on:
   restart is offered `dispute_review` for what is still open and refused a
   criterion already disputed. Not covered: voting among more than two
   agents, an LLM judge, and disputes between sibling sub-tasks.
+- **Asking the delegating human mid-task (AO6, I-041 S2)** — a worker whose
+  task reaches a delegating human (the completion gate's lookup: the task
+  or its parent registered by a running delegation) gets the `ask_human`
+  tool (`koteli_agents::AskHuman`). The question goes to that turn as a
+  `ConfirmRequest` named `ask_human`; a typed reply (`AskAgent`) is the
+  answer, a deny is `declined`, an allow with no text `approved`, and
+  expiry, no client, or the turn ending `unanswered`. Only a typed answer
+  reaches the model as an answer; every other reply tells it to decide and
+  say what it assumed, and fails nothing. The system holds the limits: 2
+  questions per task across its attempts, a question of at most 2,000
+  characters, an answer cut at 16 KiB, and a wait of at most 300 s
+  (`CONFIRMATION_TIMEOUT`), queueing behind another prompt of the turn
+  included. The wait runs on the attempt's wait clock, so it is not charged
+  to the deadline and counts in the attempt's `human_wait`. Each attempt
+  records its questions (`AttemptTiming::questions`, kept in the task
+  record), and `task status`, `get_task` (`questions` on each attempt), and
+  the TUI and GUI task details show them; the daemon logs `worker asked the
+  delegating human` and `the delegating human's reply`. A reply is not a
+  security decision, so the audit trail does not record it. Not covered: a
+  typed reply from the GUI, the dashboard, or `koteli-cli ask` (they reach
+  the no-answer path), and sub-tasks two levels below the delegated task
+  ([design](#asking-the-delegating-human-mid-task-design)).
 
 ## One commit per split task (design)
 
@@ -1670,8 +1692,8 @@ Build slices: S2 = P, S3 = B1, S4 = B2, each seen on a scratch daemon.
 
 Status of this section: design, I-041 S1 (2026-11-19); accepted by the
 user ("confirmed recommendation": option A, the limits as recommended, and
-the optional per-attempt `questions` field), to be built by S2. Nothing in
-it is built. The [re-evaluation design](#actions-considered) deferred asking
+the optional per-attempt `questions` field), and built by S2
+([what exists today](#what-exists-today)). The [re-evaluation design](#actions-considered) deferred asking
 because "no channel exists to ask mid-task"; this section finds one.
 
 A delegated worker today decides every ambiguity alone: an unclear

@@ -244,6 +244,7 @@ impl Runtime {
             attempt.agent = Some(run.elapsed);
             attempt.human_wait = run.human_wait;
             attempt.usage = Some(run.usage);
+            attempt.questions = run.questions;
         }
     }
 
