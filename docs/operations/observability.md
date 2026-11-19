@@ -72,7 +72,9 @@ posting OTLP JSON to `<endpoint>/v1/traces`; without one, no exporter runs.
   `workflow` → `check`, with the attributes of the
   [span tree](#span-tree). A task created while no turn of its session runs
   starts a trace of its own. Check spans are laid end to end from their
-  recorded durations (`koteli.timing.reconstructed`).
+  recorded durations, and each model call starts where the agent's previous
+  model call, tool call, or think began, since no event marks a call's
+  start (both `koteli.timing.reconstructed`).
 - **What leaves the machine**: only the allowlisted attributes, ids, names,
   states, counts, durations, and costs; never prompts, answers, tool
   arguments or results, file contents, error text, task descriptions, or
@@ -178,7 +180,7 @@ restart resumed) starts a trace of its own.
 | `task` | `TaskCreated` → `TaskCompleted` / `TaskFailed` | `koteli.task_id`, `koteli.kind`, `koteli.risk`, `koteli.mode`, `koteli.state`, `koteli.verification`; a sub-task's parent is its parent task's span, a root task's the turn of its session that was running when it was created |
 | `attempt` | `AgentNodeSpawned` → the attempt's workflow end | `koteli.attempt`, `koteli.outcome`, `koteli.failure`, `koteli.human_wait_ms`, token counts, `koteli.cost_usd` when priced |
 | `agent` | `AgentNodeSpawned` → `AgentNodeOutput` or the agent's failure | `koteli.agent_id`, `koteli.model` |
-| `model.call` | `AIThinkStarted` → `AIThinkCompleted` | `gen_ai.request.model`, `koteli.tokens`, and `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` when the provider reported them |
+| `model.call` | one per `LLMCallCompleted`, from the previous boundary of the agent's think (`AIThinkStarted`, the last call, or the last `AgentNodeToolCall`) to the call's end; `AIThinkStarted` → `AIThinkCompleted` when no call reported telemetry | `gen_ai.request.model`, `koteli.tokens` (that call's), `koteli.timing.reconstructed`, and `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` when the provider reported them |
 | `tool.call` | `AgentNodeToolCall`'s time less its `duration_ms` → that time | `koteli.tool` |
 | `workflow` | the agent's end → the attempt's end | — |
 | `check` | from the recorded timing, laid end to end in order | `koteli.check`, `koteli.status`, `koteli.timed_out`, `koteli.timing.reconstructed = true` |

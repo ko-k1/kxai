@@ -106,12 +106,15 @@ struct OpenAgent {
     model: Option<String>,
 }
 
+/// One agent's think loop, from `AIThinkStarted` to `AIThinkCompleted`,
+/// which makes one model call per `LLMCallCompleted`.
 struct OpenCall {
-    span: [u8; 8],
-    start: u64,
+    /// Where the next model call starts: the think's start, the last
+    /// call's end, or the last tool call's end.
+    boundary: u64,
     model: String,
-    input_tokens: Option<u64>,
-    output_tokens: Option<u64>,
+    /// Model calls already exported as spans of their own.
+    calls: u32,
 }
 
 /// What the fold needs from the task service before it can go on.
@@ -207,11 +210,9 @@ impl TraceFold {
                     self.calls.insert(
                         *agent_id,
                         OpenCall {
-                            span: new_span_id(),
-                            start: at,
+                            boundary: at,
                             model: model.clone(),
-                            input_tokens: None,
-                            output_tokens: None,
+                            calls: 0,
                         },
                     );
                 }
@@ -221,9 +222,35 @@ impl TraceFold {
                 telemetry,
                 ..
             } => {
-                if let Some(call) = self.calls.get_mut(agent_id) {
-                    call.input_tokens = telemetry.usage.input_tokens;
-                    call.output_tokens = telemetry.usage.output_tokens;
+                if let (Some(call), Some(agent)) =
+                    (self.calls.get_mut(agent_id), self.agents.get(agent_id))
+                {
+                    let usage = &telemetry.usage;
+                    let mut attributes = vec![
+                        attr("gen_ai.request.model", call.model.clone()),
+                        attr("koteli.tokens", usage.legacy_total()),
+                        // WHY: no event marks a call's start, so it is taken
+                        // as the previous boundary in the think loop.
+                        attr("koteli.timing.reconstructed", true),
+                    ];
+                    if let Some(input) = usage.input_tokens {
+                        attributes.push(attr("gen_ai.usage.input_tokens", input));
+                    }
+                    if let Some(output) = usage.output_tokens {
+                        attributes.push(attr("gen_ai.usage.output_tokens", output));
+                    }
+                    applied.spans.push(Span {
+                        trace_id: agent.at.trace,
+                        span_id: new_span_id(),
+                        parent_span_id: Some(agent.at.span),
+                        name: "model.call".into(),
+                        start_unix_nanos: call.boundary,
+                        end_unix_nanos: at,
+                        attributes,
+                        error: false,
+                    });
+                    call.boundary = at;
+                    call.calls += 1;
                 }
             }
             Event::AIThinkCompleted {
@@ -231,27 +258,23 @@ impl TraceFold {
                 token_usage,
                 ..
             } => {
+                // WHY: a think whose calls reported no telemetry still shows
+                // as one model.call over the whole think.
                 if let (Some(call), Some(agent)) =
                     (self.calls.remove(agent_id), self.agents.get(agent_id))
+                    && call.calls == 0
                 {
-                    let mut attributes = vec![
-                        attr("gen_ai.request.model", call.model),
-                        attr("koteli.tokens", *token_usage),
-                    ];
-                    if let Some(input) = call.input_tokens {
-                        attributes.push(attr("gen_ai.usage.input_tokens", input));
-                    }
-                    if let Some(output) = call.output_tokens {
-                        attributes.push(attr("gen_ai.usage.output_tokens", output));
-                    }
                     applied.spans.push(Span {
                         trace_id: agent.at.trace,
-                        span_id: call.span,
+                        span_id: new_span_id(),
                         parent_span_id: Some(agent.at.span),
                         name: "model.call".into(),
-                        start_unix_nanos: call.start,
+                        start_unix_nanos: call.boundary,
                         end_unix_nanos: at,
-                        attributes,
+                        attributes: vec![
+                            attr("gen_ai.request.model", call.model),
+                            attr("koteli.tokens", *token_usage),
+                        ],
                         error: false,
                     });
                 }
@@ -262,6 +285,9 @@ impl TraceFold {
                 duration_ms,
                 ..
             } => {
+                if let Some(call) = self.calls.get_mut(id) {
+                    call.boundary = call.boundary.max(at);
+                }
                 if let Some(agent) = self.agents.get(id) {
                     let took = ms_to_nanos(duration_ms.unwrap_or(0));
                     applied.spans.push(Span {
@@ -684,6 +710,7 @@ async fn run(
 
 #[cfg(test)]
 mod tests {
+    use koteli_shared::context::{LlmCallTelemetry, LlmUsage};
     use koteli_shared::id::EventId;
 
     use super::*;
@@ -745,6 +772,156 @@ mod tests {
         assert_eq!(parent_task.parent_span_id, Some(turn.span_id));
         assert_eq!(child_task.trace_id, turn.trace_id);
         assert_eq!(parent_task.trace_id, turn.trace_id);
+    }
+
+    #[test]
+    fn each_model_call_of_an_agent_is_a_span_of_its_own() {
+        let at = |nanos: i64, event| EventRecord {
+            timestamp: chrono::DateTime::from_timestamp_nanos(nanos),
+            ..record(event)
+        };
+        let call = |input, output| LlmCallTelemetry {
+            manifest: Default::default(),
+            usage: LlmUsage {
+                input_tokens: Some(input),
+                output_tokens: Some(output),
+                ..LlmUsage::default()
+            },
+        };
+        let mut fold = TraceFold::default();
+        let (task, agent) = (TaskId::new(), AgentId::new());
+        fold.open_task(&summary(task, None, None), 100);
+        let mut spans = Vec::new();
+        for record in [
+            at(
+                100,
+                Event::AgentNodeSpawned {
+                    id: agent,
+                    parent_id: None,
+                    label: "worker".into(),
+                    task_id: task,
+                },
+            ),
+            at(
+                110,
+                Event::AIThinkStarted {
+                    agent_id: agent,
+                    task_id: task,
+                    model: "stub".into(),
+                },
+            ),
+            at(
+                200,
+                Event::LLMCallCompleted {
+                    agent_id: agent,
+                    task_id: task,
+                    telemetry: call(10, 5),
+                },
+            ),
+            at(
+                260,
+                Event::AgentNodeToolCall {
+                    id: agent,
+                    task_id: task,
+                    tool: "write_file".into(),
+                    args: String::new(),
+                    result: String::new(),
+                    duration_ms: None,
+                },
+            ),
+            at(
+                400,
+                Event::LLMCallCompleted {
+                    agent_id: agent,
+                    task_id: task,
+                    telemetry: call(12, 7),
+                },
+            ),
+            at(
+                410,
+                Event::AIThinkCompleted {
+                    agent_id: agent,
+                    task_id: task,
+                    token_usage: 34,
+                    latency_ms: 300,
+                    model: "stub".into(),
+                },
+            ),
+        ] {
+            spans.extend(fold.apply(&record).spans);
+        }
+
+        let calls: Vec<_> = spans.iter().filter(|s| s.name == "model.call").collect();
+        let tokens = |span: &Span, key: &str| {
+            span.attributes
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value.clone())
+        };
+        assert_eq!(calls.len(), 2, "one span per model call: {calls:?}");
+        assert_eq!(
+            (calls[0].start_unix_nanos, calls[0].end_unix_nanos),
+            (110, 200)
+        );
+        assert_eq!(
+            (calls[1].start_unix_nanos, calls[1].end_unix_nanos),
+            (260, 400)
+        );
+        assert_eq!(
+            tokens(calls[0], "gen_ai.usage.input_tokens"),
+            Some(AttributeValue::Int(10))
+        );
+        assert_eq!(
+            tokens(calls[1], "gen_ai.usage.output_tokens"),
+            Some(AttributeValue::Int(7))
+        );
+        assert_eq!(
+            tokens(calls[1], "koteli.timing.reconstructed"),
+            Some(AttributeValue::Bool(true))
+        );
+        assert_eq!(
+            tokens(calls[0], "koteli.tokens"),
+            Some(AttributeValue::Int(15)),
+            "each call's own total, not the think's"
+        );
+    }
+
+    #[test]
+    fn a_think_with_no_reported_call_is_one_model_call_span() {
+        let mut fold = TraceFold::default();
+        let (task, agent) = (TaskId::new(), AgentId::new());
+        fold.open_task(&summary(task, None, None), 100);
+        let spans: Vec<Span> = [
+            Event::AgentNodeSpawned {
+                id: agent,
+                parent_id: None,
+                label: "worker".into(),
+                task_id: task,
+            },
+            Event::AIThinkStarted {
+                agent_id: agent,
+                task_id: task,
+                model: "stub".into(),
+            },
+            Event::AIThinkCompleted {
+                agent_id: agent,
+                task_id: task,
+                token_usage: 34,
+                latency_ms: 300,
+                model: "stub".into(),
+            },
+        ]
+        .into_iter()
+        .flat_map(|event| fold.apply(&record(event)).spans)
+        .collect();
+
+        let calls: Vec<_> = spans.iter().filter(|s| s.name == "model.call").collect();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert!(
+            calls[0]
+                .attributes
+                .contains(&("koteli.tokens".to_owned(), AttributeValue::Int(34)))
+        );
     }
 
     #[test]
