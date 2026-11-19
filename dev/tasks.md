@@ -18,7 +18,12 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-040 Route a budgeted task down to a cheaper model
+
+#### T-178: I-040 S1 — design routing by cost
+- **Status**: in_progress | **Priority**: medium | **Area**: docs (model router)
+- **Desc**: in the [model router](../docs/operations/model-router.md) page, design routing a delegated task by cost: evidence with code citations (routing order, `escalate`, `budget-usd`, `[prices]`, usage records), options, constraints, unknowns, and a recommended S2 with observable acceptance.
+- **Acceptance**: the design section exists with all of the above; the user accepts it; `check_docs.py` and the link check pass.
 
 ## Backlog
 

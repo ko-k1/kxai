@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-040
-- **Status**: proposed
+- **Status**: approved (by the user 2026-11-19: "approve I-040")
 - **Outcome**: a delegated task runs on the cheapest declared model that can still do it, instead of a fixed profile: when a task's `budget-usd` cannot afford its routed model, it is routed down to a declared cheaper one rather than refused, and the choice and its reason show in `task status`.
 - **Why now**: every in-scope row of the [release scope](gaps.md#release-scope) has its remaining parts deferred by the user, so the next work is the first **Stretch** item, "routing by cost or tier". Routing by tier is built (`fast`/`balanced`/`powerful` profiles, [model router](../docs/operations/model-router.md#what-exists-today)); routing by cost is not ([Task-to-model mapping](gaps.md#model-router): "Missing: routing by cost"). The pace allows it: `git rev-list --count origin/dev` is 1,541, against about 2,300 for the end of the implementation phase ([release milestones](../docs/operations/release.md#release-milestones)). Today the pieces exist separately: `resolve_task_backend` picks one profile by risk, then tier, then `escalate` (`crates/application/src/agent/factory.rs:473`), and `charge_spend_budget` refuses an attempt once a budget is spent and otherwise only lowers its token cap (`factory.rs:516`), so a budgeted task fails `failed (budget)` even when a declared cheaper model could finish it. The design page says only "cheap models first" and "Balanced → best quality-per-cost" ([design principle](../docs/operations/model-router.md#design-principle)), which does not decide a build, so S1 designs it.
 - **Source gaps**: [Task-to-model mapping](gaps.md#model-router) (routing by cost), [Multi-provider routing](gaps.md#model-router) (routing by cost), [Cost tracking + escalation](gaps.md#model-router) (back down to a cheaper model, only as far as S1's design needs it). Owning page: [model router](../docs/operations/model-router.md).
@@ -41,7 +41,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The [model router](../docs/operations/model-router.md) page has a design section with code citations, the usage evidence, options, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it; `check_docs.py` and the link check pass. | to create | pending |
+| S1 | The [model router](../docs/operations/model-router.md) page has a design section with code citations, the usage evidence, options, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it; `check_docs.py` and the link check pass. | T-178 | in_progress |
 | S2 | The accepted recommendation is built: a test seen failing first; a budgeted task that was refused is routed to the cheaper declared model, shown in `task status` and the daemon log; docs, the Model Router rows, and `CHANGELOG.md` updated; gate passes. | to create | pending |
 | S3 | A live delegated task through the stub-model check takes the cost route, commands and output recorded in the model-router page. | to create | pending |
 
