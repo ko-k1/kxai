@@ -57,6 +57,184 @@ OpenTelemetry-compatible export. Staged rollout: structured logging +
 in-memory traces → durable trace storage + basic dashboard → OTel export +
 distributed viewer.
 
+## Trace export (design)
+
+Status of this section: design, I-042 S1 (2026-11-19). Nothing in it is
+built. It makes the [tracing architecture](#tracing-architecture-future)'s
+last stage, "OTel export", buildable for one case: a delegated task followed
+as one trace in a standard OpenTelemetry viewer (Jaeger, Grafana Tempo, an
+OpenTelemetry Collector), from the chat turn that delegated it to each
+model call, tool call, and check. The trace store and the viewer stay the
+viewer's; koteli only exports.
+
+### Evidence
+
+- **No spans exist.** `info_span!`, `debug_span!`, and `#[instrument]`
+  appear nowhere in `crates/` or `apps/`; the daemon emits log events
+  through `tracing_subscriber::fmt` (`apps/kotelid/src/main.rs`). The
+  `tracing` spans row of [`dev/gaps.md`](../../dev/gaps.md#observability)
+  means those log events.
+- **No OpenTelemetry crate** is in the workspace. `reqwest` 0.12 (JSON,
+  rustls) already is, in `koteli-infrastructure` (`crates/infrastructure/Cargo.toml`),
+  and so is `serde_json`.
+- **The journal already records each operation's start and end**, each
+  `EventRecord` with a `timestamp` and an optional `parent_id`
+  (`crates/shared/src/event.rs`):
+  - a chat turn: `ChatTurnStarted` / `ChatTurnEnded` (`session`, `turn_id`,
+    `outcome`);
+  - a task: `TaskCreated`, `TaskStarted`, then `TaskCompleted` or
+    `TaskFailed`;
+  - an attempt's agent: `AgentNodeSpawned` (`id`, `parent_id`, `task_id`)
+    to `AgentNodeOutput`, with `AgentLifecycleChanged` between;
+  - a model call: `AIThinkStarted` (`model`) to `AIThinkCompleted`
+    (`token_usage`, `latency_ms`), and `LLMCallCompleted` with the call's
+    usage;
+  - a tool call: `AgentNodeToolCall` at its end, with `duration_ms`;
+  - a commit: `CommitAccepted` / `CommitRejected`.
+- **Checks have durations but no events.** Each attempt's checks, with
+  `run.duration_ms` and timeouts, and the attempt's agent, human-wait, and
+  workflow durations are in `AttemptTiming` (`crates/core/src/runtime/timing.rs`),
+  read through `get_task` ([task system](../core/task-system.md#timing)).
+  Validation runs its checks one after another.
+- **A reader of the journal never slows the runtime.** The agent graph
+  folds every event from a cursor and, when it falls behind the journal's
+  retention, notes a gap and continues from the oldest event kept
+  (`fold_events`, `crates/application/src/daemon/graph.rs`). Records are
+  masked for known secrets before they are journaled or broadcast
+  (`RecordMask`, `crates/core/src/event.rs`; `crates/infrastructure/src/secret_mask.rs`).
+- **Some events carry text that must not leave the machine**: prompts and
+  answers (`AgentNodeMessage`, `AgentNodeThinking`, `AIThinkToken`), tool
+  arguments and results (`AgentNodeToolCall`), and error messages, which can
+  quote files.
+
+### Options
+
+- **A. `tracing` spans exported by `tracing-opentelemetry`.** Add spans in
+  the runtime, the tool loop, the workflow, and the chat turn, and a
+  `tracing-opentelemetry` layer with an `opentelemetry-otlp` exporter. It
+  needs four new production crates (`opentelemetry`, `opentelemetry_sdk`,
+  `opentelemetry-otlp`, `tracing-opentelemetry`) whose versions break
+  together often, plus protobuf or gRPC under them. Every agent runs in a
+  task the runtime spawns, so each `spawn` must carry its parent span by
+  hand, and every span added is new code on the hot paths.
+- **B. Spans built from the event journal, sent by a small OTLP/HTTP JSON
+  exporter.** One reader folds journal events into spans, as the graph
+  does, and posts finished spans to `<endpoint>/v1/traces` as OTLP JSON
+  (`Content-Type: application/json`, which the OTLP/HTTP specification
+  defines and the Collector, Jaeger, and Tempo accept) with the existing
+  `reqwest`. No new crate, and no change to the runtime, agents, or tool
+  loop. Check spans come from the attempt's recorded timing.
+- **C. Option B's spans exported by the OpenTelemetry SDK.** The same fold,
+  handed to `opentelemetry_sdk`'s batch exporter. It gives the SDK's
+  batching and retry, for two to three new crates.
+
+### Span tree
+
+One trace per chat turn. A task not delegated by a running turn (one a
+restart resumed) starts a trace of its own.
+
+| Span | From → to | Attributes |
+|---|---|---|
+| `chat.turn` (root) | `ChatTurnStarted` → `ChatTurnEnded` | `koteli.session`, `koteli.turn_id`, `koteli.outcome` |
+| `task` | `TaskCreated` → `TaskCompleted` / `TaskFailed` | `koteli.task_id`, `koteli.kind`, `koteli.risk`, `koteli.mode`, `koteli.state`, `koteli.verification`; a sub-task's parent is its parent task's span, a root task's the turn of its session that was running when it was created |
+| `attempt` | `AgentNodeSpawned` → the attempt's workflow end | `koteli.attempt`, `koteli.outcome`, `koteli.failure`, token counts, `koteli.cost_usd` when priced |
+| `agent` | `AgentNodeSpawned` → `AgentNodeOutput` or the agent's failure | `koteli.agent_id`, `koteli.model`, `koteli.human_wait_ms` |
+| `model.call` | `AIThinkStarted` → `AIThinkCompleted` | `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` |
+| `tool.call` | `AgentNodeToolCall`'s time less its `duration_ms` → that time | `koteli.tool` |
+| `workflow` | the agent's end → the attempt's end | — |
+| `check` | from the recorded timing, laid end to end in order | `koteli.check`, `koteli.status`, `koteli.timed_out`, `koteli.timing.reconstructed = true` |
+
+Ids: a 16-byte trace id and 8-byte span ids drawn at random when a span
+opens; status `ERROR` for a failed task, attempt, or check, with the
+failure kind as `koteli.failure`, never the error text.
+
+### What never leaves the machine
+
+The exporter writes an allowlist of attributes, never an event's text:
+ids, names of models, tools, and checks, states, kinds, counts, durations,
+and costs. Not exported: prompts, answers, reasoning, tool arguments and
+results, file contents, error messages, task descriptions, acceptance
+criteria, and the questions of `ask_human`. Target paths are left out too,
+so a trace names no file of the project.
+
+### Configuration and cost
+
+- Off by default. On when `[telemetry] otlp_endpoint` in
+  `~/.koteli/koteli.toml` names an endpoint (for example
+  `http://127.0.0.1:4318`), or else when the standard
+  `OTEL_EXPORTER_OTLP_ENDPOINT` is set; read at daemon start, like every
+  daemon setting ([configuration levels](../architecture/configuration.md#configuration-levels)).
+  A project's `.koteli/koteli.toml` cannot set it, so a repository cannot
+  send its user's traces elsewhere.
+- Off, nothing runs: no reader, no task, no connection.
+- On, one reader task, owned by the daemon and joined at shutdown, folds
+  events and posts a batch every 2 s or at 512 spans; at most 4,096
+  finished spans wait, the oldest dropped first. A failed post is logged
+  once per failure streak and its spans dropped; no export failure reaches
+  a task or a turn. Open spans are bounded too (a span still open after
+  the task's deadline, or after a daemon restart, is dropped).
+- `GET /metrics` gains `koteli_trace_spans_exported_total` and
+  `koteli_trace_spans_dropped_total`.
+
+### Recommended shape
+
+Option B: no new dependency, nothing on the hot paths, and the journal's
+replay means a slow collector costs spans, never runtime work. The fold
+(events and recorded timing to spans) is a pure function in
+`koteli-application`; the OTLP/HTTP JSON client lives in
+`koteli-infrastructure` beside its other HTTP clients; `kotelid` starts the
+reader when configured.
+
+S2 acceptance:
+
+1. A test, seen failing first, delegates a task through a real runtime to a
+   scripted worker that makes a model call and a tool call; a local fake
+   OTLP receiver gets one trace whose spans nest `chat.turn` → `task` →
+   `attempt` → `agent` → `model.call` and `tool.call`, and `attempt` →
+   `workflow` → `check`, with the attributes above.
+2. The same run's exported body holds none of the prompt, the tool's
+   arguments or result, the file's content, or the task description.
+3. With no endpoint configured nothing is started and nothing is sent; with
+   an endpoint that refuses, the task still merges and
+   `koteli_trace_spans_dropped_total` counts the spans.
+4. A sub-task's `task` span is a child of its parent task's span.
+
+S3 then exports a live delegated task through the stub-model check to a
+local receiver.
+
+### Constraints
+
+- Export reads what the runtime recorded; it never drives core state, and
+  lag never blocks the runtime ([rust rules](../../.agents/rules/rust.md#concurrency)).
+- Every spawned task has an owner and an observed join; the batch queue is
+  bounded.
+- No new production dependency without approval; option B needs none.
+- A new config key is a compatible addition ([compatibility](../../.agents/rules/compatibility.md)),
+  named in [configuration](../architecture/configuration.md) in the same
+  change, as the new metrics are on this page.
+
+### Unknowns
+
+- Check spans are laid end to end from durations, so their start times are
+  approximate; whether a viewer reader minds is open.
+- Whether `TaskCreated` alone finds the delegating turn when two turns of
+  one session overlap; the fold uses the session's running turn, and a
+  task created between turns starts its own trace.
+- How large real traces get: a task with dozens of tool calls per attempt
+  stays within the batch bounds, but a long session's turn span may hold
+  hundreds of spans.
+- Whether OTLP JSON is accepted unchanged by every viewer users run; S3
+  checks one receiver, not all.
+
+### Decisions (to accept)
+
+1. Option B (recommended), A, or C. A and C need new production crates.
+2. The span tree and the attribute allowlist above, target paths left out
+   (recommended), or with target paths.
+3. The `[telemetry] otlp_endpoint` key with `OTEL_EXPORTER_OTLP_ENDPOINT`
+   as fallback, user-level only (recommended), or the environment variable
+   only.
+
 ## Reasoning Log (Future)
 
 Every AI invocation would record reasoning, not just output — span/agent/task

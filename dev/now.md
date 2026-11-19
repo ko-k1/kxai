@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-042
-- **Status**: proposed
+- **Status**: approved ("approve", 2026-11-19)
 - **Outcome**: a delegated task can be followed as one trace in a standard OpenTelemetry viewer: the chat turn, the task, each attempt, its model calls, tool calls, checks, and commit as nested spans with their durations, tokens, and outcome, exported over OTLP when a collector is configured and costing nothing when none is.
 - **Why now**: every in-scope row of the [release scope](gaps.md#release-scope) is built or deferred, and I-040 and I-041 built the first two **Stretch** items; the third is OpenTelemetry ([Distributed tracing (OpenTelemetry)](gaps.md#observability), Design). The pace allows it: `git rev-list --count origin/dev` is 1,571, against about 2,300 for the end of the implementation phase ([release milestones](../docs/operations/release.md#release-milestones)). The design does not decide a build: the [tracing architecture](../docs/operations/observability.md#tracing-architecture-future) sketches a `TraceSpan` struct and a staged rollout ("structured logging + in-memory traces → durable trace storage + basic dashboard → OTel export"), with no span tree, exporter, configuration, or dependency choice, so S1 designs it. The code has no spans to export yet: `info_span!` and `#[instrument]` appear nowhere in `crates/` or `apps/`; `kotelid` logs events through `tracing-subscriber` (`apps/kotelid/Cargo.toml`), and no OpenTelemetry crate is in the workspace. What exists to build on: the durable event journal with parent event ids ([event system](../docs/core/event-system.md#durable-journal)), per-attempt timing, usage, and checks ([task system](../docs/core/task-system.md#timing)), and `GET /metrics` ([metrics endpoint](../docs/operations/observability.md#metrics-endpoint)).
 - **Source gaps**: [Distributed tracing (OpenTelemetry)](gaps.md#observability). Owning page: [observability](../docs/operations/observability.md).
@@ -41,7 +41,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The [observability](../docs/operations/observability.md) page has a design section with code citations, options, the span tree, configuration, redaction, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it and any new dependency; `check_docs.py` and the link check pass. | to create | pending |
+| S1 | The [observability](../docs/operations/observability.md) page has a design section with code citations, options, the span tree, configuration, redaction, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it and any new dependency; `check_docs.py` and the link check pass. | T-184 | in_progress |
 | S2 | The accepted recommendation is built: a test seen failing first; a delegated task's nested spans reach a fake OTLP collector, and with no endpoint nothing is exported; docs, the Observability row, and `CHANGELOG.md` updated; gate passes. | to create | pending |
 | S3 | A live delegated task through the stub-model check is exported to a local collector, the received spans recorded in the observability page. | to create | pending |
 

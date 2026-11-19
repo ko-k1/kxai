@@ -472,3 +472,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-19 | task | proposed a live-check gotcha for answering a prompt with typed text over TCP | used: improve-agents, live-check-delegation | helped: live-check-delegation | misled: - | changed: P37
 - 2026-11-19 | task | closed I-041 on its exit criteria, no feedback | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-19 | task | proposed I-042 (OpenTelemetry trace export), the next Stretch item after I-041 | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-19 | task | I-042 S1: designed OTLP trace export (spans folded from the journal, OTLP/HTTP JSON over existing reqwest), awaiting acceptance | used: plan-change, select-work, update-docs | helped: - | misled: - | changed: -
