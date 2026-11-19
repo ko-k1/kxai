@@ -28,6 +28,11 @@ None.
 
 ### I-041 Ask the delegating human mid-task (open)
 
+#### T-183: I-041 S3 — live check of asking the delegating human
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs (adaptive orchestration), live check
+- **Desc**: run one delegated task through the [live delegation check](../.agents/skills/live-check-delegation/SKILL.md) whose stub worker asks `ask_human`, answer it from the chat, and record the commands and output in the adaptive-orchestration page.
+- **Acceptance passed** (2026-11-19): the [live check](../docs/core/adaptive-orchestration.md#live-check-2026-11-19) records the prompt reaching the chat, the typed answer delivered over `chat_agent.confirm`, the worker writing it into `notes.md`, the task `Merged`, the `task status` attempt line and JSON `questions`, and both daemon log lines; a control through `ask --yes` read `approved` and still merged. Scratch daemon and stub stopped; `~/.koteli/daemon.json` untouched.
+
 #### T-182: I-041 S2 — a worker asks the delegating human mid-task
 - **Status**: ✅ done | **Priority**: medium | **Area**: core, agents, application, protocol
 - **Desc**: build the accepted [design](../docs/core/adaptive-orchestration.md#asking-the-delegating-human-mid-task-design): an `ask_human` worker tool over the delegating turn's confirmation channel, 2 questions per task, 300 s each off the deadline, and an optional per-attempt `questions` field shown in `task status`. Plan: [2026-11-19-ask-human](../.agents/plans/2026-11-19-ask-human.md).

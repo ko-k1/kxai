@@ -1692,8 +1692,9 @@ Build slices: S2 = P, S3 = B1, S4 = B2, each seen on a scratch daemon.
 
 Status of this section: design, I-041 S1 (2026-11-19); accepted by the
 user ("confirmed recommendation": option A, the limits as recommended, and
-the optional per-attempt `questions` field), and built by S2
-([what exists today](#what-exists-today)). The [re-evaluation design](#actions-considered) deferred asking
+the optional per-attempt `questions` field), built by S2
+([what exists today](#what-exists-today)), and seen live by S3
+([live check](#live-check-2026-11-19)). The [re-evaluation design](#actions-considered) deferred asking
 because "no channel exists to ask mid-task"; this section finds one.
 
 A delegated worker today decides every ambiguity alone: an unclear
@@ -1873,6 +1874,64 @@ S3 then sees it live through the stub model, answered from the TUI.
 3. The optional per-attempt `questions` field, a persisted and wire
    addition (recommended), or no field, with the question and answer only
    in the worker's history and the daemon log.
+
+### Live check (2026-11-19)
+
+I-041 S3 ran one delegated task through a scratch `kotelid` (its own
+`HOME`, ports 47320/47321) and a copy of the
+[live delegation check](../../.agents/skills/live-check-delegation/SKILL.md)'s
+stub model whose worker, when offered `ask_human`, asks "Should the timeout
+be stated in seconds or milliseconds?" once and then appends the tool's
+result to its target, `notes.md`. No client command types a reply
+(`koteli-cli ask --yes` allows every prompt), so a small Python driver did
+what `ask` does over the TCP protocol (`authenticate`, `chat_agent.start`
+with the `build` profile, `chat_session.attach`) and answered the
+`ask_human` prompt with `chat_agent.confirm` and
+`{"action": "ask_agent", "message": "Seconds; name it TIMEOUT_SECS."}`.
+
+The driver saw the prompt and delivered the answer:
+
+```text
+prompt ask_human (ask_human-task-01a1f21a-7f15-7971-bb99-983731a1eba7-1): A worker on coding task task-01a1f21a-7f15-7971-bb99-983731a1eba7 asks: Should the timeout be stated in seconds or milliseconds?
+  answered {'action': 'ask_agent', 'message': 'Seconds; name it TIMEOUT_SECS.'} -> {"delivered": true}
+```
+
+The stub log shows the worker get the answer and write:
+
+```text
+chat delegates ['notes.md']
+worker asks 'Should the timeout be stated in seconds or milliseconds?'
+worker got 'The human answered: Seconds; name it TIMEOUT_SECS.'
+worker writes ['notes.md']
+```
+
+`notes.md` ends with `<!-- The human answered: Seconds; name it
+TIMEOUT_SECS. -->`, the task is `Merged`, and `koteli-cli task status`
+shows the attempt (its JSON carries the same `questions` entry with
+`"waited_ms": 73`):
+
+```text
+Attempt 1 | committed; agent 90ms (73ms waiting for a human); workflow 3ms; asked "Should the timeout be stated in seconds or milliseconds?": answered "Seconds; name it TIMEOUT_SECS." after 73ms; stub 3 calls: 30 in, 15 out
+```
+
+The daemon logged:
+
+```text
+INFO koteli_agents::ask_human: worker asked the delegating human task=task-01a1f21a-7f15-7971-bb99-983731a1eba7 chars=56
+INFO koteli_agents::ask_human: the delegating human's reply task=task-01a1f21a-7f15-7971-bb99-983731a1eba7 reply="answered" waited_ms=73
+```
+
+Control: the same task through `koteli-cli ask --yes`, which allows the
+prompt without text. The worker got "The human gave no answer, only
+approval to go on. Decide yourself, and say what you assumed in your
+summary.", wrote, and the task merged; `task status` read `asked "Should
+the timeout be stated in seconds or milliseconds?": approved after 248ms`
+and the daemon logged `reply="approved" waited_ms=248`.
+
+What the run shows is the path, not a human's or a real model's behavior:
+the stub always asks, and the answer came back within milliseconds, so the
+300 s limit and its expiry were not reached live (the offline tests cover
+them). Whether real models ask well is one of the [unknowns](#unknowns-5).
 
 ## Open questions
 
