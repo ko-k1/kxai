@@ -21,6 +21,11 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
     let resolved = resolve_slash_alias(input);
     let input = resolved.as_str();
 
+    if input == "/models" {
+        super::model_picker::open_model_picker(app);
+        return false;
+    }
+
     if input == "/status" {
         let summary = status_summary(app);
         if let Some(chat) = app.chat_model_mut() {
@@ -323,16 +328,6 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
             chat.clear_input();
             false
         }
-        "/models" => {
-            // WHY: no picker yet — a turn's model is fixed by its profile.
-            chat.notify_info(format!(
-                "Model: {} (agent {}). Switch profiles with /agent, or set llm_model in ~/.koteli/koteli.toml.",
-                display_model(&chat.model_name),
-                chat.current_agent.name()
-            ));
-            chat.clear_input();
-            false
-        }
         "/agent" => {
             chat.show_agent_picker = true;
             chat.show_session_picker = false;
@@ -600,7 +595,7 @@ fn status_summary(app: &App) -> String {
     format!(
         "Agent: {}\nModel: {}\nProject: {}\nSession: {session}\nDaemon: {daemon}\nTokens: {}",
         chat.current_agent.name(),
-        display_model(&chat.model_name),
+        display_model(&chat.model_display()),
         app.session.current_dir,
         chat.token_usage
     )

@@ -134,7 +134,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/preferences", "Configure rendering and status-bar metrics"),
     slash_command("/statusbar", "Compatibility alias for /preferences"),
     slash_command("/model", "Show project info"),
-    slash_command("/models", "Show the current model and where it is set"),
+    slash_command("/models", "Choose the model and thinking level"),
     slash_command("/theme", "List, select, or create a color theme"),
     slash_command("/session", "Open session picker"),
     slash_command("/init", "Create .koteli/ project config"),
@@ -159,10 +159,10 @@ pub const SLASH_ALIASES: &[(&str, &str)] = &[
     ("/agents", "/agent"),
     ("/compress", "/compact"),
     ("/thinking", "/details"),
+    ("/effort", "/models"),
+    ("/variants", "/models"),
 ];
 
-const MODEL_SOURCE: &str =
-    "the model comes from the agent profile (/agent) or llm_model in ~/.koteli/koteli.toml.";
 const CONFIRMATIONS: &str = "koteli confirms each destructive call: allow once, allow for the \
      session, or deny; allow_destructive in koteli.toml skips the confirmation.";
 const OPERATOR_TOOLS: &str = "declare operator tools as [[command_tool]] in ~/.koteli/koteli.toml.";
@@ -178,14 +178,6 @@ pub const SLASH_MIGRATION_HINTS: &[(&str, &[&str])] = &[
     (
         "/btw",
         &["koteli has no side questions outside the transcript; open a throwaway tab with /new."],
-    ),
-    (
-        "/effort",
-        &["koteli has no reasoning-effort setting yet; ", MODEL_SOURCE],
-    ),
-    (
-        "/variants",
-        &["koteli has no model variants yet; ", MODEL_SOURCE],
     ),
     ("/plugins", &["koteli has no plugins; ", OPERATOR_TOOLS]),
     ("/mcp", &["koteli has no MCP client yet; ", OPERATOR_TOOLS]),
@@ -954,6 +946,8 @@ mod tests {
             ("/agents", "/agent"),
             ("/compress auto off", "/compact auto off"),
             ("/thinking", "/details"),
+            ("/effort", "/models"),
+            ("/variants", "/models"),
             // Not aliases: unchanged.
             ("/session", "/session"),
             ("/quick", "/quick"),
@@ -988,8 +982,6 @@ mod tests {
     fn migration_hints_cover_names_without_a_koteli_command() {
         for name in [
             "/btw",
-            "/effort",
-            "/variants",
             "/plugins",
             "/mcp",
             "/permissions",
@@ -1005,11 +997,9 @@ mod tests {
                 .unwrap()
                 .contains("/new")
         );
-        assert_eq!(
-            slash_migration_hint("/effort").unwrap(),
-            "koteli has no reasoning-effort setting yet; the model comes from the agent \
-             profile (/agent) or llm_model in ~/.koteli/koteli.toml."
-        );
+        // Model and thinking-level names open the `/models` pane instead.
+        assert_eq!(slash_migration_hint("/effort"), None);
+        assert_eq!(slash_migration_hint("/variants"), None);
         assert_eq!(slash_migration_hint("/help"), None);
         assert_eq!(slash_migration_hint("/clear"), None);
     }

@@ -11,15 +11,18 @@
   them; an unknown profile or an undeclared level refuses the turn. The OpenAI-compatible adapter
   sends the level as `reasoning_effort`, the Anthropic one as adaptive thinking with
   `output_config.effort` (without `temperature`), and the Gemini one as `thinkingLevel`, or as a
-  `thinkingBudget` on Gemini 2.5 models; `off` sends nothing. No client offers the choice yet (I-043;
+  `thinkingBudget` on Gemini 2.5 models; `off` sends nothing. In the TUI, `/models` (also typed as
+  `/effort` or `/variants`) opens a pane: `↑`/`↓` pick the model, `←`/`→` its thinking level,
+  Enter applies it to the chat's next turns and saves it with the session; the input title and turn
+  footer show `model · level` (I-043;
   [choosing the model and thinking level](docs/agents/conversational-agent.md#choosing-the-model-and-thinking-level)).
 - **The TUI takes other harnesses' slash commands**: typed in full, `/q`, `/resume`, `/continue`,
   `/history`, `/project`, `/settings`, `/config`, `/usage`, `/themes`, `/mode`, `/agents`,
-  `/compress`, and `/thinking` run the koteli command they mean, and `/btw`, `/effort`,
-  `/variants`, `/plugins`, `/mcp`, `/permissions`, `/approvals`, `/memory`, `/login`, and
+  `/compress`, `/thinking`, `/effort`, and `/variants` run the koteli command they mean, and
+  `/btw`, `/plugins`, `/mcp`, `/permissions`, `/approvals`, `/memory`, `/login`, and
   `/logout` say how koteli covers that need instead of reporting an unknown command. New
-  `/status` shows the chat's agent, model, project, session, daemon connection, and token spend,
-  and `/models` the current model. `Enter` on a partly typed command (`/det`) now runs the
+  `/status` shows the chat's agent, model, project, session, daemon connection, and token spend.
+  `Enter` on a partly typed command (`/det`) now runs the
   highlighted command instead of reporting it unknown
   ([slash commands](docs/agents/interaction-model.md)).
 - **Delegated tasks export as OpenTelemetry traces**: with `[telemetry] otlp_endpoint` in

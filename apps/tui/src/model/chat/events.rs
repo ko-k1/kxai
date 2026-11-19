@@ -156,10 +156,9 @@ impl ChatModel {
             .thinking_started_at
             .map(|t| Self::format_elapsed(t.elapsed()))
             .unwrap_or_else(|| "0s".to_string());
-        let model = if self.model_name.is_empty() {
-            "unknown".to_string()
-        } else {
-            self.model_name.clone()
+        let model = match self.model_display() {
+            model if model.is_empty() => "unknown".to_string(),
+            model => model,
         };
         PendingResponseFooter {
             agent: self.current_agent.name().to_string(),
@@ -908,9 +907,15 @@ impl ChatModel {
         } = self.launcher.launch(TurnRequest {
             history: messages.clone(),
             input,
-            config: self.config.clone(),
+            // WHY from the choice: the config is rebuilt on an agent switch,
+            // the choice is not.
+            config: ChatConfig {
+                reasoning_effort: self.model_choice.effort,
+                ..self.config.clone()
+            },
             previous_manifest: self.last_chat_manifest.clone(),
             conversation_id,
+            model_profile: self.model_choice.profile.clone(),
         });
 
         self.event_rx = events;
@@ -2884,6 +2889,67 @@ mod tests {
                 .iter()
                 .any(|notice| notice.text.contains("Nothing to retry"))
         );
+    }
+
+    /// Records what each turn asked for; the turn itself never answers.
+    #[derive(Default)]
+    struct RecordsTurnChoice(
+        std::sync::Mutex<
+            Vec<(
+                Option<String>,
+                Option<koteli_shared::reasoning::ReasoningEffort>,
+            )>,
+        >,
+    );
+
+    impl crate::model::chat::TurnLauncher for RecordsTurnChoice {
+        fn launch(
+            &self,
+            request: crate::model::chat::TurnRequest,
+        ) -> crate::model::chat::TurnStream {
+            self.0
+                .lock()
+                .unwrap()
+                .push((request.model_profile, request.config.reasoning_effort));
+            let (_events_tx, events) = mpsc::channel(1);
+            let (_result_tx, result) = tokio::sync::oneshot::channel();
+            crate::model::chat::TurnStream {
+                events,
+                result,
+                task: tokio::spawn(async {}),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_turn_carries_the_chats_model_choice_across_an_agent_switch() {
+        use crate::model::chat::ModelChoice;
+        use koteli_shared::reasoning::ReasoningEffort;
+
+        let launcher = Arc::new(RecordsTurnChoice::default());
+        let mut chat =
+            ChatModel::with_launcher(launcher.clone(), Vec::new(), ChatConfig::default());
+        chat.model_choice = ModelChoice {
+            profile: Some("powerful".into()),
+            model: Some("large".into()),
+            effort: Some(ReasoningEffort::High),
+        };
+        // An agent switch rebuilds the config; the choice must survive it.
+        chat.switch_agent(
+            launcher.clone(),
+            Vec::new(),
+            ChatConfig::default(),
+            "small".into(),
+        );
+
+        assert!(chat.send_prepared(PreparedChatTurn::text("hello".into())));
+        chat.poll_events();
+
+        assert_eq!(
+            *launcher.0.lock().unwrap(),
+            [(Some("powerful".to_string()), Some(ReasoningEffort::High))]
+        );
+        assert_eq!(chat.model_display(), "large · high");
     }
 
     #[test]

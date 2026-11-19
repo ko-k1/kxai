@@ -33,6 +33,7 @@ impl App {
             chat.pending_confirmation.is_none()
                 && !chat.show_help
                 && !chat.show_agent_picker
+                && chat.model_picker.is_none()
                 && !chat.show_theme_picker
                 && !chat.show_session_picker
         })

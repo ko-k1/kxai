@@ -58,7 +58,8 @@ two more things (I-043):
 `get_agent_profiles` reports each profile's `reasoning` list, empty when
 none is declared. A daemon from before I-043 sends no `reasoning` field and
 ignores both start fields, so a client offers the choice only when the field
-is present. No client offers the choice yet (S3).
+is present. The TUI offers the choice through `/models`
+([interaction model](interaction-model.md)); the GUI and `koteli-cli` do not.
 
 Each provider adapter sends the level in its own request, and sends nothing
 for `off` or no level (I-043 S2):

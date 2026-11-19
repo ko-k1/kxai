@@ -41,6 +41,7 @@ impl TurnLauncher for InProcessTurns {
                 config,
                 previous_manifest,
                 conversation_id,
+                model_profile: _,
             } = request;
             let mut agent = ConversationalAgent::with_runtime(backend, tools, config);
             agent.conversation.messages = history;

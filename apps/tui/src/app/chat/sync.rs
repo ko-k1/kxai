@@ -119,6 +119,15 @@ impl App {
                     }
                 },
             };
+            // WHY here: a chat's first turn creates its session, and the
+            // choice made before it must reach the new record too.
+            if let Err(error) = self.session.store.update_model_choice(
+                session_id,
+                job.model_choice.profile.as_deref(),
+                job.model_choice.effort,
+            ) {
+                write_error.get_or_insert_with(|| error.to_string());
+            }
             let pending_len = job.pending.len();
             let mut written = 0;
             for message in job.pending {
@@ -319,6 +328,7 @@ impl App {
                 pending_retry_allowed: tab.chat.pending_retry_allowed(),
                 has_retry_update,
                 telemetry: tab.chat.last_telemetry.clone(),
+                model_choice: tab.chat.model_choice.clone(),
             });
         }
         jobs

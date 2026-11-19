@@ -69,6 +69,14 @@ pub struct SessionInfo {
     pub auto_compact_override: Option<AutoCompactOverride>,
     #[serde(default)]
     pub last_compaction: Option<CompactionRecord>,
+    /// Profile whose model answers this session's turns (`/models`); absent
+    /// for the agent role's own. Added without a format bump: older files
+    /// load with none, and an older TUI ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_profile: Option<String>,
+    /// Thinking level sent with this session's turns (`/models`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<koteli_shared::reasoning::ReasoningEffort>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -214,7 +222,32 @@ mod tests {
             last_telemetry: None,
             auto_compact_override: None,
             last_compaction: None,
+            model_profile: None,
+            reasoning_effort: None,
         }
+    }
+
+    #[test]
+    fn the_model_choice_is_optional_in_the_index_both_ways() {
+        use koteli_shared::reasoning::ReasoningEffort;
+
+        let mut info = session_info_for_test(Uuid::now_v7(), "t", 0);
+        let plain = serde_json::to_value(&info).unwrap();
+        assert!(plain.get("model_profile").is_none(), "{plain}");
+        assert!(plain.get("reasoning_effort").is_none(), "{plain}");
+        // An entry written before I-043 loads with no choice.
+        let older: SessionInfo = serde_json::from_value(plain).unwrap();
+        assert_eq!(older.model_profile, None);
+        assert_eq!(older.reasoning_effort, None);
+
+        info.model_profile = Some("powerful".into());
+        info.reasoning_effort = Some(ReasoningEffort::High);
+        let chosen = serde_json::to_value(&info).unwrap();
+        assert_eq!(chosen["model_profile"], "powerful");
+        assert_eq!(chosen["reasoning_effort"], "high");
+        let back: SessionInfo = serde_json::from_value(chosen).unwrap();
+        assert_eq!(back.model_profile.as_deref(), Some("powerful"));
+        assert_eq!(back.reasoning_effort, Some(ReasoningEffort::High));
     }
 
     #[test]
@@ -722,6 +755,8 @@ mod tests {
                 threshold: 72,
             }),
             last_compaction: Some(compaction.clone()),
+            model_profile: None,
+            reasoning_effort: None,
         };
         std::fs::write(
             sessions_dir.join("sessions.json"),

@@ -34,6 +34,8 @@ pub(crate) struct TurnRequest {
     pub(crate) previous_manifest: Option<ContextManifest>,
     /// Conversation identity: how the daemon resolves and cancels the turn.
     pub(crate) conversation_id: String,
+    /// Profile whose model answers instead of the role's (`/models`).
+    pub(crate) model_profile: Option<String>,
 }
 
 /// A running turn.
