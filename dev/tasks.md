@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-039 Journal task lookups without a scan (active)
+### I-039 Journal task lookups without a scan (closed 2026-11-19)
 
 #### T-177: I-039 S3 — rows waiting on evidence, a request, or a host carry the user's deferral
 - **Status**: ✅ done | **Priority**: medium | **Area**: dev (gaps ledger)
