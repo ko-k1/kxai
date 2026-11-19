@@ -28,6 +28,15 @@ None.
 
 ### I-038 In-scope Partial rows say what the pre-release still needs (active)
 
+#### T-173: I-038 S2 — the three unchecked release-scope rows are checked
+- **Status**: ✅ done | **Priority**: medium | **Area**: dev (gaps ledger), docs where a row's page disagrees with the code
+- **Desc**: hold Parallel execution, Structural memory (tree-sitter), and Prometheus/metrics endpoint against their owning pages and the code; each becomes Done, or Partial naming what is missing, with code paths and a command run cited; the release scope's "rows to check" paragraph is removed.
+- **Acceptance passed** (2026-11-19):
+  - Parallel execution → Done: `dispatch_pending` (`crates/core/src/runtime/dispatch.rs`) dispatches up to `workers` (`Scheduler::new(config.workers)`, `bootstrap.rs`); `cargo test -p koteli-core --lib scheduler::` 7 passed (`orchestration_task_can_yield_capacity_without_leaving_running_state` holds a second task at limit 1 until the first yields); `cargo test -p koteli-core --lib a_commit_tells_each_running_task` 2 passed (two and three tasks running at once).
+  - Prometheus/metrics endpoint → Done: a scratch `kotelid` scrape after one chat turn served 21 families, every one documented; the only documented ones absent were `koteli_task_cost_usd` and `koteli_task_unpriced_tokens`, which the page says are absent without prices; `cargo test -p kotelid metrics::` 13 passed, including the priced case. The page's Future "Metrics Collection" list is untracked.
+  - Structural memory (tree-sitter) → removed: its page (`semantic-memory.md`, Future) designs no structural tier, and the code graph it described is tracked by the Semantic Analysis rows.
+  - `check_docs.py`, `check_markdown_links.py`, `check_agent_files.py` passed.
+
 #### T-172: I-038 S1 — a failed journal append shows on `GET /metrics`
 - **Status**: ✅ done | **Priority**: medium | **Area**: application (daemon), kotelid (metrics), docs
 - **Desc**: `GET /metrics` serves `koteli_journal_failed_appends_total`, the count `FileEventJournal::failed_appends()` already keeps, as the [durable journal design](../docs/core/event-system.md#durable-journal-design) says; absent when the daemon has no durable journal. No wire or persisted change.
