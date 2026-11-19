@@ -7,5 +7,4 @@ Instruction changes agents proposed through [improve-agents](skills/improve-agen
 - Reject: `loop.py reject <id>` drops it.
 
 <!-- pending:start -->
-- P36: select-work: add to Gotchas: before an Initiative names the user-facing path its fix serves, find that call's production callers in the current code (excluding delegating wrappers and tests). Reason: a design's Evidence describes the code before its build slices and later Initiatives, so a path it cites may have moved, and the Initiative then guards code nothing calls.
 <!-- pending:end -->
