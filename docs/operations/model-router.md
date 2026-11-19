@@ -331,7 +331,7 @@ retry.
 
 ## Routing by cost (design)
 
-**Design, I-040 S1 (2026-11-19); accepted** by the user (candidates A, trigger 1, shown as R1), and built by S2 ([what exists today](#what-exists-today)). How a delegated task could run on a
+**Design, I-040 S1 (2026-11-19); accepted** by the user (candidates A, trigger 1, shown as R1), built by S2 ([what exists today](#what-exists-today)), and seen live by S3 ([live check](#live-check-2026-11-19)). How a delegated task could run on a
 cheaper declared model when its spend budget cannot pay for the one it was
 routed to, the "cheap models first" of the [design principle](#design-principle).
 The choice stays deterministic: prices, budgets, and declared profiles
@@ -456,6 +456,42 @@ a test seen failing first for each:
   `task model routed` with `routed_down_from`.
 - These are left as today: a risk-routed task, an unpriced routed model, a
   budget that covers a full attempt, and no cheaper candidate.
+
+### Live check (2026-11-19)
+
+I-040 S3 ran one delegated task through the [live delegation
+check](../../.agents/skills/live-check-delegation/SKILL.md): a scratch
+`kotelid` built from `origin/dev` at `20438dd`, the scripted stub model, and
+`koteli-cli ask --yes "TARGETS: notes.md"` in a scratch git repo. `agents.toml`
+gave `[agent.build]` (the turn's profile, so the task's own) `model =
+"stub-dear"` and `budget-usd = 0.25`, and declared `[agent.balanced]` with
+`model = "stub-cheap"` and no `fast` profile. `koteli.toml` priced
+`stub-dear` at $10 and `stub-cheap` at $0.40 per million input and output
+tokens. The one-file target scored `0.07 fast`. No `fast` profile is
+declared, so the task started on `build`, and the budget routed it down.
+From `koteli-cli task status`:
+
+```text
+ Complexity         | 0.07 fast: files 1 (+0.02), new work 1 (+0.05)
+ Routed             | balanced, down from build: $0.2500 left of $0.2500: 25000 tokens on stub-dear, 625000 tokens on stub-cheap
+ Attempt 1          | committed; agent 14ms; workflow 5ms; stub-cheap 2 calls: 20 in, 10 out; $0.0000
+```
+
+`task status --output json` carried `"routed": {"profile": "balanced",
+"from": "build", "reason": "$0.2500 left of $0.2500: 25000 tokens on
+stub-dear, 625000 tokens on stub-cheap"}`, and the daemon logged:
+
+```text
+INFO koteli_application::agent::factory: routing the attempt down to a cheaper model its spend budget affords task=task-01a1f1df-283d-7ae1-8694-f4808952ea50 budget_of=task-01a1f1df-283d-7ae1-8694-f4808952ea50 profile=balanced routed_down_from=build reason=$0.2500 left of $0.2500: 25000 tokens on stub-dear, 625000 tokens on stub-cheap
+INFO koteli_application::agent::factory: task model routed task=task-01a1f1df-283d-7ae1-8694-f4808952ea50 risk="low" tier="fast" rejected_attempts=0 profile="balanced" routed_down_from="build" model=stub-cheap
+```
+
+The task merged, and `notes.md` gained the stub's marker line. A second run
+with `[agent.balanced]` removed and nothing else changed showed `Routed |
+-`, and its attempt ran on `stub-dear 2 calls: 20 in, 10 out; $0.0003`
+under the 25,000-token cap. The stub answers within the cap, so this run
+shows the route taken. It does not show a capped attempt failing, or how
+well the cheaper model does (see [unknowns](#unknowns-1)).
 
 ### Unknowns
 
