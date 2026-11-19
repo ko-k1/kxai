@@ -486,3 +486,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-19 | task | I-043 S3: TUI /models pane (arrows pick model and level), saved per session, live pty check against stub showed model=stub-large reasoning_effort=high | used: live-check-delegation, verify-change | helped: - | misled: - | changed: -
 - 2026-11-19 | task | Removed the TUI /model command (printed project dir); /model aliases /models, /project aliases /status | used: verify-change | helped: - | misled: - | changed: -
 - 2026-11-19 | task | TUI composer readline keys (free keys only) + Ctrl+R search, fuzzy slash list with arg hints and Ctrl+N/P; gate hit known orchestration_benchmark flake (passed on rerun) | used: plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-11-20 | task | Closed I-043 with user feedback (ok; Ctrl+R preview wanted); backlog T-190..T-192 | used: select-work | helped: - | misled: - | changed: -
