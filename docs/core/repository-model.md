@@ -13,9 +13,10 @@ Status: **Current** as of 2026-11-19. `kotelid` recovers a commit a crash
 interrupted at its next start ([design](#recovering-an-interrupted-commit-design),
 I-013 S2), including one by a chat turn rooted in a subdirectory, which
 stages at the project root ([design](#commits-staged-outside-the-project-root-design),
-I-017 S2), and an interrupted rollback, such as a chat undo (I-037 S1). A
-rollback that replaces a directory is still refused, and so is residue an
-older build left under a subdirectory.
+I-017 S2). A daemon chat undo is such a commit. An interrupted
+`FilesystemRepository::rollback` is recovered too (I-037 S1), though no
+daemon path calls it today; one that replaces a directory is still refused,
+and so is residue an older build left under a subdirectory.
 
 ## Ownership
 
@@ -241,7 +242,9 @@ rollback, and the log names the snapshot and each restored path; with
 `done`, the rollback's result stays and only its leftovers are removed.
 A rollback that finds a directory where the snapshot has a file, or a path
 that is not a regular file, writes no manifest, so its residue is refused
-as before (I-037 S1).
+as before (I-037 S1). No daemon path calls `rollback` today: a chat undo
+commits the reverted files, and a failed chat turn or a workspace rollback
+only discards its uncommitted overlay.
 
 Unrelated files outside a scoped snapshot are left unchanged. Empty-directory
 shape is not a first-class snapshot value; snapshots and diffs model files.
