@@ -80,7 +80,7 @@ Agent model, memory hierarchy, interaction surfaces
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
 | [Agent Model](agents/agent-model.md) | Partial | 2026-11-13 | required | 1 | agent, lifecycle, hierarchy, capabilities, actor-model, concurrency |
-| [Conversational Agent](agents/conversational-agent.md) | Current | 2026-11-19 | required | 4 | architecture, agent, conversational, tool-use, interactive |
+| [Conversational Agent](agents/conversational-agent.md) | Current | 2026-11-20 | required | 4 | architecture, agent, conversational, tool-use, interactive |
 | [Interaction Model](agents/interaction-model.md) | Current | 2026-11-12 | required | 8 | cli, tui, api, daemon, protocol |
 | [Memory Model](agents/memory-model.md) | Future | 2026-09-24 | required | 5 | memory, context, hierarchy, cache, compression |
 | [Worker Agent](agents/worker-agent.md) | Current | 2026-11-17 | required | 5 | agent, worker, coordinator, code-task, tool-loop |

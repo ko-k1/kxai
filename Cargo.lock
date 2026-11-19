@@ -3690,6 +3690,7 @@ dependencies = [
  "blake3",
  "chrono",
  "criterion",
+ "dotenvy",
  "encoding_rs",
  "futures",
  "globset",
