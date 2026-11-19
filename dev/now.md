@@ -40,7 +40,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | Fault-injection tests stop a rollback at each step; `recover_interrupted` leaves the project byte-equal to before the rollback (to after once `done` exists), a second run is a no-op, a file edited after the crash or a missing backup makes it refuse unchanged naming the path, and a commit manifest still recovers as before; each guard seen failing first; docs and the AO4 row updated; gate passes. | T-171 | in_progress |
+| S1 | Fault-injection tests stop a rollback at each step; `recover_interrupted` leaves the project byte-equal to before the rollback (to after once `done` exists), a second run is a no-op, a file edited after the crash or a missing backup makes it refuse unchanged naming the path, and a commit manifest still recovers as before; each guard seen failing first; docs and the AO4 row updated; gate passes. | T-171 | done |
 | S2 | On a scratch daemon, `kotelid` killed during a chat `/undo` install restarts, logs the undone rollback with its restored paths, the files are as before the undo, and `/undo` then succeeds. | to create | pending |
 
 ## Last closed
