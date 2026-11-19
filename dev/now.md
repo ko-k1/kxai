@@ -15,7 +15,32 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-043
+- **Status**: approved ("Approve as an Initiative", 2026-11-19)
+- **Outcome**: in the TUI, `/models` picks the focused chat's model from the daemon's profiles with `↑`/`↓` and its thinking level (`off`, `low`, `medium`, `high`, as the profile declares) with `←`/`→`; the next turns run on that model at that level, the choice is saved with the session, and the turn's permissions stay its agent role's.
+- **Why now**: an explicit user instruction (override 4): after the migration slash commands of #367, the user asked for a model pane that changes variants and thinking with the arrow keys. `chat_agent.start` carries only `profile`, which fixes the model, and no adapter sends a reasoning setting ([plan evidence](../.agents/plans/2026-11-19-tui-model-picker.md#evidence-2026-11-19-origindev-d23b585)).
+- **Source gaps**: [Per-chat model and thinking level](gaps.md#tui-koteli), Not Yet Documented. Owning pages: [conversational agent](../docs/agents/conversational-agent.md) (S1) and [interaction model](../docs/agents/interaction-model.md) (S3).
+- **Scope**:
+  - S1 (code and design): optional `model_profile` and `reasoning_effort` on `chat_agent.start`, the `reasoning` key on `agents.toml` profiles and `AgentProfileEntry`, the effort in the backend request context, daemon resolution with permissions and prompt kept from the role's profile, typed refusals, and a reported override capability.
+  - S2 (code): each level mapped onto the OpenAI-compatible, Anthropic, and Gemini requests; `off` sends nothing.
+  - S3 (code and live): the TUI pane, status bar and footer, the session-index fields, `/effort` and `/variants` opening the pane, and a pty run against the scripted stub model.
+- **Non-goals**: GUI and `koteli-cli chat` pickers; delegated tasks' models (the router keeps choosing them); model ids outside a profile; new production dependencies.
+- **Decisions to make**: S1 picks how the daemon reports the override capability; S2's live provider spend, by the user. Approved with the Initiative: the additive wire fields, the `reasoning` key, the session-index addition, and the adapter request changes; anything beyond them is ask-first ([hard rules](../AGENTS.md#hard-rules)).
+- **First Vertical Slice**: S1: a `chat_agent.start` naming another profile and a level runs the turn on that profile's backend with the level in its request context, offline, with the role's permissions.
+- **Dependencies**: #367 (the `/models`, `/effort`, and `/variants` commands S3 replaces).
+- **Verification**: tests seen failing first in each slice; S2 request-shape tests per provider; S3 the pty run's commands and the request the stub received, verbatim; the full gate per slice.
+- **Feedback checkpoint**: after S3, the user tries the pane.
+- **Exit criteria**: S1 to S3 done; a TUI chat switched with `/models` sends the chosen model and level, seen in the stub's received request; feedback recorded.
+- **Deferred**: GUI and CLI pickers; per-task model choice; live checks against each real provider beyond any the user approves.
+- **Skipped candidates**: the default order (the last Stretch item, transitive impact analysis) waits behind this explicit instruction.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | An override in `chat_agent.start` runs the turn on the named profile's backend with the level in its request context and the role's permissions; unknown profiles and undeclared levels are refused; old and new payloads decode; docs, `CHANGELOG.md`; gate passes. | T-187 | pending |
+| S2 | Each level reaches the OpenAI-compatible, Anthropic, and Gemini requests in their documented shape, `off` sends nothing; gate passes. | T-188 | pending |
+| S3 | `/models` switches the focused chat's model and level, saved with the session; a pty run shows them in the stub model's received request; gate passes. | T-189 | pending |
 
 ## Last closed
 
@@ -39,4 +64,4 @@ hosts; OpenTelemetry metrics and logs; the in-process daemon of
 
 ## Overrides in force
 
-None
+- I-043 ahead of the Stretch order: explicit user instruction (override 4), 2026-11-19.
