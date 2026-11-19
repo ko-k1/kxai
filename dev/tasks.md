@@ -18,18 +18,20 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### I-041 Ask the delegating human mid-task
-
-#### T-181: I-041 S1 — design asking the delegating human mid-task
-- **Status**: in_progress | **Priority**: medium | **Area**: docs (adaptive orchestration)
-- **Desc**: in the [adaptive orchestration](../docs/core/adaptive-orchestration.md) page, design how a delegated worker asks the human whose chat delegated it: evidence with code citations (the completion gate's channel, `AskAgent`, steering's wait clock and limit, per-attempt human wait), options, limits on asking, the no-answer and no-human cases, constraints, unknowns, and a recommended S2 with observable acceptance.
-- **Acceptance**: the design section exists with all of the above; the user accepts it; `check_docs.py` and the link check pass.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-041 Ask the delegating human mid-task (open)
+
+#### T-181: I-041 S1 — design asking the delegating human mid-task
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs (adaptive orchestration)
+- **Desc**: in the [adaptive orchestration](../docs/core/adaptive-orchestration.md) page, design how a delegated worker asks the human whose chat delegated it: evidence with code citations (the completion gate's channel, `AskAgent`, steering's wait clock and limit, per-attempt human wait), options, limits on asking, the no-answer and no-human cases, constraints, unknowns, and a recommended S2 with observable acceptance.
+- **Acceptance passed** (2026-11-19): the [asking the delegating human mid-task](../docs/core/adaptive-orchestration.md#asking-the-delegating-human-mid-task-design) section has the evidence, options, limits, no-answer cases, readers, constraints, unknowns, and S2's acceptance; the user chose "confirmed recommendation" (option A, the recommended limits, and the optional `questions` field, approved as a persisted and wire addition); `check_docs.py` and the link check pass.
 
 ### I-040 Route a budgeted task down to a cheaper model (closed 2026-11-19)
 

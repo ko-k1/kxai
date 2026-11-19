@@ -1668,8 +1668,10 @@ Build slices: S2 = P, S3 = B1, S4 = B2, each seen on a scratch daemon.
 
 ## Asking the delegating human mid-task (design)
 
-Status of this section: design, I-041 S1 (2026-11-19). Nothing in it is
-built. The [re-evaluation design](#actions-considered) deferred asking
+Status of this section: design, I-041 S1 (2026-11-19); accepted by the
+user ("confirmed recommendation": option A, the limits as recommended, and
+the optional per-attempt `questions` field), to be built by S2. Nothing in
+it is built. The [re-evaluation design](#actions-considered) deferred asking
 because "no channel exists to ask mid-task"; this section finds one.
 
 A delegated worker today decides every ambiguity alone: an unclear
@@ -1841,7 +1843,7 @@ S3 then sees it live through the stub model, answered from the TUI.
 - A sub-task two levels down cannot reach the human (the gate's lookup);
   making the lookup walk the ancestry is left to S2 if its test needs it.
 
-### Decisions (to accept)
+### Decisions (accepted 2026-11-19)
 
 1. Option A (recommended), B, or C.
 2. The limits: 2 questions per task, 300 s per question, every risk level
