@@ -1,11 +1,13 @@
-//! Recovering a commit that a crash, a kill, or a power loss interrupted
+//! Recovering a commit or a rollback that a crash, a kill, or a power loss
+//! interrupted
 //! ([design](../../../../../docs/core/repository-model.md#recovering-an-interrupted-commit-design)).
 //!
-//! A commit writes `manifest.json` into its transaction directory before it
-//! stages, backs up, or installs anything, and a `done` marker once its
-//! `commits.jsonl` line is synced. At daemon start, [`recover_interrupted`]
-//! undoes each unfinished transaction from its manifest, so the project ends
-//! fully before the change, or keeps it when the commit was recorded.
+//! A commit or rollback writes `manifest.json` into its transaction directory
+//! before it stages, backs up, or installs anything, and a `done` marker once
+//! it is complete (for a commit, once its `commits.jsonl` line is synced). At
+//! daemon start, [`recover_interrupted`] undoes each unfinished transaction
+//! from its manifest, so the project ends fully before the change, or keeps
+//! it when the transaction had completed.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -39,8 +41,17 @@ pub(super) struct TransactionManifest {
     pub version: u32,
     pub operation: TransactionOperation,
     /// The proposal being committed; its `commits.jsonl` label is
-    /// `proposal <id>`.
+    /// `proposal <id>`. Empty, and left out, for a rollback.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub proposal: String,
+    /// The snapshot a rollback restores; left out for a commit.
+    ///
+    /// WHY optional within version 1: a commit's manifest stays byte-equal
+    /// to what earlier builds wrote, and an earlier build refuses a rollback
+    /// manifest on its unknown operation, which is what it did with rollback
+    /// residue before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<String>,
     pub entries: Vec<ManifestEntry>,
     /// Directories the commit creates, parents first, relative to the
     /// staging root (the project root for every daemon repository).
@@ -51,6 +62,16 @@ pub(super) struct TransactionManifest {
 #[serde(rename_all = "snake_case")]
 pub(super) enum TransactionOperation {
     Commit,
+    Rollback,
+}
+
+impl TransactionOperation {
+    fn noun(self) -> &'static str {
+        match self {
+            Self::Commit => "commit",
+            Self::Rollback => "rollback",
+        }
+    }
 }
 
 /// One file the transaction changes.
@@ -99,6 +120,15 @@ pub enum RecoveryOutcome {
     RolledBack {
         proposal: String,
         /// Project-relative paths whose original state was restored.
+        restored: Vec<PathBuf>,
+    },
+    /// The rollback had installed every file before the stop; its result
+    /// stays and only the leftover files were removed.
+    RollbackFinished { snapshot: String },
+    /// The project was put back as it was before the rollback.
+    RollbackUndone {
+        snapshot: String,
+        /// Project-relative paths whose pre-rollback state was restored.
         restored: Vec<PathBuf>,
     },
 }
@@ -209,26 +239,39 @@ async fn recover_one(
         })
         .map_err(|error| io_error("reading repository transaction", transaction_dir, error))?;
 
-    // WHY safe to remove: a commit writes its manifest before anything else,
-    // so a directory holding nothing else never touched the project.
+    // WHY safe to remove: a commit or rollback writes its manifest before
+    // anything else, so a directory holding nothing else never touched the
+    // project.
     if names.iter().all(|name| name == MANIFEST_TEMP_FILE) {
         remove_transaction(transaction_dir).await?;
         return Ok(RecoveryOutcome::Empty);
     }
     if !names.contains(MANIFEST_FILE) {
-        // Snapshot apply, a rollback, or an older daemon: no record of what
-        // the residue belongs to, so it is kept for a human, as before.
+        // Snapshot apply, a rollback that replaced a directory, or an older
+        // daemon: no record of what the residue belongs to, so it is kept
+        // for a human, as before.
         return Err(interrupted());
     }
     let manifest = read_manifest(transaction_dir)?;
 
-    let label = format!("proposal {}", manifest.proposal);
+    let operation = manifest.operation;
+    let noun = operation.noun();
     // WHY the commit log too: a stop between its synced line and the `done`
-    // marker must not undo a commit the log already records.
-    if names.contains(DONE_FILE) || commit_labels_of(commit_logs, commit_labels).contains(&label) {
+    // marker must not undo a commit the log already records. A rollback
+    // records nothing there, so only its marker counts.
+    let completed = names.contains(DONE_FILE)
+        || (operation == TransactionOperation::Commit
+            && commit_labels_of(commit_logs, commit_labels)
+                .contains(&format!("proposal {}", manifest.proposal)));
+    if completed {
         remove_transaction(transaction_dir).await?;
-        return Ok(RecoveryOutcome::AlreadyCommitted {
-            proposal: manifest.proposal,
+        return Ok(match operation {
+            TransactionOperation::Commit => RecoveryOutcome::AlreadyCommitted {
+                proposal: manifest.proposal,
+            },
+            TransactionOperation::Rollback => RecoveryOutcome::RollbackFinished {
+                snapshot: manifest.snapshot.unwrap_or_default(),
+            },
         });
     }
 
@@ -242,7 +285,7 @@ async fn recover_one(
                     .await
                     .map_err(|error| {
                         io_error(
-                            "removing an interrupted commit's file",
+                            &format!("removing an interrupted {noun}'s file"),
                             &step.relative,
                             error,
                         )
@@ -254,7 +297,7 @@ async fn recover_one(
                         .await
                         .map_err(|error| {
                             io_error(
-                                "removing an interrupted commit's file",
+                                &format!("removing an interrupted {noun}'s file"),
                                 &step.relative,
                                 error,
                             )
@@ -269,7 +312,7 @@ async fn recover_one(
                     .await
                     .map_err(|error| {
                         io_error(
-                            "restoring an interrupted commit's original",
+                            &format!("restoring an interrupted {noun}'s original"),
                             &step.relative,
                             error,
                         )
@@ -295,7 +338,7 @@ async fn recover_one(
                 ) => {}
             Err(error) => {
                 return Err(io_error(
-                    "removing an interrupted commit's directory",
+                    &format!("removing an interrupted {noun}'s directory"),
                     directory,
                     error,
                 ));
@@ -303,16 +346,22 @@ async fn recover_one(
         }
     }
     remove_transaction(transaction_dir).await?;
-    Ok(RecoveryOutcome::RolledBack {
-        proposal: manifest.proposal,
-        restored,
+    Ok(match operation {
+        TransactionOperation::Commit => RecoveryOutcome::RolledBack {
+            proposal: manifest.proposal,
+            restored,
+        },
+        TransactionOperation::Rollback => RecoveryOutcome::RollbackUndone {
+            snapshot: manifest.snapshot.unwrap_or_default(),
+            restored,
+        },
     })
 }
 
 fn read_manifest(transaction_dir: &Path) -> Result<TransactionManifest, RepoError> {
     let path = transaction_dir.join(MANIFEST_FILE);
     let refuse = |reason: String| RepoError::Io {
-        operation: "reading an interrupted commit's manifest".into(),
+        operation: "reading an interrupted transaction's manifest".into(),
         path: path.clone(),
         reason: format!("{reason}; the transaction is kept for inspection"),
     };
@@ -382,8 +431,9 @@ fn plan_undo(
     transaction_dir: &Path,
     manifest: &TransactionManifest,
 ) -> Result<UndoPlan, RepoError> {
+    let noun = manifest.operation.noun();
     let refuse = |path: &Path, why: &str| RepoError::Io {
-        operation: "recovering an interrupted commit".into(),
+        operation: format!("recovering an interrupted {noun}"),
         path: path.to_path_buf(),
         reason: format!(
             "{why}; nothing was changed and the transaction is kept at {}",
@@ -437,7 +487,7 @@ fn plan_undo(
                 _ => {
                     return Err(refuse(
                         &relative,
-                        "was changed after the interrupted commit",
+                        &format!("was changed after the interrupted {noun}"),
                     ));
                 }
             },
@@ -450,7 +500,7 @@ fn plan_undo(
                 _ => {
                     return Err(refuse(
                         &relative,
-                        "was changed after the interrupted commit",
+                        &format!("was changed after the interrupted {noun}"),
                     ));
                 }
             },
@@ -459,7 +509,7 @@ fn plan_undo(
                 _ => {
                     return Err(refuse(
                         &relative,
-                        "was created again after the interrupted commit",
+                        &format!("was created again after the interrupted {noun}"),
                     ));
                 }
             },

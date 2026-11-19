@@ -150,8 +150,9 @@ pub enum DaemonBootstrapError {
     EventJournal(#[from] koteli_infrastructure::event_journal::FileEventJournalError),
 }
 
-/// Undo, or keep when recorded, every commit a crash interrupted that staged
-/// under `root` and records in `store_dir`, logging what each became.
+/// Undo, or keep when complete, every commit or rollback a crash interrupted
+/// that staged under `root` (commits recorded in `store_dir`), logging what
+/// each became.
 async fn recover_interrupted_commits(
     root: &Path,
     store_dir: &Path,
@@ -160,7 +161,7 @@ async fn recover_interrupted_commits(
         match recovered.outcome {
             RecoveryOutcome::Empty => warn!(
                 transaction = %recovered.id,
-                "removed an interrupted commit that had not changed the project"
+                "removed an interrupted transaction that had not changed the project"
             ),
             RecoveryOutcome::AlreadyCommitted { proposal } => warn!(
                 transaction = %recovered.id,
@@ -172,6 +173,17 @@ async fn recover_interrupted_commits(
                 %proposal,
                 restored = ?restored,
                 "undid a commit a crash interrupted; the project is as it was before it"
+            ),
+            RecoveryOutcome::RollbackFinished { snapshot } => warn!(
+                transaction = %recovered.id,
+                %snapshot,
+                "an interrupted rollback had installed every file; kept it and removed its leftovers"
+            ),
+            RecoveryOutcome::RollbackUndone { snapshot, restored } => warn!(
+                transaction = %recovered.id,
+                %snapshot,
+                restored = ?restored,
+                "undid a rollback a crash interrupted; the project is as it was before it"
             ),
         }
     }

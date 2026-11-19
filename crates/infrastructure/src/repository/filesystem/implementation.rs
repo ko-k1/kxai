@@ -469,13 +469,16 @@ impl Repository for FilesystemRepository {
         for (path_str, entry) in &stored_snapshot.files {
             let path = Self::normalize_relative(Path::new(path_str))?;
             let resolved = self.resolve(&path)?;
+            let mut current_hash = None;
             if resolved.is_file() {
                 let current = tokio::fs::read(&resolved).await.map_err(|error| {
                     io_error("reading repository file during rollback", &path, error)
                 })?;
-                if content_hash(&current) == entry.hash {
+                let hash = content_hash(&current);
+                if hash == entry.hash {
                     continue;
                 }
+                current_hash = Some(hash);
             } else if resolved.is_dir() {
                 replaced_directories.push(resolved.clone());
             }
@@ -502,7 +505,7 @@ impl Repository for FilesystemRepository {
                     ),
                 });
             }
-            restores.push((path, resolved, content));
+            restores.push((path, resolved, content, current_hash));
         }
 
         // Identify files introduced inside the original snapshot scope. A targeted
@@ -528,6 +531,20 @@ impl Repository for FilesystemRepository {
             }
         }
 
+        let mut affected = Vec::new();
+        for (_, resolved, _, _) in &restores {
+            if tokio::fs::symlink_metadata(resolved).await.is_ok() {
+                affected.push(resolved.clone());
+            }
+        }
+        affected.extend(deletions.iter().map(|(_, absolute)| absolute.clone()));
+        affected.sort_by_key(|path| path.components().count());
+        affected.dedup();
+
+        let manifest = self
+            .rollback_manifest(&snapshot.id, &restores, &deletions, &affected)
+            .await?;
+
         let transaction_dir = create_staging_dir(&self.staging_root)
             .await
             .map_err(|error| {
@@ -538,9 +555,24 @@ impl Repository for FilesystemRepository {
                 )
             })?;
 
+        // WHY before anything else: as for a commit, the manifest is the only
+        // record of which project path each `stage-<n>` and `backup-<n>`
+        // belongs to, so recovery can undo the rollback at the next start.
+        if let Some(manifest) = &manifest
+            && let Err(error) = write_manifest(&transaction_dir, manifest).await
+        {
+            let _ = remove_staging_dir(&self.staging_root, &transaction_dir).await;
+            return Err(io_error(
+                "writing rollback transaction manifest",
+                &transaction_dir,
+                error,
+            ));
+        }
+        self.crash_point("manifest")?;
+
         // Stage every restored file before moving or deleting an original.
         let mut staged = Vec::with_capacity(restores.len());
-        for (index, (path, resolved, content)) in restores.iter().enumerate() {
+        for (index, (path, resolved, content, _)) in restores.iter().enumerate() {
             let stage_path = transaction_dir.join(format!("stage-{index}"));
             if let Err(error) = crate::repository::write_durable(&stage_path, content).await {
                 let _ = remove_staging_dir(&self.staging_root, &transaction_dir).await;
@@ -548,16 +580,7 @@ impl Repository for FilesystemRepository {
             }
             staged.push((stage_path, resolved.clone()));
         }
-
-        let mut affected = Vec::new();
-        for (_, resolved, _) in &restores {
-            if tokio::fs::symlink_metadata(resolved).await.is_ok() {
-                affected.push(resolved.clone());
-            }
-        }
-        affected.extend(deletions.iter().map(|(_, absolute)| absolute.clone()));
-        affected.sort_by_key(|path| path.components().count());
-        affected.dedup();
+        self.crash_point("staged")?;
 
         // Preserve every affected original so any later filesystem failure can
         // restore the repository to its pre-rollback state.
@@ -585,6 +608,7 @@ impl Repository for FilesystemRepository {
                 });
             }
             backups.push((original, backup));
+            self.crash_point(&format!("backup-{index}"))?;
         }
 
         let mut created_dirs = Vec::new();
@@ -656,7 +680,23 @@ impl Repository for FilesystemRepository {
                 });
             }
             installed.push(target);
+            self.crash_point(&format!("install-{}", installed.len() - 1))?;
         }
+        self.crash_point("installed")?;
+
+        if manifest.is_some()
+            && let Err(error) =
+                crate::repository::write_durable(transaction_dir.join(DONE_FILE), b"").await
+        {
+            // WHY a warning only: every file is installed; without the marker
+            // a crash before the cleanup below would undo the rollback at the
+            // next start, which leaves the project consistent, as before it.
+            tracing::warn!(
+                path = %transaction_dir.display(),
+                "rollback finished but its done marker could not be written: {error}"
+            );
+        }
+        self.crash_point("done")?;
 
         if let Err(error) = remove_staging_dir(&self.staging_root, &transaction_dir).await {
             tracing::warn!(
@@ -783,35 +823,115 @@ impl FilesystemRepository {
                 stage: writes.then(|| format!("stage-{index}")),
                 backup: moves_original.then(|| format!("backup-{index}")),
             });
-            if !writes {
-                continue;
-            }
-            let mut missing = Vec::new();
-            let mut current = resolved.parent();
-            while let Some(directory) = current {
-                if !directory.starts_with(&self.base_path)
-                    || directory == self.base_path
-                    || tokio::fs::symlink_metadata(directory).await.is_ok()
-                {
-                    break;
-                }
-                if let Ok(relative) = directory.strip_prefix(&self.staging_root) {
-                    missing.push(relative.to_string_lossy().replace('\\', "/"));
-                }
-                current = directory.parent();
-            }
-            for directory in missing.into_iter().rev() {
-                if !created_dirs.contains(&directory) {
-                    created_dirs.push(directory);
-                }
+            if writes {
+                self.note_missing_dirs(resolved, &mut created_dirs).await;
             }
         }
         TransactionManifest {
             version: MANIFEST_VERSION,
             operation: TransactionOperation::Commit,
             proposal: proposal_id.to_string(),
+            snapshot: None,
             entries,
             created_dirs,
+        }
+    }
+
+    /// The manifest of a rollback about to start, or `None` when one of its
+    /// paths is not a regular file or missing (a directory where the snapshot
+    /// has a file, a link): the manifest's per-file undo cannot restore
+    /// those, so such a rollback's residue stays refused at the next start.
+    ///
+    /// `restores` carry each file's current hash (`None`: nothing is there),
+    /// and `affected` is every path the rollback backs up, in backup order.
+    async fn rollback_manifest(
+        &self,
+        snapshot_id: &SnapshotId,
+        restores: &[(PathBuf, PathBuf, Vec<u8>, Option<String>)],
+        deletions: &[(PathBuf, PathBuf)],
+        affected: &[PathBuf],
+    ) -> Result<Option<TransactionManifest>, RepoError> {
+        let backup_of = |resolved: &Path| {
+            affected
+                .iter()
+                .position(|path| path == resolved)
+                .map(|index| format!("backup-{index}"))
+        };
+        let entry_path = |relative: &Path| {
+            self.staging_prefix
+                .join(relative)
+                .to_string_lossy()
+                .replace('\\', "/")
+        };
+        let mut entries = Vec::with_capacity(restores.len() + deletions.len());
+        let mut created_dirs: Vec<String> = Vec::new();
+        for (index, (path, resolved, content, current_hash)) in restores.iter().enumerate() {
+            let exists = tokio::fs::symlink_metadata(resolved).await.is_ok();
+            let (change, backup) = match (current_hash, exists) {
+                (Some(_), true) => (ManifestChange::Modify, backup_of(resolved)),
+                (None, false) => (ManifestChange::Create, None),
+                _ => return Ok(None),
+            };
+            entries.push(ManifestEntry {
+                path: entry_path(path),
+                change,
+                old_hash: current_hash.clone(),
+                new_hash: Some(content_hash(content)),
+                stage: Some(format!("stage-{index}")),
+                backup,
+            });
+            self.note_missing_dirs(resolved, &mut created_dirs).await;
+        }
+        for (relative, absolute) in deletions {
+            if !tokio::fs::symlink_metadata(absolute)
+                .await
+                .is_ok_and(|metadata| metadata.is_file())
+            {
+                return Ok(None);
+            }
+            let current = tokio::fs::read(absolute).await.map_err(|error| {
+                io_error("reading repository file during rollback", relative, error)
+            })?;
+            entries.push(ManifestEntry {
+                path: entry_path(relative),
+                change: ManifestChange::Delete,
+                old_hash: Some(content_hash(&current)),
+                new_hash: None,
+                stage: None,
+                backup: backup_of(absolute),
+            });
+        }
+        Ok(Some(TransactionManifest {
+            version: MANIFEST_VERSION,
+            operation: TransactionOperation::Rollback,
+            proposal: String::new(),
+            snapshot: Some(snapshot_id.to_string()),
+            entries,
+            created_dirs,
+        }))
+    }
+
+    /// Add the directories an install of `resolved` will create to
+    /// `created_dirs`, parents first, relative to the staging root.
+    async fn note_missing_dirs(&self, resolved: &Path, created_dirs: &mut Vec<String>) {
+        let mut missing = Vec::new();
+        let mut current = resolved.parent();
+        while let Some(directory) = current {
+            if !directory.starts_with(&self.base_path)
+                || directory == self.base_path
+                || tokio::fs::symlink_metadata(directory).await.is_ok()
+            {
+                break;
+            }
+            if let Ok(relative) = directory.strip_prefix(&self.staging_root) {
+                missing.push(relative.to_string_lossy().replace('\\', "/"));
+            }
+            current = directory.parent();
+        }
+        for directory in missing.into_iter().rev() {
+            if !created_dirs.contains(&directory) {
+                created_dirs.push(directory);
+            }
         }
     }
 

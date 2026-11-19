@@ -289,11 +289,13 @@ ordinary multi-file installation step fails. Internal blob and tree identifiers
 are validated and stored content is hash-verified when loaded.
 
 A process or machine interruption can leave transaction residue. A commit
-writes a manifest first, and `kotelid` undoes an unfinished one at its next
+or rollback writes a manifest first, and `kotelid` undoes an unfinished one
+at its next
 start, touching only the manifest's paths resolved without links, and only
-when each still holds the bytes the commit left
+when each still holds the bytes the transaction left
 ([recovery](repository-model.md#multi-file-transaction-behavior)). Residue it
-cannot prove safe, including an interrupted rollback, is kept, and repository
+cannot prove safe, including a rollback that replaced a directory, is kept,
+and repository
 startup returns `RepoError::InterruptedTransaction` as before; an operator
 must inspect it.
 

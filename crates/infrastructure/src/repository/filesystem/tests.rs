@@ -1122,6 +1122,7 @@ fn manifest_field_names_are_pinned() {
         version: 1,
         operation: TransactionOperation::Commit,
         proposal: "p".into(),
+        snapshot: None,
         entries: vec![ManifestEntry {
             path: "src/a.rs".into(),
             change: ManifestChange::Modify,
@@ -1149,5 +1150,214 @@ fn manifest_field_names_are_pinned() {
         )
         .is_err(),
         "unknown fields are refused"
+    );
+}
+
+/// A rollback stopped at `point` as a crash would. The project holds a
+/// snapshot's files, then a commit modifies `a.txt`, deletes `b.txt`, and
+/// creates `new/deep/c.txt`; the rollback restores `a.txt`, recreates
+/// `b.txt`, and deletes `c.txt`. Returns the project and its tree before the
+/// rollback (the commit's result) and as it would be after it (the
+/// snapshot's files, with the directories the commit created).
+async fn interrupted_rollback(
+    point: Option<&str>,
+) -> (
+    tempfile::TempDir,
+    std::collections::BTreeMap<String, Vec<u8>>,
+    std::collections::BTreeMap<String, Vec<u8>>,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = FilesystemRepository::try_create(dir.path().to_path_buf(), None).unwrap();
+    for (path, bytes) in [
+        ("a.txt", "a before"),
+        ("b.txt", "b before"),
+        ("keep.txt", "untouched"),
+    ] {
+        repo.write_file(Path::new(path), bytes.as_bytes())
+            .await
+            .unwrap();
+    }
+    let snapshot = repo.snapshot(&[]).await.unwrap();
+    let mut after = project_tree(dir.path());
+    after.insert("new/".into(), Vec::new());
+    after.insert("new/deep/".into(), Vec::new());
+    commit_stopped_at(&repo, None).await;
+    let before = project_tree(dir.path());
+
+    *repo.crash_at.lock().unwrap() = point.map(str::to_owned);
+    let result = repo.rollback(snapshot).await;
+    match point {
+        Some(point) => assert!(
+            matches!(&result, Err(RepoError::Io { operation, reason, .. })
+                if operation == "simulated crash" && reason == point),
+            "{point}: {result:?}"
+        ),
+        None => assert!(result.is_ok(), "{result:?}"),
+    }
+    (dir, before, after)
+}
+
+#[tokio::test]
+async fn a_rollback_without_a_crash_leaves_no_transaction_behind() {
+    let (dir, _, after) = interrupted_rollback(None).await;
+    assert_eq!(project_tree(dir.path()), after);
+    assert!(transactions(dir.path()).is_empty());
+}
+
+#[tokio::test]
+async fn recovery_undoes_a_rollback_stopped_at_any_step_before_it_finished() {
+    for point in [
+        "manifest",
+        "staged",
+        "backup-0",
+        "backup-1",
+        "install-0",
+        "install-1",
+        "installed",
+    ] {
+        let (dir, before, _) = interrupted_rollback(Some(point)).await;
+        assert!(
+            matches!(
+                FilesystemRepository::try_create(dir.path().to_path_buf(), None),
+                Err(RepoError::InterruptedTransaction { .. })
+            ),
+            "{point}: residue must block a plain open"
+        );
+
+        let recovered = FilesystemRepository::recover_interrupted(dir.path())
+            .await
+            .unwrap();
+
+        assert!(
+            matches!(
+                recovered.as_slice(),
+                [RecoveredTransaction {
+                    outcome: RecoveryOutcome::RollbackUndone { .. },
+                    ..
+                }]
+            ),
+            "{point}: {recovered:?}"
+        );
+        assert_eq!(project_tree(dir.path()), before, "{point}");
+        assert!(transactions(dir.path()).is_empty(), "{point}");
+        assert!(
+            FilesystemRepository::recover_interrupted(dir.path())
+                .await
+                .unwrap()
+                .is_empty(),
+            "{point}: a second recovery is a no-op"
+        );
+        assert!(
+            FilesystemRepository::try_create(dir.path().to_path_buf(), None).is_ok(),
+            "{point}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn recovery_keeps_a_rollback_stopped_after_it_finished() {
+    let (dir, _, after) = interrupted_rollback(Some("done")).await;
+
+    let recovered = FilesystemRepository::recover_interrupted(dir.path())
+        .await
+        .unwrap();
+
+    assert!(
+        matches!(
+            recovered.as_slice(),
+            [RecoveredTransaction {
+                outcome: RecoveryOutcome::RollbackFinished { .. },
+                ..
+            }]
+        ),
+        "{recovered:?}"
+    );
+    assert_eq!(project_tree(dir.path()), after);
+    assert!(transactions(dir.path()).is_empty());
+}
+
+#[tokio::test]
+async fn recovery_refuses_a_rollback_whose_file_was_edited_or_whose_backup_is_gone() {
+    for (case, point) in [("edited", "install-0"), ("backup", "backup-1")] {
+        let (dir, _, _) = interrupted_rollback(Some(point)).await;
+        let [residue] = transactions(dir.path()).try_into().unwrap();
+        let expected = match case {
+            "edited" => {
+                std::fs::write(dir.path().join("a.txt"), b"edited by hand").unwrap();
+                "changed after"
+            }
+            _ => {
+                for name in names_in(&residue) {
+                    if name.starts_with("backup-") {
+                        std::fs::remove_file(residue.join(name)).unwrap();
+                    }
+                }
+                "neither its original bytes nor a backup"
+            }
+        };
+        let tree = project_tree(dir.path());
+        let names = names_in(&residue);
+
+        let error = FilesystemRepository::recover_interrupted(dir.path())
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, RepoError::Io { reason, .. } if reason.contains(expected)),
+            "{case}: {error:?}"
+        );
+        assert_eq!(project_tree(dir.path()), tree, "{case}");
+        assert_eq!(names_in(&residue), names, "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_rollback_that_replaces_a_directory_stays_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = FilesystemRepository::try_create(dir.path().to_path_buf(), None).unwrap();
+    repo.write_file(Path::new("x"), b"a file").await.unwrap();
+    let snapshot = repo.snapshot(&[]).await.unwrap();
+    std::fs::remove_file(dir.path().join("x")).unwrap();
+    std::fs::create_dir(dir.path().join("x")).unwrap();
+    std::fs::write(dir.path().join("x/y.txt"), b"inside").unwrap();
+    *repo.crash_at.lock().unwrap() = Some("staged".into());
+    assert!(repo.rollback(snapshot).await.is_err());
+
+    let error = FilesystemRepository::recover_interrupted(dir.path())
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(error, RepoError::InterruptedTransaction { .. }),
+        "{error:?}"
+    );
+    assert_eq!(transactions(dir.path()).len(), 1);
+}
+
+#[test]
+fn a_rollback_manifest_names_its_snapshot_and_no_proposal() {
+    use super::recovery::{
+        ManifestChange, ManifestEntry, TransactionManifest, TransactionOperation,
+    };
+    let manifest = TransactionManifest {
+        version: 1,
+        operation: TransactionOperation::Rollback,
+        proposal: String::new(),
+        snapshot: Some("s".into()),
+        entries: vec![ManifestEntry {
+            path: "a.txt".into(),
+            change: ManifestChange::Delete,
+            old_hash: Some("old".into()),
+            new_hash: None,
+            stage: None,
+            backup: Some("backup-0".into()),
+        }],
+        created_dirs: Vec::new(),
+    };
+    let json = r#"{"version":1,"operation":"rollback","snapshot":"s","entries":[{"path":"a.txt","change":"delete","old_hash":"old","new_hash":null,"stage":null,"backup":"backup-0"}],"created_dirs":[]}"#;
+    assert_eq!(serde_json::to_string(&manifest).unwrap(), json);
+    assert_eq!(
+        serde_json::from_str::<TransactionManifest>(json).unwrap(),
+        manifest
     );
 }

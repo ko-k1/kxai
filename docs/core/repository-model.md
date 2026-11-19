@@ -9,11 +9,12 @@ reading_order: 6
 
 # Repository Model
 
-Status: **Current** as of 2026-11-13. `kotelid` recovers a commit a crash
+Status: **Current** as of 2026-11-19. `kotelid` recovers a commit a crash
 interrupted at its next start ([design](#recovering-an-interrupted-commit-design),
 I-013 S2), including one by a chat turn rooted in a subdirectory, which
 stages at the project root ([design](#commits-staged-outside-the-project-root-design),
-I-017 S2). An interrupted rollback is still refused, and so is residue an
+I-017 S2), and an interrupted rollback, such as a chat undo (I-037 S1). A
+rollback that replaces a directory is still refused, and so is residue an
 older build left under a subdirectory.
 
 ## Ownership
@@ -213,7 +214,8 @@ in `commits.jsonl` (the store's, or the one an older daemon kept in
 file before changing any, and can run again after a stop of its own. It
 refuses, changing nothing, when a file was edited after the stop, a backup
 is missing, the manifest's version is unknown, or a directory has no
-manifest (a rollback, `SnapshotStore::apply`, or an older daemon); then
+manifest (`SnapshotStore::apply`, a rollback that replaces a directory, or
+an older daemon); then
 `kotelid` does not start, as before. Any other open (`try_create`, as chat
 turns use) still returns `RepoError::InterruptedTransaction` for a
 non-empty transaction directory. Renames are synced on Unix only, so on
@@ -228,7 +230,18 @@ metadata.
 - loads and hash-verifies every required blob before mutation;
 - limits deletion/restoration to the recorded scope;
 - preserves every affected current file before installing restored bytes;
-- restores the pre-rollback state if an ordinary installation step fails.
+- restores the pre-rollback state if an ordinary installation step fails;
+- writes a manifest (operation `rollback`, its snapshot, and per path the
+  change, the current and restored hashes, and its stage and backup names)
+  before staging, and a synced `done` marker after its last install.
+
+A process or machine stop before `done` is undone at the next `kotelid`
+start, as for a commit: the project is put back as it was before the
+rollback, and the log names the snapshot and each restored path; with
+`done`, the rollback's result stays and only its leftovers are removed.
+A rollback that finds a directory where the snapshot has a file, or a path
+that is not a regular file, writes no manifest, so its residue is refused
+as before (I-037 S1).
 
 Unrelated files outside a scoped snapshot are left unchanged. Empty-directory
 shape is not a first-class snapshot value; snapshots and diffs model files.
@@ -245,7 +258,7 @@ independently scoped agent operations. See the
 
 ## Recovering an interrupted commit (design)
 
-**Accepted by the user 2026-11-11 (I-013 S1), with the three recommended decisions; built for commits by I-013 S2. An interrupted rollback is still refused.** Where this section's Evidence describes the code, it describes it before S2. A commit or rollback
+**Accepted by the user 2026-11-11 (I-013 S1), with the three recommended decisions; built for commits by I-013 S2 and for rollbacks by I-037 S1 (not for a rollback that replaces a directory).** Where this section's Evidence describes the code, it describes it before S2. A commit or rollback
 stopped by a crash, a kill, or a power loss leaves the project either fully
 before or fully after the change once `kotelid` starts again. The daemon
 then serves the project and logs what it recovered. Today the leftover
@@ -392,9 +405,10 @@ and a delegated task commits normally afterwards.
   `InterruptedTransaction`. Nothing has reproduced it yet. Hiding
   in-flight directories from per-turn opens may need a liveness signal,
   and is a separate fix.
-- **Rollback's half.** The first slice may cover commit only, if rollback
-  needs a different undo (its "old" side is the current tree, not a
-  backup of the snapshot).
+- **Rollback's half.** Resolved by I-037 S1: a rollback backs up every
+  affected current file as a commit backs up its originals, so the same
+  per-file undo applies, with the current tree as the "old" side. Only a
+  replaced directory, backed up whole, has no per-file undo.
 
 ### Decisions (accepted 2026-11-11)
 
