@@ -139,7 +139,13 @@ records.
   client's cursor from before the restart still replays, and `koteli-cli
   trace` and `log` show a task from before the restart.
 - **Reading back.** Replay and the task and agent lookups read the cache
-  first and the segments for older cursors. Replay from the segments returns
+  first and the segments for older cursors. The journal remembers the
+  cursor of each `TaskCreated` and `AgentSpawned` it appended, until
+  retention deletes that segment; a lookup whose creation left the cache
+  reads only the segments from that cursor on, on a blocking thread, so no
+  async worker waits for the read (I-039 S2: 148 ms against 1.24 s for a
+  task created three segments before the newest, at the 256 MiB cap,
+  [design](#task-lookups-without-a-scan-design)). Replay from the segments returns
   at most 4096 records at a time; a subscription still behind the journal,
   with nothing live buffered, reads the next chunk. A line whose event this
   daemon cannot decode replays as `Tick` with its id and timestamp, so
@@ -167,8 +173,10 @@ records.
 
 Limits: masking misses secrets in shapes it does not know, and personal
 data, so the files are as private as the checkpoints and must not be shared;
-a task or agent whose first event left the cache is looked up by scanning
-every segment; a failed periodic sync is logged but not counted, so lines
+a task or agent created before the daemon started, once its records left
+the cache, is looked up by reading every segment, and any lookup reads the
+other tasks' records written since its creation; replay, and so `trace`
+and `log`, still read on the async worker; a failed periodic sync is logged but not counted, so lines
 already broadcast that it could not write are missing from the file without
 showing in `koteli_journal_failed_appends_total`; a slow disk slows
 `publish`.
@@ -373,9 +381,10 @@ journal, and it keeps full content, hardened.
 
 ## Task lookups without a scan design
 
-**Proposed 2026-11-19 (I-039 S1), waiting on the user's acceptance.** It
-removes the [durable journal](#durable-journal)'s stated limit that a task
-or agent whose first event left the cache is looked up by scanning every
+**Accepted by the user 2026-11-19 (I-039 S1: "accept the S1 design") and
+built in S2 as described in the [durable journal](#durable-journal); kept
+as the design record.** It removes the durable journal's limit that a task
+or agent whose first event left the cache was looked up by scanning every
 segment.
 
 ### Evidence

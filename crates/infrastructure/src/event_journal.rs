@@ -7,7 +7,7 @@
 //! and at local midnight. Writes are buffered and synced at most every
 //! 200 ms, so a crash loses at most that window.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -114,6 +114,36 @@ struct State {
     next_cursor: u64,
     /// The first cursor any segment still holds.
     oldest_cursor: u64,
+    /// The cursor of each task's `TaskCreated` appended since open.
+    task_starts: HashMap<TaskId, u64>,
+    /// The cursor of each agent's `AgentSpawned` appended since open.
+    agent_starts: HashMap<AgentId, u64>,
+}
+
+impl State {
+    /// The cursor of the oldest record the cache holds.
+    fn cache_front(&self) -> u64 {
+        self.cache.front().map_or(self.next_cursor, |(c, _)| *c)
+    }
+
+    /// Forget the starts retention deleted.
+    ///
+    /// WHY: a start before the oldest kept segment tells a lookup nothing a
+    /// read of every segment would not, and dropping it bounds the maps by
+    /// retention.
+    fn forget_deleted_starts(&mut self) {
+        let oldest = self.oldest_cursor;
+        self.task_starts.retain(|_, cursor| *cursor >= oldest);
+        self.agent_starts.retain(|_, cursor| *cursor >= oldest);
+    }
+}
+
+/// Where a lookup's records are.
+enum Lookup {
+    /// The cache holds every record the lookup returns.
+    Cache(Vec<EventRecord>),
+    /// The segments from the one holding this cursor on, or every segment.
+    Segments(Option<u64>),
 }
 
 /// Events kept in segment files, with the newest cached in memory.
@@ -157,6 +187,8 @@ impl FileEventJournal {
             cache: VecDeque::with_capacity(CACHE_RECORDS),
             next_cursor,
             oldest_cursor,
+            task_starts: HashMap::new(),
+            agent_starts: HashMap::new(),
         }));
         let flusher = tokio::spawn(flush_periodically(Arc::downgrade(&state)));
         Ok(Self {
@@ -235,6 +267,7 @@ impl FileEventJournal {
                 if let Some((first, _)) = segments.first() {
                     state.oldest_cursor = *first;
                 }
+                state.forget_deleted_starts();
             }
             Err(error) => warn!(%error, "listing event segments for retention failed"),
         }
@@ -252,18 +285,74 @@ impl FileEventJournal {
         })
     }
 
-    /// Every record in the segments that `keep` accepts, oldest first.
-    fn scan(&self, keep: impl Fn(&EventRecord) -> bool) -> Vec<EventRecord> {
-        let mut records = Vec::new();
-        for (_, path) in self.readable_segments() {
-            for_each_line(&path, |_, record| {
-                if keep(&record) {
-                    records.push(record);
-                }
-                true
-            });
+    /// Where the records `keep` accepts are, given the cursor `start` finds
+    /// their owner started at, when this journal appended it.
+    fn locate(
+        &self,
+        start: impl Fn(&State) -> Option<u64>,
+        keep: impl Fn(&EventRecord) -> bool,
+    ) -> Lookup {
+        let state = lock(&self.state);
+        let start = start(&state);
+        // WHY the start: cursors only grow, so a cache that holds the
+        // owner's first record holds every later record of it.
+        let from_cache = match start {
+            Some(cursor) => cursor >= state.cache_front(),
+            None => Self::cache_covers_all(&state),
+        };
+        if !from_cache {
+            return Lookup::Segments(start);
         }
-        records
+        Lookup::Cache(
+            state
+                .cache
+                .iter()
+                .filter(|(_, record)| keep(record))
+                .map(|(_, record)| record.clone())
+                .collect(),
+        )
+    }
+
+    /// Every record that `keep` accepts in the segments from the one holding
+    /// `from` on (every segment without it), oldest first.
+    ///
+    /// WHY a blocking thread: a read at the retention cap takes about a
+    /// second ([design](../../../docs/core/event-system.md#task-lookups-without-a-scan-design)),
+    /// which must not hold one of the runtime's async workers.
+    async fn read_segments(
+        &self,
+        from: Option<u64>,
+        keep: impl Fn(&EventRecord) -> bool + Send + 'static,
+    ) -> Vec<EventRecord> {
+        let mut segments = self.readable_segments();
+        if let Some(from) = from {
+            let first = segments
+                .iter()
+                .rposition(|(segment_first, _)| *segment_first <= from)
+                .unwrap_or(0);
+            segments.drain(..first);
+        }
+        let read = tokio::task::spawn_blocking(move || {
+            let mut records = Vec::new();
+            for (_, path) in segments {
+                for_each_line(&path, |_, record| {
+                    if keep(&record) {
+                        records.push(record);
+                    }
+                    true
+                });
+            }
+            records
+        });
+        match read.await {
+            Ok(records) => records,
+            Err(error) => {
+                // WHY no retry: the read only panics on a bug, which a
+                // second read would hit again; the lookup is observation.
+                warn!(dir = %self.dir.display(), %error, "reading event segments failed");
+                Vec::new()
+            }
+        }
     }
 
     /// Whether the cache holds every record any segment still keeps.
@@ -322,6 +411,17 @@ impl EventJournal for FileEventJournal {
         segment.bytes = segment.bytes.saturating_add(line.len() as u64);
         segment.dirty = true;
         state.next_cursor = cursor.saturating_add(1);
+        // INVARIANT: set under the same lock as the cursor, so a lookup never
+        // sees a start whose record is in neither a segment nor the cache.
+        match record.event {
+            Event::TaskCreated(task) => {
+                state.task_starts.entry(task).or_insert(cursor);
+            }
+            Event::AgentSpawned(agent) => {
+                state.agent_starts.entry(agent).or_insert(cursor);
+            }
+            _ => {}
+        }
         state.cache.push_back((cursor, record));
         while state.cache.len() > CACHE_RECORDS {
             state.cache.pop_front();
@@ -415,46 +515,21 @@ impl EventJournal for FileEventJournal {
     }
 
     async fn events_for_task(&self, task_id: TaskId) -> Vec<EventRecord> {
-        let related = |record: &EventRecord| record.event.task_id() == Some(task_id);
-        {
-            let state = lock(&self.state);
-            // WHY the creation record: cursors only grow, so a cache that
-            // holds the task's creation holds every later event of it.
-            let created_in_cache = state
-                .cache
-                .iter()
-                .any(|(_, record)| matches!(record.event, Event::TaskCreated(id) if id == task_id));
-            if created_in_cache || Self::cache_covers_all(&state) {
-                return state
-                    .cache
-                    .iter()
-                    .filter(|(_, record)| related(record))
-                    .map(|(_, record)| record.clone())
-                    .collect();
-            }
+        let related = move |record: &EventRecord| record.event.task_id() == Some(task_id);
+        match self.locate(|state| state.task_starts.get(&task_id).copied(), related) {
+            Lookup::Cache(records) => records,
+            Lookup::Segments(from) => self.read_segments(from, related).await,
         }
-        self.scan(related)
     }
 
     async fn events_for_agent(&self, agent_id: AgentId) -> Vec<EventRecord> {
-        let related = |record: &EventRecord| {
+        let related = move |record: &EventRecord| {
             record.agent_id == Some(agent_id) || record.event.agent_id() == Some(agent_id)
         };
-        {
-            let state = lock(&self.state);
-            let spawned_in_cache = state.cache.iter().any(
-                |(_, record)| matches!(record.event, Event::AgentSpawned(id) if id == agent_id),
-            );
-            if spawned_in_cache || Self::cache_covers_all(&state) {
-                return state
-                    .cache
-                    .iter()
-                    .filter(|(_, record)| related(record))
-                    .map(|(_, record)| record.clone())
-                    .collect();
-            }
+        match self.locate(|state| state.agent_starts.get(&agent_id).copied(), related) {
+            Lookup::Cache(records) => records,
+            Lookup::Segments(from) => self.read_segments(from, related).await,
         }
-        self.scan(related)
     }
 }
 

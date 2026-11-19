@@ -310,3 +310,268 @@ async fn a_failed_append_is_counted_and_the_next_one_retries() {
     assert_eq!(cursor.value(), 0);
     assert_eq!(journal.failed_appends(), 2, "a success adds nothing");
 }
+
+/// A record about `task` and `agent` in a segment before their creation, so a
+/// lookup that returns it read a segment it did not need.
+async fn plant_an_earlier_segment(root: &Path, task: TaskId, agent: AgentId) {
+    let journal = FileEventJournal::open(root, EventJournalSettings::default()).unwrap();
+    let mut planted = record(Event::TaskStarted(task));
+    planted.agent_id = Some(agent);
+    journal.append(planted).await.unwrap();
+    journal.close();
+}
+
+#[tokio::test]
+async fn a_task_whose_creation_left_the_cache_is_read_from_its_creation_segment_on() {
+    let root = tempfile::tempdir().unwrap();
+    let task = TaskId::new();
+    let agent = AgentId::new();
+    plant_an_earlier_segment(root.path(), task, agent).await;
+
+    let journal = FileEventJournal::open(root.path(), EventJournalSettings::default()).unwrap();
+    let kept = vec![
+        record(Event::TaskCreated(task)),
+        record(Event::AgentSpawned(agent)),
+        record(Event::TaskStarted(task)),
+    ];
+    let ids: Vec<EventId> = kept.iter().map(|r| r.id).collect();
+    append_all(&journal, kept).await;
+    append_all(&journal, ticks(CACHE_RECORDS)).await;
+
+    let history: Vec<EventId> = journal
+        .events_for_task(task)
+        .await
+        .iter()
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(
+        history,
+        vec![ids[0], ids[2]],
+        "only the segments from the creation on are read"
+    );
+    let agent_history: Vec<EventId> = journal
+        .events_for_agent(agent)
+        .await
+        .iter()
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(
+        agent_history,
+        vec![ids[1]],
+        "only the segments from the spawn on are read"
+    );
+}
+
+#[tokio::test]
+async fn a_task_from_before_a_restart_is_still_found_in_every_segment() {
+    let root = tempfile::tempdir().unwrap();
+    let task = TaskId::new();
+    let agent = AgentId::new();
+    {
+        let journal = FileEventJournal::open(root.path(), EventJournalSettings::default()).unwrap();
+        append_all(
+            &journal,
+            vec![
+                record(Event::TaskCreated(task)),
+                record(Event::AgentSpawned(agent)),
+                record(Event::TaskStarted(task)),
+            ],
+        )
+        .await;
+        journal.close();
+    }
+
+    let journal = FileEventJournal::open(root.path(), EventJournalSettings::default()).unwrap();
+    append_all(&journal, ticks(CACHE_RECORDS)).await;
+    assert_eq!(journal.events_for_task(task).await.len(), 2);
+    assert_eq!(journal.events_for_agent(agent).await.len(), 1);
+    assert!(
+        journal.events_for_task(TaskId::new()).await.is_empty(),
+        "an unknown task has no records"
+    );
+}
+
+#[tokio::test]
+async fn starts_in_segments_retention_deleted_are_forgotten() {
+    let root = tempfile::tempdir().unwrap();
+    let settings = EventJournalSettings {
+        max_bytes: 1,
+        ..EventJournalSettings::default()
+    };
+    let journal = FileEventJournal::open(root.path(), settings).unwrap();
+    let (old_task, old_agent) = (TaskId::new(), AgentId::new());
+    append_all(
+        &journal,
+        vec![
+            record(Event::TaskCreated(old_task)),
+            record(Event::AgentSpawned(old_agent)),
+        ],
+    )
+    .await;
+    let chunk = "x".repeat(64 * 1024);
+    let filler = (0..(SEGMENT_BYTES as usize / chunk.len() + 1)).map(|_| {
+        record(Event::AIThinkToken {
+            agent_id: old_agent,
+            task_id: old_task,
+            token: chunk.clone(),
+        })
+    });
+    append_all(&journal, filler.collect()).await;
+    let (new_task, new_agent) = (TaskId::new(), AgentId::new());
+    append_all(
+        &journal,
+        vec![
+            record(Event::TaskCreated(new_task)),
+            record(Event::AgentSpawned(new_agent)),
+        ],
+    )
+    .await;
+    assert_eq!(
+        segments(root.path()).len(),
+        1,
+        "the full segment was deleted"
+    );
+
+    let state = lock(&journal.state);
+    assert!(!state.task_starts.contains_key(&old_task));
+    assert!(!state.agent_starts.contains_key(&old_agent));
+    assert!(state.task_starts.contains_key(&new_task));
+    assert!(state.agent_starts.contains_key(&new_agent));
+}
+
+/// Appends one synthetic task's records: its creation, its agent, then 40
+/// rounds of two reasoning chunks and one 1.5 KB message.
+async fn append_synthetic_task(journal: &FileEventJournal, task: TaskId, agent: AgentId) {
+    use koteli_shared::event::AgentMessageRole;
+    append_all(
+        journal,
+        vec![
+            record(Event::TaskCreated(task)),
+            record(Event::AgentSpawned(agent)),
+            record(Event::TaskStarted(task)),
+        ],
+    )
+    .await;
+    for _ in 0..40 {
+        for _ in 0..2 {
+            let chunk = record(Event::AIThinkToken {
+                agent_id: agent,
+                task_id: task,
+                token: "a reasoning delta chunk".into(),
+            });
+            journal.append(chunk).await.unwrap();
+        }
+        let mut message = record(Event::AgentNodeMessage {
+            id: agent,
+            task_id: task,
+            role: AgentMessageRole::Assistant,
+            content: "x".repeat(1500),
+        });
+        message.agent_id = Some(agent);
+        journal.append(message).await.unwrap();
+    }
+}
+
+fn journal_bytes(dir: &Path) -> u64 {
+    list_segments(dir)
+        .unwrap()
+        .iter()
+        .map(|(_, path)| std::fs::metadata(path).map_or(0, |meta| meta.len()))
+        .sum()
+}
+
+/// The measurement behind the
+/// [design](../../../../docs/core/event-system.md#task-lookups-without-a-scan-design):
+/// run with `cargo test -p koteli-infrastructure --release --lib
+/// measure_lookups_on_a_full_journal -- --ignored --nocapture`; set
+/// `MEASURE_DIR` to measure on a disk other than the temp directory's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "writes a 250 MiB journal and prints timings; run in release"]
+async fn measure_lookups_on_a_full_journal() {
+    use std::time::Instant;
+
+    const FULL: u64 = 250 * 1024 * 1024;
+    let base = std::env::var_os("MEASURE_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
+    let root = tempfile::tempdir_in(base).unwrap();
+    let journal = FileEventJournal::open(root.path(), EventJournalSettings::default()).unwrap();
+    let oldest = (TaskId::new(), AgentId::new());
+    append_synthetic_task(&journal, oldest.0, oldest.1).await;
+    let target_at = FULL - 3 * SEGMENT_BYTES;
+    while journal_bytes(root.path()) < target_at {
+        append_synthetic_task(&journal, TaskId::new(), AgentId::new()).await;
+    }
+    let target = (TaskId::new(), AgentId::new());
+    append_synthetic_task(&journal, target.0, target.1).await;
+    while journal_bytes(root.path()) < FULL {
+        append_synthetic_task(&journal, TaskId::new(), AgentId::new()).await;
+    }
+    let newest = (TaskId::new(), AgentId::new());
+    append_synthetic_task(&journal, newest.0, newest.1).await;
+    journal.sync().unwrap();
+    println!(
+        "journal: {} records, {} MiB, {} segments",
+        journal.event_count().await,
+        journal_bytes(root.path()) / 1024 / 1024,
+        segments(root.path()).len()
+    );
+
+    for (name, task) in [
+        ("created three segments before the newest", target.0),
+        ("created first (every segment since)", oldest.0),
+        ("in the cache", newest.0),
+    ] {
+        let started = Instant::now();
+        let found = journal.events_for_task(task).await.len();
+        println!(
+            "events_for_task, {name}: {found} records in {:?}",
+            started.elapsed()
+        );
+        assert_eq!(found, 122, "every record of the task");
+    }
+    let started = Instant::now();
+    let found = journal.events_for_agent(target.1).await.len();
+    println!(
+        "events_for_agent, spawned three segments before the newest: {found} records in {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        found, 121,
+        "the spawn and every chunk and message of the agent"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_segment_read_leaves_the_async_thread_free() {
+    // WHY a large segment: its read outlasts the timer below by far, so on
+    // the runtime's only thread the timer could fire only after the read
+    // ended. (Not a FIFO: making one needs a child process, whose fork holds
+    // other tests' journal locks for a moment.)
+    const LINES: u64 = 200_000;
+    let root = tempfile::tempdir().unwrap();
+    let mut segment = Vec::new();
+    for cursor in 0..LINES {
+        serde_json::to_writer(
+            &mut segment,
+            &LineOut {
+                v: LINE_VERSION,
+                cursor,
+                record: &record(Event::Tick),
+            },
+        )
+        .unwrap();
+        segment.push(b'\n');
+    }
+    std::fs::write(root.path().join(segment_name(0)), segment).unwrap();
+    let journal =
+        Arc::new(FileEventJournal::open(root.path(), EventJournalSettings::default()).unwrap());
+    append_all(&journal, ticks(CACHE_RECORDS)).await;
+
+    let reader = journal.clone();
+    let lookup = tokio::spawn(async move { reader.events_for_task(TaskId::new()).await });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(
+        !lookup.is_finished(),
+        "the timer fired only after the segment read ended"
+    );
+    assert!(lookup.await.unwrap().is_empty());
+}
