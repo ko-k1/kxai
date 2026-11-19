@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-037 Recover an interrupted rollback at daemon start (active)
+### I-037 Recover an interrupted rollback at daemon start (closed 2026-11-19 on S1; S2 cancelled: no daemon path calls `rollback`, a chat undo commits)
 
 #### T-171: I-037 S1 — an interrupted rollback is undone at daemon start
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (repository), application (bootstrap log), docs
