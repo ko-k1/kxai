@@ -329,13 +329,24 @@ listing them in completion or `/help`: `/q` runs `/exit`; `/resume`,
 `/continue`, and `/history` open the session picker; `/project` runs
 `/model`; `/settings` and `/config` run `/preferences`; `/usage` runs
 `/cost`; `/themes` runs `/theme`; `/mode` and `/agents` run `/agent`;
-`/compress` runs `/compact`; and `/thinking` runs `/details`, arguments kept.
-Names for features koteli lacks (`/btw`, `/effort`, `/variants`,
-`/plugins`, `/mcp`, `/permissions`, `/approvals`, `/memory`, `/login`,
-`/logout`) answer with a notice naming koteli's way instead of an unknown
-command. `/status` shows the chat's agent, model, project, session, daemon
-connection, and token spend; `/models` shows the model and where it comes
-from (no model picker yet).
+`/compress` runs `/compact`; `/thinking` runs `/details`; and `/effort` and
+`/variants` run `/models`, arguments kept.
+Names for features koteli lacks (`/btw`, `/plugins`, `/mcp`,
+`/permissions`, `/approvals`, `/memory`, `/login`, `/logout`) answer with a
+notice naming koteli's way instead of an unknown command. `/status` shows the
+chat's agent, model, project, session, daemon connection, and token spend.
+`/models` opens a pane listing the agent's own model, then each daemon
+profile by name with its model and declared thinking levels (I-043):
+`↑`/`↓` (or `k`/`j`) pick the model, `←`/`→` (or `h`/`l`) step the
+selected row's level from `off` through the levels its profile declares,
+Enter applies, and Esc closes. The choice answers this chat's next turns,
+survives an agent switch, and is saved with the session (`model_profile`
+and `reasoning_effort` in the session index); the input title and each turn
+footer show it as `model · level`. The agent's tools and prompt stay the
+role's ([choosing the model and thinking level](conversational-agent.md#choosing-the-model-and-thinking-level)).
+A reopened session whose profile the daemon no longer declares falls back to
+the agent's model with a notice. A daemon from before I-043 gets a notice
+instead of the pane.
 `/export` hands the whole transcript to `$PAGER` (run through the shell, so
 `PAGER="less -R"` works; `less` when unset, `more` on Windows): the TUI
 releases the terminal, waits for the pager, and takes the terminal back.

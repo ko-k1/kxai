@@ -6,6 +6,7 @@ pub(super) fn normal_chat_tab_agent(chat: &ChatModel) -> Option<AgentType> {
         || chat.agent_busy
         || chat.show_help
         || chat.show_agent_picker
+        || chat.model_picker.is_some()
         || chat.show_theme_picker
         || chat.show_session_picker
     {

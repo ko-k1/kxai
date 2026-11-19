@@ -5,6 +5,7 @@ mod events;
 mod in_process;
 mod input;
 mod layout;
+mod model_picker;
 mod notifications;
 mod session;
 mod turn_launch;
@@ -25,6 +26,7 @@ pub use self::input::{
 #[cfg(test)]
 pub use self::layout::DEFAULT_TERMINAL_ROWS;
 pub use self::layout::{ChatRegion, IdeAreas, IdeLayout, RegionSeparator};
+pub use self::model_picker::{ModelChoice, ModelPicker, picker_rows, restored_choice};
 pub use self::notifications::ChatNotification;
 pub(crate) use self::turn_launch::{TurnInput, TurnLauncher, TurnRequest, TurnStream};
 pub use self::workspace::{ChatTabId, ChatWorkspace, PaneLayout, SpatialDirection};
@@ -144,6 +146,11 @@ pub struct ChatModel {
     pub last_telemetry: Option<LlmCallTelemetry>,
     pub last_chat_manifest: Option<ContextManifest>,
     pub auto_compact_override: Option<AutoCompactOverride>,
+    /// The model and thinking level `/models` chose; kept across agent
+    /// switches, sent with every turn (I-043).
+    pub model_choice: ModelChoice,
+    /// The open `/models` pane.
+    pub model_picker: Option<ModelPicker>,
     /// The user was told this tab's window is too small for automatic
     /// compaction to help; told once, not before every turn.
     unhelpful_auto_compaction_reported: bool,
@@ -562,6 +569,8 @@ impl ChatModel {
             last_telemetry: None,
             last_chat_manifest: None,
             auto_compact_override: None,
+            model_choice: ModelChoice::default(),
+            model_picker: None,
             unhelpful_auto_compaction_reported: false,
             last_seen_token_usage: 0,
             session_synced_len: 0,
@@ -775,6 +784,8 @@ mod tests {
             last_telemetry: None,
             auto_compact_override: None,
             last_compaction: None,
+            model_profile: None,
+            reasoning_effort: None,
         }
     }
 

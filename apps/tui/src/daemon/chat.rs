@@ -176,8 +176,8 @@ fn agent_start_params(
         retry,
         previous_manifest: request.previous_manifest,
         profile: Some(profile_name),
-        model_profile: None,
-        reasoning_effort: None,
+        model_profile: request.model_profile,
+        reasoning_effort: request.config.reasoning_effort,
         system_prompt: Some(request.config.system_prompt),
         allow_destructive: request.config.allow_destructive,
         interactive_input: true,
@@ -648,6 +648,7 @@ mod tests {
             },
             previous_manifest: None,
             conversation_id: "conversation-1".into(),
+            model_profile: None,
         }
     }
 
@@ -818,6 +819,28 @@ mod tests {
         assert_eq!(params.system_prompt.as_deref(), Some("be brief"));
         assert!(params.allow_destructive);
         assert_eq!(params.conversation_id, "conversation-1");
+    }
+
+    #[test]
+    fn the_chosen_model_and_level_travel_as_start_fields() {
+        use koteli_shared::reasoning::ReasoningEffort;
+
+        let mut request = turn_request(TurnInput::Fresh(vec![ChatMessage::user("now")]));
+        request.model_profile = Some("powerful".into());
+        request.config.reasoning_effort = Some(ReasoningEffort::High);
+        let params = agent_start_params("build".into(), "/project".into(), request);
+
+        assert_eq!(params.profile.as_deref(), Some("build"), "the role stays");
+        assert_eq!(params.model_profile.as_deref(), Some("powerful"));
+        assert_eq!(params.reasoning_effort, Some(ReasoningEffort::High));
+
+        let plain = agent_start_params(
+            "build".into(),
+            "/project".into(),
+            turn_request(TurnInput::Fresh(vec![ChatMessage::user("now")])),
+        );
+        assert_eq!(plain.model_profile, None);
+        assert_eq!(plain.reasoning_effort, None);
     }
 
     #[test]

@@ -182,5 +182,7 @@ pub(super) fn session_info_for_test(
         last_telemetry: None,
         auto_compact_override: None,
         last_compaction: None,
+        model_profile: None,
+        reasoning_effort: None,
     }
 }

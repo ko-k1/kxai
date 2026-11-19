@@ -390,6 +390,8 @@ impl SessionStore {
             last_telemetry: None,
             auto_compact_override: None,
             last_compaction: None,
+            model_profile: None,
+            reasoning_effort: None,
         };
         std::fs::create_dir_all(self.sessions_dir.join(id.to_string()))?;
         let previous_current = self.current_id;
@@ -444,6 +446,32 @@ impl SessionStore {
         self.update_session(session_id, move |session| {
             session.agent = agent;
             session.model = model;
+        })
+    }
+
+    /// Record the session's `/models` choice; writes nothing when it is
+    /// already recorded.
+    pub fn update_model_choice(
+        &mut self,
+        session_id: Uuid,
+        model_profile: Option<&str>,
+        reasoning_effort: Option<koteli_shared::reasoning::ReasoningEffort>,
+    ) -> io::Result<()> {
+        if self
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .is_none_or(|session| {
+                session.model_profile.as_deref() == model_profile
+                    && session.reasoning_effort == reasoning_effort
+            })
+        {
+            return Ok(());
+        }
+        let model_profile = model_profile.map(str::to_owned);
+        self.update_session(session_id, move |session| {
+            session.model_profile = model_profile;
+            session.reasoning_effort = reasoning_effort;
         })
     }
 

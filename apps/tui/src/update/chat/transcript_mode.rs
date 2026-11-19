@@ -94,6 +94,7 @@ fn blocked(app: &App) -> bool {
             || chat.show_help
             || chat.show_session_picker
             || chat.show_agent_picker
+            || chat.model_picker.is_some()
             || chat.show_theme_picker
             || chat.entries.is_empty()
     })

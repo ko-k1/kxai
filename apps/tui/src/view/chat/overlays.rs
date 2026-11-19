@@ -209,6 +209,10 @@ pub(super) fn render_chat_overlays(
         render_agent_picker(f, chat, &mut pane_render.agent_picker_area, area);
     }
 
+    if let Some(picker) = &chat.model_picker {
+        render_model_picker(f, picker, &chat.model_choice, area);
+    }
+
     if chat.show_theme_picker {
         render_theme_picker(f, chat, area);
     }
@@ -401,6 +405,96 @@ fn render_about_overlay(f: &mut Frame, area: Rect) {
             .wrap(Wrap { trim: false }),
         popup_area,
     );
+}
+
+/// The `/models` pane: one row per model, the selected row's levels beside
+/// it with the chosen one reversed.
+fn render_model_picker(
+    f: &mut Frame,
+    picker: &crate::model::chat::ModelPicker,
+    current: &crate::model::chat::ModelChoice,
+    area: Rect,
+) {
+    let accent = Style::default().fg(theme().accent);
+    let muted = Style::default().fg(theme().muted);
+    let mut content = vec![
+        Line::from(""),
+        Line::from(Span::styled(
+            "  Select Model",
+            accent.add_modifier(Modifier::BOLD),
+        )),
+        Line::from(""),
+    ];
+    let name_width = picker
+        .rows
+        .iter()
+        .map(|row| row.profile.as_deref().unwrap_or("agent").chars().count())
+        .max()
+        .unwrap_or(5);
+    for (index, row) in picker.rows.iter().enumerate() {
+        let selected = index == picker.selection;
+        let name = row.profile.as_deref().unwrap_or("agent");
+        let mut spans = vec![
+            Span::styled(
+                if row.profile == current.profile {
+                    "■ "
+                } else {
+                    "  "
+                },
+                accent.add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!("{name:<name_width$}"),
+                if selected {
+                    accent.add_modifier(Modifier::BOLD | Modifier::REVERSED)
+                } else {
+                    accent.add_modifier(Modifier::BOLD)
+                },
+            ),
+            Span::styled(
+                format!("  {}", row.model),
+                Style::default().fg(theme().text),
+            ),
+        ];
+        if selected {
+            spans.push(Span::raw("  "));
+            for level in picker.offered() {
+                let style = if level == picker.effort {
+                    accent.add_modifier(Modifier::REVERSED)
+                } else {
+                    muted
+                };
+                spans.push(Span::styled(format!(" {level} "), style));
+            }
+        } else if !row.levels.is_empty() {
+            let levels: Vec<_> = row.levels.iter().map(|level| level.as_str()).collect();
+            spans.push(Span::styled(format!("  ({})", levels.join(", ")), muted));
+        }
+        content.push(Line::from(spans));
+    }
+    content.push(Line::from(""));
+    content.push(Line::from(Span::styled(
+        "  ↑/↓ model · ←/→ thinking · Enter apply · Esc cancel",
+        muted,
+    )));
+
+    let max_content_w = content.iter().map(|line| line.width()).max().unwrap_or(40);
+    let popup_w = (max_content_w as u16 + 4).min(area.width.saturating_sub(2));
+    let popup_h = (content.len() as u16 + 2).min(area.height.saturating_sub(2));
+    let popup_area = Rect {
+        x: area.x + (area.width.saturating_sub(popup_w)) / 2,
+        y: area.y + (area.height.saturating_sub(popup_h)) / 2,
+        width: popup_w,
+        height: popup_h,
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(accent)
+        .title(" Model ")
+        .title_style(accent.add_modifier(Modifier::BOLD));
+    clear(f, popup_area);
+    f.render_widget(Paragraph::new(Text::from(content)).block(block), popup_area);
 }
 
 fn render_agent_picker(
@@ -1250,10 +1344,11 @@ pub(super) fn render_input_with_focus(
     } else {
         chat.current_agent.name().to_string()
     };
-    let title_label = if chat.model_name.is_empty() || chat.interactive_call_id.is_some() {
+    let model = chat.model_display();
+    let title_label = if model.is_empty() || chat.interactive_call_id.is_some() {
         title_text.to_string()
     } else {
-        format!("{title_text} ({})", chat.model_name)
+        format!("{title_text} ({model})")
     };
     let input_block = Block::default()
         .borders(Borders::ALL)
@@ -1563,6 +1658,59 @@ mod tests {
         }
         assert!(rendered.contains("No mentions found"));
         assert_eq!(rendered.matches("@x").count(), 1);
+    }
+
+    #[test]
+    fn the_model_pane_lists_models_and_reverses_the_chosen_level() {
+        use crate::model::chat::{ModelChoice, ModelPicker, picker_rows};
+        use koteli_shared::reasoning::ReasoningEffort;
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let profiles = std::collections::HashMap::from([(
+            "powerful".to_string(),
+            koteli_protocol::AgentProfileEntry {
+                name: "powerful".into(),
+                description: String::new(),
+                provider: "openai".into(),
+                model: "large".into(),
+                context_window: None,
+                tool_permissions: Default::default(),
+                reasoning: Some(vec![ReasoningEffort::Low, ReasoningEffort::High]),
+            },
+        )]);
+        let current = ModelChoice {
+            profile: Some("powerful".into()),
+            model: Some("large".into()),
+            effort: Some(ReasoningEffort::High),
+        };
+        let picker = ModelPicker::new(picker_rows("ask", "small", &profiles).unwrap(), &current);
+
+        let mut terminal = Terminal::new(TestBackend::new(70, 14)).unwrap();
+        let frame = terminal
+            .draw(|frame| render_model_picker(frame, &picker, &current, frame.area()))
+            .unwrap();
+        let buffer = frame.buffer;
+        let rows: Vec<String> = (0..14)
+            .map(|y| (0..70).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect();
+        let text = rows.join("\n");
+
+        assert!(text.contains("Select Model"), "{text}");
+        let agent_row = rows.iter().find(|row| row.contains("small")).expect(&text);
+        assert!(agent_row.contains("agent"), "{agent_row}");
+        let chosen = rows.iter().find(|row| row.contains("large")).expect(&text);
+        assert!(
+            chosen.contains("■ powerful"),
+            "the current choice is marked: {chosen}"
+        );
+        assert!(chosen.contains(" off ") && chosen.contains(" low ") && chosen.contains(" high "));
+        let y = rows.iter().position(|row| row.contains("large")).unwrap() as u16;
+        let col = chosen[..chosen.find(" high ").unwrap()].chars().count() as u16 + 1;
+        assert!(
+            buffer[(col, y)].modifier.contains(Modifier::REVERSED),
+            "the chosen level is reversed"
+        );
+        assert!(text.contains("←/→ thinking"), "{text}");
     }
 
     #[test]

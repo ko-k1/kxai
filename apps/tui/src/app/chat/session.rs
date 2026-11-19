@@ -3,6 +3,29 @@
 use super::*;
 
 impl App {
+    /// Make `choice` the focused chat's model and level, and record it on its
+    /// session when it has one (a new chat records it with its first turn).
+    pub fn set_model_choice(&mut self, choice: crate::model::chat::ModelChoice) {
+        let session_id = self.focused_session_id();
+        let Some(chat) = self.chat_model_mut() else {
+            return;
+        };
+        chat.model_choice = choice.clone();
+        let shown = chat.model_display();
+        let persistence_error = session_id.and_then(|session_id| {
+            self.session
+                .store
+                .update_model_choice(session_id, choice.profile.as_deref(), choice.effort)
+                .err()
+        });
+        if let Some(chat) = self.chat_model_mut() {
+            match persistence_error {
+                Some(error) => chat.notify_error(format!("Session write failed: {error}")),
+                None => chat.notify_info(format!("Model: {shown}. It answers from the next turn.")),
+            }
+        }
+    }
+
     pub fn switch_to_chat(&mut self) {
         if self.chat.workspace.is_none() {
             self.open_chat_with_agent(AgentType::Ask);
@@ -188,6 +211,15 @@ impl App {
         chat.project_root = project_root.clone();
         chat.current_agent = agent_type;
         chat.model_name = model_name;
+        let (model_choice, model_notice) = crate::model::chat::restored_choice(
+            info.model_profile.as_deref(),
+            info.reasoning_effort,
+            self.connection.daemon.get_agent_profiles(),
+        );
+        chat.model_choice = model_choice;
+        if let Some(notice) = model_notice {
+            chat.notify_warn(notice);
+        }
         chat.restore_session(
             messages,
             token_usage,

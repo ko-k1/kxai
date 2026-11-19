@@ -175,6 +175,7 @@ pub(super) fn on_key(app: &mut App, key: &KeyEvent) -> Option<bool> {
             || chat.show_help
             || chat.show_session_picker
             || chat.show_agent_picker
+            || chat.model_picker.is_some()
             || chat.show_theme_picker
             || chat.mention_picker_active()
             || chat.input.starts_with('/');

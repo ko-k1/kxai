@@ -116,6 +116,16 @@ impl DaemonHandle {
         self.graph_snapshot.take()
     }
 
+    /// A disconnected handle reporting `profiles`, as a connection would.
+    #[cfg(test)]
+    pub(crate) fn with_test_profiles(
+        profiles: HashMap<String, koteli_protocol::AgentProfileEntry>,
+    ) -> Self {
+        let mut handle = Self::disconnected();
+        handle.agent_profiles = profiles;
+        handle
+    }
+
     /// A disconnected handle reporting one agent profile's context window and
     /// the daemon's auto-compaction defaults, as a connection would.
     #[cfg(test)]

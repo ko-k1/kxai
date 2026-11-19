@@ -50,6 +50,7 @@ struct ChatSyncJob {
     pending_retry_allowed: bool,
     has_retry_update: bool,
     telemetry: Option<koteli_shared::context::LlmCallTelemetry>,
+    model_choice: crate::model::chat::ModelChoice,
 }
 
 pub(super) struct PendingCompaction {
@@ -348,6 +349,7 @@ mod tests {
             pending_retry_allowed: true,
             has_retry_update: false,
             telemetry: None,
+            model_choice: Default::default(),
         }
     }
 
