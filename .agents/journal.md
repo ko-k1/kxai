@@ -464,3 +464,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-19 | curate | curation: no suggestions (no lessons, nothing misled, nothing due for promotion or retirement); nothing proposed | used: - | helped: - | misled: - | changed: -
 - 2026-11-19 | task | I-040 S3: live stub check showed a budgeted task routed down build->balanced; recorded in model-router page, PR opened | used: live-check-delegation, plan-change, select-work, verify-change | helped: - | misled: - | changed: -
 - 2026-11-19 | task | closed I-040 on exit criteria, no feedback | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-19 | task | proposed I-041 (ask the delegating human mid-task), the next Stretch item after I-040 | used: select-work | helped: - | misled: - | changed: -
