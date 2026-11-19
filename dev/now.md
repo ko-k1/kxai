@@ -43,7 +43,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | The [adaptive orchestration](../docs/core/adaptive-orchestration.md) page has a design section with code citations, options, limits on asking, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it; `check_docs.py` and the link check pass. | T-181 | done |
 | S2 | The accepted recommendation is built: a test seen failing first; a delegated task whose worker asks gets the answer and continues, and one with no answer goes on after the limit, shown in `task status` and the daemon log; docs, the AO6 row, and `CHANGELOG.md` updated; gate passes. | T-182 | done |
-| S3 | A live delegated task through the stub-model check asks the delegating human and uses the answer, commands and output recorded in the adaptive-orchestration page. | to create | pending |
+| S3 | A live delegated task through the stub-model check asks the delegating human and uses the answer, commands and output recorded in the adaptive-orchestration page. | T-183 | done |
 
 ## Last closed
 
