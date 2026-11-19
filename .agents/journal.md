@@ -467,3 +467,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-19 | task | proposed I-041 (ask the delegating human mid-task), the next Stretch item after I-040 | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-19 | task | I-041 S1: designed asking the delegating human mid-task (ask_human over the turn's confirmation channel), awaiting acceptance | used: plan-change, select-work, update-docs | helped: - | misled: - | changed: -
 - 2026-11-19 | task | I-041 S1 accepted (option A, recommended limits, questions field), T-181 done | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-19 | task | I-041 S2: ask_human worker tool built (asker on ChatApprovals, per-attempt questions field, task status line); gate passed after freeing disk (incremental cache) | used: plan-change, update-docs, verify-change | helped: - | misled: - | changed: -
