@@ -84,3 +84,4 @@ guide, a new dependency), and S2's live spend.
 ## Progress log
 
 - 2026-11-19: plan approved as I-043; no slice started.
+- 2026-11-19: S1 (T-187) built. Capability decision: `AgentProfileEntry.reasoning` is an `Option`, always `Some` from a daemon that honors overrides (no handshake change). The effort travels `ChatAgentStartParams` → `ChatConfig` → `LlmRequestContext` → provider `Conversation.reasoning_effort` (set in `prepare_conversation`), which S2's adapters read. Client literals (CLI, GUI, TUI) got `None` for the new fields; GUI build UNVERIFIED locally.
