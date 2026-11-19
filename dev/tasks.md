@@ -26,6 +26,16 @@ None.
 
 ## Completed
 
+### I-038 In-scope Partial rows say what the pre-release still needs (active)
+
+#### T-172: I-038 S1 — a failed journal append shows on `GET /metrics`
+- **Status**: ✅ done | **Priority**: medium | **Area**: application (daemon), kotelid (metrics), docs
+- **Desc**: `GET /metrics` serves `koteli_journal_failed_appends_total`, the count `FileEventJournal::failed_appends()` already keeps, as the [durable journal design](../docs/core/event-system.md#durable-journal-design) says; absent when the daemon has no durable journal. No wire or persisted change.
+- **Acceptance passed** (2026-11-19):
+  - `metrics::tests::journal_failed_appends_are_a_counter_only_with_a_durable_journal` seen failing against a stub (`left: ""`), then passing. `http::tests::metrics_count_failed_journal_appends_only_with_a_durable_journal`: a daemon with a home serves the counter at 0, one without serves none; seen failing with the bootstrap wiring removed. `event_journal::tests::a_failed_append_is_counted_and_the_next_one_retries` pins the count the metric reads (it already held).
+  - Scratch `kotelid` (offline mock profile, ports 42237/42238): at start `koteli_journal_failed_appends_total 0`; with a directory in place of the first segment a chat turn moved it to `2` while `koteli_events_total` stayed `0`, logging `an event was not journaled ... File exists (os error 17)` twice; after removing it the next turn was journaled (`koteli_events_total 2`, segment created) and the counter stayed `2`.
+  - Full gate passed. Not counted (documented limit): a failed periodic sync, which is logged only.
+
 ### I-037 Recover an interrupted rollback at daemon start (closed 2026-11-19 on S1; S2 cancelled: no daemon path calls `rollback`, a chat undo commits)
 
 #### T-171: I-037 S1 — an interrupted rollback is undone at daemon start
