@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-11-19.
+Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-11-20.
 
 ## Current implementation
 
@@ -75,8 +75,18 @@ Not every model accepts every level, and some refuse any reasoning setting
 (older Anthropic models take only `budget_tokens`; a non-reasoning OpenAI
 model refuses `reasoning_effort`). That is why a profile lists only the levels
 its model accepts: an undeclared level never reaches the provider. The
-shapes follow each provider's documentation as of 2026-11-19; no live call
-has checked them (UNVERIFIED).
+shapes follow each provider's documentation as of 2026-11-19.
+
+Live checks, one request at `low` each
+(`cargo test -p koteli-infrastructure --test reasoning_live -- --ignored --nocapture`,
+which takes a `~/.koteli` profile and refuses without one), on 2026-11-20:
+
+| Provider and model | Answer |
+|---|---|
+| Kilo gateway, `nvidia/nemotron-3.5-super-vl:free` | accepted; the answer came with reasoning |
+| Kilo gateway, `cohere/north-mini-code:free` | accepted; the answer came with reasoning |
+| Mistral, `ministral-3b-2512` | `400`, `reasoning_effort is not enabled for this model`: the field is known, and this model is one a profile must not declare `reasoning` for |
+| Anthropic, Gemini | not run: no profile for them (UNVERIFIED) |
 
 ## Project instructions
 
