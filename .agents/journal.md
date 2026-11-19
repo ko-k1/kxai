@@ -460,3 +460,5 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-19 | task | closed I-039 on exit criteria, no feedback | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-19 | task | proposed I-040 (routing by cost), the first Stretch item, since every in-scope row's remaining parts are deferred | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-19 | task | I-040 S1: designed routing a budgeted task by cost; the user accepted A/1/R1 | used: select-work, update-docs | helped: - | misled: - | changed: -
+- 2026-11-19 | task | I-040 S2 (T-179): a budget that caps the routed model routes a worker attempt to a cheaper declared, priced profile, shown as plan.routed; gate passed after freeing disk (incremental cache) | used: plan-change, update-docs, verify-change | helped: - | misled: - | changed: -
+- 2026-11-19 | curate | curation: no suggestions (no lessons, nothing misled, nothing due for promotion or retirement); nothing proposed | used: - | helped: - | misled: - | changed: -

@@ -16,6 +16,7 @@ use koteli_core::agent::{
 use koteli_core::authority::Authority;
 use koteli_core::dispute::DisputeLedger;
 use koteli_core::event::EventBus;
+use koteli_core::execution::StoredRoute;
 use koteli_core::execution_plan::{self, ExecutionPlan};
 use koteli_core::message::Mailbox;
 use koteli_core::model::SamplingBackend;
@@ -416,15 +417,23 @@ impl ApplicationBehaviorFactory {
     /// WHY risk first: a high-risk task keeps the model its risk routes it
     /// to however simple its structure looks (I-002, approved boundary).
     pub(crate) fn model_profile<'a>(&'a self, task: &'a Task) -> Option<&'a str> {
+        let last = *self.route(task)?.chain.last()?;
+        (Some(last) != task.agent_profile.as_deref()).then_some(last)
+    }
+
+    /// The profiles [`model_profile`](Self::model_profile) walks for
+    /// `task`, and whether it started at a risk profile; `None` when the
+    /// task has no profile and none is declared for its risk or tier.
+    fn route<'a>(&'a self, task: &'a Task) -> Option<Route<'a>> {
         let profiles = self.profiles();
         let risk = risk_profile(task.brief.risk.level);
         let tier = self.tier(task).map(ModelTier::as_str);
-        let start = match profiles
-            .get_key_value(risk)
-            .or_else(|| tier.and_then(|tier| profiles.get_key_value(tier)))
-        {
-            Some((name, _)) => name.as_str(),
-            None => task.agent_profile.as_deref()?,
+        let (start, by_risk) = if let Some((name, _)) = profiles.get_key_value(risk) {
+            (name.as_str(), true)
+        } else if let Some((name, _)) = tier.and_then(|tier| profiles.get_key_value(tier)) {
+            (name.as_str(), false)
+        } else {
+            (task.agent_profile.as_deref()?, false)
         };
         let mut chain = vec![start];
         for _ in 0..task.retry_feedback.len() {
@@ -446,8 +455,7 @@ impl ApplicationBehaviorFactory {
             }
             chain.push(next);
         }
-        let last = chain[chain.len() - 1];
-        (Some(last) != task.agent_profile.as_deref()).then_some(last)
+        Some(Route { chain, by_risk })
     }
 
     /// The tier the complexity of `task`'s latest plan selects, once the
@@ -474,10 +482,27 @@ impl ApplicationBehaviorFactory {
         &self,
         task: &Task,
     ) -> Result<ResolvedChatBackend, ChatBackendResolutionError> {
+        self.resolve_attempt_backend(task, None).await
+    }
+
+    /// The model an attempt of `task` runs on: the cheaper profile `cost`
+    /// names when its spend budget routed it down, else
+    /// [`resolve_task_backend`](Self::resolve_task_backend)'s.
+    ///
+    /// WHY no fallback here either: a cheaper profile that cannot be built
+    /// fails the attempt, as a tier profile does.
+    async fn resolve_attempt_backend(
+        &self,
+        task: &Task,
+        cost: Option<&StoredRoute>,
+    ) -> Result<ResolvedChatBackend, ChatBackendResolutionError> {
         let mut resolved = self
             .resolve_chat_backend(task.agent_profile.as_deref())
             .await?;
-        let Some(routed) = self.model_profile(task) else {
+        let Some(routed) = cost
+            .map(|route| route.profile.as_str())
+            .or_else(|| self.model_profile(task))
+        else {
             return Ok(resolved);
         };
         let profile = self.profiles.resolve(Some(routed))?;
@@ -488,6 +513,7 @@ impl ApplicationBehaviorFactory {
             tier = self.tier(task).map_or("none", ModelTier::as_str),
             rejected_attempts = task.retry_feedback.len(),
             profile = routed,
+            routed_down_from = cost.map_or("none", |route| route.from.as_str()),
             model = %backend.model,
             "task model routed"
         );
@@ -499,7 +525,10 @@ impl ApplicationBehaviorFactory {
 
     /// Refuse an attempt of `task` once a `budget-usd` that covers it is
     /// spent, and otherwise cap `charged`'s tokens at what the least of the
-    /// rests buys at the attempt model's dearest token price.
+    /// rests buys at the attempt model's dearest token price. When that cap
+    /// is below the attempt's limit and `may_route`, the attempt may run on
+    /// a cheaper declared profile instead ([`cheaper_profile`]), returned
+    /// as its route, and is capped at that model's price.
     ///
     /// A budget covers its task and every task under it: the task's own
     /// profile's and each budget of a task above it count, and each is
@@ -513,12 +542,18 @@ impl ApplicationBehaviorFactory {
     /// that one call, and a tree by one call per agent running at once. A
     /// model the prices leave out gets no cap; its spend is unpriced and the
     /// check between attempts counts only what is priced.
+    ///
+    /// WHY routing and the cap in one place: the cap must be computed for
+    /// the model the attempt really runs on.
+    ///
+    /// [`cheaper_profile`]: Self::cheaper_profile
     async fn charge_spend_budget(
         &self,
         task: &Task,
         gateway: &GatewayOutcome,
         charged: &mut Task,
-    ) -> Result<(), ApplicationBehaviorCreationError> {
+        may_route: bool,
+    ) -> Result<Option<StoredRoute>, ApplicationBehaviorCreationError> {
         let budget_of = |name: &str| {
             self.profiles()
                 .get(name)
@@ -544,7 +579,7 @@ impl ApplicationBehaviorFactory {
             budget_of,
         );
         if holders.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         let planning = self.prices.cost(&AttemptUsage {
             gateway_tokens: gateway.tokens(),
@@ -565,26 +600,146 @@ impl ApplicationBehaviorFactory {
                 .flat_map(|snapshot| snapshot.spent_under(holder.task_id))
                 .fold(planning, |cost, usage| cost.plus(self.prices.cost(&usage)))
         };
+        let limit = charged.budget.max_tokens;
         match tightest_cap(&holders, spent_under, price)? {
-            Some((cap, holder, spent)) if cap < charged.budget.max_tokens => {
+            Some((cap, holder, spent)) if cap < limit => {
+                let cheaper = match (may_route, price) {
+                    (true, Some(price)) => {
+                        self.cheaper_profile(task, price, cap, limit, |price| {
+                            // WHY ignored: a holder with too little for one
+                            // cheaper token has already refused the routed
+                            // model above.
+                            tightest_cap(&holders, spent_under, Some(price))
+                                .ok()
+                                .flatten()
+                                .map(|(cap, ..)| cap)
+                        })
+                        .await
+                    }
+                    _ => None,
+                };
+                let left = usd(holder.budget_micro_usd.saturating_sub(spent.micro_usd));
+                let Some(cheaper) = cheaper else {
+                    info!(
+                        task = %task.id,
+                        budget_of = %holder.task_id,
+                        spent = %usd(spent.micro_usd),
+                        budget = %usd(holder.budget_micro_usd),
+                        tokens = cap,
+                        "capping the attempt at what its spend budget has left"
+                    );
+                    charged.budget.max_tokens = cap;
+                    return Ok(None);
+                };
+                let from = self
+                    .model_profile(task)
+                    .or(task.agent_profile.as_deref())
+                    .unwrap_or("default")
+                    .to_owned();
+                let routed_model = model.as_deref().unwrap_or("unknown");
+                let cheaper_tokens = cheaper
+                    .cap
+                    .map_or_else(|| "no cap".to_owned(), |cap| format!("{cap} tokens"));
+                let route = StoredRoute {
+                    profile: cheaper.profile,
+                    from,
+                    reason: format!(
+                        "{left} left of {}: {cap} tokens on {routed_model}, {cheaper_tokens} on {}",
+                        usd(holder.budget_micro_usd),
+                        cheaper.model
+                    ),
+                };
                 info!(
                     task = %task.id,
                     budget_of = %holder.task_id,
-                    spent = %usd(spent.micro_usd),
-                    budget = %usd(holder.budget_micro_usd),
-                    tokens = cap,
-                    "capping the attempt at what its spend budget has left"
+                    profile = %route.profile,
+                    routed_down_from = %route.from,
+                    reason = %route.reason,
+                    "routing the attempt down to a cheaper model its spend budget affords"
                 );
-                charged.budget.max_tokens = cap;
+                if let Some(cheaper_cap) = cheaper.cap.filter(|cheaper_cap| *cheaper_cap < limit) {
+                    charged.budget.max_tokens = cheaper_cap;
+                }
+                Ok(Some(route))
             }
-            Some(_) => {}
-            None => warn!(
-                task = %task.id,
-                model = model.as_deref().unwrap_or("unknown"),
-                "the spend budget cannot cap this attempt: the daemon has no price for its model"
-            ),
+            Some(_) => Ok(None),
+            None => {
+                warn!(
+                    task = %task.id,
+                    model = model.as_deref().unwrap_or("unknown"),
+                    "the spend budget cannot cap this attempt: the daemon has no price for its model"
+                );
+                Ok(None)
+            }
         }
-        Ok(())
+    }
+
+    /// The cheaper profile an attempt of `task` runs on when its spend
+    /// budget caps the routed model, at `price`, at `cap` tokens, below
+    /// `limit`; `cap_on` gives the cap at another price (`None` for none).
+    ///
+    /// Candidates are the profiles named for a tier and the task's own,
+    /// when declared, priced, and cheaper by dearest token price. Of those,
+    /// the dearest whose cap covers `limit`, else the one with the largest
+    /// cap when it is larger than `cap`; else `None`.
+    ///
+    /// WHY no candidate for a risk route: a high-risk task keeps the model
+    /// its risk routes it to (I-002). WHY not a profile on the escalate
+    /// chain: a retry must not go back down to a model it escalated away
+    /// from. WHY only priced ones: an unknown cost is not free.
+    async fn cheaper_profile(
+        &self,
+        task: &Task,
+        price: &ModelPrice,
+        cap: u64,
+        limit: u64,
+        cap_on: impl Fn(&ModelPrice) -> Option<u64>,
+    ) -> Option<Cheaper> {
+        let route = self.route(task);
+        if route.as_ref().is_some_and(|route| route.by_risk) {
+            return None;
+        }
+        let visited = route.map(|route| route.chain).unwrap_or_default();
+        let routed = dearest(price);
+        let mut names: Vec<&str> = Vec::new();
+        for name in [ModelTier::Fast, ModelTier::Balanced, ModelTier::Powerful]
+            .map(ModelTier::as_str)
+            .into_iter()
+            .chain(task.agent_profile.as_deref())
+        {
+            if !visited.contains(&name) && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        let mut best: Option<Cheaper> = None;
+        for name in names {
+            let Ok(profile) = self.profiles.resolve(Some(name)) else {
+                continue;
+            };
+            let Ok(backend) = self.backends.resolve(profile.name, profile.profile).await else {
+                continue;
+            };
+            let Some(candidate_price) = self.prices.models.get(&backend.model) else {
+                continue;
+            };
+            let candidate_dearest = dearest(candidate_price);
+            if candidate_dearest >= routed {
+                continue;
+            }
+            let candidate = Cheaper {
+                profile: name.to_owned(),
+                model: backend.model,
+                cap: cap_on(candidate_price),
+                dearest: candidate_dearest,
+            };
+            if best
+                .as_ref()
+                .is_none_or(|best| candidate.better_than(best, limit))
+            {
+                best = Some(candidate);
+            }
+        }
+        best.filter(|best| best.covers(limit) || best.cap.is_some_and(|best| best > cap))
     }
 
     async fn create_application_behavior(
@@ -641,6 +796,7 @@ impl ApplicationBehaviorFactory {
                     .map(|edge| format!("{} → {}", edge.caller, edge.callee))
                     .collect(),
                 complexity: Some(complexity),
+                routed: None,
             },
         );
         // WHY the reviews too: a retry after a rejecting review would
@@ -695,8 +851,13 @@ impl ApplicationBehaviorFactory {
                 cheapest,
             });
         }
-        self.charge_spend_budget(task, &gateway, &mut charged)
+        // WHY not for a resumed attempt or a coordinator: the first continues
+        // the interrupted attempt's model, and the second calls no model.
+        let may_route = resume.is_none() && plan.runs_as() != ExecutionShape::Coordinator;
+        let routed = self
+            .charge_spend_budget(task, &gateway, &mut charged, may_route)
             .await?;
+        self.plans.route(task.id, routed.clone());
         let task = &charged;
         // WHY the factory: it is the system policy's composition root, so
         // the grants come from the plan, never from the agent itself.
@@ -724,7 +885,7 @@ impl ApplicationBehaviorFactory {
             }));
         }
 
-        let resolved = self.resolve_task_backend(task).await?;
+        let resolved = self.resolve_attempt_backend(task, routed.as_ref()).await?;
         let recorder = self
             .events
             .clone()
@@ -1378,16 +1539,60 @@ fn budget_cap(
 fn tokens_within(remaining: u64, price: &ModelPrice) -> Option<u64> {
     // A price per million tokens is a price in millionths of a dollar per
     // token.
-    let dearest = [
+    let dearest = dearest(price);
+    // Saturates (the `as` cast) only for a near-free price.
+    (dearest > 0.0).then(|| (remaining as f64 / dearest).floor() as u64)
+}
+
+/// `price`'s dearest token, per million tokens.
+fn dearest(price: &ModelPrice) -> f64 {
+    [
         price.input,
         price.output,
         price.cached_input.unwrap_or(price.input),
         price.cache_write.unwrap_or(price.input),
     ]
     .into_iter()
-    .fold(0.0_f64, f64::max);
-    // Saturates (the `as` cast) only for a near-free price.
-    (dearest > 0.0).then(|| (remaining as f64 / dearest).floor() as u64)
+    .fold(0.0_f64, f64::max)
+}
+
+/// The profiles a task's model is routed through before cost.
+struct Route<'a> {
+    /// The start and each `escalate` link taken, in order; the last is the
+    /// routed profile.
+    chain: Vec<&'a str>,
+    /// Whether the start was the task's risk profile.
+    by_risk: bool,
+}
+
+/// A declared profile cheaper than the one an attempt was routed to.
+struct Cheaper {
+    profile: String,
+    model: String,
+    /// The tokens the tightest budget buys on its model; `None` for free.
+    cap: Option<u64>,
+    /// Its dearest token, per million tokens.
+    dearest: f64,
+}
+
+impl Cheaper {
+    /// Whether its cap leaves an attempt its full `limit`.
+    fn covers(&self, limit: u64) -> bool {
+        self.cap.is_none_or(|cap| cap >= limit)
+    }
+
+    /// Whether an attempt of `limit` tokens is better off on this than on
+    /// `other`: one that covers the limit beats one that does not, the
+    /// dearer of two that do (the most capable model the budget affords),
+    /// and the larger cap of two that do not.
+    fn better_than(&self, other: &Self, limit: u64) -> bool {
+        match (self.covers(limit), other.covers(limit)) {
+            (true, false) => true,
+            (false, true) => false,
+            (true, true) => self.dearest > other.dearest,
+            (false, false) => self.cap > other.cap,
+        }
+    }
 }
 
 /// What a resumed attempt may spend of the `charged` budget, after the
@@ -3883,6 +4088,7 @@ fn helper() {}
                     gateway_tokens: 0,
                     references: Vec::new(),
                     complexity: Some(task_complexity::score(task, &inputs)),
+                    routed: None,
                 },
             );
         };
@@ -3948,6 +4154,253 @@ fn helper() {}
             "fast-model",
             "no low-risk profile: the tier still routes"
         );
+    }
+
+    /// Profiles for routing by cost: `build` with a $0.25 budget, and
+    /// `fast` and `powerful` tiers whose models the prices may name.
+    fn cost_routing_factory(
+        extra: &[&str],
+        prices: &[(&str, f64)],
+    ) -> Arc<ApplicationBehaviorFactory> {
+        let mut build = openai_profile("build", "build prompt", None);
+        build.budget_usd = Some(0.25);
+        let mut profiles = HashMap::from([
+            ("build".to_owned(), build),
+            ("fast".to_owned(), openai_profile("fast", "", None)),
+            ("powerful".to_owned(), openai_profile("powerful", "", None)),
+        ]);
+        for name in extra {
+            profiles.insert((*name).to_owned(), openai_profile(name, "", None));
+        }
+        let prices = PriceTable {
+            as_of: None,
+            models: prices
+                .iter()
+                .map(|(model, per_million)| {
+                    (
+                        (*model).to_owned(),
+                        ModelPrice {
+                            input: *per_million,
+                            output: *per_million,
+                            cached_input: None,
+                            cache_write: None,
+                        },
+                    )
+                })
+                .collect(),
+        };
+        let factory = Arc::try_unwrap(factory(Arc::new(InMemoryRepository::new()), profiles))
+            .ok()
+            .expect("the factory is not shared yet");
+        Arc::new(factory.with_prices(Arc::new(prices)))
+    }
+
+    /// A task of `build` whose plan scores the powerful tier, with a full
+    /// attempt's token limit.
+    fn powerful_task(factory: &ApplicationBehaviorFactory) -> Task {
+        let mut task = assessed(&["src/auth/"], "build");
+        task.budget.max_tokens = 200_000;
+        let heavy = ComplexityInputs {
+            dependents: 10,
+            coupled_pairs: 0,
+            public_api: 5,
+            ..ComplexityInputs::default()
+        };
+        factory.plans.record(
+            task.id,
+            PlanRecord {
+                mode: "single".into(),
+                runs_as: "worker".into(),
+                steps: Vec::new(),
+                reasons: Vec::new(),
+                unresolved: Vec::new(),
+                gateway: "not asked".into(),
+                gateway_tokens: 0,
+                references: Vec::new(),
+                complexity: Some(task_complexity::score(&task, &heavy)),
+                routed: None,
+            },
+        );
+        task
+    }
+
+    /// What [`ApplicationBehaviorFactory::charge_spend_budget`] decides for
+    /// a worker attempt of `task`: its route and its token limit.
+    async fn charged_route(
+        factory: &ApplicationBehaviorFactory,
+        task: &Task,
+    ) -> (Option<StoredRoute>, u64) {
+        let mut charged = task.clone();
+        let route = factory
+            .charge_spend_budget(task, &GatewayOutcome::NotAsked, &mut charged, true)
+            .await
+            .expect("the budget has money left");
+        (route, charged.budget.max_tokens)
+    }
+
+    #[tokio::test]
+    async fn a_budget_that_caps_the_routed_model_routes_the_attempt_to_a_cheaper_tier() {
+        let factory = cost_routing_factory(&[], &[("powerful-model", 10.0), ("fast-model", 0.40)]);
+        let task = powerful_task(&factory);
+        assert_eq!(factory.tier(&task), Some(ModelTier::Powerful));
+
+        let mut charged = task.clone();
+        let route = factory
+            .charge_spend_budget(&task, &GatewayOutcome::NotAsked, &mut charged, true)
+            .await
+            .expect("the budget has money left");
+        assert_eq!(
+            charged.budget.max_tokens, 200_000,
+            "$0.25 buys the full limit on fast-model, not 25,000 tokens on powerful-model"
+        );
+        assert_eq!(
+            route,
+            Some(StoredRoute {
+                profile: "fast".into(),
+                from: "powerful".into(),
+                reason: "$0.2500 left of $0.2500: 25000 tokens on powerful-model, 625000 tokens \
+                         on fast-model"
+                    .into(),
+            })
+        );
+        let resolved = factory
+            .resolve_attempt_backend(&charged, route.as_ref())
+            .await
+            .unwrap();
+        assert_eq!(resolved.model, "fast-model");
+        assert_eq!(
+            resolved.prompt.as_deref(),
+            Some("build prompt"),
+            "the prompt stays the task profile's"
+        );
+
+        // Not for a coordinator or a resumed attempt.
+        let mut charged = task.clone();
+        let kept = factory
+            .charge_spend_budget(&task, &GatewayOutcome::NotAsked, &mut charged, false)
+            .await
+            .unwrap();
+        assert_eq!((kept, charged.budget.max_tokens), (None, 25_000));
+    }
+
+    #[tokio::test]
+    async fn the_dearest_cheaper_profile_that_covers_the_limit_wins_else_the_largest_cap() {
+        // balanced covers the full limit and is dearer than fast: the most
+        // capable model the budget affords.
+        let factory = cost_routing_factory(
+            &["balanced"],
+            &[
+                ("powerful-model", 10.0),
+                ("balanced-model", 1.0),
+                ("fast-model", 0.40),
+            ],
+        );
+        let (route, limit) = charged_route(&factory, &powerful_task(&factory)).await;
+        assert_eq!(
+            route.map(|route| route.profile).as_deref(),
+            Some("balanced")
+        );
+        assert_eq!(limit, 200_000);
+
+        // None covers it: the largest cap, capped.
+        let factory = cost_routing_factory(
+            &["balanced"],
+            &[
+                ("powerful-model", 10.0),
+                ("balanced-model", 5.0),
+                ("fast-model", 2.5),
+            ],
+        );
+        let (route, limit) = charged_route(&factory, &powerful_task(&factory)).await;
+        assert_eq!(route.map(|route| route.profile).as_deref(), Some("fast"));
+        assert_eq!(limit, 100_000);
+    }
+
+    #[tokio::test]
+    async fn an_attempt_stays_on_its_routed_model_when_cost_routing_does_not_apply() {
+        /// A case's name, extra profiles, prices, and expected limit.
+        type Case<'a> = (&'a str, &'a [&'a str], &'a [(&'a str, f64)], u64);
+        let cases: [Case; 5] = [
+            (
+                "a risk route",
+                &["high-risk"],
+                &[
+                    ("powerful-model", 10.0),
+                    ("fast-model", 0.40),
+                    ("high-risk-model", 10.0),
+                ],
+                25_000,
+            ),
+            (
+                "an unpriced routed model",
+                &[],
+                &[("fast-model", 0.40)],
+                200_000,
+            ),
+            (
+                "an unpriced cheaper model",
+                &[],
+                &[("powerful-model", 10.0)],
+                25_000,
+            ),
+            (
+                "a budget that covers a full attempt",
+                &[],
+                &[("powerful-model", 1.0), ("fast-model", 0.40)],
+                200_000,
+            ),
+            (
+                "no cheaper candidate",
+                &[],
+                &[
+                    ("powerful-model", 10.0),
+                    ("fast-model", 10.0),
+                    ("build-model", 20.0),
+                ],
+                25_000,
+            ),
+        ];
+        for (case, extra, prices, limit) in cases {
+            let factory = cost_routing_factory(extra, prices);
+            let task = powerful_task(&factory);
+            assert_eq!(
+                charged_route(&factory, &task).await,
+                (None, limit),
+                "{case}"
+            );
+        }
+
+        // A retry escalated from fast does not go back down to it.
+        let factory = cost_routing_factory(&[], &[("powerful-model", 10.0), ("fast-model", 0.40)]);
+        let mut task = assessed(&["src/lib.rs"], "build");
+        task.budget.max_tokens = 200_000;
+        let mut profiles = factory.profiles().clone();
+        profiles.get_mut("fast").unwrap().escalate = Some("powerful".into());
+        let prices = factory.prices.clone();
+        let factory = Arc::new(
+            Arc::try_unwrap(self::factory(Arc::new(InMemoryRepository::new()), profiles))
+                .ok()
+                .unwrap()
+                .with_prices(prices),
+        );
+        factory.plans.record(
+            task.id,
+            PlanRecord {
+                mode: "single".into(),
+                runs_as: "worker".into(),
+                steps: Vec::new(),
+                reasons: Vec::new(),
+                unresolved: Vec::new(),
+                gateway: "not asked".into(),
+                gateway_tokens: 0,
+                references: Vec::new(),
+                complexity: Some(task_complexity::score(&task, &ComplexityInputs::default())),
+                routed: None,
+            },
+        );
+        task.retry_feedback.push(Default::default());
+        assert_eq!(factory.model_profile(&task), Some("powerful"));
+        assert_eq!(charged_route(&factory, &task).await, (None, 25_000));
     }
 
     #[test]

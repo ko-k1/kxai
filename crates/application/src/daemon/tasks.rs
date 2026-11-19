@@ -22,7 +22,7 @@ use koteli_protocol::{
     TaskFallbackCalls as WireFallbackCalls, TaskReadDependency as WireReadDependency,
     TaskStaleRead as WireStaleRead, TaskTiming as WireTiming, TaskUsage as WireUsage,
 };
-use koteli_protocol::{TaskCheck, TaskComplexity, TaskPlan, TaskSummary};
+use koteli_protocol::{TaskCheck, TaskComplexity, TaskPlan, TaskRoute, TaskSummary};
 use koteli_shared::error::RepoError;
 use koteli_shared::id::TaskId;
 use koteli_shared::task::{
@@ -727,6 +727,11 @@ fn task_plan(plan: StoredPlan) -> TaskPlan {
             tier: complexity.tier,
             factors: complexity.factors,
         }),
+        routed: plan.routed.map(|route| TaskRoute {
+            profile: route.profile,
+            from: route.from,
+            reason: route.reason,
+        }),
     }
 }
 
@@ -1083,10 +1088,28 @@ mod tests {
                     &planned,
                     &Default::default(),
                 )),
+                routed: None,
             },
         );
 
         let plan = service.get_task(planned.id).await.unwrap().plan;
+        assert_eq!(plan.as_ref().and_then(|plan| plan.routed.as_ref()), None);
+        plans.route(
+            planned.id,
+            Some(koteli_core::execution::StoredRoute {
+                profile: "fast".into(),
+                from: "powerful".into(),
+                reason: "$0.25 left".into(),
+            }),
+        );
+        let plan = service.get_task(planned.id).await.unwrap().plan;
+        assert_eq!(
+            plan.as_ref()
+                .and_then(|plan| plan.routed.as_ref())
+                .map(TaskRoute::line)
+                .as_deref(),
+            Some("fast, down from powerful: $0.25 left")
+        );
         assert_eq!(
             plan.as_ref().map(|plan| plan.line()).as_deref(),
             Some("single (worker), 1 step: [src/a.rs]; because: one writable target")

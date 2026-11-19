@@ -427,6 +427,14 @@ call per agent running at once. A model `[prices]` leaves out gets no
 token cap, and the check between attempts counts only what is priced. A
 value that is not an amount above zero is dropped with a warning.
 
+When a budget lowers a worker attempt's token limit, the attempt runs instead
+on a cheaper declared `fast`, `balanced`, or `powerful` profile, or the task's
+own, when its model is priced below the routed one and the budget buys it
+more tokens: the dearest of those that gets the full limit, else the one that
+gets the most. A task its risk profile routed, a resumed attempt, and a
+profile earlier in the task's `escalate` chain are never routed down this
+way ([routing by cost](../operations/model-router.md#routing-by-cost-design)).
+
 ### `tui.toml`
 
 `~/.koteli/tui.toml` holds the TUI's own settings, edited from

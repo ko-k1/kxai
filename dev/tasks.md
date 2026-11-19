@@ -28,6 +28,11 @@ None.
 
 ### I-040 Route a budgeted task down to a cheaper model (open)
 
+#### T-179: I-040 S2 — route a budgeted task down to a cheaper model
+- **Status**: ✅ done | **Priority**: medium | **Area**: application (model router), protocol, clients
+- **Desc**: build the accepted [routing by cost](../docs/operations/model-router.md#routing-by-cost-design): before each worker attempt, when the tightest `budget-usd` caps the routed model below the attempt's token limit, run it on the dearest declared, priced, cheaper `fast`/`balanced`/`powerful` or own profile that gets the full limit (else the one with the largest cap, when larger); record it as the optional `plan.routed`, shown in `task status`, `get_task`, the TUI and GUI details, and the daemon log (`routed_down_from`).
+- **Acceptance passed** (2026-11-19): a test seen failing first; a task with `budget-usd = 0.25`, a priced `powerful` route, and a cheaper priced `fast` profile runs on `fast` with the full limit instead of `powerful` capped at 25,000 tokens; a risk route, an unpriced model, a budget covering a full attempt, and no cheaper candidate stay as today; docs, the Model Router rows, and `CHANGELOG.md` updated; gate passes (12 steps). The `task model routed` log line from a live daemon is left to S3.
+
 #### T-178: I-040 S1 — design routing by cost
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs (model router)
 - **Desc**: in the [model router](../docs/operations/model-router.md) page, design routing a delegated task by cost: evidence with code citations (routing order, `escalate`, `budget-usd`, `[prices]`, usage records), options, constraints, unknowns, and a recommended S2 with observable acceptance.

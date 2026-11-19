@@ -64,8 +64,9 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
     };
     let timing = task.as_ref().map(timing_lines).unwrap_or_default();
     let info_lines = task.as_ref().map_or(1, |task| {
-        // ID, description, kind and state, created, risk, plan, complexity.
-        7 + task.checks.len().min(MAX_CHECK_LINES)
+        // ID, description, kind and state, created, risk, plan, complexity,
+        // routed.
+        8 + task.checks.len().min(MAX_CHECK_LINES)
             + usize::from(task.checks.len() > MAX_CHECK_LINES)
             + timing.len()
     });
@@ -135,6 +136,17 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
                         .as_ref()
                         .and_then(|plan| plan.complexity.as_ref())
                         .map_or_else(|| "-".into(), |complexity| complexity.line()),
+                ),
+            ]),
+            // WHY: why the attempt ran on a cheaper model than it was routed
+            // to, as `task status` shows it (I-040).
+            Line::from(vec![
+                Span::styled("Routed: ", Style::default().fg(theme().muted)),
+                Span::raw(
+                    task.plan
+                        .as_ref()
+                        .and_then(|plan| plan.routed.as_ref())
+                        .map_or_else(|| "-".into(), |route| route.line()),
                 ),
             ]),
         ];
@@ -232,7 +244,8 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
 #[cfg(test)]
 mod tests {
     use koteli_protocol::{
-        TaskAttempt, TaskCheck, TaskComplexity, TaskCost, TaskPlan, TaskSummary, TaskTiming,
+        TaskAttempt, TaskCheck, TaskComplexity, TaskCost, TaskPlan, TaskRoute, TaskSummary,
+        TaskTiming,
     };
     use koteli_shared::id::TaskId;
     use ratatui::{Terminal, backend::TestBackend};
@@ -270,6 +283,7 @@ mod tests {
                 reasons: vec!["one writable target".into()],
                 unresolved: Vec::new(),
                 complexity: None,
+                routed: None,
             }),
             ..Default::default()
         }];
@@ -358,6 +372,11 @@ mod tests {
                     tier: "fast".into(),
                     factors: vec!["files 1 (+0.03)".into(), "security 1 (+0.15)".into()],
                 }),
+                routed: Some(TaskRoute {
+                    profile: "fast".into(),
+                    from: "powerful".into(),
+                    reason: "$0.25 left".into(),
+                }),
             }),
             ..Default::default()
         }];
@@ -378,6 +397,10 @@ mod tests {
 
         assert!(
             text.contains("Complexity: 0.23 fast: files 1 (+0.03), security 1 (+0.15)"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Routed: fast, down from powerful: $0.25 left"),
             "{text}"
         );
     }

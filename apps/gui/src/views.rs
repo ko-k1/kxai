@@ -966,9 +966,10 @@ impl App {
                     .child(format!("Verification: {}", task.verification_line()))
                     .child(div().font_family(theme::MONO_FONT).child(task.id.clone())),
             )
-            // WHY: the system's decision and the complexity score tier
-            // routing picks the model by, as `koteli-cli task status` shows
-            // them (ADR-0013, AO2, model router).
+            // WHY: the system's decision, the complexity score tier routing
+            // picks the model by, and any cheaper model its budget routed it
+            // to, as `koteli-cli task status` shows them (ADR-0013, AO2,
+            // model router, I-040).
             .when_some(task.plan.as_ref(), |detail, plan| {
                 detail.child(
                     div()

@@ -9,11 +9,12 @@ reading_order: 7
 
 # Cost-Aware Model Router
 
-Status: **Partial — router design with a Current complexity score and tier
-routing** as of 2026-11-11. Each delegated task's plan carries a rule-based complexity
-score and the tier it selects, and optional `fast`, `balanced`, and
-`powerful` profiles run tasks of that tier
-([what exists today](#what-exists-today)). There is no cost-driven router or
+Status: **Partial — router design with a Current complexity score, tier
+routing, and routing by cost** as of 2026-11-19. Each delegated task's plan carries a rule-based complexity
+score and the tier it selects, optional `fast`, `balanced`, and
+`powerful` profiles run tasks of that tier, and a spend budget too small
+for the routed model routes an attempt down to a cheaper declared one
+([what exists today](#what-exists-today)). There is no
 confidence-driven escalation. A profile's `fallback` profiles
 answer the calls its provider could not serve
 ([configuration](../architecture/configuration.md#agentstoml-and-prompts));
@@ -145,6 +146,26 @@ tier, and `escalate` chains start from whichever profile the task started on
 The daemon logs `task model routed` with the tier, and the model that ran is
 in the task's usage.
 
+When a `budget-usd` that covers a worker attempt would cap its routed model
+below the attempt's token limit, the attempt runs on a cheaper declared
+profile instead ([design](#routing-by-cost-design), I-040 S2). The candidates
+are the profiles named `fast`, `balanced`, and `powerful`, and the task's
+own, whose models are priced and whose dearest token costs less than the
+routed model's; not a profile the task's `escalate` chain already visited,
+and none at all when the task started on its risk profile, when the attempt
+resumes an interrupted one, or when the task runs as a coordinator. The
+dearest candidate whose cap covers the full limit wins; when none does, the
+one with the largest cap, if that beats the routed model's. The attempt is
+then capped at its own model's price. `charge_spend_budget`
+(`crates/application/src/agent/factory.rs`) makes both decisions; the
+daemon logs `routing the attempt down to a cheaper model its spend budget
+affords`, then `task model routed` with `routed_down_from`. The plan keeps
+the route, the task's record keeps it across a restart, `get_task` and
+`list_tasks` carry it as `plan.routed` (profile, from, reason), and
+`koteli-cli task status` and the TUI and GUI task details show a `Routed`
+row: `fast, down from powerful: $0.2500 left of $0.2500: 25000 tokens on
+powerful-model, 625000 tokens on fast-model` (`-` when not routed down).
+
 Limits: lines changed and a public API break are measured only from a
 change validation rejected (not one refused for stale reads or by a human),
 and a daemon restart forgets them; a public item's signature is its text,
@@ -153,7 +174,9 @@ not compared; dependents, public API, and coverage gap come from the index
 as it stands, so an index not built yet counts
 none; the coverage gap matches calls by name, so a common name any test
 calls counts as covered; non-Rust dependents are not counted; the first
-attempt's coupling question runs before the score exists; there is no
+attempt's coupling question runs before the score exists; routing by cost
+compares models only by their dearest token price, and the policy gateway's
+question and reviews are not routed by cost; there is no
 `Specialized` tier, and no confidence- or spend-driven escalation. A
 design for the missing factors is
 [below](#measuring-the-missing-factors-design).
@@ -308,7 +331,7 @@ retry.
 
 ## Routing by cost (design)
 
-**Design, I-040 S1 (2026-11-19); accepted** by the user (candidates A, trigger 1, shown as R1), to be built by S2. How a delegated task could run on a
+**Design, I-040 S1 (2026-11-19); accepted** by the user (candidates A, trigger 1, shown as R1), and built by S2 ([what exists today](#what-exists-today)). How a delegated task could run on a
 cheaper declared model when its spend budget cannot pay for the one it was
 routed to, the "cheap models first" of the [design principle](#design-principle).
 The choice stays deterministic: prices, budgets, and declared profiles
@@ -422,8 +445,7 @@ decide it, never a model call.
   persisted and wire addition).
 
 The build is one slice (I-040 S2). `charge_spend_budget` chooses the
-profile and records it for the attempt. `resolve_task_backend` runs the
-attempt on the recorded profile. The plan carries `routed`. Acceptance, with
+profile and returns it for the attempt, which is built on it. The plan carries `routed`. Acceptance, with
 a test seen failing first for each:
 
 - A task with `budget-usd = 0.25`, a priced `powerful` tier routed model,

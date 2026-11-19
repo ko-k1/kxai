@@ -88,6 +88,11 @@ pub(super) async fn task_status(
         .as_ref()
         .and_then(|plan| plan.complexity.as_ref())
         .map_or_else(|| "-".into(), |complexity| complexity.line());
+    let routed = summary
+        .plan
+        .as_ref()
+        .and_then(|plan| plan.routed.as_ref())
+        .map_or_else(|| "-".into(), |route| route.line());
     let mut rows = vec![
         vec!["Task ID".into(), summary.id],
         vec!["Description".into(), summary.description],
@@ -105,6 +110,7 @@ pub(super) async fn task_status(
         vec!["Verification".into(), verification],
         vec!["Plan".into(), plan],
         vec!["Complexity".into(), complexity],
+        vec!["Routed".into(), routed],
     ];
     rows.extend(
         summary
@@ -171,7 +177,7 @@ pub(super) async fn retry_task(
 mod tests {
     use async_trait::async_trait;
     use koteli_protocol::{
-        TaskAttempt, TaskCheck, TaskCheckRun, TaskComplexity, TaskPlan, TaskTiming,
+        TaskAttempt, TaskCheck, TaskCheckRun, TaskComplexity, TaskPlan, TaskRoute, TaskTiming,
     };
 
     use crate::error::CliError;
@@ -277,6 +283,13 @@ mod tests {
                         score: "0.23".into(),
                         tier: "fast".into(),
                         factors: vec!["files 1 (+0.03)".into(), "security 1 (+0.15)".into()],
+                    }),
+                    routed: Some(TaskRoute {
+                        profile: "fast".into(),
+                        from: "powerful".into(),
+                        reason: "$0.2500 left of $0.2500: 25000 tokens on powerful-model, \
+                                 625000 tokens on fast-model"
+                            .into(),
                     }),
                 }),
                 timing: Some(TaskTiming {
@@ -417,6 +430,13 @@ mod tests {
         );
         assert!(
             row("Complexity").contains("0.23 fast: files 1 (+0.03), security 1 (+0.15)"),
+            "{status}"
+        );
+        assert!(
+            row("Routed").contains(
+                "fast, down from powerful: $0.2500 left of $0.2500: 25000 tokens on \
+                 powerful-model, 625000 tokens on fast-model"
+            ),
             "{status}"
         );
         assert!(row("Check Syntax").contains("passed"), "{status}");
