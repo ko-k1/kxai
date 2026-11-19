@@ -28,6 +28,11 @@ None.
 
 ### I-040 Route a budgeted task down to a cheaper model (open)
 
+#### T-180: I-040 S3 — live check of routing by cost
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs (model router), live check
+- **Desc**: run one delegated task through the [live delegation check](../.agents/skills/live-check-delegation/SKILL.md) with two priced stub profiles and a `budget-usd` too small for the routed one, and record the commands and output in the model-router page.
+- **Acceptance passed** (2026-11-19): with `[agent.build]` on `stub-dear` ($10/M, `budget-usd = 0.25`) and `[agent.balanced]` on `stub-cheap` ($0.40/M), the task ran on `balanced` and merged; `task status` showed `Routed | balanced, down from build: … 25000 tokens on stub-dear, 625000 tokens on stub-cheap`, `get_task` carried `plan.routed`, and the daemon logged `task model routed … routed_down_from="build" model=stub-cheap`; without `balanced` the same task showed `Routed | -` on `stub-dear` ([live check](../docs/operations/model-router.md#live-check-2026-11-19)).
+
 #### T-179: I-040 S2 — route a budgeted task down to a cheaper model
 - **Status**: ✅ done | **Priority**: medium | **Area**: application (model router), protocol, clients
 - **Desc**: build the accepted [routing by cost](../docs/operations/model-router.md#routing-by-cost-design): before each worker attempt, when the tightest `budget-usd` caps the routed model below the attempt's token limit, run it on the dearest declared, priced, cheaper `fast`/`balanced`/`powerful` or own profile that gets the full limit (else the one with the largest cap, when larger); record it as the optional `plan.routed`, shown in `task status`, `get_task`, the TUI and GUI details, and the daemon log (`routed_down_from`).
