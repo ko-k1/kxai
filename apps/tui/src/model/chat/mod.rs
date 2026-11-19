@@ -1,4 +1,5 @@
 mod agent;
+mod editing;
 mod entry;
 mod events;
 #[cfg(test)]
@@ -13,6 +14,7 @@ mod turn_log;
 mod workspace;
 
 pub use self::agent::AgentType;
+pub use self::editing::HistorySearch;
 pub use self::entry::{ChatEntry, ChatEntryKind};
 pub(crate) use self::entry::{ToolActionState, duration_to_millis, tool_expanded_by_default};
 pub use self::events::PendingConfirmation;
@@ -107,7 +109,11 @@ pub struct ChatModel {
     /// estimates. The tools themselves run wherever `launcher` runs the turn.
     tool_defs: Vec<ToolDef>,
     config: ChatConfig,
-    input_history: Vec<String>,
+    pub(crate) input_history: Vec<String>,
+    /// Text the last word or line deletion removed, for `Ctrl+Y`.
+    pub(crate) kill_buffer: String,
+    /// The open `Ctrl+R` history search.
+    pub history_search: Option<HistorySearch>,
     pub history_index: Option<usize>,
     pub history_saved_input: String,
 
@@ -543,6 +549,8 @@ impl ChatModel {
             context_window: config.context_window,
             config,
             input_history: Vec::new(),
+            kill_buffer: String::new(),
+            history_search: None,
             history_index: None,
             history_saved_input: String::new(),
             last_key_time: None,

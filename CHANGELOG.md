@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **The TUI composer edits like a terminal, and the slash list like Claude Code's**:
+  `Ctrl+A`/`Ctrl+E`, `Alt+B`/`Alt+F` (and `Ctrl+←`/`→`), `Ctrl+U`, `Alt+Backspace`/`Alt+D`,
+  `Ctrl+D`/`Delete`, `Ctrl+Y`, `Ctrl+T`, `Home`/`End`, and `Ctrl+R` search through sent messages;
+  `Ctrl+W/B/F/H/J/K/L` keep their workspace meaning. Before, these keys typed their letter. The
+  slash list matches fuzzily (`/ctx` finds `/context`, prefixes first), shows argument hints
+  (`/rename <title>`) and keeps them while arguments are typed, completes such commands with a
+  trailing space, and moves with `Ctrl+N`/`Ctrl+P`
+  ([slash commands and composer keys](docs/agents/interaction-model.md)).
 - **A chat turn can answer on another profile's model at a chosen thinking level**:
   `chat_agent.start` takes optional `model_profile` (a declared profile whose provider, model,
   key, and context window answer, while tools and prompt stay the role profile's) and

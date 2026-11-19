@@ -99,18 +99,49 @@ impl PreparedChatTurn {
 
 pub struct SlashCommand {
     pub name: &'static str,
+    /// The arguments it takes, as the list shows them (`<title>`, `[file]`);
+    /// empty for none.
+    pub args: &'static str,
     pub description: &'static str,
 }
 
+impl SlashCommand {
+    /// What `Tab` completes to: the name, with a trailing space when the
+    /// command takes arguments, ready for them.
+    pub fn completion(&self) -> String {
+        if self.args.is_empty() {
+            self.name.to_string()
+        } else {
+            format!("{} ", self.name)
+        }
+    }
+}
+
 const fn slash_command(name: &'static str, description: &'static str) -> SlashCommand {
-    SlashCommand { name, description }
+    SlashCommand {
+        name,
+        args: "",
+        description,
+    }
+}
+
+const fn slash_command_with_args(
+    name: &'static str,
+    args: &'static str,
+    description: &'static str,
+) -> SlashCommand {
+    SlashCommand {
+        name,
+        args,
+        description,
+    }
 }
 
 pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/help", "Show this help"),
     slash_command("/agent", "Select agent (build/plan/ask/refactor)"),
     slash_command("/new", "New session"),
-    slash_command("/rename", "Rename the current saved session"),
+    slash_command_with_args("/rename", "<title>", "Rename the current saved session"),
     slash_command("/tabs", "Show live tabs"),
     slash_command("/tab close", "Close focused tab"),
     slash_command("/split", "Open session in split"),
@@ -123,18 +154,27 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/undo", "Take back the last turn and its file changes"),
     slash_command("/details", "Toggle thoughts and tool details"),
     slash_command("/copy", "Copy the last answer's markdown"),
-    slash_command(
+    slash_command_with_args(
         "/export",
-        "Open the transcript in $PAGER, or /export <file>",
+        "[file]",
+        "Open the transcript in $PAGER, or write it to a new file",
     ),
-    slash_command("/compact", "Compact conversation or configure auto mode"),
+    slash_command_with_args(
+        "/compact",
+        "[auto on|off|<percent>]",
+        "Compact conversation or configure auto mode",
+    ),
     slash_command("/context", "Show context and cache telemetry"),
     slash_command("/cost", "Show cumulative token spend"),
     slash_command("/status", "Show agent, model, project, and session"),
     slash_command("/preferences", "Configure rendering and status-bar metrics"),
     slash_command("/statusbar", "Compatibility alias for /preferences"),
     slash_command("/models", "Choose the model and thinking level"),
-    slash_command("/theme", "List, select, or create a color theme"),
+    slash_command_with_args(
+        "/theme",
+        "[name | create <name>]",
+        "List, select, or create a color theme",
+    ),
     slash_command("/session", "Open session picker"),
     slash_command("/init", "Create .koteli/ project config"),
 ];
@@ -241,16 +281,63 @@ pub fn slash_command_to_run(input: &str, selection: usize) -> String {
         .map_or_else(|| input.to_string(), |command| command.name.to_string())
 }
 
+/// How well `command` matches the typed `query` (`/` included): lower is
+/// better; `None` hides it.
+///
+/// WHY fuzzy, as in Claude Code and OpenCode: `/ctx` should find
+/// `/context`. Prefix matches stay first so a typed prefix behaves as
+/// before. Input with a space is a command and its arguments, so only a
+/// prefix of the name counts (`/tab ` finds `/tab close`).
+fn slash_rank(command: &SlashCommand, query: &str) -> Option<u8> {
+    if query.contains(char::is_whitespace) {
+        return command.name.starts_with(query).then_some(0);
+    }
+    let query = query.trim_start_matches('/').to_lowercase();
+    let name = command.name.trim_start_matches('/');
+    if name.starts_with(&query) {
+        return Some(0);
+    }
+    if name.contains(&query) {
+        return Some(1);
+    }
+    let mut letters = name.chars();
+    if query.chars().all(|wanted| letters.any(|ch| ch == wanted)) {
+        return Some(2);
+    }
+    // WHY three letters: shorter queries would match half the descriptions.
+    (query.chars().count() >= 3
+        && command
+            .description
+            .to_lowercase()
+            .split(|ch: char| !ch.is_alphanumeric())
+            .any(|word| word.starts_with(&query)))
+    .then_some(3)
+}
+
+/// The listed commands matching `input`, best first; ties keep the list's
+/// order.
 pub fn matching_slash_commands(input: &str) -> impl Iterator<Item = &'static SlashCommand> + '_ {
-    SLASH_COMMANDS
+    let mut ranked: Vec<_> = SLASH_COMMANDS
         .iter()
-        .filter(move |cmd| cmd.name.starts_with(input))
+        .filter_map(|command| slash_rank(command, input).map(|rank| (rank, command)))
+        .collect();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    ranked.into_iter().map(|(_, command)| command)
 }
 
 pub fn displayed_slash_commands(input: &str) -> (Vec<&'static SlashCommand>, bool) {
     // WHY: a fully typed alias shows the command it runs, not "no match".
     if let Some(target) = alias_target(slash_name(input))
         && let Some(command) = SLASH_COMMANDS.iter().find(|command| command.name == target)
+    {
+        return (vec![command], false);
+    }
+    // WHY: while its arguments are typed, a command stays shown with its
+    // argument hint, as in Claude Code.
+    if input.contains(char::is_whitespace)
+        && let Some(command) = SLASH_COMMANDS
+            .iter()
+            .find(|command| command.name == slash_name(input) && !command.args.is_empty())
     {
         return (vec![command], false);
     }
@@ -619,7 +706,7 @@ impl ChatModel {
             .min(self.mention_matches.len().saturating_sub(1));
     }
 
-    fn sync_mention_picker(&mut self) {
+    pub(super) fn sync_mention_picker(&mut self) {
         let valid = self.mention_trigger.is_some_and(|trigger| {
             trigger < self.cursor
                 && self.cursor <= self.input.len()
@@ -651,7 +738,7 @@ impl ChatModel {
         });
     }
 
-    fn shift_mentions_for_deletion(&mut self, deleted: Range<usize>) {
+    pub(super) fn shift_mentions_for_deletion(&mut self, deleted: Range<usize>) {
         let len = deleted.end - deleted.start;
         self.input_mentions.retain_mut(|mention| {
             let separator_end = mention.range.end + usize::from(mention.generated_separator);
@@ -720,7 +807,7 @@ impl ChatModel {
         }
     }
 
-    fn snap_cursor_out_of_mentions(&self, cursor: usize, right: bool) -> usize {
+    pub(super) fn snap_cursor_out_of_mentions(&self, cursor: usize, right: bool) -> usize {
         self.input_mentions
             .iter()
             .find(|mention| mention.range.start < cursor && cursor < mention.range.end)
@@ -985,7 +1072,12 @@ mod tests {
 
     #[test]
     fn aliases_stay_out_of_completion_and_help() {
-        assert!(matching_slash_commands("/res").next().is_none());
+        // Fuzzy matching may list other commands for `/res`; never an alias.
+        assert!(!matching_slash_commands("/res").any(|command| {
+            SLASH_ALIASES
+                .iter()
+                .any(|(alias, _)| *alias == command.name)
+        }));
         assert!(!matching_slash_commands("/").any(|command| command.name == "/q"));
         let (shown, no_match) = displayed_slash_commands("/resume");
         assert!(!no_match);
@@ -1024,7 +1116,8 @@ mod tests {
         assert_eq!(slash_command_to_run("/det", 0), "/details");
         assert_eq!(slash_command_to_run("/re", 0), "/rename");
         assert_eq!(slash_command_to_run("/re", 1), "/retry");
-        assert_eq!(slash_command_to_run("/re", 99), "/retry");
+        let last = matching_slash_commands("/re").last().unwrap().name;
+        assert_eq!(slash_command_to_run("/re", 99), last);
         // Full names, aliases, and hint names run as typed even when they
         // prefix a longer command.
         assert_eq!(slash_command_to_run("/model", 1), "/model");
@@ -1035,6 +1128,53 @@ mod tests {
         assert_eq!(slash_command_to_run("/ren New title", 0), "/ren New title");
         assert_eq!(slash_command_to_run("/wat", 0), "/wat");
         assert_eq!(slash_command_to_run("/sessions", 0), "/sessions");
+    }
+
+    #[test]
+    fn slash_matching_is_fuzzy_with_prefixes_first() {
+        let names = |query| {
+            matching_slash_commands(query)
+                .map(|command| command.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names("/ctx").first(), Some(&"/context"), "letters in order");
+        assert_eq!(names("/ses")[0], "/session", "a prefix first");
+        assert!(names("/plit").contains(&"/split"), "a substring");
+        assert!(
+            names("/spend").contains(&"/cost"),
+            "a description word of three or more letters"
+        );
+        assert!(
+            names("/sp").iter().all(|name| *name != "/cost"),
+            "not for two"
+        );
+        // A prefix outranks a later fuzzy match.
+        let tasks = names("/ta");
+        assert_eq!(&tasks[..2], ["/tabs", "/tab close"]);
+        // With a space only a prefix of the name counts.
+        assert_eq!(names("/tab "), ["/tab close"]);
+        assert!(names("/zzz").is_empty());
+    }
+
+    #[test]
+    fn commands_with_arguments_show_hints_and_complete_with_a_space() {
+        let rename = SLASH_COMMANDS
+            .iter()
+            .find(|command| command.name == "/rename")
+            .unwrap();
+        assert_eq!(rename.args, "<title>");
+        assert_eq!(rename.completion(), "/rename ");
+        let tasks = SLASH_COMMANDS
+            .iter()
+            .find(|command| command.name == "/tasks")
+            .unwrap();
+        assert_eq!(tasks.completion(), "/tasks");
+
+        // While its arguments are typed, the command stays listed.
+        let (shown, no_match) = displayed_slash_commands("/rename New ti");
+        assert!(!no_match);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].name, "/rename");
     }
 
     #[test]

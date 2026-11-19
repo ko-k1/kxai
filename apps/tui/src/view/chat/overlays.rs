@@ -278,6 +278,19 @@ fn render_help_overlay(f: &mut Frame, help_area: &mut Rect, area: Rect) {
         k("Ctrl+F", "Find in the transcript"),
         k("Ctrl+O", "Transcript mode (keyboard)"),
         Line::from(""),
+        hdr(" Composer"),
+        k("Ctrl+A / Ctrl+E", "Line start / end (also Home / End)"),
+        k("Alt+B / Alt+F", "Word back / forward (also Ctrl+← / →)"),
+        k("Ctrl+U", "Delete to line start (the whole line at its end)"),
+        k("Alt+⌫ / Alt+D", "Delete word back / forward"),
+        k("Ctrl+D / Delete", "Delete the character under the cursor"),
+        k(
+            "Ctrl+Y / Ctrl+T",
+            "Paste the last deletion / swap characters",
+        ),
+        k("Ctrl+R", "Search sent messages (again: older)"),
+        k("Ctrl+N / Ctrl+P", "Next / previous in the command list"),
+        Line::from(""),
         hdr(" Transcript Mode"),
         k("j / k", "Move the cursor row"),
         k("g / G", "Top / bottom"),
@@ -1077,10 +1090,12 @@ pub(super) fn render_slash_pane(
             } else {
                 Style::default().fg(theme().muted)
             };
-            let mut line = Line::from(vec![
-                Span::styled(cmd.name, cmd_style),
-                Span::styled(format!("  {}", cmd.description), desc_style),
-            ]);
+            let mut spans = vec![Span::styled(cmd.name, cmd_style)];
+            if !cmd.args.is_empty() {
+                spans.push(Span::styled(format!(" {}", cmd.args), desc_style));
+            }
+            spans.push(Span::styled(format!("  {}", cmd.description), desc_style));
+            let mut line = Line::from(spans);
             if is_sel {
                 line = line.style(Style::default().bg(theme().selected));
             }
@@ -1341,11 +1356,23 @@ pub(super) fn render_input_with_focus(
     };
     let title_text = if chat.interactive_call_id.is_some() {
         "bash input".to_string()
+    } else if let Some(search) = &chat.history_search {
+        // WHY in the title: the input shows the match itself, as readline's
+        // reverse search does.
+        let found = if search.query.is_empty() || search.matched.is_some() {
+            ""
+        } else {
+            " (no match)"
+        };
+        format!("history search: {}{found}", search.query)
     } else {
         chat.current_agent.name().to_string()
     };
     let model = chat.model_display();
-    let title_label = if model.is_empty() || chat.interactive_call_id.is_some() {
+    let title_label = if model.is_empty()
+        || chat.interactive_call_id.is_some()
+        || chat.history_search.is_some()
+    {
         title_text.to_string()
     } else {
         format!("{title_text} ({model})")

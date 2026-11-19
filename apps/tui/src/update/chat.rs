@@ -2,6 +2,7 @@ mod agent_picker;
 mod bash_input;
 mod confirmation;
 mod model_picker;
+mod readline;
 mod regions;
 mod search;
 mod selection;
@@ -70,6 +71,12 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
 
     if let Some(handled) = handle_theme_picker_key(app, key) {
         return handled;
+    }
+
+    // WHY before the workspace keys: Ctrl+N moves an open list's highlight
+    // before it can open a new tab.
+    if readline::handle_list_navigation_key(app, key) {
+        return false;
     }
 
     if handle_workspace_key(app, key) {
@@ -165,6 +172,19 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         None => false,
     };
     chat.last_key_time = Some(now);
+
+    // WHY before Esc and the edit keys: an open search owns typing and Esc.
+    if readline::handle_history_search_key(chat, key) {
+        return false;
+    }
+    match readline::handle_readline_key(chat, key) {
+        readline::Edited::No => {}
+        readline::Edited::Yes => return false,
+        readline::Edited::OpenedMentions => {
+            app.refresh_chat_mention_candidates();
+            return false;
+        }
+    }
 
     if key.code == KeyCode::Esc && chat.agent_busy && chat.is_interrupt_armed() {
         app.interrupt_focused_chat();
@@ -336,7 +356,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             if let Some(cmd) =
                 matching.get(chat.slash_selection.min(matching.len().saturating_sub(1)))
             {
-                chat.complete_to_selected(cmd.name);
+                chat.complete_to_selected(&cmd.completion());
             }
             false
         }
