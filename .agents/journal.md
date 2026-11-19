@@ -471,3 +471,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-19 | task | I-041 S3: live check, a stub worker asked ask_human, a TCP driver typed the answer, task merged with questions in task status; control via ask --yes read approved | used: live-check-delegation, update-docs | helped: - | misled: - | changed: -
 - 2026-11-19 | task | proposed a live-check gotcha for answering a prompt with typed text over TCP | used: improve-agents, live-check-delegation | helped: live-check-delegation | misled: - | changed: P37
 - 2026-11-19 | task | closed I-041 on its exit criteria, no feedback | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-19 | task | proposed I-042 (OpenTelemetry trace export), the next Stretch item after I-041 | used: select-work | helped: - | misled: - | changed: -
