@@ -371,6 +371,117 @@ journal, and it keeps full content, hardened.
 5. A store that cannot be opened, or is locked by another daemon, stops
    `kotelid` from starting.
 
+## Task lookups without a scan design
+
+**Proposed 2026-11-19 (I-039 S1), waiting on the user's acceptance.** It
+removes the [durable journal](#durable-journal)'s stated limit that a task
+or agent whose first event left the cache is looked up by scanning every
+segment.
+
+### Evidence
+
+- `FileEventJournal::events_for_task` answers from the cache when the cache
+  still holds the task's `TaskCreated` (found by walking all 4096 cached
+  records) or holds everything the segments keep; otherwise `scan` parses
+  every line of every segment, oldest first
+  (`crates/infrastructure/src/event_journal.rs`, `events_for_task`, `scan`).
+  `events_for_agent` does the same with `AgentSpawned`. `scan` holds no
+  lock while reading, so appends do not wait, but it reads files with
+  blocking calls inside the async method, so it occupies a Tokio worker
+  for the whole read.
+- Production callers: one. `EventService::task_history`
+  (`crates/application/src/daemon/events.rs`) is called when a delegated
+  coding task ends: once by `final_reading` and once by `story`, plus once
+  per sub-task in `story` (`crates/application/src/daemon/chat/coding_task.rs`).
+  The delegation's report waits for those reads. `events_for_agent` has no
+  production caller; the runtime's, handoff's, audit's, approval's, and
+  repository tools' calls are all in `#[cfg(test)]` modules. `koteli-cli
+  trace` and `log` read through cursor replay, not these lookups.
+- When the cache misses: the cache is the newest 4096 records, and with a
+  real model every streamed reasoning chunk is one `AIThinkToken` record,
+  so a long task, or tasks running beside it, can push its `TaskCreated`
+  out of the cache before it ends. The root task, created first, is the
+  likeliest to miss.
+- Measured 2026-11-19 (release build, btrfs, warm page cache, 8 cores): a
+  synthetic journal filled through `append` with, per task, `TaskCreated`,
+  `AgentSpawned`, `TaskStarted`, then 40 rounds of two `AIThinkToken`
+  (23-byte chunk) and one 1.5 KB `AgentNodeMessage`, until the segments
+  held 250 MiB. `cargo test -p koteli-infrastructure --release --lib
+  measure_lookup_on_a_full_journal -- --ignored --nocapture` (a temporary
+  test, not committed; S2 commits it) printed:
+
+  ```text
+  filled 316356 records, 250 MiB, 32 segments, in 1.867997222s
+  round 0: events_for_task (creation left the cache): 122 records in 1.236480189s
+  round 1: events_for_task (creation left the cache): 122 records in 1.255418488s
+  round 2: events_for_task (creation left the cache): 122 records in 1.233539346s
+  events_for_agent (spawn left the cache): 121 records in 1.233519567s
+  events_for_task (creation in the cache): 122 records in 108.28µs
+  an append during a scan took 46.51µs
+  ```
+
+  At the retention cap a missed lookup costs about 1.24 s, about 39 ms per
+  8 MiB segment, against 0.1 ms from the cache; a delegation with four
+  sub-tasks that all missed would wait about 7 s for its report.
+
+### Options
+
+| Option | For | Against |
+|---|---|---|
+| A. Run the scan on a blocking thread (`spawn_blocking`) | Frees the Tokio worker; a few lines | The report still waits the full scan |
+| B. Remember each task's and agent's first cursor in memory, set on append from `TaskCreated` and `AgentSpawned` and dropped with the segments retention deletes; a lookup reads only the segments from the one holding that cursor | Reads what was written during the task's life, the least a reader of its records needs; also replaces the walk of the cache; no persisted change | A task from before a restart is not in the map and still scans; reads the other tasks' records written meanwhile |
+| C. B, plus the set of segments each task wrote to | Skips segments the task has no record in | More state for little gain: a running task writes to every segment of its life |
+| D. A per-segment index file written beside each segment | Old tasks after a restart are fast too | A new persisted format (ask first); no production caller reads a task from before a restart |
+| E. The delegation keeps the records its live follower already reads, instead of asking the journal | Removes the production lookup | The follower learns a sub-task only from a runtime snapshot, so it misses the sub-task's first records; the stream can lag or stop, so it still needs the journal as a fallback |
+| F. A larger cache | No new code path | Memory grows with it (about 0.8 KB a record) and only moves the point where lookups miss |
+
+### Recommended shape (B with A)
+
+1. `FileEventJournal` keeps, under its state lock, a map from task id to the
+   cursor of its `TaskCreated` and from agent id to the cursor of its
+   `AgentSpawned`, filled in `append`. When a rotation's retention deletes
+   segments, entries older than the oldest kept cursor are dropped, so the
+   maps are bounded by retention.
+2. A lookup whose id is in the map and whose cursor the cache holds answers
+   from the cache, as now, without walking it to find the creation record.
+   One whose cursor the cache no longer holds reads only the segments from
+   the one containing that cursor through the newest, which, flushed first
+   as now, hold every later record.
+3. A lookup whose id is not in the map (created before this daemon started,
+   or never created) reads every segment, as now.
+4. Every segment read runs on a blocking thread, so no lookup holds a
+   Tokio worker.
+5. The `EventJournal` port, the on-disk line, and the results stay the
+   same: no wire, persisted, or public change.
+
+S2's acceptance: the measurement above, committed as an ignored test, shows
+a task created three segments before the newest looked up in under 200 ms
+(today 1.24 s) on the same 250 MiB journal, with the same records returned;
+a task not in the map still returns its records by a full scan; unit tests
+for the map's retention pruning and for a task whose creation left the
+cache, each seen failing first; the limit in [durable journal](#durable-journal)
+updated.
+
+### Constraints
+
+- No change to the `EventJournal` trait, the line format, or `[events]`
+  settings ([compatibility](../../.agents/rules/compatibility.md)).
+- The map is updated under the same lock as the cursor, so a lookup never
+  sees a cursor without its record in a segment or the cache.
+- Segments are deleted by rotation while a lookup may read them; a missing
+  file is already logged and skipped (`for_each_line`), and the result can
+  only lose records retention removed anyway.
+
+### Unknowns
+
+- How many records a real-model task publishes, so how often a delegation
+  ends with its creation out of the cache; the recorded runs did not keep
+  their journals. UNVERIFIED.
+- A cold page cache, a slower disk, or Windows make each segment read
+  slower than measured here.
+- Whether `trace` and `log`, which replay from cursor 0 and filter, need the
+  same map later; they are user-invoked and not on a report's path.
+
 ## Related documents
 
 - [Architecture](../architecture/architecture.md)

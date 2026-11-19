@@ -18,7 +18,12 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-039 Journal task lookups without a scan (active)
+
+#### T-175: I-039 S1 — design task lookups that do not scan every journal segment
+- **Status**: 🔄 in_progress | **Priority**: medium | **Area**: docs (event system), infrastructure (event journal, read-only)
+- **Desc**: in the event-system page, design how `events_for_task` and `events_for_agent` answer without parsing every segment once a task's creation left the cache: evidence with code citations, the lookup time measured on a synthetic journal at the 256 MiB cap, options, a recommended S2 with observable acceptance, constraints, unknowns.
+- **Acceptance**: the [design](../docs/core/event-system.md#task-lookups-without-a-scan-design) holds the evidence and the measurement's command and output; the user accepts it; `check_docs.py` and the link check pass.
 
 ## Backlog
 
