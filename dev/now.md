@@ -42,7 +42,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | The [model router](../docs/operations/model-router.md) page has a design section with code citations, the usage evidence, options, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it; `check_docs.py` and the link check pass. | T-178 | done |
-| S2 | The accepted recommendation is built: a test seen failing first; a budgeted task that was refused is routed to the cheaper declared model, shown in `task status` and the daemon log; docs, the Model Router rows, and `CHANGELOG.md` updated; gate passes. | to create | pending |
+| S2 | The accepted recommendation is built: a test seen failing first; a budgeted task that was refused is routed to the cheaper declared model, shown in `task status` and the daemon log; docs, the Model Router rows, and `CHANGELOG.md` updated; gate passes. | T-179 | done |
 | S3 | A live delegated task through the stub-model check takes the cost route, commands and output recorded in the model-router page. | to create | pending |
 
 ## Last closed
