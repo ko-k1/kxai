@@ -281,6 +281,28 @@ pub fn render_journal(failed_appends: Option<u64>) -> String {
     out.0
 }
 
+/// The trace exporter's spans exported and dropped since the daemon
+/// started. `None`, a daemon with no OTLP endpoint, renders nothing.
+pub fn render_traces(counts: Option<(u64, u64)>) -> String {
+    let Some((exported, dropped)) = counts else {
+        return String::new();
+    };
+    let mut out = Metrics::default();
+    out.family(
+        "koteli_trace_spans_exported_total",
+        "counter",
+        "Trace spans the OTLP exporter delivered to its collector.",
+    );
+    out.sample("koteli_trace_spans_exported_total", &[], exported);
+    out.family(
+        "koteli_trace_spans_dropped_total",
+        "counter",
+        "Trace spans dropped: refused by the collector, or past the export queue.",
+    );
+    out.sample("koteli_trace_spans_dropped_total", &[], dropped);
+    out.0
+}
+
 /// Histograms of where the daemon's tasks spent their time, from the timing
 /// each task records; an attempt still running has no agent or workflow
 /// time yet and is left out.
@@ -542,6 +564,20 @@ mod tests {
         );
         assert!(render_journal(Some(0)).contains("koteli_journal_failed_appends_total 0\n"));
         assert_eq!(render_journal(None), "");
+    }
+
+    #[test]
+    fn trace_span_counters_show_only_when_an_endpoint_is_configured() {
+        let rendered = render_traces(Some((120, 7)));
+        assert!(
+            rendered.contains("# TYPE koteli_trace_spans_exported_total counter\nkoteli_trace_spans_exported_total 120\n"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("# TYPE koteli_trace_spans_dropped_total counter\nkoteli_trace_spans_dropped_total 7\n"),
+            "{rendered}"
+        );
+        assert_eq!(render_traces(None), "");
     }
 
     fn task(state: &str, attempts: Vec<TaskAttempt>, cost: Option<TaskCost>) -> TaskSummary {

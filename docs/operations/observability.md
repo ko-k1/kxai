@@ -9,12 +9,13 @@ reading_order: 6
 
 # Observability
 
-Status: **Partial — Current metrics endpoint and event-based views with a Future tracing design** as of
-2026-11-12. Unless explicitly identified as current, the architecture and
+Status: **Partial — Current metrics endpoint, event-based views, and OTLP export of delegated tasks as traces, with a Future tracing design** as of
+2026-11-19. Unless explicitly identified as current, the architecture and
 examples below are future requirements.
 
 > **⚠️ Design document, partly built.** The span-based tracing, the reasoning
-> log, and the metrics collection described below are **not implemented**.
+> log, and the metrics collection described below are **not implemented**,
+> except the [trace export](#trace-export) of delegated tasks.
 > What exists is owned by other pages: the event journal and the
 > `trace`/`log` commands ([event system](../core/event-system.md)), the
 > agent graph with per-agent metrics in the TUI, dashboard, and GUI
@@ -57,13 +58,48 @@ OpenTelemetry-compatible export. Staged rollout: structured logging +
 in-memory traces → durable trace storage + basic dashboard → OTel export +
 distributed viewer.
 
+## Trace export
+
+Current (I-042 S2), built from the [design](#trace-export-design). When
+`[telemetry] otlp_endpoint` in `~/.koteli/koteli.toml`, or else
+`OTEL_EXPORTER_OTLP_ENDPOINT` in `kotelid`'s environment, names an
+OTLP/HTTP endpoint ([configuration](../architecture/configuration.md)), the
+daemon exports each delegated task as part of one trace per chat turn,
+posting OTLP JSON to `<endpoint>/v1/traces`; without one, no exporter runs.
+
+- **Spans**: `chat.turn` → `task` (sub-tasks under their parent task) →
+  `attempt` → `agent` → `model.call` and `tool.call`, and `attempt` →
+  `workflow` → `check`, with the attributes of the
+  [span tree](#span-tree). A task created while no turn of its session runs
+  starts a trace of its own. Check spans are laid end to end from their
+  recorded durations (`koteli.timing.reconstructed`).
+- **What leaves the machine**: only the allowlisted attributes, ids, names,
+  states, counts, durations, and costs; never prompts, answers, tool
+  arguments or results, file contents, error text, task descriptions, or
+  target paths ([what never leaves](#what-never-leaves-the-machine)).
+- **How**: one reader of the journal (`koteli_application::daemon::TraceExport`),
+  owned by the daemon, starts at the cursor of its start, so an export
+  never resends what an earlier run journaled; it folds events into spans
+  (`TraceFold`), reads each finished task's timing for its attempts and
+  checks, and posts batches of up to 512 spans every 2 s
+  (`koteli_infrastructure::otlp`, over the `reqwest` client koteli already
+  uses). At most 4,096 finished spans wait, oldest dropped first, and at
+  most 1,024 spans of each kind are held open. A refused or failed post
+  drops its batch and is logged once per failure streak; no export
+  failure reaches a task or a turn.
+- **Counted** on `GET /metrics` as `koteli_trace_spans_exported_total` and
+  `koteli_trace_spans_dropped_total`, present only while an exporter runs.
+
+Not built: OpenTelemetry metrics or logs, traces across hosts, and a viewer
+of koteli's own; the in-process daemon of `koteli-cli chat` exports nothing.
+
 ## Trace export (design)
 
 Status of this section: design, I-042 S1 (2026-11-19); accepted by the
 user ("confirm recommendation": option B, the span tree and allowlist
 without target paths, and the user-level `[telemetry] otlp_endpoint` key
-with `OTEL_EXPORTER_OTLP_ENDPOINT` as fallback), to be built by S2. Nothing
-in it is built. It makes the [tracing architecture](#tracing-architecture-future)'s
+with `OTEL_EXPORTER_OTLP_ENDPOINT` as fallback), and built by S2
+([trace export](#trace-export)). It makes the [tracing architecture](#tracing-architecture-future)'s
 last stage, "OTel export", buildable for one case: a delegated task followed
 as one trace in a standard OpenTelemetry viewer (Jaeger, Grafana Tempo, an
 OpenTelemetry Collector), from the chat turn that delegated it to each
@@ -140,9 +176,9 @@ restart resumed) starts a trace of its own.
 |---|---|---|
 | `chat.turn` (root) | `ChatTurnStarted` → `ChatTurnEnded` | `koteli.session`, `koteli.turn_id`, `koteli.outcome` |
 | `task` | `TaskCreated` → `TaskCompleted` / `TaskFailed` | `koteli.task_id`, `koteli.kind`, `koteli.risk`, `koteli.mode`, `koteli.state`, `koteli.verification`; a sub-task's parent is its parent task's span, a root task's the turn of its session that was running when it was created |
-| `attempt` | `AgentNodeSpawned` → the attempt's workflow end | `koteli.attempt`, `koteli.outcome`, `koteli.failure`, token counts, `koteli.cost_usd` when priced |
-| `agent` | `AgentNodeSpawned` → `AgentNodeOutput` or the agent's failure | `koteli.agent_id`, `koteli.model`, `koteli.human_wait_ms` |
-| `model.call` | `AIThinkStarted` → `AIThinkCompleted` | `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` |
+| `attempt` | `AgentNodeSpawned` → the attempt's workflow end | `koteli.attempt`, `koteli.outcome`, `koteli.failure`, `koteli.human_wait_ms`, token counts, `koteli.cost_usd` when priced |
+| `agent` | `AgentNodeSpawned` → `AgentNodeOutput` or the agent's failure | `koteli.agent_id`, `koteli.model` |
+| `model.call` | `AIThinkStarted` → `AIThinkCompleted` | `gen_ai.request.model`, `koteli.tokens`, and `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` when the provider reported them |
 | `tool.call` | `AgentNodeToolCall`'s time less its `duration_ms` → that time | `koteli.tool` |
 | `workflow` | the agent's end → the attempt's end | — |
 | `check` | from the recorded timing, laid end to end in order | `koteli.check`, `koteli.status`, `koteli.timed_out`, `koteli.timing.reconstructed = true` |
@@ -278,6 +314,8 @@ the daemon's client token: a scrape sends it as a bearer credential
 | `koteli_chat_turn_seconds{outcome}` | histogram | Each chat agent turn since the daemon started, by `completed`, `failed`, `interrupted`; waits for a human or a delegated task included |
 | `koteli_connections_waiting{listener}` | gauge | Connections waiting to authenticate, per listener (`tcp`, `http`) ([daemon throttling](../core/security-model.md#daemon-throttling)) |
 | `koteli_connections_evicted_total{listener}` | counter | Waiting connections closed to make room for newer ones, per listener |
+| `koteli_trace_spans_exported_total` | counter | Trace spans the OTLP exporter delivered ([trace export](#trace-export)); absent without an endpoint |
+| `koteli_trace_spans_dropped_total` | counter | Trace spans dropped: refused or failed posts, or past the export queue; absent without an endpoint |
 
 Task totals are gauges over the tasks the daemon holds, so they include the
 finished tasks a previous run recorded and may start above zero. A chat

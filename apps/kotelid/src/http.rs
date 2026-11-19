@@ -550,7 +550,8 @@ async fn metrics_handler(State(state): State<HttpState>) -> Result<Response, Api
             &application.chat().usage(),
             &application.chat().turn_times(),
         ) + &crate::metrics::render_connections(&state.connections.counts())
-            + &crate::metrics::render_journal(application.journal_failed_appends()),
+            + &crate::metrics::render_journal(application.journal_failed_appends())
+            + &crate::metrics::render_traces(application.trace_span_counts()),
     )
         .into_response())
 }
@@ -1651,6 +1652,8 @@ mod tests {
             !in_memory.contains("koteli_journal_failed_appends_total"),
             "{in_memory}"
         );
+        // With no OTLP endpoint no exporter runs, so it reports no counters.
+        assert!(!in_memory.contains("koteli_trace_spans"), "{in_memory}");
         runtime.shutdown().await.unwrap();
     }
 

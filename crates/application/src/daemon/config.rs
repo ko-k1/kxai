@@ -71,6 +71,21 @@ pub struct EventsFileConfig {
     pub max_bytes: Option<u64>,
 }
 
+/// `[telemetry]`: where traces go (I-042). Like every daemon setting it is
+/// read from `~/.koteli/koteli.toml` only, so a repository cannot send its
+/// user's traces elsewhere.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct TelemetryFileConfig {
+    /// The OTLP/HTTP base endpoint traces are exported to, for example
+    /// `http://127.0.0.1:4318`; none exports nothing.
+    pub otlp_endpoint: Option<String>,
+}
+
+/// The environment variable an OTLP endpoint is taken from when
+/// `[telemetry] otlp_endpoint` is not set: the OpenTelemetry standard one.
+pub const OTLP_ENDPOINT_ENV: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
+
 /// `[prices]`: what models cost, for costing tasks' usage. Like every daemon
 /// setting it is read from `~/.koteli/koteli.toml` only.
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -135,6 +150,8 @@ pub struct DaemonFileConfig {
     pub prices: Option<PricesFileConfig>,
     /// How long the durable event journal keeps events.
     pub events: Option<EventsFileConfig>,
+    /// Where traces are exported.
+    pub telemetry: Option<TelemetryFileConfig>,
 }
 
 impl fmt::Debug for DaemonFileConfig {
@@ -166,6 +183,7 @@ impl fmt::Debug for DaemonFileConfig {
             .field("validation", &self.validation)
             .field("events", &self.events)
             .field("prices", &self.prices)
+            .field("telemetry", &self.telemetry)
             .finish()
     }
 }
@@ -243,9 +261,24 @@ pub struct ResolvedDaemonConfig {
     /// Retention of the durable event journal, which also needs
     /// `execution_home`.
     pub events: EventJournalSettings,
+    /// The OTLP/HTTP base endpoint traces are exported to; `None` exports
+    /// nothing and starts nothing.
+    pub otlp_endpoint: Option<String>,
 }
 
 impl ResolvedDaemonConfig {
+    /// Take the OTLP endpoint from `env` (the value of
+    /// [`OTLP_ENDPOINT_ENV`]) when `[telemetry] otlp_endpoint` set none.
+    pub fn with_otlp_endpoint_env(
+        mut self,
+        env: Option<String>,
+    ) -> Result<Self, DaemonConfigError> {
+        if self.otlp_endpoint.is_none() {
+            self.otlp_endpoint = otlp_endpoint(TelemetryFileConfig::default(), env)?;
+        }
+        Ok(self)
+    }
+
     /// The directory this daemon keeps for its project under
     /// `execution_home`, or `None` when it keeps nothing between runs.
     ///
@@ -289,6 +322,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("validation", &self.validation)
             .field("events", &self.events)
             .field("prices", &self.prices)
+            .field("otlp_endpoint", &self.otlp_endpoint)
             .finish()
     }
 }
@@ -514,6 +548,10 @@ pub fn resolve_daemon_config(
     }
     let prices = price_table(file.prices.unwrap_or_default())?;
     let events = event_settings(file.events.unwrap_or_default())?;
+    // WHY no environment here: daemons in tests resolve their config too,
+    // and must never export to a collector a developer's shell names; only
+    // the real daemon adds the fallback (`with_otlp_endpoint_env`).
+    let otlp_endpoint = otlp_endpoint(file.telemetry.unwrap_or_default(), None)?;
 
     let repository_mode = overrides
         .repository_mode
@@ -562,7 +600,33 @@ pub fn resolve_daemon_config(
         validation,
         prices,
         events,
+        otlp_endpoint,
     })
+}
+
+/// The endpoint traces go to: `[telemetry] otlp_endpoint`, else `env`;
+/// blank counts as unset.
+///
+/// WHY refused when not http(s): a daemon that started with a mistyped
+/// endpoint would drop every span while the user believes traces flow.
+fn otlp_endpoint(
+    config: TelemetryFileConfig,
+    env: Option<String>,
+) -> Result<Option<String>, DaemonConfigError> {
+    let Some(endpoint) = config
+        .otlp_endpoint
+        .or(env)
+        .map(|endpoint| endpoint.trim().to_owned())
+        .filter(|endpoint| !endpoint.is_empty())
+    else {
+        return Ok(None);
+    };
+    koteli_infrastructure::otlp::traces_url(&endpoint).map_err(|_| {
+        DaemonConfigError::Invalid(format!(
+            "telemetry.otlp_endpoint must be an http:// or https:// URL, not {endpoint:?}"
+        ))
+    })?;
+    Ok(Some(endpoint))
 }
 
 fn event_settings(config: EventsFileConfig) -> Result<EventJournalSettings, DaemonConfigError> {
@@ -802,6 +866,61 @@ mod tests {
         assert!(
             toml::from_str::<DaemonFileConfig>("[image]\nprovider = \"mock\"\nsize = 1").is_err()
         );
+    }
+
+    #[test]
+    fn telemetry_takes_the_file_then_the_environment_and_refuses_non_http() {
+        let file = |endpoint: Option<&str>| TelemetryFileConfig {
+            otlp_endpoint: endpoint.map(str::to_owned),
+        };
+        assert_eq!(otlp_endpoint(file(None), None).unwrap(), None);
+        assert_eq!(otlp_endpoint(file(None), Some("  ".into())).unwrap(), None);
+        assert_eq!(
+            otlp_endpoint(file(None), Some("http://127.0.0.1:4318".into())).unwrap(),
+            Some("http://127.0.0.1:4318".into())
+        );
+        assert_eq!(
+            otlp_endpoint(
+                file(Some("http://collector:4318")),
+                Some("http://env:4318".into())
+            )
+            .unwrap(),
+            Some("http://collector:4318".into()),
+            "the file wins over the environment"
+        );
+        let refused = otlp_endpoint(file(Some("collector:4318")), None).unwrap_err();
+        assert!(
+            refused.to_string().contains("telemetry.otlp_endpoint"),
+            "{refused}"
+        );
+
+        let resolve_with = |section: &str| {
+            let file: DaemonFileConfig = toml::from_str(section).unwrap();
+            resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
+        };
+        let resolved = resolve_with("[telemetry]\notlp_endpoint = \"http://file:4318\"").unwrap();
+        assert_eq!(resolved.otlp_endpoint.as_deref(), Some("http://file:4318"));
+        let kept = resolved
+            .with_otlp_endpoint_env(Some("http://env:4318".into()))
+            .unwrap();
+        assert_eq!(kept.otlp_endpoint.as_deref(), Some("http://file:4318"));
+        let unset = resolve_with("").unwrap();
+        assert_eq!(
+            unset.otlp_endpoint, None,
+            "the resolver never reads the environment"
+        );
+        let from_env = unset
+            .with_otlp_endpoint_env(Some("http://env:4318".into()))
+            .unwrap();
+        assert_eq!(from_env.otlp_endpoint.as_deref(), Some("http://env:4318"));
+
+        let parsed: DaemonFileConfig =
+            toml::from_str("[telemetry]\notlp_endpoint = \"http://127.0.0.1:4318\"").unwrap();
+        assert_eq!(
+            parsed.telemetry.unwrap().otlp_endpoint.as_deref(),
+            Some("http://127.0.0.1:4318")
+        );
+        assert!(toml::from_str::<DaemonFileConfig>("[telemetry]\nendpoint = \"x\"").is_err());
     }
 
     #[test]

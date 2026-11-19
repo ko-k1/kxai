@@ -2836,3 +2836,209 @@ async fn a_worker_whose_question_goes_unanswered_goes_on_after_the_limit() {
         "{question:?}"
     );
 }
+
+/// Delegate a low-risk change inside a published chat turn, with a trace
+/// exporter posting to a receiver that answers `status`; returns the tool
+/// result, the receiver, and the exporter's counts once the turn's span
+/// arrived or two seconds passed.
+async fn delegate_traced(
+    status: u16,
+) -> (ToolResult, crate::test_support::OtlpReceiver, (u64, u64)) {
+    use crate::daemon::{TaskService, TraceExport};
+    use koteli_shared::event::{ChatTurnOutcome, Event};
+
+    let receiver = crate::test_support::OtlpReceiver::start(status).await;
+    let root = tempfile::tempdir().unwrap();
+    let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
+    let factory = Arc::new(ApplicationBehaviorFactory::with_profiles_and_context(
+        Arc::new(crate::test_support::WritesWhenPushedBack),
+        repository.clone(),
+        "offline".into(),
+        "mock".into(),
+        None,
+        Some(32_000),
+        HashMap::new(),
+    ));
+    let bus = Arc::new(EventBus::new());
+    let workflow = Arc::new(TransactionalWorkflowDriver::new(
+        repository.clone(),
+        Arc::new(BaselineValidationPipeline),
+    ));
+    let mut runtime = Runtime::new(
+        bus.clone(),
+        Arc::new(RwLock::new(Scheduler::new(1))),
+        workflow,
+        factory.clone(),
+    );
+    let handle = runtime.handle();
+    factory.install_runtime(handle.clone()).unwrap();
+    let running = tokio::spawn(async move { runtime.run().await });
+    let export = TraceExport::start_every(
+        EventService::new(bus.clone()),
+        TaskService::new(handle.clone()),
+        koteli_infrastructure::otlp::OtlpHttpExporter::new(&receiver.url).unwrap(),
+        Duration::from_millis(20),
+    );
+    // WHY a pause: the exporter reads from the cursor it starts at.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let pipeline = CodingTaskPipeline {
+        limits: WaitLimits {
+            deadline: Duration::from_secs(30),
+            poll: Duration::from_millis(5),
+        },
+        ..CodingTaskPipeline::new(
+            handle.clone(),
+            EventService::new(bus.clone()),
+            root.path().to_path_buf(),
+        )
+    };
+    let (delegating, _delegated) = turn(root.path(), delegating_grant());
+    let tool = pipeline
+        .tool_for_turn(DelegatingTurn {
+            profile: None,
+            ..delegating
+        })
+        .unwrap();
+    let turn_event = |event| {
+        let bus = bus.clone();
+        async move { bus.publish(event, None, None, None).await.unwrap() }
+    };
+    turn_event(Event::ChatTurnStarted {
+        session: CONVERSATION.into(),
+        turn_id: "turn-1".into(),
+    })
+    .await;
+
+    let result = tool
+        .call(json!({
+            "description": "add a timeout constant",
+            "targets": ["src/notes.rs"]
+        }))
+        .await;
+    turn_event(Event::ChatTurnEnded {
+        session: CONVERSATION.into(),
+        turn_id: "turn-1".into(),
+        outcome: ChatTurnOutcome::Completed,
+    })
+    .await;
+
+    let waited = tokio::time::Instant::now();
+    while waited.elapsed() < Duration::from_secs(2) {
+        let (exported, dropped) = export.counts();
+        let turn_arrived = receiver
+            .spans()
+            .iter()
+            .any(|span| span["name"] == "chat.turn");
+        if turn_arrived
+            || (status != 200
+                && dropped > 0
+                && exported == 0
+                && waited.elapsed() > Duration::from_millis(500))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let counts = export.counts();
+    drop(export);
+    drop(tool);
+    handle.shutdown().await.unwrap();
+    running.await.unwrap();
+    (result, receiver, counts)
+}
+
+fn attribute<'a>(span: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    span["attributes"]
+        .as_array()?
+        .iter()
+        .find(|attribute| attribute["key"] == key)
+        .map(|attribute| &attribute["value"])
+}
+
+#[tokio::test]
+async fn a_delegated_task_reaches_the_collector_as_one_nested_trace() {
+    let (result, receiver, (exported, _)) = delegate_traced(200).await;
+    let ToolResult::Text(text) = &result else {
+        panic!("the task merged: {result:?}");
+    };
+    assert!(text.contains("merged"), "{text}");
+
+    let spans = receiver.spans();
+    let named = |name: &str| -> Vec<&serde_json::Value> {
+        spans.iter().filter(|span| span["name"] == name).collect()
+    };
+    let one = |name: &str| -> &serde_json::Value {
+        let found = named(name);
+        assert_eq!(found.len(), 1, "one {name} span in {spans:#?}");
+        found[0]
+    };
+    let turn = one("chat.turn");
+    let task = one("task");
+    let attempt = one("attempt");
+    let agent = one("agent");
+    let workflow = one("workflow");
+    let parent_of = |span: &serde_json::Value| span["parentSpanId"].clone();
+
+    assert!(turn.get("parentSpanId").is_none(), "the turn is the root");
+    assert_eq!(parent_of(task), turn["spanId"]);
+    assert_eq!(parent_of(attempt), task["spanId"]);
+    assert_eq!(parent_of(agent), attempt["spanId"]);
+    assert_eq!(parent_of(workflow), attempt["spanId"]);
+    let calls = named("model.call");
+    assert!(!calls.is_empty(), "model calls: {spans:#?}");
+    assert!(calls.iter().all(|call| parent_of(call) == agent["spanId"]));
+    let tools = named("tool.call");
+    assert!(
+        tools
+            .iter()
+            .any(|tool| attribute(tool, "koteli.tool")
+                == Some(&json!({"stringValue": "write_file"}))),
+        "{tools:#?}"
+    );
+    assert!(tools.iter().all(|tool| parent_of(tool) == agent["spanId"]));
+    let checks = named("check");
+    assert!(!checks.is_empty());
+    assert!(
+        checks
+            .iter()
+            .all(|check| parent_of(check) == workflow["spanId"])
+    );
+    assert!(
+        spans.iter().all(|span| span["traceId"] == turn["traceId"]),
+        "one trace"
+    );
+    assert_eq!(
+        attribute(task, "koteli.state"),
+        Some(&json!({"stringValue": "Merged"}))
+    );
+    assert_eq!(
+        attribute(attempt, "koteli.outcome"),
+        Some(&json!({"stringValue": "committed"}))
+    );
+    assert_eq!(exported, spans.len() as u64);
+
+    // INVARIANT: nothing but allowlisted attributes leaves the machine.
+    let sent = serde_json::to_string(&*receiver.bodies.lock().unwrap()).unwrap();
+    for private in [
+        "add a timeout constant",
+        "src/notes.rs",
+        crate::test_support::WritesWhenPushedBack::CONTENT.trim(),
+        "the change is described here",
+        "You have not written",
+    ] {
+        assert!(!sent.contains(private), "{private:?} was exported");
+    }
+}
+
+#[tokio::test]
+async fn a_refusing_collector_costs_spans_never_the_task() {
+    let (result, receiver, (exported, dropped)) = delegate_traced(503).await;
+
+    let ToolResult::Text(text) = &result else {
+        panic!("the task still merged: {result:?}");
+    };
+    assert!(text.contains("merged"), "{text}");
+    assert_eq!(exported, 0);
+    assert!(dropped > 0, "the refused spans are counted");
+    assert!(!receiver.bodies.lock().unwrap().is_empty(), "it was asked");
+}

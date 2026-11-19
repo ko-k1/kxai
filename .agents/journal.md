@@ -475,3 +475,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-19 | task | I-042 S1: designed OTLP trace export (spans folded from the journal, OTLP/HTTP JSON over existing reqwest), awaiting acceptance | used: plan-change, select-work, update-docs | helped: - | misled: - | changed: -
 - 2026-11-19 | task | I-042 S1 accepted (option B, allowlist without paths, [telemetry] otlp_endpoint), T-184 done | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-19 | review | approve change P37, applied by hand | used: - | helped: - | misled: - | changed: P37, live-check-delegation
+- 2026-11-19 | task | I-042 S2: OTLP/HTTP JSON trace export from the journal (TraceFold, TraceExport, [telemetry] otlp_endpoint, /metrics counters); gate passed | used: plan-change, rules/rust, update-docs, verify-change | helped: - | misled: - | changed: -

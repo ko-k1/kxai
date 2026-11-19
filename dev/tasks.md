@@ -28,6 +28,11 @@ None.
 
 ### I-042 Export a delegated task as an OpenTelemetry trace (open)
 
+#### T-185: I-042 S2 — export a delegated task as an OTLP trace
+- **Status**: ✅ done | **Priority**: medium | **Area**: application, infrastructure, kotelid
+- **Desc**: build the accepted [design](../docs/operations/observability.md#trace-export-design): fold journal events and each task's recorded timing into spans, post them as OTLP/HTTP JSON with the existing `reqwest` when `[telemetry] otlp_endpoint` (or `OTEL_EXPORTER_OTLP_ENDPOINT`) is set, bounded, with exported and dropped counters on `GET /metrics`.
+- **Acceptance passed** (2026-11-19): `a_delegated_task_reaches_the_collector_as_one_nested_trace` (a real runtime, worker, and factory with a scripted model, inside a published chat turn, exporting to a local fake OTLP receiver) receives one trace nesting `chat.turn` → `task` → `attempt` → `agent` → `model.call`/`tool.call` and `attempt` → `workflow` → `check`, and no description, path, file content, or prompt text; `a_refusing_collector_costs_spans_never_the_task` merges the task with 0 exported and the refused spans counted. Each was seen failing against a deliberately broken build (the task span detached, the description exported, refused spans counted as exported). Fold, queue, OTLP encoding, config (the resolver never reads the environment; only `kotelid` adds the fallback), and metrics have unit tests; `/metrics` of a daemon with no endpoint has no trace counters. Docs, the Observability rows, and `CHANGELOG.md` updated; the gate passed (12 steps; the first run's `orchestration_benchmark` failed once on its `no_progress_stops` log count and passed in four solo runs and two full runs, cause UNVERIFIED).
+
 #### T-184: I-042 S1 — design OpenTelemetry trace export
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs (observability)
 - **Desc**: in the [observability](../docs/operations/observability.md) page, design exporting a delegated task as an OpenTelemetry trace: evidence with code citations (where turns, tasks, attempts, model calls, tool calls, checks, and commits start and end; what the journal and timing record), options, the span tree and attributes, configuration, redaction, cost when off, constraints, unknowns, and a recommended S2 with observable acceptance.
