@@ -253,12 +253,12 @@ Pages: [Observability](../docs/operations/observability.md)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| `tracing` spans + structured logging | 🟢 Done | INFO/ERROR spans at key lifecycle points. |
+| `tracing` spans + structured logging | 🟢 Done | Structured INFO/WARN/ERROR log events (`tracing` macros) at key lifecycle points; no code opens a span (I-042 S1 found none). |
 | Daemon HTTP dashboard | 🟢 Done | SPA with session list, task list + detail, and the agent canvas; no task creation (ADR-0012). |
 | Agent tree visualization | 🟢 Done | The TUI, web, and GUI render live per-session and per-task node graphs; every client starts from the daemon's canonical graph; a full graph drops finished agents first; the dashboard canvas works by keyboard in tree order and announces workers that need a human. The GUI canvas is not exposed to screen readers (GPUI 0.2 has no accessibility API). |
 | Per-agent metrics (tokens, latency, etc.) | 🟢 Done | The TUI, web, and GUI graphs show each agent's model calls, tokens, model, and run time from `LLMCallCompleted` and `AIThinkCompleted` ([node graph](../docs/operations/node-graph.md#agent-metrics)). `graph.node` and `GET /api/graph/nodes/{id}` return one agent's metrics with its timeline. `GET /metrics` sums the tasks' calls and tokens, counts chat turns' own calls and tokens, and counts agents by state, with no per-agent series. |
 | Reasoning log viewer | 🟡 Partial | CLI trace/log and TUI task/graph surfaces expose selected event reasoning; there is no dedicated queryable reasoning-log product. |
-| Distributed tracing (OpenTelemetry) | ⚪ Design | Not implemented. |
+| Distributed tracing (OpenTelemetry) | ⚪ Design | Not implemented; export of a delegated task as one OTLP trace [designed](../docs/operations/observability.md#trace-export-design) (I-042 S1). |
 | Prometheus/metrics endpoint | 🟢 Done | `kotelid` serves `GET /metrics` (Prometheus text format, bearer token): uptime, events, subscribers, tasks by state, the tasks' model calls, tool calls, tokens and cost, chat turns' own calls and tokens, and agents by state ([observability](../docs/operations/observability.md#metrics-endpoint)). Histograms of the tasks' queue waits, agent runs, workflows, and checks; task and chat calls and tokens per model. Chat turns timed by outcome. Chat totals and turn times restart at zero with the daemon. The journal's failed appends (I-038 S1). Checked by I-038 S2: a scratch daemon's scrape serves every family the page documents (21; the two cost families only with prices, as documented and tested). The page's "Metrics Collection" list is Future and no row tracks it. |
 
 ## Security Model
