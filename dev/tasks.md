@@ -20,11 +20,6 @@ Task execution and history. Which capability to work on comes from
 
 ### I-043 Per-chat model and thinking level
 
-#### T-187: I-043 S1 — choose a turn's model and reasoning effort over the wire
-- **Status**: ⏳ pending | **Priority**: medium | **Area**: protocol, core, infrastructure, application, docs
-- **Desc**: add optional `model_profile` and `reasoning_effort` (`off | low | medium | high`) to `chat_agent.start`, a `reasoning` list to `agents.toml` profiles and `AgentProfileEntry`, and the effort to the backend request context; the daemon takes the backend from `model_profile` and keeps permissions and prompt from `profile`, refuses an unknown profile or an undeclared level, and reports that it supports overrides ([plan](../.agents/plans/2026-11-19-tui-model-picker.md)).
-- **Acceptance**: tests seen failing first show the override picks the backend, the permissions and prompt stay the role's, refusals are typed, the mock backend receives the effort, and old and new payloads both decode; the design section in the [conversational agent](../docs/agents/conversational-agent.md) page and the `reasoning` key in the [configuration](../docs/architecture/configuration.md) page; `CHANGELOG.md`; the gate passes.
-
 #### T-188: I-043 S2 — send the reasoning effort to each provider
 - **Status**: ⏳ pending | **Priority**: medium | **Area**: infrastructure
 - **Desc**: map each level onto the OpenAI-compatible, Anthropic, and Gemini requests, with `off` sending nothing, checked against each provider's documentation.
@@ -40,6 +35,13 @@ Task execution and history. Which capability to work on comes from
 None.
 
 ## Completed
+
+### I-043 Per-chat model and thinking level (open)
+
+#### T-187: I-043 S1 — choose a turn's model and reasoning effort over the wire
+- **Status**: ✅ done | **Priority**: medium | **Area**: protocol, core, infrastructure, application, docs
+- **Desc**: add optional `model_profile` and `reasoning_effort` (`off | low | medium | high`) to `chat_agent.start`, a `reasoning` list to `agents.toml` profiles and `AgentProfileEntry`, and the effort to the backend request context; the daemon takes the backend from `model_profile` and keeps permissions and prompt from `profile`, refuses an unknown profile or an undeclared level, and reports that it supports overrides ([plan](../.agents/plans/2026-11-19-tui-model-picker.md)).
+- **Acceptance passed** (2026-11-19): `a_model_override_answers_with_its_model_and_keeps_the_roles_tools_and_prompt` (the override's model and context window answer; the role's read-only tools and prompt stay), `an_undeclared_level_or_unknown_model_profile_is_refused` (typed `UndeclaredReasoning` naming the profile, level, and `agents.toml`; `UnknownProfile`; `off` always accepted), `every_model_call_of_a_turn_carries_its_reasoning_effort` (a recording model sees the level on both calls of a tool-using turn, through the guidance wrapper; none when unset), `the_request_reasoning_effort_reaches_the_provider_conversation`, `reasoning_keeps_known_levels_sorted_once_and_never_drops_the_roster`, `every_profile_entry_reports_its_reasoning_levels_as_the_override_signal`, and the protocol round-trip tests (old payloads decode, `max` is refused, an empty `reasoning` list still crosses the wire); each seen failing against a deliberately broken build. Capability decision: `AgentProfileEntry.reasoning` is `Some` from an override-capable daemon. Docs ([design](../docs/agents/conversational-agent.md#choosing-the-model-and-thinking-level), [`reasoning` key](../docs/architecture/configuration.md#agentstoml-and-prompts)) and `CHANGELOG.md`. Gate: steps 1–4 in one run; steps 5–12 per package (the full run's step 5 ran out of disk), all passed. The GUI's two `None` literals UNVERIFIED locally (the gate excludes it).
 
 ### I-042 Export a delegated task as an OpenTelemetry trace (closed 2026-11-19)
 

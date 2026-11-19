@@ -176,6 +176,8 @@ fn agent_start_params(
         retry,
         previous_manifest: request.previous_manifest,
         profile: Some(profile_name),
+        model_profile: None,
+        reasoning_effort: None,
         system_prompt: Some(request.config.system_prompt),
         allow_destructive: request.config.allow_destructive,
         interactive_input: true,

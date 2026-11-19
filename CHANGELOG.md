@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **A chat turn can answer on another profile's model at a chosen thinking level**:
+  `chat_agent.start` takes optional `model_profile` (a declared profile whose provider, model,
+  key, and context window answer, while tools and prompt stay the role profile's) and
+  `reasoning_effort` (`off`, `low`, `medium`, `high`). A profile declares the levels its model
+  accepts as `reasoning = [...]` in `~/.koteli/agents.toml`, and `get_agent_profiles` reports
+  them; an unknown profile or an undeclared level refuses the turn. Provider adapters do not send
+  the level yet, and no client offers the choice yet (I-043;
+  [choosing the model and thinking level](docs/agents/conversational-agent.md#choosing-the-model-and-thinking-level)).
 - **The TUI takes other harnesses' slash commands**: typed in full, `/q`, `/resume`, `/continue`,
   `/history`, `/project`, `/settings`, `/config`, `/usage`, `/themes`, `/mode`, `/agents`,
   `/compress`, and `/thinking` run the koteli command they mean, and `/btw`, `/effort`,

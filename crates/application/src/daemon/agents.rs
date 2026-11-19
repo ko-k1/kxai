@@ -108,20 +108,23 @@ impl AgentService {
         self.behaviors
             .profiles()
             .iter()
-            .map(|(name, profile)| {
-                (
-                    name.clone(),
-                    AgentProfileEntry {
-                        name: profile.name.clone(),
-                        description: profile.description.clone(),
-                        provider: profile.provider.clone(),
-                        model: profile.model.clone(),
-                        context_window: profile.context_window,
-                        tool_permissions: profile.tool_permissions,
-                    },
-                )
-            })
+            .map(|(name, profile)| (name.clone(), profile_entry(profile)))
             .collect()
+    }
+}
+
+/// The public view of `profile`, without its key, endpoint, or prompt.
+fn profile_entry(profile: &koteli_core::agent::AgentProfile) -> AgentProfileEntry {
+    AgentProfileEntry {
+        name: profile.name.clone(),
+        description: profile.description.clone(),
+        provider: profile.provider.clone(),
+        model: profile.model.clone(),
+        context_window: profile.context_window,
+        tool_permissions: profile.tool_permissions,
+        // WHY always `Some`, even empty: it tells clients this daemon honors
+        // model and reasoning overrides (I-043).
+        reasoning: Some(profile.reasoning.clone()),
     }
 }
 
@@ -147,6 +150,39 @@ fn validate_steer(steer: &AgentSteer) -> Result<(), DaemonApplicationError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_profile_entry_reports_its_reasoning_levels_as_the_override_signal() {
+        use koteli_shared::reasoning::ReasoningEffort;
+
+        let mut profile = koteli_core::agent::AgentProfile {
+            name: "fast".into(),
+            description: "fast".into(),
+            provider: "openai".into(),
+            model: "small".into(),
+            api_key: "secret".into(),
+            base_url: Some("https://private.example".into()),
+            temperature: None,
+            context_window: None,
+            prompt: "private".into(),
+            tool_permissions: Default::default(),
+            fallback: Vec::new(),
+            escalate: None,
+            budget_usd: None,
+            reasoning: Vec::new(),
+        };
+        assert_eq!(profile_entry(&profile).reasoning, Some(Vec::new()));
+
+        profile.reasoning = vec![ReasoningEffort::Medium];
+        let entry = profile_entry(&profile);
+        assert_eq!(entry.reasoning, Some(vec![ReasoningEffort::Medium]));
+        let wire = serde_json::to_string(&entry).unwrap();
+        assert!(wire.contains("\"reasoning\":[\"medium\"]"), "{wire}");
+        assert!(
+            !wire.contains("secret") && !wire.contains("private"),
+            "{wire}"
+        );
+    }
 
     #[test]
     fn steering_input_is_validated() {

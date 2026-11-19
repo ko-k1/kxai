@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use koteli_core::agent::AgentProfile;
 use koteli_shared::config_dir;
+use koteli_shared::reasoning::ReasoningEffort;
 use koteli_shared::task::ToolPermissions;
 use serde::Deserialize;
 
@@ -30,6 +31,9 @@ struct RawAgentEntry {
     escalate: Option<String>,
     #[serde(rename = "budget-usd")]
     budget_usd: Option<f64>,
+    /// Thinking levels the model accepts, as names; checked by
+    /// [`known_reasoning`].
+    reasoning: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -254,6 +258,7 @@ fn load_agent_profiles_in(koteli_dir: &Path) -> HashMap<String, AgentProfile> {
                 budget_usd: entry
                     .budget_usd
                     .filter(|budget| known_budget(name, *budget)),
+                reasoning: known_reasoning(name, entry.reasoning.as_deref().unwrap_or_default()),
             },
         );
     }
@@ -267,6 +272,30 @@ fn load_agent_profiles_in(koteli_dir: &Path) -> HashMap<String, AgentProfile> {
             .filter(|escalate| known_escalation(name, escalate, &names));
     }
     profiles
+}
+
+/// The declared thinking levels, lowest first, without `off` (always
+/// allowed), repeats, and names outside the scale, each unknown name dropped
+/// with a warning.
+///
+/// WHY drop rather than reject the roster: as for `fallback`, one mistyped
+/// level must not take every agent's configuration down with it.
+fn known_reasoning(name: &str, levels: &[String]) -> Vec<ReasoningEffort> {
+    let mut known = Vec::new();
+    for level in levels {
+        match ReasoningEffort::parse(level) {
+            Some(ReasoningEffort::Off) => {}
+            Some(effort) => known.push(effort),
+            None => tracing::warn!(
+                profile = name,
+                reasoning = level.as_str(),
+                "agent profile reasoning level ignored: use low, medium, or high"
+            ),
+        }
+    }
+    known.sort();
+    known.dedup();
+    known
 }
 
 /// `fallback` without the names no profile declares, the profile's own, and
@@ -692,6 +721,32 @@ context-window = 64000
         let profiles = load_agent_profiles_in(&root.path().join(".koteli"));
         assert_eq!(profiles["inherited"].context_window, Some(32_000));
         assert_eq!(profiles["override"].context_window, Some(64_000));
+    }
+
+    #[test]
+    fn reasoning_keeps_known_levels_sorted_once_and_never_drops_the_roster() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join(".koteli")).unwrap();
+        std::fs::write(
+            root.path().join(".koteli/agents.toml"),
+            r#"
+[default]
+provider = "mock"
+
+[agent.thinker]
+reasoning = ["high", "max", "low", "off", "high"]
+
+[agent.plain]
+"#,
+        )
+        .unwrap();
+
+        let profiles = load_agent_profiles_in(&root.path().join(".koteli"));
+        assert_eq!(
+            profiles["thinker"].reasoning,
+            [ReasoningEffort::Low, ReasoningEffort::High]
+        );
+        assert!(profiles["plain"].reasoning.is_empty());
     }
 
     #[test]

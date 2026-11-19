@@ -481,3 +481,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-19 | task | closed I-042 on its exit criteria, no feedback | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-19 | task | TUI migration slash aliases, hints, /status, /models, Enter runs highlighted command; /home full forced building in tmpfs; model/variant picker deferred as needs wire change | used: plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-19 | task | Planned I-043 (TUI model and thinking-level picker) as an approved Initiative: plan file, now/tasks/gaps records, PR #368 | used: plan-change | helped: - | misled: - | changed: -
+- 2026-11-19 | task | I-043 S1: model_profile and reasoning_effort on chat_agent.start, agents.toml reasoning key, PR #369; full gate's workspace test step ran out of tmpfs space, reran per package | used: plan-change, verify-change | helped: - | misled: - | changed: -

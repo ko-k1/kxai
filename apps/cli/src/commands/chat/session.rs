@@ -87,6 +87,8 @@ pub(super) async fn run_chat_session(
                 retry: None,
                 previous_manifest: None,
                 profile: None,
+                model_profile: None,
+                reasoning_effort: None,
                 system_prompt: system_prompt.clone(),
                 allow_destructive,
                 interactive_input: false,

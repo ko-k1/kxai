@@ -86,6 +86,7 @@ mod tests {
             fallback: Vec::new(),
             escalate: None,
             budget_usd: None,
+            reasoning: Vec::new(),
         }
     }
 

@@ -34,6 +34,7 @@ use koteli_core::validation::ChangeCheck;
 use koteli_protocol::ProviderStatus;
 use koteli_shared::event::ReadDependency;
 use koteli_shared::id::{AgentId, TaskId};
+use koteli_shared::reasoning::ReasoningEffort;
 use koteli_shared::task::{RiskLevel, Task, ToolPermissions};
 use tracing::{info, warn};
 
@@ -74,6 +75,13 @@ pub enum ChatBackendResolutionError {
     Profile(#[from] ProfileResolutionError),
     #[error(transparent)]
     Backend(#[from] BackendResolutionError),
+    #[error(
+        "agent profile {profile:?} does not declare reasoning level {level}; add it to the profile's `reasoning` in agents.toml"
+    )]
+    UndeclaredReasoning {
+        profile: String,
+        level: ReasoningEffort,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -410,14 +418,50 @@ impl ApplicationBehaviorFactory {
         &self,
         profile_name: Option<&str>,
     ) -> Result<ResolvedChatBackend, ChatBackendResolutionError> {
-        let profile = self.profiles.resolve(profile_name)?;
-        let backend = self.backends.resolve(profile.name, profile.profile).await?;
+        self.resolve_chat_backend_for(profile_name, None, None)
+            .await
+    }
+
+    /// [`resolve_chat_backend`](Self::resolve_chat_backend) with the model of
+    /// `model_profile` when one is named: its backend, model, and context
+    /// window answer, while prompt and tool permissions stay
+    /// `profile_name`'s. `reasoning` must be `off` or a level the answering
+    /// profile declares.
+    ///
+    /// WHY permissions from the role: picking a model is a choice of who
+    /// answers, never of what the turn may do (I-043, approved boundary).
+    pub async fn resolve_chat_backend_for(
+        &self,
+        profile_name: Option<&str>,
+        model_profile: Option<&str>,
+        reasoning: Option<ReasoningEffort>,
+    ) -> Result<ResolvedChatBackend, ChatBackendResolutionError> {
+        let role = self.profiles.resolve(profile_name)?;
+        let answering = match model_profile {
+            Some(name) => self.profiles.resolve(Some(name))?,
+            None => role.clone(),
+        };
+        if let Some(level) = reasoning
+            && level != ReasoningEffort::Off
+            && !answering
+                .profile
+                .is_some_and(|profile| profile.reasoning.contains(&level))
+        {
+            return Err(ChatBackendResolutionError::UndeclaredReasoning {
+                profile: answering.name.unwrap_or("default").to_string(),
+                level,
+            });
+        }
+        let backend = self
+            .backends
+            .resolve(answering.name, answering.profile)
+            .await?;
         Ok(ResolvedChatBackend {
             backend: backend.backend,
             model: backend.model,
-            prompt: profile.prompt.map(str::to_owned),
-            context_window: profile.context_window,
-            permissions: profile.profile.map(|profile| profile.tool_permissions),
+            prompt: role.prompt.map(str::to_owned),
+            context_window: answering.context_window,
+            permissions: role.profile.map(|profile| profile.tool_permissions),
         })
     }
 
@@ -4113,6 +4157,7 @@ fn helper() {}
             fallback: Vec::new(),
             escalate: None,
             budget_usd: None,
+            reasoning: Vec::new(),
         }
     }
 
@@ -4894,5 +4939,104 @@ fn helper() {}
             ChatBackendResolutionError::Profile(ProfileResolutionError::UnknownProfile(name))
                 if name == "missing"
         ));
+    }
+
+    /// A read-only role and a thinking model, as `agents.toml` would declare
+    /// them.
+    fn role_and_thinker() -> HashMap<String, AgentProfile> {
+        let mut role = openai_profile("ask", "answer only", Some(16_000));
+        role.tool_permissions = ToolPermissions {
+            read: true,
+            write: false,
+            bash: false,
+            web: false,
+        };
+        let mut thinker = openai_profile("powerful", "the thinker's prompt", Some(200_000));
+        thinker.tool_permissions = ToolPermissions {
+            read: true,
+            write: true,
+            bash: true,
+            web: true,
+        };
+        thinker.reasoning = vec![ReasoningEffort::Low, ReasoningEffort::High];
+        HashMap::from([("ask".into(), role), ("powerful".into(), thinker)])
+    }
+
+    #[tokio::test]
+    async fn a_model_override_answers_with_its_model_and_keeps_the_roles_tools_and_prompt() {
+        let factory = factory(Arc::new(InMemoryRepository::new()), role_and_thinker());
+
+        let resolved = factory
+            .resolve_chat_backend_for(Some("ask"), Some("powerful"), Some(ReasoningEffort::High))
+            .await
+            .unwrap();
+
+        assert_eq!(resolved.model, "powerful-model");
+        assert_eq!(resolved.context_window, Some(200_000));
+        assert_eq!(resolved.prompt.as_deref(), Some("answer only"));
+        assert_eq!(
+            resolved.permissions,
+            Some(ToolPermissions {
+                read: true,
+                write: false,
+                bash: false,
+                web: false,
+            }),
+            "the model's broader tools never reach the turn"
+        );
+
+        let plain = factory
+            .resolve_chat_backend_for(Some("ask"), None, None)
+            .await
+            .unwrap();
+        assert_eq!(plain.model, "ask-model");
+        assert_eq!(plain.context_window, Some(16_000));
+    }
+
+    #[tokio::test]
+    async fn an_undeclared_level_or_unknown_model_profile_is_refused() {
+        let factory = factory(Arc::new(InMemoryRepository::new()), role_and_thinker());
+
+        let undeclared = factory
+            .resolve_chat_backend_for(Some("ask"), Some("powerful"), Some(ReasoningEffort::Medium))
+            .await
+            .err()
+            .expect("medium is not declared");
+        assert!(matches!(
+            &undeclared,
+            ChatBackendResolutionError::UndeclaredReasoning { profile, level }
+                if profile == "powerful" && *level == ReasoningEffort::Medium
+        ));
+        assert!(
+            undeclared.to_string().contains("agents.toml"),
+            "{undeclared}"
+        );
+
+        // The level is checked against the profile that answers, not the role.
+        assert!(
+            factory
+                .resolve_chat_backend_for(Some("ask"), None, Some(ReasoningEffort::Low))
+                .await
+                .is_err()
+        );
+
+        let unknown = factory
+            .resolve_chat_backend_for(Some("ask"), Some("missing"), None)
+            .await
+            .err()
+            .expect("an unknown model profile");
+        assert!(matches!(
+            unknown,
+            ChatBackendResolutionError::Profile(ProfileResolutionError::UnknownProfile(name))
+                if name == "missing"
+        ));
+
+        // `off` asks for nothing, so every profile accepts it.
+        assert!(
+            factory
+                .resolve_chat_backend_for(Some("ask"), None, Some(ReasoningEffort::Off))
+                .await
+                .is_ok()
+        );
     }
 }
