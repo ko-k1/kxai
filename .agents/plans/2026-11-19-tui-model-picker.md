@@ -1,6 +1,6 @@
 # Plan: per-chat model and thinking level (`/models` picker)
 
-Status: approved ("Approve as an Initiative", 2026-11-19) — I-043 in [`dev/now.md`](../../dev/now.md).
+Status: complete (closed 2026-11-20; I-043 in [`dev/now.md`](../../dev/now.md#last-closed)).
 
 ## Goal
 
@@ -87,3 +87,4 @@ guide, a new dependency), and S2's live spend.
 - 2026-11-19: S1 (T-187) built. Capability decision: `AgentProfileEntry.reasoning` is an `Option`, always `Some` from a daemon that honors overrides (no handshake change). The effort travels `ChatAgentStartParams` → `ChatConfig` → `LlmRequestContext` → provider `Conversation.reasoning_effort` (set in `prepare_conversation`), which S2's adapters read. Client literals (CLI, GUI, TUI) got `None` for the new fields; GUI build UNVERIFIED locally.
 - 2026-11-19: S2 (T-188) built. Anthropic maps to adaptive thinking + `output_config.effort` (not a token budget: current models refuse `budget_tokens`) and drops `temperature` with a level; OpenAI-compatible sends `reasoning_effort`; Gemini sends `thinkingLevel`, or `thinkingBudget` 1,024/8,192/24,576 for `gemini-2.*`. A live check per provider awaits the user's approval of its spend.
 - 2026-11-19: S3 (T-189) built: `ModelChoice` on the chat (survives agent switches), `/models` pane (`/effort`, `/variants` alias it), saved as optional `model_profile`/`reasoning_effort` in the session index (no format bump, as `auto_compact_override`), restored against the daemon's profiles. Live pty check against the stub passed. Initiative waits on the user's feedback.
+- 2026-11-20: closed. Feedback: "basically marks as ok"; `Ctrl+R` should preview matches like Claude Code (T-190). Next: T-190 to T-192.
