@@ -306,6 +306,146 @@ retry.
 - An index not built yet scores both new factors at zero, as it does
   dependents today.
 
+## Routing by cost (design)
+
+**Design, I-040 S1 (2026-11-19); accepted** by the user (candidates A, trigger 1, shown as R1), to be built by S2. How a delegated task could run on a
+cheaper declared model when its spend budget cannot pay for the one it was
+routed to, the "cheap models first" of the [design principle](#design-principle).
+The choice stays deterministic: prices, budgets, and declared profiles
+decide it, never a model call.
+
+### Evidence
+
+- **Routing order.** `ApplicationBehaviorFactory::model_profile`
+  (`crates/application/src/agent/factory.rs:418`) starts at the risk
+  profile (`low-risk`, `elevated-risk`, `high-risk`) when one is declared,
+  else the tier profile (`fast`, `balanced`, `powerful`), else the task's
+  own profile, then follows `escalate` one link per rejected attempt.
+  `resolve_task_backend` (`factory.rs:473`) builds that profile's backend
+  and logs `task model routed`. Price plays no part.
+- **What a budget does today.** `charge_spend_budget` (`factory.rs:516`)
+  runs before each attempt. It resolves the routed model, then for each
+  `budget-usd` covering the task (`budget_holders`, `factory.rs:1305`) takes
+  what is left. `budget_cap` (`factory.rs:1358`) refuses the attempt
+  (`SpentMoney`, `failed (budget)`) only when nothing is left, or too little
+  for one token. Otherwise `tokens_within` (`factory.rs:1378`) lowers the
+  attempt's token limit to what is left ÷ the model's dearest token price.
+  Every task attempt starts at `TASK_MAX_TOKENS`, 200,000
+  (`crates/application/src/daemon/chat/coding_task.rs:70`).
+- **So the case cost routing can change is the cap, not the refusal.** A
+  budget with nothing left has nothing left on any model. A budget with
+  some left caps a dear model's attempt far below a full one. For example,
+  $0.25 left at a $10-per-million dearest price caps the attempt at 25,000
+  tokens. A declared model at $0.40 per million would get the full 200,000.
+  The capped attempt stops like any attempt over its token budget,
+  `failed (budget)`, and its retry is capped tighter still. An `escalate`
+  retry makes this worse: it moves to a dearer model with less money left.
+- **Prices.** `[prices.models."<model>"]` (`ModelPrice`,
+  `crates/core/src/usage.rs:214`) gives input, output, cached-input, and
+  cache-write prices per million tokens. No prices ship, and a model with
+  no price gets no cap ([configuration](../architecture/configuration.md#agentstoml-and-prompts)).
+- **Recorded usage.** The local usage log here holds 3 task records, none
+  with a worker model call, so it shows nothing. The two recorded real-model
+  runs ([2026-11-14](../core/adaptive-orchestration.md#recorded-run-2026-11-14-task-set-2)
+  and [2026-11-17](../core/adaptive-orchestration.md#recorded-run-2026-11-17-task-set-2)) used one model, cost $0.000000 to $0.019987 per
+  delegation under a $1.00 cap, and counted 3 and 7 `budget` failures. The first
+  run's text says its 3 ran past the 200,000-token limit while reading
+  large files; the second run's 7 are not explained. No recorded run shows a
+  spend budget's cap stopping an attempt (UNVERIFIED either way).
+
+### Options
+
+**Which profiles are cheaper candidates**
+
+- **A. The declared tier profiles and the task's own profile**, priced
+  below the routed model by dearest token price. No new key: the tiers
+  already order capability, and the user already declared them.
+- **B. A new `cheaper = "<profile>"` key**, the reverse of `escalate`: an
+  explicit chain. It says exactly what to fall back to, but it is a new
+  `agents.toml` key ([compatibility](../../.agents/rules/compatibility.md)).
+- **C. Every declared profile with a price**, cheapest that fits. It can
+  pick a profile declared for another purpose (`reviewer`, a chat profile).
+
+**When to route down**
+
+- **1. The cap on the routed model is below a full attempt's token limit**,
+  and a candidate's cap is larger. This uses the cap the attempt would
+  really run under, so it moves exactly the attempts that today run short.
+  The dearest-price cap is cautious: an attempt that is mostly input tokens
+  would have fit for less. So with a small budget, dear models get routed
+  down often.
+- **2. Only when the attempt would be refused.** This almost never helps:
+  a budget with nothing left has nothing left on any model.
+- **3. Only when the cap is below what the task's cheapest earlier attempt
+  used.** This is measured, but it has nothing to go on for a first attempt,
+  and retries are rare in the recorded runs.
+
+**Where the choice shows**
+
+- **R1. A `routed` entry in the attempt's plan** (`plan.routed`: profile,
+  the profile it came from, and the reason with the two caps). It shows
+  in `task status`, `get_task`, and the TUI and GUI task details, beside
+  `plan.complexity`. It is an optional field added to the task record and
+  the wire, the same kind of addition as `plan.complexity` (I-030).
+- **R2. The daemon log only** (`task model routed` with `routed_down_from`),
+  plus the model the attempt's usage already records. No format change,
+  but `task status` would not say why the model changed.
+
+### Constraints
+
+- **A risk profile is never routed down.** A high-risk task keeps the
+  model its risk routes it to (I-002, the WHY on `model_profile`). An
+  attempt starting from a risk profile is capped or refused as today.
+- **Unpriced models are not compared.** When the routed model or a
+  candidate has no price, cost routing leaves that model alone, since its
+  cost is unknown and must not be read as free.
+- **No quiet fallback to the routed model.** A cheaper profile that cannot
+  be built fails the attempt, as a tier profile does today.
+- **A retry does not go back down to a model it escalated away from.**
+  A profile earlier in the task's `escalate` chain is not a candidate.
+- **Down-routing and the cap must agree.** The cap is computed for the
+  model the attempt really runs on, so both decisions happen in one place.
+
+### Recommendation
+
+- **Candidates: A.** Profiles named `fast`, `balanced`, `powerful`, and
+  the task's own profile, when declared, priced, and cheaper by dearest
+  token price than the routed model. Not risk profiles, and not a profile
+  earlier in the task's `escalate` chain.
+- **When: 1.** Before each attempt, when the tightest budget's cap on the
+  routed model is below the attempt's token limit, pick the dearest
+  candidate whose cap covers the full limit. If none does, pick the
+  candidate with the largest cap, but only if that cap is larger than the
+  routed model's. Otherwise keep the routed model.
+- **Shown: R1.** "Why did my task run on the small model?" is the question
+  `task status` exists to answer. The new field needs your approval (it is a
+  persisted and wire addition).
+
+The build is one slice (I-040 S2). `charge_spend_budget` chooses the
+profile and records it for the attempt. `resolve_task_backend` runs the
+attempt on the recorded profile. The plan carries `routed`. Acceptance, with
+a test seen failing first for each:
+
+- A task with `budget-usd = 0.25`, a priced `powerful` tier routed model,
+  and a declared, cheaper, priced `fast` profile runs on `fast` with the
+  full 200,000-token limit. Today the same task runs on `powerful` capped
+  at 25,000 tokens.
+- `task status` shows the route with both caps, and the daemon log shows
+  `task model routed` with `routed_down_from`.
+- These are left as today: a risk-routed task, an unpriced routed model, a
+  budget that covers a full attempt, and no cheaper candidate.
+
+### Unknowns
+
+- Whether a cheaper model with a full limit finishes more often than a
+  dearer model with a small cap. No recorded run had a spend budget bind.
+  S3's live check shows the route taken, not the quality of the result.
+- How often the cautious dearest-price cap routes down an attempt that
+  would have fit. Usage split by input and output from a real run would
+  show it.
+- Gateway and review calls run on their own profiles and are not routed
+  by cost.
+
 ## Related documents
 
 - [Task system](../core/task-system.md)

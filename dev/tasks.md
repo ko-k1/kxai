@@ -18,18 +18,20 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### I-040 Route a budgeted task down to a cheaper model
-
-#### T-178: I-040 S1 — design routing by cost
-- **Status**: in_progress | **Priority**: medium | **Area**: docs (model router)
-- **Desc**: in the [model router](../docs/operations/model-router.md) page, design routing a delegated task by cost: evidence with code citations (routing order, `escalate`, `budget-usd`, `[prices]`, usage records), options, constraints, unknowns, and a recommended S2 with observable acceptance.
-- **Acceptance**: the design section exists with all of the above; the user accepts it; `check_docs.py` and the link check pass.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-040 Route a budgeted task down to a cheaper model (open)
+
+#### T-178: I-040 S1 — design routing by cost
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs (model router)
+- **Desc**: in the [model router](../docs/operations/model-router.md) page, design routing a delegated task by cost: evidence with code citations (routing order, `escalate`, `budget-usd`, `[prices]`, usage records), options, constraints, unknowns, and a recommended S2 with observable acceptance.
+- **Acceptance passed** (2026-11-19): the [routing by cost](../docs/operations/model-router.md#routing-by-cost-design) section has the evidence, options, constraints, recommendation, and unknowns; the user chose "Accept" (candidates A, trigger 1) and "R1: plan.routed" (an optional persisted and wire field, approved); `check_docs.py` and the link check pass.
 
 ### I-039 Journal task lookups without a scan (closed 2026-11-19)
 

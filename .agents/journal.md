@@ -459,3 +459,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-19 | task | I-039 S3: user deferred S6, staged retry work, audit retention and denial cap, Podman; recorded in release scope | used: select-work, update-docs | helped: - | misled: - | changed: -
 - 2026-11-19 | task | closed I-039 on exit criteria, no feedback | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-19 | task | proposed I-040 (routing by cost), the first Stretch item, since every in-scope row's remaining parts are deferred | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-19 | task | I-040 S1: designed routing a budgeted task by cost; the user accepted A/1/R1 | used: select-work, update-docs | helped: - | misled: - | changed: -
