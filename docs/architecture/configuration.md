@@ -451,7 +451,9 @@ at one of those levels, or `off`, which every profile accepts
 Levels are listed lowest first whatever their order in the file; `off` and
 repeats are dropped, and a name outside `low`, `medium`, and `high` is
 dropped with a warning. `get_agent_profiles` reports the list on each
-profile, empty when none is declared.
+profile, empty when none is declared. Declare only levels the model accepts:
+the daemon sends a declared level to the provider as it is, and a model that
+does not reason, or does not know that level, refuses the call.
 
 ### `tui.toml`
 

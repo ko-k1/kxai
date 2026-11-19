@@ -5,6 +5,7 @@ use koteli_core::model::{ChatStreamDelta, ProviderState};
 use koteli_core::tool::ToolCall;
 use koteli_shared::context::LlmUsage;
 use koteli_shared::error::LLMError;
+use koteli_shared::reasoning::ReasoningEffort;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -178,12 +179,15 @@ impl GeminiBackend {
         } else {
             self.max_tokens
         };
+        let thinking_config = super::requested_effort(conversation.reasoning_effort)
+            .map(|level| thinking_config(&self.model, level));
         Ok(GeminiRequest {
             contents,
             system_instruction,
             generation_config: GeminiGenerationConfig {
                 max_output_tokens,
                 temperature: self.temperature,
+                thinking_config,
             },
             tools,
         })
@@ -219,6 +223,44 @@ struct GeminiGenerationConfig {
     max_output_tokens: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking_config: Option<GeminiThinkingConfig>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GeminiThinkingConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking_level: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking_budget: Option<u32>,
+}
+
+/// Gemini's thinking setting for `level` on `model`.
+///
+/// WHY two shapes: Gemini 2.5 models take only a token `thinkingBudget`,
+/// while later models take `thinkingLevel` and accept a budget only for
+/// compatibility, with worse results. The budgets lie inside every 2.5
+/// model's documented range (Flash 0–24,576, Pro 128–32,768, Flash-Lite
+/// 512–24,576).
+fn thinking_config(model: &str, level: ReasoningEffort) -> GeminiThinkingConfig {
+    let model = model.rsplit('/').next().unwrap_or(model);
+    if model.starts_with("gemini-2.") {
+        let budget = match level {
+            ReasoningEffort::Off | ReasoningEffort::Low => 1_024,
+            ReasoningEffort::Medium => 8_192,
+            ReasoningEffort::High => 24_576,
+        };
+        GeminiThinkingConfig {
+            thinking_level: None,
+            thinking_budget: Some(budget),
+        }
+    } else {
+        GeminiThinkingConfig {
+            thinking_level: Some(level.as_str()),
+            thinking_budget: None,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -713,6 +755,51 @@ mod usage_tests {
         assert_eq!(body["systemInstruction"]["parts"][0]["text"], "system");
         assert_eq!(body["contents"][0]["role"], "user");
         assert!(body.get("generation_config").is_none());
+    }
+
+    fn body_with_effort(model: &str, effort: Option<ReasoningEffort>) -> serde_json::Value {
+        let backend = GeminiBackend::new(GeminiConfig {
+            base_url: "http://localhost".into(),
+            api_key: "test".into(),
+            model: model.into(),
+            max_tokens: 4000,
+            temperature: Some(0.7),
+        })
+        .unwrap();
+        let mut conversation =
+            Conversation::new(None, vec![crate::model::Message::user("hello")], 0);
+        conversation.reasoning_effort = effort;
+        serde_json::to_value(backend.request(conversation).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_reasoning_level_becomes_the_models_thinking_setting() {
+        for (level, name, budget) in [
+            (ReasoningEffort::Low, "low", 1_024),
+            (ReasoningEffort::Medium, "medium", 8_192),
+            (ReasoningEffort::High, "high", 24_576),
+        ] {
+            let later = body_with_effort("gemini-3-pro-preview", Some(level));
+            assert_eq!(
+                later["generationConfig"]["thinkingConfig"],
+                serde_json::json!({ "thinkingLevel": name }),
+                "{name}"
+            );
+            let older = body_with_effort("models/gemini-2.5-flash", Some(level));
+            assert_eq!(
+                older["generationConfig"]["thinkingConfig"],
+                serde_json::json!({ "thinkingBudget": budget }),
+                "{name}"
+            );
+            assert_eq!(later["generationConfig"]["temperature"], 0.7);
+        }
+        for effort in [None, Some(ReasoningEffort::Off)] {
+            let body = body_with_effort("gemini-3-pro-preview", effort);
+            assert!(
+                body["generationConfig"].get("thinkingConfig").is_none(),
+                "{effort:?}: {body}"
+            );
+        }
     }
 
     /// Gemini refuses a content with no parts and an empty text part. A

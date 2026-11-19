@@ -195,6 +195,11 @@ impl OpenAiCompatibleBackend {
             messages,
             max_tokens: (conversation.max_tokens > 0).then_some(conversation.max_tokens),
             temperature: self.temperature,
+            // WHY the top-level Chat Completions field: it is the one OpenAI
+            // documents, and `low`/`medium`/`high` are the values every
+            // reasoning model there accepts.
+            reasoning_effort: super::requested_effort(conversation.reasoning_effort)
+                .map(|level| level.as_str()),
             tools,
             stream,
             // WHY: without it a stream carries no usage, and every streamed
@@ -228,6 +233,8 @@ struct ChatRequest {
     max_tokens: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tools: Option<Vec<OpenAiToolDef>>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -1588,6 +1595,31 @@ mod usage_tests {
 
         let once = serde_json::to_value(backend.chat_request(&conversation, false)).unwrap();
         assert!(once.get("stream_options").is_none(), "{once}");
+    }
+
+    #[test]
+    fn a_reasoning_level_is_sent_as_reasoning_effort() {
+        use koteli_shared::reasoning::ReasoningEffort;
+
+        let backend = zen_backend(&"127.0.0.1:1".parse().unwrap(), "openai");
+        let body = |effort| {
+            let mut conversation =
+                Conversation::new(None, vec![crate::model::Message::user("hi")], 0);
+            conversation.reasoning_effort = effort;
+            serde_json::to_value(backend.chat_request(&conversation, true)).unwrap()
+        };
+
+        for (level, name) in [
+            (ReasoningEffort::Low, "low"),
+            (ReasoningEffort::Medium, "medium"),
+            (ReasoningEffort::High, "high"),
+        ] {
+            assert_eq!(body(Some(level))["reasoning_effort"], name);
+        }
+        for effort in [None, Some(ReasoningEffort::Off)] {
+            let sent = body(effort);
+            assert!(sent.get("reasoning_effort").is_none(), "{effort:?}: {sent}");
+        }
     }
 
     fn zen_backend(address: &std::net::SocketAddr, provider: &str) -> OpenAiCompatibleBackend {

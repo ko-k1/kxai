@@ -20,11 +20,6 @@ Task execution and history. Which capability to work on comes from
 
 ### I-043 Per-chat model and thinking level
 
-#### T-188: I-043 S2 — send the reasoning effort to each provider
-- **Status**: ⏳ pending | **Priority**: medium | **Area**: infrastructure
-- **Desc**: map each level onto the OpenAI-compatible, Anthropic, and Gemini requests, with `off` sending nothing, checked against each provider's documentation.
-- **Acceptance**: request-shape tests per provider and level, seen failing first; a live `#[ignore]` test only with the user's approval of its spend; the gate passes.
-
 #### T-189: I-043 S3 — `/models` picker in the TUI
 - **Status**: ⏳ pending | **Priority**: medium | **Area**: tui, docs
 - **Desc**: `/models` opens a pane where `↑`/`↓` pick the model and `←`/`→` the level; Enter applies to the focused chat, Esc cancels; the status bar and turn footer show `model · effort`; the choice is saved in the session index; `/effort` and `/variants` open the pane; hidden on a daemon without overrides.
@@ -37,6 +32,11 @@ None.
 ## Completed
 
 ### I-043 Per-chat model and thinking level (open)
+
+#### T-188: I-043 S2 — send the reasoning effort to each provider
+- **Status**: ✅ done | **Priority**: medium | **Area**: infrastructure
+- **Desc**: map each level onto the OpenAI-compatible, Anthropic, and Gemini requests, with `off` sending nothing, checked against each provider's documentation.
+- **Acceptance passed** (2026-11-19): `a_reasoning_level_is_sent_as_reasoning_effort` (top-level `reasoning_effort` low/medium/high), `a_reasoning_level_turns_on_adaptive_thinking_at_that_effort` (`thinking: {type: "adaptive"}` + `output_config.effort`, no `temperature`, no `budget_tokens`), `a_reasoning_level_becomes_the_models_thinking_setting` (Gemini 3 `thinkingLevel`; `gemini-2.*` `thinkingBudget` 1,024/8,192/24,576); each also asserts `off` and no level send nothing, and each was seen failing with the level dropped. Shapes follow the providers' documentation (OpenAI Chat Completions reference, Anthropic Messages thinking and effort, Gemini thinking guide); the plan's Anthropic token budget was replaced by adaptive thinking with `effort`, since current models refuse `budget_tokens`. Live provider calls not run: they spend money and need the user's approval (UNVERIFIED). Docs and `CHANGELOG.md`; the gate passed (all 12 steps, tests per package for disk space).
 
 #### T-187: I-043 S1 — choose a turn's model and reasoning effort over the wire
 - **Status**: ✅ done | **Priority**: medium | **Area**: protocol, core, infrastructure, application, docs

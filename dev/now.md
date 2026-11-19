@@ -39,7 +39,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | An override in `chat_agent.start` runs the turn on the named profile's backend with the level in its request context and the role's permissions; unknown profiles and undeclared levels are refused; old and new payloads decode; docs, `CHANGELOG.md`; gate passes. | T-187 | done |
-| S2 | Each level reaches the OpenAI-compatible, Anthropic, and Gemini requests in their documented shape, `off` sends nothing; gate passes. | T-188 | pending |
+| S2 | Each level reaches the OpenAI-compatible, Anthropic, and Gemini requests in their documented shape, `off` sends nothing; gate passes. | T-188 | done |
 | S3 | `/models` switches the focused chat's model and level, saved with the session; a pty run shows them in the stub model's received request; gate passes. | T-189 | pending |
 
 ## Last closed

@@ -20,6 +20,18 @@ pub use koteli_core::model::{
 };
 use serde::Deserialize;
 
+/// The thinking level an adapter must send for `conversation`, or `None` when
+/// it must send no reasoning setting at all (no level, or `off`).
+///
+/// WHY `off` sends nothing rather than a provider's "none": older models
+/// reject an explicit off value, and sending nothing is what every adapter
+/// did before I-043.
+pub(crate) fn requested_effort(
+    effort: Option<koteli_shared::reasoning::ReasoningEffort>,
+) -> Option<koteli_shared::reasoning::ReasoningEffort> {
+    effort.filter(|level| *level != koteli_shared::reasoning::ReasoningEffort::Off)
+}
+
 /// Deserialize a `Default` value tolerantly: missing **or explicit `null`** yields
 /// `T::default()`. Plain `#[serde(default)]` only covers the missing case, so
 /// OpenAI-compatible gateways (notably `opencode-zen` / `big-pickle`) that emit

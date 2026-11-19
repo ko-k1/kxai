@@ -58,8 +58,24 @@ two more things (I-043):
 `get_agent_profiles` reports each profile's `reasoning` list, empty when
 none is declared. A daemon from before I-043 sends no `reasoning` field and
 ignores both start fields, so a client offers the choice only when the field
-is present. The provider adapters do not send the level yet (I-043 S2), and
-no client offers the choice yet (S3).
+is present. No client offers the choice yet (S3).
+
+Each provider adapter sends the level in its own request, and sends nothing
+for `off` or no level (I-043 S2):
+
+| Provider | `low` / `medium` / `high` |
+|---|---|
+| OpenAI-compatible | top-level `reasoning_effort` of the same name |
+| Anthropic | `thinking: {type: "adaptive"}` and `output_config.effort` of the same name; the profile's `temperature` is left out, because the API refuses non-default sampling while the model thinks |
+| Gemini 2.5 (`gemini-2.*`) | `generationConfig.thinkingConfig.thinkingBudget` of 1,024 / 8,192 / 24,576 tokens |
+| Other Gemini models | `generationConfig.thinkingConfig.thinkingLevel` of the same name |
+
+Not every model accepts every level, and some refuse any reasoning setting
+(older Anthropic models take only `budget_tokens`; a non-reasoning OpenAI
+model refuses `reasoning_effort`). That is why a profile lists only the levels
+its model accepts: an undeclared level never reaches the provider. The
+shapes follow each provider's documentation as of 2026-11-19; no live call
+has checked them (UNVERIFIED).
 
 ## Project instructions
 
