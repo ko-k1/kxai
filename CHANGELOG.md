@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Added
+- **A failed event-journal write shows on `GET /metrics`**: `koteli_journal_failed_appends_total`
+  counts the events `kotelid`'s durable journal could not append since the daemon started, each
+  one neither stored nor broadcast. Before, such a failure was only a warning in the daemon's log.
+  The counter is absent when events are kept in memory only
+  ([metrics](docs/operations/observability.md#metrics-endpoint)).
 - **An interrupted repository rollback is recovered at the next `kotelid` start**:
   `FilesystemRepository::rollback` now writes the transaction manifest commits already write, and a
   `done` marker once every file is installed. When a crash, kill, or power loss stops one, the next

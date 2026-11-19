@@ -76,6 +76,7 @@ the daemon's client token: a scrape sends it as a bearer credential
 |---|---|---|
 | `koteli_uptime_seconds` | gauge | Seconds since the daemon started |
 | `koteli_events_total` | counter | Events journaled: the next event's cursor |
+| `koteli_journal_failed_appends_total` | counter | Events the durable journal failed to append since the daemon started, so neither stored nor broadcast ([durable journal](../core/event-system.md#durable-journal)); absent when events are kept in memory only |
 | `koteli_event_subscribers` | gauge | Open event subscriptions |
 | `koteli_tasks{state}` | gauge | Tasks the daemon holds, one sample per task state |
 | `koteli_task_model_calls` | gauge | Model calls of every task's attempts |

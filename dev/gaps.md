@@ -235,7 +235,7 @@ Pages: [Event system](../docs/core/event-system.md)
 | TCP/SSE event streaming | 🟢 Done | Cursor frames, retained replay, explicit gaps, and snapshot-resync contract. |
 | Application event service | 🟢 Done | Connection-owned filtered subscriptions; no global socket fan-out registry. |
 | In-process event filters | 🟢 Done | Exact/task/agent/failure filters are observational; runtime correctness uses reliable outcomes. |
-| Durable or distributed event journal | 🟡 Partial | `kotelid` journals events in JSON Lines segments under the project's runtime directory, with memory as a 4096-record cache: cursors continue across a restart, `trace`/`log` and replay reach events from before it, retention by age and size, known secrets masked before storing or sending, owner-only files, one daemon per journal ([durable journal](../docs/core/event-system.md#durable-journal)). Missing: a failed-append counter on `GET /metrics`, task lookups without a scan once a task left the cache, distributed or shared journals ([ADR-0001](../docs/adr/0001-event-driven-runtime.md)). |
+| Durable or distributed event journal | 🟡 Partial | `kotelid` journals events in JSON Lines segments under the project's runtime directory, with memory as a 4096-record cache: cursors continue across a restart, `trace`/`log` and replay reach events from before it, retention by age and size, known secrets masked before storing or sending, owner-only files, one daemon per journal ([durable journal](../docs/core/event-system.md#durable-journal)); a failed append is counted on `GET /metrics` (I-038 S1). Missing: task lookups without a scan once a task left the cache, distributed or shared journals ([ADR-0001](../docs/adr/0001-event-driven-runtime.md)). |
 
 ## Repository
 

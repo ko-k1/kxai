@@ -599,6 +599,7 @@ pub async fn bootstrap_daemon_runtime(
         },
         chat,
     );
+    let application = application.with_event_journal(event_journal.clone());
     let application = Arc::new(match graph_store {
         Some(path) => application.with_graph_store(path),
         None => application,

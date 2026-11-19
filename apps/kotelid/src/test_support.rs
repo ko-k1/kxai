@@ -52,3 +52,20 @@ pub async fn daemon() -> (TempDir, DaemonRuntime, Arc<DaemonApplication>) {
     let application = runtime.application();
     (project_root, runtime, application)
 }
+
+/// [`daemon`], keeping its state, the durable event journal included, under
+/// the returned throwaway home (the second guard).
+pub async fn daemon_with_home() -> (TempDir, TempDir, DaemonRuntime, Arc<DaemonApplication>) {
+    let project_root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let mut config = resolve_daemon_config(
+        DaemonConfigOverrides::default(),
+        DaemonFileConfig::default(),
+        project_root.path().to_path_buf(),
+    )
+    .unwrap();
+    config.execution_home = Some(home.path().to_path_buf());
+    let runtime = bootstrap_daemon_runtime(&config).await.unwrap();
+    let application = runtime.application();
+    (project_root, home, runtime, application)
+}
