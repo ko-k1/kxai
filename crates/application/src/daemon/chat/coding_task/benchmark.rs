@@ -1356,7 +1356,7 @@ async fn delegate(workspace: Workspace, delegation: &Delegation, models: &Models
     // WHY the thread's default: the tests run on a current-thread runtime,
     // so every worker logs on this thread, and parallel tests on others
     // count nothing here.
-    let counting = tracing::subscriber::set_default(SignalCounter(logged.clone()));
+    let counting = count_signals(logged.clone());
     let result = tool.call(args).await;
     drop(counting);
 
@@ -2069,10 +2069,50 @@ impl tracing::Subscriber for SignalCounter {
     fn exit(&self, _: &tracing::span::Id) {}
 }
 
+/// Makes [`SignalCounter`] this thread's default subscriber while the
+/// returned guard lives.
+fn count_signals(logged: Arc<LoggedSignals>) -> Counting {
+    let counting = tracing::subscriber::set_default(SignalCounter(logged));
+    // WHY a second dispatcher: while at most one is registered, tracing-core
+    // decides a line's interest, the first time any thread reaches it, from
+    // that thread's own default only. Another test's thread, with none,
+    // then caches "never" for the whole process, and this thread's counter
+    // misses the line (T-192). With two registered, the interest is built
+    // from every registered dispatcher, the counter among them.
+    let peer = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    Counting {
+        _counting: counting,
+        _peer: peer,
+    }
+}
+
+/// While it lives, [`SignalCounter`] counts this thread's lines.
+struct Counting {
+    _counting: tracing::subscriber::DefaultGuard,
+    _peer: tracing::Dispatch,
+}
+
+// WHY another thread: the other tests of this binary reach the runtime's
+// "retries stopped" line on their own threads, and tracing caches a line's
+// interest when it is first reached, process wide (T-192).
+#[test]
+fn the_signal_counter_counts_a_line_another_thread_reached_first() {
+    fn stop() {
+        tracing::warn!(target: "koteli_core::runtime::outcome", "retries stopped: no progress");
+    }
+    let logged = Arc::new(LoggedSignals::default());
+    let counting = count_signals(logged.clone());
+    std::thread::spawn(stop).join().unwrap();
+    stop();
+    drop(counting);
+
+    assert_eq!(logged.no_progress_stops.load(Ordering::SeqCst), 1);
+}
+
 #[test]
 fn the_signal_counter_counts_each_decision_line_and_keeps_the_warned_tasks() {
     let logged = Arc::new(LoggedSignals::default());
-    let counting = tracing::subscriber::set_default(SignalCounter(logged.clone()));
+    let counting = count_signals(logged.clone());
     // The lines as their sources log them, under their sources' targets.
     tracing::info!(target: "koteli_agents::worker::events", task = "task-1", spent = 170u64, budget = 200u64, "budget warning sent");
     tracing::warn!(target: "koteli_core::runtime::outcome", task = "task-2", earlier = 1, last = 2, "retries stopped: no progress");

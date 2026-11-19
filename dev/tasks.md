@@ -29,11 +29,6 @@ Next, in the user's order after I-043 ("other opens are next", 2026-11-20).
 - **Desc**: the composer's `Ctrl+R` (#373) shows only the current match in the input and the query in its title. Show a preview of the matching sent messages (the match highlighted, older ones listed) while searching, as Claude Code's history search does; feedback on I-043.
 - **Acceptance**: reducer and view tests seen failing first; a pty run of the real TUI showing the preview; docs and `CHANGELOG.md`; the gate passes.
 
-#### T-192: find why `orchestration_benchmark` sometimes fails its signals
-- **Status**: ⏳ pending | **Priority**: medium | **Area**: application (tests)
-- **Desc**: `koteli-application`'s `orchestration_benchmark` failed in the gate on the "high-risk, defect on every attempt" scenario's `no_progress_stops` signal (T-185, and again in #373's gate) and passed on rerun; cause UNVERIFIED.
-- **Acceptance**: the cause found with [debug-issue](../.agents/skills/debug-issue/SKILL.md), a fix, and repeated runs passing.
-
 ## Completed
 
 ### The thinking levels checked against real providers (the user's order after I-043, approved with its spend 2026-11-20)
@@ -42,6 +37,14 @@ Next, in the user's order after I-043 ("other opens are next", 2026-11-20).
 - **Status**: ✅ done | **Priority**: medium | **Area**: infrastructure, live check
 - **Desc**: `crates/infrastructure/tests/reasoning_live.rs` adds one `#[ignore]` test per adapter (OpenAI-compatible, Anthropic, Gemini). Each sends one request at `low`, capped at 1,024 output tokens, on a `~/.koteli` profile (`KOTELI_LIVE_<FAMILY>_PROFILE`, else the first on that adapter), and refuses at once without a profile or key, never printing it.
 - **Acceptance passed** (2026-11-20): the user approved the spend. Kilo gateway `nvidia/nemotron-3.5-super-vl:free` and `cohere/north-mini-code:free` accepted `reasoning_effort: low` and answered with reasoning; Mistral `ministral-3b-2512` answered `400 reasoning_effort is not enabled for this model` (the field known, the model not a reasoning one, which a profile must not declare `reasoning` for; no shape fix). Anthropic and Gemini refused at once: no profile for them (UNVERIFIED). Recorded in the [conversational agent](../docs/agents/conversational-agent.md#choosing-the-model-and-thinking-level) page. Test-only; no `CHANGELOG.md` entry.
+
+### `orchestration_benchmark` no longer misses a stop another test logged first (the user's order after I-043, 2026-11-20)
+
+#### T-192: find why `orchestration_benchmark` sometimes fails its signals
+- **Status**: ✅ done | **Priority**: medium | **Area**: application (tests)
+- **Desc**: `koteli-application`'s `orchestration_benchmark` failed in the gate on the "high-risk, defect on every attempt" scenario's `no_progress_stops` signal (T-185, and again in #373's gate) and passed on rerun.
+- **Cause**: `SignalCounter` is a thread-local default subscriber. tracing-core 0.1.36 caches a log line's interest process wide the first time any thread reaches it, and while at most one dispatcher is registered it asks only that thread's own default. Four other tests of the same binary reach the runtime's "retries stopped: no progress" line on their own threads (seen with a temporary probe, reverted); when one got there first while the benchmark's counter was the only dispatcher, "never" was cached and the benchmark counted 0. The scenario's other numbers (1 retry, 2 reviews) passed, so the stop itself happened.
+- **Acceptance passed** (2026-11-20): `the_signal_counter_counts_a_line_another_thread_reached_first` failed run alone before the fix (`left: 0, right: 1`) and passes after; `count_signals` now keeps a second dispatcher registered while counting, so the interest is built from every registered dispatcher. The original flake did not reproduce in 340 runs before the fix (300 solo, 40 of the whole binary); after it, 200 solo and 20 whole-binary runs passed. Test-only; no `CHANGELOG.md` entry.
 
 ### I-043 Per-chat model and thinking level (closed 2026-11-20)
 
