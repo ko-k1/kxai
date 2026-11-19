@@ -321,9 +321,29 @@ dropped messages in a compaction archive with method `undo`.
 restored first, and only then does the turn leave the history the next
 request sends, so a refusal prints its reason and changes nothing; it says
 `Nothing to undo.` once every turn of the session is taken back.
+The slash list matches fuzzily, as in Claude Code and OpenCode: a prefix of
+the name first, then a part of it, then its letters in order (`/ctx` finds
+`/context`), then, for three or more letters, a word of its description
+(`/spend` finds `/cost`); once a space is typed only a prefix of the name
+counts. Commands that take arguments show them (`/rename <title>`,
+`/export [file]`), stay listed while they are typed, and `Tab` completes them
+with a trailing space. `Up`/`Down` or `Ctrl+N`/`Ctrl+P` move the highlight
+(`Ctrl+N` opens a new tab only while no list is open).
 `Enter` on a partly typed command runs the command the list highlights
 (`/det` runs `/details`); input with arguments, a full command name, or an
-unmatched name runs as typed. For users coming from Claude Code, OpenCode,
+unmatched name runs as typed.
+The composer edits like a terminal on the keys the workspace leaves free:
+`Ctrl+A`/`Ctrl+E` (or `Home`/`End`) go to the line's start and end,
+`Alt+B`/`Alt+F` (or `Ctrl+←`/`Ctrl+→`) move a word, `Ctrl+U` deletes back to
+the line's start (the whole line with the cursor at its end),
+`Alt+Backspace`/`Ctrl+Backspace` and `Alt+D` delete a word back and forward,
+`Ctrl+D`/`Delete` the character under the cursor, `Ctrl+Y` pastes the last
+deleted text, and `Ctrl+T` swaps the two characters at the cursor. `Ctrl+R`
+searches the messages sent from this tab, newest first: typing narrows it,
+`Ctrl+R` again steps to an older match, `Esc` restores the draft, and `Enter`
+or `Tab` keeps the match in the composer unsent. `Ctrl+W`, `Ctrl+B`,
+`Ctrl+F`, and `Ctrl+H/J/K/L` keep their workspace meaning (close tab,
+sidebar, find, focus). For users coming from Claude Code, OpenCode,
 Codex, or Gemini CLI, the TUI takes their names when typed in full, without
 listing them in completion or `/help`: `/q` runs `/exit`; `/resume`,
 `/continue`, and `/history` open the session picker; `/project` runs
