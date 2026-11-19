@@ -367,8 +367,8 @@ Pages: [Interaction model](../docs/agents/interaction-model.md)
 Pages: [Release](../docs/operations/release.md)
 
 The pre-release ([release milestones](../docs/operations/release.md#release-milestones))
-waits on every Design and Partial row above reaching Done, unless the row is
-listed below. A row, or part of a Partial row's "Missing" list, is deferred
+waits on every Design, Not Yet Documented, and Partial row above reaching
+Done, unless the row is listed below. A row, or part of a Partial row's "Missing" list, is deferred
 past the official release only when the user approves it. The approval is
 recorded here with its reason. Deferring a row does not change its class: it
 stays Design or Partial and describes what exists.
@@ -399,6 +399,9 @@ are in pre-release scope with everything their Reality says is missing.
 | Sandbox (Firecracker microVM) | [Security Model](#security-model) | OCI containers cover isolation for the pre-release. |
 | Signed capability grants | [Security Model](#security-model) | Only matters across processes or hosts. |
 | All five rows | [MCP / Distributed Protocol](#mcp--distributed-protocol) | Distributed. |
+| Deadlock detection | [Scheduler](#scheduler) | Its design is wait-for cycle detection over locks, and only the deferred semantic locking makes locks; dependency cycles are refused at registration and a task never waits on its own family. Deferred by the user 2026-11-19. |
+| Domain resource limits | [Scheduler](#scheduler) | Domains come from the deferred Domain Lead. Deferred by the user 2026-11-19. |
+| Complex priority scoring (deadline urgency, depth, etc.) | [Scheduler](#scheduler) | No input: agents create every task (ADR-0012), with priority 100, no deadline, and no dependencies. Deferred by the user 2026-11-19. |
 
 **Partial rows whose missing parts are deferred**: what each row already
 does is the pre-release scope, and the rest of its Reality is deferred.
