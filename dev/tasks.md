@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-040 Route a budgeted task down to a cheaper model (open)
+### I-040 Route a budgeted task down to a cheaper model (closed 2026-11-19)
 
 #### T-180: I-040 S3 — live check of routing by cost
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs (model router), live check
