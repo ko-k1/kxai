@@ -27,12 +27,18 @@ DRAFT_SKILL = (
 
 # Trackers written by the tests, so they hold whatever dev/now.md says today.
 NOW_HEAD = "---\ntitle: Now\n---\n\n# Now\n\n"
-NOW_IDLE = NOW_HEAD + "## Initiative\n\nNone\n\n## Overrides in force\n\nNone\n"
+# WHY: plans link to `dev/now.md#last-closed`, and the check resolves that
+# anchor against this file.
+LAST_CLOSED = "## Last closed\n\nI-000 closed.\n\n"
+NOW_IDLE = NOW_HEAD + "## Initiative\n\nNone\n\n" + LAST_CLOSED + "## Overrides in force\n\nNone\n"
 QUEUE = "## Queue\n\n| Slice | Observable acceptance | Task | State |\n|---|---|---|---|\n"
 
 
 def now_active(*rows: str, initiative: str = "- **ID**: I-001\n- **Status**: approved\n") -> str:
-    return NOW_HEAD + "## Initiative\n\n" + initiative + "\n" + QUEUE + "".join(f"{row}\n" for row in rows)
+    return (
+        NOW_HEAD + "## Initiative\n\n" + initiative + "\n" + QUEUE + "".join(f"{row}\n" for row in rows)
+        + "\n" + LAST_CLOSED
+    )
 
 
 def tasks(active: str = "None.\n", completed: str = "") -> str:
