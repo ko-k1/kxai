@@ -483,6 +483,7 @@ pub async fn bootstrap_daemon_runtime(
             resumes,
             events: event_bus.clone(),
             staging: staging.clone(),
+            asker: Arc::new(approvals.clone()),
         },
     );
     // WHY after the factory: the completion gate reads each task's score
@@ -681,6 +682,9 @@ struct WorkerServices {
     events: Arc<EventBus>,
     /// Where implementers' sub-tasks stage their change (I-012).
     staging: Arc<StagingRegistry>,
+    /// Asks the human whose chat delegated a task (`ask_human`, I-041): the
+    /// same registry the completion gate asks through.
+    asker: Arc<dyn koteli_core::human_question::HumanAsker>,
 }
 
 fn create_behavior_factory(
@@ -704,7 +708,8 @@ fn create_behavior_factory(
     .with_resumes(workers.resumes)
     .with_prices(Arc::new(config.prices.clone()))
     .with_events(workers.events)
-    .with_staging(workers.staging);
+    .with_staging(workers.staging)
+    .with_asker(workers.asker);
     if let Some(checker) = workers.change_check {
         factory = factory.with_change_check(checker);
     }

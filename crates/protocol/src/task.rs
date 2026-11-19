@@ -56,6 +56,7 @@ mod tests {
             usage: None,
             cost: None,
             stale: Vec::new(),
+            questions: Vec::new(),
             chat_stale: Vec::new(),
         }
     }
@@ -103,6 +104,54 @@ mod tests {
         assert!(attempt["checks"][0].get("timed_out").is_none());
         assert_eq!(attempt["checks"][3]["timed_out"], true);
         assert_eq!(serde_json::from_value::<TaskTiming>(value).unwrap(), timing);
+    }
+
+    #[test]
+    fn an_attempt_names_what_its_worker_asked_and_older_daemons_send_no_questions() {
+        let attempt = TaskAttempt {
+            outcome: "committed".into(),
+            agent_ms: Some(95_000),
+            human_wait_ms: 40_000,
+            questions: vec![
+                TaskQuestion {
+                    question: "Store the timeout in seconds or milliseconds?".into(),
+                    reply: "answered".into(),
+                    answer: Some("seconds".into()),
+                    waited_ms: 40_000,
+                },
+                TaskQuestion {
+                    question: "Keep the old constant?".into(),
+                    reply: "unanswered".into(),
+                    answer: None,
+                    waited_ms: 300_000,
+                },
+            ],
+            ..TaskAttempt::default()
+        };
+        let line = attempt.line();
+        assert!(
+            line.contains(
+                "asked \"Store the timeout in seconds or milliseconds?\": answered \"seconds\" after 40.0s"
+            ),
+            "{line}"
+        );
+        assert!(
+            line.contains("asked \"Keep the old constant?\": unanswered after"),
+            "{line}"
+        );
+        let value = serde_json::to_value(&attempt).unwrap();
+        assert_eq!(value["questions"][0]["waited_ms"], 40_000);
+        assert!(value["questions"][1].get("answer").is_none());
+        assert_eq!(
+            serde_json::from_value::<TaskAttempt>(value).unwrap(),
+            attempt
+        );
+
+        let older: TaskAttempt =
+            serde_json::from_value(serde_json::json!({"outcome": "running"})).unwrap();
+        assert!(older.questions.is_empty());
+        let bare = serde_json::to_value(&older).unwrap();
+        assert!(bare.get("questions").is_none(), "{bare}");
     }
 
     #[test]
@@ -917,6 +966,48 @@ pub struct TaskAttempt {
     /// older.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chat_stale: Vec<TaskChatStaleRead>,
+    /// What the attempt's worker asked the delegating human, in order;
+    /// absent when it asked nothing or the daemon is older.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<TaskQuestion>,
+}
+
+/// One question an attempt's worker asked the human whose chat delegated
+/// the task (`ask_human`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskQuestion {
+    /// The question as the worker asked it.
+    pub question: String,
+    /// `answered`, `declined`, `approved` (allowed with no text), or
+    /// `unanswered` (expired, no client, or the turn ended).
+    pub reply: String,
+    /// The human's answer, when they wrote one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+    /// How long the worker waited for the reply.
+    pub waited_ms: u64,
+}
+
+/// Longest part of a question or an answer an attempt's line shows.
+const QUESTION_LINE_CHARS: usize = 80;
+
+impl TaskQuestion {
+    /// How an attempt's line shows the question: what was asked, then the
+    /// answer or what came instead, and the wait.
+    pub fn label(&self) -> String {
+        let question = koteli_shared::context::truncate_chars(&self.question, QUESTION_LINE_CHARS);
+        let reply = match &self.answer {
+            Some(answer) => format!(
+                "answered {:?}",
+                koteli_shared::context::truncate_chars(answer, QUESTION_LINE_CHARS)
+            ),
+            None => self.reply.clone(),
+        };
+        format!(
+            "asked {question:?}: {reply} after {}",
+            duration_label(self.waited_ms)
+        )
+    }
 }
 
 /// Files an attempt read that a chat turn's commit then changed, or that
@@ -1211,6 +1302,7 @@ impl TaskAttempt {
                 parts.push(format!("affected: {} (changed by {by})", edges.join(", ")));
             }
         }
+        parts.extend(self.questions.iter().map(TaskQuestion::label));
         if let Some(used) = self.change_checks.filter(|used| used.calls > 0) {
             parts.push(format!(
                 "check_change {}: {} passed, {} failed",

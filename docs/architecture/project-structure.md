@@ -221,6 +221,7 @@ and credentials remain private to `model`.
 Owns behavior, not composition:
 
 ```text
+ask_human.rs         the worker's `ask_human` tool (asks its delegating human)
 check_change.rs      the worker's `check_change` tool
 coordinator.rs       one child task per plan step, reconciled from snapshots
 repository_tools.rs  repository-port-backed worker tools

@@ -2,13 +2,14 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::AtomicU32;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use koteli_agents::coordinator::{CoordinatorAgent, CoordinatorBuildError};
 use koteli_agents::{
-    CodeBehaviorFactory, CodeModelContext, CodeWorkerBuildError, CodeWorkerInput, DisputeReview,
-    SpawnSubtask, StagedWrites, build_code_system_prompt,
+    AskHuman, CodeBehaviorFactory, CodeModelContext, CodeWorkerBuildError, CodeWorkerInput,
+    DisputeReview, SpawnSubtask, StagedWrites, build_code_system_prompt,
 };
 use koteli_core::agent::{
     AgentBehavior, AgentProfile, BehaviorCreationError, BehaviorFactory, BudgetRefusal,
@@ -18,6 +19,7 @@ use koteli_core::dispute::DisputeLedger;
 use koteli_core::event::EventBus;
 use koteli_core::execution::StoredRoute;
 use koteli_core::execution_plan::{self, ExecutionPlan};
+use koteli_core::human_question::HumanAsker;
 use koteli_core::message::Mailbox;
 use koteli_core::model::SamplingBackend;
 use koteli_core::reference_coupling::{self, RustCrate};
@@ -206,6 +208,11 @@ pub struct ApplicationBehaviorFactory {
     /// The directory whose `AGENTS.md` code workers receive; none sends
     /// them no project instructions.
     instructions_root: Option<PathBuf>,
+    /// Asks the human whose chat delegated a task; none offers workers no
+    /// `ask_human` (I-041).
+    asker: Option<Arc<dyn HumanAsker>>,
+    /// Questions each task asked, across its attempts.
+    questions_asked: Arc<Mutex<HashMap<TaskId, Arc<AtomicU32>>>>,
 }
 
 impl ApplicationBehaviorFactory {
@@ -283,6 +290,8 @@ impl ApplicationBehaviorFactory {
             disputes: Arc::new(DisputeLedger::new(PLAN_LOG_CAPACITY)),
             staging: None,
             instructions_root: None,
+            asker: None,
+            questions_asked: Arc::default(),
         }
     }
 
@@ -351,6 +360,13 @@ impl ApplicationBehaviorFactory {
     /// Have implementers' sub-tasks stage their accepted change through
     /// `registry`, the one the workflow driver stages through, so it lands
     /// with the implementer's commit (I-012).
+    /// Offer workers `ask_human` through `asker` when it can reach their
+    /// task's delegating human.
+    pub fn with_asker(mut self, asker: Arc<dyn HumanAsker>) -> Self {
+        self.asker = Some(asker);
+        self
+    }
+
     pub fn with_staging(mut self, registry: Arc<StagingRegistry>) -> Self {
         self.staging = Some(registry);
         self
@@ -879,6 +895,7 @@ impl ApplicationBehaviorFactory {
                 inner: Box::new(coordinator),
                 authority,
                 change_check: None,
+                ask_human: None,
                 workspace: None,
                 gateway_tokens: gateway.tokens(),
                 gateway_call: gateway.call(),
@@ -955,6 +972,13 @@ impl ApplicationBehaviorFactory {
                 self.disputes.clone(),
             )));
         }
+        // WHY only with a human to ask: a worker with nobody behind the tool
+        // would wait for no one; with one, the tool is how it stops guessing
+        // (I-041). A human who controls the worker approves the call itself.
+        let ask_human = self.ask_human_tool(task);
+        if let Some(tool) = &ask_human {
+            tools.push(tool.clone());
+        }
         let workspace = prepared.workspace.clone();
         let mut input =
             CodeWorkerInput::new(task.clone(), agent_id, prepared.repository, tools, model)
@@ -997,10 +1021,27 @@ impl ApplicationBehaviorFactory {
             inner: Box::new(self.code_behaviors.create(input).await?),
             authority,
             change_check,
+            ask_human,
             workspace: Some(workspace),
             gateway_tokens: gateway.tokens(),
             gateway_call: gateway.call(),
         }))
+    }
+
+    /// `ask_human` for `task`'s worker, when the asker can reach the human
+    /// whose chat delegated it.
+    fn ask_human_tool(&self, task: &Task) -> Option<Arc<AskHuman>> {
+        let asker = self.asker.as_ref().filter(|asker| asker.can_ask(task))?;
+        let asked = self
+            .questions_asked
+            .lock()
+            // WHY recover: the map holds counters only, and a panic elsewhere
+            // must not stop every later attempt from building.
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .entry(task.id)
+            .or_default()
+            .clone();
+        Some(Arc::new(AskHuman::new(task.clone(), asker.clone(), asked)))
     }
 
     /// `task`'s rule-based complexity, with its dependents counted through
@@ -1341,6 +1382,9 @@ struct Authorized {
     authority: Authority,
     /// The attempt's `check_change`, whose use the output reports.
     change_check: Option<Arc<koteli_agents::CheckChange>>,
+    /// The attempt's `ask_human`, bound to its mailbox's wait clock and
+    /// question tally when it runs.
+    ask_human: Option<Arc<AskHuman>>,
     /// The worker's private overlay, whose reads the output reports.
     workspace: Option<Arc<koteli_core::repository::WorkspaceRepository>>,
     /// What the policy gateway spent planning this attempt.
@@ -1358,6 +1402,9 @@ impl AgentBehavior for Authorized {
         mailbox
             .usage()
             .add_gateway(self.gateway_tokens, self.gateway_call.clone());
+        if let Some(tool) = &self.ask_human {
+            tool.bind(mailbox.wait_clock(), mailbox.questions());
+        }
         let mut output = self.inner.execute(mailbox, bus).await?;
         output.change_checks = self.change_check.as_ref().map(|tool| tool.used());
         if let Some(workspace) = &self.workspace {
@@ -1787,6 +1834,63 @@ mod tests {
             session: None,
             parent: None,
         }
+    }
+
+    /// Reaches a human only for the tasks it names; never asks anything.
+    struct ReachesOnly(Vec<TaskId>);
+
+    #[async_trait::async_trait]
+    impl HumanAsker for ReachesOnly {
+        fn can_ask(&self, task: &Task) -> bool {
+            self.0.contains(&task.id)
+        }
+
+        async fn ask(
+            &self,
+            _task: &Task,
+            _question: &str,
+        ) -> koteli_core::human_question::HumanReply {
+            koteli_core::human_question::HumanReply::Unanswered
+        }
+    }
+
+    #[tokio::test]
+    async fn ask_human_is_offered_only_with_a_human_to_ask_and_counts_across_attempts() {
+        use koteli_core::tool::Tool;
+
+        let reachable = task(&["src/a.rs"]);
+        let unreachable = task(&["src/b.rs"]);
+        let without_asker = factory(Arc::new(InMemoryRepository::new()), HashMap::new());
+        assert!(without_asker.ask_human_tool(&reachable).is_none());
+
+        let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(OfflineBackend),
+            Arc::new(InMemoryRepository::new()),
+            "offline".into(),
+            "mock".into(),
+            None,
+            Some(32_000),
+            HashMap::new(),
+        )
+        .with_asker(Arc::new(ReachesOnly(vec![reachable.id])));
+        assert!(factory.ask_human_tool(&unreachable).is_none());
+
+        let first = factory.ask_human_tool(&reachable).expect("offered");
+        let retry = factory.ask_human_tool(&reachable).expect("offered again");
+        let ask = serde_json::json!({"question": "which?"});
+        for tool in [&first, &retry] {
+            assert!(matches!(
+                tool.call(ask.clone()).await,
+                koteli_core::tool::ToolResult::Text(_)
+            ));
+        }
+        assert!(
+            matches!(
+                retry.call(ask).await,
+                koteli_core::tool::ToolResult::Error(ref refused) if refused.contains("already asked")
+            ),
+            "the retry shares the first attempt's count"
+        );
     }
 
     fn authority_of(task: &Task) -> Authority {

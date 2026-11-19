@@ -30,6 +30,7 @@ use crate::protocol_conversion::{
     chat_agent_event_from_core, chat_failure_from_core, chat_message_from_core,
     confirmation_action_to_core, failed_turn_from_core,
 };
+use koteli_core::human_question::ASK_HUMAN_TOOL;
 
 /// Confirmation replies parked while a client decides, keyed by session and
 /// confirmation id.
@@ -193,8 +194,10 @@ pub(super) async fn run_turn(
                 {
                     let key = (session.id.clone(), id.clone());
                     // WHY not the gate's question: the merge gate records
-                    // its own decision, with the task it is about.
-                    let response = if name == GATE_CONFIRMATION {
+                    // its own decision, with the task it is about. Nor a
+                    // worker's question: answering it grants nothing, so it
+                    // is no security decision; the attempt records it.
+                    let response = if name == GATE_CONFIRMATION || name == ASK_HUMAN_TOOL {
                         response
                     } else {
                         park_recorded(session.clone(), name.clone(), response)

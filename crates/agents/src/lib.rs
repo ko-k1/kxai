@@ -1,3 +1,4 @@
+mod ask_human;
 mod check_change;
 pub mod coordinator;
 mod repository_tools;
@@ -6,6 +7,7 @@ pub(crate) mod task_shape;
 mod test_support;
 pub mod worker;
 
+pub use ask_human::{AskHuman, MAX_ANSWER_CHARS, MAX_QUESTION_CHARS, MAX_QUESTIONS_PER_TASK};
 pub use check_change::{CHECK_CHANGE_TOOL, CheckChange, MAX_CHECKS_PER_ATTEMPT};
 pub use repository_tools::{code_repository_tools, code_repository_tools_recorded};
 pub use worker::{

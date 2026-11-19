@@ -213,6 +213,7 @@ mod tests {
                 ..Default::default()
             }),
             stale: Vec::new(),
+            questions: Vec::new(),
             chat_stale: Vec::new(),
         }
     }

@@ -94,10 +94,14 @@ impl Runtime {
             // count against its deadline.
             let wait_clock = mailbox.wait_clock();
             let usage = mailbox.usage();
+            // WHY a shared tally, not the output: a failed or timed-out
+            // attempt has no output, and what it asked must still show.
+            let questions = mailbox.questions();
             let run = || AgentRun {
                 elapsed: started.elapsed(),
                 human_wait: wait_clock.waited(),
                 usage: usage.snapshot(),
+                questions: questions.snapshot(),
             };
             let timed_out = || RuntimeOutcome::AgentFailed {
                 task_id,

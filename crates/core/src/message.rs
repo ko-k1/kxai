@@ -17,6 +17,7 @@ pub struct Mailbox {
     rx: Option<mpsc::Receiver<Message>>,
     wait_clock: WaitClock,
     usage: UsageTally,
+    questions: crate::human_question::QuestionTally,
 }
 
 impl Mailbox {
@@ -28,6 +29,7 @@ impl Mailbox {
             rx: Some(rx),
             wait_clock: WaitClock::default(),
             usage: UsageTally::default(),
+            questions: crate::human_question::QuestionTally::default(),
         }
     }
 
@@ -40,6 +42,12 @@ impl Mailbox {
     /// as the attempt's usage.
     pub fn usage(&self) -> UsageTally {
         self.usage.clone()
+    }
+
+    /// The questions the agent asked its delegating human, which the
+    /// runtime records with the attempt.
+    pub fn questions(&self) -> crate::human_question::QuestionTally {
+        self.questions.clone()
     }
 
     pub fn sender(&self) -> mpsc::Sender<Message> {

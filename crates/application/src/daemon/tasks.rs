@@ -694,6 +694,16 @@ fn task_attempt(attempt: &AttemptTiming, prices: &PriceTable) -> WireAttempt {
                 affected: wire_dependencies(&stale.affected),
             })
             .collect(),
+        questions: attempt
+            .questions
+            .iter()
+            .map(|asked| koteli_protocol::TaskQuestion {
+                question: asked.question.clone(),
+                reply: asked.reply.clone(),
+                answer: asked.answer.clone(),
+                waited_ms: millis(asked.waited),
+            })
+            .collect(),
     }
 }
 
@@ -892,6 +902,7 @@ mod tests {
             change_checks: None,
             usage: None,
             stale: Vec::new(),
+            questions: Vec::new(),
             chat_stale: Vec::new(),
         };
         let reading = |state, last: &str| {
@@ -1184,6 +1195,7 @@ mod tests {
                 ..Default::default()
             }),
             stale: Vec::new(),
+            questions: Vec::new(),
             chat_stale: Vec::new(),
         };
         let timing = TaskTiming {
@@ -1253,6 +1265,7 @@ mod tests {
                     ..Default::default()
                 }),
                 stale: Vec::new(),
+                questions: Vec::new(),
                 chat_stale: Vec::new(),
             }],
         };
@@ -1335,6 +1348,7 @@ mod tests {
                             line: 2,
                         }],
                     }],
+                    questions: Vec::new(),
                     chat_stale: vec![koteli_shared::event::ChatStaleRead {
                         by_session: "chat-1".into(),
                         paths: vec!["src/c.rs".into()],
@@ -1371,6 +1385,7 @@ mod tests {
                         ..Default::default()
                     }),
                     stale: Vec::new(),
+                    questions: Vec::new(),
                     chat_stale: Vec::new(),
                 },
             ],

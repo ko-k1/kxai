@@ -10,6 +10,7 @@ pub mod event;
 pub mod execution;
 pub mod execution_plan;
 pub mod handoff;
+pub mod human_question;
 pub mod memory;
 pub mod merge;
 pub mod message;

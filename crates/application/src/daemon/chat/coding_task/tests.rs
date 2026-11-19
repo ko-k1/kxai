@@ -2618,3 +2618,221 @@ async fn a_report_says_when_the_system_stopped_the_retries() {
     };
     assert!(!text.contains("Retries stopped"), "{text}");
 }
+
+/// A model that asks the delegating human first, records what the tool
+/// returned, then writes `src/notes.rs` and finishes.
+struct AsksThenWrites {
+    replies: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait::async_trait]
+impl koteli_core::model::SamplingBackend for AsksThenWrites {
+    async fn think(
+        &self,
+        conversation: koteli_core::model::Conversation,
+    ) -> Result<koteli_core::model::Response, koteli_shared::error::LLMError> {
+        use koteli_core::model::{MessageRole, Response, ToolCall};
+        let answer = |tool_calls: Vec<ToolCall>| Response {
+            content: String::new(),
+            reasoning: String::new(),
+            reasoning_signature: None,
+            provider_state: None,
+            token_usage: 10,
+            usage: koteli_shared::context::LlmUsage::default(),
+            tool_calls,
+        };
+        let last = conversation.messages.last();
+        let asked = conversation
+            .messages
+            .iter()
+            .any(|message| message.role == MessageRole::Tool && message.content.contains("human"));
+        if !asked {
+            if last.is_some_and(|message| message.role == MessageRole::Tool) {
+                // Its ask was refused or never offered: record that and stop.
+                self.replies
+                    .lock()
+                    .unwrap()
+                    .push(last.map(|m| m.content.clone()).unwrap_or_default());
+                return Ok(answer(Vec::new()));
+            }
+            return Ok(answer(vec![ToolCall {
+                id: "ask_0".into(),
+                name: "ask_human".into(),
+                args: json!({"question": "Store the timeout in seconds or milliseconds?"}),
+            }]));
+        }
+        if let Some(last) = last.filter(|message| message.role == MessageRole::Tool)
+            && last.content.contains("human")
+        {
+            self.replies.lock().unwrap().push(last.content.clone());
+            return Ok(answer(vec![ToolCall {
+                id: "write_0".into(),
+                name: "write_file".into(),
+                args: json!({"path": "src/notes.rs", "content": "pub const TIMEOUT_SECS: u64 = 30;\n"}),
+            }]));
+        }
+        Ok(Response {
+            content: "written".into(),
+            ..answer(Vec::new())
+        })
+    }
+}
+
+/// Delegate a low-risk change whose worker asks the delegating turn one
+/// question, which `answer` replies to (`None`: the human never answers);
+/// returns the tool result, what the worker's tool returned, and the
+/// task's recorded attempts.
+async fn delegate_asking(
+    answer: Option<koteli_core::chat::ConfirmationAction>,
+) -> (
+    ToolResult,
+    Vec<String>,
+    Vec<koteli_core::runtime::AttemptTiming>,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
+    let replies = Arc::new(Mutex::new(Vec::new()));
+    let approvals = ChatApprovals::default().with_question_limit(Duration::from_millis(200));
+    let factory = Arc::new(
+        ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(AsksThenWrites {
+                replies: replies.clone(),
+            }),
+            repository.clone(),
+            "offline".into(),
+            "mock".into(),
+            None,
+            Some(32_000),
+            HashMap::new(),
+        )
+        .with_asker(Arc::new(approvals.clone())),
+    );
+    let bus = Arc::new(EventBus::new());
+    let workflow = Arc::new(
+        TransactionalWorkflowDriver::new(repository.clone(), Arc::new(BaselineValidationPipeline))
+            .with_gate(Arc::new(approvals.clone())),
+    );
+    let mut runtime = Runtime::new(
+        bus.clone(),
+        Arc::new(RwLock::new(Scheduler::new(1))),
+        workflow,
+        factory.clone(),
+    );
+    let handle = runtime.handle();
+    factory.install_runtime(handle.clone()).unwrap();
+    let running = tokio::spawn(async move { runtime.run().await });
+    let pipeline = CodingTaskPipeline {
+        limits: WaitLimits {
+            deadline: Duration::from_secs(30),
+            poll: Duration::from_millis(5),
+        },
+        ..CodingTaskPipeline::new(
+            handle.clone(),
+            EventService::new(bus),
+            root.path().to_path_buf(),
+        )
+        .with_approvals(approvals)
+    };
+    let (delegating, _delegated) = turn(root.path(), delegating_grant());
+    let (sender, mut receiver) = mpsc::channel(64);
+    delegating.progress.set(sender).await;
+    let tool = pipeline
+        .tool_for_turn(DelegatingTurn {
+            profile: None,
+            ..delegating
+        })
+        .unwrap();
+    let human = tokio::spawn(async move {
+        let mut held = Vec::new();
+        let mut answer = answer;
+        while let Some(event) = receiver.recv().await {
+            if let ChatEvent::ConfirmRequest { name, response, .. } = event {
+                assert_eq!(name, "ask_human");
+                match answer.take() {
+                    Some(action) => {
+                        let _ = response.send(action);
+                    }
+                    // Holds the prompt open, as a human who looked away.
+                    None => held.push(response),
+                }
+            }
+        }
+    });
+
+    let result = tool
+        .call(json!({
+            "description": "add a timeout constant",
+            "targets": ["src/notes.rs"]
+        }))
+        .await;
+
+    let snapshot = handle.snapshot().await.unwrap();
+    let attempts = snapshot
+        .tasks()
+        .keys()
+        .find_map(|id| snapshot.timing(*id))
+        .map(|timing| timing.attempts.clone())
+        .unwrap_or_default();
+    drop(tool);
+    handle.shutdown().await.unwrap();
+    running.await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), human)
+        .await
+        .expect("the turn's channel closes with the tool")
+        .unwrap();
+    let replies = replies.lock().unwrap().clone();
+    (result, replies, attempts)
+}
+
+#[tokio::test]
+async fn a_worker_asks_the_delegating_human_and_continues_with_the_answer() {
+    let (result, replies, attempts) = delegate_asking(Some(
+        koteli_core::chat::ConfirmationAction::AskAgent("use seconds".into()),
+    ))
+    .await;
+
+    let [reply] = replies.as_slice() else {
+        panic!("one reply: {replies:?}");
+    };
+    assert!(reply.contains("The human answered: use seconds"), "{reply}");
+    let ToolResult::Text(text) = &result else {
+        panic!("the task merged: {result:?}");
+    };
+    assert!(text.contains("merged"), "{text}");
+    let [attempt] = attempts.as_slice() else {
+        panic!("one attempt: {attempts:?}");
+    };
+    let [question] = attempt.questions.as_slice() else {
+        panic!("one question recorded: {attempt:?}");
+    };
+    assert_eq!(
+        question.question,
+        "Store the timeout in seconds or milliseconds?"
+    );
+    assert_eq!(question.reply, "answered");
+    assert_eq!(question.answer.as_deref(), Some("use seconds"));
+    // WHY not equal: the clock starts just after the tool's own timer.
+    assert!(attempt.human_wait > Duration::ZERO, "{attempt:?}");
+    assert!(attempt.human_wait <= question.waited, "{attempt:?}");
+}
+
+#[tokio::test]
+async fn a_worker_whose_question_goes_unanswered_goes_on_after_the_limit() {
+    let (result, replies, attempts) = delegate_asking(None).await;
+
+    let [reply] = replies.as_slice() else {
+        panic!("one reply: {replies:?}");
+    };
+    assert!(reply.contains("No human answered in time."), "{reply}");
+    let ToolResult::Text(text) = &result else {
+        panic!("the task still merged: {result:?}");
+    };
+    assert!(text.contains("merged"), "{text}");
+    let question = &attempts[0].questions[0];
+    assert_eq!(question.reply, "unanswered");
+    assert_eq!(question.answer, None);
+    assert!(
+        question.waited >= Duration::from_millis(200),
+        "{question:?}"
+    );
+}

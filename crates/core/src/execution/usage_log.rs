@@ -130,6 +130,7 @@ mod tests {
                 ..AttemptUsage::default()
             }),
             stale: Vec::new(),
+            questions: Vec::new(),
             chat_stale: Vec::new(),
         };
         let timing = TaskTiming {

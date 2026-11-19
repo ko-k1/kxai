@@ -457,6 +457,7 @@ pub(crate) mod tests {
                         line: 3,
                     }],
                 }],
+                questions: Vec::new(),
                 chat_stale: vec![koteli_shared::event::ChatStaleRead {
                     by_session: "chat-1".into(),
                     paths: vec!["src/lib.rs".into()],
