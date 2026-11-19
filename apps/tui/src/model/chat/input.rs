@@ -130,13 +130,124 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/compact", "Compact conversation or configure auto mode"),
     slash_command("/context", "Show context and cache telemetry"),
     slash_command("/cost", "Show cumulative token spend"),
+    slash_command("/status", "Show agent, model, project, and session"),
     slash_command("/preferences", "Configure rendering and status-bar metrics"),
     slash_command("/statusbar", "Compatibility alias for /preferences"),
     slash_command("/model", "Show project info"),
+    slash_command("/models", "Show the current model and where it is set"),
     slash_command("/theme", "List, select, or create a color theme"),
     slash_command("/session", "Open session picker"),
     slash_command("/init", "Create .koteli/ project config"),
 ];
+
+/// Names other agent harnesses (Claude Code, OpenCode, Codex, Gemini CLI)
+/// give a koteli command, as `(alias, command)`.
+///
+/// WHY typed only: they keep a migrating user's habits working without
+/// doubling the completion list, so neither the list nor `/help` shows them.
+pub const SLASH_ALIASES: &[(&str, &str)] = &[
+    ("/q", "/exit"),
+    ("/resume", "/session"),
+    ("/continue", "/session"),
+    ("/history", "/session"),
+    ("/project", "/model"),
+    ("/settings", "/preferences"),
+    ("/config", "/preferences"),
+    ("/usage", "/cost"),
+    ("/themes", "/theme"),
+    ("/mode", "/agent"),
+    ("/agents", "/agent"),
+    ("/compress", "/compact"),
+    ("/thinking", "/details"),
+];
+
+const MODEL_SOURCE: &str =
+    "the model comes from the agent profile (/agent) or llm_model in ~/.koteli/koteli.toml.";
+const CONFIRMATIONS: &str = "koteli confirms each destructive call: allow once, allow for the \
+     session, or deny; allow_destructive in koteli.toml skips the confirmation.";
+const OPERATOR_TOOLS: &str = "declare operator tools as [[command_tool]] in ~/.koteli/koteli.toml.";
+const NO_LOGIN: &str =
+    "koteli has no login; set llm_provider and llm_api_key in ~/.koteli/koteli.toml.";
+
+/// Names other harnesses give a feature koteli does not have, with where
+/// koteli covers that need instead.
+///
+/// WHY a hint and not "Unknown command": a migrating user typed a habit, and
+/// the useful answer is koteli's way, not a pointer to `/help`.
+pub const SLASH_MIGRATION_HINTS: &[(&str, &[&str])] = &[
+    (
+        "/btw",
+        &["koteli has no side questions outside the transcript; open a throwaway tab with /new."],
+    ),
+    (
+        "/effort",
+        &["koteli has no reasoning-effort setting yet; ", MODEL_SOURCE],
+    ),
+    (
+        "/variants",
+        &["koteli has no model variants yet; ", MODEL_SOURCE],
+    ),
+    ("/plugins", &["koteli has no plugins; ", OPERATOR_TOOLS]),
+    ("/mcp", &["koteli has no MCP client yet; ", OPERATOR_TOOLS]),
+    ("/permissions", &[CONFIRMATIONS]),
+    ("/approvals", &[CONFIRMATIONS]),
+    (
+        "/memory",
+        &[
+            "koteli reads project instructions from AGENTS.md at the project root; /init writes a starting one.",
+        ],
+    ),
+    ("/login", &[NO_LOGIN]),
+    ("/logout", &[NO_LOGIN]),
+];
+
+fn slash_name(input: &str) -> &str {
+    input.split_whitespace().next().unwrap_or(input)
+}
+
+fn alias_target(name: &str) -> Option<&'static str> {
+    SLASH_ALIASES
+        .iter()
+        .find(|(alias, _)| *alias == name)
+        .map(|(_, command)| *command)
+}
+
+/// `input` with a leading alias replaced by its koteli command, arguments
+/// kept; any other input unchanged.
+pub fn resolve_slash_alias(input: &str) -> String {
+    let name = slash_name(input);
+    match alias_target(name) {
+        Some(command) => format!("{command}{}", &input[name.len()..]),
+        None => input.to_string(),
+    }
+}
+
+/// The migration hint for a command name koteli does not have.
+pub fn slash_migration_hint(input: &str) -> Option<String> {
+    let name = slash_name(input);
+    SLASH_MIGRATION_HINTS
+        .iter()
+        .find(|(hint, _)| *hint == name)
+        .map(|(_, parts)| parts.concat())
+}
+
+/// The command Enter runs for `input` with the list highlight at `selection`.
+///
+/// WHY: as in other harnesses, Enter on a partly typed command runs the
+/// highlighted one instead of reporting an unknown command. Input with
+/// arguments, a full command name, an alias, or a hint name runs as typed.
+pub fn slash_command_to_run(input: &str, selection: usize) -> String {
+    let known = SLASH_COMMANDS.iter().any(|command| command.name == input)
+        || alias_target(input).is_some()
+        || slash_migration_hint(input).is_some();
+    if known || input.contains(char::is_whitespace) {
+        return input.to_string();
+    }
+    let matching: Vec<_> = matching_slash_commands(input).collect();
+    matching
+        .get(selection.min(matching.len().saturating_sub(1)))
+        .map_or_else(|| input.to_string(), |command| command.name.to_string())
+}
 
 pub fn matching_slash_commands(input: &str) -> impl Iterator<Item = &'static SlashCommand> + '_ {
     SLASH_COMMANDS
@@ -145,6 +256,12 @@ pub fn matching_slash_commands(input: &str) -> impl Iterator<Item = &'static Sla
 }
 
 pub fn displayed_slash_commands(input: &str) -> (Vec<&'static SlashCommand>, bool) {
+    // WHY: a fully typed alias shows the command it runs, not "no match".
+    if let Some(target) = alias_target(slash_name(input))
+        && let Some(command) = SLASH_COMMANDS.iter().find(|command| command.name == target)
+    {
+        return (vec![command], false);
+    }
     let matching: Vec<_> = matching_slash_commands(input).collect();
     if input.len() > 1 && matching.is_empty() {
         (vec![&SLASH_COMMANDS[0]], true)
@@ -819,6 +936,100 @@ mod tests {
             target: target.into(),
             description: kind.label().into(),
         }
+    }
+
+    #[test]
+    fn aliases_resolve_to_koteli_commands_and_keep_arguments() {
+        for (input, expected) in [
+            ("/q", "/exit"),
+            ("/resume", "/session"),
+            ("/continue", "/session"),
+            ("/history", "/session"),
+            ("/project", "/model"),
+            ("/settings", "/preferences"),
+            ("/config", "/preferences"),
+            ("/usage", "/cost"),
+            ("/themes dark", "/theme dark"),
+            ("/mode", "/agent"),
+            ("/agents", "/agent"),
+            ("/compress auto off", "/compact auto off"),
+            ("/thinking", "/details"),
+            // Not aliases: unchanged.
+            ("/session", "/session"),
+            ("/quick", "/quick"),
+            ("/qq", "/qq"),
+            ("/clear", "/clear"),
+        ] {
+            assert_eq!(resolve_slash_alias(input), expected, "{input}");
+        }
+        for (alias, command) in SLASH_ALIASES {
+            assert!(
+                SLASH_COMMANDS.iter().any(|known| known.name == *command),
+                "{alias} targets {command}, which is not a command"
+            );
+            assert!(
+                !SLASH_COMMANDS.iter().any(|known| known.name == *alias),
+                "{alias} shadows a listed command"
+            );
+        }
+    }
+
+    #[test]
+    fn aliases_stay_out_of_completion_and_help() {
+        assert!(matching_slash_commands("/res").next().is_none());
+        assert!(!matching_slash_commands("/").any(|command| command.name == "/q"));
+        let (shown, no_match) = displayed_slash_commands("/resume");
+        assert!(!no_match);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].name, "/session");
+    }
+
+    #[test]
+    fn migration_hints_cover_names_without_a_koteli_command() {
+        for name in [
+            "/btw",
+            "/effort",
+            "/variants",
+            "/plugins",
+            "/mcp",
+            "/permissions",
+            "/approvals",
+            "/memory",
+            "/login",
+            "/logout",
+        ] {
+            assert!(slash_migration_hint(name).is_some(), "{name}");
+        }
+        assert!(
+            slash_migration_hint("/btw what is this?")
+                .unwrap()
+                .contains("/new")
+        );
+        assert_eq!(
+            slash_migration_hint("/effort").unwrap(),
+            "koteli has no reasoning-effort setting yet; the model comes from the agent \
+             profile (/agent) or llm_model in ~/.koteli/koteli.toml."
+        );
+        assert_eq!(slash_migration_hint("/help"), None);
+        assert_eq!(slash_migration_hint("/clear"), None);
+    }
+
+    #[test]
+    fn enter_runs_the_highlighted_command_for_a_partial_name() {
+        assert_eq!(slash_command_to_run("/det", 0), "/details");
+        assert_eq!(slash_command_to_run("/re", 0), "/rename");
+        assert_eq!(slash_command_to_run("/re", 1), "/retry");
+        assert_eq!(slash_command_to_run("/re", 99), "/retry");
+        // Full names, aliases, and hint names run as typed even when they
+        // prefix a longer command.
+        assert_eq!(slash_command_to_run("/model", 1), "/model");
+        assert_eq!(slash_command_to_run("/mode", 0), "/mode");
+        assert_eq!(slash_command_to_run("/q", 0), "/q");
+        assert_eq!(slash_command_to_run("/btw", 0), "/btw");
+        // Arguments and unmatched input run as typed.
+        assert_eq!(slash_command_to_run("/ren New title", 0), "/ren New title");
+        assert_eq!(slash_command_to_run("/wat", 0), "/wat");
+        assert_eq!(slash_command_to_run("/sessions", 0), "/sessions");
     }
 
     #[test]

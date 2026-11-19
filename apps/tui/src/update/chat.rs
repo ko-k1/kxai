@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use crate::app::{App, TuiPreferences, persist_tui_preferences};
 use crate::model::Mode;
-use crate::model::chat::{SpatialDirection, matching_slash_commands};
+use crate::model::chat::{SpatialDirection, matching_slash_commands, slash_command_to_run};
 
 use agent_picker::{handle_agent_picker_key, normal_chat_tab_agent};
 use confirmation::handle_confirmation_key;
@@ -234,6 +234,11 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
                         );
                         return false;
                     }
+                    let input = if is_slash {
+                        slash_command_to_run(&input, chat.slash_selection)
+                    } else {
+                        input
+                    };
                     let mentions = chat.take_input_mentions();
                     chat.clear_input();
                     if is_slash {
@@ -3464,6 +3469,62 @@ mod tests {
         let chat = app.chat_model().unwrap();
         assert!(chat.mention_picker_active());
         assert_eq!(chat.mention_candidate_at(0).unwrap().target, "found.rs");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn enter_on_a_partial_slash_command_runs_the_highlighted_command() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("slash-enter-partial");
+        let mut app = test_app(&root);
+        let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        {
+            let chat = app.chat_model_mut().unwrap();
+            chat.entries = vec![crate::model::chat::ChatEntry {
+                kind: crate::model::chat::ChatEntryKind::Thought {
+                    duration: None,
+                    expanded: false,
+                },
+                text: "checking".into(),
+                action: None,
+            }];
+            chat.input = "/det".into();
+            chat.cursor = chat.input.len();
+        }
+
+        assert!(!on_key(&mut app, &enter));
+
+        let chat = app.chat_model().unwrap();
+        assert_eq!(chat.input, "");
+        assert!(matches!(
+            chat.entries[0].kind,
+            crate::model::chat::ChatEntryKind::Thought { expanded: true, .. }
+        ));
+        assert!(
+            !chat
+                .notifications
+                .iter()
+                .any(|notice| notice.text.starts_with("Unknown command"))
+        );
+
+        // An unmatched name still reports an unknown command.
+        {
+            let chat = app.chat_model_mut().unwrap();
+            // WHY: two keys within 50 ms read as a paste, whose Enter is a newline.
+            chat.last_key_time = None;
+            chat.input = "/wat".into();
+            chat.cursor = chat.input.len();
+        }
+        assert!(!on_key(&mut app, &enter));
+        assert!(
+            app.chat_model()
+                .unwrap()
+                .notifications
+                .iter()
+                .any(|notice| notice.text == "Unknown command: /wat. Try /help.")
+        );
+
         let _ = std::fs::remove_dir_all(root);
     }
 

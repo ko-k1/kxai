@@ -321,6 +321,21 @@ dropped messages in a compaction archive with method `undo`.
 restored first, and only then does the turn leave the history the next
 request sends, so a refusal prints its reason and changes nothing; it says
 `Nothing to undo.` once every turn of the session is taken back.
+`Enter` on a partly typed command runs the command the list highlights
+(`/det` runs `/details`); input with arguments, a full command name, or an
+unmatched name runs as typed. For users coming from Claude Code, OpenCode,
+Codex, or Gemini CLI, the TUI takes their names when typed in full, without
+listing them in completion or `/help`: `/q` runs `/exit`; `/resume`,
+`/continue`, and `/history` open the session picker; `/project` runs
+`/model`; `/settings` and `/config` run `/preferences`; `/usage` runs
+`/cost`; `/themes` runs `/theme`; `/mode` and `/agents` run `/agent`;
+`/compress` runs `/compact`; and `/thinking` runs `/details`, arguments kept.
+Names for features koteli lacks (`/btw`, `/effort`, `/variants`,
+`/plugins`, `/mcp`, `/permissions`, `/approvals`, `/memory`, `/login`,
+`/logout`) answer with a notice naming koteli's way instead of an unknown
+command. `/status` shows the chat's agent, model, project, session, daemon
+connection, and token spend; `/models` shows the model and where it comes
+from (no model picker yet).
 `/export` hands the whole transcript to `$PAGER` (run through the shell, so
 `PAGER="less -R"` works; `less` when unset, `more` on Windows): the TUI
 releases the terminal, waits for the pager, and takes the terminal back.

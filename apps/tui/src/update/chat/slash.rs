@@ -2,12 +2,34 @@ use std::time::{Duration, Instant};
 
 use crate::app::App;
 use crate::model::Mode;
+use crate::model::chat::{resolve_slash_alias, slash_migration_hint};
 use crate::session::AutoCompactOverride;
 use crate::theme;
 
 const THEME_PREVIEW_DELAY: Duration = Duration::from_millis(500);
 
 pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
+    if let Some(hint) = slash_migration_hint(input) {
+        if let Some(chat) = app.chat_model_mut() {
+            chat.notify_info(hint);
+            chat.clear_input();
+        }
+        return false;
+    }
+    // WHY: aliases from other harnesses run the koteli command they name,
+    // arguments and all, so every check below sees only koteli's names.
+    let resolved = resolve_slash_alias(input);
+    let input = resolved.as_str();
+
+    if input == "/status" {
+        let summary = status_summary(app);
+        if let Some(chat) = app.chat_model_mut() {
+            chat.notify_info(summary);
+            chat.clear_input();
+        }
+        return false;
+    }
+
     if input == "/theme" || input.starts_with("/theme ") {
         handle_theme_command(app, input);
         return false;
@@ -301,6 +323,16 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
             chat.clear_input();
             false
         }
+        "/models" => {
+            // WHY: no picker yet — a turn's model is fixed by its profile.
+            chat.notify_info(format!(
+                "Model: {} (agent {}). Switch profiles with /agent, or set llm_model in ~/.koteli/koteli.toml.",
+                display_model(&chat.model_name),
+                chat.current_agent.name()
+            ));
+            chat.clear_input();
+            false
+        }
         "/agent" => {
             chat.show_agent_picker = true;
             chat.show_session_picker = false;
@@ -532,6 +564,46 @@ fn tick_theme_picker_at(app: &mut App, now: Instant) -> bool {
     } else {
         false
     }
+}
+
+fn display_model(model_name: &str) -> &str {
+    if model_name.is_empty() {
+        "unknown until the first answer"
+    } else {
+        model_name
+    }
+}
+
+/// `/status`: what this chat runs with, as other harnesses' `/status` shows.
+fn status_summary(app: &App) -> String {
+    let session = app
+        .chat_workspace()
+        .and_then(|workspace| workspace.tab(workspace.focused_tab_id()))
+        .and_then(|tab| tab.session_id)
+        .and_then(|id| app.session.store.sessions.iter().find(|info| info.id == id))
+        .map_or_else(
+            || "not saved yet".to_string(),
+            |info| {
+                let title = info.title.trim();
+                let title = if title.is_empty() { "Untitled" } else { title };
+                format!("{title} ({})", info.id)
+            },
+        );
+    let daemon = if app.connection.connected {
+        "connected"
+    } else {
+        "not connected"
+    };
+    let Some(chat) = app.chat_model() else {
+        return format!("Session: {session}\nDaemon: {daemon}");
+    };
+    format!(
+        "Agent: {}\nModel: {}\nProject: {}\nSession: {session}\nDaemon: {daemon}\nTokens: {}",
+        chat.current_agent.name(),
+        display_model(&chat.model_name),
+        app.session.current_dir,
+        chat.token_usage
+    )
 }
 
 fn live_tab_summary(app: &App) -> String {
@@ -1141,6 +1213,94 @@ mod tests {
                 .iter()
                 .any(|notice| notice.text == "Unknown command: /clear. Try /help.")
         );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn migration_aliases_run_their_koteli_command() {
+        let root = test_root("migration-aliases");
+        let mut app = test_app(&root);
+
+        assert!(run_slash(&mut app, "/q"));
+
+        assert!(!run_slash(&mut app, "/resume"));
+        assert!(app.chat_model().unwrap().show_session_picker);
+        app.chat_model_mut().unwrap().show_session_picker = false;
+        assert!(!run_slash(&mut app, "/continue"));
+        assert!(app.chat_model().unwrap().show_session_picker);
+        app.chat_model_mut().unwrap().show_session_picker = false;
+
+        assert!(!run_slash(&mut app, "/usage"));
+        assert!(!run_slash(&mut app, "/project"));
+        let shown = notices(&app);
+        assert!(
+            shown
+                .iter()
+                .any(|text| text.starts_with("Cumulative token spend:")),
+            "{shown:?}"
+        );
+        assert!(
+            shown.iter().any(|text| text.starts_with("Project: ")),
+            "{shown:?}"
+        );
+        assert!(
+            !shown.iter().any(|text| text.starts_with("Unknown command")),
+            "{shown:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn names_koteli_lacks_get_a_migration_hint_not_unknown_command() {
+        let root = test_root("migration-hints");
+        let mut app = test_app(&root);
+
+        assert!(!run_slash(&mut app, "/btw what does this do?"));
+
+        let chat = app.chat_model().unwrap();
+        assert_eq!(chat.input, "");
+        assert!(chat.messages.is_empty(), "a hint never starts a turn");
+        let shown = notices(&app);
+        let last = shown.last().expect("a hint notice");
+        assert!(last.contains("/new"), "{shown:?}");
+        assert!(
+            !shown.iter().any(|text| text.starts_with("Unknown command")),
+            "{shown:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn status_and_models_report_what_the_chat_runs_with() {
+        let root = test_root("status-models");
+        let mut app = test_app(&root);
+        app.chat_model_mut().unwrap().model_name = "qwen-3".into();
+
+        assert!(!run_slash(&mut app, "/status"));
+        assert!(!run_slash(&mut app, "/models"));
+
+        let shown = notices(&app);
+        let shown = &shown[shown.len() - 2..];
+        let status = &shown[0];
+        for line in [
+            "Agent: ",
+            "Model: qwen-3",
+            "Project: ",
+            "Session: not saved yet",
+            "Daemon: ",
+            "Tokens: ",
+        ] {
+            assert!(status.contains(line), "missing {line:?} in {status}");
+        }
+        assert!(
+            shown[1].starts_with("Model: qwen-3 (agent "),
+            "{}",
+            shown[1]
+        );
+        assert!(shown[1].contains("/agent"), "{}", shown[1]);
 
         let _ = std::fs::remove_dir_all(root);
     }
