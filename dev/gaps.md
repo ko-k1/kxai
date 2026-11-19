@@ -60,7 +60,6 @@ and is no longer tracked.
 | Component | Status | Reality |
 |-----------|--------|---------|
 | `MemoryStore` trait | 🟡 Partial | Trait defined in `crates/core/src/memory/mod.rs` with the old layer names; no implementations. |
-| Structural memory (tree-sitter) | 🟡 Partial | The syntactic code graph (ADR-0007) answers chat-tool and worker queries and projects a code map into each task worker's context (ADR-0008). |
 | Semantic memory (blocks, entities, evidence, decisions, failures, unknowns) | ⚪ Design | Not implemented. |
 
 ## Semantic World
@@ -207,7 +206,7 @@ Pages: [Scheduler](../docs/core/scheduler.md)
 |-----------|--------|---------|
 | Basic priority queue | 🟢 Done | Tasks scheduled by priority order. |
 | Dependency-aware scheduling | 🟢 Done | `TaskBlocked` event when deps not met, auto-dispatch when deps complete. |
-| Parallel execution | 🟡 Partial | `dispatch_pending` loop spawns agents concurrently for non-blocked tasks. |
+| Parallel execution | 🟢 Done | `dispatch_pending` (`crates/core/src/runtime/dispatch.rs`) starts every ready task up to the global limit (`workers`, default 5, or `kotelid --workers`); a task whose targets overlap a running writer's waits, and an orchestration parent yields its slot to its children ([scheduler](../docs/core/scheduler.md)). Checked by I-038 S2: the scheduler's tests (the limit holds a second task until the first yields) and runtime tests with two and three tasks running at once pass. Domain limits and deadline scoring are deferred (release scope). |
 | Semantic conflict detection in scheduler | ⚪ Design | Not implemented — depends on semantic index. |
 | Domain resource limits | ❌ Not Yet Documented | No domain model exists; the [scheduler](../docs/core/scheduler.md#current-limits) lists the absence, with no design. |
 | Complex priority scoring (deadline urgency, depth, etc.) | ❌ Not Yet Documented | Simple u8 priority only; the [scheduler](../docs/core/scheduler.md#current-limits) lists the absence, with no design. |
@@ -260,7 +259,7 @@ Pages: [Observability](../docs/operations/observability.md)
 | Per-agent metrics (tokens, latency, etc.) | 🟢 Done | The TUI, web, and GUI graphs show each agent's model calls, tokens, model, and run time from `LLMCallCompleted` and `AIThinkCompleted` ([node graph](../docs/operations/node-graph.md#agent-metrics)). `graph.node` and `GET /api/graph/nodes/{id}` return one agent's metrics with its timeline. `GET /metrics` sums the tasks' calls and tokens, counts chat turns' own calls and tokens, and counts agents by state, with no per-agent series. |
 | Reasoning log viewer | 🟡 Partial | CLI trace/log and TUI task/graph surfaces expose selected event reasoning; there is no dedicated queryable reasoning-log product. |
 | Distributed tracing (OpenTelemetry) | ⚪ Design | Not implemented. |
-| Prometheus/metrics endpoint | 🟡 Partial | `kotelid` serves `GET /metrics` (Prometheus text format, bearer token): uptime, events, subscribers, tasks by state, the tasks' model calls, tool calls, tokens and cost, chat turns' own calls and tokens, and agents by state ([observability](../docs/operations/observability.md#metrics-endpoint)). Histograms of the tasks' queue waits, agent runs, workflows, and checks; task and chat calls and tokens per model. Chat turns timed by outcome. Chat totals and turn times restart at zero with the daemon. |
+| Prometheus/metrics endpoint | 🟢 Done | `kotelid` serves `GET /metrics` (Prometheus text format, bearer token): uptime, events, subscribers, tasks by state, the tasks' model calls, tool calls, tokens and cost, chat turns' own calls and tokens, and agents by state ([observability](../docs/operations/observability.md#metrics-endpoint)). Histograms of the tasks' queue waits, agent runs, workflows, and checks; task and chat calls and tokens per model. Chat turns timed by outcome. Chat totals and turn times restart at zero with the daemon. The journal's failed appends (I-038 S1). Checked by I-038 S2: a scratch daemon's scrape serves every family the page documents (21; the two cost families only with prices, as documented and tested). The page's "Metrics Collection" list is Future and no row tracks it. |
 
 ## Security Model
 
@@ -430,9 +429,10 @@ does is the pre-release scope, and the rest of its Reality is deferred.
 | Audit trail (security events) | [Security Model](#security-model) | Tamper evidence and authenticated approver identity only. |
 | `/undo` command | [CLI (koteli-cli)](#cli-koteli-cli) | Undo records for `koteli-cli chat` across processes. |
 
-Three Partial rows state no missing part, so their scope is checked before
-the pre-release, which makes them Done or names what is missing: Parallel
-execution, Structural memory (tree-sitter), and Prometheus/metrics endpoint.
+The three Partial rows that stated no missing part were checked by I-038 S2
+(2026-11-19): Parallel execution and Prometheus/metrics endpoint are Done,
+and Structural memory (tree-sitter) was removed as a restatement of the
+Semantic Analysis rows.
 
 **Stretch**, taken back into scope in this order if the pace allows: routing
 by cost or tier, asking a human mid-task (AO6), OpenTelemetry, transitive
@@ -465,3 +465,4 @@ Removed on 2026-11-19 because another row owns the fact.
 | Row | Why |
 |-----|-----|
 | Agent lifecycle FSM (9 states) | `AgentState` is deprecated; `LifecycleState` (ADR-0014) supersedes it, and the Lifecycle model row under [Durable Execution Runtime](#durable-execution-runtime) records it. |
+| Structural memory (tree-sitter), in Memory | [Semantic memory](../docs/semantic/semantic-memory.md) designs no structural tier ("No memory layer is built"); the row restated the syntactic code graph (ADR-0007) and its worker code map (ADR-0008), which the rows under [Semantic Analysis](#semantic-analysis) and the Context Compiler row track. Found by I-038 S2. |
