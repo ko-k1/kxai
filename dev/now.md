@@ -29,7 +29,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **First Vertical Slice**: S1: the design section names how a worker asks, who answers and through which client, the limits on asking, and the acceptance S2 must show.
 - **Dependencies**: none beyond the current code.
 - **Verification**: S1: code citations, check_docs and the link check; S2: a test seen failing first, a delegated task whose worker asks and continues with the answer, and one that times out and goes on (commands and output), focused tests, the full gate; S3: the live run's commands and output verbatim.
-- **Feedback checkpoint**: after S1 (the design needs acceptance), and after S3.
+- **Feedback checkpoint**: after S1 (the design needs acceptance), and after S3. S1: the user accepted the recommendation ("confirmed recommendation"): option A, 2 questions per task, 300 s each, every risk level, and the optional per-attempt `questions` field as a persisted and wire addition, 2026-11-19.
 - **Exit criteria**: S1 to S3 done; a delegated worker asks the delegating human mid-task and uses the answer, seen live; feedback recorded.
 - **Deferred**: the rest of AO6's deferred parts; the other Stretch items (OpenTelemetry, transitive impact), ranked next.
 - **Skipped candidates**:
@@ -41,7 +41,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The [adaptive orchestration](../docs/core/adaptive-orchestration.md) page has a design section with code citations, options, limits on asking, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it; `check_docs.py` and the link check pass. | T-181 | in_progress |
+| S1 | The [adaptive orchestration](../docs/core/adaptive-orchestration.md) page has a design section with code citations, options, limits on asking, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it; `check_docs.py` and the link check pass. | T-181 | done |
 | S2 | The accepted recommendation is built: a test seen failing first; a delegated task whose worker asks gets the answer and continues, and one with no answer goes on after the limit, shown in `task status` and the daemon log; docs, the AO6 row, and `CHANGELOG.md` updated; gate passes. | to create | pending |
 | S3 | A live delegated task through the stub-model check asks the delegating human and uses the answer, commands and output recorded in the adaptive-orchestration page. | to create | pending |
 

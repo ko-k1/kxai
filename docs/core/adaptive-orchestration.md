@@ -1590,7 +1590,8 @@ and nothing reads progress or what is left of a budget.
   `SpentBudget` does today, saying what is left and what the cheapest
   attempt used.
 - **Ask the delegating human.** No channel exists to ask mid-task; the
-  completion gate asks only at the merge. Deferred.
+  completion gate asks only at the merge. Deferred, then designed in
+  [asking the delegating human mid-task](#asking-the-delegating-human-mid-task-design).
 - **Re-plan again or escalate the mode (for M).** Not recommended: no
   recorded fact decides it, so the decision would fall to a model, which
   [ADR-0013](../adr/0013-adaptive-orchestration.md) keeps out of policy.
@@ -1664,6 +1665,192 @@ Build slices: S2 = P, S3 = B1, S4 = B2, each seen on a scratch daemon.
 3. For B1: the threshold (80 % recommended) and whether it is sent once
    or again at a second threshold.
 4. Leave M, asking mid-task, and repeated re-plans unbuilt (recommended).
+
+## Asking the delegating human mid-task (design)
+
+Status of this section: design, I-041 S1 (2026-11-19); accepted by the
+user ("confirmed recommendation": option A, the limits as recommended, and
+the optional per-attempt `questions` field), to be built by S2. Nothing in
+it is built. The [re-evaluation design](#actions-considered) deferred asking
+because "no channel exists to ask mid-task"; this section finds one.
+
+A delegated worker today decides every ambiguity alone: an unclear
+description, a criterion with two readings, or a change that seems to need
+a file outside its targets. It guesses, and the guess is seen only at the
+review, the completion gate, or by the human afterwards. The goal is a
+worker that can ask the human whose chat delegated it, wait a bounded time
+that does not count against the task deadline, and go on with the answer,
+or without one exactly as today.
+
+### Evidence
+
+- **A channel to the delegating human exists.** The completion gate asks
+  through the delegating turn's confirmation channel: `ChatApprovals`
+  registers each delegation's turn for its root task
+  (`register`, `crates/application/src/daemon/chat/coding_task/approval.rs`),
+  and `ProgressSink::ask` sends a `ChatEvent::ConfirmRequest` and waits for
+  the answer. It reaches every attached client with no new wire message,
+  and the turn's root card says `waiting for approval` while it waits
+  (`ChatTurnAwaiting`).
+- **Its answers can carry text.** `ConfirmationAction` is `AllowOnce`,
+  `AllowSession`, `AllowDir`, `AskAgent(String)`, or `Deny`
+  (`crates/core/src/chat.rs`), and the wire has `AskAgent { message }`
+  (`crates/application/src/protocol_conversion.rs`). The gate keeps only
+  yes or no (`allows`), so an `AskAgent` reply refuses the merge and its
+  text is dropped.
+- **Who can answer, by client.** The TUI's confirmation prompt has a
+  free-text mode that sends `AskAgent` (`apps/tui/src/update/chat/confirmation.rs`).
+  The GUI shows an `AskAgent` reply but cannot send one (`apps/gui/src/model.rs`).
+  The web root card is view-only. `koteli-cli ask` answers every
+  confirmation itself: `AllowOnce` with `--yes`, otherwise `Deny`
+  (`apps/cli/src/commands/ask.rs`).
+- **Questions are serialized and expire.** One turn asks one question at a
+  time (`ProgressSink::asking`), because a client shows one prompt and a
+  second would replace the first. An unanswered confirmation is removed
+  after `CONFIRMATION_TIMEOUT`, 300 s (`crates/application/src/daemon/chat/agent.rs`),
+  which the asker reads as no answer.
+- **Who is found.** The gate's lookup takes the task's own registration or
+  its parent's (`ChatApprovals::asker`), so a root task and its direct
+  sub-tasks reach the human; a sub-task two levels down does not.
+- **A worker can already wait for a human, off the deadline.** Steering
+  waits on the worker's mailbox with its `WaitClock` running
+  (`Steering::wait_for`, `crates/agents/src/worker/steering.rs`), and the
+  runtime runs the agent under `wait_clock.run_until(deadline, …)`
+  (`crates/core/src/runtime/dispatch.rs`), so waiting moves the deadline
+  out. Each attempt records the wait as `human_wait` (`crates/core/src/runtime/timing.rs`),
+  shown in `task status`. But the human starts every steering wait, and
+  one that reaches `HUMAN_WAIT_LIMIT` (30 minutes) fails the worker
+  ([steering a worker](../agents/interaction-model.md#steering-a-worker)).
+- **Worker tools are offered per attempt.** The factory pushes a tool only
+  when it can do something, as `dispute_review` is offered only while a
+  dispute is open (`crates/application/src/agent/factory.rs`,
+  `crates/agents/src/worker/dispute.rs`).
+- **The benchmark already counts human questions**, today only the
+  gate's (`crates/application/src/daemon/chat/coding_task/benchmark.rs`).
+
+### Options
+
+- **A. A worker tool `ask_human` over the delegating turn's confirmation
+  channel.** The question goes out as a `ConfirmRequest` named
+  `ask_human`, and the reply comes back as `AskAgent(text)`. No wire
+  change. The TUI can answer in text today; the GUI and web cannot type
+  an answer, and `ask` answers by itself. Reuses the gate's registry,
+  serialization, expiry, and the wait clock.
+- **B. A new wire message for questions** (a `ChatQuestion` event and an
+  answer RPC). It names the purpose rather than reusing a confirmation,
+  but it is a protocol addition across `koteli-protocol`, the client, the
+  TUI, the GUI, the dashboard, and `ask`, for the same first behavior.
+- **C. Ask through the agent pane.** The worker publishes its question as
+  an agent message and waits for a steering `Ask`. It needs a new
+  `AgentMessageRole` (persisted in the journal), reaches only a human who
+  opens that agent's pane, and a timeout fails the worker today.
+
+### Limits on asking
+
+A model must not be able to stall a task, or the human, with questions.
+
+- **Who gets the tool**: a worker whose task finds a registered human
+  (the gate's lookup), and that works alone (`Steering::works_alone`); a
+  human who has taken control can already steer it directly. Every risk
+  level: the gate covers only risky merges, and ambiguity is not risk.
+- **How often**: at most 2 questions per task across its attempts, so a
+  retry cannot ask the same thing again. A third call is refused with a
+  tool error telling the worker to decide.
+- **How long**: one question waits at most 300 s from the call, queueing
+  behind another question of the same turn included, with the wait clock
+  running, so the deadline moves out by the wait. No retry, model call, or
+  token is spent while it waits.
+- **Size**: a question of at most 2,000 characters; an answer is cut at
+  the 16 KiB a published message may hold.
+- **What an answer can do**: it is text for the model's next turn. It
+  never widens targets, grants a tool, or skips a check; authority stays
+  what the task compiled.
+
+### No answer, or no human
+
+Every reply that is not text ends the wait without failing anything, and
+the tool result says what happened, so the worker goes on as it does
+today:
+
+| Reply | Tool result |
+|---|---|
+| `AskAgent(text)` | the text, as the human's answer |
+| `Deny` | the human declined to answer; decide, and say what you assumed in your summary |
+| `AllowOnce`, `AllowSession`, `AllowDir` | the human gave no answer, only approval to go on; decide as above |
+| expiry, no client, or the turn ended | no human answered in time; decide as above |
+
+### Readers and formats
+
+- **Daemon log**: `worker asked the delegating human` (task, question
+  length), then `answered`, `declined`, or `unanswered`, with the wait.
+- **The worker's history**: the call and its result are a tool call like
+  any other (`AgentNodeToolCall`, journaled), so the agent pane and
+  `koteli-cli trace` show the question and the answer.
+- **`task status`, `get_task`, the TUI and GUI task details**: the
+  attempt's `human_wait` already counts the time. Showing the question and
+  the answer there needs an optional field on the attempt (its questions,
+  each with its answer or none and its wait), a persisted and wire
+  addition that an older reader ignores
+  ([compatibility](../../.agents/rules/compatibility.md)).
+- **Benchmark**: a worker's question counts in `human questions`.
+
+### Recommended shape
+
+Option A. A worker tool `ask_human { question }`, offered as the limits
+say, sends a `ConfirmRequest` named `ask_human` through the delegating
+turn's `ProgressSink`, under the wait clock, and returns the table's result.
+Add the optional per-attempt `questions` field so `task status`, `get_task`,
+and the TUI and GUI task details show what was asked and answered.
+
+S2 acceptance, offline with the scripted stub model:
+
+1. A test, seen failing first, where a stub worker calls `ask_human`, the
+   test answers `AskAgent("use seconds")`, and the worker's next model
+   request carries that answer; the attempt's `human_wait` is above zero
+   and its deadline is not spent by the wait.
+2. A test where nobody answers: the call returns the no-answer result after
+   the (test-shortened) limit, the worker goes on, and the task succeeds.
+3. A third question in one task is refused; a task with no registered
+   human is not offered the tool.
+4. `task status` shows the question, the answer, and the wait; the daemon
+   log shows the three lines.
+
+S3 then sees it live through the stub model, answered from the TUI.
+
+### Constraints
+
+- No model decides whether a question may be asked or what a non-answer
+  means; the limits are the system's ([ADR-0013](../adr/0013-adaptive-orchestration.md)).
+- `koteli-agents` cannot reach the chat channel: the tool takes an
+  injected asker, built in `koteli-application` from `ChatApprovals`
+  ([architecture](../../.agents/rules/architecture.md)).
+- A question shares the turn's one-at-a-time slot with the completion
+  gate, so a waiting question delays a sibling's gate prompt by at most
+  the limit.
+- The wait never fails the attempt, unlike a steering wait at its limit.
+
+### Unknowns
+
+- Whether real models ask when a description is ambiguous, ask too
+  often, or ask for permission instead of facts; only real-model runs
+  tell. The tool description says to ask only when two readings change
+  the code.
+- Whether 300 s suits a human who delegated and looked away; it is the
+  confirmation timeout every other prompt already uses.
+- Answering from the GUI or the dashboard, and from `ask`, which cannot
+  type an answer today; they reach the no-answer path. Adding a text
+  reply there is client work outside S2.
+- A sub-task two levels down cannot reach the human (the gate's lookup);
+  making the lookup walk the ancestry is left to S2 if its test needs it.
+
+### Decisions (accepted 2026-11-19)
+
+1. Option A (recommended), B, or C.
+2. The limits: 2 questions per task, 300 s per question, every risk level
+   (recommended), or other values.
+3. The optional per-attempt `questions` field, a persisted and wire
+   addition (recommended), or no field, with the question and answer only
+   in the worker's history and the daemon log.
 
 ## Open questions
 
