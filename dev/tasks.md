@@ -18,7 +18,12 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-041 Ask the delegating human mid-task
+
+#### T-181: I-041 S1 — design asking the delegating human mid-task
+- **Status**: in_progress | **Priority**: medium | **Area**: docs (adaptive orchestration)
+- **Desc**: in the [adaptive orchestration](../docs/core/adaptive-orchestration.md) page, design how a delegated worker asks the human whose chat delegated it: evidence with code citations (the completion gate's channel, `AskAgent`, steering's wait clock and limit, per-attempt human wait), options, limits on asking, the no-answer and no-human cases, constraints, unknowns, and a recommended S2 with observable acceptance.
+- **Acceptance**: the design section exists with all of the above; the user accepts it; `check_docs.py` and the link check pass.
 
 ## Backlog
 

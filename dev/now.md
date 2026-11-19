@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-041
-- **Status**: proposed
+- **Status**: approved ("approve I-041", 2026-11-19)
 - **Outcome**: a delegated worker that cannot go on without a human's decision (an ambiguous description, two readings of a criterion, a choice outside its targets) asks the human whose chat delegated it, waits off the task deadline for a bounded time, and continues with the answer; with no answer, or no human to ask, it goes on as today. The question, the answer, and the wait show in `task status` and the daemon log.
 - **Why now**: every in-scope row of the [release scope](gaps.md#release-scope) has its remaining parts deferred, and I-040 built the first **Stretch** item (routing by cost; routing by tier was already built). The second is "asking a human mid-task" ([Evidence-based completion (AO6)](gaps.md#adaptive-orchestration): "Missing: ... asking a human mid-task"). The pace allows it: `git rev-list --count origin/dev` is 1,556, against about 2,300 for the end of the implementation phase ([release milestones](../docs/operations/release.md#release-milestones)). No design decides it: the re-evaluation design lists it only as "No channel exists to ask mid-task; the completion gate asks only at the merge. Deferred." ([actions considered](../docs/core/adaptive-orchestration.md#actions-considered)), so S1 designs it. The parts exist separately: the completion gate asks the delegating chat's human through the turn's confirmation channel, which already carries a free-text answer (`ConfirmationAction::AskAgent`), but only yes or no at the merge (`crates/application/src/daemon/chat/coding_task/approval.rs`); a worker already waits for a human when steered, off the task deadline through its wait clock and bounded at 30 minutes (`HUMAN_WAIT_LIMIT`, `crates/agents/src/worker/steering.rs`), but only when the human starts it.
 - **Source gaps**: [Evidence-based completion (AO6)](gaps.md#adaptive-orchestration) (asking a human mid-task). Owning page: [adaptive orchestration](../docs/core/adaptive-orchestration.md).
@@ -41,7 +41,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The [adaptive orchestration](../docs/core/adaptive-orchestration.md) page has a design section with code citations, options, limits on asking, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it; `check_docs.py` and the link check pass. | to create | pending |
+| S1 | The [adaptive orchestration](../docs/core/adaptive-orchestration.md) page has a design section with code citations, options, limits on asking, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it; `check_docs.py` and the link check pass. | T-181 | in_progress |
 | S2 | The accepted recommendation is built: a test seen failing first; a delegated task whose worker asks gets the answer and continues, and one with no answer goes on after the limit, shown in `task status` and the daemon log; docs, the AO6 row, and `CHANGELOG.md` updated; gate passes. | to create | pending |
 | S3 | A live delegated task through the stub-model check asks the delegating human and uses the answer, commands and output recorded in the adaptive-orchestration page. | to create | pending |
 
