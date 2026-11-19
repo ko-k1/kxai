@@ -2,7 +2,7 @@
 
 <img src=".github/assets/banner.svg" alt="koteli — AI is cognition, not infrastructure" width="100%">
 
-[![CI](https://img.shields.io/github/actions/workflow/status/ko-k1/kxai/rust.yml?branch=master&style=for-the-badge&labelColor=000000&color=9c73d9&label=CI)](https://github.com/ko-k1/kxai/actions/workflows/rust.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/ko-k1/kxai/rust.yml?branch=dev&style=for-the-badge&labelColor=000000&color=9c73d9&label=CI)](https://github.com/ko-k1/kxai/actions/workflows/rust.yml)
 [![License](https://img.shields.io/badge/license-MIT-9c73d9?style=for-the-badge&labelColor=000000)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-2024_edition-9c73d9?style=for-the-badge&labelColor=000000&logo=rust&logoColor=white)](rust-toolchain.toml)
 [![Version](https://img.shields.io/badge/version-0.1.0-9c73d9?style=for-the-badge&labelColor=000000)](CHANGELOG.md)

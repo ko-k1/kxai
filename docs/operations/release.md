@@ -18,9 +18,9 @@ the milestones that lead to the pre-release and the official release.
 
 ## Release milestones
 
-Milestones are counted in commits on `master`
-(`git rev-list --count origin/master`), not in dates. The user set them on
-2026-11-19, when `master` had 1,491 commits.
+Milestones are counted in commits on `dev`, the default branch
+(`git rev-list --count origin/dev`), not in dates. The user set them on
+2026-11-19, when the default branch (then named `master`) had 1,491 commits.
 
 | Phase | Commits | What it is for |
 |-------|---------|----------------|

@@ -1,7 +1,7 @@
 # Contributing to koteli
 
 Thanks for helping. This guide covers setup, the change workflow, and what a
-change needs before it lands on `master`. Contributors working through an AI
+change needs before it lands on `dev`. Contributors working through an AI
 coding agent should point it at [AGENTS.md](AGENTS.md), which holds the same
 rules in the form agents follow.
 
@@ -71,7 +71,7 @@ locally.
 
 ## Pull requests
 
-Open a pull request into `master` that says what changed, shows the gate result
+Open a pull request into `dev` that says what changed, shows the gate result
 and how each behavior change was observed, and names anything left unverified.
 Keep it to one task.
 
