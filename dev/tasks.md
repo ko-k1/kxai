@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-042 Export a delegated task as an OpenTelemetry trace (open)
+### I-042 Export a delegated task as an OpenTelemetry trace (closed 2026-11-19)
 
 #### T-186: I-042 S3 — see a live delegated task's trace in a real collector
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs, live check
