@@ -18,18 +18,28 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### I-039 Journal task lookups without a scan (active)
-
-#### T-175: I-039 S1 — design task lookups that do not scan every journal segment
-- **Status**: 🔄 in_progress | **Priority**: medium | **Area**: docs (event system), infrastructure (event journal, read-only)
-- **Desc**: in the event-system page, design how `events_for_task` and `events_for_agent` answer without parsing every segment once a task's creation left the cache: evidence with code citations, the lookup time measured on a synthetic journal at the 256 MiB cap, options, a recommended S2 with observable acceptance, constraints, unknowns.
-- **Acceptance**: the [design](../docs/core/event-system.md#task-lookups-without-a-scan-design) holds the evidence and the measurement's command and output; the user accepts it; `check_docs.py` and the link check pass.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-039 Journal task lookups without a scan (active)
+
+#### T-176: I-039 S2 — a task lookup reads only the journal segments since the task's creation
+- **Status**: ✅ done | **Priority**: medium | **Area**: infrastructure (event journal), docs (event system)
+- **Desc**: build the accepted [design](../docs/core/event-system.md#task-lookups-without-a-scan-design): `FileEventJournal` remembers each `TaskCreated`'s and `AgentSpawned`'s cursor (forgotten when retention deletes its segment); a lookup whose records left the cache reads the segments from that cursor on, on `spawn_blocking`; an unknown id still reads every segment. No trait, wire, persisted, or config change.
+- **Acceptance passed** (2026-11-19):
+  - `a_task_whose_creation_left_the_cache_is_read_from_its_creation_segment_on` seen failing on the old code (it returned a record planted in an earlier segment: 3 ids, not 2), then passing; `starts_in_segments_retention_deleted_are_forgotten` seen failing with the pruning call commented out; `a_segment_read_leaves_the_async_thread_free` (current-thread runtime, a 200 000-line segment) seen failing with the read made inline ("the timer fired only after the segment read ended"); `a_task_from_before_a_restart_is_still_found_in_every_segment` passes on both.
+  - `measure_lookups_on_a_full_journal` (ignored, release, btrfs, 316 479 records, 250 MiB, 32 segments), same test on both: a task created three segments before the newest 1.242 s before, 148 ms after (122 records both); the first task, whose span is every segment, 1.256 s before, 1.217 s after; from the cache 0.14 ms before, 0.12 ms after; its agent 1.228 s before, 126 ms after.
+  - `cargo clippy -p koteli-infrastructure --all-targets -- -D warnings` clean; `cargo test -p koteli-infrastructure` 501 passed, 1 ignored. UNVERIFIED: a live daemon delegation whose root task's creation left the cache (the journal-level lookup is what it calls, through `EventService::task_history`).
+
+#### T-175: I-039 S1 — design task lookups that do not scan every journal segment
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs (event system), infrastructure (event journal, read-only)
+- **Desc**: in the event-system page, design how `events_for_task` and `events_for_agent` answer without parsing every segment once a task's creation left the cache.
+- **Acceptance passed** (2026-11-19, the user: "accept the S1 design, start S2"): the [design](../docs/core/event-system.md#task-lookups-without-a-scan-design) holds the evidence with code citations, the measurement's command and output (1.24 s per missed lookup at 250 MiB), six options, the recommended shape and S2's acceptance, constraints, unknowns; it corrected the proposal's production-caller list (#346).
 
 ### I-038 In-scope Partial rows say what the pre-release still needs (closed 2026-11-19)
 
