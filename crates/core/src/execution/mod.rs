@@ -21,7 +21,7 @@ pub use snapshot::{
 };
 pub use store::{ExecutionStore, ExecutionStoreError, StoredSnapshots};
 pub use task_record::{
-    StoredComplexity, StoredPlan, StoredTaskRecords, TASK_RECORD_VERSION, TaskRecord,
+    StoredComplexity, StoredPlan, StoredRoute, StoredTaskRecords, TASK_RECORD_VERSION, TaskRecord,
     TaskRecordDecodeError, TaskRecordStore, TaskRecordStoreError,
 };
 pub use usage_log::{

@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use koteli_core::execution::{
-    StoredComplexity, StoredPlan, StoredTaskRecords, TaskRecord, TaskRecordStore,
+    StoredComplexity, StoredPlan, StoredRoute, StoredTaskRecords, TaskRecord, TaskRecordStore,
     TaskRecordStoreError,
 };
 use koteli_core::rejected_change::{RejectedChanges, WrittenFile};
@@ -50,6 +50,10 @@ pub struct PlanRecord {
     pub references: Vec<String>,
     /// The task's rule-based complexity, scored beside the plan.
     pub complexity: Option<Complexity>,
+    /// The cheaper profile the attempt runs on because its spend budget
+    /// capped the routed model; set after the plan, when the budget is
+    /// counted.
+    pub routed: Option<StoredRoute>,
 }
 
 impl PlanRecord {
@@ -66,6 +70,7 @@ impl PlanRecord {
                 tier: complexity.tier.as_str().to_owned(),
                 factors: complexity.factors.iter().map(ToString::to_string).collect(),
             }),
+            routed: self.routed.clone(),
         }
     }
 }
@@ -130,6 +135,14 @@ impl PlanLog {
                 plans.records.remove(&oldest);
                 plans.rejected.remove(&oldest);
             }
+        }
+    }
+
+    /// Keep `route` as the cost route of `task`'s latest plan; nothing
+    /// when no plan is kept for it.
+    pub fn route(&self, task: TaskId, route: Option<StoredRoute>) {
+        if let Some(record) = self.lock().records.get_mut(&task) {
+            record.routed = route;
         }
     }
 
@@ -231,6 +244,7 @@ mod tests {
             gateway_tokens: 0,
             references: Vec::new(),
             complexity: None,
+            routed: None,
         }
     }
 

@@ -3,6 +3,16 @@
 ## [Unreleased]
 
 ### Added
+- **A budgeted task runs on a cheaper model instead of a starved one**: when a profile's
+  `budget-usd` would cap a worker attempt's routed model below the attempt's token limit, the
+  attempt now runs on a cheaper declared `fast`, `balanced`, or `powerful` profile, or the task's
+  own, whose model `[prices]` prices below the routed one: the dearest that gets the full limit,
+  else the one that gets the most. Before, the attempt ran on the dear model with a small cap, e.g.
+  25,000 tokens instead of 200,000, and often stopped `failed (budget)`. `task status`, `get_task`
+  (`plan.routed`), and the TUI and GUI task details show the route and both caps; the daemon logs
+  `task model routed` with `routed_down_from`. A risk-routed task, a resumed attempt, an unpriced
+  model, and a profile the task escalated away from are left as before
+  ([routing by cost](docs/operations/model-router.md#what-exists-today)).
 - **A failed event-journal write shows on `GET /metrics`**: `koteli_journal_failed_appends_total`
   counts the events `kotelid`'s durable journal could not append since the daemon started, each
   one neither stored nor broadcast. Before, such a failure was only a warning in the daemon's log.

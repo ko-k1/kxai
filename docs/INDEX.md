@@ -105,7 +105,7 @@ Observability, model routing, deploy runbooks, indexing
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
 | [Knowledge Compression](operations/knowledge-compression.md) | Future | 2026-07-26 | recommended | 7 | compression, context, tokens, optimization, pruning |
-| [Cost-Aware Model Router](operations/model-router.md) | Partial | 2026-11-11 | required | 7 | llm, routing, cost, model-selection, escalation |
+| [Cost-Aware Model Router](operations/model-router.md) | Partial | 2026-11-19 | required | 7 | llm, routing, cost, model-selection, escalation |
 | [Node graph — live agent orchestration visualization](operations/node-graph.md) | Current | 2026-10-27 | required | 4 | orchestration, visualization, agents, graph |
 | [Observability](operations/observability.md) | Partial | 2026-11-12 | required | 6 | observability, tracing, metrics, logging, monitoring |
 | [Project Manager](operations/project-manager.md) | Future | 2026-07-26 | required | 3 | project-management, workflow, planning, task-organization, handoff |

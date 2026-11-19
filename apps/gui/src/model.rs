@@ -1877,16 +1877,21 @@ pub fn split_text_blocks(text: &str) -> Vec<TextBlock> {
 }
 
 /// The task detail's plan rows, as `koteli-cli task status` shows them: the
-/// plan, then the complexity score tier routing picks the model by (`-` for
-/// a plan with no score).
+/// plan, then the complexity score tier routing picks the model by, then
+/// the cheaper profile its spend budget routed it to (`-` for none).
 pub fn plan_rows(plan: &TaskPlan) -> Vec<String> {
     let complexity = plan
         .complexity
         .as_ref()
         .map_or_else(|| "-".into(), |complexity| complexity.line());
+    let routed = plan
+        .routed
+        .as_ref()
+        .map_or_else(|| "-".into(), |route| route.line());
     vec![
         format!("Plan: {}", plan.line()),
         format!("Complexity: {complexity}"),
+        format!("Routed: {routed}"),
     ]
 }
 
@@ -1903,7 +1908,7 @@ pub fn truncate(value: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use koteli_protocol::{ChatFailure, TaskComplexity};
+    use koteli_protocol::{ChatFailure, TaskComplexity, TaskRoute};
     use koteli_shared::error::LLMError;
 
     use super::*;
@@ -1921,6 +1926,11 @@ mod tests {
                 tier: "fast".into(),
                 factors: vec!["files 1 (+0.03)".into(), "new work 1 (+0.05)".into()],
             }),
+            routed: Some(TaskRoute {
+                profile: "fast".into(),
+                from: "powerful".into(),
+                reason: "$0.25 left".into(),
+            }),
         };
 
         assert_eq!(
@@ -1928,10 +1938,13 @@ mod tests {
             [
                 "Plan: single (worker), 1 step: [src/lib.rs]; because: one writable target",
                 "Complexity: 0.08 fast: files 1 (+0.03), new work 1 (+0.05)",
+                "Routed: fast, down from powerful: $0.25 left",
             ]
         );
         plan.complexity = None;
+        plan.routed = None;
         assert_eq!(plan_rows(&plan)[1], "Complexity: -");
+        assert_eq!(plan_rows(&plan)[2], "Routed: -");
     }
 
     fn connected() -> GuiModel {

@@ -72,6 +72,22 @@ pub struct StoredPlan {
     /// The rule-based complexity scored beside the plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub complexity: Option<StoredComplexity>,
+    /// The cheaper profile the attempt ran on because its spend budget
+    /// capped the routed model (I-040); absent when it was not routed down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routed: Option<StoredRoute>,
+}
+
+/// Why an attempt ran on a cheaper profile than the one it was routed to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredRoute {
+    /// The profile the attempt ran on.
+    pub profile: String,
+    /// The profile it was routed to before its budget was counted.
+    pub from: String,
+    /// What the budget had left and the token cap it buys on each model.
+    pub reason: String,
 }
 
 /// A task's complexity as a record keeps it, already formatted.
@@ -253,6 +269,7 @@ pub(crate) mod tests {
                 tier: "fast".into(),
                 factors: vec!["files 2 (+0.06)".into()],
             }),
+            routed: None,
         }
     }
 
@@ -267,6 +284,24 @@ pub(crate) mod tests {
         // predates the field.
         let bare = serde_json::to_value(TaskRecord::new(task())).unwrap();
         assert!(bare.get("plan").is_none(), "{bare}");
+    }
+
+    #[test]
+    fn a_record_keeps_its_cost_route_and_one_not_routed_down_writes_no_route_field() {
+        let mut record = TaskRecord::new(task());
+        record.plan = Some(plan());
+        let unrouted = serde_json::to_value(&record).unwrap();
+        assert!(unrouted["plan"].get("routed").is_none(), "{unrouted}");
+
+        let mut routed = plan();
+        routed.routed = Some(StoredRoute {
+            profile: "fast".into(),
+            from: "powerful".into(),
+            reason: "$0.2500 left: 25000 tokens on powerful-model, 200000 on fast-model".into(),
+        });
+        record.plan = Some(routed.clone());
+        let decoded = TaskRecord::decode(&record.encode().unwrap()).unwrap();
+        assert_eq!(decoded.plan, Some(routed));
     }
 
     #[test]

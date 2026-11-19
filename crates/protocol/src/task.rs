@@ -432,6 +432,7 @@ mod tests {
             reasons: vec!["one writable target".into()],
             unresolved: Vec::new(),
             complexity: None,
+            routed: None,
         };
         assert_eq!(
             single.line(),
@@ -451,6 +452,11 @@ mod tests {
                 tier: "balanced".into(),
                 factors: vec!["files 3 (+0.09)".into(), "coupling 1 (+0.03)".into()],
             }),
+            routed: Some(TaskRoute {
+                profile: "fast".into(),
+                from: "powerful".into(),
+                reason: "$0.2500 left: 25000 tokens on powerful-model, 200000 on fast-model".into(),
+            }),
         };
         assert_eq!(
             split.line(),
@@ -463,6 +469,7 @@ mod tests {
         assert!(value.get("plan").is_none(), "{value}");
         let unscored = serde_json::to_value(&single).unwrap();
         assert!(unscored.get("complexity").is_none(), "{unscored}");
+        assert!(unscored.get("routed").is_none(), "{unscored}");
         let planned = TaskSummary {
             plan: Some(split),
             ..without
@@ -471,9 +478,24 @@ mod tests {
         assert_eq!(value["plan"]["mode"], "small-multi-agent");
         assert_eq!(value["plan"]["steps"][1][0], "src/c.rs");
         assert_eq!(value["plan"]["complexity"]["tier"], "balanced");
+        assert_eq!(value["plan"]["routed"]["from"], "powerful");
         assert_eq!(
             serde_json::from_value::<TaskSummary>(value).unwrap(),
             planned
+        );
+    }
+
+    #[test]
+    fn a_route_reads_as_its_profile_the_one_it_left_and_why() {
+        let route = TaskRoute {
+            profile: "fast".into(),
+            from: "powerful".into(),
+            reason: "$0.2500 left: 25000 tokens on powerful-model, 200000 on fast-model".into(),
+        };
+        assert_eq!(
+            route.line(),
+            "fast, down from powerful: $0.2500 left: 25000 tokens on powerful-model, 200000 on \
+             fast-model"
         );
     }
 
@@ -698,6 +720,30 @@ pub struct TaskPlan {
     /// from daemons that do not score.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub complexity: Option<TaskComplexity>,
+    /// The cheaper profile the latest attempt ran on because its spend
+    /// budget capped the routed model; absent when it was not routed down,
+    /// and from daemons that do not route by cost.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routed: Option<TaskRoute>,
+}
+
+/// Why an attempt ran on a cheaper profile: the system's decision from
+/// prices and budgets, no model output.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskRoute {
+    /// The profile the attempt ran on.
+    pub profile: String,
+    /// The profile it was routed to before its budget was counted.
+    pub from: String,
+    /// What the budget had left and the token cap it buys on each model.
+    pub reason: String,
+}
+
+impl TaskRoute {
+    /// How every client shows the route: `fast, down from powerful: …`.
+    pub fn line(&self) -> String {
+        format!("{}, down from {}: {}", self.profile, self.from, self.reason)
+    }
 }
 
 /// A task's rule-based complexity: no model output.
