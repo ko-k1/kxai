@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-037
-- **Status**: proposed
+- **Status**: approved (by the user 2026-11-19: "approve")
 - **Outcome**: a rollback (a chat `/undo`, a workspace rollback) stopped by a crash, a kill, or a power loss no longer keeps `kotelid` from starting; at the next start the daemon undoes it from its manifest, so the project is exactly as before the rollback, and logs what it restored. Today the leftover transaction directory stops startup until someone recovers the files by hand.
 - **Why now**: the first pre-release Initiative ([release scope](gaps.md#release-scope)). No in-scope Design or Not Yet Documented row is actionable (skipped candidates below), so the work comes from the in-scope Partial rows, and this one is integrity and availability with an accepted design: [recovering an interrupted commit](../docs/core/repository-model.md#recovering-an-interrupted-commit-design) (I-013, option A) covers "a commit or rollback" and was built for commits only. The code is ready for it: `TransactionOperation` has only `Commit` (`crates/infrastructure/src/repository/filesystem/recovery.rs`), and `rollback` (`implementation.rs`) already backs up each affected path to `backup-<n>` before installing, as a commit does.
 - **Source gaps**: [Authority protocol (AO4)](gaps.md#adaptive-orchestration) (Partial), its "recovering an interrupted rollback", kept in pre-release scope. Owning pages: [repository model](../docs/core/repository-model.md#recommended-shape-option-a); also stated in the [security model](../docs/core/security-model.md) and the [chat agent](../docs/agents/conversational-agent.md) limits.
@@ -40,7 +40,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | Fault-injection tests stop a rollback at each step; `recover_interrupted` leaves the project byte-equal to before the rollback (to after once `done` exists), a second run is a no-op, a file edited after the crash or a missing backup makes it refuse unchanged naming the path, and a commit manifest still recovers as before; each guard seen failing first; docs and the AO4 row updated; gate passes. | to create | pending |
+| S1 | Fault-injection tests stop a rollback at each step; `recover_interrupted` leaves the project byte-equal to before the rollback (to after once `done` exists), a second run is a no-op, a file edited after the crash or a missing backup makes it refuse unchanged naming the path, and a commit manifest still recovers as before; each guard seen failing first; docs and the AO4 row updated; gate passes. | T-171 | in_progress |
 | S2 | On a scratch daemon, `kotelid` killed during a chat `/undo` install restarts, logs the undone rollback with its restored paths, the files are as before the undo, and `/undo` then succeeds. | to create | pending |
 
 ## Last closed

@@ -18,7 +18,12 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-037 Recover an interrupted rollback at daemon start
+
+#### T-171: I-037 S1 — an interrupted rollback is undone at daemon start
+- **Status**: in_progress | **Priority**: high | **Area**: infrastructure (repository), docs
+- **Desc**: a filesystem `rollback` writes the versioned manifest with operation `rollback` before its first install and the `done` marker after its last; `recover_interrupted` undoes an unfinished rollback per file from it, refusing unchanged what it cannot prove; commit recovery unchanged.
+- **Acceptance**: fault-injection tests stop a rollback at each step and recovery leaves the project byte-equal to before it (after it once `done` exists); a second run is a no-op; an edited file or a missing backup refuses unchanged naming the path; each guard seen failing first; repository-model, security-model, chat-agent text and the AO4 row updated; gate passes.
 
 ## Backlog
 
