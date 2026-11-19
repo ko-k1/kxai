@@ -135,6 +135,7 @@ impl DaemonHandle {
                 model: "offline".into(),
                 context_window,
                 tool_permissions: koteli_shared::task::ToolPermissions::default(),
+                reasoning: None,
             },
         );
         handle.auto_compact = auto_compact;

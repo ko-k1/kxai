@@ -61,6 +61,8 @@ pub struct ChatConfig {
     /// [`ChatEvent::ContextWarning`]; clients compact on it.
     pub auto_compact_threshold: u8,
     pub system_prompt: String,
+    /// The thinking level every model call of the turn asks for (I-043).
+    pub reasoning_effort: Option<koteli_shared::reasoning::ReasoningEffort>,
 }
 
 impl Default for ChatConfig {
@@ -78,6 +80,7 @@ Use only the tools exposed in the current session, and do not claim capabilities
 Always explain what you are doing. \
 When you use a tool, wait for its result before responding to the user."
                 .into(),
+            reasoning_effort: None,
         }
     }
 }
@@ -429,6 +432,7 @@ impl ConversationalAgent {
     ) -> Self {
         let system_prompt = Some(config.system_prompt.clone());
         let context_window = config.context_window;
+        let reasoning_effort = config.reasoning_effort;
         Self {
             backend,
             tool_runtime,
@@ -437,6 +441,9 @@ impl ConversationalAgent {
                 request_context: LlmRequestContext {
                     purpose: "chat".into(),
                     context_window,
+                    // WHY here: the tool loop reuses this context for every
+                    // call of the turn, continuations included.
+                    reasoning_effort,
                     ..LlmRequestContext::default()
                 },
                 ..Conversation::new(system_prompt)

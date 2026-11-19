@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use koteli_shared::reasoning::ReasoningEffort;
 use koteli_shared::task::ToolPermissions;
 
 /// Public agent-profile entry returned by the daemon.
@@ -23,6 +24,14 @@ pub struct AgentProfileEntry {
     #[serde(default)]
     pub context_window: Option<u64>,
     pub tool_permissions: ToolPermissions,
+    /// Thinking levels the profile's model accepts beyond `off`.
+    ///
+    /// WHY an `Option`: a daemon that honors `ChatAgentStartParams::
+    /// model_profile` and `reasoning_effort` always sends it, an empty list
+    /// included; one from before I-043 never does. `None` is how a client
+    /// knows not to offer a model or level choice the daemon would ignore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<Vec<ReasoningEffort>>,
 }
 
 #[cfg(test)]
@@ -55,5 +64,36 @@ mod tests {
         assert!(!serialized.contains("temperature"));
         assert!(!serialized.contains("private prompt"));
         assert!(!serialized.contains("prompt"));
+    }
+
+    #[test]
+    fn reasoning_tells_an_override_capable_daemon_from_an_older_one() {
+        let base = serde_json::json!({
+            "name": "fast",
+            "description": "fast",
+            "provider": "openai",
+            "model": "small",
+            "tool_permissions": { "read": true, "write": false, "execute": false }
+        });
+        let older: AgentProfileEntry = serde_json::from_value(base.clone()).unwrap();
+        assert_eq!(older.reasoning, None);
+
+        let mut none_declared = base.clone();
+        none_declared["reasoning"] = serde_json::json!([]);
+        let none_declared: AgentProfileEntry = serde_json::from_value(none_declared).unwrap();
+        assert_eq!(none_declared.reasoning, Some(Vec::new()));
+        // An empty list still crosses the wire: it is the capability signal.
+        assert_eq!(
+            serde_json::to_value(&none_declared).unwrap()["reasoning"],
+            serde_json::json!([])
+        );
+
+        let mut declared = base;
+        declared["reasoning"] = serde_json::json!(["low", "high"]);
+        let declared: AgentProfileEntry = serde_json::from_value(declared).unwrap();
+        assert_eq!(
+            declared.reasoning,
+            Some(vec![ReasoningEffort::Low, ReasoningEffort::High])
+        );
     }
 }

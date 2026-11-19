@@ -201,6 +201,8 @@ pub(crate) async fn run_ask(
             retry: None,
             previous_manifest: None,
             profile: Some(request.profile.clone()),
+            model_profile: None,
+            reasoning_effort: None,
             system_prompt: None,
             allow_destructive: request.allow_destructive,
             interactive_input: false,

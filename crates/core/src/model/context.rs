@@ -34,6 +34,9 @@ pub fn prepare_conversation(
     if let Some(limit) = request.max_output_tokens {
         conversation.max_tokens = limit;
     }
+    if request.reasoning_effort.is_some() {
+        conversation.reasoning_effort = request.reasoning_effort;
+    }
 
     let manifest = build_manifest(&conversation, request);
     (conversation, manifest)
@@ -260,7 +263,28 @@ mod tests {
                 input_schema: serde_json::json!({"z": 1, "a": 2}),
                 is_destructive: false,
             }],
+            reasoning_effort: None,
         }
+    }
+
+    #[test]
+    fn the_request_reasoning_effort_reaches_the_provider_conversation() {
+        use koteli_shared::reasoning::ReasoningEffort;
+
+        let (unset, _) = prepare_conversation(
+            conversation(vec![ChatMessage::user("one")]),
+            &LlmRequestContext::default(),
+        );
+        let (high, _) = prepare_conversation(
+            conversation(vec![ChatMessage::user("one")]),
+            &LlmRequestContext {
+                reasoning_effort: Some(ReasoningEffort::High),
+                ..LlmRequestContext::default()
+            },
+        );
+
+        assert_eq!(unset.reasoning_effort, None);
+        assert_eq!(high.reasoning_effort, Some(ReasoningEffort::High));
     }
 
     #[test]

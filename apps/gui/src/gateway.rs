@@ -669,6 +669,8 @@ mod tests {
             retry: None,
             previous_manifest: None,
             profile: None,
+            model_profile: None,
+            reasoning_effort: None,
             system_prompt: None,
             allow_destructive: false,
             interactive_input: false,

@@ -435,6 +435,7 @@ pub(super) fn turn_config(
         context_window,
         auto_compact_threshold,
         system_prompt,
+        reasoning_effort: params.reasoning_effort,
         ..default
     }
 }
@@ -879,6 +880,106 @@ mod tests {
             ["earlier", "ok", "hello", "done"],
             "the guidance is never stored"
         );
+    }
+
+    /// Reads one file, then answers; records the thinking level of each call.
+    struct ReadsThenAnswersRecordingEffort(
+        std::sync::Mutex<Vec<Option<koteli_shared::reasoning::ReasoningEffort>>>,
+    );
+
+    #[async_trait]
+    impl koteli_core::model::SamplingBackend for ReadsThenAnswersRecordingEffort {
+        async fn think(
+            &self,
+            conversation: koteli_core::model::Conversation,
+        ) -> Result<koteli_core::model::Response, koteli_shared::error::LLMError> {
+            let mut calls = self.0.lock().unwrap();
+            calls.push(conversation.reasoning_effort);
+            let first = calls.len() == 1;
+            Ok(koteli_core::model::Response {
+                content: if first { String::new() } else { "done".into() },
+                reasoning: String::new(),
+                reasoning_signature: None,
+                provider_state: None,
+                token_usage: 0,
+                usage: Default::default(),
+                tool_calls: if first {
+                    vec![ToolCall {
+                        id: "call-1".into(),
+                        name: "read_file".into(),
+                        args: serde_json::json!({ "path": "notes.txt" }),
+                    }]
+                } else {
+                    Vec::new()
+                },
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn every_model_call_of_a_turn_carries_its_reasoning_effort() {
+        use koteli_shared::reasoning::ReasoningEffort;
+
+        for (effort, label) in [(Some(ReasoningEffort::High), "high"), (None, "unset")] {
+            let root = tempfile::tempdir().unwrap();
+            std::fs::write(root.path().join("notes.txt"), "hello").unwrap();
+            let session = session();
+            let pending: PendingConfirmations = Arc::new(Mutex::new(HashMap::new()));
+            let model = Arc::new(ReadsThenAnswersRecordingEffort(std::sync::Mutex::new(
+                Vec::new(),
+            )));
+            let tools = per_agent_runtime_with_shell(
+                &root.path().to_string_lossy(),
+                ToolPermissions {
+                    read: true,
+                    write: false,
+                    bash: false,
+                    web: false,
+                },
+                koteli_infrastructure::process::AgentShellMode::Disabled,
+                None,
+                ChatWorkspaceStore::WorkingTreeOnly,
+                None,
+                None,
+            )
+            .unwrap();
+            let params = ChatAgentStartParams {
+                conversation_id: "conversation-1".into(),
+                root: ".".into(),
+                history: Vec::new(),
+                messages: Vec::new(),
+                retry: None,
+                previous_manifest: None,
+                profile: None,
+                model_profile: None,
+                reasoning_effort: effort,
+                system_prompt: None,
+                allow_destructive: false,
+                interactive_input: false,
+            };
+            // WHY guidance: the guided backend wraps the model, and the level
+            // must pass through it too.
+            let prepared = PreparedAgentTurn::new(
+                model.clone(),
+                tools,
+                turn_config(&params, None, None, 80),
+                TurnHistory {
+                    messages: Vec::new(),
+                    conversation_id: "conversation-1".into(),
+                    previous_manifest: None,
+                },
+                AgentTurnInput::Fresh(vec![ChatMessage::user("read notes")]),
+                Some(ChatMessage::untrusted_user(
+                    "Be brief.",
+                    crate::project_instructions::INSTRUCTIONS_SOURCE,
+                )),
+            );
+
+            run_turn(prepared, session, pending, CONFIRMATION_TIMEOUT).await;
+
+            let calls = model.0.lock().unwrap().clone();
+            assert_eq!(calls, vec![effort, effort], "{label}: one per call");
+        }
     }
 
     #[tokio::test]

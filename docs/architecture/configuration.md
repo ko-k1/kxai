@@ -444,6 +444,15 @@ gets the most. A task its risk profile routed, a resumed attempt, and a
 profile earlier in the task's `escalate` chain are never routed down this
 way ([routing by cost](../operations/model-router.md#routing-by-cost-design)).
 
+A profile may set `reasoning = ["low", "medium", "high"]`: the thinking
+levels its model accepts. A chat turn may then answer on that profile's model
+at one of those levels, or `off`, which every profile accepts
+([choosing the model and thinking level](../agents/conversational-agent.md#choosing-the-model-and-thinking-level)).
+Levels are listed lowest first whatever their order in the file; `off` and
+repeats are dropped, and a name outside `low`, `medium`, and `high` is
+dropped with a warning. `get_agent_profiles` reports the list on each
+profile, empty when none is declared.
+
 ### `tui.toml`
 
 `~/.koteli/tui.toml` holds the TUI's own settings, edited from

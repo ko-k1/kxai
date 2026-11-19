@@ -233,6 +233,10 @@ pub struct LlmRequestContext {
     /// first call of a user-initiated turn.
     #[serde(default)]
     pub automatic_continuation: bool,
+    /// The thinking level the provider adapter sends; `None` or `Off` sends
+    /// no reasoning setting (I-043).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<koteli_shared::reasoning::ReasoningEffort>,
 }
 
 /// Structured failure returned by a core chat backend.
@@ -371,6 +375,9 @@ pub struct Conversation {
     pub max_tokens: u64,
     /// Tool definitions available to the model.
     pub tools: Vec<ToolDef>,
+    /// The thinking level the adapter sends; `None` or `Off` sends none
+    /// (I-043). Set from [`LlmRequestContext::reasoning_effort`].
+    pub reasoning_effort: Option<koteli_shared::reasoning::ReasoningEffort>,
 }
 
 impl Conversation {
@@ -381,6 +388,7 @@ impl Conversation {
             messages,
             max_tokens,
             tools: Vec::new(),
+            reasoning_effort: None,
         }
     }
 }

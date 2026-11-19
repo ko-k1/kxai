@@ -362,6 +362,8 @@ impl Thread {
                 retry,
                 previous_manifest: self.previous_manifest.clone(),
                 profile: self.profile.clone(),
+                model_profile: None,
+                reasoning_effort: None,
                 system_prompt: None,
                 allow_destructive: false,
                 interactive_input: false,
@@ -1996,6 +1998,7 @@ mod tests {
             model: "mock".into(),
             context_window: None,
             tool_permissions: koteli_shared::task::ToolPermissions::default(),
+            reasoning: None,
         }
     }
 

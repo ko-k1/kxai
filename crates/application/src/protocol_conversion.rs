@@ -467,6 +467,9 @@ fn request_context_to_core(context: wire::LlmRequestContext) -> LlmRequestContex
         previous_manifest: context.previous_manifest,
         max_output_tokens: context.max_output_tokens,
         automatic_continuation: context.automatic_continuation,
+        // WHY none: a plain completion has no thinking level on the wire; only
+        // a daemon agent turn picks one, through its `ChatConfig` (I-043).
+        reasoning_effort: None,
     }
 }
 
@@ -655,6 +658,7 @@ mod tests {
                 previous_manifest: None,
                 max_output_tokens: Some(2_000),
                 automatic_continuation: false,
+                reasoning_effort: None,
             },
         };
 

@@ -7,6 +7,7 @@
 
 use koteli_shared::context::{ContextManifest, LlmCallTelemetry};
 use koteli_shared::id::TaskId;
+pub use koteli_shared::reasoning::ReasoningEffort;
 use serde::{Deserialize, Serialize};
 
 use crate::chat::{ChatFailure, ChatMessage, ChatRetryStatus};
@@ -178,6 +179,20 @@ pub struct ChatAgentStartParams {
     /// Named agent profile, or the configured default when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// Profile whose model answers the turn instead of `profile`'s: its
+    /// provider, model, key, and context window. Tools and prompt stay
+    /// `profile`'s, so choosing a model never widens what a turn may do.
+    ///
+    /// WHY a profile name and not a model id: keys and endpoints stay in the
+    /// daemon's configuration and never cross the wire (I-043). A daemon that
+    /// reports `AgentProfileEntry::reasoning` honors it; an older one ignores
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_profile: Option<String>,
+    /// Thinking level for the turn's model calls; it must be `off` or one
+    /// the answering profile declares.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<ReasoningEffort>,
     /// System prompt override.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_prompt: Option<String>,
@@ -435,6 +450,8 @@ mod tests {
             retry: None,
             previous_manifest: None,
             profile: None,
+            model_profile: None,
+            reasoning_effort: None,
             system_prompt: None,
             allow_destructive: false,
             interactive_input: false,
@@ -448,6 +465,8 @@ mod tests {
             "retry",
             "previous_manifest",
             "profile",
+            "model_profile",
+            "reasoning_effort",
             "system_prompt",
         ] {
             assert!(json.get(absent).is_none(), "{absent} must be omitted");
@@ -457,6 +476,35 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "conversation_id": "c", "root": "." }))
                 .unwrap();
         assert!(decoded.history.is_empty() && decoded.retry.is_none());
+        assert!(decoded.model_profile.is_none() && decoded.reasoning_effort.is_none());
+    }
+
+    #[test]
+    fn start_params_carry_a_model_override_by_name() {
+        let decoded: ChatAgentStartParams = serde_json::from_value(serde_json::json!({
+            "conversation_id": "c",
+            "root": ".",
+            "profile": "build",
+            "model_profile": "powerful",
+            "reasoning_effort": "high",
+        }))
+        .unwrap();
+
+        assert_eq!(decoded.profile.as_deref(), Some("build"));
+        assert_eq!(decoded.model_profile.as_deref(), Some("powerful"));
+        assert_eq!(decoded.reasoning_effort, Some(ReasoningEffort::High));
+        let json = serde_json::to_value(&decoded).unwrap();
+        assert_eq!(json["model_profile"], "powerful");
+        assert_eq!(json["reasoning_effort"], "high");
+        // A level outside the scale is a decode error, never a silent default.
+        assert!(
+            serde_json::from_value::<ChatAgentStartParams>(serde_json::json!({
+                "conversation_id": "c",
+                "root": ".",
+                "reasoning_effort": "max",
+            }))
+            .is_err()
+        );
     }
 
     #[test]

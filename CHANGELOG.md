@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **A chat turn can answer on another profile's model at a chosen thinking level**:
+  `chat_agent.start` takes optional `model_profile` (a declared profile whose provider, model,
+  key, and context window answer, while tools and prompt stay the role profile's) and
+  `reasoning_effort` (`off`, `low`, `medium`, `high`). A profile declares the levels its model
+  accepts as `reasoning = [...]` in `~/.koteli/agents.toml`, and `get_agent_profiles` reports
+  them; an unknown profile or an undeclared level refuses the turn. Provider adapters do not send
+  the level yet, and no client offers the choice yet (I-043;
+  [choosing the model and thinking level](docs/agents/conversational-agent.md#choosing-the-model-and-thinking-level)).
 - **Delegated tasks export as OpenTelemetry traces**: with `[telemetry] otlp_endpoint` in
   `~/.koteli/koteli.toml` (or `OTEL_EXPORTER_OTLP_ENDPOINT` in the daemon's environment) set to
   an OTLP/HTTP endpoint such as `http://127.0.0.1:4318`, `kotelid` posts each chat turn's work

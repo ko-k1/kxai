@@ -5,6 +5,7 @@ use koteli_shared::event::{FileChange, ReadDependency};
 use koteli_shared::id::AgentId;
 use koteli_shared::id::TaskId;
 use koteli_shared::message::Message;
+use koteli_shared::reasoning::ReasoningEffort;
 use koteli_shared::task::{Task, ToolPermissions};
 use serde::{Deserialize, Serialize};
 use std::error::Error;
@@ -43,6 +44,10 @@ pub struct AgentProfile {
     /// may cost across their attempts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget_usd: Option<f64>,
+    /// Thinking levels this profile's model accepts, beyond `off`; a chat turn
+    /// may ask only for one of these (I-043).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasoning: Vec<ReasoningEffort>,
 }
 
 impl std::fmt::Debug for AgentProfile {
@@ -62,6 +67,7 @@ impl std::fmt::Debug for AgentProfile {
             .field("fallback", &self.fallback)
             .field("escalate", &self.escalate)
             .field("budget_usd", &self.budget_usd)
+            .field("reasoning", &self.reasoning)
             .finish()
     }
 }
@@ -294,6 +300,7 @@ mod tests {
             fallback: Vec::new(),
             escalate: None,
             budget_usd: None,
+            reasoning: Vec::new(),
         };
 
         let formatted = format!("{profile:?}");

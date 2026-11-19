@@ -27,6 +27,7 @@ impl SamplingChatBackend {
                 messages: messages.to_vec(),
                 max_tokens: 0,
                 tools: tool_defs.to_vec(),
+                reasoning_effort: None,
             },
             request_context,
         )

@@ -466,7 +466,11 @@ impl ChatService {
     ) -> Result<ChatSessionStartResult, ChatSessionError> {
         let resolved = self
             .behaviors
-            .resolve_chat_backend(params.profile.as_deref())
+            .resolve_chat_backend_for(
+                params.profile.as_deref(),
+                params.model_profile.as_deref(),
+                params.reasoning_effort,
+            )
             .await
             .map_err(|error| {
                 ChatSessionError::Provider(koteli_protocol::ChatFailure::invalid(error.to_string()))
@@ -1070,6 +1074,8 @@ mod tests {
             retry: None,
             previous_manifest: None,
             profile: None,
+            model_profile: None,
+            reasoning_effort: None,
             system_prompt: None,
             allow_destructive: false,
             interactive_input: false,

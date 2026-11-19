@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-11-14.
+Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-11-19.
 
 ## Current implementation
 
@@ -35,6 +35,31 @@ the turn in the daemon. A conversation runs one agent turn at a time, and a
 client whose connection drops re-attaches from the last update it received
 rather than treating the turn as failed. See
 [ADR-0005](../adr/0005-daemon-owned-agent-loop.md).
+
+## Choosing the model and thinking level
+
+`chat_agent.start` names the turn's agent role as `profile`, and may name
+two more things (I-043):
+
+- `model_profile`: another declared profile whose model answers the turn.
+  The daemon takes its provider, model, key, endpoint, and context window,
+  and keeps the role profile's prompt and tool permissions, so choosing a
+  model never widens what a turn may do. Keys and endpoints stay in the
+  daemon's configuration; only the profile's name crosses the wire. An
+  unknown name refuses the turn (`agent profile "x" is not configured`).
+- `reasoning_effort`: `off`, `low`, `medium`, or `high`, carried on every
+  model call of the turn, continuations included. `off`, or no value, asks
+  for nothing. Any other level must be in the answering profile's
+  `reasoning` list in `agents.toml`
+  ([configuration](../architecture/configuration.md#agentstoml-and-prompts));
+  otherwise the turn is refused, naming the profile, the level, and the key
+  to add.
+
+`get_agent_profiles` reports each profile's `reasoning` list, empty when
+none is declared. A daemon from before I-043 sends no `reasoning` field and
+ignores both start fields, so a client offers the choice only when the field
+is present. The provider adapters do not send the level yet (I-043 S2), and
+no client offers the choice yet (S3).
 
 ## Project instructions
 
