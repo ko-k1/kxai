@@ -29,7 +29,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **First Vertical Slice**: S1: the design section names the rule that picks a cheaper model, the case today's code refuses that it would run, and the acceptance S2 must show.
 - **Dependencies**: none beyond the current code.
 - **Verification**: S1: code citations, check_docs and the link check; S2: a test seen failing first, a budgeted task refused before and routed down after (commands and output), focused tests, the full gate; S3: the live run's commands and output verbatim.
-- **Feedback checkpoint**: after S1 (the design needs acceptance), and after S3.
+- **Feedback checkpoint**: after S1 (the design needs acceptance), and after S3. S1: the user accepted the design (candidates A, trigger 1) and approved `plan.routed` as an optional persisted and wire field (R1), 2026-11-19.
 - **Exit criteria**: S1 to S3 done; a budgeted task that today fails `failed (budget)` with a cheaper model declared runs on it instead, seen live; feedback recorded.
 - **Deferred**: the rest of the Model Router rows' deferred parts; the other Stretch items (asking a human mid-task, OpenTelemetry, transitive impact), ranked next.
 - **Skipped candidates**:
@@ -41,7 +41,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The [model router](../docs/operations/model-router.md) page has a design section with code citations, the usage evidence, options, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it; `check_docs.py` and the link check pass. | T-178 | in_progress |
+| S1 | The [model router](../docs/operations/model-router.md) page has a design section with code citations, the usage evidence, options, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it; `check_docs.py` and the link check pass. | T-178 | done |
 | S2 | The accepted recommendation is built: a test seen failing first; a budgeted task that was refused is routed to the cheaper declared model, shown in `task status` and the daemon log; docs, the Model Router rows, and `CHANGELOG.md` updated; gate passes. | to create | pending |
 | S3 | A live delegated task through the stub-model check takes the cost route, commands and output recorded in the model-router page. | to create | pending |
 

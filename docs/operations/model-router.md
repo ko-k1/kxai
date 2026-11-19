@@ -308,7 +308,7 @@ retry.
 
 ## Routing by cost (design)
 
-**Design, I-040 S1 (2026-11-19).** How a delegated task could run on a
+**Design, I-040 S1 (2026-11-19); accepted** by the user (candidates A, trigger 1, shown as R1), to be built by S2. How a delegated task could run on a
 cheaper declared model when its spend budget cannot pay for the one it was
 routed to, the "cheap models first" of the [design principle](#design-principle).
 The choice stays deterministic: prices, budgets, and declared profiles
