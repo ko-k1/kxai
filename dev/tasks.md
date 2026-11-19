@@ -22,11 +22,26 @@ None.
 
 ## Backlog
 
-None.
+Next, in the user's order after I-043 ("other opens are next", 2026-11-20).
+
+#### T-190: `Ctrl+R` history search shows its matches, as Claude Code does
+- **Status**: ⏳ pending | **Priority**: medium | **Area**: tui
+- **Desc**: the composer's `Ctrl+R` (#373) shows only the current match in the input and the query in its title. Show a preview of the matching sent messages (the match highlighted, older ones listed) while searching, as Claude Code's history search does; feedback on I-043.
+- **Acceptance**: reducer and view tests seen failing first; a pty run of the real TUI showing the preview; docs and `CHANGELOG.md`; the gate passes.
+
+#### T-191: check the thinking levels against real providers
+- **Status**: ⏳ pending | **Priority**: medium | **Area**: infrastructure, live check
+- **Desc**: the request shapes of #370 follow each provider's documentation but no live call has checked them. Add `#[ignore]` tests that send one capped request per provider at `low` with the user's `~/.koteli` profiles, refusing at once without a key.
+- **Acceptance**: the user approves the spend first; each provider's answer recorded in the [conversational agent](../docs/agents/conversational-agent.md#choosing-the-model-and-thinking-level) page, or the shape fixed with a regression test.
+
+#### T-192: find why `orchestration_benchmark` sometimes fails its signals
+- **Status**: ⏳ pending | **Priority**: medium | **Area**: application (tests)
+- **Desc**: `koteli-application`'s `orchestration_benchmark` failed in the gate on the "high-risk, defect on every attempt" scenario's `no_progress_stops` signal (T-185, and again in #373's gate) and passed on rerun; cause UNVERIFIED.
+- **Acceptance**: the cause found with [debug-issue](../.agents/skills/debug-issue/SKILL.md), a fix, and repeated runs passing.
 
 ## Completed
 
-### I-043 Per-chat model and thinking level (open)
+### I-043 Per-chat model and thinking level (closed 2026-11-20)
 
 #### T-189: I-043 S3 — `/models` picker in the TUI
 - **Status**: ✅ done | **Priority**: medium | **Area**: tui, docs
