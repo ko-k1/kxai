@@ -458,3 +458,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-19 | task | I-039 S2: journal lookups read only segments since creation, on spawn_blocking (1.242 s -> 148 ms at 250 MiB); first FIFO-based test flaked from mkfifo's fork holding other tests' flock, replaced by a large-segment test | used: plan-change, select-work, verify-change | helped: - | misled: - | changed: -
 - 2026-11-19 | task | I-039 S3: user deferred S6, staged retry work, audit retention and denial cap, Podman; recorded in release scope | used: select-work, update-docs | helped: - | misled: - | changed: -
 - 2026-11-19 | task | closed I-039 on exit criteria, no feedback | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-19 | task | proposed I-040 (routing by cost), the first Stretch item, since every in-scope row's remaining parts are deferred | used: select-work | helped: - | misled: - | changed: -
