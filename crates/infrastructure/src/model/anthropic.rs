@@ -97,12 +97,22 @@ impl AnthropicBackend {
         } else {
             self.max_tokens
         };
+        let effort = super::requested_effort(conversation.reasoning_effort);
         AnthropicRequest {
             model: self.model.clone(),
             max_tokens,
             messages: convert_messages(&conversation.messages),
             system: conversation.system_prompt,
-            temperature: self.temperature,
+            // WHY dropped with a level: the API refuses non-default sampling
+            // while the model thinks.
+            temperature: self.temperature.filter(|_| effort.is_none()),
+            // WHY adaptive thinking with `output_config.effort`, not a token
+            // budget: current models refuse `budget_tokens` with a 400, and
+            // some run without thinking unless it is turned on explicitly.
+            thinking: effort.map(|_| AnthropicThinking { r#type: "adaptive" }),
+            output_config: effort.map(|level| AnthropicOutputConfig {
+                effort: level.as_str(),
+            }),
             tools: (!conversation.tools.is_empty()).then(|| {
                 conversation
                     .tools
@@ -129,9 +139,23 @@ struct AnthropicRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<AnthropicThinking>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_config: Option<AnthropicOutputConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     tools: Option<Vec<AnthropicToolDef>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     stream: bool,
+}
+
+#[derive(Serialize)]
+struct AnthropicThinking {
+    r#type: &'static str,
+}
+
+#[derive(Serialize)]
+struct AnthropicOutputConfig {
+    effort: &'static str,
 }
 
 #[derive(Serialize)]
@@ -783,6 +807,49 @@ mod usage_tests {
         assert_eq!(usage.cache_write_tokens, Some(5));
         assert_eq!(usage.cached_input_tokens, Some(7));
         assert_eq!(usage.total_tokens, Some(19));
+    }
+
+    #[test]
+    fn a_reasoning_level_turns_on_adaptive_thinking_at_that_effort() {
+        use koteli_shared::reasoning::ReasoningEffort;
+
+        let backend = AnthropicBackend::new(AnthropicConfig {
+            base_url: "http://localhost".into(),
+            api_key: "test".into(),
+            model: "claude-opus-5-5".into(),
+            max_tokens: 4000,
+            temperature: Some(0.7),
+        })
+        .unwrap();
+        let body = |effort| {
+            let mut conversation = Conversation::new(None, Vec::new(), 0);
+            conversation.reasoning_effort = effort;
+            serde_json::to_value(backend.request(conversation, false)).unwrap()
+        };
+
+        for (level, name) in [
+            (ReasoningEffort::Low, "low"),
+            (ReasoningEffort::Medium, "medium"),
+            (ReasoningEffort::High, "high"),
+        ] {
+            let sent = body(Some(level));
+            assert_eq!(sent["thinking"], serde_json::json!({ "type": "adaptive" }));
+            assert_eq!(sent["output_config"], serde_json::json!({ "effort": name }));
+            assert!(
+                sent.get("temperature").is_none(),
+                "sampling is refused while thinking: {sent}"
+            );
+            assert!(
+                sent.get("budget_tokens").is_none()
+                    && sent["thinking"].get("budget_tokens").is_none()
+            );
+        }
+        for effort in [None, Some(ReasoningEffort::Off)] {
+            let sent = body(effort);
+            assert!(sent.get("thinking").is_none(), "{effort:?}: {sent}");
+            assert!(sent.get("output_config").is_none(), "{effort:?}: {sent}");
+            assert_eq!(sent["temperature"], 0.7, "{effort:?}");
+        }
     }
 
     #[test]
