@@ -133,7 +133,6 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/status", "Show agent, model, project, and session"),
     slash_command("/preferences", "Configure rendering and status-bar metrics"),
     slash_command("/statusbar", "Compatibility alias for /preferences"),
-    slash_command("/model", "Show project info"),
     slash_command("/models", "Choose the model and thinking level"),
     slash_command("/theme", "List, select, or create a color theme"),
     slash_command("/session", "Open session picker"),
@@ -150,7 +149,8 @@ pub const SLASH_ALIASES: &[(&str, &str)] = &[
     ("/resume", "/session"),
     ("/continue", "/session"),
     ("/history", "/session"),
-    ("/project", "/model"),
+    ("/project", "/status"),
+    ("/model", "/models"),
     ("/settings", "/preferences"),
     ("/config", "/preferences"),
     ("/usage", "/cost"),
@@ -937,7 +937,8 @@ mod tests {
             ("/resume", "/session"),
             ("/continue", "/session"),
             ("/history", "/session"),
-            ("/project", "/model"),
+            ("/project", "/status"),
+            ("/model", "/models"),
             ("/settings", "/preferences"),
             ("/config", "/preferences"),
             ("/usage", "/cost"),
@@ -966,6 +967,20 @@ mod tests {
                 "{alias} shadows a listed command"
             );
         }
+    }
+
+    #[test]
+    fn model_is_no_command_of_its_own() {
+        // WHY: `/model` once only printed the project directory, which
+        // `/status` shows; typed in full it now opens the `/models` pane.
+        assert!(
+            !SLASH_COMMANDS
+                .iter()
+                .any(|command| command.name == "/model")
+        );
+        assert_eq!(resolve_slash_alias("/model"), "/models");
+        assert_eq!(resolve_slash_alias("/project"), "/status");
+        assert_eq!(slash_command_to_run("/mod", 0), "/models");
     }
 
     #[test]

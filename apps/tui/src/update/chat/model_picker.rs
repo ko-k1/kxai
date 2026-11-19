@@ -129,7 +129,7 @@ mod tests {
             .unwrap()
             .session_id = Some(session_id);
 
-        for command in ["/models", "/effort", "/variants"] {
+        for command in ["/models", "/model", "/effort", "/variants"] {
             assert!(!handle_slash_command(&mut app, command));
             assert!(
                 app.chat_model().unwrap().model_picker.is_some(),

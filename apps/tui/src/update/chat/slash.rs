@@ -323,11 +323,6 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
             chat.clear_input();
             false
         }
-        "/model" => {
-            chat.notify_info(format!("Project: {current_dir}"));
-            chat.clear_input();
-            false
-        }
         "/agent" => {
             chat.show_agent_picker = true;
             chat.show_session_picker = false;
@@ -1236,7 +1231,9 @@ mod tests {
             "{shown:?}"
         );
         assert!(
-            shown.iter().any(|text| text.starts_with("Project: ")),
+            shown
+                .iter()
+                .any(|text| text.starts_with("Agent: ") && text.contains("\nProject: ")),
             "{shown:?}"
         );
         assert!(
