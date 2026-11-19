@@ -26,6 +26,16 @@ None.
 
 ## Completed
 
+### I-037 Recover an interrupted rollback at daemon start (active)
+
+#### T-171: I-037 S1 — an interrupted rollback is undone at daemon start
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (repository), application (bootstrap log), docs
+- **Desc**: a filesystem `rollback` writes the version-1 manifest with operation `rollback` and its `snapshot` (no `proposal`; a commit's manifest is byte-equal to before) before staging, crash points at each step, and a synced `done` marker after its last install; `recover_interrupted` undoes an unfinished rollback per file with the commit's undo (the current tree as the "old" side) or keeps a finished one (`RollbackUndone`, `RollbackFinished`, logged by `kotelid` at `warn` with the snapshot and restored paths). A rollback that finds a directory, or a path that is not a regular file, where it restores or deletes writes no manifest and stays refused.
+- **Acceptance passed** (2026-11-19):
+  - Fault-injection tests stop a rollback at `manifest`, `staged`, `backup-0`, `backup-1`, `install-0`, `install-1`, and `installed`: recovery leaves the project byte-equal to before the rollback, a second run is a no-op, and a plain open works again; stopped at `done`, the rollback's result stays. A file edited after the stop, or a missing backup, refuses with nothing changed; a rollback replacing a directory still refuses with `InterruptedTransaction`; the rollback manifest's JSON is pinned and the commit manifest's pinned JSON is unchanged.
+  - Seen failing against five deliberately broken implementations: no manifest written (3 tests), a rollback's `done` ignored, an empty `proposal` serialized, a deletion's backup not named, a manifest for a replaced directory (1 test each).
+  - `cargo test -p koteli-infrastructure --lib repository::filesystem`: 46 passed. Full gate: 12 steps passed. UNVERIFIED until S2: a real `kotelid` stopped during a chat undo.
+
 ### I-036 A commit conflict is resolved by the system, not retried from scratch (closed 2026-11-19 on its exit criteria; no feedback)
 
 #### T-170: I-036 S3 — a change whose written file moved on elsewhere is merged, checked again, and committed

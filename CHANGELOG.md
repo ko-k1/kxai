@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **An interrupted rollback no longer keeps `kotelid` from starting**: a rollback (a chat undo, a
+  workspace rollback) now writes the transaction manifest commits already write, and a `done`
+  marker once every file is installed. When a crash, kill, or power loss stops one, the next
+  `kotelid` start puts the project back as it was before the rollback and logs the snapshot and
+  each restored path; a finished one keeps its result. Before, the leftover transaction directory
+  stopped startup until someone recovered it by hand. A rollback that finds a directory where its
+  snapshot has a file writes no manifest and is still refused
+  ([recovery](docs/core/repository-model.md#snapshot-and-rollback)).
 - **A task's change is merged onto a file that moved on meanwhile**: when a chat turn's commit or
   undo, or an edit outside the daemon, changed a file a running task had also changed, in other
   lines, the workflow now merges the two by line, validates the merged files again, and commits
