@@ -95,13 +95,58 @@ posting OTLP JSON to `<endpoint>/v1/traces`; without one, no exporter runs.
 Not built: OpenTelemetry metrics or logs, traces across hosts, and a viewer
 of koteli's own; the in-process daemon of `koteli-cli chat` exports nothing.
 
+### Live check (2026-11-19)
+
+I-042 S3 ran one delegated task through the
+[live delegation check](../../.agents/skills/live-check-delegation/SKILL.md)
+(a scratch `kotelid` with its own `HOME`, ports 47110/47111, and the stub
+model) with `[telemetry] otlp_endpoint = "http://127.0.0.1:47120"`,
+exporting to a real OpenTelemetry Collector (`otelcol` 0.165.0, the
+release's SHA-256 checked) with an OTLP/HTTP receiver and the `debug`
+exporter at `detailed` verbosity. `koteli-cli ask --yes "TARGETS: notes.md"`
+merged the task, and the stub's worker made two model calls around one
+`write_file`:
+
+```text
+task task-01a1f3a5-2f2f-7c31-aa54-96eb8ec0e037 Merged: Append a marker comment to each target.
+koteli_trace_spans_exported_total 14
+koteli_trace_spans_dropped_total 0
+```
+
+The collector received one trace (`01a1f3a52f2078b081af317d2cc52e8d`) of
+14 spans; their names, parents, and durations, from its log:
+
+```text
+chat.turn                                      284.7 ms  outcome completed
+└─ task         implement, low, single, Merged  31.7 ms  verification PARTIAL
+   └─ attempt   1, committed, 20/10 tokens      29.2 ms
+      ├─ agent  model stub                      22.2 ms
+      │  ├─ model.call  10/5 tokens              7.4 ms  reconstructed
+      │  ├─ tool.call   write_file               0 ms
+      │  └─ model.call  10/5 tokens              9.2 ms  reconstructed
+      └─ workflow                                7.0 ms
+         └─ check ×6  UTF-8 passed, TypeCheck skipped, Lint skipped,
+                      SourcePolicy passed, Tests skipped, Semantic passed
+```
+
+The collector's log holds none of the target path, the file's text, the
+request, or the API key (`grep -c -E "notes\.md|touched|stub-key|TARGETS|Old line"`
+counts 0). No commit span exists: the attempt's `koteli.outcome` carries
+the commit outcome, as the [span tree](#span-tree) has it.
+
+The first S3 run found a defect in S2: a worker's two model calls arrived
+as one `model.call` span over its whole think loop, carrying the last
+call's tokens. Each call is now its own span (#365), which the run above
+shows.
+
 ## Trace export (design)
 
 Status of this section: design, I-042 S1 (2026-11-19); accepted by the
 user ("confirm recommendation": option B, the span tree and allowlist
 without target paths, and the user-level `[telemetry] otlp_endpoint` key
-with `OTEL_EXPORTER_OTLP_ENDPOINT` as fallback), and built by S2
-([trace export](#trace-export)). It makes the [tracing architecture](#tracing-architecture-future)'s
+with `OTEL_EXPORTER_OTLP_ENDPOINT` as fallback), built by S2
+([trace export](#trace-export)), and seen live by S3
+([live check](#live-check-2026-11-19)). It makes the [tracing architecture](#tracing-architecture-future)'s
 last stage, "OTel export", buildable for one case: a delegated task followed
 as one trace in a standard OpenTelemetry viewer (Jaeger, Grafana Tempo, an
 OpenTelemetry Collector), from the chat turn that delegated it to each
@@ -264,8 +309,9 @@ local receiver.
 - How large real traces get: a task with dozens of tool calls per attempt
   stays within the batch bounds, but a long session's turn span may hold
   hundreds of spans.
-- Whether OTLP JSON is accepted unchanged by every viewer users run; S3
-  checks one receiver, not all.
+- Whether OTLP JSON is accepted unchanged by every viewer users run: S3
+  saw the OpenTelemetry Collector accept it; Jaeger and Grafana Tempo are
+  UNVERIFIED.
 
 ### Decisions (accepted 2026-11-19)
 
