@@ -28,6 +28,11 @@ None.
 
 ### I-042 Export a delegated task as an OpenTelemetry trace (open)
 
+#### T-186: I-042 S3 — see a live delegated task's trace in a real collector
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs, live check
+- **Desc**: run one delegated task through the [live delegation check](../.agents/skills/live-check-delegation/SKILL.md) with `[telemetry] otlp_endpoint` pointed at a local OpenTelemetry Collector (`otelcol` with an OTLP/HTTP receiver and the `debug` exporter), and record the spans it received in the [observability](../docs/operations/observability.md#trace-export) page.
+- **Acceptance passed** (2026-11-19): a scratch daemon and the stub model delegated `notes.md` with `[telemetry] otlp_endpoint` pointed at `otelcol` 0.165.0 (OTLP/HTTP receiver, `debug` exporter); the task merged, `/metrics` read 14 exported and 0 dropped, and the collector received one trace of 14 spans nesting `chat.turn` → `task` → `attempt` → `agent` → two `model.call` and one `tool.call`, and `attempt` → `workflow` → six `check`, with no path, file text, request, or key in its log; recorded in the [live check](../docs/operations/observability.md#live-check-2026-11-19). The first run found one `model.call` per think loop, fixed in #365. Jaeger and Tempo UNVERIFIED.
+
 #### T-185: I-042 S2 — export a delegated task as an OTLP trace
 - **Status**: ✅ done | **Priority**: medium | **Area**: application, infrastructure, kotelid
 - **Desc**: build the accepted [design](../docs/operations/observability.md#trace-export-design): fold journal events and each task's recorded timing into spans, post them as OTLP/HTTP JSON with the existing `reqwest` when `[telemetry] otlp_endpoint` (or `OTEL_EXPORTER_OTLP_ENDPOINT`) is set, bounded, with exported and dropped counters on `GET /metrics`.

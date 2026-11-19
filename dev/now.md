@@ -43,7 +43,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | The [observability](../docs/operations/observability.md) page has a design section with code citations, options, the span tree, configuration, redaction, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it and any new dependency; `check_docs.py` and the link check pass. | T-184 | done |
 | S2 | The accepted recommendation is built: a test seen failing first; a delegated task's nested spans reach a fake OTLP collector, and with no endpoint nothing is exported; docs, the Observability row, and `CHANGELOG.md` updated; gate passes. | T-185 | done |
-| S3 | A live delegated task through the stub-model check is exported to a local collector, the received spans recorded in the observability page. | to create | pending |
+| S3 | A live delegated task through the stub-model check is exported to a local collector, the received spans recorded in the observability page. | T-186 | done |
 
 ## Last closed
 
