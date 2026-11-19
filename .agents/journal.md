@@ -454,3 +454,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-19 | review | approve change P36, applied by hand | used: - | helped: - | misled: - | changed: P36, select-work
 - 2026-11-19 | task | I-038 closed on exit criteria (S1 #340, S2 #341, S3 #342), no feedback | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-19 | task | proposed I-039 (journal task lookups without a scan; decide the in-scope rows waiting on evidence) | used: select-work | helped: P36 production-caller check | misled: - | changed: -
+- 2026-11-19 | task | I-039 S1 design drafted (lookup 1.24 s at 250 MiB; recommend first-cursor map + spawn_blocking); proposal's caller list corrected: runtime calls were cfg(test) | used: select-work, update-docs | helped: - | misled: P36 check was done by grep without excluding cfg(test) modules | changed: -
