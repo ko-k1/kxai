@@ -11,6 +11,15 @@
   them; an unknown profile or an undeclared level refuses the turn. Provider adapters do not send
   the level yet, and no client offers the choice yet (I-043;
   [choosing the model and thinking level](docs/agents/conversational-agent.md#choosing-the-model-and-thinking-level)).
+- **The TUI takes other harnesses' slash commands**: typed in full, `/q`, `/resume`, `/continue`,
+  `/history`, `/project`, `/settings`, `/config`, `/usage`, `/themes`, `/mode`, `/agents`,
+  `/compress`, and `/thinking` run the koteli command they mean, and `/btw`, `/effort`,
+  `/variants`, `/plugins`, `/mcp`, `/permissions`, `/approvals`, `/memory`, `/login`, and
+  `/logout` say how koteli covers that need instead of reporting an unknown command. New
+  `/status` shows the chat's agent, model, project, session, daemon connection, and token spend,
+  and `/models` the current model. `Enter` on a partly typed command (`/det`) now runs the
+  highlighted command instead of reporting it unknown
+  ([slash commands](docs/agents/interaction-model.md)).
 - **Delegated tasks export as OpenTelemetry traces**: with `[telemetry] otlp_endpoint` in
   `~/.koteli/koteli.toml` (or `OTEL_EXPORTER_OTLP_ENDPOINT` in the daemon's environment) set to
   an OTLP/HTTP endpoint such as `http://127.0.0.1:4318`, `kotelid` posts each chat turn's work

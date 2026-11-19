@@ -19,7 +19,8 @@ pub use self::events::PendingConfirmation;
 pub(crate) use self::in_process::InProcessTurns;
 pub use self::input::{
     InputMention, MentionCandidate, MentionKind, PreparedChatTurn, SLASH_COMMANDS,
-    displayed_slash_commands, matching_slash_commands,
+    displayed_slash_commands, matching_slash_commands, resolve_slash_alias, slash_command_to_run,
+    slash_migration_hint,
 };
 #[cfg(test)]
 pub use self::layout::DEFAULT_TERMINAL_ROWS;
