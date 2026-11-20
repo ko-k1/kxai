@@ -455,6 +455,7 @@ pub(crate) mod tests {
                         path: "src/main.rs".into(),
                         depends_on: "src/lib.rs".into(),
                         line: 3,
+                        via: None,
                     }],
                 }],
                 questions: Vec::new(),

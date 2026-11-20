@@ -794,20 +794,42 @@ pub struct ReadDependency {
     pub path: String,
     /// The changed file it names.
     pub depends_on: String,
-    /// The 1-based line in `path` of its first use of `depends_on`.
+    /// The 1-based line in `path` of its first use of `depends_on`, or of
+    /// `via` when the edge is a chain.
     pub line: usize,
+    /// The file between them when `path` reaches `depends_on` through
+    /// another file (`path` names `via`, which names `depends_on`); `None`
+    /// for a direct edge. Absent from records before I-044 S2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 impl ReadDependency {
-    /// `y.rs (uses x.rs at line 3), …`
+    /// `y.rs:3 uses x.rs`, or `c.rs:7 uses b.rs → a.rs` for a chain.
+    pub fn short(&self) -> String {
+        match &self.via {
+            Some(via) => format!(
+                "{}:{} uses {via} → {}",
+                self.path, self.line, self.depends_on
+            ),
+            None => format!("{}:{} uses {}", self.path, self.line, self.depends_on),
+        }
+    }
+
+    /// `y.rs (uses x.rs at line 3), …`; a chain reads `c.rs (uses b.rs at
+    /// line 7, which uses a.rs)`.
     pub fn list(edges: &[Self]) -> String {
         edges
             .iter()
-            .map(|edge| {
-                format!(
+            .map(|edge| match &edge.via {
+                Some(via) => format!(
+                    "{} (uses {via} at line {}, which uses {})",
+                    edge.path, edge.line, edge.depends_on
+                ),
+                None => format!(
                     "{} (uses {} at line {})",
                     edge.path, edge.depends_on, edge.line
-                )
+                ),
             })
             .collect::<Vec<_>>()
             .join(", ")
@@ -1077,6 +1099,32 @@ mod tests {
     }
 
     #[test]
+    fn a_chain_edge_names_its_middle_file_and_a_direct_one_reads_as_before() {
+        let direct: super::ReadDependency = serde_json::from_value(
+            serde_json::json!({"path": "src/b.rs", "depends_on": "src/a.rs", "line": 2}),
+        )
+        .unwrap();
+        assert_eq!(direct.via, None, "a record before I-044 S2 has no via");
+        assert!(serde_json::to_value(&direct).unwrap().get("via").is_none());
+        let chain = super::ReadDependency {
+            path: "src/c.rs".into(),
+            depends_on: "src/a.rs".into(),
+            line: 7,
+            via: Some("src/b.rs".into()),
+        };
+        let back: super::ReadDependency =
+            serde_json::from_value(serde_json::to_value(&chain).unwrap()).unwrap();
+        assert_eq!(back, chain);
+
+        assert_eq!(direct.short(), "src/b.rs:2 uses src/a.rs");
+        assert_eq!(chain.short(), "src/c.rs:7 uses src/b.rs → src/a.rs");
+        assert_eq!(
+            super::ReadDependency::list(&[direct, chain]),
+            "src/b.rs (uses src/a.rs at line 2), src/c.rs (uses src/b.rs at line 7, which uses src/a.rs)"
+        );
+    }
+
+    #[test]
     fn a_stale_read_keeps_its_dependents_and_reads_older_records_without_them() {
         let by_task = TaskId::new();
         let old = serde_json::json!({"by_task": by_task, "paths": ["src/x.rs"]});
@@ -1088,6 +1136,7 @@ mod tests {
             path: "src/y.rs".into(),
             depends_on: "src/x.rs".into(),
             line: 3,
+            via: None,
         };
         let stale = super::StaleRead {
             by_task,

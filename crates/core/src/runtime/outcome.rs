@@ -97,12 +97,41 @@ fn affected_reads(
         if target.hash.is_some() && reads.read_hash(&target.path)? == target.hash {
             continue;
         }
+        // WHY not past a middle file the worker read: it was told about that
+        // file directly, so the chain says nothing new.
+        if let Some(via) = &edge.via
+            && reads.read_hash(via)?.is_some()
+        {
+            continue;
+        }
         affected.push(edge.clone());
     }
     affected.sort();
     affected.dedup();
+    let direct: std::collections::BTreeSet<String> = affected
+        .iter()
+        .filter(|edge| edge.via.is_none())
+        .map(|edge| edge.path.clone())
+        .collect();
+    let mut chains = 0;
+    // WHY a cap: a second-hop file changed with the commit far less often
+    // than a direct dependent (I-044 design); a long list would bury the
+    // direct ones. A file told directly needs no chain too.
+    affected.retain(|edge| {
+        if edge.via.is_none() {
+            return true;
+        }
+        if direct.contains(&edge.path) || chains == MAX_CHAINS_PER_NOTICE {
+            return false;
+        }
+        chains += 1;
+        true
+    });
     Ok(affected)
 }
+
+/// The most second-hop edges one notice lists.
+const MAX_CHAINS_PER_NOTICE: usize = 5;
 
 impl Runtime {
     pub(super) async fn handle_outcome(&mut self, outcome: RuntimeOutcome) {
@@ -948,6 +977,7 @@ mod tests {
             path: path.into(),
             depends_on: depends_on.into(),
             line: 1,
+            via: None,
         };
         let dependents = [
             edge("src/y.rs", "src/x.rs"),
@@ -975,5 +1005,70 @@ mod tests {
         overlay.read_file(Path::new("src/x.rs")).await.unwrap();
         let affected = affected_reads(&overlay, &committed, &dependents).unwrap();
         assert_eq!(affected, [edge("src/z.rs", "src/w.rs")]);
+    }
+
+    #[tokio::test]
+    async fn a_chain_reaches_a_worker_only_past_a_middle_file_it_did_not_read() {
+        let mut files: Vec<(String, Vec<u8>)> = vec![
+            ("src/a.rs".into(), b"new".to_vec()),
+            ("src/b.rs".into(), b"use a".to_vec()),
+            ("src/m.rs".into(), b"use a".to_vec()),
+            ("src/c.rs".into(), b"use b".to_vec()),
+            ("src/d.rs".into(), b"use m".to_vec()),
+        ];
+        for index in 0..7 {
+            files.push((format!("src/far{index}.rs"), b"use b".to_vec()));
+        }
+        let overlay = WorkspaceRepository::new(Arc::new(FixedFiles(
+            files
+                .into_iter()
+                .map(|(path, bytes)| (path.into(), bytes))
+                .collect(),
+        )));
+        let mut read = vec!["src/c.rs", "src/d.rs", "src/m.rs"];
+        let far: Vec<String> = (0..7).map(|index| format!("src/far{index}.rs")).collect();
+        read.extend(far.iter().map(String::as_str));
+        for path in &read {
+            overlay.read_file(Path::new(path)).await.unwrap();
+        }
+        let edge = |path: &str, via: Option<&str>| ReadDependency {
+            path: path.into(),
+            depends_on: "src/a.rs".into(),
+            line: 1,
+            via: via.map(str::to_owned),
+        };
+        let mut dependents = vec![
+            edge("src/m.rs", None),
+            edge("src/c.rs", Some("src/b.rs")),
+            // The worker read m.rs, so it was told about m.rs directly.
+            edge("src/d.rs", Some("src/m.rs")),
+            // A file both direct and through a chain is told once, directly.
+            edge("src/m.rs", Some("src/b.rs")),
+        ];
+        dependents.extend(far.iter().map(|path| edge(path, Some("src/b.rs"))));
+        let committed = [changed("src/a.rs", Some(b"new"))];
+
+        let affected = affected_reads(&overlay, &committed, &dependents).unwrap();
+        let chains: Vec<&str> = affected
+            .iter()
+            .filter(|edge| edge.via.is_some())
+            .map(|edge| edge.path.as_str())
+            .collect();
+        assert_eq!(
+            affected.iter().filter(|edge| edge.via.is_none()).count(),
+            1,
+            "m.rs, directly: {affected:?}"
+        );
+        assert_eq!(
+            chains,
+            [
+                "src/c.rs",
+                "src/far0.rs",
+                "src/far1.rs",
+                "src/far2.rs",
+                "src/far3.rs"
+            ],
+            "at most five chains, by path; none through a middle file it read"
+        );
     }
 }

@@ -190,6 +190,31 @@ fn dependents_of_many_files_are_each_files_dependents_in_one_pass() {
 }
 
 #[test]
+fn dependent_lines_are_the_pairs_of_one_pass_with_each_first_line() {
+    let index = workspace();
+    let empty = BTreeMap::new();
+    let hidden = HashSet::new();
+    let view = index.view(&empty, &hidden);
+    let asked = BTreeSet::from([A_GRAPH, A_EDGE]);
+
+    let found = view.dependent_lines(&asked);
+    let pairs: Vec<(&str, &str)> = found
+        .iter()
+        .map(|(dependent, named, _)| (*dependent, *named))
+        .collect();
+    assert_eq!(pairs, view.dependents_of(&asked));
+    for (dependent, named, line) in &found {
+        let first = view
+            .file_dependents(named)
+            .unwrap()
+            .into_iter()
+            .find(|edge| edge.node == ModuleNode::File(dependent))
+            .and_then(|edge| edge.sites.first().map(|(_, line)| *line));
+        assert_eq!(Some(*line), first, "{dependent} names {named}");
+    }
+}
+
+#[test]
 fn a_files_dependents_are_the_files_whose_paths_lead_to_it() {
     let index = workspace();
     let empty = BTreeMap::new();

@@ -4,15 +4,23 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use koteli_semantic::ModuleNode;
 use koteli_shared::event::ReadDependency;
 
 use super::CodeGraphService;
 
 impl CodeGraphService {
     /// Each indexed file that names one of `paths` (relative,
-    /// `/`-separated), with the line of its first use; sorted. A path the
-    /// index does not hold has none.
+    /// `/`-separated), with the line of its first use, and each file that
+    /// names such a dependent, with that dependent as its `via`: two hops,
+    /// no further (the consistency model's transitive impact design,
+    /// I-044). Sorted. A path the
+    /// index does not hold has none, and a file that names a changed one
+    /// directly is never a chain too.
+    ///
+    /// WHY two scans whatever the number of paths: each scan resolves every
+    /// use in the index, and the runtime asks while it handles a commit.
+    /// WHY no further: past two hops the reach grows to most of the
+    /// repository while few of those files ever change with the commit.
     ///
     /// WHY no refresh: the runtime asks while it handles a commit, and must
     /// not wait on a parse. A dependent's edge lives in the dependent's own
@@ -22,21 +30,44 @@ impl CodeGraphService {
         let index = self.read().await;
         let (overlay, hidden) = (BTreeMap::new(), HashSet::new());
         let view = index.view(&overlay, &hidden);
-        let mut edges = Vec::new();
-        for changed in paths.iter().filter(|path| path.ends_with(".rs")) {
-            let Some(dependents) = view.file_dependents(changed) else {
-                continue;
-            };
-            for edge in dependents {
-                let (ModuleNode::File(path), Some((_, line))) = (edge.node, edge.sites.first())
-                else {
+        let changed: BTreeSet<&str> = paths
+            .iter()
+            .map(String::as_str)
+            .filter(|path| path.ends_with(".rs"))
+            .collect();
+        if changed.is_empty() {
+            return Vec::new();
+        }
+        let direct = view.dependent_lines(&changed);
+        let mut edges: Vec<ReadDependency> = direct
+            .iter()
+            .map(|(path, depends_on, line)| ReadDependency {
+                path: (*path).to_owned(),
+                depends_on: (*depends_on).to_owned(),
+                line: *line,
+                via: None,
+            })
+            .collect();
+        // WHY not a changed file as a middle: its own dependents are direct.
+        let middles: BTreeSet<&str> = direct
+            .iter()
+            .map(|(path, _, _)| *path)
+            .filter(|path| !changed.contains(path))
+            .collect();
+        let direct_files: BTreeSet<&str> = direct.iter().map(|(path, _, _)| *path).collect();
+        if !middles.is_empty() {
+            for (far, via, line) in view.dependent_lines(&middles) {
+                if changed.contains(far) || direct_files.contains(far) {
                     continue;
-                };
-                edges.push(ReadDependency {
-                    path: path.to_owned(),
-                    depends_on: changed.clone(),
-                    line: *line,
-                });
+                }
+                for (_, depends_on, _) in direct.iter().filter(|(path, _, _)| *path == via) {
+                    edges.push(ReadDependency {
+                        path: far.to_owned(),
+                        depends_on: (*depends_on).to_owned(),
+                        line,
+                        via: Some(via.to_owned()),
+                    });
+                }
             }
         }
         edges.sort();
@@ -143,7 +174,56 @@ mod tests {
                 path: "src/y.rs".into(),
                 depends_on: "src/x.rs".into(),
                 line: 2,
+                via: None,
             }]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_two_hops_away_is_a_dependent_through_its_middle_file_and_no_further() {
+        let root = tempfile::tempdir().unwrap();
+        for (relative, contents) in [
+            (
+                "src/lib.rs",
+                "pub mod a;\npub mod b;\npub mod c;\npub mod d;\npub mod e;\n",
+            ),
+            ("src/a.rs", "pub fn go() {}\n"),
+            ("src/b.rs", "use crate::a::go;\npub fn run() { go(); }\n"),
+            (
+                "src/c.rs",
+                "\nuse crate::b::run;\npub fn more() { run(); }\n",
+            ),
+            (
+                "src/d.rs",
+                "use crate::c::more;\npub fn most() { more(); }\n",
+            ),
+            // e.rs names a.rs and b.rs: a direct dependent, never a chain too.
+            (
+                "src/e.rs",
+                "use crate::a::go;\nuse crate::b::run;\npub fn both() { go(); run(); }\n",
+            ),
+        ] {
+            let path = root.path().join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, contents).unwrap();
+        }
+        let graph = CodeGraphService::new(root.path().to_path_buf());
+        graph.refresh().await.unwrap();
+
+        let edge = |path: &str, line: usize, via: Option<&str>| ReadDependency {
+            path: path.into(),
+            depends_on: "src/a.rs".into(),
+            line,
+            via: via.map(str::to_owned),
+        };
+        assert_eq!(
+            graph.file_dependents(&["src/a.rs".into()]).await,
+            [
+                edge("src/b.rs", 1, None),
+                edge("src/c.rs", 2, Some("src/b.rs")),
+                edge("src/e.rs", 1, None),
+            ],
+            "d.rs is three hops away"
         );
     }
 

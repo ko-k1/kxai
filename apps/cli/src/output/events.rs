@@ -136,7 +136,7 @@ fn stale_line(
     if !affected.is_empty() {
         let edges: Vec<String> = affected
             .iter()
-            .map(|edge| format!("{}:{} uses {}", edge.path, edge.line, edge.depends_on))
+            .map(koteli_shared::event::ReadDependency::short)
             .collect();
         line.push_str(&format!("; affected: {}", edges.join(", ")));
     }
@@ -214,17 +214,26 @@ mod tests {
             agent_id: koteli_shared::id::AgentId::new(),
             by_task,
             paths: Vec::new(),
-            affected: vec![koteli_shared::event::ReadDependency {
-                path: "src/y.rs".into(),
-                depends_on: "src/x.rs".into(),
-                line: 3,
-            }],
+            affected: vec![
+                koteli_shared::event::ReadDependency {
+                    path: "src/y.rs".into(),
+                    depends_on: "src/x.rs".into(),
+                    line: 3,
+                    via: None,
+                },
+                koteli_shared::event::ReadDependency {
+                    path: "src/z.rs".into(),
+                    depends_on: "src/x.rs".into(),
+                    line: 5,
+                    via: Some("src/y.rs".into()),
+                },
+            ],
         })
         .unwrap();
         assert_eq!(
             line,
             format!(
-                "task {task_id}: stale, task {by_task} changed; affected: src/y.rs:3 uses src/x.rs"
+                "task {task_id}: stale, task {by_task} changed; affected: src/y.rs:3 uses src/x.rs, src/z.rs:5 uses src/y.rs → src/x.rs"
             )
         );
     }
