@@ -20,10 +20,10 @@ Task execution and history. Which capability to work on comes from
 
 ### I-044 Transitive impact analysis
 
-#### T-193: I-044 S1 — design telling a running task about a change that reaches its reads through other files
-- **Status**: 🔄 in_progress | **Priority**: medium | **Area**: docs (consistency model)
-- **Desc**: in the [consistency model](../docs/core/consistency-model.md) page, design transitive impact: evidence with code citations (where `file_dependents` is asked and the notice built, how the module graph walks), the fan-out of real changes in this repository at 1, 2, and n hops, measured with the code graph, options with their bounds, the notice's wording for a chain, its cost while the runtime handles a commit, any wire or persisted change, constraints, unknowns, and a recommended S2 with observable acceptance.
-- **Acceptance**: the design section with those parts, the measurement's commands and output; the user accepts the recommendation and any wire change; `check_docs.py` and the link check pass.
+#### T-194: I-044 S2 — tell a running task about a change two hops from a file it read
+- **Status**: 🔄 in_progress | **Priority**: medium | **Area**: shared, semantic/application (code graph), core (runtime), agents (notice), protocol, clients' attempt lines
+- **Desc**: build the accepted [recommendation C](../docs/core/consistency-model.md#recommendation-c-with-a-cap): a depth-2 dependents walk in two index scans per commit; a second-hop edge only for a worker that read the far file unchanged, not the changed file at its committed version, and not the middle file; at most 5 second-hop edges per notice, worded as weaker; `ReadDependency.via: Option<String>` (serde default, skipped when `None`); `task status` shows `c.rs:7 uses b.rs → a.rs`.
+- **Acceptance**: tests seen failing first for the two-hop notice with `via` recorded, and for no notice at three hops, when the middle file was read, or past the fifth second-hop edge; two scans for a multi-file commit; an old `ReadDependency` without `via` decodes; docs, the Impact Analysis row, and `CHANGELOG.md`; the gate passes.
 
 ## Backlog
 
@@ -34,6 +34,13 @@ Next, after I-044, in the user's order ("Separate Initiatives", 2026-11-20).
 - **Desc**: the user's request on 2026-11-20: the TUI, `koteli-cli`, and the GUI speak one protocol to the daemon (the web dashboard is out); a model turn keeps running in the daemon after its client exits, as an opencode server serves its clients; one session can have several clients attached; a worker's question can be answered in text from every one of them; and the design makes a secure remote session easy to add. Proposal: [plan](../.agents/plans/2026-11-20-daemon-owned-sessions.md). It becomes the Initiative in [`now.md`](now.md) when I-044 closes and the user approves it.
 
 ## Completed
+
+### I-044 Transitive impact analysis (in progress)
+
+#### T-193: I-044 S1 — design telling a running task about a change that reaches its reads through other files
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs (consistency model)
+- **Desc**: in the [consistency model](../docs/core/consistency-model.md) page, design transitive impact: evidence with code citations (where `file_dependents` is asked and the notice built, how the module graph walks), the fan-out of real changes in this repository at 1, 2, and n hops, measured with the code graph, options with their bounds, the notice's wording for a chain, its cost while the runtime handles a commit, any wire or persisted change, constraints, unknowns, and a recommended S2 with observable acceptance.
+- **Acceptance passed** (2026-11-20): the [transitive impact design](../docs/core/consistency-model.md#transitive-impact-design) section (#382) holds the evidence with code citations, the fan-out measured on this repository (closure median 68, p90 143, max 272 of 444 files; 27% of one-hop and 11% of second-hop files changed in the same commit; 4% of follow-on edits only at two hops; one index scan 108 ms in a debug build), options A to E, recommendation C, constraints, unknowns, and S2 and S3. The user accepted it ("accept"), with `via` as a persisted and wire addition. `check_docs.py` and the link check pass.
 
 ### `Ctrl+R` shows its matches (the user's order after I-043; plan agreed 2026-11-20)
 

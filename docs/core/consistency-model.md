@@ -14,8 +14,9 @@ workers, held against task commits, chat-turn commits, and chat undo, and a
 line merge of a task's change onto a written file that moved on; Future
 semantic design
 ([stable snapshot reads design](#stable-snapshot-reads-design),
-[commit conflict resolution design](#commit-conflict-resolution-design))**
-as of 2026-11-19.
+[commit conflict resolution design](#commit-conflict-resolution-design),
+[transitive impact design](#transitive-impact-design))**
+as of 2026-11-20.
 
 ## Current behavior
 
@@ -510,6 +511,122 @@ Build slices the recommendation implies:
 |---|---|
 | S2 (R1) | On a scratch daemon, a task whose target a chat turn (or an outside edit) changes while it runs ends its attempt with a failed `writes_unchanged` in `task status`, retries, and merges, instead of `Failed`; tests seen failing first; gate passes |
 | S3 (R2, B1) | On a scratch daemon, the same race on a different function of the target merges with no retry: `rebased` is listed in `task status` and the file holds both edits; an overlapping edit still fails `writes_unchanged` and retries; tests seen failing first; gate passes |
+
+## Transitive impact design
+
+**Accepted by the user 2026-11-20 (I-044 S1, "accept"): recommendation C
+with its cap, and the optional `via` field as a persisted and wire
+addition.** The Evidence below describes the code before S2.
+Whether a running task should also be told about a change that reaches a
+file it read through another file, not only directly, how far that should
+go, and what it costs. The recommendation is a bounded second hop, no
+further, that adds one optional field to the dependency record.
+
+### Evidence
+
+- **Where the notice is made.** `Runtime::notify_stale_reads`
+  (`crates/core/src/runtime/outcome.rs`) runs while the runtime handles a
+  commit. It asks `BehaviorFactory::file_dependents` once for the changed
+  paths, then, per running worker, `affected_reads` keeps the edges whose
+  `path` the worker read unchanged and whose changed file it has not read at
+  its committed version. The result is recorded on the running attempt and
+  carried by `TaskStale` / `TaskStaleByChat` as `affected:
+  Vec<ReadDependency>` (`crates/shared/src/event.rs`: `path`, `depends_on`,
+  `line`; no `deny_unknown_fields`, so an added optional field is ignored by
+  older readers).
+- **What the graph answers.** The factory calls
+  `CodeGraphService::file_dependents` (`crates/application/src/code_graph/dependents.rs`),
+  which calls `IndexView::file_dependents` once per changed `.rs` file
+  (`crates/semantic/src/index/modules.rs`). Each call scans every resolved
+  use in the index (`all_uses`). `IndexView::dependents_of` answers a whole
+  set of files in one such scan. Edges are `use` declarations and qualified
+  paths; `mod` declarations are not edges, and a `use` through a `pub use`
+  resolves to the defining file, so re-export hubs add no hop.
+- **Measured fan-out** (2026-11-20, this repository at `a10ab51`, debug
+  build): a temporary ignored test built the code graph of the repository
+  (444 indexed `.rs` files, 1.6 s) and walked dependents level by level,
+  with one `dependents_of` scan per level, from each of the 169 indexed
+  `.rs` files changed in the last 300 non-merge commits. 27 have no
+  dependents.
+
+  | Reach of one changed file | median | p90 | max |
+  |---|---|---|---|
+  | 1 hop (today's notice) | 3 | 14 | 88 |
+  | within 2 hops | 15 | 47 | 165 |
+  | within 3 hops | 34 | 71 | 240 |
+  | whole transitive closure | 68 | 143 | 272 (61% of the files) |
+
+  The closure is reached after 5 levels at the median and 10 at most. One
+  `dependents_of` scan took 108 ms at the median (936 scans, max 124 ms).
+- **Where follow-on edits land.** In the 53 of those commits that changed
+  two or more indexed `.rs` files (342 changed files), 248 changed files
+  (73%) are direct dependents of another file the same commit changed, and
+  14 (4%) are reachable only at two hops. From each changed file alone, its
+  one-hop dependents numbered 1,986, of which 528 changed in the same commit
+  (27%); the files first reached at the second hop numbered 4,412, of which
+  479 changed (11%). A real chain usually changes its middle file too, which
+  makes the far file a one-hop dependent of a changed file already. Example
+  second-hop chains: `crates/core/src/re_evaluation.rs` ←
+  `crates/application/src/daemon/tasks.rs` ← `apps/kotelid/src/http.rs`;
+  `crates/shared/src/event.rs` ← `apps/cli/src/gateway/mod.rs` ←
+  `apps/cli/src/commands/chat/mod.rs`.
+
+### Options
+
+| Option | Reach (median / p90) | For | Against |
+|---|---|---|---|
+| A. Whole closure | 68 / 143 files | Misses no chain | Tells most running tasks about most commits; 5 to 10 scans per commit while the runtime handles it |
+| B. Depth 2, every second-hop file | 15 / 47 | Catches the 4% of follow-on edits at two hops | 11% of the files it reaches changed; more than triples how many files get notices |
+| C. Depth 2, only where the middle file was not read | as B, then fewer | As B; a worker that read the middle file is told about it already, so the chain says nothing new | As B, but less noise |
+| D. Depth 2 only through a middle file that passes the changed file's types on | smallest | Highest precision | Needs symbol- and type-level edges, a non-goal (deferred with symbol-level impact) |
+| E. No second hop | 3 / 14 | No cost, no noise | Leaves the limit as it is |
+
+### Recommendation: C, with a cap
+
+1. The walk follows dependents to depth 2, no further, with one
+   `dependents_of` scan per depth for all changed files together, instead
+   of today's scan per changed file. The scans run only when some running
+   worker has read anything.
+2. A second-hop edge reaches a worker only when it read the far file
+   unchanged, has not read the changed file at its committed version (as
+   today), and did not read the middle file (it was told about that one
+   directly).
+3. `ReadDependency` gains `via: Option<String>`, the middle file, `None` for
+   a direct edge, `#[serde(default, skip_serializing_if = "Option::is_none")]`;
+   `line` stays the far file's first use of the middle file. Old records,
+   events, and clients read as before; new records read by an older reader
+   lose only `via`.
+4. A notice lists direct edges first, then at most 5 second-hop edges by
+   path, worded as weaker: "may also be affected: `c.rs` uses `b.rs` (line
+   7), which uses `a.rs`". `task status` shows `affected: c.rs:7 uses b.rs →
+   a.rs`.
+5. Notices stay advice: a dependent read never fails `reads_unchanged`.
+
+### Constraints
+
+- The walk runs inside the commit's handling; it must stay at two scans,
+  whatever the number of changed files.
+- The index is read as it stands, not refreshed (a dependent's edge lives in
+  its own, unchanged file).
+- The `via` field is a persisted and wire addition (ask-first,
+  [compatibility](../../.agents/rules/compatibility.md)); no migration guide,
+  since nothing is renamed or removed.
+
+### Unknowns
+
+- Whether real workers act on a second-hop notice, or ignore it: the stub
+  model of the live check always reads what it is told (UNVERIFIED with real
+  models).
+- The scan's time in a release build, and in a much larger repository
+  (measured only here, in a debug build).
+- Non-Rust files and type-driven dependencies stay unseen (non-goals).
+
+### Build slices
+
+| Slice | Observable acceptance |
+|---|---|
+| S2 | A running task that read a file two hops from a changed one gets the notice with the chain, and its attempt records `via`; one three hops away, one whose middle file it read, and the sixth second-hop edge do not; the walk makes two scans for a commit of several files; an old `ReadDependency` without `via` decodes; each test seen failing first; docs, the Impact Analysis row, and `CHANGELOG.md` updated; gate passes |
+| S3 | Through the live delegation check, a delegated task is told about a commit that reaches its read file through a chain, recorded here with the notice and the `task status` line |
 
 ## Related documents
 
