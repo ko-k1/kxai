@@ -22,15 +22,11 @@ None.
 
 ## Backlog
 
-Next, after I-044, in the user's order ("Separate Initiatives", 2026-11-20).
-
-#### I-045 (proposed): daemon-owned sessions that every client can share
-- **Status**: ⏳ pending | **Priority**: medium | **Area**: protocol, application, kotelid, tui, cli, gui
-- **Desc**: the user's request on 2026-11-20: the TUI, `koteli-cli`, and the GUI speak one protocol to the daemon (the web dashboard is out); a model turn keeps running in the daemon after its client exits, as an opencode server serves its clients; one session can have several clients attached; a worker's question can be answered in text from every one of them; and the design makes a secure remote session easy to add. Proposal: [plan](../.agents/plans/2026-11-20-daemon-owned-sessions.md). It becomes the Initiative in [`now.md`](now.md) when I-044 closes and the user approves it.
+None.
 
 ## Completed
 
-### I-044 Transitive impact analysis (in progress)
+### I-044 Transitive impact analysis (closed 2026-11-20)
 
 #### T-195: I-044 S3 — live check of a two-hop impact notice
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs (consistency model), live check
