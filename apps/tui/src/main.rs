@@ -32,7 +32,13 @@ fn main() -> anyhow::Result<()> {
     app.retry_connect_default();
     let _tracing_guard = init_tracing(app.tui_log_dir());
 
-    runtime::run(&mut app)
+    let result = runtime::run(&mut app);
+    // WHY after `run`: it has restored the terminal, so the notice lands in
+    // the shell's scrollback instead of the alternate screen.
+    if let Some(notice) = app.take_quit_notice() {
+        eprintln!("{notice}");
+    }
+    result
 }
 
 fn init_tracing(

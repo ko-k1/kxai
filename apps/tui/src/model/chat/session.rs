@@ -256,6 +256,28 @@ impl ChatModel {
         &self.pending_turn_footers
     }
 
+    /// Whether quitting leaves this tab's running turn to finish without it:
+    /// a turn this tab started in the daemon (ADR-0015). An observed turn
+    /// is another client's, and an in-process turn dies with the TUI.
+    pub(crate) fn turn_outlives_quit(&self) -> bool {
+        self.agent_busy && !self.remote_observation && self.launcher.outlives_client()
+    }
+
+    /// Leave the running turn to the daemon on quit.
+    ///
+    /// WHY drop the write-ahead retry: it exists so a quit mid-turn reopens
+    /// retryable, but this turn keeps running. Reopening must follow it or
+    /// adopt its end from the daemon, which also keeps the replay if it
+    /// stops mid-turn; a staged retry would offer to run it a second time.
+    pub(crate) fn detach_for_quit(&mut self) {
+        self.set_pending_retry_turn(None, true);
+    }
+
+    /// Whether `/retry` has a turn to replay.
+    pub fn offers_retry(&self) -> bool {
+        self.failed_turn.is_some() || self.pending_retry_turn.is_some()
+    }
+
     pub fn pending_retry_turn(&self) -> Option<&[ChatMessage]> {
         self.pending_retry_turn.as_deref()
     }

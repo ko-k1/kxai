@@ -2445,50 +2445,101 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// Launches like the in-process launcher but, like the daemon's, says
+    /// its turns outlive the client.
+    struct DaemonLikeTurns(crate::model::chat::InProcessTurns);
+
+    impl crate::model::chat::TurnLauncher for DaemonLikeTurns {
+        fn launch(
+            &self,
+            request: crate::model::chat::TurnRequest,
+        ) -> crate::model::chat::TurnStream {
+            self.0.launch(request)
+        }
+
+        fn outlives_client(&self) -> bool {
+            true
+        }
+    }
+
+    /// The table of what quitting does to a busy tab (ADR-0015): a turn this
+    /// TUI runs in the daemon is left running and named in the notice; an
+    /// in-process turn, and another client's turn this tab only watched, are
+    /// interrupted here and never cancelled in the daemon.
     #[test]
-    fn quit_cancels_owned_turns_in_the_daemon_but_not_observed_ones() {
+    fn quit_leaves_daemon_turns_running_and_says_so() {
         use koteli_core::chat::ChatConfig;
         use std::sync::Arc;
 
+        #[derive(Clone, Copy, Debug)]
+        enum Turn {
+            Daemon,
+            InProcess,
+            Observed,
+        }
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
         let _entered = runtime.enter();
-        for observed in [false, true] {
-            let root = test_root(if observed {
-                "quit-observed"
-            } else {
-                "quit-owned"
-            });
+        for turn in [Turn::Daemon, Turn::InProcess, Turn::Observed] {
+            let root = test_root(&format!("quit-{turn:?}").to_lowercase());
             let mut app = test_app(&root);
-            app.set_chat_model(crate::model::chat::ChatModel::new(
-                Arc::new(HangBackend),
-                Vec::new(),
-                ChatConfig::default(),
-            ));
-            // A dead port: only whether a cancellation is attempted matters.
-            app.connection
-                .chat_daemon_endpoint
-                .replace(Some(koteli_protocol::DaemonEndpoint::loopback(1)));
+            let chat = match turn {
+                Turn::Daemon => crate::model::chat::ChatModel::with_launcher(
+                    Arc::new(DaemonLikeTurns(crate::model::chat::InProcessTurns::new(
+                        Arc::new(HangBackend),
+                        Vec::new(),
+                    ))),
+                    Vec::new(),
+                    ChatConfig::default(),
+                ),
+                Turn::InProcess | Turn::Observed => crate::model::chat::ChatModel::new(
+                    Arc::new(HangBackend),
+                    Vec::new(),
+                    ChatConfig::default(),
+                ),
+            };
+            app.set_chat_model(chat);
             let chat = app.chat_model_mut().unwrap();
-            chat.bind_conversation(Some(uuid::Uuid::now_v7()));
-            if observed {
+            if matches!(turn, Turn::Observed) {
+                chat.bind_conversation(Some(uuid::Uuid::now_v7()));
                 let (_events, event_rx) = tokio::sync::mpsc::channel(1);
                 let (_result, result_rx) = tokio::sync::oneshot::channel();
                 chat.observe_remote_turn(Vec::new(), event_rx, result_rx, tokio::spawn(async {}));
             } else {
-                chat.send("owned prompt".into());
+                chat.send("long job".into());
                 chat.poll_events();
             }
-            assert!(app.chat_model().unwrap().agent_busy);
+            app.sync_chat_session();
+            assert!(app.chat_model().unwrap().agent_busy, "{turn:?}");
 
-            let cancellations = app.sync_chat_session_for_quit();
+            let left_running = app.sync_chat_session_for_quit();
+            let notice = app.take_quit_notice();
 
-            // An observed turn belongs to another client; quitting here must
-            // not stop it.
-            assert_eq!(cancellations.len(), usize::from(!observed));
-            assert!(!app.chat_model().unwrap().agent_busy);
+            match turn {
+                Turn::Daemon => {
+                    assert_eq!(left_running, ["long job"]);
+                    // The daemon keeps the replay; a local one would offer
+                    // to run the still-running turn a second time.
+                    let session_id = app.session.store.current_id.expect("session created");
+                    assert!(
+                        crate::session::SessionStore::new(&root)
+                            .load_pending_retry(session_id)
+                            .is_none()
+                    );
+                    assert!(app.chat_model().unwrap().agent_busy, "never interrupted");
+                    let notice = notice.expect("the user is told");
+                    assert!(notice.contains("keeps running in kotelid"), "{notice}");
+                    assert!(notice.contains("\"long job\""), "{notice}");
+                    assert!(notice.contains("Esc"), "{notice}");
+                }
+                Turn::InProcess | Turn::Observed => {
+                    assert!(left_running.is_empty(), "{turn:?}");
+                    assert!(notice.is_none(), "{turn:?}");
+                    assert!(!app.chat_model().unwrap().agent_busy, "{turn:?}");
+                }
+            }
             let _ = std::fs::remove_dir_all(root);
         }
     }

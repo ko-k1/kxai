@@ -1,0 +1,173 @@
+//! Reading the conversation the daemon stores for a tab (ADR-0015).
+
+use koteli_application::protocol_conversion::chat_message_to_core;
+use koteli_client::{ClientError, DaemonClient};
+use koteli_protocol::{DaemonEndpoint, ProtocolErrorCode};
+
+use crate::model::chat::stored::StoredConversation;
+
+/// Read the stored conversation `conversation_id`, whole.
+///
+/// `None` when the daemon keeps none: an older daemon without
+/// `conversation.get`, or a conversation no turn has reached since the
+/// daemon began keeping them.
+pub(crate) async fn read_stored_conversation(
+    endpoint: DaemonEndpoint,
+    conversation_id: String,
+) -> Result<Option<StoredConversation>, String> {
+    let mut client = DaemonClient::connect_endpoint(endpoint)
+        .await
+        .map_err(|error| error.to_string())?;
+    let read = match client.conversation_read_all(&conversation_id).await {
+        Ok(read) => read,
+        Err(ClientError::Daemon {
+            code: Some(ProtocolErrorCode::MethodNotFound | ProtocolErrorCode::NotFound),
+            ..
+        }) => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    let retry = read
+        .failed_turn
+        .filter(|_| read.summary.retry_available)
+        .map(|turn| {
+            let prompt = turn
+                .prepared
+                .into_iter()
+                .map(chat_message_to_core)
+                .collect();
+            (prompt, turn.retry_allowed)
+        });
+    Ok(Some(StoredConversation {
+        messages: read
+            .messages
+            .into_iter()
+            .map(chat_message_to_core)
+            .collect(),
+        last_outcome: read.summary.last_outcome,
+        retry,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use koteli_protocol::frame as transport;
+    use koteli_protocol::{
+        ChatFailedTurn, ChatMessage, ConversationGetParams, ConversationGetResult,
+        ConversationOutcome, ConversationSummary, RequestEnvelope, ResponseEnvelope, RpcMethod,
+    };
+    use tokio::net::{TcpListener, TcpStream};
+
+    use super::*;
+
+    async fn receive(stream: &mut TcpStream) -> RequestEnvelope {
+        serde_json::from_value(transport::recv_frame(stream).await.unwrap().unwrap()).unwrap()
+    }
+
+    /// The status probe every connection opens with.
+    async fn answer_status_probe(stream: &mut TcpStream) {
+        let status = receive(stream).await;
+        assert_eq!(status.method, RpcMethod::DaemonStatus.as_str());
+        let answer = serde_json::json!({
+            "running_tasks": 0, "queued_tasks": 0, "total_events": 0, "uptime_secs": 0
+        });
+        transport::send_frame(stream, &ResponseEnvelope::ok(status.id, answer))
+            .await
+            .unwrap();
+    }
+
+    fn summary(count: u64, outcome: ConversationOutcome) -> ConversationSummary {
+        ConversationSummary {
+            conversation_id: "c1".into(),
+            title: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+            message_count: count,
+            last_outcome: Some(outcome),
+            retry_available: true,
+            unattended: None,
+            size_bytes: 0,
+        }
+    }
+
+    /// A daemon whose stored conversation holds `total` messages and pages
+    /// them two at a time; answers each request it is sent.
+    async fn serve_pages(listener: TcpListener, total: u64) {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        answer_status_probe(&mut stream).await;
+        loop {
+            let Ok(Some(frame)) = transport::recv_frame(&mut stream).await else {
+                return;
+            };
+            let request: RequestEnvelope = serde_json::from_value(frame).unwrap();
+            assert_eq!(request.method, RpcMethod::ConversationGet.as_str());
+            let params: ConversationGetParams = serde_json::from_value(request.params).unwrap();
+            let end = (params.offset + 2).min(total);
+            let page = ConversationGetResult {
+                summary: summary(total, ConversationOutcome::Interrupted),
+                messages: (params.offset..end)
+                    .map(|n| ChatMessage::user(n.to_string()))
+                    .collect(),
+                offset: params.offset,
+                failed_turn: Some(ChatFailedTurn {
+                    prepared: vec![ChatMessage::user("again")],
+                    turn_start: total,
+                    checkpoint_len: total,
+                    retry_allowed: true,
+                }),
+            };
+            transport::send_frame(
+                &mut stream,
+                &ResponseEnvelope::ok(request.id, serde_json::to_value(page).unwrap()),
+            )
+            .await
+            .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_long_conversation_is_read_whole_with_its_replay() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::loopback(listener.local_addr().unwrap().port());
+        let server = tokio::spawn(serve_pages(listener, 5));
+
+        let stored = read_stored_conversation(endpoint, "c1".into())
+            .await
+            .unwrap()
+            .unwrap();
+
+        let contents: Vec<_> = stored.messages.iter().map(|m| m.content.as_str()).collect();
+        assert_eq!(contents, ["0", "1", "2", "3", "4"]);
+        assert_eq!(stored.last_outcome, Some(ConversationOutcome::Interrupted));
+        let (prompt, allowed) = stored.retry.unwrap();
+        assert_eq!(prompt[0].content, "again");
+        assert!(allowed);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_daemon_that_keeps_no_conversations_reads_as_none() {
+        for code in [
+            ProtocolErrorCode::MethodNotFound,
+            ProtocolErrorCode::NotFound,
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = DaemonEndpoint::loopback(listener.local_addr().unwrap().port());
+            let server = tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                answer_status_probe(&mut stream).await;
+                let request = receive(&mut stream).await;
+                transport::send_frame(
+                    &mut stream,
+                    &ResponseEnvelope::coded_err(request.id, code, "no"),
+                )
+                .await
+                .unwrap();
+            });
+
+            let stored = read_stored_conversation(endpoint, "c1".into()).await;
+
+            assert_eq!(stored, Ok(None), "{code:?}");
+            server.await.unwrap();
+        }
+    }
+}

@@ -77,3 +77,11 @@ session." Ordering: "Separate Initiatives", after I-044.
   (`chat/conversation_api.rs`, `kotelid/src/handler/conversation.rs`), import
   through `chat_agent.start`, `cancelled`/`interrupted` settling. Clients are
   unchanged; `[conversations]` keys and unattended behavior land in S3.
+- 2026-11-20 — S3 split into S3a (TUI) and S3b (unattended mode). S3a
+  (T-198) done: quitting detaches a daemon turn (and drops its write-ahead
+  retry), prints a notice after the terminal is restored; a reopened tab
+  with nothing live reads `conversation.get` once and adopts an extension
+  or a replay (`apps/tui/src/app/chat/stored.rs`,
+  `model/chat/stored.rs`). The TUI still sends `history` (import) each turn
+  because its compaction rewrites history locally; moving it to
+  `conversation.send` waits for compaction in the daemon (S4).

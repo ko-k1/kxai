@@ -74,6 +74,13 @@ pub struct ChatWorkspaceState {
     pub(super) pending_undos: HashMap<ChatTabId, chat::PendingUndo>,
     pub(super) pending_live_observations: HashMap<ChatTabId, chat::PendingLiveObservation>,
     pub(super) live_observation_checks: HashMap<ChatTabId, std::time::Instant>,
+    /// Reads of the daemon's stored conversation in flight, by tab.
+    pub(super) pending_stored_reads: HashMap<ChatTabId, chat::PendingStoredRead>,
+    /// Tabs whose stored conversation was read: once per tab is enough to
+    /// catch up with a turn that ran while no TUI watched it.
+    pub(super) stored_conversation_checked: std::collections::HashSet<ChatTabId>,
+    /// What to tell the user once the terminal is restored after a quit.
+    pub(super) quit_notice: Option<String>,
 }
 
 pub struct SessionState {

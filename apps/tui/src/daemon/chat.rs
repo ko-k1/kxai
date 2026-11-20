@@ -128,6 +128,10 @@ impl DaemonTurnLauncher {
 }
 
 impl TurnLauncher for DaemonTurnLauncher {
+    fn outlives_client(&self) -> bool {
+        true
+    }
+
     fn launch(&self, request: TurnRequest) -> TurnStream {
         let (event_tx, events) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
         let (result_tx, result) = oneshot::channel();

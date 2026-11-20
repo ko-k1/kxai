@@ -42,7 +42,8 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | An accepted ADR superseding ADR-0005's client-held transcript, with the store, lifecycle, multi-client rules, typed prompt event, compatibility and migration plan, remote-session notes, and S2's acceptance; `check_docs.py` and the link check pass. | T-196 | done |
 | S2 | The daemon keeps the conversation: a client sends only the new message, a session survives a daemon restart, an older client's transcript still works; tests seen failing first; gate passes. | T-197 | done |
-| S3 | A TUI that quits mid-turn leaves the turn running; a new TUI lists the session and shows the finished turn, seen in a pty; gate passes. | to create | pending |
+| S3a | A TUI that quits mid-turn leaves the turn running and says so once; a new TUI shows the finished turn, from the live stream or the daemon's stored conversation (also after a daemon restart), seen in a pty; an interrupt still stops a turn; migration guide; gate passes. | T-198 | done |
+| S3b | Unattended mode: a prompt with no client attached waits up to `[conversations] unattended_wait` in `wait` mode, and is answered by policy and recorded in `automate` mode; `[conversations]` keys; gate passes. | to create | pending |
 | S4 | The TUI, `koteli-cli chat`, and the GUI on one session render the same stream; a prompt answered in one shows answered in the others; gate passes. | to create | pending |
 | S5 | Every prompt arrives as one typed event; the GUI and `koteli-cli` answer a worker's question in text; gate passes. | to create | pending |
 | S6 | Live: two clients on one session, one quits mid-turn, the other answers a worker's question in text, the task merges; recorded in the owning page. | to create | pending |
@@ -66,5 +67,7 @@ stream, its worker's next turn, the daemon log, and `task status`
 and `affected plan` branches.
 
 ## Overrides in force
+
+- 2026-11-20: S3 split into S3a (the TUI detaches and reads the stored conversation) and S3b (unattended mode), one task each; scope unchanged.
 
 - The user, 2026-11-20: I-045 (daemon-owned sessions every client can share) after I-044, with no source gap ("Separate Initiatives").
