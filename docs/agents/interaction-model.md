@@ -339,9 +339,13 @@ the line's start (the whole line with the cursor at its end),
 `Alt+Backspace`/`Ctrl+Backspace` and `Alt+D` delete a word back and forward,
 `Ctrl+D`/`Delete` the character under the cursor, `Ctrl+Y` pastes the last
 deleted text, and `Ctrl+T` swaps the two characters at the cursor. `Ctrl+R`
-searches the messages sent from this tab, newest first: typing narrows it,
-`Ctrl+R` again steps to an older match, `Esc` restores the draft, and `Enter`
-or `Tab` keeps the match in the composer unsent. `Ctrl+W`, `Ctrl+B`,
+searches the messages sent from this tab: a list above the composer shows the
+matches, the newest nearest it, with the query marked in each and the chosen
+one highlighted, while the composer shows the chosen message itself. With
+nothing typed the list holds every sent message and the draft stays; typing
+narrows it, `Ctrl+R` or `↑` steps to an older match and `↓` to a newer one,
+`Esc` restores the draft, and `Enter` or `Tab` keeps the match in the
+composer unsent. `Ctrl+W`, `Ctrl+B`,
 `Ctrl+F`, and `Ctrl+H/J/K/L` keep their workspace meaning (close tab,
 sidebar, find, focus). For users coming from Claude Code, OpenCode,
 Codex, or Gemini CLI, the TUI takes their names when typed in full, without

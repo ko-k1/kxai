@@ -231,10 +231,52 @@ impl ChatModel {
     pub fn history_search_pop(&mut self) {
         if let Some(mut search) = self.history_search.take() {
             search.query.pop();
-            search.matched = self.history_match(&search.query, 0);
+            // WHY none for an empty query: as when the search opened, the
+            // draft stays until a key picks a message.
+            search.matched = match search.query.is_empty() {
+                true => None,
+                false => self.history_match(&search.query, 0),
+            };
             self.history_search = Some(search);
             self.show_history_match();
         }
+    }
+
+    /// `↓`: step to the next newer match; the newest match is the end.
+    pub fn history_search_newer(&mut self) {
+        let Some(search) = self.history_search.as_ref() else {
+            return;
+        };
+        let Some(current) = search.matched else {
+            return;
+        };
+        let newer = self
+            .history_matches()
+            .into_iter()
+            .take_while(|index| *index < current)
+            .last();
+        if let Some(index) = newer
+            && let Some(search) = self.history_search.as_mut()
+        {
+            search.matched = Some(index);
+            self.show_history_match();
+        }
+    }
+
+    /// The open search's matches, as newest-first history indices; every
+    /// sent message while the query is empty, none with no search open.
+    pub fn history_matches(&self) -> Vec<usize> {
+        let Some(search) = self.history_search.as_ref() else {
+            return Vec::new();
+        };
+        let query = search.query.to_lowercase();
+        self.input_history
+            .iter()
+            .rev()
+            .enumerate()
+            .filter(|(_, entry)| entry.to_lowercase().contains(&query))
+            .map(|(index, _)| index)
+            .collect()
     }
 
     /// Keep the shown match as the draft, ready to edit or send.
@@ -251,11 +293,8 @@ impl ChatModel {
     }
 
     /// The `from`-th newest input containing `query`, as a newest-first
-    /// index; an empty query matches nothing.
+    /// index; an empty query matches every input.
     fn history_match(&self, query: &str, from: usize) -> Option<usize> {
-        if query.is_empty() {
-            return None;
-        }
         let query = query.to_lowercase();
         self.input_history
             .iter()
@@ -439,5 +478,43 @@ mod tests {
         chat.history_search_accept();
         assert!(chat.history_search.is_none());
         assert_eq!((chat.input.as_str(), chat.cursor), ("git status", 10));
+    }
+
+    #[test]
+    fn the_search_lists_its_matches_newest_first_and_steps_both_ways() {
+        let mut chat = chat("my draft", 8);
+        chat.input_history = vec![
+            "cargo test".into(),
+            "git status".into(),
+            "cargo build".into(),
+        ];
+
+        chat.history_search_step();
+        assert_eq!(
+            chat.history_matches(),
+            [0, 1, 2],
+            "an empty query lists every sent message, newest first"
+        );
+        assert_eq!(chat.input, "my draft", "opening picks nothing yet");
+        chat.history_search_step();
+        assert_eq!(chat.input, "cargo build", "Ctrl+R again picks the newest");
+
+        for ch in "cargo".chars() {
+            chat.history_search_push(ch);
+        }
+        assert_eq!(chat.history_matches(), [0, 2]);
+        chat.history_search_step();
+        assert_eq!(chat.input, "cargo test");
+        chat.history_search_newer();
+        assert_eq!(chat.input, "cargo build");
+        chat.history_search_newer();
+        assert_eq!(chat.input, "cargo build", "the newest match is the end");
+
+        for ch in "zzz".chars() {
+            chat.history_search_push(ch);
+        }
+        assert!(chat.history_matches().is_empty());
+        chat.history_search_cancel();
+        assert!(chat.history_matches().is_empty(), "no search, no list");
     }
 }

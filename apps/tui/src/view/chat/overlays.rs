@@ -15,6 +15,7 @@ use super::{truncate_to_width, wrap_line_raw};
 
 const SLASH_COMMAND_VISIBLE_ROWS: usize = 11;
 const MENTION_VISIBLE_ROWS: usize = 11;
+const HISTORY_SEARCH_VISIBLE_ROWS: usize = 8;
 
 /// Half-width, in columns, of the shimmer's bright band.
 const SHIMMER_BAND: f64 = 4.0;
@@ -288,7 +289,10 @@ fn render_help_overlay(f: &mut Frame, help_area: &mut Rect, area: Rect) {
             "Ctrl+Y / Ctrl+T",
             "Paste the last deletion / swap characters",
         ),
-        k("Ctrl+R", "Search sent messages (again: older)"),
+        k(
+            "Ctrl+R",
+            "Search sent messages (again or ↑: older, ↓: newer)",
+        ),
         k("Ctrl+N / Ctrl+P", "Next / previous in the command list"),
         Line::from(""),
         hdr(" Transcript Mode"),
@@ -1196,6 +1200,109 @@ pub(super) fn render_slash_pane(
     }
 }
 
+/// The `Ctrl+R` search's matches, in a list just above the composer: the
+/// newest nearest it, the chosen one highlighted, the query marked in each.
+/// WHY above, not over, the composer: the composer shows the chosen match
+/// itself, with its cursor, as readline's reverse search does.
+pub(super) fn render_history_search_pane(f: &mut Frame, chat: &ChatModel, input_area: Rect) {
+    let Some(search) = chat.history_search.as_ref() else {
+        return;
+    };
+    let matches = chat.history_matches();
+    let room = input_area.y.saturating_sub(2) as usize;
+    let visible = HISTORY_SEARCH_VISIBLE_ROWS.min(room);
+    let inner_w = input_area.width.saturating_sub(4) as usize;
+    if visible == 0 || inner_w == 0 {
+        return;
+    }
+    let chosen = search
+        .matched
+        .and_then(|matched| matches.iter().position(|index| *index == matched));
+    // WHY a window over the newest-first list: older matches scroll in from
+    // above as the choice moves past the top row.
+    let start = chosen.map_or(0, |chosen| (chosen + 1).saturating_sub(visible));
+    let mut lines: Vec<Line> = matches
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(visible)
+        .map(|(position, index)| {
+            let entry = &chat.input_history[chat.input_history.len() - 1 - index];
+            history_search_line(entry, &search.query, inner_w, chosen == Some(position))
+        })
+        .collect();
+    lines.reverse();
+    if lines.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "no match",
+            Style::default().fg(theme().error),
+        )));
+    }
+
+    let height = lines.len() as u16 + 2;
+    let area = Rect {
+        x: input_area.x,
+        y: input_area.y.saturating_sub(height),
+        width: input_area.width,
+        height,
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(theme().accent));
+    clear(f, area);
+    f.render_widget(Paragraph::new(Text::from(lines)).block(block), area);
+}
+
+/// One sent message as a search row: on one line (`⏎` for each line
+/// break), cut to `width` with `…`, every occurrence of `query` marked.
+fn history_search_line(entry: &str, query: &str, width: usize, chosen: bool) -> Line<'static> {
+    let flat = entry.trim_end().replace('\n', " ⏎ ");
+    let shown = truncate_to_width(&format!(" {flat}"), width);
+    let base = match chosen {
+        true => Style::default().fg(theme().text).bg(theme().selected),
+        false => Style::default().fg(theme().muted_light),
+    };
+    let marked = base.fg(theme().accent).add_modifier(Modifier::BOLD);
+    let chars: Vec<char> = shown.chars().collect();
+    let lower: Vec<char> = chars.iter().map(|ch| fold(*ch)).collect();
+    let query: Vec<char> = query.chars().map(fold).collect();
+    let mut spans = Vec::new();
+    let mut plain = String::new();
+    let mut at = 0;
+    while at < chars.len() {
+        if !query.is_empty() && lower[at..].starts_with(&query) {
+            if !plain.is_empty() {
+                spans.push(Span::styled(std::mem::take(&mut plain), base));
+            }
+            let found: String = chars[at..at + query.len()].iter().collect();
+            spans.push(Span::styled(found, marked));
+            at += query.len();
+        } else {
+            plain.push(chars[at]);
+            at += 1;
+        }
+    }
+    if !plain.is_empty() {
+        spans.push(Span::styled(plain, base));
+    }
+    let line = Line::from(spans);
+    match chosen {
+        true => line.style(Style::default().bg(theme().selected)),
+        false => line,
+    }
+}
+
+/// `ch` lower-cased one character for one, so positions in the folded
+/// text are positions in the shown text.
+fn fold(ch: char) -> char {
+    let mut lower = ch.to_lowercase();
+    match (lower.next(), lower.next()) {
+        (Some(single), None) => single,
+        _ => ch,
+    }
+}
+
 pub(super) fn render_mention_pane(
     f: &mut Frame,
     chat: &ChatModel,
@@ -1738,6 +1845,80 @@ mod tests {
             "the chosen level is reversed"
         );
         assert!(text.contains("←/→ thinking"), "{text}");
+    }
+
+    #[test]
+    fn the_history_search_lists_its_matches_above_the_composer_newest_last() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.input_history = vec![
+            format!("cargo check\nthen {}", "a long tail ".repeat(10)),
+            "cargo test".into(),
+            "git status".into(),
+            "Cargo build".into(),
+        ];
+        let input_area = Rect::new(0, 16, 40, 4);
+        let render = |chat: &ChatModel| {
+            let mut terminal = Terminal::new(TestBackend::new(40, 20)).unwrap();
+            let frame = terminal
+                .draw(|frame| render_history_search_pane(frame, chat, input_area))
+                .unwrap();
+            let buffer = frame.buffer.clone();
+            let rows: Vec<String> = (0..20)
+                .map(|y| (0..40).map(|x| buffer[(x, y)].symbol()).collect())
+                .collect();
+            (buffer, rows)
+        };
+
+        let (_, rows) = render(&chat);
+        assert!(
+            rows.iter().all(|row| row.trim().is_empty()),
+            "no search, no pane"
+        );
+
+        chat.history_search_step();
+        for ch in "cargo".chars() {
+            chat.history_search_push(ch);
+        }
+        chat.history_search_step();
+        let (buffer, rows) = render(&chat);
+        let text = rows.join("\n");
+        let row_of = |needle: &str| rows.iter().position(|row| row.contains(needle));
+        assert_eq!(row_of("git status"), None, "only matches: {text}");
+        let (build, test, check) = (
+            row_of("Cargo build").expect(&text),
+            row_of("cargo test").expect(&text),
+            row_of("cargo check ⏎ then").expect(&text),
+        );
+        assert!(
+            check < test && test < build,
+            "newest nearest the composer: {text}"
+        );
+        assert!(build < 16, "above the composer: {text}");
+        assert!(rows[check].contains('…'), "a long message is cut: {text}");
+        let chosen = rows[test].find("cargo test").unwrap();
+        let chosen = rows[test][..chosen].chars().count() as u16;
+        assert_eq!(
+            buffer[(chosen + 6, test as u16)].bg,
+            theme().selected,
+            "the chosen match is highlighted: {text}"
+        );
+        assert!(
+            buffer[(chosen, test as u16)]
+                .modifier
+                .contains(Modifier::BOLD)
+                && !buffer[(chosen + 6, test as u16)]
+                    .modifier
+                    .contains(Modifier::BOLD),
+            "the query, and only it, is marked: {text}"
+        );
+
+        for ch in "zz".chars() {
+            chat.history_search_push(ch);
+        }
+        let (_, rows) = render(&chat);
+        assert!(rows.join("\n").contains("no match"), "{}", rows.join("\n"));
     }
 
     #[test]
