@@ -485,13 +485,27 @@ fn stale_notice(by: &str, paths: &[String], affected: &[ReadDependency]) -> Stri
             paths.join(", ")
         ));
     }
-    if !affected.is_empty() {
+    let (chains, direct): (Vec<ReadDependency>, Vec<ReadDependency>) = affected
+        .iter()
+        .cloned()
+        .partition(|edge| edge.via.is_some());
+    if !direct.is_empty() {
         notice.push(format!(
             "{by} just committed changes to files that files you read \
              depend on: {}. What those files rely on may have changed. Read \
              the changed files before you finish, and check that your change \
              still fits them.",
-            ReadDependency::list(affected)
+            ReadDependency::list(&direct)
+        ));
+    }
+    // WHY weaker: a second-hop file changed with the commit far less often
+    // than a direct dependent in this repository's history (I-044 design).
+    if !chains.is_empty() {
+        notice.push(format!(
+            "Files you read may also be affected, through files you did not \
+             read: {}. If your change relies on what those files take from \
+             the changed ones, read the changed files too.",
+            ReadDependency::list(&chains)
         ));
     }
     notice.join("\n\n")
@@ -556,6 +570,7 @@ mod tests {
                 path: "src/y.rs".into(),
                 depends_on: "src/x.rs".into(),
                 line: 3,
+                via: None,
             }],
         );
 
@@ -568,6 +583,41 @@ mod tests {
         assert!(
             !notice.contains("files you read:"),
             "no stale files: {notice}"
+        );
+    }
+
+    #[test]
+    fn a_chain_is_told_apart_as_a_weaker_may_also() {
+        let edge = |path: &str, via: Option<&str>| ReadDependency {
+            path: path.into(),
+            depends_on: "src/a.rs".into(),
+            line: 2,
+            via: via.map(str::to_owned),
+        };
+        let notice = stale_notice(
+            "Task t",
+            &[],
+            &[edge("src/b.rs", None), edge("src/c.rs", Some("src/b2.rs"))],
+        );
+        let (direct, chain) = notice.split_once("may also be affected").expect(&notice);
+        assert!(
+            direct.contains("src/b.rs (uses src/a.rs at line 2)"),
+            "{notice}"
+        );
+        assert!(
+            !direct.contains("src/c.rs"),
+            "the chain is not a direct edge: {notice}"
+        );
+        assert!(
+            chain.contains("src/c.rs (uses src/b2.rs at line 2, which uses src/a.rs)"),
+            "{notice}"
+        );
+
+        let only_chain = stale_notice("Task t", &[], &[edge("src/c.rs", Some("src/b2.rs"))]);
+        assert!(only_chain.contains("may also be affected"), "{only_chain}");
+        assert!(
+            !only_chain.contains("depend on:"),
+            "no direct list: {only_chain}"
         );
     }
 

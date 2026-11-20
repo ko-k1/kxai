@@ -110,6 +110,19 @@ the edges, which `task status` shows as `affected: y.rs:3 uses x.rs`, and
 `TaskStale` carries them. They are advice only: a dependent read never fails
 `reads_unchanged`.
 
+The notice also reaches one hop further. A file that names such a dependent
+is reached through it: a worker that read `c.rs`, which uses `b.rs`, which
+uses the changed `a.rs`, is told that `c.rs` may also be affected through
+`b.rs`, in a separate, weaker part of the notice. It is told only when it did
+not read `b.rs` (a file it read was named directly), only when `c.rs` is no
+direct dependent itself, and about at most 5 such files per notice, by path.
+The edge's `via` names the middle file, and `task status` shows it as
+`affected: c.rs:7 uses b.rs → a.rs`. The code graph answers both hops in two
+scans of its index, whatever the number of changed files (about 240 ms for a
+five-file commit on this repository, debug build). The
+[transitive impact design](#transitive-impact-design) gives the measured
+reasons for stopping at two hops.
+
 Validation runs against the proposed overlay, not an unrelated base checkout.
 A successful proposal is committed through the repository transaction path.
 If the base content changed after the worker's original read, the proposal is
@@ -144,10 +157,12 @@ handled errors, not a durable cross-process transaction log.
   that their reads went stale: an edit outside the daemon does not; an undo's
   notice is `TaskStaleByChat` naming the conversation, with no mark that it
   was an undo;
-- dependents are one hop of the Rust module graph, at file level, from the
-  index as it stands when the commit lands (it is not refreshed first):
-  files that depend through another file, through traits or macros, or that
-  are not Rust, and an index not built yet, give no notice;
+- dependents are at most two hops of the Rust module graph, at file level,
+  from the index as it stands when the commit lands (it is not refreshed
+  first): files three or more hops away, a second hop past a middle file the
+  worker read, second-hop files past the fifth in one notice, files that
+  depend through traits or macros or that are not Rust, and an index not
+  built yet, give no notice;
 - an edit outside the daemon can land between the last read check and a
   task's commit, and so can a chat turn's commit or undo: it pins, but does
   not take the workflow's commit lock;
@@ -516,7 +531,8 @@ Build slices the recommendation implies:
 
 **Accepted by the user 2026-11-20 (I-044 S1, "accept"): recommendation C
 with its cap, and the optional `via` field as a persisted and wire
-addition.** The Evidence below describes the code before S2.
+addition. Built by S2 ([current behavior](#current-behavior)).** The Evidence
+below describes the code before S2.
 Whether a running task should also be told about a change that reaches a
 file it read through another file, not only directly, how far that should
 go, and what it costs. The recommendation is a bounded second hop, no

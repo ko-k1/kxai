@@ -714,6 +714,7 @@ fn wire_dependencies(edges: &[koteli_shared::event::ReadDependency]) -> Vec<Wire
             path: edge.path.clone(),
             depends_on: edge.depends_on.clone(),
             line: edge.line,
+            via: edge.via.clone(),
         })
         .collect()
 }
@@ -1346,6 +1347,7 @@ mod tests {
                             path: "src/b.rs".into(),
                             depends_on: "src/a.rs".into(),
                             line: 2,
+                            via: Some("src/m.rs".into()),
                         }],
                     }],
                     questions: Vec::new(),
@@ -1416,6 +1418,7 @@ mod tests {
                     path: "src/b.rs".into(),
                     depends_on: "src/a.rs".into(),
                     line: 2,
+                    via: Some("src/m.rs".into()),
                 }],
             }]
         );

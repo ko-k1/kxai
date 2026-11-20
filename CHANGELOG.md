@@ -3,6 +3,12 @@
 ## [Unreleased]
 
 ### Added
+- **A running task is told about a change two files away**: when a commit changes `a.rs`, a
+  worker that read `c.rs`, which uses `b.rs`, which uses `a.rs`, is told `c.rs` may also be
+  affected, unless it read `b.rs` itself; at most 5 such files per notice. Task status shows
+  `affected: c.rs:7 uses b.rs → a.rs`, and stale-read records and events gain an optional `via`
+  that older readers ignore. The code graph now answers in two index scans per commit instead of
+  one per changed file ([consistency model](docs/core/consistency-model.md#current-behavior)).
 - **`Ctrl+R` in the TUI lists its matches, as Claude Code's history search does**: a list above
   the composer shows the matching sent messages, the newest nearest it, with the query marked and
   the chosen one highlighted; `↑`/`↓` move through them. With nothing typed it lists every sent

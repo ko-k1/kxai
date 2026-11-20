@@ -142,7 +142,7 @@ The Future Semantic World design (ADR-0010); every page labelled Future or Parti
 | [Semantic World](semantic/semantic-world.md) | Future | 2026-09-24 | recommended | 2 | semantic-world, world-model, entities, state, knowledge |
 | [State Model](semantic/state-model.md) | Future | 2026-09-24 | recommended | 9 | semantic-world, state, layers |
 | [Verification Model](semantic/verification-model.md) | Future | 2026-09-24 | recommended | 15 | semantic-world, verification, evidence |
-| [World State](semantic/world-state.md) | Partial | 2026-11-11 | recommended | 5 | semantic-world, world-state, versioning, authority |
+| [World State](semantic/world-state.md) | Partial | 2026-11-20 | recommended | 5 | semantic-world, world-state, versioning, authority |
 
 ### adr/
 

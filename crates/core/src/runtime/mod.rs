@@ -4630,6 +4630,7 @@ mod tests {
             path: "src/y.rs".into(),
             depends_on: "src/x.rs".into(),
             line: 1,
+            via: None,
         };
         let (read_tx, mut read_rx) = mpsc::unbounded_channel();
         let told = Arc::new(StdMutex::new(Vec::new()));
@@ -4714,6 +4715,88 @@ mod tests {
         };
         assert_eq!(stale(dependent_id), vec![expected]);
         assert!(stale(bystander_id).is_empty(), "z.rs does not use x.rs");
+
+        stop_runtime(&runtime_api, runtime_handle).await;
+    }
+
+    #[tokio::test]
+    async fn a_commit_tells_a_running_task_about_a_chain_and_its_attempt_keeps_the_middle_file() {
+        let event_bus = Arc::new(EventBus::new());
+        let base = Arc::new(FixedFiles(
+            [
+                ("src/x.rs".into(), b"old".to_vec()),
+                ("src/y.rs".into(), b"use crate::x;".to_vec()),
+                ("src/w.rs".into(), b"use crate::y;".to_vec()),
+            ]
+            .into(),
+        ));
+        let chain = koteli_shared::event::ReadDependency {
+            path: "src/w.rs".into(),
+            depends_on: "src/x.rs".into(),
+            line: 1,
+            via: Some("src/y.rs".into()),
+        };
+        let (read_tx, mut read_rx) = mpsc::unbounded_channel();
+        let told = Arc::new(StdMutex::new(Vec::new()));
+        let mut runtime = Runtime::new(
+            event_bus.clone(),
+            Arc::new(RwLock::new(Scheduler::new(3))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(OverlapFactory {
+                base,
+                read: read_tx,
+                told: told.clone(),
+                dependents: vec![chain.clone()],
+                told_chat: Default::default(),
+            }),
+        );
+        let runtime_api = runtime.handle();
+        let mut events = event_bus.subscribe(crate::event::EventFilter::All);
+        let runtime_handle = tokio::spawn(async move { runtime.run().await });
+        let described = |description: &str| Task {
+            description: description.into(),
+            ..task()
+        };
+        let (far, writer) = (described("read src/w.rs"), described("write src/x.rs"));
+        let (far_id, writer_id) = (far.id, writer.id);
+
+        runtime_api.submit_task(far).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), read_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        runtime_api.submit_task(writer).await.unwrap();
+        wait_for_state(&runtime_api, writer_id, TaskState::Merged).await;
+        wait_for_state(&runtime_api, far_id, TaskState::Merged).await;
+
+        let expected = koteli_shared::event::StaleRead {
+            by_task: writer_id,
+            paths: Vec::new(),
+            affected: vec![chain],
+        };
+        assert_eq!(*told.lock().unwrap(), vec![(far_id, expected.clone())]);
+        let published = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Ok(Event::TaskStale { affected, .. }) = events.recv().await {
+                    break affected;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(published, expected.affected);
+        let snapshot = runtime_api.snapshot().await.unwrap();
+        let recorded: Vec<_> = snapshot
+            .timing(far_id)
+            .map(|timing| {
+                timing
+                    .attempts
+                    .iter()
+                    .flat_map(|a| a.stale.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(recorded, vec![expected], "the attempt keeps via");
 
         stop_runtime(&runtime_api, runtime_handle).await;
     }

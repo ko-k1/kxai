@@ -18,12 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### I-044 Transitive impact analysis
-
-#### T-194: I-044 S2 — tell a running task about a change two hops from a file it read
-- **Status**: 🔄 in_progress | **Priority**: medium | **Area**: shared, semantic/application (code graph), core (runtime), agents (notice), protocol, clients' attempt lines
-- **Desc**: build the accepted [recommendation C](../docs/core/consistency-model.md#recommendation-c-with-a-cap): a depth-2 dependents walk in two index scans per commit; a second-hop edge only for a worker that read the far file unchanged, not the changed file at its committed version, and not the middle file; at most 5 second-hop edges per notice, worded as weaker; `ReadDependency.via: Option<String>` (serde default, skipped when `None`); `task status` shows `c.rs:7 uses b.rs → a.rs`.
-- **Acceptance**: tests seen failing first for the two-hop notice with `via` recorded, and for no notice at three hops, when the middle file was read, or past the fifth second-hop edge; two scans for a multi-file commit; an old `ReadDependency` without `via` decodes; docs, the Impact Analysis row, and `CHANGELOG.md`; the gate passes.
+None.
 
 ## Backlog
 
@@ -36,6 +31,11 @@ Next, after I-044, in the user's order ("Separate Initiatives", 2026-11-20).
 ## Completed
 
 ### I-044 Transitive impact analysis (in progress)
+
+#### T-194: I-044 S2 — tell a running task about a change two hops from a file it read
+- **Status**: ✅ done | **Priority**: medium | **Area**: shared, semantic/application (code graph), core (runtime), agents (notice), protocol, clients' attempt lines
+- **Desc**: build the accepted [recommendation C](../docs/core/consistency-model.md#recommendation-c-with-a-cap): a depth-2 dependents walk in two index scans per commit; a second-hop edge only for a worker that read the far file unchanged, not the changed file at its committed version, and not the middle file; at most 5 second-hop edges per notice, worded as weaker; `ReadDependency.via: Option<String>` (serde default, skipped when `None`); `task status` shows `c.rs:7 uses b.rs → a.rs`.
+- **Acceptance passed** (2026-11-20): seen failing first, then passing: `a_chain_edge_names_its_middle_file_and_a_direct_one_reads_as_before` (shared: an edge without `via` decodes, `None` is not written, the wording), `dependent_lines_are_the_pairs_of_one_pass_with_each_first_line` (semantic), `a_file_two_hops_away_is_a_dependent_through_its_middle_file_and_no_further` (a real code graph over a ← b ← c ← d: c through b, no d, a file naming a and b only directly), `a_chain_reaches_a_worker_only_past_a_middle_file_it_did_not_read` (runtime filter: past a read middle file, a file told directly, and the sixth chain are dropped), `a_chain_is_told_apart_as_a_weaker_may_also` (the notice), the daemon's wire conversion keeping `via`, the protocol attempt line and the CLI event line (`c.rs:7 uses b.rs → a.rs`); `a_commit_tells_a_running_task_about_a_chain_and_its_attempt_keeps_the_middle_file` (a real runtime: the told worker, the `TaskStale` event, and the attempt record carry `via`) failed against a build that dropped `via` in `affected_reads`. Two scans per commit: `file_dependents` for five changed files of this repository took 238 to 249 ms in a debug build (119 direct edges, 244 chains), against about 108 ms per scan measured in S1. Docs (consistency model, world state), the Impact Analysis row, and `CHANGELOG.md`.
 
 #### T-193: I-044 S1 — design telling a running task about a change that reaches its reads through other files
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs (consistency model)

@@ -10,7 +10,7 @@ reading_order: 5
 # World State
 
 Status: **Partial — design, proposed; only file-level stale impact analysis is
-built ([what exists today](#what-exists-today))** as of 2026-11-11.
+built ([what exists today](#what-exists-today))** as of 2026-11-20.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -118,10 +118,11 @@ every transition; models only propose.
 Impact analysis exists at file level, for one branch: a task's commit marks
 each running task whose worker read a changed file `stale` and tells it to
 re-observe ([consistency model](../core/consistency-model.md#current-behavior)).
-The code graph's file dependents widen it by one hop: a running task that read
-a file naming a changed one is told it may be affected, with the edge. There
-is no `invalid` or `affected plan` branch, and no transitive or symbol-level
-impact.
+The code graph's file dependents widen it by two hops: a running task that
+read a file naming a changed one is told it may be affected, with the edge,
+and one that read a file naming such a dependent, without reading the middle
+file, is told more weakly, with the chain. There is no `invalid` or
+`affected plan` branch, no impact past two hops, and no symbol-level impact.
 
 ## Related documents
 

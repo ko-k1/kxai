@@ -213,11 +213,20 @@ mod tests {
                 TaskStaleRead {
                     by_task: "task-b".into(),
                     paths: vec!["src/c.rs".into()],
-                    affected: vec![TaskReadDependency {
-                        path: "src/d.rs".into(),
-                        depends_on: "src/c.rs".into(),
-                        line: 4,
-                    }],
+                    affected: vec![
+                        TaskReadDependency {
+                            path: "src/d.rs".into(),
+                            depends_on: "src/c.rs".into(),
+                            line: 4,
+                            via: None,
+                        },
+                        TaskReadDependency {
+                            path: "src/e.rs".into(),
+                            depends_on: "src/c.rs".into(),
+                            line: 9,
+                            via: Some("src/d.rs".into()),
+                        },
+                    ],
                 },
                 TaskStaleRead {
                     by_task: "task-c".into(),
@@ -226,6 +235,7 @@ mod tests {
                         path: "src/e.rs".into(),
                         depends_on: "src/f.rs".into(),
                         line: 1,
+                        via: None,
                     }],
                 },
             ],
@@ -235,7 +245,7 @@ mod tests {
             attempt.line(),
             "running; stale: src/a.rs, src/b.rs (changed by task task-a); \
              stale: src/c.rs (changed by task task-b); \
-             affected: src/d.rs:4 uses src/c.rs (changed by task task-b); \
+             affected: src/d.rs:4 uses src/c.rs, src/e.rs:9 uses src/d.rs → src/c.rs (changed by task task-b); \
              affected: src/e.rs:1 uses src/f.rs (changed by task task-c)"
         );
         let value = serde_json::to_value(&attempt).unwrap();
@@ -1047,8 +1057,26 @@ pub struct TaskReadDependency {
     pub path: String,
     /// The changed file it names.
     pub depends_on: String,
-    /// The 1-based line in `path` of its first use of `depends_on`.
+    /// The 1-based line in `path` of its first use of `depends_on`, or of
+    /// `via` when the edge is a chain.
     pub line: usize,
+    /// The file between them when `path` reaches `depends_on` through
+    /// another file; absent for a direct edge and from older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+}
+
+impl TaskReadDependency {
+    /// `y.rs:3 uses x.rs`, or `c.rs:7 uses b.rs → a.rs` for a chain.
+    pub fn short(&self) -> String {
+        match &self.via {
+            Some(via) => format!(
+                "{}:{} uses {via} → {}",
+                self.path, self.line, self.depends_on
+            ),
+            None => format!("{}:{} uses {}", self.path, self.line, self.depends_on),
+        }
+    }
 }
 
 /// What one attempt spent on models. `input_tokens` includes the cached
@@ -1295,10 +1323,7 @@ impl TaskAttempt {
                 parts.push(format!("stale: {} (changed by {by})", paths.join(", ")));
             }
             if !affected.is_empty() {
-                let edges: Vec<String> = affected
-                    .iter()
-                    .map(|edge| format!("{}:{} uses {}", edge.path, edge.line, edge.depends_on))
-                    .collect();
+                let edges: Vec<String> = affected.iter().map(TaskReadDependency::short).collect();
                 parts.push(format!("affected: {} (changed by {by})", edges.join(", ")));
             }
         }

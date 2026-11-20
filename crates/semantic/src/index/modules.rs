@@ -105,6 +105,27 @@ impl<'a> IndexView<'a> {
             .collect()
     }
 
+    /// [`Self::dependents_of`], with the line of each dependent's first use
+    /// of the file it names.
+    pub fn dependent_lines(&self, files: &BTreeSet<&str>) -> Vec<(&'a str, &'a str, usize)> {
+        let mut first: BTreeMap<(&'a str, &'a str), usize> = BTreeMap::new();
+        for used in self.all_uses() {
+            if let ModuleNode::File(named) = used.target
+                && used.file != named
+                && files.contains(named)
+            {
+                first
+                    .entry((used.file, named))
+                    .and_modify(|line| *line = (*line).min(used.line))
+                    .or_insert(used.line);
+            }
+        }
+        first
+            .into_iter()
+            .map(|((dependent, named), line)| (dependent, named, line))
+            .collect()
+    }
+
     /// The other crates of the index and the outside crates that the crate
     /// rooted at `root` names, or `None` when `root` is no crate root.
     pub fn crate_dependencies(&self, root: &str) -> Option<Vec<ModuleEdge<'a>>> {
