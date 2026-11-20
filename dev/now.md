@@ -25,7 +25,7 @@ are evidenced, this section returns to `None` and the queue is removed.
   - S2 (code): build the accepted recommendation, with a test seen failing first: a running task that read a file two hops from a changed one gets the notice with the chain, and one beyond the bound does not.
   - S3 (live): one commit through the [live delegation check](../.agents/skills/live-check-delegation/SKILL.md) that reaches a running task's read file through a chain, with the notice and `task status` line recorded in the page.
 - **Non-goals**: symbol-level impact (a changed function's callers); type-, trait-, or macro-driven dependencies; non-Rust files; the `invalid` (suspend) and `affected plan` (re-plan) branches; failing `reads_unchanged` for a dependent read (notices stay advice); refreshing the index before answering.
-- **Decisions to make**: S1's recommendation, by the user; a change to the `TaskStale` event or the persisted attempt record (a chain where one edge is now) is a wire and persisted change, ask-first ([compatibility](../.agents/rules/compatibility.md)).
+- **Decisions to make**: S1's recommendation, accepted ("accept", 2026-11-20: option C with its cap, and `via` on `ReadDependency` as a persisted and wire addition); a change to the `TaskStale` event or the persisted attempt record (a chain where one edge is now) is a wire and persisted change, ask-first ([compatibility](../.agents/rules/compatibility.md)).
 - **First Vertical Slice**: S1: the design section names the walk, its bound, the notice's wording, the event and record changes if any, and the acceptance S2 must show.
 - **Dependencies**: none beyond the current code.
 - **Verification**: S1: code citations and the measured fan-out (commands and output), check_docs and the link check; S2: tests seen failing first, focused tests, the full gate; S3: the live run's commands and output verbatim.
@@ -41,8 +41,8 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The [consistency model](../docs/core/consistency-model.md) page has a design section with code citations, the measured fan-out by hop count, options, the notice's wording, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it and any wire change; `check_docs.py` and the link check pass. | T-193 | in_progress |
-| S2 | The accepted recommendation is built: a running task that read a file two hops from a changed one gets the notice with the chain, one beyond the bound does not, each test seen failing first; docs, the Impact Analysis row, and `CHANGELOG.md` updated; gate passes. | to create | pending |
+| S1 | The [consistency model](../docs/core/consistency-model.md) page has a design section with code citations, the measured fan-out by hop count, options, the notice's wording, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it and any wire change; `check_docs.py` and the link check pass. | T-193 | done |
+| S2 | The accepted recommendation is built: a running task that read a file two hops from a changed one gets the notice with the chain, one beyond the bound does not, each test seen failing first; docs, the Impact Analysis row, and `CHANGELOG.md` updated; gate passes. | T-194 | in_progress |
 | S3 | A live delegated task is told about a commit that reaches its read file through a chain, the notice and `task status` line recorded in the consistency model page. | to create | pending |
 
 ## Last closed

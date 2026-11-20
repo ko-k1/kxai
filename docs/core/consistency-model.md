@@ -15,7 +15,7 @@ line merge of a task's change onto a written file that moved on; Future
 semantic design
 ([stable snapshot reads design](#stable-snapshot-reads-design),
 [commit conflict resolution design](#commit-conflict-resolution-design),
-[transitive impact design](#transitive-impact-design), proposed)**
+[transitive impact design](#transitive-impact-design))**
 as of 2026-11-20.
 
 ## Current behavior
@@ -514,7 +514,9 @@ Build slices the recommendation implies:
 
 ## Transitive impact design
 
-**Proposed (I-044 S1, 2026-11-20); waiting for the user's decision.**
+**Accepted by the user 2026-11-20 (I-044 S1, "accept"): recommendation C
+with its cap, and the optional `via` field as a persisted and wire
+addition.** The Evidence below describes the code before S2.
 Whether a running task should also be told about a change that reaches a
 file it read through another file, not only directly, how far that should
 go, and what it costs. The recommendation is a bounded second hop, no
