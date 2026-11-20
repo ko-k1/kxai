@@ -9,6 +9,7 @@ mod layout;
 mod model_picker;
 mod notifications;
 mod session;
+pub(crate) mod stored;
 mod turn_launch;
 mod turn_log;
 mod workspace;

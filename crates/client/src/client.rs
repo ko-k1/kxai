@@ -11,11 +11,12 @@ use koteli_protocol::{
     ChatConfirmationAction, ChatSessionAttachParams, ChatSessionCancelParams,
     ChatSessionCancelledResult, ChatSessionDeltaFrame, ChatSessionIdParams,
     ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult,
-    ChatStreamDelta, ClientToken, DaemonEndpoint, DaemonStatusResult, GraphNodeDetail,
-    GraphNodeParams, GraphSnapshotResult, ProtocolErrorCode, RequestEnvelope, RetryTaskParams,
-    RpcMethod, SubscribeFilter, SubscribeParams, SubscribeResult, TaskCancelledResult,
-    TaskIdParams, TaskRetriedResult, TaskSummary, WorkspaceCallParams, WorkspaceCallResult,
-    WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams, WorkspaceOpenResult,
+    ChatStreamDelta, ClientToken, ConversationGetParams, ConversationGetResult, DaemonEndpoint,
+    DaemonStatusResult, GraphNodeDetail, GraphNodeParams, GraphSnapshotResult, ProtocolErrorCode,
+    RequestEnvelope, RetryTaskParams, RpcMethod, SubscribeFilter, SubscribeParams, SubscribeResult,
+    TaskCancelledResult, TaskIdParams, TaskRetriedResult, TaskSummary, WorkspaceCallParams,
+    WorkspaceCallResult, WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams,
+    WorkspaceOpenResult,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::AgentSteer;
@@ -425,6 +426,58 @@ impl DaemonClient {
         params: ChatAgentStartParams,
     ) -> Result<ChatSessionStartResult, ClientError> {
         self.call(RpcMethod::ChatAgentStart, params).await
+    }
+
+    /// Read one page of a conversation the daemon stores (ADR-0015).
+    pub async fn conversation_get(
+        &mut self,
+        params: ConversationGetParams,
+    ) -> Result<ConversationGetResult, ClientError> {
+        self.call(RpcMethod::ConversationGet, params).await
+    }
+
+    /// Read a whole stored conversation, page by page.
+    ///
+    /// WHY the last page's summary: a turn that ends between two pages
+    /// rewrites the record, and the newest summary describes what was read
+    /// last. The pages may then mix two versions; a caller that needs one
+    /// version compares `summary.message_count` with the messages it got.
+    pub async fn conversation_read_all(
+        &mut self,
+        conversation_id: &str,
+    ) -> Result<ConversationGetResult, ClientError> {
+        let mut page = self
+            .conversation_get(ConversationGetParams {
+                conversation_id: conversation_id.to_owned(),
+                offset: 0,
+                limit: None,
+            })
+            .await?;
+        let mut messages = std::mem::take(&mut page.messages);
+        loop {
+            let read = u64::try_from(messages.len()).unwrap_or(u64::MAX);
+            if read >= page.summary.message_count {
+                break;
+            }
+            let next = self
+                .conversation_get(ConversationGetParams {
+                    conversation_id: conversation_id.to_owned(),
+                    offset: read,
+                    limit: None,
+                })
+                .await?;
+            // WHY stop on an empty page: the conversation shrank (a client
+            // imported a shorter one) and there is nothing past `read`.
+            if next.messages.is_empty() {
+                page = next;
+                break;
+            }
+            messages.extend(next.messages.iter().cloned());
+            page = next;
+        }
+        page.messages = messages;
+        page.offset = 0;
+        Ok(page)
     }
 
     /// Answer one confirmation request raised by a daemon agent turn.

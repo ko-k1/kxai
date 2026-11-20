@@ -53,4 +53,10 @@ pub(crate) struct TurnStream {
 pub(crate) trait TurnLauncher: Send + Sync {
     /// Start `request`. Must be called inside a Tokio runtime.
     fn launch(&self, request: TurnRequest) -> TurnStream;
+
+    /// Whether a turn this launcher started keeps running after the client
+    /// exits: true where the daemon runs it (ADR-0015), false in process.
+    fn outlives_client(&self) -> bool {
+        false
+    }
 }

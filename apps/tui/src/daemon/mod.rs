@@ -1,6 +1,7 @@
 mod actions;
 mod chat;
 mod connect;
+mod conversation;
 mod endpoint;
 mod events;
 mod ledger;
@@ -10,6 +11,7 @@ pub use chat::DaemonChatBackend;
 pub(crate) use chat::{
     DaemonTurnLauncher, LiveChatObservation, cancel_live_conversation, observe_live_conversation,
 };
+pub(crate) use conversation::read_stored_conversation;
 pub use endpoint::SharedDaemonEndpoint;
 pub use ledger::ChatSessionLedger;
 pub use service::DaemonCommandError;

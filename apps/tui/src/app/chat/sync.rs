@@ -2,70 +2,45 @@
 
 use super::*;
 
-/// Daemon cancellations started by a quit.
-///
-/// WHY: a turn runs in the daemon, so interrupting it here only stops this
-/// client's view of it. Quitting records the turn as interrupted; without the
-/// cancellation the daemon would finish it — writing files — behind a
-/// transcript that says it stopped.
-pub(crate) struct QuitCancellations(Vec<tokio::task::JoinHandle<()>>);
-
-impl QuitCancellations {
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    /// Block until every cancellation lands or `grace` passes.
-    ///
-    /// Must run outside the async runtime, as the TUI's main loop does: the
-    /// runtime is about to shut down and would drop the requests unsent.
-    pub(crate) fn wait(self, grace: std::time::Duration) {
-        if self.0.is_empty() {
-            return;
-        }
-        let pending = async {
-            for task in self.0 {
-                let _ = task.await;
-            }
-        };
-        let _ = tokio::runtime::Handle::current()
-            .block_on(async { tokio::time::timeout(grace, pending).await });
-    }
-}
-
 impl App {
-    /// Final flush for application quit: a turn still running at quit time
-    /// would otherwise be aborted on drop with no footer, no retry sidecar,
-    /// and its prompt only in task memory — losing the user message on
-    /// reopen. Interrupting first terminates every busy turn through the
-    /// normal path so the same tick persists everything.
+    /// Final flush for application quit.
     ///
-    /// Turns this TUI owns are also cancelled in the daemon. Observed turns
-    /// are left running: they belong to another client, which quitting here
-    /// must not stop.
-    pub fn sync_chat_session_for_quit(&mut self) -> QuitCancellations {
-        let endpoint = self.connection.chat_daemon_endpoint.current();
-        let mut cancellations = Vec::new();
+    /// A turn this TUI started in the daemon keeps running (ADR-0015): it
+    /// is left alone, and its tab's title is returned so the user is told
+    /// once, after the terminal is restored, where it went. Every other busy
+    /// turn (an in-process one, which dies with the TUI, or another
+    /// client's turn this tab only watched) is interrupted first, so the
+    /// same tick persists its prompt, footer, and retry sidecar instead of
+    /// losing them when the runtime drops its task.
+    pub fn sync_chat_session_for_quit(&mut self) -> Vec<String> {
+        let mut left_running = Vec::new();
         if let Some(workspace) = self.chat.workspace.as_mut() {
             for tab in workspace.tabs_mut() {
                 if !tab.chat.agent_busy {
                     continue;
                 }
-                if !tab.chat.remote_observation
-                    && let (Some(endpoint), Some(conversation_id)) =
-                        (endpoint.clone(), tab.chat.conversation_id())
-                {
-                    cancellations.push(super::live::spawn_daemon_cancel(
-                        endpoint,
-                        conversation_id.to_string(),
-                    ));
+                if tab.chat.turn_outlives_quit() {
+                    let title = tab
+                        .session_id
+                        .and_then(|id| self.session.store.sessions.iter().find(|s| s.id == id))
+                        .map(|info| info.title.clone())
+                        .filter(|title| !title.trim().is_empty())
+                        .unwrap_or_else(|| "untitled chat".to_string());
+                    left_running.push(title);
+                    tab.chat.detach_for_quit();
+                    continue;
                 }
                 tab.chat.interrupt();
             }
         }
         self.sync_chat_session();
-        QuitCancellations(cancellations)
+        self.chat.quit_notice = quit_notice(&left_running);
+        left_running
+    }
+
+    /// What to print once the terminal is restored after a quit, if any.
+    pub fn take_quit_notice(&mut self) -> Option<String> {
+        self.chat.quit_notice.take()
     }
 
     pub fn sync_chat_session(&mut self) {
@@ -355,4 +330,25 @@ impl App {
         }
         self.sync_chat_session();
     }
+}
+
+/// Tell the user which turns keep running, and how to stop them.
+fn quit_notice(left_running: &[String]) -> Option<String> {
+    let (first, rest) = left_running.split_first()?;
+    let turns = if rest.is_empty() {
+        format!("A turn keeps running in kotelid: \"{first}\".")
+    } else {
+        format!(
+            "{} turns keep running in kotelid: {}.",
+            left_running.len(),
+            left_running
+                .iter()
+                .map(|title| format!("\"{title}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    Some(format!(
+        "{turns} Reopen koteli to follow it; press Esc twice there to stop it."
+    ))
 }

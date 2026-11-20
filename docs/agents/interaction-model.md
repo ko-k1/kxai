@@ -414,7 +414,15 @@ failures and backpressure.
 - **Task List** — ID, session, description, kind, state, verification
   state, created timestamp; children sit under their parent
 - **Task Detail** — info pane + scrollable 100-event log
-- **Chat Mode** — conversation + input panes + collapsible tool-call sidebar
+- **Chat Mode** — conversation + input panes + collapsible tool-call sidebar.
+  Quitting leaves a turn this TUI started in the daemon running and prints,
+  once the terminal is restored, which turns keep running and that `Esc`
+  twice in a reopened TUI stops them; an in-process turn is interrupted
+  instead. A reopened session follows a running turn live; when the daemon
+  no longer streams it, the tab reads the stored conversation once
+  (`conversation.get`), appends a turn that finished meanwhile to the local
+  session, and offers `/retry` for one the daemon could not finish
+  ([migration](../migrations/2026-11-turns-outlive-the-tui.md))
 - **Node Graph** (`g`) — agent cards on a canvas with ports and wires; drag
   cards and the view with the mouse; an agent pane that steers a running
   worker ([node graph](../operations/node-graph.md#tui-koteli))

@@ -211,7 +211,13 @@ impl App {
                     }
                     changed = true;
                 }
-                Ok(Ok(None)) | Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
+                Ok(Ok(None)) => {
+                    self.chat.pending_live_observations.remove(&tab_id);
+                    // Nothing live to follow: the turn may have ended where
+                    // only the daemon's stored conversation still has it.
+                    self.queue_stored_conversation_read(tab_id);
+                }
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
                     self.chat.pending_live_observations.remove(&tab_id);
                 }
                 Ok(Err(error)) => {

@@ -171,7 +171,10 @@ impl App {
         self.mode = Mode::Chat;
     }
 
-    fn load_chat_session_model(&mut self, session_id: Uuid) -> Option<(ChatModel, String, String)> {
+    pub(super) fn load_chat_session_model(
+        &mut self,
+        session_id: Uuid,
+    ) -> Option<(ChatModel, String, String)> {
         let info = self
             .session
             .store

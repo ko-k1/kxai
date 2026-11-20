@@ -30,8 +30,10 @@ root. Confirmations are answered by id over `chat_agent.confirm`, from any
 attached client. Every turn ends with a transcript the client sends back next
 turn; a failed turn's transcript is the rolled-back conversation plus what a
 retry needs. The TUI keeps only tool *definitions*, to estimate its context.
-Interrupting, or quitting while a turn this TUI started is running, cancels
-the turn in the daemon. A conversation runs one agent turn at a time, and a
+Interrupting cancels the turn in the daemon; quitting the TUI leaves a turn it
+started running there and says so, and a reopened TUI follows it or adopts
+its end from the stored conversation
+([migration](../migrations/2026-11-turns-outlive-the-tui.md)). A conversation runs one agent turn at a time, and a
 client whose connection drops re-attaches from the last update it received
 rather than treating the turn as failed. See
 [ADR-0005](../adr/0005-daemon-owned-agent-loop.md).
@@ -55,14 +57,15 @@ replayable with `retry` unless the turn had called a tool. `chat_agent.start`
 with `history` still works for one migration release, as an import: the
 client's history replaces the stored conversation (an empty one empties it),
 and the turn's end is stored. Today's clients still send `history` and keep
-their own copy; they move to `conversation.send` in S3 to S5. Nothing is
+their own copy; the TUI reads the stored conversation to catch up after a quit
+(S3a), and clients move to `conversation.send` in S4 and S5. Nothing is
 evicted; a client deletes a conversation.
 
-Future, accepted in ADR-0015 (I-045 S3 to S6): a turn keeps running when its
-client quits, several clients (TUI, `koteli-cli`, GUI) share one
-conversation, every prompt arrives in one typed shape each client can
-answer, in text where it accepts text, and an unattended mode decides whether
-a prompt nobody can answer waits (default 24 h) or is answered by policy.
+Future, accepted in ADR-0015 (I-045 S3b to S6): several clients (TUI,
+`koteli-cli`, GUI) share one conversation, every prompt arrives in one typed
+shape each client can answer, in text where it accepts text, and an
+unattended mode decides whether a prompt nobody can answer waits (default
+24 h) or is answered by policy.
 
 ## Choosing the model and thinking level
 

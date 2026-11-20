@@ -25,6 +25,7 @@ use super::project_context::ProjectContext;
 mod compaction;
 mod live;
 mod session;
+mod stored;
 mod sync;
 mod tabs;
 mod turn;
@@ -77,6 +78,8 @@ pub(super) struct PendingUndo {
     rx: tokio::sync::oneshot::Receiver<UndoReply>,
     _task: OwnedTask,
 }
+
+pub(super) use stored::PendingStoredRead;
 
 pub(super) struct PendingLiveObservation {
     rx: tokio::sync::oneshot::Receiver<Result<Option<crate::daemon::LiveChatObservation>, String>>,

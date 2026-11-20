@@ -289,6 +289,13 @@
   `src/lib.rs`. Paths are now normalized when stored, matching every other platform.
 
 ### Changed
+- **Quitting the TUI no longer stops its turns**: a turn the TUI started keeps running in `kotelid`
+  and finishes on its own; after the terminal is restored the TUI prints which turns keep running
+  and that `Esc` twice in a reopened TUI stops them. Reopening the session follows the turn live,
+  or, once the daemon no longer streams it (15 minutes on, or after a restart), reads the stored
+  conversation and shows the turn that finished meanwhile; a turn the daemon could not finish is
+  offered as `/retry`. Turns run without a daemon still stop on quit
+  ([migration guide](docs/migrations/2026-11-turns-outlive-the-tui.md)).
 - **A delegated task's report no longer waits on a read of the whole event journal**: when a
   task's first records have left `kotelid`'s 4096-record event cache, the journal now reads only
   the segments written since the task was created, on a blocking thread, instead of parsing every
