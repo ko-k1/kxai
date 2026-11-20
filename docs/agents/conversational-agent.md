@@ -36,11 +36,12 @@ client whose connection drops re-attaches from the last update it received
 rather than treating the turn as failed. See
 [ADR-0005](../adr/0005-daemon-owned-agent-loop.md).
 
-Future, proposed in [ADR-0015](../adr/0015-daemon-owned-conversations.md)
+Future, accepted in [ADR-0015](../adr/0015-daemon-owned-conversations.md)
 (I-045): the daemon keeps each conversation, a turn keeps running when its
 client quits, several clients (TUI, `koteli-cli`, GUI) share one
-conversation, and every prompt arrives in one typed shape each client can
-answer, in text where it accepts text.
+conversation, every prompt arrives in one typed shape each client can
+answer, in text where it accepts text, and an unattended mode decides whether
+a prompt nobody can answer waits (default 24 h) or is answered by policy.
 
 ## Choosing the model and thinking level
 

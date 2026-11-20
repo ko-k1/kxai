@@ -20,16 +20,24 @@ Task execution and history. Which capability to work on comes from
 
 ### I-045 Daemon-owned sessions every client can share
 
-#### T-196: I-045 S1 — ADR for daemon-owned sessions shared by every client
-- **Status**: 🔄 in_progress | **Priority**: medium | **Area**: docs (ADR, conversational agent, architecture, security model)
-- **Desc**: an ADR superseding ADR-0005's client-held transcript: the daemon's session store (contents, location, schema version, eviction), the session lifecycle (start, detach, re-attach, cancel, end), several attached clients (who sends the next message, a prompt answered once and shown resolved elsewhere), one typed prompt event (kind, allowed answers, text), compatibility with older clients and daemons and the migration plan, what a remote session would add (listener, TLS, token scope) without building it; evidence with code citations, options, constraints, unknowns, and S2's acceptance.
-- **Acceptance**: the ADR and the owning pages' design sections; the user accepts it and the wire and persisted changes; `check_docs.py` and the link check pass.
+#### T-197: I-045 S2 — the daemon keeps each conversation
+- **Status**: 🔄 in_progress | **Priority**: medium | **Area**: protocol, application (daemon chat), kotelid, docs
+- **Desc**: build [ADR-0015](../docs/adr/0015-daemon-owned-conversations.md) Decisions 1 and 2, and the restart part of 3: a per-project conversation store (`conversations/<id>.json`, `schema_version: 1`, atomic rewrites); `conversation.send` with only the new messages (or a retry); `conversation.list`, `get` (paged), `create`, `rename`, `delete`; `chat_agent.start` with `history` as an import; a turn running at a daemon stop stored `interrupted` with its retry; the unattended mode field stored (its behavior is S3).
+- **Acceptance**: tests seen failing first; old and new wire forms pinned by fixtures; a record survives a daemon restart; the conversation record round-trips and rejects an unknown version clearly; docs (conversational agent, architecture transports, self-contained local state, configuration if keys land), `CHANGELOG.md`; gate passes.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-045 Daemon-owned sessions every client can share (in progress)
+
+#### T-196: I-045 S1 — ADR for daemon-owned sessions shared by every client
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs (ADR, conversational agent, architecture, security model)
+- **Desc**: an ADR superseding ADR-0005's client-held transcript: the daemon's session store (contents, location, schema version, eviction), the session lifecycle (start, detach, re-attach, cancel, end), several attached clients (who sends the next message, a prompt answered once and shown resolved elsewhere), one typed prompt event (kind, allowed answers, text), compatibility with older clients and daemons and the migration plan, what a remote session would add (listener, TLS, token scope) without building it; evidence with code citations, options, constraints, unknowns, and S2's acceptance.
+- **Acceptance passed** (2026-11-20): [ADR-0015](../docs/adr/0015-daemon-owned-conversations.md) (#386, and the unattended-mode revision carried after it) holds the user's intent, the evidence with code citations (`ChatAgentStartParams`, `CHAT_SESSION_TTL`, the 4,096-delta replay, `QUIT_CANCEL_GRACE`, `CONFIRMATION_TIMEOUT`, each client's store, an unknown event failing an older client's frame), nine decisions, compatibility and migration, alternatives, unknowns, and S2 to S6. The user added unattended mode ("when client not connected, wait for long time … additional option for automation or observing work") and accepted it ("accept change"). `check_docs.py` and the link check pass.
+
 
 ### I-044 Transitive impact analysis (closed 2026-11-20)
 

@@ -9,11 +9,12 @@ reading_order: 15
 
 # ADR-0015: The Daemon Owns Conversations, and Every Client Can Share One
 
-Status: **Future — proposed decision** as of 2026-11-20. Nothing it decides
-is built; it waits for the user's acceptance (I-045 S1). When accepted, it
-supersedes the client-held transcript of
-[ADR-0005](0005-daemon-owned-agent-loop.md) (Consequence "clients must send
-the full conversation", Amendment item 2) and nothing else of it.
+Status: **Future — accepted decision** as of 2026-11-20. Accepted by the
+user ([decisions](#decisions-accepted-2026-11-20)); nothing it decides is
+built yet, and I-045 S2 to S6 build it. It supersedes the client-held
+transcript of [ADR-0005](0005-daemon-owned-agent-loop.md) (Consequence
+"clients must send the full conversation", Amendment item 2) and nothing else
+of it; until S2 is built, that part of ADR-0005 still describes the code.
 
 **Date:** 2026-11-20
 
@@ -311,6 +312,19 @@ None of these is built by I-045.
 | S4 | The TUI, `koteli-cli chat --resume`, and the GUI attached to one conversation render the same `UserMessage` and stream; a prompt answered in one is shown answered in the others; gate passes |
 | S5 | Every prompt arrives as `Prompt` to clients that ask for it and as `ConfirmRequest` to others; the GUI and `koteli-cli ask --interactive` answer a worker's question in text; gate passes |
 | S6 | Live: two clients on one conversation, one quits mid-turn, the other answers a worker's question in text, the task merges; recorded in the conversational agent page |
+
+## Decisions (accepted 2026-11-20)
+
+1. The record as written, with unattended mode ("accept change"): Decisions
+   1 to 9.
+2. The open questions left at their proposed answers: `unattended_wait`
+   defaults to 24 h; `automate` decides by the profile's grants and
+   `automate_merge` alone; the conversation list is per project.
+3. Approved as additions: the `conversation.*` methods, the `UserMessage`,
+   `Prompt`, and `PromptResolved` events, the optional `events` list on
+   `chat_session.attach`, the conversation record (`schema_version: 1`), and
+   the `[conversations]` keys. The migration guide for quitting no longer
+   stopping a turn ships with S3, when that behavior changes.
 
 ## Related documents
 
