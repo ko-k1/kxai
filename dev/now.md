@@ -15,57 +15,56 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-044
-- **Status**: approved ("yes right", 2026-11-20)
-- **Outcome**: when a commit changes a file, a running task whose worker read a file that depends on it through other files, not only directly, is told so before its next model turn, with the chain of edges that connects them, and only as far as the change can reach.
-- **Why now**: every in-scope row of the [release scope](gaps.md#release-scope) is built or deferred, and I-040, I-041, and I-042 built the first three **Stretch** items; the fourth and last is transitive impact analysis ([Impact Analysis Engine](gaps.md#semantic-analysis), Partial; deferred except "stretch: transitive impact"). `git rev-list --count origin/dev` is 1,625, against about 2,500 for the pre-release ([release milestones](../docs/operations/release.md#release-milestones)). Today the runtime asks `CodeGraphService::file_dependents` (`crates/application/src/code_graph/dependents.rs`, through `BehaviorFactory::file_dependents`) for the files that name a changed `.rs` file: one hop of the module graph, and the [consistency model's limits](../docs/core/consistency-model.md#current-limits) list "files that depend through another file" as giving no notice. No design decides how far to follow the chain, what bounds it, or how a notice names a chain: the [world state](../docs/semantic/world-state.md#impact-analysis) page has only the branch diagram. So S1 designs it.
-- **Source gaps**: [Impact Analysis Engine](gaps.md#semantic-analysis). Owning pages: [consistency model](../docs/core/consistency-model.md) (the notice), [world state](../docs/semantic/world-state.md#impact-analysis) (impact analysis).
+- **ID**: I-045
+- **Status**: proposed
+- **Outcome**: a conversation lives in the daemon, as an opencode server's sessions do: a model turn keeps running after the client that started it exits; the TUI, `koteli-cli`, and the GUI can attach to one session at once and see the same stream; and anything the daemon asks a human (a tool permission, the merge gate, a worker's `ask_human` question) reaches every attached client in one typed shape that each can answer, in text where the prompt accepts it. A secure remote session stays a small step away.
+- **Why now**: the user asked for it on 2026-11-20 ("keep llm working on daemon even exit client, so this behavior like opencode server and client. session are able to connect multiple client spaces, make this to more easier feature secure remote session"; the web dashboard excluded), to follow I-044 ("Separate Initiatives"): a recorded override by the user. Today the loop already runs in the daemon and a turn's stream outlives its connection ([daemon transports](../docs/architecture/architecture.md#daemon-transports)), but the conversation is the client's: each turn ends with a transcript the client sends back ([ADR-0005](../docs/adr/0005-daemon-owned-agent-loop.md)); quitting the TUI cancels its turns (`QUIT_CANCEL_GRACE`, `apps/tui/src/runtime.rs`); every prompt is a `ConfirmRequest` named by convention, which the GUI cannot answer in text and `koteli-cli ask` answers by itself ([who can answer](../docs/core/adaptive-orchestration.md#asking-the-delegating-human-mid-task-design)). Full proposal: [plan](../.agents/plans/2026-11-20-daemon-owned-sessions.md).
+- **Source gaps**: none in [`gaps.md`](gaps.md) (a user request); owning pages: [conversational agent](../docs/agents/conversational-agent.md), [architecture](../docs/architecture/architecture.md#daemon-transports), [security model](../docs/core/security-model.md), ADR-0005 (to be superseded).
 - **Scope**:
-  - S1 (design): a section in the consistency model page with evidence and code citations: where `file_dependents` is asked and its notice built; how the module graph's `dependents_of` walks; how many files a real change reaches at 1, 2, and n hops in this repository (measured with the code graph, not guessed); and what one-hop notices missed in recorded runs, if anything shows it. Then options (a bounded transitive walk over the same edges; only `pub use` re-export chains; depth or fan-out caps; ranking by distance), how a notice names a chain (`a.rs → b.rs → c.rs`), its cost while the runtime handles a commit, constraints, unknowns, and a recommended S2 with observable acceptance.
-  - S2 (code): build the accepted recommendation, with a test seen failing first: a running task that read a file two hops from a changed one gets the notice with the chain, and one beyond the bound does not.
-  - S3 (live): one commit through the [live delegation check](../.agents/skills/live-check-delegation/SKILL.md) that reaches a running task's read file through a chain, with the notice and `task status` line recorded in the page.
-- **Non-goals**: symbol-level impact (a changed function's callers); type-, trait-, or macro-driven dependencies; non-Rust files; the `invalid` (suspend) and `affected plan` (re-plan) branches; failing `reads_unchanged` for a dependent read (notices stay advice); refreshing the index before answering.
-- **Decisions to make**: S1's recommendation, accepted ("accept", 2026-11-20: option C with its cap, and `via` on `ReadDependency` as a persisted and wire addition); a change to the `TaskStale` event or the persisted attempt record (a chain where one edge is now) is a wire and persisted change, ask-first ([compatibility](../.agents/rules/compatibility.md)).
-- **First Vertical Slice**: S1: the design section names the walk, its bound, the notice's wording, the event and record changes if any, and the acceptance S2 must show.
+  - S1 (design, ADR): the daemon's session store (what is persisted, where, schema version, eviction), the session lifecycle (start, detach, re-attach, cancel, end), several attached clients (who sends the next message; a prompt answered once and shown resolved to the others), one typed prompt event (kind, allowed answers, whether text is accepted), compatibility with older clients and daemons, and what a remote session would add (listener, TLS, token scope) without building it; evidence with code citations, options, constraints, unknowns, a migration plan, and S2's acceptance.
+  - S2 (code): the daemon keeps the conversation; a client sends only the new message; sessions survive a daemon restart; the transcript form still works for the migration release.
+  - S3 (code): quitting a client detaches instead of cancelling (an explicit interrupt still cancels); reopening lists the session and follows its running turn.
+  - S4 (code): the TUI, `koteli-cli chat`, and the GUI attach to one session and render the same stream; a prompt reaches all, the first answer wins, the others show it answered.
+  - S5 (code): the typed prompt event, answered by the TUI, the GUI, and `koteli-cli` (`chat` and `ask`), in text where accepted.
+  - S6 (live): two clients on one session; one quits mid-turn, the other answers a worker's question in text, the task merges.
+- **Non-goals**: the web dashboard; remote access itself (a non-loopback listener, TLS, remote tokens are designed, not built); several human users with separate identities.
+- **Decisions to make**: the ADR (S1); the wire changes (a session-scoped start, the typed prompt event) and the persisted session store, ask-first ([compatibility](../.agents/rules/compatibility.md)); a `docs/migrations/` guide for the transcript-to-session change.
+- **First Vertical Slice**: S1: the ADR names the store, the lifecycle, the multi-client rules, the prompt event, the compatibility plan, and S2's acceptance.
 - **Dependencies**: none beyond the current code.
-- **Verification**: S1: code citations and the measured fan-out (commands and output), check_docs and the link check; S2: tests seen failing first, focused tests, the full gate; S3: the live run's commands and output verbatim.
-- **Feedback checkpoint**: after S1 (the design and any wire change need acceptance), and after S3.
-- **Exit criteria**: S1 to S3 done; a running task is told about a change two hops from a file it read, with the chain, seen live; feedback recorded.
-- **Deferred**: symbol-level impact and the other branches, as recorded in the [release scope](gaps.md#release-scope).
-- **Skipped candidates**:
-  - Design and Not Yet Documented: every row is deferred past the official release by the user ([release scope](gaps.md#release-scope)).
-  - Partial: every in-scope Partial row's remaining parts are deferred there too.
-  - Stretch: routing by cost or tier (I-040), asking a human mid-task (I-041), and OpenTelemetry (I-042) are built, so transitive impact analysis is next and last in the recorded order. Not taken: a typed reply to `ask_human` from the GUI, the dashboard, or `koteli-cli ask`, which I-041 left out of its scope.
+- **Verification**: S1: code citations, check_docs and the link check; S2 to S5: tests seen failing first, real-binary checks (the TUI in a pty, `koteli-cli`), the full gate; S6: the live run's commands and output.
+- **Feedback checkpoint**: after S1 (the ADR and the wire and persisted changes need acceptance), after S3 (a turn surviving its client, the first user-visible change), and after S6.
+- **Exit criteria**: S1 to S6 done; seen live: a turn finishes after its client quit, two clients share one session, and a worker's question is answered in text from a client other than the TUI; feedback recorded.
+- **Deferred**: remote access; the web dashboard.
 
 ## Queue
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The [consistency model](../docs/core/consistency-model.md) page has a design section with code citations, the measured fan-out by hop count, options, the notice's wording, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it and any wire change; `check_docs.py` and the link check pass. | T-193 | done |
-| S2 | The accepted recommendation is built: a running task that read a file two hops from a changed one gets the notice with the chain, one beyond the bound does not, each test seen failing first; docs, the Impact Analysis row, and `CHANGELOG.md` updated; gate passes. | T-194 | done |
-| S3 | A live delegated task is told about a commit that reaches its read file through a chain, the notice and `task status` line recorded in the consistency model page. | T-195 | done |
+| S1 | An accepted ADR superseding ADR-0005's client-held transcript, with the store, lifecycle, multi-client rules, typed prompt event, compatibility and migration plan, remote-session notes, and S2's acceptance; `check_docs.py` and the link check pass. | to create | pending |
+| S2 | The daemon keeps the conversation: a client sends only the new message, a session survives a daemon restart, an older client's transcript still works; tests seen failing first; gate passes. | to create | pending |
+| S3 | A TUI that quits mid-turn leaves the turn running; a new TUI lists the session and shows the finished turn, seen in a pty; gate passes. | to create | pending |
+| S4 | The TUI, `koteli-cli chat`, and the GUI on one session render the same stream; a prompt answered in one shows answered in the others; gate passes. | to create | pending |
+| S5 | Every prompt arrives as one typed event; the GUI and `koteli-cli` answer a worker's question in text; gate passes. | to create | pending |
+| S6 | Live: two clients on one session, one quits mid-turn, the other answers a worker's question in text, the task merges; recorded in the owning page. | to create | pending |
 
 ## Last closed
 
-I-043 (choose a chat's model and thinking level from the TUI) closed
-2026-11-20 on its exit criteria. The user approved it ("Approve as an
-Initiative"), an explicit instruction after the migration slash commands of
-#367. S1 (T-187, #369) let `chat_agent.start` name a `model_profile` and a
-`reasoning_effort`, checked against the answering profile's `reasoning` list
-in `agents.toml`, with the role's tools and prompt kept; the capability is
-`AgentProfileEntry.reasoning` being present. S2 (T-188, #370) sent the level
-to OpenAI-compatible (`reasoning_effort`), Anthropic (adaptive thinking with
-`output_config.effort`, not the planned token budget, which current models
-refuse), and Gemini (`thinkingLevel`, or `thinkingBudget` on 2.5) requests.
-S3 (T-189, #371) built the TUI `/models` pane, saved per session; a pty run
-against the scripted stub showed `request model=stub-large
-reasoning_effort=high`. #372 then dropped `/model` for an alias of `/models`.
-Feedback: "basically marks as ok"; `Ctrl+R` history search (#373) should
-show a preview, as Claude Code's does (T-190). Deferred: GUI and CLI
-pickers; per-task model choice; live calls to real providers (T-191,
-UNVERIFIED); the intermittent `orchestration_benchmark` failure seen in the
-gate (T-192). The user named these open items next.
+I-044 (transitive impact analysis) closed 2026-11-20 on its exit criteria.
+The user approved it ("yes right"). S1 (T-193, #382) measured this
+repository: one changed file reaches 3 files directly (median), 15 within two
+hops, and 68 in its closure (max 61% of the files); second-hop files changed
+with the commit 11% of the time against 27% at one hop. The user accepted
+recommendation C ("accept"). S2 (T-194, #383) built it: a depth-2 walk in two
+index scans per commit, a chain told only when the worker did not read the
+middle file, at most 5 per notice, worded as weaker, and an optional `via` on
+`ReadDependency`. S3 (T-195, #384) saw it live: a held task that read only
+`src/c.rs` was told about a commit to `src/a.rs` through `src/b.rs`, in its
+stream, its worker's next turn, the daemon log, and `task status`
+(`affected: src/c.rs:2 uses src/b.rs → src/a.rs`). Feedback: none
+("close"). Deferred: what real models do with a second-hop notice
+(UNVERIFIED); impact past two hops, symbol-level impact, and the `invalid`
+and `affected plan` branches.
 
 ## Overrides in force
 
-None
+- The user, 2026-11-20: I-045 (daemon-owned sessions every client can share) after I-044, with no source gap ("Separate Initiatives").

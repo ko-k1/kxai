@@ -69,3 +69,5 @@ session." Ordering: "Separate Initiatives", after I-044.
 
 - 2026-11-20 — Proposed after the user's request; not started. I-044 runs
   first.
+- 2026-11-20 — I-044 closed; I-045 is the `proposed` Initiative in
+  `dev/now.md`, waiting for the user's approval.
