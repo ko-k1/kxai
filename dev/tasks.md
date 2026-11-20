@@ -18,12 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### I-045 Daemon-owned sessions every client can share
-
-#### T-197: I-045 S2 — the daemon keeps each conversation
-- **Status**: 🔄 in_progress | **Priority**: medium | **Area**: protocol, application (daemon chat), kotelid, docs
-- **Desc**: build [ADR-0015](../docs/adr/0015-daemon-owned-conversations.md) Decisions 1 and 2, and the restart part of 3: a per-project conversation store (`conversations/<id>.json`, `schema_version: 1`, atomic rewrites); `conversation.send` with only the new messages (or a retry); `conversation.list`, `get` (paged), `create`, `rename`, `delete`; `chat_agent.start` with `history` as an import; a turn running at a daemon stop stored `interrupted` with its retry; the unattended mode field stored (its behavior is S3).
-- **Acceptance**: tests seen failing first; old and new wire forms pinned by fixtures; a record survives a daemon restart; the conversation record round-trips and rejects an unknown version clearly; docs (conversational agent, architecture transports, self-contained local state, configuration if keys land), `CHANGELOG.md`; gate passes.
+None.
 
 ## Backlog
 
@@ -32,6 +27,11 @@ None.
 ## Completed
 
 ### I-045 Daemon-owned sessions every client can share (in progress)
+
+#### T-197: I-045 S2 — the daemon keeps each conversation
+- **Status**: ✅ done | **Priority**: medium | **Area**: protocol, application (daemon chat), kotelid, docs
+- **Desc**: build [ADR-0015](../docs/adr/0015-daemon-owned-conversations.md) Decisions 1 and 2, and the restart part of 3: a per-project conversation store (`conversations/<id>.json`, `schema_version: 1`, atomic rewrites); `conversation.send` with only the new messages (or a retry); `conversation.list`, `get` (paged), `create`, `rename`, `delete`; `chat_agent.start` with `history` as an import; a turn running at a daemon stop stored `interrupted` with its retry; the unattended mode field stored (its behavior is S3).
+- **Acceptance passed** (2026-11-20): store, service, and wire tests, each seen failing against a deliberately broken implementation (no restart recovery, no version check, no turn-end write, no cancel settle, import ignored, routes removed); fixtures pin `chat_agent.start` with `history`, `conversation.send`, a list result, and the v1 record. Seen on a real `kotelid` with a stub model: two sends carried one message each and the model received the whole history; a turn stopped by SIGTERM was `interrupted` with `retry_available` after the restart and its retry completed; an old-client import stored the client's history; `chat_session.cancel` stored `cancelled`. No `[conversations]` keys yet (S3). Docs, `CHANGELOG.md`; gate passes.
 
 #### T-196: I-045 S1 — ADR for daemon-owned sessions shared by every client
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs (ADR, conversational agent, architecture, security model)

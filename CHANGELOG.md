@@ -3,6 +3,17 @@
 ## [Unreleased]
 
 ### Added
+- **The daemon keeps every conversation, and a turn sends only what is new**: `kotelid` stores
+  each conversation of its project in `~/.koteli/runtime/<project>/conversations/<id>.json`
+  (`schema_version: 1`, readable by the user alone) and keeps it across restarts. New methods
+  `conversation.create`, `list`, `get` (paged), `send`, `rename`, and `delete`; `send` carries
+  only the turn's messages (or `retry: true`) and the daemon supplies the history. A turn
+  interrupted with `chat_session.cancel` is stored `cancelled`, and one running when the daemon
+  stops is `interrupted` after the restart; both can be retried unless the turn had called a
+  tool. `chat_agent.start` with `history` keeps working for one migration release as an import
+  that replaces the stored conversation; clients still use it until they move to `send`
+  ([conversational agent](docs/agents/conversational-agent.md#current-implementation),
+  [ADR-0015](docs/adr/0015-daemon-owned-conversations.md)).
 - **A running task is told about a change two files away**: when a commit changes `a.rs`, a
   worker that read `c.rs`, which uses `b.rs`, which uses `a.rs`, is told `c.rs` may also be
   affected, unless it read `b.rs` itself; at most 5 such files per notice. Task status shows

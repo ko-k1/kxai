@@ -116,3 +116,68 @@ fn current_daemon_endpoint_retains_legacy_reader_fields() {
     assert_eq!(legacy.port, endpoint.port);
     assert_eq!(legacy.version, endpoint.version);
 }
+
+const CHAT_AGENT_START_WITH_HISTORY: &str =
+    include_str!("fixtures/chat-agent-start-with-history.json");
+const CONVERSATION_SEND: &str = include_str!("fixtures/conversation-send.json");
+const CONVERSATION_LIST_RESULT: &str = include_str!("fixtures/conversation-list-result.json");
+
+/// WHY pinned: `chat_agent.start` with `history` stays the import path for
+/// one migration release (ADR-0015), so an older client's request must keep
+/// decoding as it did.
+#[test]
+fn a_transcript_carrying_start_still_decodes() {
+    let request: RequestEnvelope = serde_json::from_str(CHAT_AGENT_START_WITH_HISTORY).unwrap();
+    assert_eq!(
+        request.method.parse::<RpcMethod>().unwrap(),
+        RpcMethod::ChatAgentStart
+    );
+    let params: koteli_protocol::ChatAgentStartParams =
+        serde_json::from_value(request.params).unwrap();
+
+    assert_eq!(params.conversation_id, "c-legacy");
+    assert_eq!(params.history.len(), 2);
+    assert_eq!(params.messages[0].content, "next question");
+    assert_eq!(params.profile.as_deref(), Some("coder"));
+    assert!(params.retry.is_none());
+}
+
+#[test]
+fn a_send_names_only_the_new_messages() {
+    let request: RequestEnvelope = serde_json::from_str(CONVERSATION_SEND).unwrap();
+    assert_eq!(
+        request.method.parse::<RpcMethod>().unwrap(),
+        RpcMethod::ConversationSend
+    );
+    let params: koteli_protocol::ConversationSendParams =
+        serde_json::from_value(request.params).unwrap();
+
+    assert_eq!(params.conversation_id, "c-stored");
+    assert_eq!(params.messages.len(), 1);
+    assert!(!params.retry);
+    assert_eq!(
+        params.unattended,
+        Some(koteli_protocol::UnattendedMode::Automate)
+    );
+}
+
+#[test]
+fn a_conversation_list_keeps_its_field_names() {
+    let listed: koteli_protocol::ConversationListResult =
+        serde_json::from_str(CONVERSATION_LIST_RESULT).unwrap();
+
+    let summary = &listed.conversations[0];
+    assert_eq!(summary.conversation_id, "c-stored");
+    assert_eq!(
+        summary.last_outcome,
+        Some(koteli_protocol::ConversationOutcome::Interrupted)
+    );
+    assert!(summary.retry_available);
+    assert!(summary.unattended.is_none());
+    assert_eq!(summary.size_bytes, 2048);
+    assert_eq!(listed.unreadable[0].conversation_id, "c-future");
+    // Re-encoding keeps every spelling the fixture pins.
+    let again = serde_json::to_value(&listed).unwrap();
+    let pinned: serde_json::Value = serde_json::from_str(CONVERSATION_LIST_RESULT).unwrap();
+    assert_eq!(again, pinned);
+}

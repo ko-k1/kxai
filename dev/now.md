@@ -41,7 +41,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | An accepted ADR superseding ADR-0005's client-held transcript, with the store, lifecycle, multi-client rules, typed prompt event, compatibility and migration plan, remote-session notes, and S2's acceptance; `check_docs.py` and the link check pass. | T-196 | done |
-| S2 | The daemon keeps the conversation: a client sends only the new message, a session survives a daemon restart, an older client's transcript still works; tests seen failing first; gate passes. | T-197 | in_progress |
+| S2 | The daemon keeps the conversation: a client sends only the new message, a session survives a daemon restart, an older client's transcript still works; tests seen failing first; gate passes. | T-197 | done |
 | S3 | A TUI that quits mid-turn leaves the turn running; a new TUI lists the session and shows the finished turn, seen in a pty; gate passes. | to create | pending |
 | S4 | The TUI, `koteli-cli chat`, and the GUI on one session render the same stream; a prompt answered in one shows answered in the others; gate passes. | to create | pending |
 | S5 | Every prompt arrives as one typed event; the GUI and `koteli-cli` answer a worker's question in text; gate passes. | to create | pending |

@@ -20,7 +20,7 @@ pub use bootstrap::{
 };
 pub use chat::{
     AgentWorkspaceSettings, ChatApprovals, ChatService, ChatSessionError, ChatUsage,
-    CodingTaskPipeline, DURATION_BUCKETS_MS, DurationHistogram,
+    CodingTaskPipeline, ConversationError, DURATION_BUCKETS_MS, DurationHistogram,
 };
 pub use config::{
     AgentSandboxConfig, AgentShellConfig, DEFAULT_AUTO_COMPACT_THRESHOLD, DEFAULT_HTTP_PORT,

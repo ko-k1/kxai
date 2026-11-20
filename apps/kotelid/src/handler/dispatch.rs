@@ -8,12 +8,12 @@ use koteli_protocol::{
 };
 use koteli_shared::id::{AgentId, TaskId};
 
-use super::chat;
 use super::response::{
     method_not_found_response, params_error_response, parse_params, parse_params_or_reply,
     serialized_response, service_error_response,
 };
 use super::workspace::{workspace_call, workspace_commit, workspace_open, workspace_rollback};
+use super::{chat, conversation};
 
 pub(super) async fn dispatch(
     request: &RequestEnvelope,
@@ -52,6 +52,12 @@ pub(super) async fn dispatch(
         Ok(RpcMethod::ChatAgentConfirm) => chat::confirm_agent_tool(request, state.chat()).await,
         Ok(RpcMethod::ChatAgentInput) => chat::input_agent_tool(request, state.chat()).await,
         Ok(RpcMethod::ChatAgentUndo) => chat::undo_agent_turn(request, state.chat()).await,
+        Ok(RpcMethod::ConversationCreate) => conversation::create(request, state.chat()).await,
+        Ok(RpcMethod::ConversationList) => conversation::list(request, state.chat()).await,
+        Ok(RpcMethod::ConversationGet) => conversation::get(request, state.chat()).await,
+        Ok(RpcMethod::ConversationSend) => conversation::send(request, state.chat()).await,
+        Ok(RpcMethod::ConversationRename) => conversation::rename(request, state.chat()).await,
+        Ok(RpcMethod::ConversationDelete) => conversation::delete(request, state.chat()).await,
         Ok(RpcMethod::DaemonStatus) => match state.status().await {
             Ok(status) => serialized_response(request.id, status),
             Err(error) => service_error_response(request.id, error),

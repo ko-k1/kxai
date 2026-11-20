@@ -1,0 +1,15 @@
+{
+  "id": 11,
+  "method": "chat_agent.start",
+  "protocol_version": 1,
+  "params": {
+    "conversation_id": "c-legacy",
+    "root": ".",
+    "history": [
+      {"role": "user", "content": "earlier question"},
+      {"role": "assistant", "content": "earlier answer"}
+    ],
+    "messages": [{"role": "user", "content": "next question"}],
+    "profile": "coder"
+  }
+}
