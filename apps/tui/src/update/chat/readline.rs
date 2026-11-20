@@ -46,8 +46,8 @@ pub(super) fn handle_list_navigation_key(app: &mut App, key: &KeyEvent) -> bool 
     false
 }
 
-/// Keys while a `Ctrl+R` search is open: typing narrows it, `Ctrl+R` steps
-/// to an older match, Backspace widens it, Esc restores the draft, and any
+/// Keys while a `Ctrl+R` search is open: typing narrows it, `Ctrl+R` or `↑`
+/// steps to an older match and `↓` to a newer one, Backspace widens it, Esc restores the draft, and any
 /// other key keeps the match and then acts as usual. `true` when the key was
 /// used up by the search.
 pub(super) fn handle_history_search_key(chat: &mut ChatModel, key: &KeyEvent) -> bool {
@@ -59,6 +59,8 @@ pub(super) fn handle_history_search_key(chat: &mut ChatModel, key: &KeyEvent) ->
         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
     match key.code {
         KeyCode::Char('r') if key.modifiers == KeyModifiers::CONTROL => chat.history_search_step(),
+        KeyCode::Up if key.modifiers.is_empty() => chat.history_search_step(),
+        KeyCode::Down if key.modifiers.is_empty() => chat.history_search_newer(),
         KeyCode::Char(ch) if plain => chat.history_search_push(ch),
         KeyCode::Backspace => chat.history_search_pop(),
         KeyCode::Esc => chat.history_search_cancel(),
@@ -208,6 +210,34 @@ mod tests {
             );
         }
         assert_eq!(chat.input, "run the tests");
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn arrows_move_through_the_search_matches_while_it_is_open() {
+        let root = test_root("readline-history-arrows");
+        let mut app = test_app(&root);
+        app.chat_model_mut().unwrap().input_history.extend([
+            "cargo test".to_string(),
+            "git status".to_string(),
+            "cargo build".to_string(),
+        ]);
+
+        press(&mut app, KeyCode::Char('r'), KeyModifiers::CONTROL);
+        press(&mut app, KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(input(&app).0, "cargo build", "Up picks the newest");
+        press(&mut app, KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(input(&app).0, "git status");
+        press(&mut app, KeyCode::Up, KeyModifiers::NONE);
+        press(&mut app, KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(input(&app).0, "cargo test", "the oldest is the end");
+        press(&mut app, KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(input(&app).0, "git status");
+        assert!(
+            app.chat_model().unwrap().history_search.is_some(),
+            "the arrows keep the search open"
+        );
 
         let _ = std::fs::remove_dir_all(root);
     }

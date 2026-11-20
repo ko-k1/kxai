@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Added
+- **`Ctrl+R` in the TUI lists its matches, as Claude Code's history search does**: a list above
+  the composer shows the matching sent messages, the newest nearest it, with the query marked and
+  the chosen one highlighted; `↑`/`↓` move through them. With nothing typed it lists every sent
+  message, where before it matched nothing
+  ([slash commands and composer keys](docs/agents/interaction-model.md)).
 - **The TUI composer edits like a terminal, and the slash list like Claude Code's**:
   `Ctrl+A`/`Ctrl+E`, `Alt+B`/`Alt+F` (and `Ctrl+←`/`→`), `Ctrl+U`, `Alt+Backspace`/`Alt+D`,
   `Ctrl+D`/`Delete`, `Ctrl+Y`, `Ctrl+T`, `Home`/`End`, and `Ctrl+R` search through sent messages;

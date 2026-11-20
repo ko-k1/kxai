@@ -39,8 +39,8 @@ use messages::{
     render_thought_heading, sticky_hover_bg,
 };
 use overlays::{
-    render_chat_overlays, render_input_with_focus, render_mention_pane, render_search_bar,
-    render_slash_pane, render_transcript_mode_bar, should_show_mention_pane,
+    render_chat_overlays, render_history_search_pane, render_input_with_focus, render_mention_pane,
+    render_search_bar, render_slash_pane, render_transcript_mode_bar, should_show_mention_pane,
     should_show_slash_pane,
 };
 use separators::{SeparatorLook, render_junction, render_labelled_line, render_line};
@@ -1575,6 +1575,9 @@ fn draw_chat_pane(
         if is_focused && show_mention && input_area.width > 0 && input_area.height > 0 {
             render_mention_pane(f, chat, thinking_wave_phase, input_area);
         }
+        if is_focused && composer_focused && input_area.width > 0 && input_area.height > 0 {
+            render_history_search_pane(f, chat, input_area);
+        }
         if is_focused {
             render_chat_overlays(f, chat, pane_render, sessions, area);
         }
@@ -2121,6 +2124,9 @@ fn draw_chat_pane(
         }
         if show_mention {
             render_mention_pane(f, chat, thinking_wave_phase, input_area);
+        }
+        if is_focused && composer_focused {
+            render_history_search_pane(f, chat, input_area);
         }
     }
 

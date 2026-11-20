@@ -22,14 +22,16 @@ None.
 
 ## Backlog
 
-Next, in the user's order after I-043 ("other opens are next", 2026-11-20).
-
-#### T-190: `Ctrl+R` history search shows its matches, as Claude Code does
-- **Status**: ⏳ pending | **Priority**: medium | **Area**: tui
-- **Desc**: the composer's `Ctrl+R` (#373) shows only the current match in the input and the query in its title. Show a preview of the matching sent messages (the match highlighted, older ones listed) while searching, as Claude Code's history search does; feedback on I-043.
-- **Acceptance**: reducer and view tests seen failing first; a pty run of the real TUI showing the preview; docs and `CHANGELOG.md`; the gate passes.
+None.
 
 ## Completed
+
+### `Ctrl+R` shows its matches (the user's order after I-043; plan agreed 2026-11-20)
+
+#### T-190: `Ctrl+R` history search shows its matches, as Claude Code does
+- **Status**: ✅ done | **Priority**: medium | **Area**: tui
+- **Desc**: while searching, a list above the composer shows the matching sent messages, newest nearest it, the chosen one highlighted and the query marked in each; `↑`/`Ctrl+R` step older and `↓` newer; an empty query lists every sent message with the draft kept (before, it matched nothing); long or multi-line messages fit one row (`⏎`, `…`); `no match` when none.
+- **Acceptance passed** (2026-11-20): `the_search_lists_its_matches_newest_first_and_steps_both_ways` (model), `arrows_move_through_the_search_matches_while_it_is_open` (reducer, through `on_key`), and `the_history_search_lists_its_matches_above_the_composer_newest_last` (view, from the buffer `draw` returns) were each seen failing first (stubs; the arrow bindings removed). Live: the real `koteli` in a pty (pyte-rendered) against a scratch `kotelid` on `mock`: after sending `cargo test`, `git status`, `cargo build`, `Ctrl+R` listed all three newest last with the draft kept; `cargo` left the two matches with the composer showing `cargo build`; `↑` showed `cargo test` and moved the highlight (bg `21262d`, the query alone bold); `↓` went back; `Esc` restored the draft and closed the list; the daemon stopped and `~/.koteli/daemon.json` was not written. Docs and `CHANGELOG.md`.
 
 ### The thinking levels checked against real providers (the user's order after I-043, approved with its spend 2026-11-20)
 
