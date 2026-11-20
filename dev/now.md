@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-044
-- **Status**: proposed
+- **Status**: approved ("yes right", 2026-11-20)
 - **Outcome**: when a commit changes a file, a running task whose worker read a file that depends on it through other files, not only directly, is told so before its next model turn, with the chain of edges that connects them, and only as far as the change can reach.
 - **Why now**: every in-scope row of the [release scope](gaps.md#release-scope) is built or deferred, and I-040, I-041, and I-042 built the first three **Stretch** items; the fourth and last is transitive impact analysis ([Impact Analysis Engine](gaps.md#semantic-analysis), Partial; deferred except "stretch: transitive impact"). `git rev-list --count origin/dev` is 1,625, against about 2,500 for the pre-release ([release milestones](../docs/operations/release.md#release-milestones)). Today the runtime asks `CodeGraphService::file_dependents` (`crates/application/src/code_graph/dependents.rs`, through `BehaviorFactory::file_dependents`) for the files that name a changed `.rs` file: one hop of the module graph, and the [consistency model's limits](../docs/core/consistency-model.md#current-limits) list "files that depend through another file" as giving no notice. No design decides how far to follow the chain, what bounds it, or how a notice names a chain: the [world state](../docs/semantic/world-state.md#impact-analysis) page has only the branch diagram. So S1 designs it.
 - **Source gaps**: [Impact Analysis Engine](gaps.md#semantic-analysis). Owning pages: [consistency model](../docs/core/consistency-model.md) (the notice), [world state](../docs/semantic/world-state.md#impact-analysis) (impact analysis).
@@ -41,7 +41,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The [consistency model](../docs/core/consistency-model.md) page has a design section with code citations, the measured fan-out by hop count, options, the notice's wording, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it and any wire change; `check_docs.py` and the link check pass. | to create | pending |
+| S1 | The [consistency model](../docs/core/consistency-model.md) page has a design section with code citations, the measured fan-out by hop count, options, the notice's wording, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it and any wire change; `check_docs.py` and the link check pass. | T-193 | in_progress |
 | S2 | The accepted recommendation is built: a running task that read a file two hops from a changed one gets the notice with the chain, one beyond the bound does not, each test seen failing first; docs, the Impact Analysis row, and `CHANGELOG.md` updated; gate passes. | to create | pending |
 | S3 | A live delegated task is told about a commit that reaches its read file through a chain, the notice and `task status` line recorded in the consistency model page. | to create | pending |
 

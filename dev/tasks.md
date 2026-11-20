@@ -18,11 +18,20 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-044 Transitive impact analysis
+
+#### T-193: I-044 S1 — design telling a running task about a change that reaches its reads through other files
+- **Status**: 🔄 in_progress | **Priority**: medium | **Area**: docs (consistency model)
+- **Desc**: in the [consistency model](../docs/core/consistency-model.md) page, design transitive impact: evidence with code citations (where `file_dependents` is asked and the notice built, how the module graph walks), the fan-out of real changes in this repository at 1, 2, and n hops, measured with the code graph, options with their bounds, the notice's wording for a chain, its cost while the runtime handles a commit, any wire or persisted change, constraints, unknowns, and a recommended S2 with observable acceptance.
+- **Acceptance**: the design section with those parts, the measurement's commands and output; the user accepts the recommendation and any wire change; `check_docs.py` and the link check pass.
 
 ## Backlog
 
-None.
+Next, after I-044, in the user's order ("Separate Initiatives", 2026-11-20).
+
+#### I-045 (proposed): daemon-owned sessions that every client can share
+- **Status**: ⏳ pending | **Priority**: medium | **Area**: protocol, application, kotelid, tui, cli, gui
+- **Desc**: the user's request on 2026-11-20: the TUI, `koteli-cli`, and the GUI speak one protocol to the daemon (the web dashboard is out); a model turn keeps running in the daemon after its client exits, as an opencode server serves its clients; one session can have several clients attached; a worker's question can be answered in text from every one of them; and the design makes a secure remote session easy to add. Proposal: [plan](../.agents/plans/2026-11-20-daemon-owned-sessions.md). It becomes the Initiative in [`now.md`](now.md) when I-044 closes and the user approves it.
 
 ## Completed
 
