@@ -18,7 +18,12 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-045 Daemon-owned sessions every client can share
+
+#### T-196: I-045 S1 — ADR for daemon-owned sessions shared by every client
+- **Status**: 🔄 in_progress | **Priority**: medium | **Area**: docs (ADR, conversational agent, architecture, security model)
+- **Desc**: an ADR superseding ADR-0005's client-held transcript: the daemon's session store (contents, location, schema version, eviction), the session lifecycle (start, detach, re-attach, cancel, end), several attached clients (who sends the next message, a prompt answered once and shown resolved elsewhere), one typed prompt event (kind, allowed answers, text), compatibility with older clients and daemons and the migration plan, what a remote session would add (listener, TLS, token scope) without building it; evidence with code citations, options, constraints, unknowns, and S2's acceptance.
+- **Acceptance**: the ADR and the owning pages' design sections; the user accepts it and the wire and persisted changes; `check_docs.py` and the link check pass.
 
 ## Backlog
 
