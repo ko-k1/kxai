@@ -12,6 +12,10 @@ use koteli_shared::error::RepoError;
 /// The store's directory inside a project's runtime directory.
 const STORE_DIR: &str = "store";
 
+/// The daemon's conversations inside a project's runtime directory
+/// (ADR-0015).
+const CONVERSATIONS_DIR: &str = "conversations";
+
 /// The directory under which a runtime keeps per-project state.
 ///
 /// WHY not the project: working in a repository is not a reason to keep
@@ -69,6 +73,16 @@ impl StateRoot {
             reason: error.to_string(),
         })?;
         Ok(directory)
+    }
+
+    /// Where the daemon keeps the conversations of `project_root`.
+    ///
+    /// WHY canonical, as [`Self::store_dir`]: a restarted daemon must find
+    /// the conversations however its project path was spelled.
+    pub fn conversations_dir(&self, project_root: &Path) -> PathBuf {
+        let canonical =
+            std::fs::canonicalize(project_root).unwrap_or_else(|_| project_root.to_path_buf());
+        project_runtime_dir(&self.root, &canonical).join(CONVERSATIONS_DIR)
     }
 
     /// The cache of pages fetched for turns in `project_root`.

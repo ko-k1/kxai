@@ -169,7 +169,10 @@ deltas, `get` exposes retained terminal state, and `resolve` maps a TUI
 conversation UUID to its newest provider stream so another TUI instance can
 replay and follow it. Attachments are independent — disconnecting one never
 cancels the run — and completed/failed sessions persist 15 minutes past last
-access.
+access. A turn's stream is transient; the conversation itself is stored by
+`ChatService` on disk per project and outlives the daemon (`conversation.*`,
+[ADR-0015](../adr/0015-daemon-owned-conversations.md),
+[conversational agent](../agents/conversational-agent.md#current-implementation)).
 
 `koteli-application::daemon::DaemonApplication` is the immutable facade for both
 transports (typed task/agent/chat/event/status services). Controllers receive

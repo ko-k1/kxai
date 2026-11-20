@@ -9,12 +9,14 @@ reading_order: 15
 
 # ADR-0015: The Daemon Owns Conversations, and Every Client Can Share One
 
-Status: **Future — accepted decision** as of 2026-11-20. Accepted by the
-user ([decisions](#decisions-accepted-2026-11-20)); nothing it decides is
-built yet, and I-045 S2 to S6 build it. It supersedes the client-held
-transcript of [ADR-0005](0005-daemon-owned-agent-loop.md) (Consequence
-"clients must send the full conversation", Amendment item 2) and nothing else
-of it; until S2 is built, that part of ADR-0005 still describes the code.
+Status: **Partial — accepted decision; Decisions 1 and 2 and the restart
+part of 3 built** as of 2026-11-20 (I-045 S2: the conversation store and the
+`conversation.*` methods). Accepted by the user
+([decisions](#decisions-accepted-2026-11-20)); I-045 S3 to S6 build the rest.
+It supersedes the client-held transcript of
+[ADR-0005](0005-daemon-owned-agent-loop.md) (Consequence "clients must send
+the full conversation", Amendment item 2) and nothing else of it; clients
+still send the transcript until they move to `conversation.send`.
 
 **Date:** 2026-11-20
 

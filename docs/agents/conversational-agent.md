@@ -36,8 +36,29 @@ client whose connection drops re-attaches from the last update it received
 rather than treating the turn as failed. See
 [ADR-0005](../adr/0005-daemon-owned-agent-loop.md).
 
-Future, accepted in [ADR-0015](../adr/0015-daemon-owned-conversations.md)
-(I-045): the daemon keeps each conversation, a turn keeps running when its
+The daemon keeps each conversation of its project
+([ADR-0015](../adr/0015-daemon-owned-conversations.md), built in I-045 S2):
+one record per conversation under
+`~/.koteli/runtime/<project>/conversations/<id>.json` (`schema_version: 1`,
+rewritten whole through a temp file, sync, and rename; the directory is the
+user's alone), holding its title (the first user line unless set), times,
+model choices, messages with tool calls and results, the last turn's outcome
+(`running`, `completed`, `failed`, `cancelled`, `interrupted`), and the turn a
+retry replays. `conversation.send` runs a turn with only its new messages and
+the daemon supplies the history; `conversation.list`, `get` (paged),
+`create`, `rename`, and `delete` complete the set
+([methods](interaction-model.md#supported-methods)). While a turn runs, the
+record holds the conversation before it and the turn as its replay, so an
+interrupt stores `cancelled` and a daemon that stops mid-turn leaves it
+`interrupted` on the next daemon's first conversation call; either is
+replayable with `retry` unless the turn had called a tool. `chat_agent.start`
+with `history` still works for one migration release, as an import: the
+client's history replaces the stored conversation (an empty one empties it),
+and the turn's end is stored. Today's clients still send `history` and keep
+their own copy; they move to `conversation.send` in S3 to S5. Nothing is
+evicted; a client deletes a conversation.
+
+Future, accepted in ADR-0015 (I-045 S3 to S6): a turn keeps running when its
 client quits, several clients (TUI, `koteli-cli`, GUI) share one
 conversation, every prompt arrives in one typed shape each client can
 answer, in text where it accepts text, and an unattended mode decides whether

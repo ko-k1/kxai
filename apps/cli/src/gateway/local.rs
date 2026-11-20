@@ -165,6 +165,9 @@ fn map_chat_session_error(error: ChatSessionError) -> CliError {
             CliError::Unavailable(error.to_string())
         }
         ChatSessionError::Provider(failure) => CliError::OperationFailed(failure.to_string()),
+        // WHY operation failed: the local runtime's store refused the turn
+        // (a damaged or newer record); retrying the same call cannot help.
+        ChatSessionError::Conversation(_) => CliError::OperationFailed(error.to_string()),
     }
 }
 

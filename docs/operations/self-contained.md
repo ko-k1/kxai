@@ -93,6 +93,8 @@ running daemon take no daemon setting.
   `store/` (blobs, trees, snapshots, and the commit log;
   [repository model](../core/repository-model.md#filesystemrepository)),
   `web-cache/` ([web tools](../core/web-tools.md#cache)),
+  `conversations/` (the daemon's conversations;
+  [conversational agent](../agents/conversational-agent.md#current-implementation)),
   `agent-<uuid>.json` execution snapshots
   ([snapshot store](../core/execution-runtime.md#snapshot-store)), `undo/`
   ([undo](../agents/conversational-agent.md#undo)), `validation/slot-0/`

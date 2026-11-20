@@ -218,7 +218,7 @@ fn parse_chat_params(
     })
 }
 
-fn session_error_response(request_id: u64, error: ChatSessionError) -> ResponseEnvelope {
+pub(super) fn session_error_response(request_id: u64, error: ChatSessionError) -> ResponseEnvelope {
     match error {
         error @ ChatSessionError::NotFound => {
             ResponseEnvelope::coded_err(request_id, ProtocolErrorCode::NotFound, error.to_string())
@@ -238,5 +238,8 @@ fn session_error_response(request_id: u64, error: ChatSessionError) -> ResponseE
             ResponseEnvelope::coded_err(request_id, ProtocolErrorCode::Conflict, error.to_string())
         }
         ChatSessionError::Provider(failure) => ResponseEnvelope::chat_err(request_id, failure),
+        ChatSessionError::Conversation(error) => {
+            super::conversation::conversation_error_response(request_id, &error)
+        }
     }
 }

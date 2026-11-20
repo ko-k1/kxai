@@ -71,3 +71,9 @@ session." Ordering: "Separate Initiatives", after I-044.
   first.
 - 2026-11-20 — I-044 closed; I-045 is the `proposed` Initiative in
   `dev/now.md`, waiting for the user's approval.
+- 2026-11-20 — S1 (T-196) done: ADR-0015 accepted with unattended mode.
+- 2026-11-20 — S2 (T-197) done: the conversation store
+  (`application/src/daemon/chat/conversations.rs`), `conversation.*`
+  (`chat/conversation_api.rs`, `kotelid/src/handler/conversation.rs`), import
+  through `chat_agent.start`, `cancelled`/`interrupted` settling. Clients are
+  unchanged; `[conversations]` keys and unattended behavior land in S3.

@@ -50,6 +50,18 @@ pub enum RpcMethod {
     ChatAgentInput,
     /// Take back the file changes of a conversation's last turn.
     ChatAgentUndo,
+    /// Store a new, empty conversation in the daemon.
+    ConversationCreate,
+    /// List the conversations the daemon keeps for its project.
+    ConversationList,
+    /// Read one stored conversation, a page of messages at a time.
+    ConversationGet,
+    /// Run a turn on a stored conversation with only its new messages.
+    ConversationSend,
+    /// Retitle a stored conversation.
+    ConversationRename,
+    /// Delete a stored conversation.
+    ConversationDelete,
     /// Fetch a coherent daemon status snapshot.
     DaemonStatus,
     /// Open a task-scoped transactional workspace.
@@ -92,6 +104,12 @@ impl RpcMethod {
             Self::ChatAgentConfirm => "chat_agent.confirm",
             Self::ChatAgentInput => "chat_agent.input",
             Self::ChatAgentUndo => "chat_agent.undo",
+            Self::ConversationCreate => "conversation.create",
+            Self::ConversationList => "conversation.list",
+            Self::ConversationGet => "conversation.get",
+            Self::ConversationSend => "conversation.send",
+            Self::ConversationRename => "conversation.rename",
+            Self::ConversationDelete => "conversation.delete",
             Self::DaemonStatus => "daemon_status",
             Self::WorkspaceOpen => "workspace.open",
             Self::WorkspaceCall => "workspace.call",
@@ -157,6 +175,12 @@ impl FromStr for RpcMethod {
             "chat_agent.confirm" => Ok(Self::ChatAgentConfirm),
             "chat_agent.input" => Ok(Self::ChatAgentInput),
             "chat_agent.undo" => Ok(Self::ChatAgentUndo),
+            "conversation.create" => Ok(Self::ConversationCreate),
+            "conversation.list" => Ok(Self::ConversationList),
+            "conversation.get" => Ok(Self::ConversationGet),
+            "conversation.send" => Ok(Self::ConversationSend),
+            "conversation.rename" => Ok(Self::ConversationRename),
+            "conversation.delete" => Ok(Self::ConversationDelete),
             "daemon_status" => Ok(Self::DaemonStatus),
             "workspace.open" => Ok(Self::WorkspaceOpen),
             "workspace.call" => Ok(Self::WorkspaceCall),
@@ -197,6 +221,12 @@ mod tests {
             RpcMethod::ChatAgentStart,
             RpcMethod::ChatAgentConfirm,
             RpcMethod::ChatAgentUndo,
+            RpcMethod::ConversationCreate,
+            RpcMethod::ConversationList,
+            RpcMethod::ConversationGet,
+            RpcMethod::ConversationSend,
+            RpcMethod::ConversationRename,
+            RpcMethod::ConversationDelete,
             RpcMethod::DaemonStatus,
             RpcMethod::WorkspaceOpen,
             RpcMethod::WorkspaceCall,

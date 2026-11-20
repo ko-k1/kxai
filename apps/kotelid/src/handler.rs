@@ -1,4 +1,5 @@
 mod chat;
+mod conversation;
 mod dispatch;
 mod response;
 mod subscription;

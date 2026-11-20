@@ -1,0 +1,931 @@
+//! The conversations a daemon keeps for its project (ADR-0015 Decision 1).
+//!
+//! One JSON record per conversation under
+//! `~/.koteli/runtime/<project>/conversations/<id>.json`, rewritten whole
+//! after each change through a temp file, sync, and rename.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use koteli_protocol::{
+    ChatFailedTurn, ChatMessage, ChatRole, ConversationGetResult, ConversationListResult,
+    ConversationOutcome, ConversationSummary, ConversationUnreadable, ReasoningEffort,
+    UnattendedMode,
+};
+use koteli_shared::context::ContextManifest;
+use serde::{Deserialize, Serialize};
+use tracing::warn;
+
+/// The record version this daemon writes and the newest it reads.
+pub(crate) const CONVERSATION_SCHEMA_VERSION: u32 = 1;
+
+/// The longest title derived from a first message.
+const DERIVED_TITLE_CHARS: usize = 80;
+
+/// The longest conversation id accepted; it names a file.
+const MAX_ID_LEN: usize = 128;
+
+/// One stored conversation.
+///
+/// WHY whole: one turn's end is the only regular writer and a conversation
+/// is read whole to resume it (ADR-0015 Decision 1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ConversationRecord {
+    pub schema_version: u32,
+    pub conversation_id: String,
+    /// Bumped by every write, so a send built from one read cannot start on
+    /// a conversation another turn changed since.
+    pub revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<ReasoningEffort>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unattended: Option<UnattendedMode>,
+    /// The conversation, tool calls and results included. While a turn runs,
+    /// the conversation before it: the turn's own messages wait in
+    /// `failed_turn` until it ends.
+    #[serde(default)]
+    pub messages: Vec<ChatMessage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_manifest: Option<ContextManifest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_outcome: Option<ConversationOutcome>,
+    /// The turn a retry replays: a failed one, or the running one, so a
+    /// cancel or a daemon stop leaves it replayable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_turn: Option<ChatFailedTurn>,
+}
+
+impl ConversationRecord {
+    fn new(conversation_id: String) -> Self {
+        let now = now();
+        Self {
+            schema_version: CONVERSATION_SCHEMA_VERSION,
+            conversation_id,
+            revision: 0,
+            title: None,
+            created_at: now.clone(),
+            updated_at: now,
+            profile: None,
+            model_profile: None,
+            reasoning_effort: None,
+            unattended: None,
+            messages: Vec::new(),
+            previous_manifest: None,
+            last_outcome: None,
+            failed_turn: None,
+        }
+    }
+
+    /// Whether `conversation.send` with `retry` can replay the stored turn.
+    pub fn retry_available(&self) -> bool {
+        matches!(
+            self.last_outcome,
+            Some(
+                ConversationOutcome::Failed
+                    | ConversationOutcome::Cancelled
+                    | ConversationOutcome::Interrupted
+            )
+        ) && self
+            .failed_turn
+            .as_ref()
+            .is_some_and(|turn| turn.retry_allowed)
+    }
+
+    pub fn summary(&self, size_bytes: u64) -> ConversationSummary {
+        ConversationSummary {
+            conversation_id: self.conversation_id.clone(),
+            title: self.title.clone(),
+            created_at: self.created_at.clone(),
+            updated_at: self.updated_at.clone(),
+            message_count: len_u64(self.messages.len()),
+            last_outcome: self.last_outcome,
+            retry_available: self.retry_available(),
+            unattended: self.unattended,
+            size_bytes,
+        }
+    }
+}
+
+/// Why a conversation operation failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ConversationError {
+    #[error("no conversation {0:?} is stored")]
+    NotFound(String),
+    #[error(
+        "conversation id {0:?} is not usable: use 1 to 128 letters, digits, '.', '_', or '-', \
+         not starting with '.'"
+    )]
+    InvalidId(String),
+    #[error(
+        "conversation {id:?} was written with schema_version {found}; this daemon reads up to \
+         {CONVERSATION_SCHEMA_VERSION}: upgrade koteli to open it"
+    )]
+    UnsupportedVersion { id: String, found: u64 },
+    #[error("conversation {id:?} is damaged: {reason}")]
+    Damaged { id: String, reason: String },
+    #[error("conversation {id:?} has no turn to retry")]
+    NoRetry { id: String },
+    #[error("conversation {id:?} changed since it was read; read it again and resend")]
+    Changed { id: String },
+    #[error("a turn is running for conversation {id:?}; wait for it or interrupt it")]
+    TurnInProgress { id: String },
+    #[error("the conversation store's task failed: {0}")]
+    Task(String),
+    #[error("could not {operation} {path}: {reason}")]
+    Io {
+        operation: &'static str,
+        path: PathBuf,
+        reason: String,
+    },
+}
+
+/// How a turn begins on a conversation.
+pub(crate) struct TurnStart {
+    pub conversation_id: String,
+    /// Replace the stored conversation with this one (`chat_agent.start`
+    /// with `history`, the import of ADR-0015 Decision 2); `None` keeps it.
+    pub import: Option<Vec<ChatMessage>>,
+    /// The revision the caller read; `None` for an import.
+    pub expected_revision: Option<u64>,
+    /// What a retry would replay if the turn never finishes.
+    pub pending: ChatFailedTurn,
+    pub profile: Option<String>,
+    pub model_profile: Option<String>,
+    pub reasoning_effort: Option<ReasoningEffort>,
+    pub unattended: Option<UnattendedMode>,
+}
+
+/// How a turn ended, as its record keeps it.
+pub(crate) struct TurnEnd {
+    pub messages: Vec<ChatMessage>,
+    pub failed_turn: Option<ChatFailedTurn>,
+    pub outcome: ConversationOutcome,
+    pub previous_manifest: Option<ContextManifest>,
+}
+
+/// The project's conversations on disk.
+///
+/// Every operation runs under one lock: writes are rare (a turn's start and
+/// end, a rename), and serializing them keeps a rename from racing a turn's
+/// end into a lost update. The methods block on file I/O; async callers run
+/// them on the blocking pool.
+#[derive(Clone, Debug)]
+pub(crate) struct ConversationStore {
+    directory: PathBuf,
+    /// `true` once records a previous daemon left `running` were settled.
+    recovered: Arc<Mutex<bool>>,
+}
+
+impl ConversationStore {
+    pub fn new(directory: PathBuf) -> Self {
+        Self {
+            directory,
+            recovered: Arc::new(Mutex::new(false)),
+        }
+    }
+
+    /// Run `operation` under the store's lock, after settling what an
+    /// earlier daemon left running.
+    ///
+    /// WHY on first use rather than at start: the store needs no wiring of
+    /// its own into daemon startup, and no record is read or written before
+    /// the recovery runs, because both happen under this lock.
+    fn locked<T>(
+        &self,
+        operation: impl FnOnce(&Path) -> Result<T, ConversationError>,
+    ) -> Result<T, ConversationError> {
+        let mut recovered = self
+            .recovered
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !*recovered {
+            self.recover();
+            *recovered = true;
+        }
+        operation(&self.directory)
+    }
+
+    /// Settle every record a stopped daemon left `running` as `interrupted`.
+    ///
+    /// WHY here: this process has run no turn yet, so any `running` record
+    /// belongs to a daemon that stopped mid-turn (a crash or a shutdown that
+    /// aborted it). Its `failed_turn` already holds the replay.
+    fn recover(&self) {
+        for (id, read) in read_all(&self.directory) {
+            let Ok((mut record, _)) = read else { continue };
+            if record.last_outcome != Some(ConversationOutcome::Running) {
+                continue;
+            }
+            record.last_outcome = Some(ConversationOutcome::Interrupted);
+            if let Err(error) = write(&self.directory, &mut record) {
+                warn!(conversation = %id, %error, "could not mark an interrupted turn");
+            }
+        }
+    }
+
+    pub fn create(
+        &self,
+        title: Option<String>,
+        unattended: Option<UnattendedMode>,
+    ) -> Result<ConversationRecord, ConversationError> {
+        self.locked(|directory| {
+            let mut record = ConversationRecord::new(uuid::Uuid::now_v7().to_string());
+            record.title = title.filter(|title| !title.trim().is_empty());
+            record.unattended = unattended;
+            write(directory, &mut record)?;
+            Ok(record)
+        })
+    }
+
+    pub fn list(&self) -> Result<ConversationListResult, ConversationError> {
+        self.locked(|directory| {
+            let mut listed = ConversationListResult::default();
+            for (id, read) in read_all(directory) {
+                match read {
+                    Ok((record, size)) => listed.conversations.push(record.summary(size)),
+                    Err(error) => listed.unreadable.push(ConversationUnreadable {
+                        conversation_id: id,
+                        reason: error.to_string(),
+                    }),
+                }
+            }
+            listed
+                .conversations
+                .sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+            Ok(listed)
+        })
+    }
+
+    /// The whole record and its size on disk.
+    pub fn load(&self, id: &str) -> Result<(ConversationRecord, u64), ConversationError> {
+        self.locked(|directory| read(directory, id))
+    }
+
+    /// One page of a conversation.
+    pub fn page(
+        &self,
+        id: &str,
+        offset: u64,
+        limit: Option<u64>,
+    ) -> Result<ConversationGetResult, ConversationError> {
+        let (record, size) = self.load(id)?;
+        let limit = limit
+            .unwrap_or(koteli_protocol::CONVERSATION_PAGE_MAX)
+            .min(koteli_protocol::CONVERSATION_PAGE_MAX);
+        let start = usize::try_from(offset)
+            .unwrap_or(usize::MAX)
+            .min(record.messages.len());
+        let end = start
+            .saturating_add(usize::try_from(limit).unwrap_or(usize::MAX))
+            .min(record.messages.len());
+        Ok(ConversationGetResult {
+            summary: record.summary(size),
+            messages: record.messages[start..end].to_vec(),
+            offset: len_u64(start),
+            failed_turn: record.failed_turn.clone(),
+        })
+    }
+
+    pub fn rename(&self, id: &str, title: String) -> Result<ConversationRecord, ConversationError> {
+        self.locked(|directory| {
+            let (mut record, _) = read(directory, id)?;
+            record.title = Some(title).filter(|title| !title.trim().is_empty());
+            write(directory, &mut record)?;
+            Ok(record)
+        })
+    }
+
+    /// Remove a conversation; `false` when none was stored.
+    pub fn delete(&self, id: &str) -> Result<bool, ConversationError> {
+        self.locked(|directory| {
+            let path = record_path(directory, id)?;
+            match std::fs::remove_file(&path) {
+                Ok(()) => Ok(true),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                Err(error) => Err(io_error("delete", &path, &error)),
+            }
+        })
+    }
+
+    /// Record that a turn starts: the history it runs on, and its own
+    /// messages as the replay a cancel or a daemon stop would leave.
+    pub fn begin_turn(&self, start: TurnStart) -> Result<ConversationRecord, ConversationError> {
+        self.locked(|directory| {
+            let mut record = match read(directory, &start.conversation_id) {
+                Ok((record, _)) => record,
+                // WHY create: an import names a conversation a client held
+                // until now, which the daemon has never seen.
+                Err(ConversationError::NotFound(_)) if start.import.is_some() => {
+                    ConversationRecord::new(start.conversation_id.clone())
+                }
+                Err(error) => return Err(error),
+            };
+            if let Some(expected) = start.expected_revision
+                && expected != record.revision
+            {
+                return Err(ConversationError::Changed {
+                    id: start.conversation_id.clone(),
+                });
+            }
+            if let Some(history) = start.import {
+                record.messages = history;
+            }
+            if record.title.is_none() {
+                record.title = derive_title(&record.messages, &start.pending.prepared);
+            }
+            record.profile = start.profile.or(record.profile);
+            record.model_profile = start.model_profile.or(record.model_profile);
+            record.reasoning_effort = start.reasoning_effort.or(record.reasoning_effort);
+            record.unattended = start.unattended.or(record.unattended);
+            record.last_outcome = Some(ConversationOutcome::Running);
+            record.failed_turn = Some(start.pending);
+            write(directory, &mut record)?;
+            Ok(record)
+        })
+    }
+
+    /// A running turn may have had side effects (it called a tool), so a
+    /// cancel or a daemon stop must not offer to replay it.
+    pub fn mark_retry_uncertain(&self, id: &str) -> Result<(), ConversationError> {
+        self.locked(|directory| {
+            let (mut record, _) = read(directory, id)?;
+            match &mut record.failed_turn {
+                Some(turn) if turn.retry_allowed => turn.retry_allowed = false,
+                _ => return Ok(()),
+            }
+            write(directory, &mut record)
+        })
+    }
+
+    /// Store how a turn ended.
+    pub fn finish_turn(&self, id: &str, end: TurnEnd) -> Result<(), ConversationError> {
+        self.locked(|directory| {
+            let mut record = match read(directory, id) {
+                Ok((record, _)) => record,
+                // Deleted while the turn ran is refused, but a record removed
+                // by hand still gets the turn's result rather than losing it.
+                Err(ConversationError::NotFound(_)) => ConversationRecord::new(id.to_owned()),
+                Err(error) => return Err(error),
+            };
+            record.messages = end.messages;
+            record.failed_turn = end.failed_turn;
+            record.last_outcome = Some(end.outcome);
+            if end.previous_manifest.is_some() {
+                record.previous_manifest = end.previous_manifest;
+            }
+            write(directory, &mut record)
+        })
+    }
+
+    /// Settle a turn that never reached its end (an interrupt) as
+    /// `outcome`, keeping its replay; a turn that already ended is left.
+    pub fn settle_running(
+        &self,
+        id: &str,
+        outcome: ConversationOutcome,
+    ) -> Result<(), ConversationError> {
+        self.locked(|directory| {
+            let (mut record, _) = match read(directory, id) {
+                Ok(read) => read,
+                Err(ConversationError::NotFound(_)) => return Ok(()),
+                Err(error) => return Err(error),
+            };
+            if record.last_outcome != Some(ConversationOutcome::Running) {
+                return Ok(());
+            }
+            record.last_outcome = Some(outcome);
+            write(directory, &mut record)
+        })
+    }
+}
+
+/// Where one running turn stores its progress and its end.
+///
+/// WHY failures only logged: the turn and its stream are the client's
+/// result; a record that could not be written must not fail a turn that
+/// ran. The log names the conversation, and the next write retries whole.
+#[derive(Clone, Debug)]
+pub(crate) struct TurnRecorder {
+    pub store: ConversationStore,
+    pub conversation_id: String,
+}
+
+impl TurnRecorder {
+    pub async fn mark_retry_uncertain(&self) {
+        let recorder = self.clone();
+        let written = tokio::task::spawn_blocking(move || {
+            recorder
+                .store
+                .mark_retry_uncertain(&recorder.conversation_id)
+        })
+        .await;
+        self.log("mark the turn unsafe to replay", written);
+    }
+
+    pub async fn finish(&self, end: TurnEnd) {
+        let recorder = self.clone();
+        let written = tokio::task::spawn_blocking(move || {
+            recorder.store.finish_turn(&recorder.conversation_id, end)
+        })
+        .await;
+        self.log("store the turn's end", written);
+    }
+
+    fn log(
+        &self,
+        what: &str,
+        written: Result<Result<(), ConversationError>, tokio::task::JoinError>,
+    ) {
+        match written {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                warn!(conversation = %self.conversation_id, %error, "could not {what}");
+            }
+            Err(error) => {
+                warn!(conversation = %self.conversation_id, %error, "could not {what}");
+            }
+        }
+    }
+}
+
+/// Whether `id` can name a record file.
+///
+/// WHY strict: the id arrives from a client and becomes a file name; a
+/// separator or a leading dot would escape the directory or hide the file.
+pub(crate) fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_ID_LEN
+        && !id.starts_with('.')
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+fn record_path(directory: &Path, id: &str) -> Result<PathBuf, ConversationError> {
+    if !valid_id(id) {
+        return Err(ConversationError::InvalidId(id.to_owned()));
+    }
+    Ok(directory.join(format!("{id}.json")))
+}
+
+fn read(directory: &Path, id: &str) -> ReadRecord {
+    let path = record_path(directory, id)?;
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(ConversationError::NotFound(id.to_owned()));
+        }
+        Err(error) => return Err(io_error("read", &path, &error)),
+    };
+    let record = decode(id, &bytes)?;
+    Ok((record, len_u64(bytes.len())))
+}
+
+/// Decode a record, refusing a version this daemon does not know.
+///
+/// WHY the version first: a newer daemon's record may decode by accident
+/// with fields missing, and rewriting it would drop what this one cannot see.
+pub(crate) fn decode(id: &str, bytes: &[u8]) -> Result<ConversationRecord, ConversationError> {
+    let damaged = |reason: String| ConversationError::Damaged {
+        id: id.to_owned(),
+        reason,
+    };
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|error| damaged(error.to_string()))?;
+    let found = value
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| damaged("it has no schema_version".into()))?;
+    if found > u64::from(CONVERSATION_SCHEMA_VERSION) || found == 0 {
+        return Err(ConversationError::UnsupportedVersion {
+            id: id.to_owned(),
+            found,
+        });
+    }
+    let record: ConversationRecord =
+        serde_json::from_value(value).map_err(|error| damaged(error.to_string()))?;
+    if record.conversation_id != id {
+        return Err(damaged(format!(
+            "it names conversation {:?}",
+            record.conversation_id
+        )));
+    }
+    Ok(record)
+}
+
+fn write(directory: &Path, record: &mut ConversationRecord) -> Result<(), ConversationError> {
+    let path = record_path(directory, &record.conversation_id)?;
+    record.schema_version = CONVERSATION_SCHEMA_VERSION;
+    record.revision = record.revision.saturating_add(1);
+    record.updated_at = now();
+    // WHY private: a conversation holds project content and tool output.
+    koteli_infrastructure::execution_store::create_private_dir(directory)
+        .map_err(|error| io_error("create", directory, &error))?;
+    let bytes = serde_json::to_vec_pretty(record).map_err(|error| ConversationError::Damaged {
+        id: record.conversation_id.clone(),
+        reason: error.to_string(),
+    })?;
+    crate::atomic_file::write(&path, &bytes).map_err(|error| io_error("write", &path, &error))
+}
+
+/// A record read from disk, with its size, or why it could not be read.
+type ReadRecord = Result<(ConversationRecord, u64), ConversationError>;
+
+/// Every record file in `directory`, read; an absent directory has none.
+fn read_all(directory: &Path) -> Vec<(String, ReadRecord)> {
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                warn!(directory = %directory.display(), %error, "could not list conversations");
+            }
+            return Vec::new();
+        }
+    };
+    let mut ids: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            // WHY only `.json`: a write in flight leaves a `.tmp-<pid>` file.
+            let id = name.strip_suffix(".json")?;
+            valid_id(id).then(|| id.to_owned())
+        })
+        .collect();
+    ids.sort();
+    ids.into_iter()
+        .map(|id| {
+            let read = read(directory, &id);
+            (id, read)
+        })
+        .collect()
+}
+
+fn derive_title(history: &[ChatMessage], turn: &[ChatMessage]) -> Option<String> {
+    let first = history
+        .iter()
+        .chain(turn)
+        .find(|message| message.role == ChatRole::User && !message.content.trim().is_empty())?;
+    let line = first
+        .content
+        .trim()
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .trim();
+    let mut title: String = line.chars().take(DERIVED_TITLE_CHARS).collect();
+    if line.chars().count() > DERIVED_TITLE_CHARS {
+        title.push('…');
+    }
+    Some(title)
+}
+
+fn io_error(operation: &'static str, path: &Path, error: &std::io::Error) -> ConversationError {
+    ConversationError::Io {
+        operation,
+        path: path.to_path_buf(),
+        reason: error.to_string(),
+    }
+}
+
+fn now() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
+}
+
+fn len_u64(len: usize) -> u64 {
+    u64::try_from(len).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> (tempfile::TempDir, ConversationStore) {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ConversationStore::new(directory.path().join("conversations"));
+        (directory, store)
+    }
+
+    fn pending(prepared: Vec<ChatMessage>, history_len: usize) -> ChatFailedTurn {
+        ChatFailedTurn {
+            prepared,
+            turn_start: len_u64(history_len),
+            checkpoint_len: len_u64(history_len),
+            retry_allowed: true,
+        }
+    }
+
+    fn start(id: &str, import: Option<Vec<ChatMessage>>, text: &str) -> TurnStart {
+        let history_len = import.as_ref().map_or(0, Vec::len);
+        TurnStart {
+            conversation_id: id.into(),
+            import,
+            expected_revision: None,
+            pending: pending(vec![ChatMessage::user(text)], history_len),
+            profile: Some("coder".into()),
+            model_profile: None,
+            reasoning_effort: None,
+            unattended: None,
+        }
+    }
+
+    #[test]
+    fn a_record_round_trips_and_names_its_version() {
+        let (_dir, store) = store();
+        let created = store
+            .create(Some("Parser".into()), Some(UnattendedMode::Automate))
+            .unwrap();
+
+        let (loaded, size) = store.load(&created.conversation_id).unwrap();
+
+        assert_eq!(loaded, created);
+        assert!(size > 0);
+        let raw = std::fs::read(
+            store
+                .directory
+                .join(format!("{}.json", created.conversation_id)),
+        )
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(value["schema_version"], 1);
+        assert_eq!(value["unattended"], "automate");
+    }
+
+    /// WHY a fixture: the first version's spelling is what every later
+    /// daemon must keep reading (`.agents/rules/compatibility.md`).
+    #[test]
+    fn the_first_record_version_still_reads() {
+        let fixture = include_str!("conversations/fixtures/conversation-v1.json");
+
+        let record = decode("c-v1", fixture.as_bytes()).unwrap();
+
+        assert_eq!(record.revision, 3);
+        assert_eq!(record.messages.len(), 2);
+        assert_eq!(record.last_outcome, Some(ConversationOutcome::Interrupted));
+        assert!(record.retry_available());
+        assert_eq!(record.profile.as_deref(), Some("coder"));
+    }
+
+    #[test]
+    fn a_record_this_daemon_cannot_read_is_refused_by_name() {
+        type Expected = fn(&ConversationError) -> bool;
+        let cases: [(&str, Expected); 5] = [
+            (r#"{"schema_version": 2, "conversation_id": "c"}"#, |e| {
+                matches!(e, ConversationError::UnsupportedVersion { found: 2, .. })
+                    && e.to_string().contains("upgrade koteli")
+            }),
+            (r#"{"schema_version": 0, "conversation_id": "c"}"#, |e| {
+                matches!(e, ConversationError::UnsupportedVersion { found: 0, .. })
+            }),
+            (
+                r#"{"conversation_id": "c"}"#,
+                |e| matches!(e, ConversationError::Damaged { reason, .. } if reason.contains("schema_version")),
+            ),
+            ("not json", |e| {
+                matches!(e, ConversationError::Damaged { .. })
+            }),
+            (
+                r#"{"schema_version": 1, "conversation_id": "other", "revision": 1,
+                    "created_at": "x", "updated_at": "x"}"#,
+                |e| matches!(e, ConversationError::Damaged { reason, .. } if reason.contains("other")),
+            ),
+        ];
+        for (bytes, expected) in cases {
+            let error = decode("c", bytes.as_bytes()).unwrap_err();
+            assert!(expected(&error), "{bytes}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_listed_store_reports_unreadable_records_without_touching_them() {
+        let (_dir, store) = store();
+        let kept = store.create(None, None).unwrap();
+        let future = br#"{"schema_version": 9, "conversation_id": "c-future"}"#;
+        std::fs::write(store.directory.join("c-future.json"), future).unwrap();
+        // A write in flight is not a record.
+        std::fs::write(store.directory.join("c-x.tmp-12"), b"{").unwrap();
+
+        let listed = store.list().unwrap();
+
+        assert_eq!(listed.conversations.len(), 1);
+        assert_eq!(
+            listed.conversations[0].conversation_id,
+            kept.conversation_id
+        );
+        assert_eq!(listed.unreadable.len(), 1);
+        assert_eq!(listed.unreadable[0].conversation_id, "c-future");
+        assert_eq!(
+            std::fs::read(store.directory.join("c-future.json")).unwrap(),
+            future
+        );
+    }
+
+    #[test]
+    fn ids_that_could_escape_the_directory_are_refused() {
+        for id in [
+            "",
+            ".hidden",
+            "../x",
+            "a/b",
+            "a\\b",
+            "c d",
+            &"x".repeat(129),
+        ] {
+            assert!(!valid_id(id), "{id:?} must be refused");
+            assert!(matches!(
+                ConversationStore::new(PathBuf::from("unused")).load(id),
+                Err(ConversationError::InvalidId(_))
+            ));
+        }
+        for id in ["c1", "0193-abc_def.v2", &"x".repeat(128)] {
+            assert!(valid_id(id), "{id:?} must be accepted");
+        }
+    }
+
+    #[test]
+    fn a_turn_keeps_its_history_until_it_ends() {
+        let (_dir, store) = store();
+        let history = vec![ChatMessage::user("first"), ChatMessage::assistant("ok")];
+
+        let running = store
+            .begin_turn(start("c1", Some(history.clone()), "second"))
+            .unwrap();
+
+        assert_eq!(running.messages, history);
+        assert_eq!(running.last_outcome, Some(ConversationOutcome::Running));
+        assert_eq!(running.title.as_deref(), Some("first"));
+        assert_eq!(running.profile.as_deref(), Some("coder"));
+        assert!(!running.retry_available(), "a running turn is not a retry");
+
+        let mut finished = history.clone();
+        finished.push(ChatMessage::user("second"));
+        finished.push(ChatMessage::assistant("done"));
+        store
+            .finish_turn(
+                "c1",
+                TurnEnd {
+                    messages: finished.clone(),
+                    failed_turn: None,
+                    outcome: ConversationOutcome::Completed,
+                    previous_manifest: None,
+                },
+            )
+            .unwrap();
+
+        let (ended, _) = store.load("c1").unwrap();
+        assert_eq!(ended.messages, finished);
+        assert_eq!(ended.last_outcome, Some(ConversationOutcome::Completed));
+        assert!(ended.failed_turn.is_none());
+        assert!(ended.revision > running.revision);
+    }
+
+    #[test]
+    fn a_send_from_a_stale_read_is_refused() {
+        let (_dir, store) = store();
+        let created = store.create(None, None).unwrap();
+        store
+            .rename(&created.conversation_id, "renamed".into())
+            .unwrap();
+
+        let mut stale = start(&created.conversation_id, None, "hi");
+        stale.expected_revision = Some(created.revision);
+        let refused = store.begin_turn(stale);
+
+        assert!(matches!(refused, Err(ConversationError::Changed { .. })));
+        let mut fresh = start(&created.conversation_id, None, "hi");
+        fresh.expected_revision = Some(store.load(&created.conversation_id).unwrap().0.revision);
+        assert!(store.begin_turn(fresh).is_ok());
+    }
+
+    #[test]
+    fn a_send_needs_a_stored_conversation_but_an_import_creates_one() {
+        let (_dir, store) = store();
+
+        assert!(matches!(
+            store.begin_turn(start("unknown", None, "hi")),
+            Err(ConversationError::NotFound(_))
+        ));
+        assert!(
+            store
+                .begin_turn(start("imported", Some(Vec::new()), "hi"))
+                .is_ok()
+        );
+    }
+
+    /// The table of how an unfinished turn settles: a later process marks
+    /// it interrupted, an interrupt marks it cancelled, and neither touches
+    /// a turn that already ended.
+    #[test]
+    fn an_unfinished_turn_settles_with_its_replay() {
+        let cases = [
+            (true, false, ConversationOutcome::Interrupted, true),
+            (true, true, ConversationOutcome::Interrupted, false),
+            (false, false, ConversationOutcome::Cancelled, true),
+            (false, true, ConversationOutcome::Cancelled, false),
+        ];
+        for (restart, tool_ran, expected, retryable) in cases {
+            let (_dir, store) = store();
+            store
+                .begin_turn(start("c1", Some(vec![ChatMessage::user("before")]), "now"))
+                .unwrap();
+            if tool_ran {
+                store.mark_retry_uncertain("c1").unwrap();
+            }
+
+            let reopened = if restart {
+                ConversationStore::new(store.directory.clone())
+            } else {
+                store
+                    .settle_running("c1", ConversationOutcome::Cancelled)
+                    .unwrap();
+                store.clone()
+            };
+
+            let (record, _) = reopened.load("c1").unwrap();
+            assert_eq!(record.last_outcome, Some(expected), "{restart} {tool_ran}");
+            assert_eq!(record.retry_available(), retryable, "{restart} {tool_ran}");
+            assert_eq!(record.messages, vec![ChatMessage::user("before")]);
+            let replay = record.failed_turn.unwrap();
+            assert_eq!(replay.prepared, vec![ChatMessage::user("now")]);
+            assert_eq!(replay.turn_start, 1);
+        }
+
+        // A turn that ended is never re-settled.
+        let (_dir, store) = store();
+        store
+            .begin_turn(start("c1", Some(Vec::new()), "now"))
+            .unwrap();
+        store
+            .finish_turn(
+                "c1",
+                TurnEnd {
+                    messages: vec![ChatMessage::user("now")],
+                    failed_turn: None,
+                    outcome: ConversationOutcome::Completed,
+                    previous_manifest: None,
+                },
+            )
+            .unwrap();
+        store
+            .settle_running("c1", ConversationOutcome::Cancelled)
+            .unwrap();
+        let reopened = ConversationStore::new(store.directory.clone());
+        assert_eq!(
+            reopened.load("c1").unwrap().0.last_outcome,
+            Some(ConversationOutcome::Completed)
+        );
+    }
+
+    #[test]
+    fn pages_slice_the_conversation_and_cap_the_size() {
+        let (_dir, store) = store();
+        let history: Vec<_> = (0..700).map(|n| ChatMessage::user(n.to_string())).collect();
+        store.begin_turn(start("c1", Some(history), "x")).unwrap();
+
+        let first = store.page("c1", 0, None).unwrap();
+        let tail = store.page("c1", 690, Some(50)).unwrap();
+        let past = store.page("c1", 5_000, Some(10)).unwrap();
+
+        assert_eq!(first.messages.len(), 500);
+        assert_eq!(first.summary.message_count, 700);
+        assert_eq!(tail.messages.len(), 10);
+        assert_eq!(tail.messages[0].content, "690");
+        assert!(past.messages.is_empty());
+        assert_eq!(past.offset, 700);
+    }
+
+    #[test]
+    fn deleting_twice_reports_the_second_as_nothing() {
+        let (_dir, store) = store();
+        let created = store.create(None, None).unwrap();
+
+        assert!(store.delete(&created.conversation_id).unwrap());
+        assert!(!store.delete(&created.conversation_id).unwrap());
+        assert!(matches!(
+            store.load(&created.conversation_id),
+            Err(ConversationError::NotFound(_))
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_store_directory_is_readable_by_its_user_alone() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_dir, store) = store();
+        store.create(None, None).unwrap();
+
+        let mode = std::fs::metadata(&store.directory)
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0, "{mode:o}");
+    }
+}

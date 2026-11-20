@@ -1,0 +1,11 @@
+{
+  "id": 12,
+  "method": "conversation.send",
+  "protocol_version": 1,
+  "params": {
+    "conversation_id": "c-stored",
+    "root": ".",
+    "messages": [{"role": "user", "content": "next question"}],
+    "unattended": "automate"
+  }
+}

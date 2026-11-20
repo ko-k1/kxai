@@ -2,11 +2,14 @@
 
 mod agent;
 mod coding_task;
+mod conversation_api;
+mod conversations;
 mod instructions;
 mod session;
 mod usage;
 
 pub use coding_task::{ChatApprovals, CodingTaskPipeline};
+pub use conversations::ConversationError;
 pub use session::ChatSessionError;
 pub use usage::{ChatUsage, DURATION_BUCKETS_MS, DurationHistogram};
 
@@ -222,6 +225,20 @@ pub struct ChatService {
     /// The daemon's snapshot pins, which each turn's commit pins into the
     /// running task workers; `None` where no task repository runs on disk.
     pins: Option<Arc<koteli_core::snapshot_pins::PinRegistry>>,
+    /// The project's conversations (ADR-0015).
+    conversations: conversations::ConversationStore,
+}
+
+/// Where a starting turn's conversation comes from.
+enum TurnSource {
+    /// `chat_agent.start`: the client's `history` replaces the stored
+    /// conversation (the import of ADR-0015 Decision 2).
+    Import,
+    /// `conversation.send`: the stored conversation, as read at `revision`.
+    Stored {
+        revision: u64,
+        unattended: Option<koteli_protocol::UnattendedMode>,
+    },
 }
 
 /// Why `chat_agent.undo` took nothing back.
@@ -250,6 +267,9 @@ impl ChatService {
         code_graph: CodeGraphService,
         events: EventService,
     ) -> Self {
+        let conversations = conversations::ConversationStore::new(
+            workspace.state.conversations_dir(&workspace.project_root),
+        );
         Self {
             behaviors,
             workspace,
@@ -265,6 +285,7 @@ impl ChatService {
             usage: usage::ChatUsageTotals::default(),
             turn_times: usage::ChatTurnTimes::default(),
             pins: None,
+            conversations,
         }
     }
 
@@ -460,9 +481,21 @@ impl ChatService {
     /// The turn owns tool execution against `params.root`: file writes, shell
     /// commands, and their transaction all happen here, not in the client. The
     /// returned session streams every step and survives the caller's exit.
+    ///
+    /// The client's `history` replaces the stored conversation, which then
+    /// keeps the turn's end (ADR-0015's import, kept for one migration
+    /// release).
     pub async fn start_agent_turn(
         &self,
         params: ChatAgentStartParams,
+    ) -> Result<ChatSessionStartResult, ChatSessionError> {
+        self.start_turn(params, TurnSource::Import).await
+    }
+
+    async fn start_turn(
+        &self,
+        params: ChatAgentStartParams,
+        source: TurnSource,
     ) -> Result<ChatSessionStartResult, ChatSessionError> {
         let resolved = self
             .behaviors
@@ -608,7 +641,7 @@ impl ChatService {
             ),
         };
         let model = resolved.model.clone();
-        let prepared = agent::PreparedAgentTurn::new(
+        let mut prepared = agent::PreparedAgentTurn::new(
             resolved.backend,
             tools,
             config,
@@ -641,6 +674,10 @@ impl ChatService {
             {
                 return Err(ChatSessionError::TurnInProgress);
             }
+            // INVARIANT: recorded under the same lock, so the stored
+            // conversation says `running` exactly while a turn is bound.
+            let recorder = self.begin_recording(&params, source).await?;
+            prepared = prepared.with_recorder(recorder);
             self.sessions.lock().await.insert(
                 session.id.clone(),
                 SessionEntry {
@@ -861,6 +898,11 @@ impl ChatService {
         // Interrupting aborts the turn's task before it can clean up after
         // itself, so its parked questions are dropped here instead.
         agent::forget_session(&self.pending_confirmations, &session_id).await;
+        // Nor does it store its end: the conversation keeps the history
+        // before the turn and the turn as a replay.
+        if cancelled {
+            self.settle_cancelled(conversation_id).await;
+        }
         Ok(ChatSessionCancelledResult { cancelled })
     }
 
@@ -1065,7 +1107,7 @@ mod tests {
         }
     }
 
-    fn start_params(root: &Path) -> ChatAgentStartParams {
+    pub(super) fn start_params(root: &Path) -> ChatAgentStartParams {
         ChatAgentStartParams {
             conversation_id: "conversation".into(),
             root: root.to_string_lossy().into_owned(),

@@ -24,6 +24,7 @@ use koteli_shared::event::{
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 use super::coding_task::{DelegatedWork, GATE_CONFIRMATION, ProgressSink};
+use super::conversations::{TurnEnd, TurnRecorder};
 use super::session::ChatSession;
 use super::usage::ChatUsageTotals;
 use crate::protocol_conversion::{
@@ -77,6 +78,9 @@ pub(super) struct PreparedAgentTurn {
     /// Where the turn's provider calls are counted, and under which model.
     usage: ChatUsageTotals,
     model: String,
+    /// Where the turn's conversation is stored; `None` keeps no record (an
+    /// imported conversation whose id cannot name a file).
+    recorder: Option<TurnRecorder>,
 }
 
 impl PreparedAgentTurn {
@@ -124,6 +128,7 @@ impl PreparedAgentTurn {
             progress: ProgressSink::default(),
             usage: ChatUsageTotals::default(),
             model: String::new(),
+            recorder: None,
         }
     }
 
@@ -135,6 +140,11 @@ impl PreparedAgentTurn {
     /// Stream `run_coding_task` progress into the turn's event channel.
     pub(super) fn with_progress_sink(self, progress: ProgressSink) -> Self {
         Self { progress, ..self }
+    }
+
+    /// Store the turn's conversation through `recorder`.
+    pub(super) fn with_recorder(self, recorder: Option<TurnRecorder>) -> Self {
+        Self { recorder, ..self }
     }
 
     /// Count the turn's provider calls into `usage` under `model`.
@@ -164,6 +174,7 @@ pub(super) async fn run_turn(
         progress,
         usage,
         model,
+        recorder,
     } = prepared;
     let (event_tx, mut event_rx) = mpsc::channel(CHAT_STREAM_CHANNEL_CAPACITY);
     // Publish the channel before the turn starts: a delegation tool built for
@@ -173,7 +184,12 @@ pub(super) async fn run_turn(
     let forward = {
         let session = session.clone();
         let pending = pending.clone();
+        let recorder = recorder.clone();
         async move {
+            // WHY once, at the first tool call: from then on the turn may
+            // have had side effects, so a cancel or a daemon stop must not
+            // offer to replay it. A turn that only talked stays replayable.
+            let mut replay_marked = false;
             // WHY announced on the bus: the confirmation itself reaches only
             // the clients attached to this turn, while every client's root
             // card should say the session waits for a human (ADR-0012).
@@ -204,6 +220,13 @@ pub(super) async fn run_turn(
                     };
                     pending.lock().await.insert(key.clone(), response);
                     expire_confirmation(pending.clone(), key, confirmation_timeout);
+                }
+                if !replay_marked
+                    && matches!(wire, ChatAgentEvent::ToolCallMade { .. })
+                    && let Some(recorder) = &recorder
+                {
+                    recorder.mark_retry_uncertain().await;
+                    replay_marked = true;
                 }
                 match &wire {
                     ChatAgentEvent::ConfirmRequest { name, .. } => {
@@ -257,7 +280,7 @@ pub(super) async fn run_turn(
     // INVARIANT: the transcript precedes `Done` and the terminal state, so a
     // client that sees the turn end already holds the history to continue
     // from — the rolled-back one, with its retry, when the turn failed.
-    let messages = agent
+    let messages: Vec<koteli_protocol::ChatMessage> = agent
         .conversation
         .messages
         .iter()
@@ -265,6 +288,23 @@ pub(super) async fn run_turn(
         .map(chat_message_from_core)
         .collect();
     let failed_turn = agent.take_failed_turn().map(failed_turn_from_core);
+    // WHY stored before the transcript is published: a client that sees the
+    // turn end and reads the conversation must find this turn in it.
+    if let Some(recorder) = &recorder {
+        let outcome = if outcome.is_ok() {
+            koteli_protocol::ConversationOutcome::Completed
+        } else {
+            koteli_protocol::ConversationOutcome::Failed
+        };
+        recorder
+            .finish(TurnEnd {
+                messages: messages.clone(),
+                failed_turn: failed_turn.clone(),
+                outcome,
+                previous_manifest: agent.conversation.request_context.previous_manifest.clone(),
+            })
+            .await;
+    }
     session
         .publish_event(ChatAgentEvent::Transcript {
             messages,
