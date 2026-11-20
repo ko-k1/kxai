@@ -32,6 +32,11 @@ Next, after I-044, in the user's order ("Separate Initiatives", 2026-11-20).
 
 ### I-044 Transitive impact analysis (in progress)
 
+#### T-195: I-044 S3 — live check of a two-hop impact notice
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs (consistency model), live check
+- **Desc**: through the live delegation check, a delegated task that read only `src/c.rs` is told about a concurrent commit to `src/a.rs` through `src/b.rs`; record the notice, the daemon log line, the worker's message, and the `task status` line in the consistency model page.
+- **Acceptance passed** (2026-11-20): the [live check](../docs/core/consistency-model.md#live-check-2026-11-20) records R's stream line ("may affect src/c.rs (uses src/b.rs at line 2, which uses src/a.rs)"), the daemon's `a commit made the task's reads stale … dependents=["src/c.rs"]`, the weaker notice the worker received, and `task status` `affected: src/c.rs:2 uses src/b.rs → src/a.rs` with JSON `"via": "src/b.rs"`; both tasks merged; scratch daemon and stub stopped; `~/.koteli/daemon.json` untouched.
+
 #### T-194: I-044 S2 — tell a running task about a change two hops from a file it read
 - **Status**: ✅ done | **Priority**: medium | **Area**: shared, semantic/application (code graph), core (runtime), agents (notice), protocol, clients' attempt lines
 - **Desc**: build the accepted [recommendation C](../docs/core/consistency-model.md#recommendation-c-with-a-cap): a depth-2 dependents walk in two index scans per commit; a second-hop edge only for a worker that read the far file unchanged, not the changed file at its committed version, and not the middle file; at most 5 second-hop edges per notice, worded as weaker; `ReadDependency.via: Option<String>` (serde default, skipped when `None`); `task status` shows `c.rs:7 uses b.rs → a.rs`.

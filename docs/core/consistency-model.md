@@ -637,6 +637,47 @@ further, that adds one optional field to the dependency record.
   (measured only here, in a debug build).
 - Non-Rust files and type-driven dependencies stay unseen (non-goals).
 
+### Live check (2026-11-20)
+
+I-044 S3, through the [live delegation check](../../.agents/skills/live-check-delegation/SKILL.md)
+on `dev` at `976013d8`: a scratch `kotelid` (scratch `HOME`, every profile on
+the stub model) serving a scratch repository where `src/c.rs` uses `src/b.rs`
+(line 2) and `src/b.rs` uses `src/a.rs`. A copy of the stub held the first
+worker call that showed `src/c.rs` for 45 s. One driver script delegated
+`TARGETS: src/c.rs` (task R, which read only `src/c.rs`), waited for the
+hold, and delegated `TARGETS: src/a.rs` (task W). W wrote `src/a.rs` and
+merged while R was held; R then wrote `src/c.rs` and merged. Both files end
+with the stub's `// touched`; `src/b.rs` is unchanged.
+
+R's stream in `koteli-cli ask`:
+
+```text
+⚠ Task task-01a1f6ae-ca1e-7b70-be2b-17210c4301c3 read files task task-01a1f6ae-cde4-7ee2-8924-c71af59e693d changed; may affect src/c.rs (uses src/b.rs at line 2, which uses src/a.rs)
+```
+
+The daemon log:
+
+```text
+INFO koteli_core::runtime::outcome: a commit made the task's reads stale task=task-01a1f6ae-ca1e-7b70-be2b-17210c4301c3 by=task task-01a1f6ae-cde4-7ee2-8924-c71af59e693d files=[] dependents=["src/c.rs"]
+```
+
+What R's worker received on its next model turn (the stub's log):
+
+```text
+Files you read may also be affected, through files you did not read: src/c.rs (uses src/b.rs at line 2, which uses src/a.rs). If your change relies on what those files take from the changed ones, read the changed files too.
+```
+
+`koteli-cli task status` for R, and its JSON `affected`:
+
+```text
+Attempt 1 | committed; agent 45.0s; workflow 11ms; affected: src/c.rs:2 uses src/b.rs → src/a.rs (changed by task task-01a1f6ae-cde4-7ee2-8924-c71af59e693d); stub 2 calls: 20 in, 10 out
+[{"path": "src/c.rs", "depends_on": "src/a.rs", "line": 2, "via": "src/b.rs"}]
+```
+
+The daemon and the stub were stopped with SIGTERM; the scratch `daemon.json`
+was removed, and `~/.koteli/daemon.json` was not written. Not seen: what a
+real model does with the notice (the stub answers `done`).
+
 ### Build slices
 
 | Slice | Observable acceptance |

@@ -43,7 +43,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | The [consistency model](../docs/core/consistency-model.md) page has a design section with code citations, the measured fan-out by hop count, options, the notice's wording, constraints, unknowns, and a recommended S2 with observable acceptance; the user accepts it and any wire change; `check_docs.py` and the link check pass. | T-193 | done |
 | S2 | The accepted recommendation is built: a running task that read a file two hops from a changed one gets the notice with the chain, one beyond the bound does not, each test seen failing first; docs, the Impact Analysis row, and `CHANGELOG.md` updated; gate passes. | T-194 | done |
-| S3 | A live delegated task is told about a commit that reaches its read file through a chain, the notice and `task status` line recorded in the consistency model page. | to create | pending |
+| S3 | A live delegated task is told about a commit that reaches its read file through a chain, the notice and `task status` line recorded in the consistency model page. | T-195 | done |
 
 ## Last closed
 
