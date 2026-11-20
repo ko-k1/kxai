@@ -9,11 +9,12 @@ reading_order: 15
 
 # ADR-0015: The Daemon Owns Conversations, and Every Client Can Share One
 
-Status: **Future — proposed decision** as of 2026-11-20. Nothing it decides
-is built; it waits for the user's acceptance (I-045 S1). When accepted, it
-supersedes the client-held transcript of
-[ADR-0005](0005-daemon-owned-agent-loop.md) (Consequence "clients must send
-the full conversation", Amendment item 2) and nothing else of it.
+Status: **Future — accepted decision** as of 2026-11-20. Accepted by the
+user ([decisions](#decisions-accepted-2026-11-20)); nothing it decides is
+built yet, and I-045 S2 to S6 build it. It supersedes the client-held
+transcript of [ADR-0005](0005-daemon-owned-agent-loop.md) (Consequence
+"clients must send the full conversation", Amendment item 2) and nothing else
+of it; until S2 is built, that part of ADR-0005 still describes the code.
 
 **Date:** 2026-11-20
 
@@ -151,12 +152,41 @@ A daemon that stops while a turn runs stores that conversation as
 `interrupted`, with the rolled-back transcript and its `failed_turn`, so a
 client offers to retry it, as a failed turn's transcript does today.
 
-A prompt with no client attached waits as any prompt does, 300 s, and is then
-answered "no answer" (a denial for a tool, the merge refused, a question
-unanswered). The conversation's last outcome says so, so the user sees it on
-return.
+What a prompt does while nobody can answer it is the conversation's
+**unattended mode** (Decision 4).
 
-### 4. Several clients share one conversation
+### 4. Unattended mode: observing or automation
+
+The user, on 2026-11-20: "when client not connected, wait for long time
+basically there is needed to additional option for automation or observing
+work differential user usages". Each conversation has one of two modes, set
+when it is created or with any `conversation.send`, and defaulting to
+`[conversations] unattended` in `koteli.toml`:
+
+- **`wait`** (the default; a human observes the work). A prompt waits for a
+  human. While a client is attached, the 300 s answer timeout applies as now.
+  While no client is attached, the prompt waits up to
+  `[conversations] unattended_wait` (default 24 h), and the conversation is
+  listed as `awaiting you`; a client that attaches sees the prompt from replay
+  and its 300 s start then. Past the wait it is answered "no answer" (a
+  denial for a tool, the merge refused, a question unanswered), and the
+  conversation's last outcome says so.
+- **`automate`** (nobody is expected to answer). No prompt waits: a tool
+  permission is allowed when the turn's profile grants the tool (as
+  `allow_destructive` does) and denied otherwise; the merge gate follows
+  `[conversations] automate_merge` (`refuse`, the default, or `merge`); a
+  worker question is answered "no human is available; continue with your best
+  judgment and say what you assumed". Each answer is published as
+  `PromptResolved` with `by_client: "automation"` and kept in the
+  conversation, so a client that attaches later sees what was decided for it.
+
+WHY a long wait, not forever: a waiting turn holds its task slot and its open
+workspace transaction, the reason ADR-0005 gave prompts a deadline; 24 h
+covers a night away, and the setting lets a user choose. WHY automation still
+refuses an ungranted tool: the profile's grants are the boundary a human set
+in advance, and automation never widens them.
+
+### 5. Several clients share one conversation
 
 Any authenticated client may attach to any conversation of the project and
 see the same stream from a cursor. While no turn runs, any attached client may
@@ -166,7 +196,7 @@ its messages (attachments as their names and sizes) and which client sent it,
 so every client renders the same conversation. The first answer to a prompt
 wins, and a `PromptResolved` event closes it in every other client.
 
-### 5. One typed prompt event
+### 6. One typed prompt event
 
 Everything the daemon asks a human is one event:
 
@@ -187,7 +217,7 @@ The answer stays `chat_agent.confirm` with a `ChatConfirmationAction`; text is
 accept. Each client shows the answers the event lists, and a text box when
 `accepts_text` is set.
 
-### 6. New events go only to clients that ask for them
+### 7. New events go only to clients that ask for them
 
 `chat_session.attach` gains an optional `events` list naming the newer events
 a client decodes (`user_message`, `prompt`, `prompt_resolved`). The daemon
@@ -196,18 +226,20 @@ names none receives today's `ConfirmRequest` for a prompt and no
 `UserMessage` or `PromptResolved`. WHY: an older client fails a whole frame on
 an unknown variant, and one stream serves both.
 
-### 7. Each client's part
+### 8. Each client's part
 
-- **TUI**: lists the project's conversations from the daemon; resumes, and
-  imports a local-only one once; detaches on quit; renders `UserMessage` from
-  other clients; answers prompts as now.
+- **TUI**: lists the project's conversations from the daemon, marking those
+  `awaiting you`; resumes, and imports a local-only one once; detaches on
+  quit; renders `UserMessage` from other clients; answers prompts as now;
+  shows and switches a conversation's unattended mode.
 - **`koteli-cli`**: `chat --resume <id>` and a conversation list;
   `ask` keeps `--yes`, and with `--interactive` answers each prompt on the
-  terminal, in text for a question.
+  terminal, in text for a question; `--unattended wait|automate` sets the
+  mode, so a script can start work and leave.
 - **GUI**: lists and attaches to conversations; shows each prompt's answers
-  and a text box when it accepts text.
+  and a text box when it accepts text, and the unattended mode.
 
-### 8. Remote-ready, not remote
+### 9. Remote-ready, not remote
 
 No new field carries a client's filesystem path for the daemon to open:
 attachments travel as content, and `root` stays project-relative. A remote
@@ -222,6 +254,10 @@ None of these is built by I-045.
 - **Wire**: additive. New `RpcMethod`s; optional `events` on attach; new
   `ChatAgentEvent` variants sent only on request; `chat_agent.start` unchanged
   for one migration release. Golden fixtures pin both the old and new forms.
+- **Config**: a new `[conversations]` section in `koteli.toml` with
+  `unattended` (`wait` or `automate`, default `wait`), `unattended_wait`
+  (seconds, default 86,400), and `automate_merge` (`refuse` or `merge`,
+  default `refuse`); absent, today's behavior holds except the longer wait.
 - **Persisted**: the conversation record is new, with `schema_version: 1` and
   migration tests from its first version on. The TUI's `~/.koteli/session/`
   stays readable and is not rewritten; a conversation is imported from it only
@@ -237,7 +273,10 @@ None of these is built by I-045.
 - The daemon's project directory grows with conversations until they are
   deleted; `conversation.list` reports each one's size.
 - A turn the user forgot keeps spending until it ends or is interrupted;
-  quitting says so.
+  quitting says so. In `wait` mode a prompt can hold a task slot and its
+  workspace transaction for up to `unattended_wait`; in `automate` mode work
+  proceeds on decisions nobody reviewed until a client attaches and reads
+  them.
 - The TUI's user-wide session list becomes per project for conversations held
   by a daemon.
 
@@ -255,8 +294,9 @@ None of these is built by I-045.
 
 - How large conversations grow in practice (tool results are kept whole); the
   record is read and rewritten whole per turn.
-- Whether 300 s is right for a prompt nobody is attached to see; the user may
-  prefer a longer wait while no client is attached.
+- Whether 24 h is the right default wait, and whether `automate` needs more
+  rules than the profile's grants and the merge setting (for example a spend
+  cap per unattended turn).
 - Two people typing into one conversation: refused while a turn runs, but
   nothing orders two sends that race between turns beyond the daemon's
   per-conversation lock.
@@ -268,10 +308,23 @@ None of these is built by I-045.
 | Slice | Observable acceptance |
 |---|---|
 | S2 | `conversation.send` runs a turn on a stored conversation with only its new messages; the record survives a daemon restart and a turn running at the stop is stored `interrupted` with its retry; `chat_agent.start` with `history` imports; `conversation.list`/`get`/`create`/`rename`/`delete` work; old and new forms pinned by fixtures; tests seen failing first; gate passes |
-| S3 | In a pty, a TUI that quits mid-turn says the turn keeps running; a new TUI lists the conversation and shows the finished turn; an interrupt still stops a turn; a local-only session imports when resumed; gate passes |
+| S3 | In a pty, a TUI that quits mid-turn says the turn keeps running; a new TUI lists the conversation and shows the finished turn; an interrupt still stops a turn; a local-only session imports when resumed; a prompt with no client attached waits past 300 s in `wait` mode and is answered by policy, recorded, in `automate` mode; gate passes |
 | S4 | The TUI, `koteli-cli chat --resume`, and the GUI attached to one conversation render the same `UserMessage` and stream; a prompt answered in one is shown answered in the others; gate passes |
 | S5 | Every prompt arrives as `Prompt` to clients that ask for it and as `ConfirmRequest` to others; the GUI and `koteli-cli ask --interactive` answer a worker's question in text; gate passes |
 | S6 | Live: two clients on one conversation, one quits mid-turn, the other answers a worker's question in text, the task merges; recorded in the conversational agent page |
+
+## Decisions (accepted 2026-11-20)
+
+1. The record as written, with unattended mode ("accept change"): Decisions
+   1 to 9.
+2. The open questions left at their proposed answers: `unattended_wait`
+   defaults to 24 h; `automate` decides by the profile's grants and
+   `automate_merge` alone; the conversation list is per project.
+3. Approved as additions: the `conversation.*` methods, the `UserMessage`,
+   `Prompt`, and `PromptResolved` events, the optional `events` list on
+   `chat_session.attach`, the conversation record (`schema_version: 1`), and
+   the `[conversations]` keys. The migration guide for quitting no longer
+   stopping a turn ships with S3, when that behavior changes.
 
 ## Related documents
 

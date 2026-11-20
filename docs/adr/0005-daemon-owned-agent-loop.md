@@ -9,7 +9,10 @@ reading_order: 5
 
 # ADR-0005: Daemon-Owned Agent Loop
 
-Status: **Current — accepted decision** as of 2026-09-22.
+Status: **Current — accepted decision** as of 2026-11-20. Its client-held
+transcript is superseded by [ADR-0015](0015-daemon-owned-conversations.md)
+(accepted 2026-11-20, not built yet); until ADR-0015's S2 is built, this
+record still describes the code.
 
 > Amended the same day, after acceptance: see
 > [Amendment (2026-09-22)](#amendment-2026-09-22). The accepted text below is

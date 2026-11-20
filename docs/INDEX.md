@@ -154,7 +154,7 @@ Architecture Decision Records (immutable once accepted)
 | [ADR-0002: Actor Model for Agents](adr/0002-actor-model.md) | Current | 2026-09-21 | required | 3 | adr, decision, actor-model, agents |
 | [ADR 0003: Semantic Locking over File-Level Locking](adr/0003-semantic-locking.md) | Future | 2026-09-21 | recommended | 6 | adr, decision, locking, semantic, consistency |
 | [ADR-0004: Conversational Agent with Tool-Use](adr/0004-conversational-agent.md) | Current | 2026-09-21 | required | 4 | adr, decision, conversational-agent, tool-use, interactive |
-| [ADR-0005: Daemon-Owned Agent Loop](adr/0005-daemon-owned-agent-loop.md) | Current | 2026-09-22 | required | 5 | adr, decision, conversational-agent, daemon, tool-use, protocol |
+| [ADR-0005: Daemon-Owned Agent Loop](adr/0005-daemon-owned-agent-loop.md) | Current | 2026-11-20 | required | 5 | adr, decision, conversational-agent, daemon, tool-use, protocol |
 | [ADR-0006: Chat Turns Delegate Coding Tasks](adr/0006-chat-delegates-coding-tasks.md) | Current | 2026-09-22 | required | 6 | adr, decision, conversational-agent, daemon, task-pipeline, delegation |
 | [ADR-0007: A Syntactic Code Graph for Chat Turns](adr/0007-syntactic-code-graph.md) | Current | 2026-09-22 | required | 7 | adr, decision, code-graph, semantic, tree-sitter, conversational-agent |
 | [ADR-0008: Graph-Projected Context for Task Workers](adr/0008-graph-projected-worker-context.md) | Current | 2026-09-23 | required | 8 | adr, decision, code-graph, worker, context, semantic |
