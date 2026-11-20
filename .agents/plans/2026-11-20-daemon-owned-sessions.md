@@ -1,6 +1,6 @@
 # Daemon-owned sessions that every client can share (I-045 proposal)
 
-Status: draft — 2026-11-20 (proposed; it becomes the Initiative in `dev/now.md` when I-044 closes and the user approves it)
+Status: in progress — 2026-11-20 (approved as I-045; S1 is T-196)
 
 ## Goal
 

@@ -164,6 +164,7 @@ Architecture Decision Records (immutable once accepted)
 | [ADR-0012: Sessions Own the Orchestration; Tasks Come Only from Agents](adr/0012-sessions-own-orchestration.md) | Current | 2026-11-11 | required | 12 | adr, decision, session, task, graph, orchestration, agents |
 | [ADR-0013: Adaptive Orchestration Chooses How Each Task Runs](adr/0013-adaptive-orchestration.md) | Partial | 2026-11-11 | required | 13 | adr, decision, orchestration, execution-mode, permissions, a2a, verification |
 | [ADR-0014: Agents Run as Durable, Event-Driven Executions](adr/0014-durable-execution-runtime.md) | Partial | 2026-11-11 | required | 14 | adr, decision, runtime, lifecycle, persistence, events, async-tools |
+| [ADR-0015: The Daemon Owns Conversations, and Every Client Can Share One](adr/0015-daemon-owned-conversations.md) | Future | 2026-11-20 | required | 15 | adr, decision, daemon, protocol, conversational-agent, clients, sessions |
 
 ### migrations/
 

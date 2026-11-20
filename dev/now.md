@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-045
-- **Status**: proposed
+- **Status**: approved ("approve I-045", 2026-11-20)
 - **Outcome**: a conversation lives in the daemon, as an opencode server's sessions do: a model turn keeps running after the client that started it exits; the TUI, `koteli-cli`, and the GUI can attach to one session at once and see the same stream; and anything the daemon asks a human (a tool permission, the merge gate, a worker's `ask_human` question) reaches every attached client in one typed shape that each can answer, in text where the prompt accepts it. A secure remote session stays a small step away.
 - **Why now**: the user asked for it on 2026-11-20 ("keep llm working on daemon even exit client, so this behavior like opencode server and client. session are able to connect multiple client spaces, make this to more easier feature secure remote session"; the web dashboard excluded), to follow I-044 ("Separate Initiatives"): a recorded override by the user. Today the loop already runs in the daemon and a turn's stream outlives its connection ([daemon transports](../docs/architecture/architecture.md#daemon-transports)), but the conversation is the client's: each turn ends with a transcript the client sends back ([ADR-0005](../docs/adr/0005-daemon-owned-agent-loop.md)); quitting the TUI cancels its turns (`QUIT_CANCEL_GRACE`, `apps/tui/src/runtime.rs`); every prompt is a `ConfirmRequest` named by convention, which the GUI cannot answer in text and `koteli-cli ask` answers by itself ([who can answer](../docs/core/adaptive-orchestration.md#asking-the-delegating-human-mid-task-design)). Full proposal: [plan](../.agents/plans/2026-11-20-daemon-owned-sessions.md).
 - **Source gaps**: none in [`gaps.md`](gaps.md) (a user request); owning pages: [conversational agent](../docs/agents/conversational-agent.md), [architecture](../docs/architecture/architecture.md#daemon-transports), [security model](../docs/core/security-model.md), ADR-0005 (to be superseded).
@@ -40,7 +40,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | An accepted ADR superseding ADR-0005's client-held transcript, with the store, lifecycle, multi-client rules, typed prompt event, compatibility and migration plan, remote-session notes, and S2's acceptance; `check_docs.py` and the link check pass. | to create | pending |
+| S1 | An accepted ADR superseding ADR-0005's client-held transcript, with the store, lifecycle, multi-client rules, typed prompt event, compatibility and migration plan, remote-session notes, and S2's acceptance; `check_docs.py` and the link check pass. | T-196 | in_progress |
 | S2 | The daemon keeps the conversation: a client sends only the new message, a session survives a daemon restart, an older client's transcript still works; tests seen failing first; gate passes. | to create | pending |
 | S3 | A TUI that quits mid-turn leaves the turn running; a new TUI lists the session and shows the finished turn, seen in a pty; gate passes. | to create | pending |
 | S4 | The TUI, `koteli-cli chat`, and the GUI on one session render the same stream; a prompt answered in one shows answered in the others; gate passes. | to create | pending |
