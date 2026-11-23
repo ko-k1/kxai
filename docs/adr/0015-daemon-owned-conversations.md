@@ -17,7 +17,8 @@ catches up from the stored conversation; S3b: unattended mode, without
 the TUI on `conversation.send`; S4b: `UserMessage` and `PromptResolved` with
 the attach `events` list, rendered by the TUI; S4c: `koteli-cli chat --resume`
 and `conversation list`; S4d: the GUI lists, opens, and follows conversations;
-S5: the typed `Prompt`, answered in text by the GUI and `koteli-cli`). Accepted by the user
+S5: the typed `Prompt`, answered in text by the GUI and `koteli-cli`; S6: seen
+live, a TUI quitting mid-turn and `koteli-cli` answering a worker's question). Accepted by the user
 ([decisions](#decisions-accepted-2026-11-20)); I-045 S3 to S6 build the rest.
 It supersedes the client-held transcript of
 [ADR-0005](0005-daemon-owned-agent-loop.md) (Consequence "clients must send

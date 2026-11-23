@@ -100,10 +100,27 @@ question), the answers that apply, and whether it takes text; the GUI and
 `koteli-cli` (`chat --resume`, `ask --interactive`) answer a worker's question
 in text.
 
+A client that attaches mid-turn replays the turn without being asked again
+what was already settled (a replayed prompt whose `PromptResolved` is in the
+replay arrives as an empty delta), and `conversation.list` stops naming a
+prompt as `awaiting` once it is answered or expires.
+
+Seen live (I-045 S6, 2026-11-24), against a real `kotelid` and a scripted
+model whose worker asks a question: in the TUI (Build), `TARGETS: src/a.rs`
+was allowed to delegate, and `/exit` while the worker ran printed `A turn
+keeps running in kotelid: "TARGETS: src/a.rs"`; the worker then asked
+`Which marker text should I append?` with no client attached, and the list
+said `running awaiting=ask_human`; `koteli-cli chat --resume <id>` followed
+the running turn, showed `· run_coding_task allowed by client-6` (not asked
+again) and the question as a typed prompt, and answered `use the S6 marker`
+in text; the worker received `The human answered: use the S6 marker`, wrote
+it into `src/a.rs`, and the task merged (`Merged`, verification `PARTIAL`, no
+`Cargo.toml`); the conversation ended `completed`. The run first found the
+two faults the previous paragraph describes as fixed.
+
 Future, accepted in ADR-0015: an automated merge-gate or worker-question
 answer published as `PromptResolved` (only automated tool answers are), and
-the TUI offering text answers to typed prompts; I-045 S6 records a live run of
-two clients on one conversation.
+the TUI offering text answers to typed prompts.
 
 ## Choosing the model and thinking level
 

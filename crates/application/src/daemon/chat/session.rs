@@ -73,6 +73,28 @@ pub(super) struct ChatSession {
     awaiting: std::sync::Mutex<Option<String>>,
 }
 
+/// The prompts a run of deltas settles: answered, expired, or automated.
+fn settled_prompts(deltas: &[ChatSessionDelta]) -> std::collections::HashSet<String> {
+    deltas
+        .iter()
+        .filter_map(|delta| match delta.event.as_deref() {
+            Some(ChatAgentEvent::PromptResolved { id, .. }) => Some(id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether `delta` asks a prompt already in `settled`.
+fn is_settled_prompt(
+    delta: &ChatSessionDelta,
+    settled: &std::collections::HashSet<String>,
+) -> bool {
+    matches!(
+        delta.event.as_deref(),
+        Some(ChatAgentEvent::ConfirmRequest { id, .. }) if settled.contains(id)
+    )
+}
+
 /// Counts one attachment for as long as it lives.
 struct Attachment<'a>(&'a watch::Sender<usize>);
 
@@ -221,6 +243,14 @@ impl ChatSession {
         let typed_prompts = accepted
             .iter()
             .any(|name| name == koteli_protocol::EVENT_PROMPT);
+        let empty_delta = |delta: ChatSessionDelta| ChatSessionDelta {
+            session_id: delta.session_id,
+            cursor: delta.cursor,
+            reasoning: String::new(),
+            content: String::new(),
+            retry: None,
+            event: None,
+        };
         let visible = |mut delta: ChatSessionDelta| {
             // WHY on the way out: the replay keeps the one `ConfirmRequest`,
             // and each attachment gets the shape it decodes.
@@ -255,10 +285,20 @@ impl ChatSession {
 
         loop {
             let (replay, terminal) = self.replay_from(next_cursor).await?;
+            // WHY: a client that attaches mid-turn replays it from the
+            // start, and must not be asked again what was already settled
+            // (seen live in I-045 S6: a resumed CLI re-asked an allowed
+            // delegation and took the next answer meant for a question).
+            let settled = settled_prompts(&replay);
             for delta in replay {
                 next_cursor = delta.cursor.saturating_add(1);
+                let delta = if is_settled_prompt(&delta, &settled) {
+                    empty_delta(delta)
+                } else {
+                    visible(delta)
+                };
                 output
-                    .send(visible(delta))
+                    .send(delta)
                     .await
                     .map_err(|_| ChatSessionError::Detached)?;
             }
@@ -362,10 +402,18 @@ impl ChatSession {
     /// Announce that the turn waits for a human to approve a call of
     /// `tool`, or no longer does (`None`). Only agent turns announce.
     pub(super) async fn announce_awaiting(&self, tool: Option<String>) {
-        *self
-            .awaiting
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = tool.clone();
+        {
+            let mut awaiting = self
+                .awaiting
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // WHY: an answer, an expiry, and the call's own result each say
+            // the wait is over; the bus hears it once.
+            if tool.is_none() && awaiting.is_none() {
+                return;
+            }
+            *awaiting = tool.clone();
+        }
         let Some(announcer) = &self.announcer else {
             return;
         };
@@ -593,6 +641,52 @@ mod tests {
                 ..
             }) if id == "call-1" && tool == "write_file"
         ));
+    }
+
+    /// A client attaching mid-turn is not asked again what was settled; a
+    /// prompt still open reaches it (seen live in I-045 S6).
+    #[tokio::test]
+    async fn a_replay_does_not_ask_a_settled_prompt_again() {
+        let session = Arc::new(ChatSession::new("s".into(), request()));
+        let asked = |id: &str| ChatAgentEvent::ConfirmRequest {
+            id: id.into(),
+            name: "write_file".into(),
+            details: String::new(),
+        };
+        session.publish_event(asked("settled")).await;
+        session
+            .publish_event(ChatAgentEvent::PromptResolved {
+                id: "settled".into(),
+                name: "write_file".into(),
+                answer: Some(koteli_protocol::ChatConfirmationAction::AllowOnce),
+                by_client: Some("client-1".into()),
+            })
+            .await;
+        session.publish_event(asked("open")).await;
+        session.finish(Ok(completion("done"))).await;
+
+        for accepted in [Vec::new(), vec!["prompt".into(), "prompt_resolved".into()]] {
+            let (output, mut deltas) = mpsc::channel(8);
+            session
+                .attach_accepting(0, output, &accepted)
+                .await
+                .unwrap();
+            let seen: Vec<_> = std::iter::from_fn(|| deltas.try_recv().ok()).collect();
+
+            assert_eq!(seen.iter().map(|d| d.cursor).collect::<Vec<_>>(), [0, 1, 2]);
+            assert!(
+                seen[0].event.is_none(),
+                "{accepted:?}: the settled prompt is not asked"
+            );
+            assert!(
+                matches!(
+                    seen[2].event.as_deref(),
+                    Some(ChatAgentEvent::ConfirmRequest { id, .. } | ChatAgentEvent::Prompt { id, .. })
+                        if id == "open"
+                ),
+                "{accepted:?}: the open prompt still is"
+            );
+        }
     }
 
     #[tokio::test]

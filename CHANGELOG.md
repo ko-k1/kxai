@@ -166,6 +166,12 @@
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A client that joins a running turn is no longer asked what was already settled**: replaying a
+  turn from its start (`koteli-cli chat --resume`, a reopened TUI or GUI) used to ask a prompt
+  another client had already answered, and the next line typed went to that stale prompt. A
+  settled prompt now replays as nothing.
+- **`conversation.list` stops saying a prompt awaits once it is answered**: an answered delegation
+  prompt kept showing as `awaiting` for as long as the delegation ran.
 - **Each model call of a delegated task is its own trace span**: an agent that called its model
   twice exported one `model.call` span over its whole think loop, with the last call's tokens;
   each call is now a span of its own with that call's tokens, its start reconstructed from the

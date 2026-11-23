@@ -809,6 +809,10 @@ impl ChatService {
         if result.delivered
             && let Some(session) = session
         {
+            // WHY here, not at the tool's result: a delegation's tool runs
+            // the whole delegation, and the list would go on saying the
+            // answered prompt waits (seen live in I-045 S6).
+            session.announce_awaiting(None).await;
             session
                 .publish_event(ChatAgentEvent::PromptResolved {
                     id,
@@ -1316,6 +1320,11 @@ mod tests {
 
         assert!(first_answer.delivered);
         assert!(!late_answer.delivered, "the first answer wins");
+        assert_eq!(
+            waiting.awaiting(),
+            None,
+            "an answered prompt no longer waits"
+        );
         assert!(answered.await.is_ok());
         let (output, mut deltas) = mpsc::channel(8);
         waiting

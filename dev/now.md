@@ -49,7 +49,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S4c | `koteli-cli chat --resume <id>` and a conversation list render the same stream and answer prompts; gate passes. | T-202 | done |
 | S4d | The GUI lists and attaches to conversations and renders the same stream; gate passes. | T-203 | done |
 | S5 | Every prompt arrives as one typed event; the GUI and `koteli-cli` answer a worker's question in text; gate passes. | T-204 | done |
-| S6 | Live: two clients on one session, one quits mid-turn, the other answers a worker's question in text, the task merges; recorded in the owning page. | to create | pending |
+| S6 | Live: two clients on one session, one quits mid-turn, the other answers a worker's question in text, the task merges; recorded in the owning page. | T-205 | done |
 
 ## Last closed
 
