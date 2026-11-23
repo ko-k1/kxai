@@ -28,6 +28,11 @@ None.
 
 ### I-045 Daemon-owned sessions every client can share (in progress)
 
+#### T-205: I-045 S6 — two clients on one conversation, live
+- **Status**: ✅ done | **Priority**: medium | **Area**: application, docs
+- **Desc**: the live run of ADR-0015 with a scripted worker that asks a question (a copy of the live-check-delegation stub whose worker calls `ask_human`, held 20 s so the TUI quits mid-turn). It found two faults, fixed here: a mid-turn attachment replayed prompts already settled (the CLI re-asked an allowed delegation and the next typed line went to it), and `awaiting` kept naming an answered delegation prompt while the delegation ran.
+- **Acceptance passed** (2026-11-24): tests seen failing before each fix (a settled prompt replayed as an empty delta for old and typed attachments while an open one still arrives; an answered prompt clears `awaiting`). Live, recorded in the conversational agent page: the TUI delegated `src/a.rs`, quit mid-turn (`A turn keeps running in kotelid`); the worker's question waited with nobody attached (`awaiting=ask_human`); `koteli-cli chat --resume` answered it in text (`use the S6 marker`), the worker wrote it, the task merged, and the conversation completed. Docs, `CHANGELOG.md`; gate passes.
+
 #### T-204: I-045 S5 — one typed prompt, answered in text
 - **Status**: ✅ done | **Priority**: medium | **Area**: protocol, application, cli, gui, docs
 - **Desc**: `ChatAgentEvent::Prompt` (`kind`: tool permission, merge gate, worker question; `title`, `details`, the `answers` that apply, `accepts_text`), derived on the way out from the one stored `ConfirmRequest` for attachments that name `prompt`, so one prompt keeps one cursor; `koteli-cli ask --interactive` and `chat --resume` answer it on the terminal (a worker's question in text); the GUI's cards offer the listed answers and the composer answers an open question. The TUI answers prompts as before (ADR-0015 Decision 8).

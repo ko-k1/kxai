@@ -422,6 +422,7 @@ fn expire_confirmation(
         // published that itself.
         let expired = pending.lock().await.remove(&key).is_some();
         if expired {
+            session.announce_awaiting(None).await;
             session
                 .publish_event(ChatAgentEvent::PromptResolved {
                     id: key.1,
@@ -1233,8 +1234,20 @@ mod tests {
         )
         .await;
 
-        let steps = names(&published(&session).await);
-        assert!(steps.contains(&"confirm_request".to_string()), "{steps:?}");
+        // WHY not the request itself: a replay leaves out a settled prompt
+        // (I-045 S6); its expiry is what a later client sees.
+        let (output, mut deltas) = mpsc::channel(256);
+        session
+            .attach_accepting(0, output, &["prompt_resolved".into()])
+            .await
+            .unwrap();
+        let expired = std::iter::from_fn(|| deltas.try_recv().ok()).any(|delta| {
+            matches!(
+                delta.event.as_deref(),
+                Some(ChatAgentEvent::PromptResolved { answer: None, .. })
+            )
+        });
+        assert!(expired, "the confirmation was asked and expired");
         assert!(
             !root.path().join("notes.txt").exists(),
             "an unanswered confirmation must not write"

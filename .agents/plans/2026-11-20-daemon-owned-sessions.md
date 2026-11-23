@@ -122,3 +122,9 @@ session." Ordering: "Separate Initiatives", after I-044.
   mid-turn, the other answers a worker's question in text, the task
   merges), which needs the live-check-delegation stub to script a worker
   question.
+- 2026-11-24 — S6 (T-205) done: seen live and recorded in the conversational
+  agent page; fixed a replay re-asking settled prompts and a stale
+  `awaiting`. The TUI cannot quit while a prompt is open (every key goes to
+  the prompt): the run held the worker so the TUI quit first. Every slice is
+  done; the Initiative waits for the user's feedback at its S6 checkpoint
+  before it closes.
