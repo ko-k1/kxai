@@ -1,4 +1,5 @@
 mod agent;
+pub(crate) mod daemon_list;
 mod editing;
 mod entry;
 mod events;

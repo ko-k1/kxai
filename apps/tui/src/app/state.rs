@@ -81,6 +81,10 @@ pub struct ChatWorkspaceState {
     pub(super) stored_conversation_checked: std::collections::HashSet<ChatTabId>,
     /// What to tell the user once the terminal is restored after a quit.
     pub(super) quit_notice: Option<String>,
+    /// The daemon's conversations as it last listed them (ADR-0015).
+    pub(super) daemon_conversations: Vec<koteli_protocol::ConversationSummary>,
+    pub(super) pending_daemon_list: Option<chat::PendingDaemonList>,
+    pub(super) pending_daemon_open: Option<chat::PendingDaemonOpen>,
 }
 
 pub struct SessionState {
@@ -104,6 +108,36 @@ pub struct SessionListItem {
     pub message_count: usize,
     pub agent: String,
     pub model: String,
+    /// The prompt it waits on in the daemon, if any (ADR-0015).
+    pub awaiting: Option<String>,
+}
+
+impl SessionCatalogView {
+    /// The picker's catalog: local sessions and the daemon's conversations
+    /// (`sessions`, as [`App::picker_sessions`] merges them), each marked with
+    /// the prompt it waits on.
+    pub fn with_daemon(
+        sessions: &[crate::session::SessionInfo],
+        awaiting: &std::collections::HashMap<Uuid, String>,
+        current_id: Option<Uuid>,
+    ) -> Self {
+        Self {
+            sessions: sessions
+                .iter()
+                .map(|session| SessionListItem {
+                    id: session.id,
+                    title: session.title.clone(),
+                    updated_at: session.updated_at,
+                    token_usage: session.token_usage,
+                    message_count: session.message_count,
+                    agent: session.agent.clone(),
+                    model: session.model.clone(),
+                    awaiting: awaiting.get(&session.id).cloned(),
+                })
+                .collect(),
+            current_id,
+        }
+    }
 }
 
 impl From<&SessionStore> for SessionCatalogView {
@@ -120,6 +154,7 @@ impl From<&SessionStore> for SessionCatalogView {
                     message_count: session.message_count,
                     agent: session.agent.clone(),
                     model: session.model.clone(),
+                    awaiting: None,
                 })
                 .collect(),
             current_id: store.current_id,

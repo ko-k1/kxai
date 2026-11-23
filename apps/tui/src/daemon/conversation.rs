@@ -48,6 +48,24 @@ pub(crate) async fn read_stored_conversation(
     }))
 }
 
+/// The conversations the daemon keeps for its project; `None` from a
+/// daemon without `conversation.list`.
+pub(crate) async fn list_daemon_conversations(
+    endpoint: DaemonEndpoint,
+) -> Result<Option<Vec<koteli_protocol::ConversationSummary>>, String> {
+    let mut client = DaemonClient::connect_endpoint(endpoint)
+        .await
+        .map_err(|error| error.to_string())?;
+    match client.conversation_list().await {
+        Ok(listed) => Ok(Some(listed.conversations)),
+        Err(ClientError::Daemon {
+            code: Some(ProtocolErrorCode::MethodNotFound),
+            ..
+        }) => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use koteli_protocol::frame as transport;

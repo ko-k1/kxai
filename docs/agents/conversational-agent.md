@@ -121,10 +121,15 @@ two faults the previous paragraph describes as fixed.
 The TUI answers prompts as before: its confirmation's `Ask agent` choice
 sends typed text, which a worker's question takes as its answer.
 
+The TUI's session picker lists the daemon's conversations, those another
+client started included, marked `awaiting you` while a prompt waits, and
+opens one it never had into a local session under the same id (I-046 S1,
+[TUI](interaction-model.md#tui-koteli)).
+
 Future, accepted in ADR-0015: an automated merge-gate or worker-question
 answer published as `PromptResolved` (only automated tool answers are); the
-TUI listing the daemon's conversations, showing a worker's question as a
-question, and quitting while a prompt is open; showing and switching a
+TUI showing a worker's question as a question and quitting while a prompt is
+open; showing and switching a
 conversation's unattended mode in the TUI and GUI, and
 `koteli-cli ask --unattended`.
 
