@@ -123,7 +123,7 @@ fn chat_input_lines(
     if chat.input.is_empty() {
         let status = chat
             .retry_status_text()
-            .unwrap_or_else(|| "Thinking...".into());
+            .unwrap_or_else(|| "Thinking…".into());
         let run_len = spinner_len + 1 + status.chars().count();
         let mut spans = thinking_wave_spans(spinner, thinking_wave_phase, 0, run_len);
         spans.push(Span::raw(" "));
