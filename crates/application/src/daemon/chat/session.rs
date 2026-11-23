@@ -9,7 +9,7 @@ use koteli_protocol::{
     ChatSessionStatus, ChatStreamDelta,
 };
 use koteli_shared::event::{ChatTurnOutcome, Event, SecurityDecision};
-use tokio::sync::{Mutex, broadcast, mpsc};
+use tokio::sync::{Mutex, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 use tracing::warn;
 
@@ -65,6 +65,28 @@ pub(super) struct ChatSession {
     /// Set for agent turns, which announce their end on the event bus.
     announcer: Option<TurnAnnouncer>,
     started: Instant,
+    /// How many clients are attached now: a parked prompt waits longer
+    /// while there are none (ADR-0015 Decision 4).
+    attached: watch::Sender<usize>,
+    /// The prompt the turn waits on a human for, if any: what
+    /// `conversation.list` reports as awaiting.
+    awaiting: std::sync::Mutex<Option<String>>,
+}
+
+/// Counts one attachment for as long as it lives.
+struct Attachment<'a>(&'a watch::Sender<usize>);
+
+impl<'a> Attachment<'a> {
+    fn new(attached: &'a watch::Sender<usize>) -> Self {
+        attached.send_modify(|count| *count = count.saturating_add(1));
+        Self(attached)
+    }
+}
+
+impl Drop for Attachment<'_> {
+    fn drop(&mut self) {
+        self.0.send_modify(|count| *count = count.saturating_sub(1));
+    }
 }
 
 /// Where an agent turn announces its end (ADR-0012: the session root card).
@@ -131,6 +153,8 @@ impl ChatSession {
             task: Mutex::new(None),
             announcer: None,
             started: Instant::now(),
+            attached: watch::channel(0).0,
+            awaiting: std::sync::Mutex::new(None),
         }
     }
 
@@ -177,6 +201,7 @@ impl ChatSession {
         cursor: u64,
         output: mpsc::Sender<ChatSessionDelta>,
     ) -> Result<ChatCompletionResult, ChatSessionError> {
+        let _attachment = Attachment::new(&self.attached);
         let mut updates = self.updates.subscribe();
         let mut next_cursor = cursor;
 
@@ -213,6 +238,19 @@ impl ChatSession {
                 }
             }
         }
+    }
+
+    /// The prompt the turn waits on a human for, if any.
+    pub(super) fn awaiting(&self) -> Option<String> {
+        self.awaiting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Follow how many clients are attached.
+    pub(super) fn attachments(&self) -> watch::Receiver<usize> {
+        self.attached.subscribe()
     }
 
     pub(super) async fn publish(&self, delta: ChatStreamDelta) {
@@ -276,6 +314,10 @@ impl ChatSession {
     /// Announce that the turn waits for a human to approve a call of
     /// `tool`, or no longer does (`None`). Only agent turns announce.
     pub(super) async fn announce_awaiting(&self, tool: Option<String>) {
+        *self
+            .awaiting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = tool.clone();
         let Some(announcer) = &self.announcer else {
             return;
         };
@@ -412,6 +454,27 @@ mod tests {
             token_usage: 1,
             telemetry: None,
         }
+    }
+
+    #[tokio::test]
+    async fn the_session_counts_the_clients_attached_to_it() {
+        let session = Arc::new(ChatSession::new("s".into(), request()));
+        let attachments = session.attachments();
+        assert_eq!(*attachments.borrow(), 0);
+
+        let (output, mut deltas) = mpsc::channel(4);
+        let attached = tokio::spawn({
+            let session = session.clone();
+            async move { session.attach(0, output).await }
+        });
+        session.publish(ChatStreamDelta::content("a")).await;
+        deltas.recv().await.unwrap();
+        assert_eq!(*attachments.borrow(), 1, "attached while it follows");
+
+        drop(deltas);
+        session.publish(ChatStreamDelta::content("b")).await;
+        assert!(attached.await.unwrap().is_err());
+        assert_eq!(*attachments.borrow(), 0, "a detached client is not counted");
     }
 
     #[tokio::test]

@@ -212,6 +212,12 @@ auto_compact_threshold = 80
 # max_age_days = 7            # delete event segments older than this
 # max_bytes = 268435456       # past this per project (256 MiB), delete the oldest
 
+# What a prompt does while no client can answer it (ADR-0015).
+# [conversations]
+# unattended = "wait"         # or "automate": answer prompts by policy
+# unattended_wait = 86400     # seconds a prompt waits with no client attached
+# automate_merge = "refuse"   # or "merge": the merge gate in automate mode
+
 # What models cost, in USD per million tokens, for task status.
 # [prices]
 # as_of = "2026-11-03"        # when you took the prices; shown beside every cost
@@ -229,7 +235,7 @@ port, http_port, workers, repository_mode, repo_path,
 llm_provider, llm_api_key, llm_model, llm_base_url,
 llm_temperature, context_window, auto_compact, auto_compact_threshold,
 sandbox, agent_shell, agent_sandbox, image, command_tool, orchestration,
-allow_destructive, validation, events, prices, telemetry
+allow_destructive, validation, events, prices, telemetry, conversations
 ```
 
 `[image]` accepts `provider` (`openai_compat` or `mock`, required),
@@ -283,6 +289,18 @@ clippy, or the daemon refuses to start
 oldest first, are deleted when the daemon starts and when it begins a new
 segment. Both must be greater than zero
 ([event system](../core/event-system.md#durable-journal)).
+
+`[conversations]` sets what a prompt (a tool confirmation, the merge gate, a
+worker's question) does while no client can answer it
+([conversational agent](../agents/conversational-agent.md#current-implementation)).
+`unattended` is the mode of a conversation that never chose one:
+`wait` (the default) keeps a prompt waiting up to `unattended_wait` seconds
+(default 86400, 24 h; greater than zero) while no client is attached, and an
+attached client has 300 s from when it attached; `automate` answers each
+prompt at once by policy: a tool confirmation is allowed (the turn has only
+the tools its profile grants), the merge gate follows `automate_merge`
+(`refuse`, the default, or `merge`), and a worker's question is told no human
+is available. Each automated answer is recorded as decided by `policy`.
 
 `[telemetry]` sets `otlp_endpoint`, the OTLP/HTTP base URL (`http://` or
 `https://`, for example `http://127.0.0.1:4318`) that `kotelid` exports each

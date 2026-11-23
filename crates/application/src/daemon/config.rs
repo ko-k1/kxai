@@ -71,6 +71,21 @@ pub struct EventsFileConfig {
     pub max_bytes: Option<u64>,
 }
 
+/// `[conversations]`: what a prompt does while no client can answer it
+/// (ADR-0015 Decision 4).
+#[derive(Debug, Clone, Copy, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ConversationsFileConfig {
+    /// `wait` (the default) or `automate`, for a conversation that never
+    /// chose a mode.
+    pub unattended: Option<koteli_protocol::UnattendedMode>,
+    /// Seconds a prompt waits while no client is attached, in `wait` mode
+    /// (default 86400, 24 h).
+    pub unattended_wait: Option<u64>,
+    /// `refuse` (the default) or `merge`: the merge gate in `automate` mode.
+    pub automate_merge: Option<super::chat::AutomateMerge>,
+}
+
 /// `[telemetry]`: where traces go (I-042). Like every daemon setting it is
 /// read from `~/.koteli/koteli.toml` only, so a repository cannot send its
 /// user's traces elsewhere.
@@ -152,6 +167,8 @@ pub struct DaemonFileConfig {
     pub events: Option<EventsFileConfig>,
     /// Where traces are exported.
     pub telemetry: Option<TelemetryFileConfig>,
+    /// What a prompt does while no client can answer it.
+    pub conversations: Option<ConversationsFileConfig>,
 }
 
 impl fmt::Debug for DaemonFileConfig {
@@ -264,6 +281,8 @@ pub struct ResolvedDaemonConfig {
     /// The OTLP/HTTP base endpoint traces are exported to; `None` exports
     /// nothing and starts nothing.
     pub otlp_endpoint: Option<String>,
+    /// What a prompt does while no client can answer it.
+    pub conversations: super::chat::ConversationSettings,
 }
 
 impl ResolvedDaemonConfig {
@@ -548,6 +567,7 @@ pub fn resolve_daemon_config(
     }
     let prices = price_table(file.prices.unwrap_or_default())?;
     let events = event_settings(file.events.unwrap_or_default())?;
+    let conversations = conversation_settings(file.conversations.unwrap_or_default())?;
     // WHY no environment here: daemons in tests resolve their config too,
     // and must never export to a collector a developer's shell names; only
     // the real daemon adds the fallback (`with_otlp_endpoint_env`).
@@ -601,6 +621,7 @@ pub fn resolve_daemon_config(
         prices,
         events,
         otlp_endpoint,
+        conversations,
     })
 }
 
@@ -627,6 +648,26 @@ fn otlp_endpoint(
         ))
     })?;
     Ok(Some(endpoint))
+}
+
+fn conversation_settings(
+    config: ConversationsFileConfig,
+) -> Result<super::chat::ConversationSettings, DaemonConfigError> {
+    let defaults = super::chat::ConversationSettings::default();
+    let unattended_wait = match config.unattended_wait {
+        Some(0) => {
+            return Err(DaemonConfigError::Invalid(
+                "conversations.unattended_wait must be greater than zero".into(),
+            ));
+        }
+        Some(seconds) => std::time::Duration::from_secs(seconds),
+        None => defaults.unattended_wait,
+    };
+    Ok(super::chat::ConversationSettings {
+        unattended: config.unattended.unwrap_or(defaults.unattended),
+        unattended_wait,
+        automate_merge: config.automate_merge.unwrap_or(defaults.automate_merge),
+    })
 }
 
 fn event_settings(config: EventsFileConfig) -> Result<EventJournalSettings, DaemonConfigError> {
@@ -1015,6 +1056,41 @@ mod tests {
         .unwrap_err();
         assert!(no_cache.contains("validation.cache = true"), "{no_cache}");
         assert!(resolve_with("[validation]\nsandbox = \"vm\"").is_err());
+    }
+
+    #[test]
+    fn the_conversations_section_sets_what_an_unanswered_prompt_does() {
+        use super::super::chat::{AutomateMerge, ConversationSettings};
+        use koteli_protocol::UnattendedMode;
+        let resolve_with = |section: &str| {
+            let file: DaemonFileConfig = toml::from_str(section).map_err(|_| ())?;
+            resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
+                .map(|config| config.conversations)
+                .map_err(|_| ())
+        };
+        let set = ConversationSettings {
+            unattended: UnattendedMode::Automate,
+            unattended_wait: std::time::Duration::from_secs(600),
+            automate_merge: AutomateMerge::Merge,
+        };
+        let cases = [
+            ("", Ok(ConversationSettings::default())),
+            (
+                "[conversations]\nunattended = \"automate\"\nunattended_wait = 600\nautomate_merge = \"merge\"",
+                Ok(set),
+            ),
+            ("[conversations]\nunattended_wait = 0", Err(())),
+            ("[conversations]\nunattended = \"never\"", Err(())),
+            ("[conversations]\nautomate_merge = \"always\"", Err(())),
+            ("[conversations]\nwait = 5", Err(())),
+        ];
+        for (section, expected) in cases {
+            assert_eq!(resolve_with(section), expected, "{section}");
+        }
+        assert_eq!(
+            ConversationSettings::default().unattended_wait,
+            std::time::Duration::from_secs(86_400)
+        );
     }
 
     #[test]

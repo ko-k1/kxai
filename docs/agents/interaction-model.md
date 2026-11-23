@@ -113,7 +113,7 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `chat_session.cancel` | conversation ID | `cancelled` |
 | `chat_agent.start` | conversation, root, history, profile | opaque session ID; the daemon runs the agent turn; `history` replaces the stored conversation (an import, kept for one migration release, [ADR-0015](../adr/0015-daemon-owned-conversations.md)) |
 | `conversation.create` | `title?`, `unattended?` | `ConversationSummary` of a new, empty conversation |
-| `conversation.list` | — | `conversations` (most recently updated first: id, title, times, `message_count`, `last_outcome`, `retry_available`, `size_bytes`), `unreadable` records with why |
+| `conversation.list` | — | `conversations` (most recently updated first: id, title, times, `message_count`, `last_outcome`, `retry_available`, `unattended`, `size_bytes`, and `awaiting`, the prompt a running turn waits on), `unreadable` records with why |
 | `conversation.get` | `conversation_id`, `offset?`, `limit?` (at most 500) | `summary`, a page of `messages`, `offset`, the stored `failed_turn` |
 | `conversation.send` | `conversation_id`, root, this turn's `messages` or `retry: true`, profile choices (absent: the stored ones) | opaque session ID; the daemon supplies the history; `NotFound` for an unknown conversation, `Conflict` while a turn runs |
 | `conversation.rename` | `conversation_id`, `title` | `ConversationSummary` |

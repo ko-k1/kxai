@@ -28,6 +28,11 @@ None.
 
 ### I-045 Daemon-owned sessions every client can share (in progress)
 
+#### T-199: I-045 S3b — unattended mode
+- **Status**: ✅ done | **Priority**: medium | **Area**: kotelid, application, protocol, docs
+- **Desc**: build ADR-0015 Decision 4: `[conversations] unattended`, `unattended_wait`, `automate_merge`; a parked prompt waits `unattended_wait` while no client is attached and 300 s from an attachment; in `automate` a tool confirmation is allowed, the merge gate follows `automate_merge`, and a worker's question gets the fixed reply, each recorded as `policy`; `conversation.list` reports `awaiting`. `PromptResolved` waits for S5.
+- **Acceptance passed** (2026-11-23): tests seen failing against deliberate breaks (expiry ignoring attachment, automation off in the turn loop and in the approvals, `awaiting` never filled, the config ignored): paused-time expiry table (still waiting at 301 s with no client, 300 s after an attach, back to the long wait when the client leaves), the settings table, automate in the turn loop (allowed by `policy`, no `ConfirmRequest` replayed), the gate and question table (merge / refuse / the reply, recorded `policy`; `wait` still asks), the attachment count, `awaiting` in the list and the fixture. Live against a scratch `kotelid` with `unattended_wait = 30` and a stub that calls `write_file`: in `wait` with no client the list showed `running awaiting=write_file` at 22 s and `completed awaiting=None` at 34 s, no file written, the journal `denied … by: unanswered`; in `automate` the turn completed in 3 s, `notes-b.txt` was written, the journal `allowed … by: policy`. The automated merge gate and worker question are UNVERIFIED live (unit tests only). Docs, `CHANGELOG.md`; gate passes.
+
 #### T-198: I-045 S3a — a TUI that quits leaves its turn running
 - **Status**: ✅ done | **Priority**: medium | **Area**: tui, client, docs
 - **Desc**: build ADR-0015 Decision 3 for the TUI: quitting detaches instead of cancelling a turn this TUI started, and says once that it keeps running and how to stop it; a reopened tab that finds no live turn reads the daemon's stored conversation (`conversation.get`) once, appends what extends its local copy, and stages a replayable cancelled or interrupted turn as `/retry`; the migration guide for quitting no longer stopping a turn.

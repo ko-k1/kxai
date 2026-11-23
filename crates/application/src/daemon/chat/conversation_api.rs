@@ -4,7 +4,7 @@ use koteli_protocol::{
     ChatAgentStartParams, ChatFailedTurn, ChatSessionStartResult, ConversationCreateParams,
     ConversationDeletedResult, ConversationGetParams, ConversationGetResult,
     ConversationListResult, ConversationOutcome, ConversationRenameParams, ConversationSendParams,
-    ConversationSummary,
+    ConversationSummary, UnattendedMode,
 };
 use tracing::warn;
 
@@ -38,7 +38,28 @@ impl ChatService {
     /// Every stored conversation, most recently updated first.
     pub async fn list_conversations(&self) -> Result<ConversationListResult, ConversationError> {
         let store = self.conversations.clone();
-        blocking(move || store.list()).await
+        let mut listed = blocking(move || store.list()).await?;
+        // WHY from the live session, not the record: a waiting prompt does
+        // not survive the daemon, so it is never stored.
+        for summary in &mut listed.conversations {
+            summary.awaiting = self.awaiting_prompt(&summary.conversation_id).await;
+        }
+        Ok(listed)
+    }
+
+    /// The prompt `conversation_id`'s running turn waits on, if any.
+    async fn awaiting_prompt(&self, conversation_id: &str) -> Option<String> {
+        let session_id = self
+            .conversation_sessions
+            .lock()
+            .await
+            .get(conversation_id)
+            .cloned()?;
+        let session = self.sessions.lock().await.get(&session_id)?.session.clone();
+        if session.status() != koteli_protocol::ChatSessionStatus::Running {
+            return None;
+        }
+        session.awaiting()
     }
 
     /// One page of a stored conversation.
@@ -147,7 +168,7 @@ impl ChatService {
         &self,
         params: &ChatAgentStartParams,
         source: TurnSource,
-    ) -> Result<Option<TurnRecorder>, ChatSessionError> {
+    ) -> Result<(Option<TurnRecorder>, Option<UnattendedMode>), ChatSessionError> {
         let history_len = u64::try_from(params.history.len()).unwrap_or(u64::MAX);
         // WHY the turn as its own replay: a cancel or a daemon stop leaves
         // the conversation before the turn, and this is how to rerun it.
@@ -170,7 +191,7 @@ impl ChatService {
                 conversation = %params.conversation_id,
                 "the conversation id cannot name a stored record; the turn runs unrecorded"
             );
-            return Ok(None);
+            return Ok((None, None));
         }
         let start = TurnStart {
             conversation_id: params.conversation_id.clone(),
@@ -184,17 +205,22 @@ impl ChatService {
         };
         let store = self.conversations.clone();
         match blocking(move || store.begin_turn(start)).await {
-            Ok(_) => Ok(Some(TurnRecorder {
-                store: self.conversations.clone(),
-                conversation_id: params.conversation_id.clone(),
-            })),
+            // WHY the stored mode: a conversation keeps the one it chose,
+            // whichever client starts its next turn.
+            Ok(record) => Ok((
+                Some(TurnRecorder {
+                    store: self.conversations.clone(),
+                    conversation_id: params.conversation_id.clone(),
+                }),
+                record.unattended,
+            )),
             Err(error) if importing => {
                 warn!(
                     conversation = %params.conversation_id,
                     %error,
                     "could not store the imported conversation; the turn runs unrecorded"
                 );
-                Ok(None)
+                Ok((None, None))
             }
             Err(error) => Err(error.into()),
         }
@@ -466,6 +492,74 @@ mod tests {
         runtime.shutdown().await.unwrap();
     }
 
+    /// A running turn's waiting prompt is listed; the stored mode is the
+    /// one the next turn runs in.
+    #[tokio::test]
+    async fn the_list_names_the_prompt_a_running_turn_waits_on() {
+        let project = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let runtime = daemon(project.path(), home.path()).await;
+        let application = runtime.application();
+        let chat = application.chat();
+        let created = chat
+            .create_conversation(ConversationCreateParams {
+                title: None,
+                unattended: Some(UnattendedMode::Automate),
+            })
+            .await
+            .unwrap();
+        let id = created.conversation_id.clone();
+        let mut params = super::super::tests::start_params(project.path());
+        params.conversation_id = id.clone();
+        params.messages = vec![ChatMessage::user("long job")];
+        let (_, chosen) = chat
+            .begin_recording(
+                &params,
+                TurnSource::Stored {
+                    revision: created_revision(chat, &id).await,
+                    unattended: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(chosen, Some(UnattendedMode::Automate), "kept from create");
+        let running = Arc::new(ChatSession::new(
+            "running-turn".into(),
+            agent_turn_request(&params),
+        ));
+        chat.sessions.lock().await.insert(
+            running.id.clone(),
+            SessionEntry {
+                session: running.clone(),
+                last_access: Instant::now(),
+            },
+        );
+        chat.conversation_sessions
+            .lock()
+            .await
+            .insert(id.clone(), running.id.clone());
+
+        let idle = chat.list_conversations().await.unwrap();
+        running.announce_awaiting(Some("write_file".into())).await;
+        let waiting = chat.list_conversations().await.unwrap();
+        running.announce_awaiting(None).await;
+        let answered = chat.list_conversations().await.unwrap();
+
+        let awaiting = |listed: &ConversationListResult| {
+            listed
+                .conversations
+                .iter()
+                .find(|summary| summary.conversation_id == id)
+                .unwrap()
+                .awaiting
+                .clone()
+        };
+        assert_eq!(awaiting(&idle), None);
+        assert_eq!(awaiting(&waiting).as_deref(), Some("write_file"));
+        assert_eq!(awaiting(&answered), None);
+        runtime.shutdown().await.unwrap();
+    }
+
     /// An interrupt leaves the conversation before the turn and the turn
     /// as its replay; deleting is refused until the turn is gone.
     #[tokio::test]
@@ -494,7 +588,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(recorder.is_some());
+        assert!(recorder.0.is_some());
         let running = Arc::new(ChatSession::new(
             "running-turn".into(),
             agent_turn_request(&params),

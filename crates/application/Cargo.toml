@@ -33,3 +33,5 @@ test-support = []
 
 [dev-dependencies]
 tempfile.workspace = true
+# WHY: paused time proves a 24 h prompt wait without waiting it.
+tokio = { workspace = true, features = ["test-util"] }

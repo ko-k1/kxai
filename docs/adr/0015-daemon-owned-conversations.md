@@ -9,10 +9,11 @@ reading_order: 15
 
 # ADR-0015: The Daemon Owns Conversations, and Every Client Can Share One
 
-Status: **Partial — accepted decision; Decisions 1 to 3 built for the TUI**
-as of 2026-11-20 (I-045 S2: the conversation store and the
+Status: **Partial — accepted decision; Decisions 1 to 4 built, 3 for the
+TUI** as of 2026-11-23 (I-045 S2: the conversation store and the
 `conversation.*` methods; S3a: quitting the TUI detaches, and a reopened TUI
-catches up from the stored conversation). Accepted by the user
+catches up from the stored conversation; S3b: unattended mode, without
+`PromptResolved`, which comes with S5). Accepted by the user
 ([decisions](#decisions-accepted-2026-11-20)); I-045 S3 to S6 build the rest.
 It supersedes the client-held transcript of
 [ADR-0005](0005-daemon-owned-agent-loop.md) (Consequence "clients must send

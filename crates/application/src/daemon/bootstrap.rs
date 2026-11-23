@@ -52,7 +52,7 @@ use super::provider_health::{
 };
 use super::{
     AgentWorkspaceSettings, ChatApprovals, ChatService, CodingTaskPipeline, DaemonApplication,
-    DaemonStatusSettings, EventService,
+    DaemonStatusSettings, EventService, Unattended,
 };
 
 pub struct DaemonRuntime {
@@ -413,7 +413,10 @@ pub async fn bootstrap_daemon_runtime(
     let validation: Arc<dyn ValidationPipeline> = reviewing.clone();
     // One registry: the pipeline registers each delegation's human, and the
     // workflow's completion gate asks them.
-    let approvals = ChatApprovals::default().with_events(event_bus.clone());
+    let unattended = Unattended::new(config.conversations);
+    let approvals = ChatApprovals::default()
+        .with_events(event_bus.clone())
+        .with_unattended(unattended.clone());
     // One registry: an implementer's sub-tasks stage their change through
     // the workflow, and the implementer takes it into its own commit.
     let staging = Arc::new(StagingRegistry::default());
@@ -558,7 +561,8 @@ pub async fn bootstrap_daemon_runtime(
         coding_tasks,
         code_graph,
         events.clone(),
-    );
+    )
+    .with_unattended(unattended);
     // WHY only with `execution_home`: records hold earlier file contents;
     // only the real daemon writes them under the user's home.
     let chat = match &config.execution_home {

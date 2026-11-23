@@ -9,6 +9,17 @@
       "last_outcome": "interrupted",
       "retry_available": true,
       "size_bytes": 2048
+    },
+    {
+      "conversation_id": "c-waiting",
+      "created_at": "2026-11-23T09:00:00+00:00",
+      "updated_at": "2026-11-23T09:01:00+00:00",
+      "message_count": 2,
+      "last_outcome": "running",
+      "retry_available": false,
+      "unattended": "wait",
+      "size_bytes": 512,
+      "awaiting": "write_file"
     }
   ],
   "unreadable": [{"conversation_id": "c-future", "reason": "schema_version 2"}]
