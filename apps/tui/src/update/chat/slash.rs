@@ -35,6 +35,14 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
         return false;
     }
 
+    if input == "/unattended" || input.starts_with("/unattended ") {
+        if let Some(chat) = app.chat_model_mut() {
+            chat.unattended_command(input.strip_prefix("/unattended").unwrap_or_default());
+            chat.clear_input();
+        }
+        return false;
+    }
+
     if input == "/theme" || input.starts_with("/theme ") {
         handle_theme_command(app, input);
         return false;
@@ -588,10 +596,11 @@ fn status_summary(app: &App) -> String {
         return format!("Session: {session}\nDaemon: {daemon}");
     };
     format!(
-        "Agent: {}\nModel: {}\nProject: {}\nSession: {session}\nDaemon: {daemon}\nTokens: {}",
+        "Agent: {}\nModel: {}\nProject: {}\nSession: {session}\nDaemon: {daemon}\nUnattended: {}\nTokens: {}",
         chat.current_agent.name(),
         display_model(&chat.model_display()),
         app.session.current_dir,
+        chat.unattended_label(),
         chat.token_usage
     )
 }

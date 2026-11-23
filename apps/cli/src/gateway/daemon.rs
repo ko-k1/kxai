@@ -574,6 +574,7 @@ mod tests {
                 system_prompt: None,
                 allow_destructive: true,
                 interactive_input: false,
+                unattended: None,
             })
             .await
             .unwrap();

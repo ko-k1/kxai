@@ -159,6 +159,12 @@ pub struct ChatModel {
     pub model_choice: ModelChoice,
     /// The open `/models` pane.
     pub model_picker: Option<ModelPicker>,
+    /// The conversation's unattended mode as this tab last knew it: chosen
+    /// with `/unattended` or read from the daemon. `None`: unknown here, so
+    /// the daemon's stored choice or its default applies.
+    pub unattended: Option<koteli_protocol::UnattendedMode>,
+    /// A mode `/unattended` chose, sent with the next turn.
+    pub unattended_next: Option<koteli_protocol::UnattendedMode>,
     /// The user was told this tab's window is too small for automatic
     /// compaction to help; told once, not before every turn.
     unhelpful_auto_compaction_reported: bool,
@@ -583,6 +589,8 @@ impl ChatModel {
             auto_compact_override: None,
             model_choice: ModelChoice::default(),
             model_picker: None,
+            unattended: None,
+            unattended_next: None,
             unhelpful_auto_compaction_reported: false,
             last_seen_token_usage: 0,
             session_synced_len: 0,

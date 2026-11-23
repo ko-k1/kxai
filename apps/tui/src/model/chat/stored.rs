@@ -15,6 +15,8 @@ pub(crate) struct StoredConversation {
     /// The turn a retry replays, when the daemon offers one: its prompt
     /// messages, and whether replaying it is safe.
     pub(crate) retry: Option<(Vec<ChatMessage>, bool)>,
+    /// The mode the conversation chose; absent, the daemon's default.
+    pub(crate) unattended: Option<koteli_protocol::UnattendedMode>,
 }
 
 /// What a tab does with the stored conversation.
@@ -101,6 +103,7 @@ mod tests {
             messages,
             last_outcome,
             retry,
+            unattended: None,
         }
     }
 

@@ -667,7 +667,10 @@ impl App {
         } else if !suggestions.is_empty() {
             "↑↓ select · Tab complete · Enter run".to_string()
         } else {
-            format!("Agent: {agent} · Enter to send · Shift Enter for a new line")
+            let unattended = self.model.unattended_label(thread);
+            format!(
+                "Agent: {agent} · Unattended: {unattended} · Enter to send · Shift Enter for a new line"
+            )
         };
         let notice = self.model.composer_notice.clone();
 

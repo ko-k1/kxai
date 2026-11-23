@@ -929,6 +929,9 @@ impl ChatModel {
             previous_manifest: self.last_chat_manifest.clone(),
             conversation_id,
             model_profile: self.model_choice.profile.clone(),
+            // WHY taken: sent once, so a later switch by another client is
+            // not overwritten by this tab's older choice.
+            unattended: self.unattended_next.take(),
         });
 
         self.event_rx = events;
@@ -3021,6 +3024,74 @@ mod tests {
                 task: tokio::spawn(async {}),
             }
         }
+    }
+
+    /// Records each turn's unattended mode, as the daemon's launcher would
+    /// send it; turns it starts outlive the client.
+    #[derive(Default)]
+    struct RecordsUnattended(std::sync::Mutex<Vec<Option<koteli_protocol::UnattendedMode>>>);
+
+    impl crate::model::chat::TurnLauncher for RecordsUnattended {
+        fn launch(
+            &self,
+            request: crate::model::chat::TurnRequest,
+        ) -> crate::model::chat::TurnStream {
+            self.0.lock().unwrap().push(request.unattended);
+            let (_events_tx, events) = mpsc::channel(1);
+            let (_result_tx, result) = tokio::sync::oneshot::channel();
+            crate::model::chat::TurnStream {
+                events,
+                result,
+                task: tokio::spawn(async {}),
+            }
+        }
+
+        fn outlives_client(&self) -> bool {
+            true
+        }
+    }
+
+    /// `/unattended automate` is sent with the next turn only, and shown;
+    /// an unknown mode and an in-process tab are refused.
+    #[tokio::test]
+    async fn unattended_is_sent_once_with_the_next_turn() {
+        use koteli_protocol::UnattendedMode;
+        let launcher = Arc::new(RecordsUnattended::default());
+        let mut chat =
+            ChatModel::with_launcher(launcher.clone(), Vec::new(), ChatConfig::default());
+        assert_eq!(chat.unattended_label(), "the daemon's default");
+
+        chat.unattended_command(" automate");
+        assert_eq!(chat.unattended_label(), "automate from the next turn");
+        assert!(chat.send_prepared(PreparedChatTurn::text("first".into())));
+        chat.poll_events();
+        chat.agent_busy = false;
+        assert!(chat.send_prepared(PreparedChatTurn::text("second".into())));
+        chat.poll_events();
+
+        assert_eq!(
+            *launcher.0.lock().unwrap(),
+            [Some(UnattendedMode::Automate), None]
+        );
+        assert_eq!(chat.unattended_label(), "automate");
+
+        chat.unattended_command("never");
+        assert_eq!(chat.unattended, Some(UnattendedMode::Automate));
+        assert!(
+            chat.notifications
+                .last()
+                .is_some_and(|notice| notice.text.contains("Usage: /unattended"))
+        );
+
+        let mut local = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        local.unattended_command("wait");
+        assert_eq!(local.unattended_next, None);
+        assert!(
+            local
+                .notifications
+                .last()
+                .is_some_and(|notice| notice.text.contains("needs the daemon"))
+        );
     }
 
     #[tokio::test]

@@ -42,6 +42,9 @@ impl TurnLauncher for InProcessTurns {
                 previous_manifest,
                 conversation_id,
                 model_profile: _,
+                // WHY ignored: nothing outlives this client, so nothing runs
+                // unattended.
+                unattended: _,
             } = request;
             let mut agent = ConversationalAgent::with_runtime(backend, tools, config);
             agent.conversation.messages = history;

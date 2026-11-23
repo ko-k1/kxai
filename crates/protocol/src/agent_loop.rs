@@ -312,6 +312,15 @@ pub struct ChatAgentStartParams {
     /// cannot answer, so an interactive request fails fast instead of waiting.
     #[serde(default)]
     pub interactive_input: bool,
+    /// Sets the conversation's unattended mode from this turn on, as
+    /// [`crate::ConversationSendParams::unattended`] does; absent, the stored
+    /// choice, then the daemon's default.
+    ///
+    /// WHY here too: a client's first turn imports its conversation through
+    /// this method, and the mode must be settable on that turn. An older
+    /// daemon ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unattended: Option<crate::UnattendedMode>,
 }
 
 /// Parameters answering one parked confirmation request.
@@ -568,6 +577,7 @@ mod tests {
             system_prompt: None,
             allow_destructive: false,
             interactive_input: false,
+            unattended: None,
         };
 
         let json = serde_json::to_value(&params).unwrap();
@@ -581,6 +591,7 @@ mod tests {
             "model_profile",
             "reasoning_effort",
             "system_prompt",
+            "unattended",
         ] {
             assert!(json.get(absent).is_none(), "{absent} must be omitted");
         }
@@ -590,6 +601,23 @@ mod tests {
                 .unwrap();
         assert!(decoded.history.is_empty() && decoded.retry.is_none());
         assert!(decoded.model_profile.is_none() && decoded.reasoning_effort.is_none());
+        assert!(decoded.unattended.is_none());
+    }
+
+    #[test]
+    fn start_params_carry_an_unattended_mode() {
+        let decoded: ChatAgentStartParams = serde_json::from_value(serde_json::json!({
+            "conversation_id": "c",
+            "root": ".",
+            "unattended": "automate",
+        }))
+        .unwrap();
+
+        assert_eq!(decoded.unattended, Some(crate::UnattendedMode::Automate));
+        assert_eq!(
+            serde_json::to_value(&decoded).unwrap()["unattended"],
+            "automate"
+        );
     }
 
     #[test]

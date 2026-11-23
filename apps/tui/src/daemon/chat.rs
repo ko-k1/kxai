@@ -186,6 +186,7 @@ fn agent_start_params(
         system_prompt: Some(request.config.system_prompt),
         allow_destructive: request.config.allow_destructive,
         interactive_input: true,
+        unattended: request.unattended,
     }
 }
 
@@ -230,7 +231,7 @@ async fn start_turn(
             system_prompt: params.system_prompt.clone(),
             allow_destructive: params.allow_destructive,
             interactive_input: params.interactive_input,
-            unattended: None,
+            unattended: params.unattended,
         };
         match client.conversation_send(send).await {
             Err(ClientError::Daemon {
@@ -729,6 +730,7 @@ mod tests {
             previous_manifest: None,
             conversation_id: "conversation-1".into(),
             model_profile: None,
+            unattended: None,
         }
     }
 
@@ -888,6 +890,14 @@ mod tests {
     /// Start a turn against a fake daemon that stores `stored`; returns the
     /// method the turn started with and its params.
     async fn started_with(stored: Stored, input: TurnInput) -> (String, serde_json::Value) {
+        started_in(stored, input, None).await
+    }
+
+    async fn started_in(
+        stored: Stored,
+        input: TurnInput,
+        unattended: Option<koteli_protocol::UnattendedMode>,
+    ) -> (String, serde_json::Value) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = DaemonEndpoint::loopback(listener.local_addr().unwrap().port());
         let server = tokio::spawn(async move {
@@ -948,9 +958,27 @@ mod tests {
             }
         });
         let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
-        let params = agent_start_params("build".into(), "/project".into(), turn_request(input));
+        let request = TurnRequest {
+            unattended,
+            ..turn_request(input)
+        };
+        let params = agent_start_params("build".into(), "/project".into(), request);
         start_turn(&mut client, params).await.unwrap();
         server.await.unwrap()
+    }
+
+    /// `/unattended`'s choice travels with the turn however it starts, and
+    /// nothing is sent when none was made.
+    #[tokio::test]
+    async fn a_chosen_unattended_mode_travels_with_a_send_and_an_import() {
+        use koteli_protocol::UnattendedMode;
+        let fresh = || TurnInput::Fresh(vec![ChatMessage::user("now")]);
+        for stored in [Stored::Same, Stored::Missing] {
+            let (_, params) = started_in(stored, fresh(), Some(UnattendedMode::Automate)).await;
+            assert_eq!(params["unattended"], "automate", "{stored:?}");
+            let (_, params) = started_in(stored, fresh(), None).await;
+            assert!(params.get("unattended").is_none(), "{stored:?}");
+        }
     }
 
     /// The table of how a turn starts (ADR-0015, I-045 S4a): only its new

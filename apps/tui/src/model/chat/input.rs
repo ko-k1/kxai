@@ -171,6 +171,11 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/statusbar", "Compatibility alias for /preferences"),
     slash_command("/models", "Choose the model and thinking level"),
     slash_command_with_args(
+        "/unattended",
+        "[wait|automate]",
+        "Show or set what prompts do while no client answers",
+    ),
+    slash_command_with_args(
         "/theme",
         "[name | create <name>]",
         "List, select, or create a color theme",

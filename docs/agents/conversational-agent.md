@@ -70,7 +70,8 @@ send `history` (S4c, S4d). Nothing is evicted; a client deletes a
 conversation.
 
 Each conversation has an unattended mode (I-045 S3b), chosen with
-`conversation.create` or `conversation.send` and kept in its record, else
+`conversation.create`, `conversation.send`, or an importing
+`chat_agent.start` and kept in its record, else
 `[conversations] unattended`
 ([configuration](../architecture/configuration.md)). In `wait` (the default)
 a prompt waits up to `unattended_wait` (24 h by default) while no client is
@@ -126,12 +127,20 @@ client started included, marked `awaiting you` while a prompt waits, and
 opens one it never had into a local session under the same id (I-046 S1,
 [TUI](interaction-model.md#tui-koteli)).
 
+Every client shows and switches the mode (I-046 S2): the TUI's and the
+GUI's `/unattended [wait|automate]`, sent once with the next turn, and
+`koteli-cli ask --unattended`, whose `wait` leaves a prompt it would deny for
+another client
+([interaction model](interaction-model.md#cli-koteli-cli)). Seen live
+against a stub model: `ask --unattended automate` without `--yes` ran a
+delegation to `Merged`, its worker's question answered by policy; a TUI set
+`automate` on a conversation's first turn and `wait` on its second
+(`conversation.send`), and the record kept each.
+
 Future, accepted in ADR-0015: an automated merge-gate or worker-question
 answer published as `PromptResolved` (only automated tool answers are); the
 TUI showing a worker's question as a question and quitting while a prompt is
-open; showing and switching a
-conversation's unattended mode in the TUI and GUI, and
-`koteli-cli ask --unattended`.
+open.
 
 ## Choosing the model and thinking level
 

@@ -1099,6 +1099,7 @@ mod tests {
                 system_prompt: None,
                 allow_destructive: false,
                 interactive_input: false,
+                unattended: None,
             };
             // WHY guidance: the guided backend wraps the model, and the level
             // must pass through it too.

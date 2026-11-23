@@ -271,6 +271,7 @@ impl ChatService {
             system_prompt: params.system_prompt,
             allow_destructive: params.allow_destructive,
             interactive_input: params.interactive_input,
+            unattended: None,
         };
         self.start_turn(
             start,
@@ -304,7 +305,7 @@ impl ChatService {
             retry_allowed: true,
         });
         let (import, expected_revision, unattended) = match source {
-            TurnSource::Import => (Some(params.history.clone()), None, None),
+            TurnSource::Import => (Some(params.history.clone()), None, params.unattended),
             TurnSource::Stored {
                 revision,
                 unattended,
@@ -316,7 +317,9 @@ impl ChatService {
                 conversation = %params.conversation_id,
                 "the conversation id cannot name a stored record; the turn runs unrecorded"
             );
-            return Ok((None, None));
+            // WHY the asked mode still: unrecorded, the turn has no stored
+            // choice, but the client asked for this one.
+            return Ok((None, unattended));
         }
         let start = TurnStart {
             conversation_id: params.conversation_id.clone(),
@@ -346,7 +349,7 @@ impl ChatService {
                     %error,
                     "could not store the imported conversation; the turn runs unrecorded"
                 );
-                Ok((None, None))
+                Ok((None, unattended))
             }
             Err(error) => Err(error.into()),
         }
@@ -684,6 +687,49 @@ mod tests {
         assert_eq!(awaiting(&idle), None);
         assert_eq!(awaiting(&waiting).as_deref(), Some("write_file"));
         assert_eq!(awaiting(&answered), None);
+        runtime.shutdown().await.unwrap();
+    }
+
+    /// An imported turn sets the mode it names, keeps the stored one when it
+    /// names none, and runs in the named one even when it cannot be stored.
+    #[tokio::test]
+    async fn an_imported_turn_sets_its_unattended_mode() {
+        let project = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let runtime = daemon(project.path(), home.path()).await;
+        let application = runtime.application();
+        let chat = application.chat();
+        let id = uuid::Uuid::now_v7().to_string();
+        let mut params = super::super::tests::start_params(project.path());
+        params.conversation_id = id.clone();
+        params.unattended = Some(UnattendedMode::Automate);
+
+        let (_, named) = chat
+            .begin_recording(&params, "turn-1", TurnSource::Import)
+            .await
+            .unwrap();
+        let (stored, _) = chat.conversations.load(&id).unwrap();
+
+        assert_eq!(named, Some(UnattendedMode::Automate));
+        assert_eq!(stored.unattended, Some(UnattendedMode::Automate));
+
+        let mut unnamed = params.clone();
+        unnamed.conversation_id = uuid::Uuid::now_v7().to_string();
+        unnamed.unattended = None;
+        let (_, default) = chat
+            .begin_recording(&unnamed, "turn-2", TurnSource::Import)
+            .await
+            .unwrap();
+        assert_eq!(default, None, "nothing named, nothing stored");
+
+        let mut unstorable = params.clone();
+        unstorable.conversation_id = "../not a file".into();
+        let (recorder, asked) = chat
+            .begin_recording(&unstorable, "turn-3", TurnSource::Import)
+            .await
+            .unwrap();
+        assert!(recorder.is_none());
+        assert_eq!(asked, Some(UnattendedMode::Automate));
         runtime.shutdown().await.unwrap();
     }
 
