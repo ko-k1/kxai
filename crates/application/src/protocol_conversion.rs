@@ -203,6 +203,17 @@ pub fn chat_agent_event_from_core(
             percent,
         },
         ChatEvent::Done => wire::ChatAgentEvent::Done,
+        ChatEvent::PromptResolved {
+            id,
+            name,
+            answer,
+            by,
+        } => wire::ChatAgentEvent::PromptResolved {
+            id,
+            name,
+            answer: answer.map(confirmation_action_from_core),
+            by_client: by,
+        },
         ChatEvent::Error(failure) => wire::ChatAgentEvent::Error(chat_failure_from_core(failure)),
     };
     (wire_event, None)
@@ -228,6 +239,11 @@ pub enum ClientAgentStep {
     Transcript {
         messages: Vec<ChatMessage>,
         failed_turn: Option<FailedTurn>,
+    },
+    /// The messages that started the turn, and the client that sent them.
+    UserMessage {
+        messages: Vec<ChatMessage>,
+        by_client: String,
     },
 }
 
@@ -294,6 +310,26 @@ pub fn chat_agent_event_to_core(event: wire::ChatAgentEvent) -> ClientAgentStep 
         } => ChatEvent::ContextWarning {
             estimated_tokens,
             percent,
+        },
+        wire::ChatAgentEvent::UserMessage {
+            messages,
+            by_client,
+        } => {
+            return ClientAgentStep::UserMessage {
+                messages: messages.into_iter().map(chat_message_to_core).collect(),
+                by_client,
+            };
+        }
+        wire::ChatAgentEvent::PromptResolved {
+            id,
+            name,
+            answer,
+            by_client,
+        } => ChatEvent::PromptResolved {
+            id,
+            name,
+            answer: answer.map(confirmation_action_to_core),
+            by: by_client,
         },
         wire::ChatAgentEvent::Transcript {
             messages,

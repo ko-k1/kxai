@@ -74,12 +74,13 @@ pub(super) async fn start_session(
 pub(super) async fn start_agent_turn(
     request: &RequestEnvelope,
     service: &ChatService,
+    client: &str,
 ) -> ResponseEnvelope {
     let params: ChatAgentStartParams = match parse_params_or_reply(request) {
         Ok(params) => params,
         Err(reply) => return *reply,
     };
-    match service.start_agent_turn(params).await {
+    match service.start_agent_turn_from(params, client).await {
         Ok(result) => serialized_response(request.id, result),
         Err(error) => session_error_response(request.id, error),
     }
@@ -88,12 +89,16 @@ pub(super) async fn start_agent_turn(
 pub(super) async fn confirm_agent_tool(
     request: &RequestEnvelope,
     service: &ChatService,
+    client: &str,
 ) -> ResponseEnvelope {
     let params: ChatAgentConfirmParams = match parse_params_or_reply(request) {
         Ok(params) => params,
         Err(reply) => return *reply,
     };
-    serialized_response(request.id, service.confirm_agent_tool(params).await)
+    serialized_response(
+        request.id,
+        service.confirm_agent_tool_from(params, client).await,
+    )
 }
 
 /// Deliver one line of input to a running interactive `bash` call.
@@ -178,7 +183,12 @@ pub(super) async fn attach_session(
         Err(reply) => return *reply,
     };
     let (output, mut deltas) = mpsc::channel(STREAM_BUFFER_CAPACITY);
-    let completion = service.attach_session(&params.session_id, params.cursor.unwrap_or(0), output);
+    let completion = service.attach_session_accepting(
+        &params.session_id,
+        params.cursor.unwrap_or(0),
+        output,
+        &params.events,
+    );
     let forward = async {
         while let Some(delta) = deltas.recv().await {
             let frame = ChatSessionDeltaFrame {

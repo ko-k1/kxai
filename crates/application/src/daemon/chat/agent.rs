@@ -258,6 +258,17 @@ pub(super) async fn run_turn(
                         if response.send(ConfirmationAction::AllowOnce).is_err() {
                             warn!(turn = %session.id, tool = %name, "the turn stopped before automation answered");
                         }
+                        // WHY published though no client saw the prompt: a
+                        // client that attaches later sees what automation
+                        // decided for it (ADR-0015 Decision 4).
+                        session
+                            .publish_event(ChatAgentEvent::PromptResolved {
+                                id: id.clone(),
+                                name: name.clone(),
+                                answer: Some(koteli_protocol::ChatConfirmationAction::AllowOnce),
+                                by_client: Some(koteli_protocol::BY_AUTOMATION.to_owned()),
+                            })
+                            .await;
                         continue;
                     }
                     let key = (session.id.clone(), id.clone());
@@ -271,7 +282,13 @@ pub(super) async fn run_turn(
                         park_recorded(session.clone(), name.clone(), response)
                     };
                     pending.lock().await.insert(key.clone(), response);
-                    expire_confirmation(pending.clone(), key, session.attachments(), timings);
+                    expire_confirmation(
+                        pending.clone(),
+                        key,
+                        session.clone(),
+                        name.clone(),
+                        timings,
+                    );
                 }
                 if !replay_marked
                     && matches!(wire, ChatAgentEvent::ToolCallMade { .. })
@@ -390,15 +407,30 @@ pub(super) async fn forget_session(pending: &PendingConfirmations, session_id: &
 /// refusal. A confirmation answered first leaves nothing to remove.
 /// Deny a parked confirmation once nobody answered it in time: 300 s from
 /// a client attaching, or the unattended wait while none is.
+///
+/// An expired prompt is published as unanswered, so every client closes it.
 fn expire_confirmation(
     pending: PendingConfirmations,
     key: (String, String),
-    attached: tokio::sync::watch::Receiver<usize>,
+    session: Arc<ChatSession>,
+    name: String,
     timings: PromptTimings,
 ) {
     tokio::spawn(async move {
-        prompt_expiry(attached, timings).await;
-        pending.lock().await.remove(&key);
+        prompt_expiry(session.attachments(), timings).await;
+        // WHY only when still parked: an answer already resolved it, and
+        // published that itself.
+        let expired = pending.lock().await.remove(&key).is_some();
+        if expired {
+            session
+                .publish_event(ChatAgentEvent::PromptResolved {
+                    id: key.1,
+                    name,
+                    answer: None,
+                    by_client: None,
+                })
+                .await;
+        }
     });
 }
 
@@ -1423,7 +1455,10 @@ mod tests {
         assert_eq!(decisions[0].subject, "write_file");
         // A client attaching now replays the whole turn.
         let (output, mut deltas) = mpsc::channel(256);
-        session.attach(0, output).await.unwrap();
+        session
+            .attach_accepting(0, output, &["prompt_resolved".into()])
+            .await
+            .unwrap();
         let mut replay = Vec::new();
         while let Ok(delta) = deltas.try_recv() {
             replay.push(delta);
@@ -1436,6 +1471,16 @@ mod tests {
             )),
             "no client is shown a prompt nobody will answer"
         );
+        // What automation decided is kept for a client that attaches later.
+        assert!(replay.iter().any(|delta| matches!(
+            delta.event.as_deref(),
+            Some(ChatAgentEvent::PromptResolved {
+                name,
+                answer: Some(koteli_protocol::ChatConfirmationAction::AllowOnce),
+                by_client: Some(by),
+                ..
+            }) if name == "write_file" && by == koteli_protocol::BY_AUTOMATION
+        )));
     }
 
     #[tokio::test]
@@ -1508,6 +1553,23 @@ mod tests {
         assert_eq!(decisions[0].by, DecidedBy::Unanswered);
         client.await.unwrap().unwrap();
         drain.await.unwrap();
+        // Every client closes the expired prompt: answered by nobody.
+        let (output, mut deltas) = mpsc::channel(256);
+        session
+            .attach_accepting(0, output, &["prompt_resolved".into()])
+            .await
+            .unwrap();
+        let expired = std::iter::from_fn(|| deltas.try_recv().ok()).any(|delta| {
+            matches!(
+                delta.event.as_deref(),
+                Some(ChatAgentEvent::PromptResolved {
+                    answer: None,
+                    by_client: None,
+                    ..
+                })
+            )
+        });
+        assert!(expired, "the expiry is published");
     }
 
     #[test]

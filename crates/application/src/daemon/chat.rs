@@ -27,10 +27,11 @@ use koteli_core::chat::{
 use koteli_infrastructure::model::SamplingChatBackend;
 use koteli_infrastructure::process::{AgentSandboxConfig, AgentShellMode};
 use koteli_protocol::{
-    ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentInputParams, ChatAgentInputResult,
-    ChatAgentStartParams, ChatAgentUndoParams, ChatAgentUndoResult, ChatCompletionDelta,
-    ChatCompletionParams, ChatCompletionResult, ChatSessionCancelledResult, ChatSessionDelta,
-    ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult, ChatSessionStatus,
+    ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentEvent, ChatAgentInputParams,
+    ChatAgentInputResult, ChatAgentStartParams, ChatAgentUndoParams, ChatAgentUndoResult,
+    ChatCompletionDelta, ChatCompletionParams, ChatCompletionResult, ChatSessionCancelledResult,
+    ChatSessionDelta, ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult,
+    ChatSessionStatus,
 };
 use koteli_shared::error::LLMError;
 use koteli_shared::task::ToolPermissions;
@@ -253,6 +254,11 @@ pub enum ChatUndoError {
     #[error(transparent)]
     Undo(#[from] crate::chat_undo::UndoError),
 }
+
+/// How [`ChatAgentEvent::UserMessage`] and
+/// [`ChatAgentEvent::PromptResolved`] name a caller in this process (the CLI's
+/// local gateway), which has no connection.
+pub const IN_PROCESS: &str = "in-process";
 
 struct SessionEntry {
     session: Arc<ChatSession>,
@@ -501,13 +507,24 @@ impl ChatService {
         &self,
         params: ChatAgentStartParams,
     ) -> Result<ChatSessionStartResult, ChatSessionError> {
-        self.start_turn(params, TurnSource::Import).await
+        self.start_agent_turn_from(params, IN_PROCESS).await
+    }
+
+    /// [`Self::start_agent_turn`] for the connection labelled `client`, which
+    /// the turn's [`ChatAgentEvent::UserMessage`] names.
+    pub async fn start_agent_turn_from(
+        &self,
+        params: ChatAgentStartParams,
+        client: &str,
+    ) -> Result<ChatSessionStartResult, ChatSessionError> {
+        self.start_turn(params, TurnSource::Import, client).await
     }
 
     async fn start_turn(
         &self,
         params: ChatAgentStartParams,
         source: TurnSource,
+        client: &str,
     ) -> Result<ChatSessionStartResult, ChatSessionError> {
         let resolved = self
             .behaviors
@@ -731,6 +748,19 @@ impl ChatService {
             .await
             .remove(&params.conversation_id);
 
+        // WHY first, before the turn's task exists: every client on the
+        // conversation shows what was asked, and by which client, before
+        // anything the turn does (ADR-0015 Decision 5).
+        let asked = match &params.retry {
+            Some(retry) => retry.prepared.clone(),
+            None => params.messages.clone(),
+        };
+        session
+            .publish_event(ChatAgentEvent::UserMessage {
+                messages: asked,
+                by_client: client.to_owned(),
+            })
+            .await;
         let session_id = session.id.clone();
         let pending = self.pending_confirmations.clone();
         let session_for_task = session.clone();
@@ -755,7 +785,39 @@ impl ChatService {
         &self,
         params: ChatAgentConfirmParams,
     ) -> ChatAgentConfirmResult {
-        agent::confirm(&self.pending_confirmations, params).await
+        self.confirm_agent_tool_from(params, IN_PROCESS).await
+    }
+
+    /// [`Self::confirm_agent_tool`] for the connection labelled `client`;
+    /// a delivered answer is published as [`ChatAgentEvent::PromptResolved`]
+    /// so every other client closes the prompt.
+    pub async fn confirm_agent_tool_from(
+        &self,
+        params: ChatAgentConfirmParams,
+        client: &str,
+    ) -> ChatAgentConfirmResult {
+        let session = self.session(&params.session_id).await.ok();
+        // WHY read before answering: the answer lets the turn move on, and
+        // the turn then forgets what it waited for.
+        let name = session
+            .as_ref()
+            .and_then(|session| session.awaiting())
+            .unwrap_or_default();
+        let (id, answer) = (params.confirmation_id.clone(), params.action.clone());
+        let result = agent::confirm(&self.pending_confirmations, params).await;
+        if result.delivered
+            && let Some(session) = session
+        {
+            session
+                .publish_event(ChatAgentEvent::PromptResolved {
+                    id,
+                    name,
+                    answer: Some(answer),
+                    by_client: Some(client.to_owned()),
+                })
+                .await;
+        }
+        result
     }
 
     /// Deliver one line of input to a live interactive `bash` call. Returns
@@ -836,8 +898,21 @@ impl ChatService {
         cursor: u64,
         output: mpsc::Sender<ChatSessionDelta>,
     ) -> Result<ChatCompletionResult, ChatSessionError> {
+        self.attach_session_accepting(session_id, cursor, output, &[])
+            .await
+    }
+
+    /// [`Self::attach_session`], sending the newer events named in
+    /// `accepted` (`chat_session.attach`'s `events`).
+    pub async fn attach_session_accepting(
+        &self,
+        session_id: &str,
+        cursor: u64,
+        output: mpsc::Sender<ChatSessionDelta>,
+        accepted: &[String],
+    ) -> Result<ChatCompletionResult, ChatSessionError> {
         let session = self.session(session_id).await?;
-        session.attach(cursor, output).await
+        session.attach_accepting(cursor, output, accepted).await
     }
 
     /// Return retained session state without consuming its stream.
@@ -1166,6 +1241,119 @@ mod tests {
             default.auto_compact_threshold,
             configured.auto_compact_threshold
         );
+    }
+
+    /// A turn opens with the messages that started it and the client that
+    /// sent them; an answer delivered by one client is published for the
+    /// others (ADR-0015 Decision 5).
+    #[tokio::test]
+    async fn the_stream_names_who_asked_and_who_answered() {
+        let project = tempfile::tempdir().unwrap();
+        let config = crate::daemon::resolve_daemon_config(
+            crate::daemon::DaemonConfigOverrides::default(),
+            crate::daemon::DaemonFileConfig::default(),
+            project.path().to_path_buf(),
+        )
+        .unwrap();
+        let runtime = crate::daemon::bootstrap_daemon_runtime(&config)
+            .await
+            .unwrap();
+        let application = runtime.application();
+        let chat = application.chat();
+
+        let started = chat
+            .start_agent_turn_from(start_params(project.path()), "client-7")
+            .await
+            .unwrap();
+        let (output, mut deltas) = mpsc::channel(256);
+        chat.attach_session_accepting(&started.session_id, 0, output, &["user_message".into()])
+            .await
+            .unwrap();
+        let first = deltas.recv().await.unwrap();
+        assert_eq!(first.cursor, 0);
+        match first.event.as_deref() {
+            Some(ChatAgentEvent::UserMessage {
+                messages,
+                by_client,
+            }) => {
+                assert_eq!(by_client, "client-7");
+                assert_eq!(messages[0].content, "hello");
+            }
+            other => panic!("the turn must open with its message, got {other:?}"),
+        }
+
+        // A prompt parked on a running turn, answered by one client.
+        let waiting = Arc::new(ChatSession::new(
+            "waiting-turn".into(),
+            agent_turn_request(&start_params(project.path())),
+        ));
+        chat.sessions.lock().await.insert(
+            waiting.id.clone(),
+            SessionEntry {
+                session: waiting.clone(),
+                last_access: Instant::now(),
+            },
+        );
+        waiting.announce_awaiting(Some("write_file".into())).await;
+        let (parked, answered) = tokio::sync::oneshot::channel();
+        chat.pending_confirmations
+            .lock()
+            .await
+            .insert((waiting.id.clone(), "call-1".into()), parked);
+        let confirm = |id: &str| koteli_protocol::ChatAgentConfirmParams {
+            session_id: waiting.id.clone(),
+            confirmation_id: id.into(),
+            action: koteli_protocol::ChatConfirmationAction::Deny,
+        };
+
+        let first_answer = chat
+            .confirm_agent_tool_from(confirm("call-1"), "client-8")
+            .await;
+        let late_answer = chat
+            .confirm_agent_tool_from(confirm("call-1"), "client-9")
+            .await;
+
+        assert!(first_answer.delivered);
+        assert!(!late_answer.delivered, "the first answer wins");
+        assert!(answered.await.is_ok());
+        let (output, mut deltas) = mpsc::channel(8);
+        waiting
+            .finish(Ok(ChatCompletionResult {
+                content: String::new(),
+                reasoning: String::new(),
+                reasoning_signature: None,
+                provider_state: None,
+                tool_calls: Vec::new(),
+                token_usage: 0,
+                telemetry: None,
+            }))
+            .await;
+        waiting
+            .attach_accepting(0, output, &["prompt_resolved".into()])
+            .await
+            .unwrap();
+        let resolutions: Vec<_> = std::iter::from_fn(|| deltas.try_recv().ok())
+            .filter_map(|delta| match delta.event.as_deref() {
+                Some(ChatAgentEvent::PromptResolved {
+                    id,
+                    name,
+                    answer,
+                    by_client,
+                }) => Some((id.clone(), name.clone(), answer.clone(), by_client.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            resolutions,
+            [(
+                "call-1".to_string(),
+                "write_file".to_string(),
+                Some(koteli_protocol::ChatConfirmationAction::Deny),
+                Some("client-8".to_string())
+            )],
+            "one resolution, by the client whose answer was delivered"
+        );
+        runtime.shutdown().await.unwrap();
     }
 
     #[tokio::test]

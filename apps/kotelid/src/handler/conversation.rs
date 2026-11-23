@@ -44,12 +44,16 @@ pub(super) async fn get(request: &RequestEnvelope, service: &ChatService) -> Res
     }
 }
 
-pub(super) async fn send(request: &RequestEnvelope, service: &ChatService) -> ResponseEnvelope {
+pub(super) async fn send(
+    request: &RequestEnvelope,
+    service: &ChatService,
+    client: &str,
+) -> ResponseEnvelope {
     let params: ConversationSendParams = match parse_params_or_reply(request) {
         Ok(params) => params,
         Err(reply) => return *reply,
     };
-    match service.send_to_conversation(params).await {
+    match service.send_to_conversation_from(params, client).await {
         Ok(started) => serialized_response(request.id, started),
         Err(error) => session_error_response(request.id, error),
     }
@@ -130,6 +134,7 @@ mod tests {
         dispatch(
             &RequestEnvelope::new(1, method.as_str(), params),
             application,
+            "client-test",
         )
         .await
     }

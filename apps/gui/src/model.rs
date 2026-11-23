@@ -507,6 +507,9 @@ impl Thread {
                 self.failed_turn = failed_turn;
             }
             ChatAgentEvent::Done => {}
+            // WHY ignored: the GUI does not ask for these when it attaches,
+            // so a daemon never sends them; rendering them comes with I-045 S4d.
+            ChatAgentEvent::UserMessage { .. } | ChatAgentEvent::PromptResolved { .. } => {}
             ChatAgentEvent::Error(failure) => {
                 self.push_notice(NoticeTone::Error, failure.error.to_string());
             }

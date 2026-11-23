@@ -26,11 +26,26 @@ use crate::waiting::WaitingSlot;
 
 pub(crate) type SharedWriter = Arc<Mutex<tokio::net::tcp::OwnedWriteHalf>>;
 
+/// Dispatch as the HTTP API's tests call it, with the `http` label.
+#[cfg(test)]
 pub(crate) async fn dispatch_request(
     request: &RequestEnvelope,
     state: &DaemonApplication,
 ) -> ResponseEnvelope {
-    dispatch::dispatch(request, state).await
+    dispatch::dispatch(request, state, "http").await
+}
+
+/// A label for the next connection, which chat events name as the client
+/// that sent a message or answered a prompt (ADR-0015 Decision 5).
+///
+/// WHY a counter: it tells two clients on one conversation apart without
+/// naming anyone; a remote session would take the label from its token.
+fn next_client_label() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    format!(
+        "client-{}",
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
 }
 
 /// How long a new connection has to authenticate before it is closed.
@@ -76,6 +91,7 @@ async fn serve_connection(
     let writer = Arc::new(Mutex::new(writer));
     let mut reader = BufReader::new(reader);
     let mut subscriptions = SubscriptionSet::new();
+    let client = next_client_label();
 
     loop {
         // WHY: level-based `requested()` covers prior request + dropped
@@ -187,7 +203,7 @@ async fn serve_connection(
                 }
             }
             Ok(_) => {
-                let response = dispatch_request(&request, &state).await;
+                let response = dispatch::dispatch(&request, &state, &client).await;
                 if send_response(&writer, &response).await.is_err() {
                     break;
                 }

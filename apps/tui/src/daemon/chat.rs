@@ -356,8 +356,14 @@ async fn follow_agent_session(
     loop {
         let attached_at = relay.next_cursor;
         let (delta_tx, delta_rx) = mpsc::channel(CHAT_STREAM_CHANNEL_CAPACITY);
-        let attach =
-            client.chat_session_attach_sequenced(session_id.clone(), attached_at, delta_tx);
+        // WHY only this one: a prompt answered in another client closes here
+        // at once; the turn's messages this tab shows already.
+        let attach = client.chat_session_attach_with_events(
+            session_id.clone(),
+            attached_at,
+            &[koteli_protocol::EVENT_PROMPT_RESOLVED],
+            delta_tx,
+        );
         let (attached, listening) = tokio::join!(attach, relay.relay(delta_rx, &events, &confirm));
         if !listening {
             return;
@@ -420,6 +426,10 @@ impl DeltaRelay {
                     confirm(id, answer);
                     event
                 }
+                // WHY skipped: this tab already shows the turn's messages, as
+                // its own prompt or from the session's request when it
+                // follows another client's turn; it does not ask for these.
+                ClientAgentStep::UserMessage { .. } => continue,
                 ClientAgentStep::Transcript {
                     messages,
                     failed_turn,

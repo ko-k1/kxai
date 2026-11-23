@@ -121,6 +121,7 @@ const CHAT_AGENT_START_WITH_HISTORY: &str =
     include_str!("fixtures/chat-agent-start-with-history.json");
 const CONVERSATION_SEND: &str = include_str!("fixtures/conversation-send.json");
 const CONVERSATION_COMPACT: &str = include_str!("fixtures/conversation-compact.json");
+const SHARED_STREAM_EVENTS: &str = include_str!("fixtures/shared-stream-events.json");
 const CONVERSATION_LIST_RESULT: &str = include_str!("fixtures/conversation-list-result.json");
 
 /// WHY pinned: `chat_agent.start` with `history` stays the import path for
@@ -191,6 +192,54 @@ fn a_compaction_keeps_its_field_names() {
     let minimal: koteli_protocol::ConversationCompactParams =
         serde_json::from_value(serde_json::json!({"conversation_id": "c"})).unwrap();
     assert_eq!(minimal.target_tokens, None);
+}
+
+/// WHY pinned: the events several clients on one conversation share
+/// (ADR-0015 Decision 5, I-045 S4b), and the attach list that asks for them.
+#[test]
+fn the_shared_stream_events_keep_their_field_names() {
+    use koteli_protocol::{
+        ChatAgentEvent, ChatConfirmationAction, ChatSessionAttachParams, EVENT_PROMPT_RESOLVED,
+        EVENT_USER_MESSAGE,
+    };
+    let pinned: serde_json::Value = serde_json::from_str(SHARED_STREAM_EVENTS).unwrap();
+
+    let attach: ChatSessionAttachParams = serde_json::from_value(pinned["attach"].clone()).unwrap();
+    // A name this side does not know is kept, and ignored by the daemon.
+    assert_eq!(attach.events.len(), 3);
+    assert_eq!(serde_json::to_value(&attach).unwrap(), pinned["attach"]);
+    // An older client names none, and the field is left out.
+    let older: ChatSessionAttachParams =
+        serde_json::from_value(serde_json::json!({"session_id": "s1"})).unwrap();
+    assert!(older.events.is_empty());
+    assert!(
+        serde_json::to_value(&older)
+            .unwrap()
+            .get("events")
+            .is_none()
+    );
+
+    for (key, opt_in) in [
+        ("user_message", EVENT_USER_MESSAGE),
+        ("prompt_resolved", EVENT_PROMPT_RESOLVED),
+        ("prompt_expired", EVENT_PROMPT_RESOLVED),
+    ] {
+        let event: ChatAgentEvent = serde_json::from_value(pinned[key].clone()).unwrap();
+        assert_eq!(event.opt_in_name(), Some(opt_in), "{key}");
+        assert_eq!(serde_json::to_value(&event).unwrap(), pinned[key], "{key}");
+    }
+    let resolved: ChatAgentEvent =
+        serde_json::from_value(pinned["prompt_resolved"].clone()).unwrap();
+    let ChatAgentEvent::PromptResolved {
+        answer, by_client, ..
+    } = resolved
+    else {
+        panic!("not a resolution");
+    };
+    assert_eq!(answer, Some(ChatConfirmationAction::AllowOnce));
+    assert_eq!(by_client.as_deref(), Some("client-3"));
+    // Every event an older client already decodes needs no opt-in.
+    assert_eq!(ChatAgentEvent::Done.opt_in_name(), None);
 }
 
 #[test]

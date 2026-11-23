@@ -15,9 +15,11 @@ use super::response::{
 use super::workspace::{workspace_call, workspace_commit, workspace_open, workspace_rollback};
 use super::{chat, conversation};
 
+/// Answer one request from the connection labelled `client`.
 pub(super) async fn dispatch(
     request: &RequestEnvelope,
     state: &DaemonApplication,
+    client: &str,
 ) -> ResponseEnvelope {
     match request.method.parse::<RpcMethod>() {
         // WHY: the connection authenticated before any dispatch; a repeat is
@@ -48,14 +50,18 @@ pub(super) async fn dispatch(
         Ok(RpcMethod::ChatSessionGet) => chat::get_session(request, state.chat()).await,
         Ok(RpcMethod::ChatSessionResolve) => chat::resolve_session(request, state.chat()).await,
         Ok(RpcMethod::ChatSessionCancel) => chat::cancel_session(request, state.chat()).await,
-        Ok(RpcMethod::ChatAgentStart) => chat::start_agent_turn(request, state.chat()).await,
-        Ok(RpcMethod::ChatAgentConfirm) => chat::confirm_agent_tool(request, state.chat()).await,
+        Ok(RpcMethod::ChatAgentStart) => {
+            chat::start_agent_turn(request, state.chat(), client).await
+        }
+        Ok(RpcMethod::ChatAgentConfirm) => {
+            chat::confirm_agent_tool(request, state.chat(), client).await
+        }
         Ok(RpcMethod::ChatAgentInput) => chat::input_agent_tool(request, state.chat()).await,
         Ok(RpcMethod::ChatAgentUndo) => chat::undo_agent_turn(request, state.chat()).await,
         Ok(RpcMethod::ConversationCreate) => conversation::create(request, state.chat()).await,
         Ok(RpcMethod::ConversationList) => conversation::list(request, state.chat()).await,
         Ok(RpcMethod::ConversationGet) => conversation::get(request, state.chat()).await,
-        Ok(RpcMethod::ConversationSend) => conversation::send(request, state.chat()).await,
+        Ok(RpcMethod::ConversationSend) => conversation::send(request, state.chat(), client).await,
         Ok(RpcMethod::ConversationCompact) => conversation::compact(request, state.chat()).await,
         Ok(RpcMethod::ConversationRename) => conversation::rename(request, state.chat()).await,
         Ok(RpcMethod::ConversationDelete) => conversation::delete(request, state.chat()).await,
