@@ -32,6 +32,10 @@ use crate::protocol_conversion::{
     confirmation_action_to_core, failed_turn_from_core,
 };
 use koteli_core::human_question::ASK_HUMAN_TOOL;
+use koteli_protocol::UnattendedMode;
+use tracing::warn;
+
+use super::unattended::{PromptTimings, Unattended, prompt_expiry};
 
 /// Confirmation replies parked while a client decides, keyed by session and
 /// confirmation id.
@@ -49,6 +53,16 @@ pub(super) type PendingConfirmations =
 /// task and its open workspace transaction forever. Denying on expiry ends
 /// the turn the same way an explicit refusal would.
 pub(super) const CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(300);
+
+impl From<Duration> for PromptTimings {
+    /// One timeout whether or not a client is attached (tests).
+    fn from(timeout: Duration) -> Self {
+        Self {
+            attached: timeout,
+            unattended: timeout,
+        }
+    }
+}
 
 /// What one agent turn runs.
 pub(super) enum AgentTurnInput {
@@ -81,6 +95,9 @@ pub(super) struct PreparedAgentTurn {
     /// Where the turn's conversation is stored; `None` keeps no record (an
     /// imported conversation whose id cannot name a file).
     recorder: Option<TurnRecorder>,
+    /// What the turn's prompts do while no client can answer them, and
+    /// where its mode is published for the coding-task approvals.
+    unattended: Option<(UnattendedMode, Unattended)>,
 }
 
 impl PreparedAgentTurn {
@@ -129,6 +146,7 @@ impl PreparedAgentTurn {
             usage: ChatUsageTotals::default(),
             model: String::new(),
             recorder: None,
+            unattended: None,
         }
     }
 
@@ -145,6 +163,14 @@ impl PreparedAgentTurn {
     /// Store the turn's conversation through `recorder`.
     pub(super) fn with_recorder(self, recorder: Option<TurnRecorder>) -> Self {
         Self { recorder, ..self }
+    }
+
+    /// Run the turn in `mode`, published in `unattended` while it runs.
+    pub(super) fn with_unattended(self, mode: UnattendedMode, unattended: Unattended) -> Self {
+        Self {
+            unattended: Some((mode, unattended)),
+            ..self
+        }
     }
 
     /// Count the turn's provider calls into `usage` under `model`.
@@ -165,8 +191,9 @@ pub(super) async fn run_turn(
     prepared: PreparedAgentTurn,
     session: Arc<ChatSession>,
     pending: PendingConfirmations,
-    confirmation_timeout: Duration,
+    timings: impl Into<PromptTimings>,
 ) {
+    let timings = timings.into();
     let PreparedAgentTurn {
         mut agent,
         input,
@@ -175,7 +202,20 @@ pub(super) async fn run_turn(
         usage,
         model,
         recorder,
+        unattended,
     } = prepared;
+    let automate = matches!(unattended, Some((UnattendedMode::Automate, _)));
+    // WHY held for the whole turn: the merge gate and a worker's question
+    // are asked from the delegation, which reads the mode from here.
+    let conversation_id = agent
+        .conversation
+        .request_context
+        .conversation_id
+        .clone()
+        .unwrap_or_default();
+    let _running_mode = unattended
+        .as_ref()
+        .map(|(mode, registry)| registry.register(&conversation_id, *mode));
     let (event_tx, mut event_rx) = mpsc::channel(CHAT_STREAM_CHANNEL_CAPACITY);
     // Publish the channel before the turn starts: a delegation tool built for
     // this turn reads the sink the moment its call runs.
@@ -208,6 +248,18 @@ pub(super) async fn run_turn(
                 if let (ChatAgentEvent::ConfirmRequest { id, name, .. }, Some(response)) =
                     (&wire, response)
                 {
+                    // WHY answered here in `automate`: nobody is expected
+                    // to answer, and the turn only has the tools its profile
+                    // grants, so allowing the call never widens them. The
+                    // gate and worker questions are decided where they are
+                    // asked (`ChatApprovals`), and never reach this point.
+                    if automate && name != GATE_CONFIRMATION && name != ASK_HUMAN_TOOL {
+                        session.announce_decision(automated_decision(name)).await;
+                        if response.send(ConfirmationAction::AllowOnce).is_err() {
+                            warn!(turn = %session.id, tool = %name, "the turn stopped before automation answered");
+                        }
+                        continue;
+                    }
                     let key = (session.id.clone(), id.clone());
                     // WHY not the gate's question: the merge gate records
                     // its own decision, with the task it is about. Nor a
@@ -219,7 +271,7 @@ pub(super) async fn run_turn(
                         park_recorded(session.clone(), name.clone(), response)
                     };
                     pending.lock().await.insert(key.clone(), response);
-                    expire_confirmation(pending.clone(), key, confirmation_timeout);
+                    expire_confirmation(pending.clone(), key, session.attachments(), timings);
                 }
                 if !replay_marked
                     && matches!(wire, ChatAgentEvent::ToolCallMade { .. })
@@ -336,11 +388,29 @@ pub(super) async fn forget_session(pending: &PendingConfirmations, session_id: &
 ///
 /// Removing the entry drops its sender, which the core agent reads as a
 /// refusal. A confirmation answered first leaves nothing to remove.
-fn expire_confirmation(pending: PendingConfirmations, key: (String, String), after: Duration) {
+/// Deny a parked confirmation once nobody answered it in time: 300 s from
+/// a client attaching, or the unattended wait while none is.
+fn expire_confirmation(
+    pending: PendingConfirmations,
+    key: (String, String),
+    attached: tokio::sync::watch::Receiver<usize>,
+    timings: PromptTimings,
+) {
     tokio::spawn(async move {
-        tokio::time::sleep(after).await;
+        prompt_expiry(attached, timings).await;
         pending.lock().await.remove(&key);
     });
+}
+
+/// The record of a confirmation automation answered: allowed by policy.
+fn automated_decision(tool: &str) -> SecurityDecision {
+    SecurityDecision::new(
+        DecisionOutcome::Allowed,
+        DecisionPoint::Confirmation,
+        DecidedBy::Policy,
+        tool,
+        DecisionAction::AllowOnce,
+    )
 }
 
 /// Summarize a finished turn as the same result a bare completion returns.
@@ -1284,6 +1354,160 @@ mod tests {
                 DecisionAction::AllowOnce
             )
         );
+    }
+
+    /// A session for an agent turn of "conversation", announcing on `bus`.
+    fn announced_session(bus: &Arc<koteli_core::event::EventBus>) -> Arc<ChatSession> {
+        Arc::new(
+            ChatSession::new(
+                "session-1".into(),
+                ChatCompletionParams {
+                    profile_name: None,
+                    messages: Vec::new(),
+                    system_prompt: None,
+                    tools: Vec::new(),
+                    request_context: LlmRequestContext::default(),
+                },
+            )
+            .announcing(super::super::session::TurnAnnouncer {
+                events: crate::daemon::EventService::new(bus.clone()),
+                session: "conversation".into(),
+                turn_times: super::super::usage::ChatTurnTimes::default(),
+            }),
+        )
+    }
+
+    async fn parked_id(pending: &PendingConfirmations) -> String {
+        loop {
+            tokio::task::yield_now().await;
+            if let Some((_, id)) = pending.lock().await.keys().next().cloned() {
+                return id;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn in_automate_mode_a_confirmation_is_allowed_by_policy_unasked() {
+        let root = tempfile::tempdir().unwrap();
+        let bus = Arc::new(koteli_core::event::EventBus::new());
+        let session = announced_session(&bus);
+        let pending: PendingConfirmations = Arc::new(Mutex::new(HashMap::new()));
+        let prepared =
+            turn(&root, false).with_unattended(UnattendedMode::Automate, Unattended::default());
+
+        // Nobody attached, nobody answers: the turn still finishes.
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            run_turn(
+                prepared,
+                session.clone(),
+                pending.clone(),
+                CONFIRMATION_TIMEOUT,
+            ),
+        )
+        .await
+        .expect("automation never waits for a human");
+
+        assert!(root.path().join("notes.txt").exists(), "the call ran");
+        assert!(pending.lock().await.is_empty(), "nothing was parked");
+        let decisions = decisions(&bus).await;
+        assert_eq!(decisions.len(), 1, "{decisions:?}");
+        assert_eq!(
+            (decisions[0].outcome, decisions[0].by, decisions[0].action),
+            (
+                DecisionOutcome::Allowed,
+                DecidedBy::Policy,
+                DecisionAction::AllowOnce
+            )
+        );
+        assert_eq!(decisions[0].subject, "write_file");
+        // A client attaching now replays the whole turn.
+        let (output, mut deltas) = mpsc::channel(256);
+        session.attach(0, output).await.unwrap();
+        let mut replay = Vec::new();
+        while let Ok(delta) = deltas.try_recv() {
+            replay.push(delta);
+        }
+        assert!(!replay.is_empty());
+        assert!(
+            !replay.iter().any(|delta| matches!(
+                delta.event.as_deref(),
+                Some(ChatAgentEvent::ConfirmRequest { .. })
+            )),
+            "no client is shown a prompt nobody will answer"
+        );
+    }
+
+    #[tokio::test]
+    async fn in_wait_mode_a_prompt_with_no_client_outlasts_the_attached_timeout() {
+        let root = tempfile::tempdir().unwrap();
+        let bus = Arc::new(koteli_core::event::EventBus::new());
+        let session = announced_session(&bus);
+        let pending: PendingConfirmations = Arc::new(Mutex::new(HashMap::new()));
+        let prepared =
+            turn(&root, false).with_unattended(UnattendedMode::Wait, Unattended::default());
+        let timings = PromptTimings {
+            attached: Duration::from_millis(20),
+            unattended: Duration::from_secs(60),
+        };
+        let running = tokio::spawn({
+            let (session, pending) = (session.clone(), pending.clone());
+            async move { run_turn(prepared, session, pending, timings).await }
+        });
+        let id = parked_id(&pending).await;
+        assert_eq!(session.awaiting().as_deref(), Some("write_file"));
+
+        // Ten times the attached timeout later, the prompt still waits.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let answer = confirm(
+            &pending,
+            ChatAgentConfirmParams {
+                session_id: session.id.clone(),
+                confirmation_id: id,
+                action: ChatConfirmationAction::AllowOnce,
+            },
+        )
+        .await;
+        running.await.unwrap();
+
+        assert!(answer.delivered, "a late human still answers");
+        assert!(root.path().join("notes.txt").exists());
+        assert_eq!(session.awaiting(), None);
+    }
+
+    #[tokio::test]
+    async fn in_wait_mode_an_attached_client_has_the_attached_timeout() {
+        let root = tempfile::tempdir().unwrap();
+        let bus = Arc::new(koteli_core::event::EventBus::new());
+        let session = announced_session(&bus);
+        let (output, mut deltas) = mpsc::channel(64);
+        let client = tokio::spawn({
+            let session = session.clone();
+            async move { session.attach(0, output).await }
+        });
+        let drain = tokio::spawn(async move { while deltas.recv().await.is_some() {} });
+        let prepared =
+            turn(&root, false).with_unattended(UnattendedMode::Wait, Unattended::default());
+        let timings = PromptTimings {
+            attached: Duration::from_millis(50),
+            unattended: Duration::from_secs(60),
+        };
+
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            run_turn(prepared, session.clone(), Arc::default(), timings),
+        )
+        .await
+        .expect("denied 50 ms after the prompt, with a client attached");
+
+        assert!(
+            !root.path().join("notes.txt").exists(),
+            "the call was denied"
+        );
+        let decisions = decisions(&bus).await;
+        assert_eq!(decisions[0].by, DecidedBy::Unanswered);
+        client.await.unwrap().unwrap();
+        drain.await.unwrap();
     }
 
     #[test]

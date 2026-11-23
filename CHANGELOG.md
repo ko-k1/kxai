@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **Unattended mode for conversations**: a new `[conversations]` section in `koteli.toml`. In
+  `wait` mode (the default) a prompt raised while no client is attached waits up to
+  `unattended_wait` seconds (default 86400, 24 h) instead of being denied after 300 s; a client that
+  attaches then has 300 s to answer. In `automate` mode prompts are answered at once by policy: a
+  tool confirmation is allowed (the turn only has its profile's tools), the merge gate follows
+  `automate_merge` (`refuse` by default, or `merge`), and a worker's question is told no human is
+  available; each answer is recorded as decided by `policy`. `conversation.list` reports the
+  prompt a running turn waits on as `awaiting`.
 - **The daemon keeps every conversation, and a turn sends only what is new**: `kotelid` stores
   each conversation of its project in `~/.koteli/runtime/<project>/conversations/<id>.json`
   (`schema_version: 1`, readable by the user alone) and keeps it across restarts. New methods

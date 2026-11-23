@@ -86,6 +86,7 @@ mod tests {
             retry_available: true,
             unattended: None,
             size_bytes: 0,
+            awaiting: None,
         }
     }
 

@@ -28,6 +28,9 @@ use koteli_shared::task::Task;
 use tracing::info;
 
 use super::ProgressSink;
+use crate::daemon::chat::unattended::{
+    AUTOMATED_QUESTION_REPLY, AUTOMATION_APPROVER, AutomateMerge, Unattended,
+};
 
 /// The confirmation's tool name, which clients show beside its details.
 pub(crate) const GATE_CONFIRMATION: &str = "merge_unverified";
@@ -42,6 +45,8 @@ pub struct ChatApprovals {
     events: Option<Arc<EventBus>>,
     /// How long a worker's question waits for a reply, queueing included.
     question_limit: Duration,
+    /// Which conversations answer their prompts by policy (ADR-0015).
+    unattended: Unattended,
 }
 
 impl Default for ChatApprovals {
@@ -50,6 +55,7 @@ impl Default for ChatApprovals {
             askers: Arc::default(),
             events: None,
             question_limit: QUESTION_LIMIT,
+            unattended: Unattended::default(),
         }
     }
 }
@@ -83,6 +89,20 @@ impl ChatApprovals {
     /// Wait at most `limit` for a reply to a worker's question.
     pub fn with_question_limit(mut self, limit: Duration) -> Self {
         self.question_limit = limit;
+        self
+    }
+
+    /// Read each conversation's unattended mode from `unattended`.
+    ///
+    /// A worker's question then waits as long as its prompt can: the
+    /// unattended wait, plus a client's 300 s if one attaches at its end.
+    pub fn with_unattended(mut self, unattended: Unattended) -> Self {
+        self.question_limit = unattended
+            .settings()
+            .unattended_wait
+            .max(QUESTION_LIMIT)
+            .saturating_add(QUESTION_LIMIT);
+        self.unattended = unattended;
         self
     }
 
@@ -145,6 +165,23 @@ impl ChatApprovals {
             };
             return (refused, DecidedBy::Policy, None);
         };
+        // WHY decided here, unasked: in `automate` nobody is expected to
+        // answer, and `[conversations] automate_merge` is the human's
+        // standing answer.
+        if self.unattended.automates(&asker.session) {
+            let decision = match self.unattended.settings().automate_merge {
+                AutomateMerge::Merge => GateDecision::Approved {
+                    by: AUTOMATION_APPROVER.into(),
+                },
+                AutomateMerge::Refuse => GateDecision::Refused {
+                    reason: "unattended automation refuses merges \
+                             ([conversations] automate_merge = \"refuse\")"
+                        .into(),
+                },
+            };
+            info!(task = %task.id, ?decision, "unattended automation decided a merge");
+            return (decision, DecidedBy::Policy, Some(asker.session));
+        }
         info!(task = %task.id, state = %verification.state, "asking the delegating chat to approve a merge");
         let id = format!("{GATE_CONFIRMATION}-{}", task.id);
         let (decision, by) = match asker
@@ -228,6 +265,9 @@ impl HumanAsker for ChatApprovals {
         let Some(asker) = self.asker(task) else {
             return HumanReply::Unanswered;
         };
+        if self.unattended.automates(&asker.session) {
+            return HumanReply::Answered(AUTOMATED_QUESTION_REPLY.into());
+        }
         let id = format!("{ASK_HUMAN_TOOL}-{}-{}", task.id, question_number());
         let details = format!("A worker on coding task {} asks: {question}", task.id);
         // WHY the limit around the queue too: a sibling's question or the
@@ -680,6 +720,93 @@ mod tests {
         assert!(started.elapsed() >= Duration::from_millis(50));
         // WHY held: the prompt is still open, as for a human who looked away.
         assert!(receiver.try_recv().is_ok(), "the question was asked");
+    }
+
+    /// The table of what `automate` decides, unasked: the merge by
+    /// `automate_merge`, recorded as `policy`; a worker's question by the
+    /// fixed reply. A `wait` conversation is still asked.
+    #[tokio::test]
+    async fn in_automate_mode_the_gate_and_questions_are_decided_unasked() {
+        use crate::daemon::chat::unattended::{
+            AUTOMATED_QUESTION_REPLY, AutomateMerge, ConversationSettings, Unattended,
+        };
+        use koteli_protocol::UnattendedMode;
+
+        for merge in [AutomateMerge::Merge, AutomateMerge::Refuse] {
+            let bus = Arc::new(EventBus::new());
+            let unattended = Unattended::new(ConversationSettings {
+                automate_merge: merge,
+                ..ConversationSettings::default()
+            });
+            let approvals = ChatApprovals::default()
+                .with_events(bus.clone())
+                .with_unattended(unattended.clone());
+            let _automated = unattended.register("session-1", UnattendedMode::Automate);
+            let (turn, mut receiver) = listening().await;
+            let task = high_risk();
+            let _registered = approvals.register(task.id, "session-1", turn);
+
+            // WHY bounded: asking a human here would wait for an answer that
+            // never comes; failing fast says so.
+            let unasked = Duration::from_secs(5);
+            let decision =
+                tokio::time::timeout(unasked, approvals.decide(&task, &partial(), &[], &RISKY))
+                    .await
+                    .expect("the gate decides without asking");
+            let reply = tokio::time::timeout(unasked, HumanAsker::ask(&approvals, &task, "which?"))
+                .await
+                .expect("the question is answered without asking");
+
+            assert!(receiver.try_recv().is_err(), "{merge:?}: nobody was asked");
+            assert_eq!(reply, HumanReply::Answered(AUTOMATED_QUESTION_REPLY.into()));
+            match merge {
+                AutomateMerge::Merge => assert!(
+                    matches!(&decision, GateDecision::Approved { by } if by == AUTOMATION_APPROVER),
+                    "{decision:?}"
+                ),
+                AutomateMerge::Refuse => assert!(
+                    matches!(&decision, GateDecision::Refused { reason } if reason.contains("automate_merge")),
+                    "{decision:?}"
+                ),
+            }
+            let recorded: Vec<_> = bus
+                .events_for_task(task.id)
+                .await
+                .into_iter()
+                .filter_map(|record| match record.event {
+                    koteli_shared::event::Event::SecurityDecision(decision) => Some(decision),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(recorded.len(), 1, "{recorded:?}");
+            assert_eq!(recorded[0].by, DecidedBy::Policy);
+            assert_eq!(recorded[0].session.as_deref(), Some("session-1"));
+        }
+
+        // A conversation in `wait` mode is asked as before.
+        let unattended = Unattended::default();
+        let approvals = ChatApprovals::default().with_unattended(unattended.clone());
+        let _waiting = unattended.register("session-1", UnattendedMode::Wait);
+        let (turn, mut receiver) = listening().await;
+        let task = high_risk();
+        let _registered = approvals.register(task.id, "session-1", turn);
+        let verification = partial();
+        let (_, (_, details)) = tokio::join!(
+            approvals.decide(&task, &verification, &[], &RISKY),
+            answer(&mut receiver, Some(ConfirmationAction::Deny))
+        );
+        assert!(!details.is_empty(), "the human was asked");
+    }
+
+    #[test]
+    fn a_worker_question_waits_as_long_as_its_prompt_can() {
+        use crate::daemon::chat::unattended::{ConversationSettings, Unattended};
+        let approvals =
+            ChatApprovals::default().with_unattended(Unattended::new(ConversationSettings {
+                unattended_wait: Duration::from_secs(3_600),
+                ..ConversationSettings::default()
+            }));
+        assert_eq!(approvals.question_limit, Duration::from_secs(3_600 + 300));
     }
 
     #[tokio::test]

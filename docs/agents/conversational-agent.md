@@ -61,11 +61,23 @@ their own copy; the TUI reads the stored conversation to catch up after a quit
 (S3a), and clients move to `conversation.send` in S4 and S5. Nothing is
 evicted; a client deletes a conversation.
 
-Future, accepted in ADR-0015 (I-045 S3b to S6): several clients (TUI,
+Each conversation has an unattended mode (I-045 S3b), chosen with
+`conversation.create` or `conversation.send` and kept in its record, else
+`[conversations] unattended`
+([configuration](../architecture/configuration.md)). In `wait` (the default)
+a prompt waits up to `unattended_wait` (24 h by default) while no client is
+attached to the turn, and 300 s from when a client attaches; past that it is
+denied as unanswered, as before. `conversation.list` names the prompt a
+running turn waits on (`awaiting`). In `automate` no prompt is shown: a tool
+confirmation is allowed (the turn has only the tools its profile grants), the
+merge gate follows `automate_merge`, and a worker's question is told no human
+is available; each answer is recorded as decided by `policy`, and the
+transcript keeps the call and its result.
+
+Future, accepted in ADR-0015 (I-045 S4 to S6): several clients (TUI,
 `koteli-cli`, GUI) share one conversation, every prompt arrives in one typed
-shape each client can answer, in text where it accepts text, and an
-unattended mode decides whether a prompt nobody can answer waits (default
-24 h) or is answered by policy.
+shape each client can answer, in text where it accepts text, and an automated
+answer is published to clients as `PromptResolved`.
 
 ## Choosing the model and thinking level
 

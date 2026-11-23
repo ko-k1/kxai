@@ -175,6 +175,14 @@ fn a_conversation_list_keeps_its_field_names() {
     assert!(summary.retry_available);
     assert!(summary.unattended.is_none());
     assert_eq!(summary.size_bytes, 2048);
+    // An older daemon sends no `awaiting`: nothing waits.
+    assert!(summary.awaiting.is_none());
+    let waiting = &listed.conversations[1];
+    assert_eq!(waiting.awaiting.as_deref(), Some("write_file"));
+    assert_eq!(
+        waiting.unattended,
+        Some(koteli_protocol::UnattendedMode::Wait)
+    );
     assert_eq!(listed.unreadable[0].conversation_id, "c-future");
     // Re-encoding keeps every spelling the fixture pins.
     let again = serde_json::to_value(&listed).unwrap();

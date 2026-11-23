@@ -85,3 +85,11 @@ session." Ordering: "Separate Initiatives", after I-044.
   `model/chat/stored.rs`). The TUI still sends `history` (import) each turn
   because its compaction rewrites history locally; moving it to
   `conversation.send` waits for compaction in the daemon (S4).
+- 2026-11-23 — S3b (T-199) done: `chat/unattended.rs` holds the settings and
+  each running turn's mode; the turn loop answers tool confirmations in
+  `automate` and expires prompts by the attachment count
+  (`ChatSession::attachments`); `ChatApprovals` decides the gate and worker
+  questions in `automate`. An expired prompt still tells the model "blocked
+  by user" (pre-existing wording). Next: S4 (several clients render one
+  stream; the TUI moves to `conversation.send` once compaction is daemon
+  side).

@@ -109,6 +109,7 @@ impl ConversationRecord {
             last_outcome: self.last_outcome,
             retry_available: self.retry_available(),
             unattended: self.unattended,
+            awaiting: None,
             size_bytes,
         }
     }

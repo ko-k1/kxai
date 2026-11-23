@@ -59,6 +59,10 @@ pub struct ConversationSummary {
     /// The stored record's size on disk.
     #[serde(default)]
     pub size_bytes: u64,
+    /// The prompt the running turn waits on a human for (a tool name,
+    /// `merge_unverified`, or `ask_human`); absent when nothing waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub awaiting: Option<String>,
 }
 
 /// `conversation.list` result, most recently updated first.

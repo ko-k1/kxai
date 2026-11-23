@@ -6,11 +6,13 @@ mod conversation_api;
 mod conversations;
 mod instructions;
 mod session;
+mod unattended;
 mod usage;
 
 pub use coding_task::{ChatApprovals, CodingTaskPipeline};
 pub use conversations::ConversationError;
 pub use session::ChatSessionError;
+pub use unattended::{AutomateMerge, ConversationSettings, Unattended};
 pub use usage::{ChatUsage, DURATION_BUCKETS_MS, DurationHistogram};
 
 use std::collections::{HashMap, HashSet};
@@ -227,6 +229,8 @@ pub struct ChatService {
     pins: Option<Arc<koteli_core::snapshot_pins::PinRegistry>>,
     /// The project's conversations (ADR-0015).
     conversations: conversations::ConversationStore,
+    /// What a prompt does while no client can answer it (ADR-0015).
+    unattended: Unattended,
 }
 
 /// Where a starting turn's conversation comes from.
@@ -286,7 +290,15 @@ impl ChatService {
             turn_times: usage::ChatTurnTimes::default(),
             pins: None,
             conversations,
+            unattended: Unattended::default(),
         }
+    }
+
+    /// Run turns' prompts by `unattended`'s settings, and publish each
+    /// running turn's mode there for the coding-task approvals.
+    pub fn with_unattended(mut self, unattended: Unattended) -> Self {
+        self.unattended = unattended;
+        self
     }
 
     /// Commit each turn through `pins`, so running task workers keep
@@ -676,8 +688,10 @@ impl ChatService {
             }
             // INVARIANT: recorded under the same lock, so the stored
             // conversation says `running` exactly while a turn is bound.
-            let recorder = self.begin_recording(&params, source).await?;
-            prepared = prepared.with_recorder(recorder);
+            let (recorder, chosen) = self.begin_recording(&params, source).await?;
+            prepared = prepared
+                .with_recorder(recorder)
+                .with_unattended(self.unattended.effective(chosen), self.unattended.clone());
             self.sessions.lock().await.insert(
                 session.id.clone(),
                 SessionEntry {
@@ -720,14 +734,12 @@ impl ChatService {
         let session_id = session.id.clone();
         let pending = self.pending_confirmations.clone();
         let session_for_task = session.clone();
+        let timings = unattended::PromptTimings {
+            attached: agent::CONFIRMATION_TIMEOUT,
+            unattended: self.unattended.settings().unattended_wait,
+        };
         let handle = tokio::spawn(async move {
-            agent::run_turn(
-                prepared,
-                session_for_task,
-                pending,
-                agent::CONFIRMATION_TIMEOUT,
-            )
-            .await
+            agent::run_turn(prepared, session_for_task, pending, timings).await
         });
         session.store_task(handle).await;
 
