@@ -502,7 +502,7 @@ impl App {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match item {
-            TranscriptItem::User { text } => div()
+            TranscriptItem::User { text, from } => div()
                 .flex()
                 .flex_row()
                 .justify_end()
@@ -514,7 +514,7 @@ impl App {
                         .rounded(px(12.))
                         .bg(theme::BG_USER)
                         .line_height(px(22.))
-                        .child(text.clone()),
+                        .child(koteli_gui::model::user_bubble_text(text, from.as_deref())),
                 )
                 .into_any_element(),
             TranscriptItem::Assistant { text } => {

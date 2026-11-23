@@ -3,6 +3,12 @@
 ## [Unreleased]
 
 ### Added
+- **The GUI opens the daemon's conversations**: on connecting, `koteli-gui` lists the conversations
+  the daemon keeps (the TUI's and `koteli-cli`'s included) beside its own threads, marked when a
+  prompt awaits; opening one shows its history, tool calls included, and follows a turn that is
+  running. A conversation the daemon keeps sends each turn with only its new message. A turn another
+  client starts on an open thread is followed and shown with who sent it, and an approval card
+  another client settles closes saying who answered.
 - **`koteli-cli chat --resume <id>` and `koteli-cli conversation list`**: resume a conversation the
   running daemon keeps (the TUI's included) from the terminal. It shows the conversation's last
   messages, sends each turn with only its new message, and shows what other clients do on it while

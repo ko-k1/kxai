@@ -501,7 +501,17 @@ coding agent: a thread sidebar, a transcript, and a composer.
   become the next turn's history; a failed turn the daemon marks safe offers
   Retry. Stop (`Esc`) cancels with `chat_session.cancel`. Turns keep running in
   background threads; the sidebar marks running, approval-needed, and failed
-  threads. Threads live in memory only and are lost when the window closes.
+  threads. On connecting it also lists the daemon's stored conversations
+  (`conversation.list`, again on refresh), marked approval-needed while a
+  prompt awaits; opening one reads it (`conversation.get`) into the thread,
+  tool calls as settled cards, and follows its turn if one is running. A
+  thread the daemon keeps sends each turn with `conversation.send` and only
+  its new message; a new thread's first turn imports as before. The GUI
+  attaches asking for `user_message` and `prompt_resolved`: a turn another
+  client starts on an open thread (announced by `ChatTurnStarted` on the
+  event stream) is followed, its prompt shown as `client-3 · …`, and an
+  approval card someone else settles closes as `Allowed once by client-3`.
+  Threads made here and not yet sent live in memory only.
 - **Input.** Fields are focusable, IME-aware GPUI text inputs: `Enter` sends,
   `Shift+Enter` adds a line, `Tab` moves between form fields (or completes the
   highlighted slash command), and clipboard and selection keys use the platform

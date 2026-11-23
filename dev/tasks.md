@@ -28,6 +28,11 @@ None.
 
 ### I-045 Daemon-owned sessions every client can share (in progress)
 
+#### T-203: I-045 S4d — the GUI opens the daemon's conversations
+- **Status**: ✅ done | **Priority**: medium | **Area**: gui, docs
+- **Desc**: on connecting (and on refresh) the GUI lists the daemon's conversations as threads that load when opened (`conversation.get`: text, tool calls as settled cards; a running turn followed), marked approval-needed while a prompt awaits; a thread the daemon keeps sends with `conversation.send`, a new thread's first turn imports and later turns send; the follower asks for `user_message` and `prompt_resolved`; a `ChatTurnStarted` on the event stream for an idle open thread is followed, another client's prompt shown with its label, and an approval card settled elsewhere closes with who answered.
+- **Acceptance passed in part** (2026-11-23): reducer tests seen failing against deliberate breaks (no events asked, never sending, no following, another client's message dropped, resolutions ignored, opening without loading): listing and opening a conversation, sending only what is new, import-then-send on a daemon that keeps conversations and import-only on an older one, following another client's turn once, the own turn's message not repeated, the settled-card table, a conversation opened mid-turn following it, the bubble label; the fake daemon refuses an attach that does not ask for the shared events. **UNVERIFIED on screen**: GPUI could not create a window on Xvfb (`PlatformNotSupported`), and the user's own display was not used without asking. The gateway calls reuse client methods `koteli-cli` exercised live in S4c. Docs, `CHANGELOG.md`; gate passes.
+
 #### T-202: I-045 S4c — `koteli-cli` resumes a shared conversation
 - **Status**: ✅ done | **Priority**: medium | **Area**: cli, client, docs
 - **Desc**: `koteli-cli chat --resume <id>` runs the REPL against the running daemon's stored conversation: shows its title and last six messages, sends each turn with `conversation.send`, attaches asking for `user_message` and `prompt_resolved`, and while idle shows a turn another client sends (running or just finished) and prompts settled elsewhere; `koteli-cli conversation list` (text, or JSON one per line). Stdin is read by a detached thread so `/exit` never waits on a blocked read. `chat` without `--resume` is unchanged.

@@ -110,3 +110,8 @@ session." Ordering: "Separate Initiatives", after I-044.
   detached thread (`forward_stdin`) because tokio's blocking stdin would
   hold runtime shutdown; it follows unseen turns even when finished (a
   quick turn ends between one-second checks). Next: S4d (the GUI).
+- 2026-11-23 — S4d (T-203) done but unseen on screen: GPUI needs GPU
+  presentation and fails on Xvfb; a visual check needs the user's display.
+  The GUI follows other clients' turns from the event stream's
+  `ChatTurnStarted`, not by polling. Next: S5 (typed prompt event; text
+  answers to worker questions in the GUI and `koteli-cli ask --interactive`).

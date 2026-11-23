@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use koteli_graph::{AgentGraph, GraphScope};
 use koteli_protocol::{
     AgentProfileEntry, ChatAgentEvent, ChatAgentStartParams, ChatConfirmationAction,
-    ChatFailedTurn, ChatMessage, DaemonEndpoint, EventFrame, GraphNodeDetail, GraphSnapshotResult,
-    TaskPlan, TaskSummary,
+    ChatFailedTurn, ChatMessage, ChatRole, DaemonEndpoint, EventFrame, GraphNodeDetail,
+    GraphSnapshotResult, TaskPlan, TaskSummary,
 };
 use koteli_shared::context::ContextManifest;
 use koteli_shared::event::{AgentControlMode, Event};
@@ -222,6 +222,8 @@ pub enum NoticeTone {
 pub enum TranscriptItem {
     User {
         text: String,
+        /// The client that sent it, when another client did (ADR-0015).
+        from: Option<String>,
     },
     Assistant {
         text: String,
@@ -283,6 +285,17 @@ pub struct Thread {
     history: Vec<ChatMessage>,
     failed_turn: Option<ChatFailedTurn>,
     previous_manifest: Option<ContextManifest>,
+    /// The daemon keeps this conversation, so a turn sends only its new
+    /// message (ADR-0015).
+    stored: bool,
+    /// Its transcript is here; a conversation listed from the daemon loads
+    /// when it is opened.
+    pub loaded: bool,
+    /// The prompt it waits on, as the daemon's list last said.
+    pub awaiting: Option<String>,
+    /// The turn running here is another client's, so its opening message
+    /// is shown with who sent it.
+    following_other: bool,
 }
 
 impl Thread {
@@ -298,6 +311,38 @@ impl Thread {
             history: Vec::new(),
             failed_turn: None,
             previous_manifest: None,
+            stored: false,
+            loaded: true,
+            awaiting: None,
+            following_other: false,
+        }
+    }
+
+    /// A conversation the daemon lists, loaded when opened.
+    fn listed(summary: &koteli_protocol::ConversationSummary) -> Self {
+        let title = summary.title.as_deref().unwrap_or("Untitled conversation");
+        Self {
+            stored: true,
+            loaded: false,
+            awaiting: summary.awaiting.clone(),
+            ..Self::new(summary.conversation_id.clone(), title, None)
+        }
+    }
+
+    /// Show a stored conversation: its text, and its tool calls as settled
+    /// cards with their results.
+    fn load(&mut self, stored: koteli_protocol::ConversationGetResult) {
+        self.items = transcript_items(&stored.messages);
+        self.history = stored.messages;
+        self.failed_turn = stored
+            .failed_turn
+            .filter(|_| stored.summary.retry_available);
+        self.previous_manifest = None;
+        self.stored = true;
+        self.loaded = true;
+        self.awaiting = stored.summary.awaiting;
+        if let Some(title) = stored.summary.title {
+            self.title = thread_title(&title);
         }
     }
 
@@ -324,7 +369,7 @@ impl Thread {
                 }
             )
         });
-        if awaiting {
+        if awaiting || self.awaiting.is_some() {
             ThreadStatus::NeedsApproval
         } else if self.is_busy() {
             ThreadStatus::Running
@@ -367,6 +412,24 @@ impl Thread {
                 system_prompt: None,
                 allow_destructive: false,
                 interactive_input: false,
+            }),
+        }
+    }
+
+    /// The effect that runs a turn of `messages`: only the new messages for
+    /// a conversation the daemon keeps, the whole history otherwise.
+    fn turn_effect(&self, messages: Vec<ChatMessage>) -> Effect {
+        if !self.stored {
+            return self.start_params(messages, None);
+        }
+        Effect::SendToConversation {
+            thread_id: self.id.clone(),
+            params: Box::new(koteli_protocol::ConversationSendParams {
+                conversation_id: self.id.clone(),
+                root: ".".into(),
+                messages,
+                profile: self.profile.clone(),
+                ..koteli_protocol::ConversationSendParams::default()
             }),
         }
     }
@@ -507,9 +570,46 @@ impl Thread {
                 self.failed_turn = failed_turn;
             }
             ChatAgentEvent::Done => {}
-            // WHY ignored: the GUI does not ask for these when it attaches,
-            // so a daemon never sends them; rendering them comes with I-045 S4d.
-            ChatAgentEvent::UserMessage { .. } | ChatAgentEvent::PromptResolved { .. } => {}
+            // WHY only another client's: this window showed its own prompt
+            // when it sent it.
+            ChatAgentEvent::UserMessage {
+                messages,
+                by_client,
+            } => {
+                if self.following_other {
+                    let text = messages
+                        .iter()
+                        .map(|message| message.content.trim())
+                        .filter(|text| !text.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    self.items.push(TranscriptItem::User {
+                        text,
+                        from: Some(by_client),
+                    });
+                }
+            }
+            ChatAgentEvent::PromptResolved {
+                id,
+                answer,
+                by_client,
+                ..
+            } => {
+                // WHY only an open one: this window's own answer already
+                // settled its card.
+                if let Some(state) = self.confirm_mut(&id)
+                    && matches!(state, ConfirmState::Pending | ConfirmState::Sending(_))
+                {
+                    *state = match answer {
+                        Some(answer) => ConfirmState::Answered(format!(
+                            "{} by {}",
+                            confirmation_label(&answer),
+                            by_client.as_deref().unwrap_or("another client")
+                        )),
+                        None => ConfirmState::Expired,
+                    };
+                }
+            }
             ChatAgentEvent::Error(failure) => {
                 self.push_notice(NoticeTone::Error, failure.error.to_string());
             }
@@ -533,6 +633,7 @@ impl Thread {
     /// Settle everything a finished turn can no longer complete.
     fn finish_turn(&mut self, result: Result<(), String>) {
         self.turn = TurnPhase::Idle;
+        self.following_other = false;
         for item in &mut self.items {
             match item {
                 TranscriptItem::Tool { state, .. } if *state == ToolState::Running => {
@@ -664,6 +765,13 @@ pub enum Action {
     /// Steer the agent whose pane is open.
     Steer(SteerRequest),
     SteerFinished(Result<(), String>),
+    /// The daemon's conversations, newest first (ADR-0015).
+    ConversationsLoaded(Result<koteli_protocol::ConversationListResult, String>),
+    /// One stored conversation, read for the thread that opened it.
+    ConversationLoaded {
+        thread_id: ThreadId,
+        result: Result<Box<koteli_protocol::ConversationGetResult>, String>,
+    },
 }
 
 /// What the agent pane asks of its worker; the reducer checks it against
@@ -718,6 +826,23 @@ pub enum Effect {
     },
     /// Fill in an agent's pane with what it did before the graph snapshot.
     LoadAgentHistory(AgentId),
+    /// List the daemon's conversations.
+    LoadConversations,
+    /// Read one stored conversation into its thread.
+    LoadConversation(ThreadId),
+    /// Run a turn on a stored conversation with only its new messages.
+    SendToConversation {
+        thread_id: ThreadId,
+        params: Box<koteli_protocol::ConversationSendParams>,
+    },
+    /// Show a turn another client runs on the thread's conversation.
+    FollowTurn {
+        thread_id: ThreadId,
+        session_id: String,
+    },
+    /// Follow the conversation's newest turn, which was running when it
+    /// was read.
+    FollowLatest(ThreadId),
 }
 
 /// Where the task list's refresh stands.
@@ -764,6 +889,8 @@ pub struct GuiModel {
     pub graph_selected: Option<String>,
     pub graph_sent: Option<SentSteer>,
     task_refresh: TaskRefresh,
+    /// The daemon keeps conversations (it answered `conversation.list`).
+    conversations_supported: bool,
 }
 
 impl GuiModel {
@@ -790,6 +917,7 @@ impl GuiModel {
             graph_selected: None,
             graph_sent: None,
             task_refresh: TaskRefresh::Idle,
+            conversations_supported: false,
         }
     }
 
@@ -940,6 +1068,31 @@ impl GuiModel {
         self.threads
             .iter_mut()
             .find(|thread| thread.id == thread_id)
+    }
+
+    /// Follow a turn the bus says started on an open thread, when it is not
+    /// this window's own (another client sent it, ADR-0015).
+    ///
+    /// WHY only an idle, loaded thread: this window's own turn is busy from
+    /// the moment it is sent, so the announcement of it changes nothing.
+    fn follow_started_turn(&mut self, event: &Event) -> Vec<Effect> {
+        let Event::ChatTurnStarted { session, turn_id } = event else {
+            return Vec::new();
+        };
+        let Some(thread) = self.thread_mut(session) else {
+            return Vec::new();
+        };
+        if thread.is_busy() || !thread.loaded {
+            return Vec::new();
+        }
+        thread.turn = TurnPhase::Running {
+            session_id: turn_id.clone(),
+        };
+        thread.following_other = true;
+        vec![Effect::FollowTurn {
+            thread_id: thread.id.clone(),
+            session_id: turn_id.clone(),
+        }]
     }
 
     fn current_thread_mut(&mut self) -> Option<&mut Thread> {
@@ -1124,6 +1277,48 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
                 }
             }
             model.showing_manual_dialog = false;
+            vec![Effect::LoadConversations]
+        }
+        Action::ConversationsLoaded(Ok(listed)) => {
+            model.conversations_supported = true;
+            for summary in &listed.conversations {
+                match model.thread_mut(&summary.conversation_id) {
+                    Some(thread) => {
+                        thread.stored = true;
+                        thread.awaiting = summary.awaiting.clone();
+                    }
+                    // WHY after this window's own threads: the daemon lists
+                    // newest first, and threads made here are newer still.
+                    None => model.threads.push(Thread::listed(summary)),
+                }
+            }
+            Vec::new()
+        }
+        // WHY quiet: an older daemon keeps no conversations; threads work as
+        // before without them.
+        Action::ConversationsLoaded(Err(_)) => {
+            model.conversations_supported = false;
+            Vec::new()
+        }
+        Action::ConversationLoaded { thread_id, result } => {
+            let Some(thread) = model.thread_mut(&thread_id) else {
+                return Vec::new();
+            };
+            match result {
+                Ok(stored) => {
+                    let running = stored.summary.last_outcome
+                        == Some(koteli_protocol::ConversationOutcome::Running);
+                    thread.load(*stored);
+                    if running && !thread.is_busy() {
+                        thread.turn = TurnPhase::Starting;
+                        thread.following_other = true;
+                        return vec![Effect::FollowLatest(thread_id)];
+                    }
+                }
+                Err(error) => {
+                    thread.push_notice(NoticeTone::Error, format!("Could not open it: {error}"));
+                }
+            }
             Vec::new()
         }
         Action::ConnectionFailed(error) | Action::EventStreamClosed(error) => {
@@ -1142,14 +1337,17 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::EventReceived(frame) => {
-            let effects = model.apply_graph_event(&frame.event.event, frame.cursor);
+            let mut effects = model.apply_graph_event(&frame.event.event, frame.cursor);
+            effects.extend(model.follow_started_turn(&frame.event.event));
             model.apply_event(frame);
             effects
         }
         Action::RequestRefresh => {
             if model.is_connected() {
                 model.operation_error = None;
-                model.refresh_tasks()
+                let mut effects = model.refresh_tasks();
+                effects.push(Effect::LoadConversations);
+                effects
             } else {
                 model.operation_error = Some("Cannot refresh tasks while disconnected.".into());
                 Vec::new()
@@ -1217,6 +1415,13 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             }
             model.nav = nav;
             model.operation_error = None;
+            // A conversation listed from the daemon loads when opened.
+            if let Nav::Chat(Some(id)) = &model.nav
+                && model.thread(id).is_some_and(|thread| !thread.loaded)
+                && model.is_connected()
+            {
+                return vec![Effect::LoadConversation(id.clone())];
+            }
             Vec::new()
         }
         Action::OpenManualDialog => {
@@ -1302,7 +1507,13 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::AgentEvent { thread_id, event } => {
+            let supported = model.conversations_supported;
             if let Some(thread) = model.thread_mut(&thread_id) {
+                // WHY: a turn's end stores the conversation in a daemon that
+                // keeps them, so the next turn sends only what is new.
+                if supported && matches!(*event, ChatAgentEvent::Transcript { .. }) {
+                    thread.stored = true;
+                }
                 thread.apply_agent_event(*event);
             }
             Vec::new()
@@ -1610,12 +1821,70 @@ fn send_prompt(model: &mut GuiModel, text: String, new_thread_id: ThreadId) -> V
     let Some(thread) = model.thread_mut(&thread_id) else {
         return Vec::new();
     };
-    thread
-        .items
-        .push(TranscriptItem::User { text: text.clone() });
+    thread.items.push(TranscriptItem::User {
+        text: text.clone(),
+        from: None,
+    });
     thread.failed_turn = None;
     thread.turn = TurnPhase::Starting;
-    vec![thread.start_params(vec![ChatMessage::user(text)], None)]
+    vec![thread.turn_effect(vec![ChatMessage::user(text)])]
+}
+
+/// The transcript of stored `messages`: text as it was said, and each tool
+/// call as a settled card holding its result.
+///
+/// WHY settled: the calls ran before this window opened the conversation; a
+/// result that starts `error: ` (how the agent records a failure) failed.
+fn transcript_items(messages: &[ChatMessage]) -> Vec<TranscriptItem> {
+    let mut items = Vec::new();
+    for message in messages {
+        match message.role {
+            ChatRole::User => {
+                let text = message.content.trim();
+                if !text.is_empty() {
+                    items.push(TranscriptItem::User {
+                        text: text.to_owned(),
+                        from: None,
+                    });
+                }
+            }
+            ChatRole::Assistant => {
+                let text = message.content.trim();
+                if !text.is_empty() {
+                    items.push(TranscriptItem::Assistant {
+                        text: text.to_owned(),
+                    });
+                }
+                for call in &message.tool_calls {
+                    items.push(TranscriptItem::Tool {
+                        id: call.id.clone(),
+                        name: call.name.clone(),
+                        summary: tool_summary(&call.args),
+                        state: ToolState::Succeeded,
+                        output: String::new(),
+                        progress: Vec::new(),
+                        expanded: false,
+                    });
+                }
+            }
+            ChatRole::Tool => {
+                let Some(call_id) = message.tool_call_id.as_deref() else {
+                    continue;
+                };
+                let card = items
+                    .iter_mut()
+                    .rev()
+                    .find(|item| matches!(item, TranscriptItem::Tool { id, .. } if id == call_id));
+                if let Some(TranscriptItem::Tool { state, output, .. }) = card {
+                    if message.content.starts_with("error: ") {
+                        *state = ToolState::Failed;
+                    }
+                    *output = bounded(&message.content, TOOL_OUTPUT_CAPACITY);
+                }
+            }
+        }
+    }
+    items
 }
 
 fn run_command(model: &mut GuiModel, input: &str) -> Vec<Effect> {
@@ -1766,6 +2035,15 @@ fn stop_command(model: &mut GuiModel) -> Vec<Effect> {
 }
 
 /// The label an answered confirmation shows.
+/// A user message's bubble text: who sent it first, when another client
+/// did (ADR-0015).
+pub fn user_bubble_text(text: &str, from: Option<&str>) -> String {
+    match from {
+        Some(client) => format!("{client} · {text}"),
+        None => text.to_owned(),
+    }
+}
+
 pub fn confirmation_label(action: &ChatConfirmationAction) -> &'static str {
     match action {
         ChatConfirmationAction::AllowOnce => "Allowed once",
@@ -3043,6 +3321,337 @@ mod tests {
             ]
         );
         assert!(split_text_blocks("").is_empty());
+    }
+
+    fn summary(id: &str, awaiting: Option<&str>) -> koteli_protocol::ConversationSummary {
+        koteli_protocol::ConversationSummary {
+            conversation_id: id.into(),
+            title: Some(format!("{id} title")),
+            created_at: String::new(),
+            updated_at: String::new(),
+            message_count: 4,
+            last_outcome: Some(koteli_protocol::ConversationOutcome::Completed),
+            retry_available: false,
+            unattended: None,
+            size_bytes: 0,
+            awaiting: awaiting.map(str::to_owned),
+        }
+    }
+
+    fn listed(model: &mut GuiModel, summaries: Vec<koteli_protocol::ConversationSummary>) {
+        reduce(
+            model,
+            Action::ConversationsLoaded(Ok(koteli_protocol::ConversationListResult {
+                conversations: summaries,
+                unreadable: Vec::new(),
+            })),
+        );
+    }
+
+    /// A stored conversation: a question, a `write_file` call and its
+    /// result, and the answer.
+    fn stored(
+        id: &str,
+        outcome: koteli_protocol::ConversationOutcome,
+    ) -> Box<koteli_protocol::ConversationGetResult> {
+        let mut call = ChatMessage::assistant("");
+        call.tool_calls = vec![koteli_protocol::ToolCall {
+            id: "call-1".into(),
+            name: "write_file".into(),
+            args: serde_json::json!({"path": "notes.txt"}),
+        }];
+        let mut result = ChatMessage::assistant("wrote 1 lines to notes.txt");
+        result.role = ChatRole::Tool;
+        result.tool_call_id = Some("call-1".into());
+        let mut summary = summary(id, None);
+        summary.last_outcome = Some(outcome);
+        Box::new(koteli_protocol::ConversationGetResult {
+            summary,
+            messages: vec![
+                ChatMessage::user("first"),
+                call,
+                result,
+                ChatMessage::assistant("done"),
+            ],
+            offset: 0,
+            failed_turn: None,
+        })
+    }
+
+    /// Open `id` from the daemon's list and load it.
+    fn opened(model: &mut GuiModel, id: &str) {
+        reduce(model, Action::Navigate(Nav::Chat(Some(id.into()))));
+        reduce(
+            model,
+            Action::ConversationLoaded {
+                thread_id: id.into(),
+                result: Ok(stored(id, koteli_protocol::ConversationOutcome::Completed)),
+            },
+        );
+    }
+
+    #[test]
+    fn a_listed_conversation_opens_from_the_daemon_and_sends_only_whats_new() {
+        let mut model = connected();
+        listed(
+            &mut model,
+            vec![summary("c1", Some("write_file")), summary("c2", None)],
+        );
+
+        let c1 = model.thread("c1").unwrap();
+        assert!(!c1.loaded);
+        assert_eq!(
+            c1.status(),
+            ThreadStatus::NeedsApproval,
+            "awaiting a prompt"
+        );
+        assert_eq!(model.thread("c2").unwrap().status(), ThreadStatus::Idle);
+
+        let effects = reduce(&mut model, Action::Navigate(Nav::Chat(Some("c1".into()))));
+        assert!(matches!(effects.as_slice(), [Effect::LoadConversation(id)] if id == "c1"));
+        reduce(
+            &mut model,
+            Action::ConversationLoaded {
+                thread_id: "c1".into(),
+                result: Ok(stored(
+                    "c1",
+                    koteli_protocol::ConversationOutcome::Completed,
+                )),
+            },
+        );
+        let c1 = model.thread("c1").unwrap();
+        assert!(c1.loaded);
+        assert_eq!(c1.items.len(), 3, "{:?}", c1.items);
+        assert!(
+            matches!(&c1.items[0], TranscriptItem::User { text, from: None } if text == "first")
+        );
+        assert!(matches!(
+            &c1.items[1],
+            TranscriptItem::Tool { name, state: ToolState::Succeeded, output, .. }
+                if name == "write_file" && output.contains("wrote 1 lines")
+        ));
+        assert!(matches!(&c1.items[2], TranscriptItem::Assistant { text } if text == "done"));
+        // Opening it again does not read it again.
+        assert!(reduce(&mut model, Action::Navigate(Nav::Chat(Some("c1".into())))).is_empty());
+
+        let effects = reduce(
+            &mut model,
+            Action::SendPrompt {
+                text: "next".into(),
+                new_thread_id: "unused".into(),
+            },
+        );
+        let [Effect::SendToConversation { thread_id, params }] = effects.as_slice() else {
+            panic!("a stored conversation sends, got {effects:?}");
+        };
+        assert_eq!(thread_id, "c1");
+        assert_eq!(params.conversation_id, "c1");
+        assert_eq!(params.messages.len(), 1, "the daemon holds the history");
+        assert_eq!(params.messages[0].content, "next");
+    }
+
+    #[test]
+    fn a_new_thread_imports_once_then_sends_when_the_daemon_keeps_it() {
+        for supported in [true, false] {
+            let mut model = connected();
+            if supported {
+                listed(&mut model, Vec::new());
+            } else {
+                reduce(
+                    &mut model,
+                    Action::ConversationsLoaded(Err("method not found".into())),
+                );
+            }
+            let send = |model: &mut GuiModel, text: &str| {
+                reduce(
+                    model,
+                    Action::SendPrompt {
+                        text: text.into(),
+                        new_thread_id: "t1".into(),
+                    },
+                )
+            };
+            let first = send(&mut model, "first");
+            assert!(
+                matches!(first.as_slice(), [Effect::StartAgentTurn { .. }]),
+                "{first:?}"
+            );
+            reduce(
+                &mut model,
+                Action::TurnStarted {
+                    thread_id: "t1".into(),
+                    session_id: "s1".into(),
+                },
+            );
+            event(
+                &mut model,
+                ChatAgentEvent::Transcript {
+                    messages: vec![ChatMessage::user("first"), ChatMessage::assistant("one")],
+                    failed_turn: None,
+                },
+            );
+            reduce(
+                &mut model,
+                Action::TurnFinished {
+                    thread_id: "t1".into(),
+                    result: Ok(()),
+                },
+            );
+
+            let second = send(&mut model, "second");
+            if supported {
+                assert!(
+                    matches!(second.as_slice(), [Effect::SendToConversation { .. }]),
+                    "{second:?}"
+                );
+            } else {
+                assert!(
+                    matches!(second.as_slice(), [Effect::StartAgentTurn { .. }]),
+                    "an older daemon keeps no conversation: {second:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_turn_another_client_starts_is_followed_and_shows_who_asked() {
+        let mut model = connected();
+        listed(&mut model, vec![summary("c1", None), summary("c2", None)]);
+        opened(&mut model, "c1");
+        let started = |session: &str| {
+            frame(Event::ChatTurnStarted {
+                session: session.into(),
+                turn_id: "other-turn".into(),
+            })
+        };
+
+        // c2 was never opened: nothing to follow into.
+        assert!(
+            !reduce(&mut model, started("c2"))
+                .iter()
+                .any(|e| matches!(e, Effect::FollowTurn { .. }))
+        );
+        let effects = reduce(&mut model, started("c1"));
+        assert!(
+            effects.iter().any(|effect| matches!(
+                effect,
+                Effect::FollowTurn { thread_id, session_id } if thread_id == "c1" && session_id == "other-turn"
+            )),
+            "{effects:?}"
+        );
+        assert!(model.thread("c1").unwrap().is_busy());
+        // Announced again while it is followed: followed once.
+        assert!(
+            !reduce(&mut model, started("c1"))
+                .iter()
+                .any(|e| matches!(e, Effect::FollowTurn { .. }))
+        );
+
+        reduce(
+            &mut model,
+            Action::AgentEvent {
+                thread_id: "c1".into(),
+                event: Box::new(ChatAgentEvent::UserMessage {
+                    messages: vec![ChatMessage::user("from elsewhere")],
+                    by_client: "client-4".into(),
+                }),
+            },
+        );
+        let last = model.thread("c1").unwrap().items.last().cloned();
+        assert_eq!(
+            last,
+            Some(TranscriptItem::User {
+                text: "from elsewhere".into(),
+                from: Some("client-4".into())
+            })
+        );
+    }
+
+    #[test]
+    fn this_windows_own_turn_does_not_repeat_its_message() {
+        let mut model = running_thread();
+        event(
+            &mut model,
+            ChatAgentEvent::UserMessage {
+                messages: vec![ChatMessage::user("fix the bug")],
+                by_client: "client-1".into(),
+            },
+        );
+        let users = thread(&model)
+            .items
+            .iter()
+            .filter(|item| matches!(item, TranscriptItem::User { .. }))
+            .count();
+        assert_eq!(users, 1);
+    }
+
+    #[test]
+    fn a_prompt_settled_elsewhere_closes_and_says_by_whom() {
+        let cases = [
+            (
+                Some(ChatConfirmationAction::AllowOnce),
+                Some("client-4"),
+                ConfirmState::Answered("Allowed once by client-4".into()),
+            ),
+            (
+                Some(ChatConfirmationAction::Deny),
+                Some("automation"),
+                ConfirmState::Answered("Denied by automation".into()),
+            ),
+            (None, None, ConfirmState::Expired),
+        ];
+        for (answer, by, expected) in cases {
+            let mut model = running_thread();
+            event(
+                &mut model,
+                ChatAgentEvent::ConfirmRequest {
+                    id: "call-1".into(),
+                    name: "write_file".into(),
+                    details: "notes.txt".into(),
+                },
+            );
+            event(
+                &mut model,
+                ChatAgentEvent::PromptResolved {
+                    id: "call-1".into(),
+                    name: "write_file".into(),
+                    answer,
+                    by_client: by.map(str::to_owned),
+                },
+            );
+            let state = thread(&model).items.iter().find_map(|item| match item {
+                TranscriptItem::Confirm { state, .. } => Some(state.clone()),
+                _ => None,
+            });
+            assert_eq!(state, Some(expected));
+        }
+    }
+
+    #[test]
+    fn a_conversation_opened_mid_turn_follows_that_turn() {
+        let mut model = connected();
+        listed(&mut model, vec![summary("c1", None)]);
+        reduce(&mut model, Action::Navigate(Nav::Chat(Some("c1".into()))));
+
+        let effects = reduce(
+            &mut model,
+            Action::ConversationLoaded {
+                thread_id: "c1".into(),
+                result: Ok(stored("c1", koteli_protocol::ConversationOutcome::Running)),
+            },
+        );
+
+        assert!(
+            matches!(effects.as_slice(), [Effect::FollowLatest(id)] if id == "c1"),
+            "{effects:?}"
+        );
+        assert!(model.thread("c1").unwrap().is_busy());
+    }
+
+    #[test]
+    fn another_clients_bubble_names_it() {
+        assert_eq!(user_bubble_text("hi", None), "hi");
+        assert_eq!(user_bubble_text("hi", Some("client-4")), "client-4 · hi");
     }
 
     fn frame(event: Event) -> Action {
