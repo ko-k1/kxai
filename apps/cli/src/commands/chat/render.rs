@@ -115,6 +115,9 @@ pub(super) async fn render_chat_event(
         // History is the REPL's concern, not the terminal's.
         ChatAgentEvent::Transcript { .. } => {}
         ChatAgentEvent::Done => {}
+        // WHY ignored: `koteli-cli` does not ask for these when it attaches,
+        // so a daemon never sends them; rendering them comes with I-045 S4c.
+        ChatAgentEvent::UserMessage { .. } | ChatAgentEvent::PromptResolved { .. } => {}
         ChatAgentEvent::Error(error) => {
             return Err(CliError::OperationFailed(format!(
                 "chat turn failed: {error}"

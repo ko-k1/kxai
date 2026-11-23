@@ -331,6 +331,12 @@ pub struct ChatSessionAttachParams {
     /// Cursor of the first delta the caller needs. Omission starts at zero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<u64>,
+    /// The newer events this client decodes (`user_message`,
+    /// `prompt_resolved`); names it does not know are ignored. Each event
+    /// left out arrives as an empty delta at its cursor, so the sequence
+    /// stays unbroken.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<String>,
 }
 
 /// Parameters used to inspect a daemon-owned chat session.

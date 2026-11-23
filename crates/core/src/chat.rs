@@ -147,6 +147,16 @@ pub enum ChatEvent {
     },
     Done,
     Error(ChatFailure),
+    /// A prompt this turn raised was settled by someone else: another client
+    /// attached to the same daemon turn, automation, or its expiry (`by` is
+    /// `None`). Raised only by a client relaying a daemon turn.
+    PromptResolved {
+        id: String,
+        name: String,
+        /// The answer; `None` when nobody answered in time.
+        answer: Option<ConfirmationAction>,
+        by: Option<String>,
+    },
 }
 
 /// Longest live tail kept for the transcript.

@@ -127,6 +127,59 @@ pub enum ChatAgentEvent {
     Done,
     /// The turn ended in a failure.
     Error(ChatFailure),
+    /// The messages that started the turn, and which client sent them
+    /// (ADR-0015 Decision 5): the first event of a turn, so every client on
+    /// the conversation shows what was asked. Sent only to attachments that
+    /// name [`EVENT_USER_MESSAGE`].
+    UserMessage {
+        messages: Vec<ChatMessage>,
+        /// The daemon's label for the sending connection (`client-<n>`,
+        /// `http`, or `in-process`); it names no person.
+        by_client: String,
+    },
+    /// A prompt was settled, so every other client closes it (ADR-0015
+    /// Decision 5). Sent only to attachments that name
+    /// [`EVENT_PROMPT_RESOLVED`].
+    PromptResolved {
+        /// The [`ChatAgentEvent::ConfirmRequest`] id it settles. An
+        /// automated answer settles a prompt no client was shown.
+        id: String,
+        /// The tool, or `merge_unverified` / `ask_human`, as asked.
+        name: String,
+        /// The answer; absent when nobody answered in time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer: Option<ChatConfirmationAction>,
+        /// Who answered: a client label as in
+        /// [`ChatAgentEvent::UserMessage`], or `automation`; absent when the
+        /// prompt expired.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by_client: Option<String>,
+    },
+}
+
+/// The name that asks `chat_session.attach` for
+/// [`ChatAgentEvent::UserMessage`].
+pub const EVENT_USER_MESSAGE: &str = "user_message";
+/// The name that asks `chat_session.attach` for
+/// [`ChatAgentEvent::PromptResolved`].
+pub const EVENT_PROMPT_RESOLVED: &str = "prompt_resolved";
+/// Who [`ChatAgentEvent::PromptResolved`] names when unattended automation
+/// answered.
+pub const BY_AUTOMATION: &str = "automation";
+
+impl ChatAgentEvent {
+    /// The name an attachment must list to receive this event, for the
+    /// events an older client could not decode; `None` for every other.
+    ///
+    /// WHY: a client fails a whole frame on an unknown variant, so newer
+    /// events reach only the attachments that asked for them.
+    pub fn opt_in_name(&self) -> Option<&'static str> {
+        match self {
+            Self::UserMessage { .. } => Some(EVENT_USER_MESSAGE),
+            Self::PromptResolved { .. } => Some(EVENT_PROMPT_RESOLVED),
+            _ => None,
+        }
+    }
 }
 
 /// A turn the agent rolled back, with what a retry needs to replay it.

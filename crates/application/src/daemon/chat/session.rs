@@ -194,13 +194,49 @@ impl ChatSession {
         }
     }
 
-    /// Replay deltas from `cursor`, follow live updates, then return the
-    /// terminal result shared by every attachment.
+    /// [`Self::attach_accepting`] with no newer events accepted.
+    #[cfg(test)]
     pub(super) async fn attach(
         &self,
         cursor: u64,
         output: mpsc::Sender<ChatSessionDelta>,
     ) -> Result<ChatCompletionResult, ChatSessionError> {
+        self.attach_accepting(cursor, output, &[]).await
+    }
+
+    /// Replay deltas from `cursor`, follow live updates, then return the
+    /// terminal result shared by every attachment. Newer events are sent
+    /// only when named in `accepted`; every other one becomes an empty delta
+    /// at its cursor.
+    ///
+    /// WHY an empty delta, not nothing: clients require an unbroken cursor
+    /// sequence, and an older client fails a whole frame on an event it
+    /// cannot decode (ADR-0015 Decision 5).
+    pub(super) async fn attach_accepting(
+        &self,
+        cursor: u64,
+        output: mpsc::Sender<ChatSessionDelta>,
+        accepted: &[String],
+    ) -> Result<ChatCompletionResult, ChatSessionError> {
+        let visible = |delta: ChatSessionDelta| {
+            let hidden = delta
+                .event
+                .as_deref()
+                .and_then(ChatAgentEvent::opt_in_name)
+                .is_some_and(|name| !accepted.iter().any(|wanted| wanted == name));
+            if hidden {
+                ChatSessionDelta {
+                    session_id: delta.session_id,
+                    cursor: delta.cursor,
+                    reasoning: String::new(),
+                    content: String::new(),
+                    retry: None,
+                    event: None,
+                }
+            } else {
+                delta
+            }
+        };
         let _attachment = Attachment::new(&self.attached);
         let mut updates = self.updates.subscribe();
         let mut next_cursor = cursor;
@@ -210,7 +246,7 @@ impl ChatSession {
             for delta in replay {
                 next_cursor = delta.cursor.saturating_add(1);
                 output
-                    .send(delta)
+                    .send(visible(delta))
                     .await
                     .map_err(|_| ChatSessionError::Detached)?;
             }
@@ -223,7 +259,7 @@ impl ChatSession {
                 Ok(SessionUpdate::Delta(delta)) if delta.cursor == next_cursor => {
                     next_cursor = next_cursor.saturating_add(1);
                     output
-                        .send(delta)
+                        .send(visible(delta))
                         .await
                         .map_err(|_| ChatSessionError::Detached)?;
                 }
@@ -454,6 +490,54 @@ mod tests {
             token_usage: 1,
             telemetry: None,
         }
+    }
+
+    /// Newer events reach only attachments that asked for them; every other
+    /// attachment gets an empty delta at the same cursor (ADR-0015).
+    #[tokio::test]
+    async fn newer_events_reach_only_attachments_that_name_them() {
+        let session = Arc::new(ChatSession::new("s".into(), request()));
+        session
+            .publish_event(ChatAgentEvent::UserMessage {
+                messages: Vec::new(),
+                by_client: "client-1".into(),
+            })
+            .await;
+        session.publish_event(ChatAgentEvent::Done).await;
+        session.finish(Ok(completion("done"))).await;
+
+        let read = |accepted: Vec<String>| {
+            let session = session.clone();
+            async move {
+                let (output, mut deltas) = mpsc::channel(8);
+                session
+                    .attach_accepting(0, output, &accepted)
+                    .await
+                    .unwrap();
+                let mut seen = Vec::new();
+                while let Ok(delta) = deltas.try_recv() {
+                    seen.push(delta);
+                }
+                seen
+            }
+        };
+        let older = read(Vec::new()).await;
+        let newer = read(vec!["user_message".into()]).await;
+
+        // Both sequences are unbroken: 0, 1.
+        for seen in [&older, &newer] {
+            assert_eq!(seen.iter().map(|d| d.cursor).collect::<Vec<_>>(), [0, 1]);
+            assert!(matches!(
+                seen[1].event.as_deref(),
+                Some(ChatAgentEvent::Done)
+            ));
+        }
+        assert!(older[0].event.is_none(), "an empty delta in its place");
+        assert!(older[0].content.is_empty());
+        assert!(matches!(
+            newer[0].event.as_deref(),
+            Some(ChatAgentEvent::UserMessage { by_client, .. }) if by_client == "client-1"
+        ));
     }
 
     #[tokio::test]

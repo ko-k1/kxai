@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **Several clients on one conversation see the same stream**: a daemon agent turn now opens with a
+  `UserMessage` event (the turn's messages and the sending connection's label, `client-<n>`), and a
+  tool prompt that is answered, expires, or is answered by unattended automation is published as
+  `PromptResolved`; the first answer wins. Clients ask for them with the new optional `events` list
+  on `chat_session.attach`; others get an empty delta in their place. In the TUI, a prompt another
+  client settles closes at once and says how ("Another client allowed write_file."), and a turn
+  another client sends on the same conversation is followed and kept, so the TUI's next turn still
+  sends only its new message.
 - **Unattended mode for conversations**: a new `[conversations]` section in `koteli.toml`. In
   `wait` mode (the default) a prompt raised while no client is attached waits up to
   `unattended_wait` seconds (default 86400, 24 h) instead of being denied after 300 s; a client that

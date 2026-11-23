@@ -99,3 +99,9 @@ session." Ordering: "Separate Initiatives", after I-044.
   daemon's copy differs; that import can still overwrite another client's
   newer turns until S4b keeps the TUI following them. `/undo` puts the undone
   prompt back in the composer (seen live: a typed prompt is appended to it).
+- 2026-11-23 — S4b (T-201) done: connection labels (`client-<n>`) are a
+  counter in `kotelid`'s connection loop, passed to `ChatService::*_from`;
+  the old methods name `in-process`. The TUI needs only `prompt_resolved`
+  (it shows another client's prompt from the session request already).
+  Automated gate/question answers have no `PromptResolved` until S5. Next:
+  S4c (`koteli-cli chat --resume`).

@@ -82,10 +82,18 @@ merge gate follows `automate_merge`, and a worker's question is told no human
 is available; each answer is recorded as decided by `policy`, and the
 transcript keeps the call and its result.
 
-Future, accepted in ADR-0015 (I-045 S4 to S6): several clients (TUI,
-`koteli-cli`, GUI) share one conversation, every prompt arrives in one typed
-shape each client can answer, in text where it accepts text, and an automated
-answer is published to clients as `PromptResolved`.
+Several clients share one conversation's stream (I-045 S4b): every agent turn
+opens with `UserMessage`, naming the connection that sent it (`client-<n>`;
+`in-process` for the CLI's local gateway), and an answered, expired, or
+automated tool prompt is published as `PromptResolved`, the first answer
+winning. Both reach only attachments that ask for them in
+`chat_session.attach`'s `events`. The TUI asks for `prompt_resolved`.
+
+Future, accepted in ADR-0015 (I-045 S4c to S6): `koteli-cli` and the GUI
+render the shared stream, every prompt (the merge gate and worker questions
+included) arrives in one typed shape each client can answer, in text where it
+accepts text, and an automated gate or question answer is published as
+`PromptResolved`.
 
 ## Choosing the model and thinking level
 

@@ -107,7 +107,7 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `get_agent_profiles` | — | `Map<String, AgentProfileEntry>` |
 | `chat_completion` / `chat_completion_stream` | conversation, backend | response / deltas |
 | `chat_session.start` | conversation | opaque session ID |
-| `chat_session.attach` | session ID, cursor | replayed + live deltas |
+| `chat_session.attach` | session ID, cursor, optional `events` (`user_message`, `prompt_resolved`; unknown names ignored) | replayed + live deltas; an agent turn opens with `UserMessage` (its messages and the sending connection's label, `client-<n>`), and a settled prompt is `PromptResolved` (answer, or none when it expired, and who: a label or `automation`); an attachment that does not name one gets an empty delta at its cursor, so the sequence stays unbroken ([ADR-0015](../adr/0015-daemon-owned-conversations.md)) |
 | `chat_session.get` | session ID | retained terminal state |
 | `chat_session.resolve` | conversation UUID | newest provider stream |
 | `chat_session.cancel` | conversation ID | `cancelled` |
@@ -423,7 +423,12 @@ failures and backpressure.
   no longer streams it, the tab reads the stored conversation once
   (`conversation.get`), appends a turn that finished meanwhile to the local
   session, and offers `/retry` for one the daemon could not finish
-  ([migration](../migrations/2026-11-turns-outlive-the-tui.md))
+  ([migration](../migrations/2026-11-turns-outlive-the-tui.md)). The TUI
+  attaches asking for `prompt_resolved`: a prompt it shows that another
+  client, automation, or the expiry settles closes at once, saying how
+  (`Another client allowed write_file.`); it follows a turn another client
+  sends on the same conversation and adopts it, so its own next turn still
+  sends only its new message
 - **Node Graph** (`g`) — agent cards on a canvas with ports and wires; drag
   cards and the view with the mouse; an agent pane that steers a running
   worker ([node graph](../operations/node-graph.md#tui-koteli))

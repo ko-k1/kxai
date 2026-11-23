@@ -620,6 +620,21 @@ impl DaemonClient {
         cursor: u64,
         stream_tx: tokio::sync::mpsc::Sender<koteli_protocol::ChatSessionDelta>,
     ) -> Result<ChatCompletionResult, ClientError> {
+        self.chat_session_attach_with_events(session_id, cursor, &[], stream_tx)
+            .await
+    }
+
+    /// [`Self::chat_session_attach_sequenced`], asking for the newer events
+    /// named in `events` (`koteli_protocol::EVENT_USER_MESSAGE`,
+    /// `koteli_protocol::EVENT_PROMPT_RESOLVED`). An older daemon ignores the
+    /// list and sends neither.
+    pub async fn chat_session_attach_with_events(
+        &self,
+        session_id: impl Into<String>,
+        cursor: u64,
+        events: &[&str],
+        stream_tx: tokio::sync::mpsc::Sender<koteli_protocol::ChatSessionDelta>,
+    ) -> Result<ChatCompletionResult, ClientError> {
         let session_id = session_id.into();
         let request_id = 1;
         let mut stream = open_socket(&self.endpoint).await?;
@@ -629,6 +644,7 @@ impl DaemonClient {
             serde_json::to_value(ChatSessionAttachParams {
                 session_id: session_id.clone(),
                 cursor: Some(cursor),
+                events: events.iter().map(|name| (*name).to_owned()).collect(),
             })?,
         );
         connection::send_frame(&mut stream, &request).await?;

@@ -224,6 +224,16 @@ impl ChatService {
         &self,
         params: ConversationSendParams,
     ) -> Result<ChatSessionStartResult, ChatSessionError> {
+        self.send_to_conversation_from(params, super::IN_PROCESS)
+            .await
+    }
+
+    /// [`Self::send_to_conversation`] for the connection labelled `client`.
+    pub async fn send_to_conversation_from(
+        &self,
+        params: ConversationSendParams,
+        client: &str,
+    ) -> Result<ChatSessionStartResult, ChatSessionError> {
         let store = self.conversations.clone();
         let id = params.conversation_id.clone();
         let (record, _) = blocking(move || store.load(&id)).await?;
@@ -268,6 +278,7 @@ impl ChatService {
                 revision: record.revision,
                 unattended: params.unattended,
             },
+            client,
         )
         .await
     }

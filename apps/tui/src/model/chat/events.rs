@@ -607,12 +607,23 @@ impl ChatModel {
                 ChatEvent::ConfirmRequest { .. }
                 | ChatEvent::ToolProgress { .. }
                 | ChatEvent::ToolOutput { .. } => false,
-                ChatEvent::ToolSuccess { id, .. } | ChatEvent::ToolError { id, .. } => self
+                ChatEvent::ToolSuccess { id, .. }
+                | ChatEvent::ToolError { id, .. }
+                | ChatEvent::PromptResolved { id, .. } => self
                     .pending_confirmation
                     .as_ref()
                     .is_some_and(|pending| pending.id == *id),
                 _ => true,
             };
+            // WHY told: the prompt closes under the user's eyes; they should
+            // know it was answered elsewhere, and how, rather than ignored.
+            if settles
+                && let ChatEvent::PromptResolved {
+                    name, answer, by, ..
+                } = &event
+            {
+                self.notify_info(prompt_resolved_notice(name, answer.as_ref(), by.as_deref()));
+            }
             if settles {
                 self.pending_confirmation = None;
             }
@@ -855,6 +866,8 @@ impl ChatModel {
                         ask_mode: false,
                     });
                 }
+                // Settled above: the notice and the closed prompt are all it does.
+                ChatEvent::PromptResolved { .. } => {}
                 ChatEvent::Done => {
                     self.clear_interactive_input();
                     self.begin_turn_close(None);
@@ -1065,6 +1078,31 @@ impl ChatModel {
                 expanded: *expanded || super::tool_expanded_by_default(&entry.text),
             });
         }
+    }
+}
+
+/// What the user is told when a prompt closes because it was settled
+/// outside this tab.
+fn prompt_resolved_notice(
+    name: &str,
+    answer: Option<&ConfirmationAction>,
+    by: Option<&str>,
+) -> String {
+    let Some(answer) = answer else {
+        return format!("The {name} prompt expired unanswered; the call was denied.");
+    };
+    let decided = match answer {
+        ConfirmationAction::AllowOnce
+        | ConfirmationAction::AllowSession
+        | ConfirmationAction::AllowDir => "allowed",
+        ConfirmationAction::AskAgent(_) => "answered with a message",
+        ConfirmationAction::Deny => "denied",
+    };
+    match by {
+        Some(koteli_protocol::BY_AUTOMATION) => {
+            format!("Unattended automation {decided} {name}.")
+        }
+        _ => format!("Another client {decided} {name}."),
     }
 }
 
@@ -2025,6 +2063,70 @@ mod tests {
         tx.try_send(ChatEvent::Token("next".into())).unwrap();
         chat.poll_events();
         assert!(chat.pending_confirmation.is_none(), "the turn moved on");
+    }
+
+    /// A prompt settled in another client, by automation, or by its expiry
+    /// closes at once and says so; a resolution of some other prompt leaves
+    /// this one open (ADR-0015 Decision 5).
+    #[test]
+    fn a_prompt_settled_elsewhere_closes_and_says_how() {
+        let allow = || Some(ConfirmationAction::AllowOnce);
+        let deny = || Some(ConfirmationAction::Deny);
+        let none = || None;
+        /// How a prompt was settled: the answer, who gave it, what is told.
+        type Case<'a> = (fn() -> Option<ConfirmationAction>, Option<&'a str>, &'a str);
+        let cases: [Case; 4] = [
+            (
+                allow,
+                Some("client-4"),
+                "Another client allowed write_file.",
+            ),
+            (deny, Some("client-4"), "Another client denied write_file."),
+            (
+                allow,
+                Some(koteli_protocol::BY_AUTOMATION),
+                "Unattended automation allowed write_file.",
+            ),
+            (
+                none,
+                None,
+                "The write_file prompt expired unanswered; the call was denied.",
+            ),
+        ];
+        for (answer, by, told) in cases {
+            let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+            let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+            chat.event_rx = rx;
+            let (response, _answer) = tokio::sync::oneshot::channel();
+            tx.try_send(ChatEvent::ConfirmRequest {
+                id: "call-1".into(),
+                name: "write_file".into(),
+                details: "notes.txt".into(),
+                response,
+            })
+            .unwrap();
+            let resolved = |id: &str| ChatEvent::PromptResolved {
+                id: id.into(),
+                name: "write_file".into(),
+                answer: answer(),
+                by: by.map(str::to_owned),
+            };
+            tx.try_send(resolved("call-other")).unwrap();
+            chat.poll_events();
+            assert!(
+                chat.pending_confirmation.is_some(),
+                "another prompt's answer"
+            );
+
+            tx.try_send(resolved("call-1")).unwrap();
+            chat.poll_events();
+
+            assert!(chat.pending_confirmation.is_none(), "{told}");
+            assert_eq!(
+                chat.notifications.last().map(|n| n.text.as_str()),
+                Some(told)
+            );
+        }
     }
 
     #[test]
