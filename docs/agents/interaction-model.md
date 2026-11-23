@@ -441,7 +441,13 @@ failures and backpressure.
   no longer streams it, the tab reads the stored conversation once
   (`conversation.get`), appends a turn that finished meanwhile to the local
   session, and offers `/retry` for one the daemon could not finish
-  ([migration](../migrations/2026-11-turns-outlive-the-tui.md)). The TUI
+  ([migration](../migrations/2026-11-turns-outlive-the-tui.md)). The session
+  picker (`/sessions`) also lists the daemon's conversations, those another
+  client started included (`conversation.list`, asked each time the picker
+  opens; such a row's agent column reads `daemon`), and marks a row
+  `awaiting you: <prompt>` while its turn waits; opening a conversation only
+  the daemon has reads it (`conversation.get`) into a new local session under
+  the same id and follows a running turn. The TUI
   attaches asking for `prompt_resolved`: a prompt it shows that another
   client, automation, or the expiry settles closes at once, saying how
   (`Another client allowed write_file.`); it follows a turn another client

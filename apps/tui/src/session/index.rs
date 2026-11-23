@@ -375,7 +375,25 @@ impl SessionStore {
         model: &str,
         title: &str,
     ) -> std::io::Result<Uuid> {
-        let id = Uuid::now_v7();
+        self.try_create_session_with_id(Uuid::now_v7(), agent, model, title)
+    }
+
+    /// Create a session under `id`: a conversation the daemon keeps and this
+    /// TUI opens for the first time keeps its id, which is how both name it
+    /// (ADR-0015). Refused when a session already has `id`.
+    pub fn try_create_session_with_id(
+        &mut self,
+        id: Uuid,
+        agent: &str,
+        model: &str,
+        title: &str,
+    ) -> std::io::Result<Uuid> {
+        if self.sessions.iter().any(|session| session.id == id) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("a session {id} already exists"),
+            ));
+        }
         let now = Utc::now();
         let info = SessionInfo {
             id,

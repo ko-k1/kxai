@@ -1012,8 +1012,22 @@ fn session_line(
         Span::styled(info.agent.clone(), Style::default().fg(theme().muted)),
         Span::raw("  "),
         Span::styled(updated, Style::default().fg(theme().muted)),
+        Span::styled(
+            awaiting_label(info.awaiting.as_deref()),
+            Style::default()
+                .fg(theme().warn)
+                .add_modifier(Modifier::BOLD),
+        ),
     ])
     .style(style)
+}
+
+/// A row's mark while its conversation waits on a prompt (ADR-0015).
+fn awaiting_label(awaiting: Option<&str>) -> String {
+    match awaiting {
+        Some(prompt) => format!("  awaiting you: {prompt}"),
+        None => String::new(),
+    }
 }
 
 fn session_title(info: &SessionListItem) -> String {
@@ -1664,6 +1678,39 @@ pub(super) fn render_transcript_mode_bar(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A row says when its conversation waits on a prompt (ADR-0015).
+    #[test]
+    fn a_waiting_conversation_says_so_in_the_picker() {
+        let mut info = crate::app::SessionListItem {
+            id: uuid::Uuid::now_v7(),
+            title: "Fix the parser".into(),
+            updated_at: chrono::Utc::now(),
+            token_usage: 0,
+            message_count: 2,
+            agent: "daemon".into(),
+            model: String::new(),
+            awaiting: Some("ask_human".into()),
+        };
+        let text = |info: &crate::app::SessionListItem| {
+            session_line(info, false, false, 120)
+                .spans
+                .iter()
+                .map(|span| span.content.to_string())
+                .collect::<String>()
+        };
+
+        let waiting = text(&info);
+        info.awaiting = None;
+        let idle = text(&info);
+
+        assert!(waiting.contains("awaiting you: ask_human"), "{waiting}");
+        assert!(
+            waiting.contains("daemon"),
+            "only the daemon has it: {waiting}"
+        );
+        assert!(!idle.contains("awaiting"), "{idle}");
+    }
     use async_trait::async_trait;
     use koteli_core::chat::{ChatBackend, ChatConfig, ChatResponse};
     use koteli_core::tool::{ChatMessage, ToolDef};

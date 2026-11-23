@@ -4,14 +4,16 @@ use crate::app::App;
 use crate::model::chat::SessionRenameState;
 
 fn session_picker_count(app: &App) -> usize {
+    let sessions = app.picker_sessions();
     app.chat_model()
-        .map(|chat| chat.session_picker_ids(&app.session.store.sessions).len())
+        .map(|chat| chat.session_picker_ids(&sessions).len())
         .unwrap_or(0)
 }
 
 fn selected_session_picker_id(app: &App) -> Option<Uuid> {
+    let sessions = app.picker_sessions();
     app.chat_model().and_then(|chat| {
-        chat.session_picker_ids(&app.session.store.sessions)
+        chat.session_picker_ids(&sessions)
             .get(chat.session_picker_selection)
             .copied()
     })

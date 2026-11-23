@@ -108,6 +108,10 @@ impl App {
     fn open_chat_session(&mut self, session_id: Uuid, target: ChatOpenTarget) {
         self.sync_chat_session();
         self.close_focused_session_picker();
+        // A conversation only the daemon has opens once it is read.
+        if self.open_daemon_conversation(session_id, target) {
+            return;
+        }
 
         if let Some(tab_id) = self
             .chat
@@ -345,11 +349,15 @@ impl App {
             chat.notify_error(format!("Session refresh failed: {error}"));
         }
         let split = split && !self.focused_tab_shows_new_session_page();
+        // WHY here: the picker is where another client's conversations are
+        // found, so it asks the daemon each time it opens.
+        self.refresh_daemon_conversations();
         let current_id = self.focused_session_id();
         let selection = {
+            let sessions = self.picker_sessions();
             let ids = self
                 .chat_model()
-                .map(|chat| chat.session_picker_ids(&self.session.store.sessions))
+                .map(|chat| chat.session_picker_ids(&sessions))
                 .unwrap_or_default();
             ids.iter()
                 .position(|id| Some(*id) == current_id)

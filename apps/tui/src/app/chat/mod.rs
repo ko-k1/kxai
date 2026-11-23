@@ -23,6 +23,7 @@ use super::config::{load_agent_tool_defs, resolve_project_root, resolve_session_
 use super::project_context::ProjectContext;
 
 mod compaction;
+mod daemon_list;
 mod live;
 mod session;
 mod stored;
@@ -79,6 +80,7 @@ pub(super) struct PendingUndo {
     _task: OwnedTask,
 }
 
+pub(super) use daemon_list::{PendingDaemonList, PendingDaemonOpen};
 pub(super) use stored::PendingStoredRead;
 
 pub(super) struct PendingLiveObservation {

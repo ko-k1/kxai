@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-046 Finish ADR-0015 in every client (in progress)
+
+#### T-206: I-046 S1 — the TUI lists the daemon's conversations
+- **Status**: ✅ done | **Priority**: medium | **Area**: tui, docs
+- **Desc**: the session picker lists the daemon's conversations (`conversation.list`) beside local sessions, marking `awaiting you` while a prompt waits, those another client started included; opening one the TUI never had loads it from the daemon into a new local session under the same id and follows a running turn.
+- **Acceptance passed** (2026-11-24): tests seen failing against deliberate breaks (the merge dropping the daemon's conversations, opening never reading from the daemon, no `awaiting` mark, the picker never refreshing): the merge (a shared conversation once, a non-UUID id left out, `awaiting` by id), the picker asking the daemon when it opens, opening a daemon-only conversation into a local session under its id with its messages, the row's `awaiting you` mark. Live in a pty against a real `kotelid`: `koteli-cli ask --interactive` delegated `src/a.rs` and its terminal closed while the worker's question waited (`awaiting=ask_human`); a fresh TUI's `/sessions` listed `01a209ac TARGETS: src/a.rs 0 msg daemon … awaiting you: ask_human`, Enter showed `Opening the conversation from the daemon…` and `Loaded session`, the TUI followed the running turn and showed the question, and the task merged once it was answered (the keys meant for `Ask agent` answered with an approval instead; S3 makes a question text-first). Docs, `CHANGELOG.md`; gate passes.
+
 ### I-045 Daemon-owned sessions every client can share
 
 #### T-205: I-045 S6 — two clients on one conversation, live

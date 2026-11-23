@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Added
+- **The TUI lists the daemon's conversations**: `/sessions` now shows the conversations the daemon
+  keeps beside local sessions, including ones started in `koteli-cli` or the GUI (their agent
+  column reads `daemon`), and marks one `awaiting you: <prompt>` while its turn waits on you.
+  Opening one the TUI never had loads it from the daemon into a local session and follows its
+  running turn.
 - **One typed prompt, answered in text**: a client that asks for it (`events: ["prompt"]` on
   `chat_session.attach`) now gets every prompt as a typed `Prompt` event (a tool's permission, the
   merge gate, or a worker's question, with the answers that apply and whether it takes text);

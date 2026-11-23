@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-046
-- **Status**: proposed
+- **Status**: approved ("approve I-046", 2026-11-24)
 - **Outcome**: every client does its whole part of [ADR-0015](../docs/adr/0015-daemon-owned-conversations.md) (Decision 8): the TUI lists the daemon's conversations, those started in `koteli-cli` or the GUI included, marking which await you; a conversation's unattended mode is shown and switched in the TUI and GUI and set by `koteli-cli ask --unattended`; the TUI shows a worker's question as a question and quits while a prompt is open (the turn keeps running); and an automated merge-gate or worker-question answer is published as `PromptResolved` like an automated tool answer.
 - **Why now**: the accepted ADR's remaining parts, found unbuilt when I-045 closed; the [Daemon-owned conversations](gaps.md#sessions-and-task-ownership) row is Partial and in pre-release scope (it is not deferred), and every other Design, Not Yet Documented, and Partial part is deferred past the release by the user (2026-11-19).
 - **Source gaps**: [Daemon-owned conversations every client shares](gaps.md#sessions-and-task-ownership) (Partial); owning pages: [ADR-0015](../docs/adr/0015-daemon-owned-conversations.md), [conversational agent](../docs/agents/conversational-agent.md), [interaction model](../docs/agents/interaction-model.md).
@@ -39,7 +39,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A TUI lists the daemon's conversations, one `koteli-cli` started included, marked `awaiting you` while a prompt waits, and opens one it never had (loaded from the daemon, a running turn followed), seen in a pty; tests seen failing first; gate passes. | to create | pending |
+| S1 | A TUI lists the daemon's conversations, one `koteli-cli` started included, marked `awaiting you` while a prompt waits, and opens one it never had (loaded from the daemon, a running turn followed), seen in a pty; tests seen failing first; gate passes. | T-206 | done |
 | S2 | A conversation's unattended mode is shown and switched for its next turn in the TUI and the GUI, and `koteli-cli ask --unattended automate` runs a turn whose prompts are answered by policy; gate passes. | to create | pending |
 | S3 | The TUI shows a worker's question as a question with a text box, and quitting while any prompt is open detaches with the usual notice, seen in a pty; gate passes. | to create | pending |
 | S4 | An automated merge-gate or worker-question answer is published as `PromptResolved` by `automation`, and a client attaching later sees it; gate passes. | to create | pending |
