@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent_loop::{ChatFailedTurn, ReasoningEffort};
 use crate::chat::ChatMessage;
+use koteli_shared::context::LlmCallTelemetry;
 
 /// How a conversation's last turn ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,6 +175,55 @@ pub struct ConversationSendParams {
     /// Sets the conversation's unattended mode from this turn on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unattended: Option<UnattendedMode>,
+}
+
+/// `conversation.compact` parameters: replace a stored conversation's older
+/// turns with one summary message, cut between whole turns.
+///
+/// WHY the caller sizes it: the target depends on what the caller sends with
+/// every turn (its system prompt and tool definitions) and on its compaction
+/// settings, which the daemon does not know.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationCompactParams {
+    pub conversation_id: String,
+    /// Keep at most about this many tokens after the cut; absent, keep about
+    /// the last five messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_tokens: Option<u64>,
+    /// The context window of the model the conversation runs on, which
+    /// sizes the summary; absent, a 1000-token summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    /// The number of messages the caller holds: the compaction is refused
+    /// (`Conflict`) when the stored conversation has a different number, so
+    /// a caller never applies a summary of messages it does not show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_message_count: Option<u64>,
+}
+
+/// `conversation.compact` result.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConversationCompactResult {
+    pub summary: ConversationSummary,
+    /// The messages the summary replaced, from the start; 0 when nothing was
+    /// compacted.
+    #[serde(default)]
+    pub removed_messages: u64,
+    /// The summary message's text, when the conversation was compacted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_text: Option<String>,
+    /// `llm`, or `local_fallback` when the model's summary failed or did not
+    /// shrink the context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    /// Why nothing was compacted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Tokens the summary's model call spent.
+    #[serde(default)]
+    pub token_usage: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telemetry: Option<LlmCallTelemetry>,
 }
 
 #[cfg(test)]

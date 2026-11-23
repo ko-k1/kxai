@@ -58,6 +58,8 @@ pub enum RpcMethod {
     ConversationGet,
     /// Run a turn on a stored conversation with only its new messages.
     ConversationSend,
+    /// Summarize a stored conversation's older turns into one message.
+    ConversationCompact,
     /// Retitle a stored conversation.
     ConversationRename,
     /// Delete a stored conversation.
@@ -107,6 +109,7 @@ impl RpcMethod {
             Self::ConversationCreate => "conversation.create",
             Self::ConversationList => "conversation.list",
             Self::ConversationGet => "conversation.get",
+            Self::ConversationCompact => "conversation.compact",
             Self::ConversationSend => "conversation.send",
             Self::ConversationRename => "conversation.rename",
             Self::ConversationDelete => "conversation.delete",
@@ -178,6 +181,7 @@ impl FromStr for RpcMethod {
             "conversation.create" => Ok(Self::ConversationCreate),
             "conversation.list" => Ok(Self::ConversationList),
             "conversation.get" => Ok(Self::ConversationGet),
+            "conversation.compact" => Ok(Self::ConversationCompact),
             "conversation.send" => Ok(Self::ConversationSend),
             "conversation.rename" => Ok(Self::ConversationRename),
             "conversation.delete" => Ok(Self::ConversationDelete),
@@ -225,6 +229,7 @@ mod tests {
             RpcMethod::ConversationList,
             RpcMethod::ConversationGet,
             RpcMethod::ConversationSend,
+            RpcMethod::ConversationCompact,
             RpcMethod::ConversationRename,
             RpcMethod::ConversationDelete,
             RpcMethod::DaemonStatus,

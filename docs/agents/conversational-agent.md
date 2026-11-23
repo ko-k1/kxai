@@ -47,8 +47,12 @@ user's alone), holding its title (the first user line unless set), times,
 model choices, messages with tool calls and results, the last turn's outcome
 (`running`, `completed`, `failed`, `cancelled`, `interrupted`), and the turn a
 retry replays. `conversation.send` runs a turn with only its new messages and
-the daemon supplies the history; `conversation.list`, `get` (paged),
-`create`, `rename`, and `delete` complete the set
+the daemon supplies the history; `conversation.compact` replaces older whole
+turns with one summary (the `compactor` profile, else a summary built from the
+messages), and `chat_agent.undo` also takes the turn out of the stored
+conversation, by the turn starts the record keeps (I-045 S4a);
+`conversation.list`, `get` (paged), `create`, `rename`, and `delete` complete
+the set
 ([methods](interaction-model.md#supported-methods)). While a turn runs, the
 record holds the conversation before it and the turn as its replay, so an
 interrupt stores `cancelled` and a daemon that stops mid-turn leaves it
@@ -56,10 +60,14 @@ interrupt stores `cancelled` and a daemon that stops mid-turn leaves it
 replayable with `retry` unless the turn had called a tool. `chat_agent.start`
 with `history` still works for one migration release, as an import: the
 client's history replaces the stored conversation (an empty one empties it),
-and the turn's end is stored. Today's clients still send `history` and keep
-their own copy; the TUI reads the stored conversation to catch up after a quit
-(S3a), and clients move to `conversation.send` in S4 and S5. Nothing is
-evicted; a client deletes a conversation.
+and the turn's end is stored. The TUI sends a turn with `conversation.send`
+when the daemon's copy has the tab's length and last message, and imports
+otherwise (no stored copy, an older daemon, a copy that differs, a retry); it
+compacts through `conversation.compact` and applies the same cut to its local
+session, compacting locally only when the daemon cannot. It reads the stored
+conversation to catch up after a quit (S3a). `koteli-cli` and the GUI still
+send `history` (S4c, S4d). Nothing is evicted; a client deletes a
+conversation.
 
 Each conversation has an unattended mode (I-045 S3b), chosen with
 `conversation.create` or `conversation.send` and kept in its record, else

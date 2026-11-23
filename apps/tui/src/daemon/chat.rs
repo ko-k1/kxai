@@ -12,7 +12,8 @@ use koteli_core::chat::{
 use koteli_core::tool::{ChatMessage, ToolDef};
 use koteli_protocol::{
     CHAT_AGENT_PURPOSE, ChatAgentStartParams, ChatSessionCancelledResult, ChatSessionDelta,
-    ChatSessionStatus, DaemonEndpoint, ProtocolErrorCode,
+    ChatSessionStatus, ConversationGetParams, ConversationSendParams, DaemonEndpoint,
+    ProtocolErrorCode,
 };
 use koteli_shared::error::{LLMError, ProviderErrorKind};
 use tokio::sync::{mpsc, oneshot};
@@ -204,6 +205,72 @@ fn anchor_prepared_retry(mut failed: FailedTurn, history_len: usize) -> FailedTu
     failed
 }
 
+/// Start `params`'s turn: with only its new messages when the daemon's
+/// stored copy is the tab's history (ADR-0015), else as an import of it.
+///
+/// WHY the check: the daemon's copy is the one several clients share, so a
+/// send must not run on a different one. Anything uncertain (no stored copy,
+/// an older daemon, a copy that differs, a retry) imports, as every turn did
+/// before.
+async fn start_turn(
+    client: &mut DaemonClient,
+    params: ChatAgentStartParams,
+) -> Result<koteli_protocol::ChatSessionStartResult, ClientError> {
+    if params.retry.is_none()
+        && daemon_holds(client, &params.conversation_id, &params.history).await
+    {
+        let send = ConversationSendParams {
+            conversation_id: params.conversation_id.clone(),
+            root: params.root.clone(),
+            messages: params.messages.clone(),
+            retry: false,
+            profile: params.profile.clone(),
+            model_profile: params.model_profile.clone(),
+            reasoning_effort: params.reasoning_effort,
+            system_prompt: params.system_prompt.clone(),
+            allow_destructive: params.allow_destructive,
+            interactive_input: params.interactive_input,
+            unattended: None,
+        };
+        match client.conversation_send(send).await {
+            Err(ClientError::Daemon {
+                code: Some(ProtocolErrorCode::MethodNotFound),
+                ..
+            }) => {}
+            sent => return sent,
+        }
+    }
+    client.chat_agent_start(params).await
+}
+
+/// Whether the daemon stores `history` as the conversation: the same length,
+/// ending in the same message.
+async fn daemon_holds(
+    client: &mut DaemonClient,
+    conversation_id: &str,
+    history: &[koteli_protocol::ChatMessage],
+) -> bool {
+    let Some(last) = history.last() else {
+        return false;
+    };
+    let len = u64::try_from(history.len()).unwrap_or(u64::MAX);
+    let page = client
+        .conversation_get(ConversationGetParams {
+            conversation_id: conversation_id.to_owned(),
+            offset: len - 1,
+            limit: Some(1),
+        })
+        .await;
+    page.is_ok_and(|page| {
+        page.summary.message_count == len
+            && page.messages.first().is_some_and(|kept| {
+                kept.role == last.role
+                    && kept.content == last.content
+                    && kept.tool_call_id == last.tool_call_id
+            })
+    })
+}
+
 /// Start one turn in the daemon and relay it until it ends.
 ///
 /// A turn that never starts reports only its error. The unsent result tells
@@ -223,8 +290,7 @@ async fn run_daemon_turn(
     };
     let conversation_id = params.conversation_id.clone();
     let started = match DaemonClient::connect_endpoint(current.clone()).await {
-        Ok(mut client) => client
-            .chat_agent_start(params)
+        Ok(mut client) => start_turn(&mut client, params)
             .await
             .map(|started| (client, started)),
         Err(error) => Err(error),
@@ -794,6 +860,114 @@ mod tests {
             .unwrap_err();
 
         assert!(error.to_string().contains("daemon not connected"));
+    }
+
+    /// What the daemon answers a turn's `conversation.get` with.
+    #[derive(Clone, Copy, Debug)]
+    enum Stored {
+        /// The tab's history exactly: one message, "earlier".
+        Same,
+        /// Another client added a turn.
+        Longer,
+        /// No record of the conversation.
+        Missing,
+        /// A daemon from before `conversation.*`.
+        OldDaemon,
+    }
+
+    /// Start a turn against a fake daemon that stores `stored`; returns the
+    /// method the turn started with and its params.
+    async fn started_with(stored: Stored, input: TurnInput) -> (String, serde_json::Value) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::loopback(listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            answer_status_probe(&mut stream).await;
+            loop {
+                let request = receive(&mut stream).await;
+                if request.method == RpcMethod::ConversationGet.as_str() {
+                    let count = match stored {
+                        Stored::Same => 1,
+                        Stored::Longer => 3,
+                        Stored::Missing | Stored::OldDaemon => {
+                            let code = match stored {
+                                Stored::Missing => ProtocolErrorCode::NotFound,
+                                _ => ProtocolErrorCode::MethodNotFound,
+                            };
+                            transport::send_frame(
+                                &mut stream,
+                                &ResponseEnvelope::coded_err(request.id, code, "no"),
+                            )
+                            .await
+                            .unwrap();
+                            continue;
+                        }
+                    };
+                    let page = koteli_protocol::ConversationGetResult {
+                        summary: koteli_protocol::ConversationSummary {
+                            conversation_id: "conversation-1".into(),
+                            title: None,
+                            created_at: String::new(),
+                            updated_at: String::new(),
+                            message_count: count,
+                            last_outcome: None,
+                            retry_available: false,
+                            unattended: None,
+                            size_bytes: 0,
+                            awaiting: None,
+                        },
+                        messages: wire_messages(&["earlier"]),
+                        offset: 0,
+                        failed_turn: None,
+                    };
+                    transport::send_frame(
+                        &mut stream,
+                        &ResponseEnvelope::ok(request.id, serde_json::to_value(page).unwrap()),
+                    )
+                    .await
+                    .unwrap();
+                    continue;
+                }
+                let started = serde_json::json!({
+                    "session_id": "s1", "next_cursor": 0, "status": "running"
+                });
+                transport::send_frame(&mut stream, &ResponseEnvelope::ok(request.id, started))
+                    .await
+                    .unwrap();
+                return (request.method, request.params);
+            }
+        });
+        let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+        let params = agent_start_params("build".into(), "/project".into(), turn_request(input));
+        start_turn(&mut client, params).await.unwrap();
+        server.await.unwrap()
+    }
+
+    /// The table of how a turn starts (ADR-0015, I-045 S4a): only its new
+    /// messages when the daemon holds the tab's history, else an import.
+    #[tokio::test]
+    async fn a_turn_sends_only_what_is_new_when_the_daemon_holds_the_history() {
+        let fresh = || TurnInput::Fresh(vec![ChatMessage::user("now")]);
+        let (method, params) = started_with(Stored::Same, fresh()).await;
+        assert_eq!(method, RpcMethod::ConversationSend.as_str());
+        assert_eq!(params["messages"][0]["content"], "now");
+        assert!(params.get("history").is_none(), "{params}");
+
+        for stored in [Stored::Longer, Stored::Missing, Stored::OldDaemon] {
+            let (method, params) = started_with(stored, fresh()).await;
+            assert_eq!(method, RpcMethod::ChatAgentStart.as_str(), "{stored:?}");
+            assert_eq!(params["history"][0]["content"], "earlier", "{stored:?}");
+        }
+
+        // A retry replays exactly what the tab holds.
+        let failed = FailedTurn {
+            prepared: vec![ChatMessage::user("again")],
+            turn_start: 1,
+            checkpoint_len: 1,
+            retry_allowed: true,
+        };
+        let (method, _) = started_with(Stored::Same, TurnInput::Retry(failed)).await;
+        assert_eq!(method, RpcMethod::ChatAgentStart.as_str());
     }
 
     #[test]

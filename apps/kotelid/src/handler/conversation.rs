@@ -66,6 +66,17 @@ pub(super) async fn rename(request: &RequestEnvelope, service: &ChatService) -> 
     }
 }
 
+pub(super) async fn compact(request: &RequestEnvelope, service: &ChatService) -> ResponseEnvelope {
+    let params: koteli_protocol::ConversationCompactParams = match parse_params_or_reply(request) {
+        Ok(params) => params,
+        Err(reply) => return *reply,
+    };
+    match service.compact_conversation(params).await {
+        Ok(compacted) => serialized_response(request.id, compacted),
+        Err(error) => conversation_error_response(request.id, &error),
+    }
+}
+
 pub(super) async fn delete(request: &RequestEnvelope, service: &ChatService) -> ResponseEnvelope {
     let params: ConversationIdParams = match parse_params_or_reply(request) {
         Ok(params) => params,
@@ -171,6 +182,21 @@ mod tests {
             )
             .await,
         );
+        // One turn is nothing to compact; a stale count is refused.
+        let compacted: koteli_protocol::ConversationCompactResult = result(
+            call(
+                &application,
+                RpcMethod::ConversationCompact,
+                json!({"conversation_id": id, "expected_message_count": 2}),
+            )
+            .await,
+        );
+        let stale = call(
+            &application,
+            RpcMethod::ConversationCompact,
+            json!({"conversation_id": id, "expected_message_count": 9}),
+        )
+        .await;
         let deleted: ConversationDeletedResult = result(
             call(
                 &application,
@@ -185,6 +211,9 @@ mod tests {
         assert_eq!(listed.conversations[0].message_count, 2);
         assert_eq!(page.offset, 1);
         assert_eq!(page.messages.len(), 1);
+        assert_eq!(compacted.removed_messages, 0);
+        assert!(compacted.reason.is_some(), "{compacted:?}");
+        assert_eq!(stale.error_code, Some(ProtocolErrorCode::Conflict));
         assert!(deleted.deleted);
     }
 

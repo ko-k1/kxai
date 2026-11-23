@@ -56,6 +56,7 @@ pub(super) async fn dispatch(
         Ok(RpcMethod::ConversationList) => conversation::list(request, state.chat()).await,
         Ok(RpcMethod::ConversationGet) => conversation::get(request, state.chat()).await,
         Ok(RpcMethod::ConversationSend) => conversation::send(request, state.chat()).await,
+        Ok(RpcMethod::ConversationCompact) => conversation::compact(request, state.chat()).await,
         Ok(RpcMethod::ConversationRename) => conversation::rename(request, state.chat()).await,
         Ok(RpcMethod::ConversationDelete) => conversation::delete(request, state.chat()).await,
         Ok(RpcMethod::DaemonStatus) => match state.status().await {

@@ -120,6 +120,7 @@ fn current_daemon_endpoint_retains_legacy_reader_fields() {
 const CHAT_AGENT_START_WITH_HISTORY: &str =
     include_str!("fixtures/chat-agent-start-with-history.json");
 const CONVERSATION_SEND: &str = include_str!("fixtures/conversation-send.json");
+const CONVERSATION_COMPACT: &str = include_str!("fixtures/conversation-compact.json");
 const CONVERSATION_LIST_RESULT: &str = include_str!("fixtures/conversation-list-result.json");
 
 /// WHY pinned: `chat_agent.start` with `history` stays the import path for
@@ -159,6 +160,37 @@ fn a_send_names_only_the_new_messages() {
         params.unattended,
         Some(koteli_protocol::UnattendedMode::Automate)
     );
+}
+
+/// WHY pinned: compaction moved into the daemon (ADR-0015, I-045 S4a); a
+/// client applies the result to its own copy, so every field it reads must
+/// keep its spelling.
+#[test]
+fn a_compaction_keeps_its_field_names() {
+    let pinned: serde_json::Value = serde_json::from_str(CONVERSATION_COMPACT).unwrap();
+    let request: RequestEnvelope = serde_json::from_value(pinned["request"].clone()).unwrap();
+    assert_eq!(
+        request.method.parse::<RpcMethod>().unwrap(),
+        RpcMethod::ConversationCompact
+    );
+    let params: koteli_protocol::ConversationCompactParams =
+        serde_json::from_value(request.params.clone()).unwrap();
+    assert_eq!(params.target_tokens, Some(4000));
+    assert_eq!(params.context_window, Some(128_000));
+    assert_eq!(params.expected_message_count, Some(12));
+    assert_eq!(serde_json::to_value(&params).unwrap(), request.params);
+
+    let result: koteli_protocol::ConversationCompactResult =
+        serde_json::from_value(pinned["result"].clone()).unwrap();
+    assert_eq!(result.removed_messages, 8);
+    assert_eq!(result.method.as_deref(), Some("llm"));
+    assert!(result.reason.is_none());
+    assert_eq!(serde_json::to_value(&result).unwrap(), pinned["result"]);
+
+    // Only the id is required.
+    let minimal: koteli_protocol::ConversationCompactParams =
+        serde_json::from_value(serde_json::json!({"conversation_id": "c"})).unwrap();
+    assert_eq!(minimal.target_tokens, None);
 }
 
 #[test]

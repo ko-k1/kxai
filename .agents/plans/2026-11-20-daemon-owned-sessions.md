@@ -93,3 +93,9 @@ session." Ordering: "Separate Initiatives", after I-044.
   by user" (pre-existing wording). Next: S4 (several clients render one
   stream; the TUI moves to `conversation.send` once compaction is daemon
   side).
+- 2026-11-23 — S4 split into S4a (history in the daemon), S4b (shared-stream
+  events and the TUI), S4c (`koteli-cli`), S4d (GUI); the user approved
+  `conversation.compact`. S4a (T-200) done: the TUI imports only when the
+  daemon's copy differs; that import can still overwrite another client's
+  newer turns until S4b keeps the TUI following them. `/undo` puts the undone
+  prompt back in the composer (seen live: a typed prompt is appended to it).

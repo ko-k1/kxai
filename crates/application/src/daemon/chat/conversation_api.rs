@@ -1,10 +1,10 @@
 //! `conversation.*`: the conversations the daemon keeps (ADR-0015).
 
 use koteli_protocol::{
-    ChatAgentStartParams, ChatFailedTurn, ChatSessionStartResult, ConversationCreateParams,
-    ConversationDeletedResult, ConversationGetParams, ConversationGetResult,
-    ConversationListResult, ConversationOutcome, ConversationRenameParams, ConversationSendParams,
-    ConversationSummary, UnattendedMode,
+    ChatAgentStartParams, ChatFailedTurn, ChatSessionStartResult, ConversationCompactParams,
+    ConversationCompactResult, ConversationCreateParams, ConversationDeletedResult,
+    ConversationGetParams, ConversationGetResult, ConversationListResult, ConversationOutcome,
+    ConversationRenameParams, ConversationSendParams, ConversationSummary, UnattendedMode,
 };
 use tracing::warn;
 
@@ -12,7 +12,7 @@ use super::conversations::{ConversationError, TurnRecorder, TurnStart, valid_id}
 use super::{ChatService, ChatSessionError, TurnSource};
 
 /// Run a store operation on the blocking pool: it reads and writes files.
-async fn blocking<T: Send + 'static>(
+pub(super) async fn blocking<T: Send + 'static>(
     operation: impl FnOnce() -> Result<T, ConversationError> + Send + 'static,
 ) -> Result<T, ConversationError> {
     tokio::task::spawn_blocking(operation)
@@ -105,6 +105,119 @@ impl ChatService {
         Ok(ConversationDeletedResult { deleted })
     }
 
+    /// Summarize a stored conversation's older turns into one message, cut
+    /// between whole turns as the caller's target asks.
+    ///
+    /// A failed or useless model summary falls back to one built from the
+    /// messages; when neither shrinks the conversation, nothing is written
+    /// and `reason` says why.
+    pub async fn compact_conversation(
+        &self,
+        params: ConversationCompactParams,
+    ) -> Result<ConversationCompactResult, ConversationError> {
+        use crate::compaction::{
+            accepts_summary, estimate_messages_tokens, llm_extract::extract_session_summary,
+            local_structured_summary, summary_output_limit, whole_turn_split,
+        };
+        use crate::protocol_conversion::{chat_message_from_core, chat_message_to_core};
+
+        let id = params.conversation_id.clone();
+        {
+            let bindings = self.conversation_sessions.lock().await;
+            if let Some(current) = bindings.get(&id)
+                && self.agent_turn_running(current).await
+            {
+                return Err(ConversationError::TurnInProgress { id });
+            }
+        }
+        let store = self.conversations.clone();
+        let read_id = id.clone();
+        let (record, size) = blocking(move || store.load(&read_id)).await?;
+        if params.expected_message_count.is_some_and(|expected| {
+            expected != u64::try_from(record.messages.len()).unwrap_or(u64::MAX)
+        }) {
+            return Err(ConversationError::Changed { id });
+        }
+        let nothing = |summary: ConversationSummary, reason: &str| ConversationCompactResult {
+            summary,
+            removed_messages: 0,
+            summary_text: None,
+            method: None,
+            reason: Some(reason.to_owned()),
+            token_usage: 0,
+            telemetry: None,
+        };
+        let messages: Vec<_> = record
+            .messages
+            .iter()
+            .cloned()
+            .map(chat_message_to_core)
+            .collect();
+        let Some(split) = whole_turn_split(&messages, params.target_tokens) else {
+            return Ok(nothing(
+                record.summary(size),
+                "nothing to compact at this target",
+            ));
+        };
+        let removed = &messages[..split];
+        let removed_tokens = estimate_messages_tokens(removed);
+        let max_output_tokens = summary_output_limit(params.context_window);
+        // WHY the `compactor` profile: the one clients compacted with, so a
+        // configured summary model keeps answering.
+        let response = match self.backend(Some("compactor")).await {
+            Ok(backend) => extract_session_summary(removed, &*backend, max_output_tokens).await,
+            Err(failure) => Err(failure),
+        };
+        let (candidate, telemetry, token_usage, mut method) = match response {
+            Ok(response) => (
+                response.content,
+                response.telemetry,
+                response.token_usage,
+                "llm",
+            ),
+            Err(failure) => {
+                warn!(conversation = %id, %failure, "the compactor failed; summarizing locally");
+                (String::new(), None, 0, "local_fallback")
+            }
+        };
+        let summary = if accepts_summary(&candidate, removed_tokens) {
+            candidate
+        } else {
+            method = "local_fallback";
+            let fallback = local_structured_summary(removed, max_output_tokens);
+            if !accepts_summary(&fallback, removed_tokens) {
+                let mut result = nothing(
+                    record.summary(size),
+                    "compaction did not shrink the removed context",
+                );
+                result.token_usage = token_usage;
+                result.telemetry = telemetry;
+                return Ok(result);
+            }
+            fallback
+        };
+        let store = self.conversations.clone();
+        let message =
+            chat_message_from_core(koteli_core::tool::ChatMessage::compacted(summary.clone()));
+        let revision = record.revision;
+        let written_id = id.clone();
+        let summary_after = blocking(move || {
+            store.compact(&written_id, revision, split, message)?;
+            let (record, size) = store.load(&written_id)?;
+            Ok(record.summary(size))
+        })
+        .await?;
+        Ok(ConversationCompactResult {
+            summary: summary_after,
+            removed_messages: u64::try_from(split).unwrap_or(u64::MAX),
+            summary_text: Some(summary),
+            method: Some(method.to_owned()),
+            reason: None,
+            token_usage,
+            telemetry,
+        })
+    }
+
     /// Run a turn on a stored conversation with only its new messages; the
     /// daemon supplies the history (ADR-0015 Decision 2).
     pub async fn send_to_conversation(
@@ -167,6 +280,7 @@ impl ChatService {
     pub(super) async fn begin_recording(
         &self,
         params: &ChatAgentStartParams,
+        turn_id: &str,
         source: TurnSource,
     ) -> Result<(Option<TurnRecorder>, Option<UnattendedMode>), ChatSessionError> {
         let history_len = u64::try_from(params.history.len()).unwrap_or(u64::MAX);
@@ -202,6 +316,7 @@ impl ChatService {
             model_profile: params.model_profile.clone(),
             reasoning_effort: params.reasoning_effort,
             unattended,
+            turn_id: Some(turn_id.to_owned()),
         };
         let store = self.conversations.clone();
         match blocking(move || store.begin_turn(start)).await {
@@ -515,6 +630,7 @@ mod tests {
         let (_, chosen) = chat
             .begin_recording(
                 &params,
+                "running-turn",
                 TurnSource::Stored {
                     revision: created_revision(chat, &id).await,
                     unattended: None,
@@ -581,6 +697,7 @@ mod tests {
         let recorder = chat
             .begin_recording(
                 &params,
+                "running-turn",
                 TurnSource::Stored {
                     revision: created_revision(chat, &id).await,
                     unattended: None,
@@ -639,6 +756,90 @@ mod tests {
             ConversationDeletedResult { deleted: true }
         );
 
+        runtime.shutdown().await.unwrap();
+    }
+
+    /// The daemon compacts its stored copy, cut between whole turns; the
+    /// result says what the summary replaced, for the client to do the same.
+    #[tokio::test]
+    async fn compaction_rewrites_the_stored_conversation() {
+        use super::super::conversations::{TurnEnd, TurnStart};
+        let project = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let runtime = daemon(project.path(), home.path()).await;
+        let application = runtime.application();
+        let chat = application.chat();
+        // Three long turns, so a summary has something to shrink.
+        let long = "the parser fails on an empty input line ".repeat(60);
+        let mut messages = Vec::new();
+        for n in 0..3 {
+            messages.push(ChatMessage::user(format!("question {n}: {long}")));
+            messages.push(ChatMessage::assistant(format!("answer {n}: {long}")));
+        }
+        let store = chat.conversations.clone();
+        let seeded = messages.clone();
+        blocking(move || {
+            store.begin_turn(TurnStart {
+                conversation_id: "c1".into(),
+                import: Some(Vec::new()),
+                expected_revision: None,
+                pending: ChatFailedTurn {
+                    prepared: Vec::new(),
+                    turn_start: 0,
+                    checkpoint_len: 0,
+                    retry_allowed: true,
+                },
+                profile: None,
+                model_profile: None,
+                reasoning_effort: None,
+                unattended: None,
+                turn_id: None,
+            })?;
+            store.finish_turn(
+                "c1",
+                TurnEnd {
+                    messages: seeded,
+                    failed_turn: None,
+                    outcome: ConversationOutcome::Completed,
+                    previous_manifest: None,
+                },
+            )
+        })
+        .await
+        .unwrap();
+
+        let compacted = chat
+            .compact_conversation(ConversationCompactParams {
+                conversation_id: "c1".into(),
+                target_tokens: None,
+                context_window: None,
+                expected_message_count: Some(6),
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(compacted.removed_messages, 2, "{compacted:?}");
+        let method = compacted.method.as_deref().unwrap();
+        assert!(["llm", "local_fallback"].contains(&method), "{method}");
+        let stored = chat
+            .get_conversation(ConversationGetParams {
+                conversation_id: "c1".into(),
+                offset: 0,
+                limit: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(stored.summary.message_count, 5);
+        assert_eq!(compacted.summary.message_count, 5);
+        assert_eq!(
+            stored.messages[0].source.as_deref(),
+            Some("compacted_history")
+        );
+        assert_eq!(
+            Some(&stored.messages[0].content),
+            compacted.summary_text.as_ref()
+        );
+        assert!(stored.messages[1].content.starts_with("question 1"));
         runtime.shutdown().await.unwrap();
     }
 

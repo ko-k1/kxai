@@ -92,6 +92,7 @@ impl App {
         let Some((
             messages,
             split,
+            target,
             context_window,
             agent,
             model,
@@ -113,6 +114,7 @@ impl App {
             Some((
                 messages,
                 split,
+                target,
                 chat.context_window,
                 chat.current_agent.name().to_string(),
                 chat.model_name.clone(),
@@ -135,8 +137,25 @@ impl App {
             koteli_application::compaction::summary_output_limit(context_window);
         let backend =
             DaemonChatBackend::new(self.connection.chat_daemon_endpoint.clone(), "compactor");
+        let endpoint = self.connection.chat_daemon_endpoint.current();
+        let compact = koteli_protocol::ConversationCompactParams {
+            conversation_id: session_id.to_string(),
+            target_tokens: target,
+            context_window,
+            expected_message_count: u64::try_from(messages.len()).ok(),
+        };
         let (tx, rx) = tokio::sync::oneshot::channel();
         let task_handle = tokio::spawn(async move {
+            // WHY the daemon first: it holds the copy every client shares
+            // (ADR-0015, I-045 S4a); compacting only here would leave it
+            // behind. Anything else (an older daemon, a copy it does not
+            // hold or that differs) compacts here, as before.
+            if let Some(endpoint) = endpoint
+                && let Some(output) = compact_in_daemon(endpoint, compact).await
+            {
+                let _ = tx.send(output);
+                return;
+            }
             let removed_tokens =
                 koteli_application::compaction::estimate_messages_tokens(&removed_for_task);
             let response = koteli_application::compaction::llm_extract::extract_session_summary(
@@ -183,6 +202,7 @@ impl App {
                 telemetry,
                 token_usage,
                 method,
+                daemon_split: None,
             });
         });
 
@@ -227,6 +247,7 @@ impl App {
                             telemetry: None,
                             token_usage: 0,
                             method: "failed".into(),
+                            daemon_split: None,
                         })
                     }
                 },
@@ -294,6 +315,18 @@ impl App {
             return;
         };
 
+        // WHY re-cut: the daemon cut its own copy; the same messages and
+        // target give the same cut, but the tab follows the stored copy.
+        let mut pending = pending;
+        if let Some(split) = result.daemon_split
+            && split != pending.removed.len()
+        {
+            let mut all = std::mem::take(&mut pending.removed);
+            all.append(&mut pending.kept);
+            let split = split.min(all.len());
+            pending.kept = all.split_off(split);
+            pending.removed = all;
+        }
         let mut replacement = vec![ChatMessage::compacted(summary.clone())];
         replacement.extend(pending.kept.clone());
         let after_tokens = koteli_application::compaction::estimate_messages_tokens(&replacement);
@@ -360,5 +393,140 @@ impl App {
                     .update_telemetry(pending.session_id, telemetry);
             }
         }
+    }
+}
+
+/// Compact the stored conversation in the daemon; `None` when the TUI should
+/// compact locally instead.
+async fn compact_in_daemon(
+    endpoint: koteli_protocol::DaemonEndpoint,
+    params: koteli_protocol::ConversationCompactParams,
+) -> Option<CompactorOutput> {
+    let mut client = koteli_client::DaemonClient::connect_endpoint(endpoint)
+        .await
+        .ok()?;
+    match client.conversation_compact(params).await {
+        Ok(result) => Some(CompactorOutput {
+            summary: result.summary_text.filter(|_| result.removed_messages > 0),
+            error: result.reason,
+            telemetry: result.telemetry,
+            token_usage: result.token_usage,
+            method: result.method.unwrap_or_else(|| "failed".into()),
+            daemon_split: usize::try_from(result.removed_messages)
+                .ok()
+                .filter(|split| *split > 0),
+        }),
+        Err(error) => {
+            tracing::info!(%error, "the daemon did not compact; compacting locally");
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use koteli_protocol::frame as transport;
+    use koteli_protocol::{RequestEnvelope, ResponseEnvelope, RpcMethod};
+    use tokio::net::{TcpListener, TcpStream};
+
+    use super::*;
+
+    async fn receive(stream: &mut TcpStream) -> RequestEnvelope {
+        serde_json::from_value(transport::recv_frame(stream).await.unwrap().unwrap()).unwrap()
+    }
+
+    /// An app whose focused tab shows a stored session of three long turns.
+    fn app_with_three_turns(root: &std::path::Path) -> App {
+        let mut app = App::new_disconnected();
+        app.session.store = SessionStore::new(root);
+        let session_id = app
+            .session
+            .store
+            .try_create_session_with_title("Ask", "test", "question 0")
+            .unwrap();
+        let long = "the parser fails on an empty input line ".repeat(40);
+        for n in 0..3 {
+            for message in [
+                ChatMessage::user(format!("question {n}: {long}")),
+                ChatMessage::assistant(format!("answer {n}: {long}")),
+            ] {
+                app.session
+                    .store
+                    .append_chat_message(session_id, message, "Ask", "test", 0)
+                    .unwrap();
+            }
+        }
+        let (chat, _, _) = app.load_chat_session_model(session_id).unwrap();
+        app.set_chat_model(chat);
+        let workspace = app.chat.workspace.as_mut().unwrap();
+        let tab_id = workspace.focused_tab_id();
+        workspace.tab_mut(tab_id).unwrap().session_id = Some(session_id);
+        app.session.store.current_id = Some(session_id);
+        app
+    }
+
+    /// `/compact` compacts the daemon's stored copy, and the tab and its
+    /// local session take the daemon's summary (ADR-0015, I-045 S4a).
+    #[tokio::test]
+    async fn compaction_follows_the_daemons_stored_copy() {
+        let root = std::env::temp_dir().join(format!("koteli-compact-{}", Uuid::now_v7()));
+        let mut app = app_with_three_turns(&root);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint =
+            koteli_protocol::DaemonEndpoint::loopback(listener.local_addr().unwrap().port());
+        app.connection.chat_daemon_endpoint.replace(Some(endpoint));
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let status = receive(&mut stream).await;
+            let answer = serde_json::json!({
+                "running_tasks": 0, "queued_tasks": 0, "total_events": 0, "uptime_secs": 0
+            });
+            transport::send_frame(&mut stream, &ResponseEnvelope::ok(status.id, answer))
+                .await
+                .unwrap();
+            let request = receive(&mut stream).await;
+            assert_eq!(request.method, RpcMethod::ConversationCompact.as_str());
+            let compacted = serde_json::json!({
+                "summary": {
+                    "conversation_id": request.params["conversation_id"],
+                    "created_at": "", "updated_at": "", "message_count": 5,
+                    "retry_available": false, "size_bytes": 0
+                },
+                "removed_messages": 2,
+                "summary_text": "daemon summary",
+                "method": "llm",
+                "token_usage": 7
+            });
+            transport::send_frame(&mut stream, &ResponseEnvelope::ok(request.id, compacted))
+                .await
+                .unwrap();
+            request.params
+        });
+
+        app.compact_chat_session();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !app.chat.pending_compactions.is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "compaction never finished"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            app.poll_chat_compactions();
+        }
+        let sent = tokio::time::timeout(std::time::Duration::from_secs(5), server)
+            .await
+            .expect("the daemon was asked to compact")
+            .unwrap();
+
+        assert_eq!(sent["expected_message_count"], 6, "{sent}");
+        let chat = app.chat_model().unwrap();
+        assert_eq!(chat.messages[0].content, "daemon summary");
+        assert_eq!(chat.messages.len(), 5);
+        assert!(chat.messages[1].content.starts_with("question 1"));
+        let session_id = app.session.store.current_id.unwrap();
+        let reopened = SessionStore::new(&root).load_messages(session_id);
+        assert_eq!(reopened[0].message.content, "daemon summary");
+        assert_eq!(reopened.len(), 5);
+        let _ = std::fs::remove_dir_all(root);
     }
 }
