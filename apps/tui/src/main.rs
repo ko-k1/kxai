@@ -1,6 +1,5 @@
 mod app;
 mod clipboard;
-mod compaction;
 mod daemon;
 mod event;
 mod export;

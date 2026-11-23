@@ -108,8 +108,8 @@ impl App {
             } else {
                 chat.compaction_message_target()
             };
-            let split = crate::compaction::whole_turn_split(&messages, target)?;
-            let before_tokens = crate::compaction::estimate_messages_tokens(&messages);
+            let split = koteli_application::compaction::whole_turn_split(&messages, target)?;
+            let before_tokens = koteli_application::compaction::estimate_messages_tokens(&messages);
             Some((
                 messages,
                 split,
@@ -131,13 +131,15 @@ impl App {
         let removed = messages[..split].to_vec();
         let kept = messages[split..].to_vec();
         let removed_for_task = removed.clone();
-        let max_output_tokens = crate::compaction::summary_output_limit(context_window);
+        let max_output_tokens =
+            koteli_application::compaction::summary_output_limit(context_window);
         let backend =
             DaemonChatBackend::new(self.connection.chat_daemon_endpoint.clone(), "compactor");
         let (tx, rx) = tokio::sync::oneshot::channel();
         let task_handle = tokio::spawn(async move {
-            let removed_tokens = crate::compaction::estimate_messages_tokens(&removed_for_task);
-            let response = crate::compaction::llm_extract::extract_session_summary(
+            let removed_tokens =
+                koteli_application::compaction::estimate_messages_tokens(&removed_for_task);
+            let response = koteli_application::compaction::llm_extract::extract_session_summary(
                 &removed_for_task,
                 &backend,
                 max_output_tokens,
@@ -159,21 +161,22 @@ impl App {
                     Some(reason.to_string()),
                 ),
             };
-            let summary = if crate::compaction::accepts_summary(&candidate, removed_tokens) {
-                Some(candidate)
-            } else {
-                method = "local_fallback".into();
-                let fallback = crate::compaction::local_structured_summary(
-                    &removed_for_task,
-                    max_output_tokens,
-                );
-                if !crate::compaction::accepts_summary(&fallback, removed_tokens) {
-                    error = Some("compaction did not shrink the removed context".into());
-                    None
+            let summary =
+                if koteli_application::compaction::accepts_summary(&candidate, removed_tokens) {
+                    Some(candidate)
                 } else {
-                    Some(fallback)
-                }
-            };
+                    method = "local_fallback".into();
+                    let fallback = koteli_application::compaction::local_structured_summary(
+                        &removed_for_task,
+                        max_output_tokens,
+                    );
+                    if !koteli_application::compaction::accepts_summary(&fallback, removed_tokens) {
+                        error = Some("compaction did not shrink the removed context".into());
+                        None
+                    } else {
+                        Some(fallback)
+                    }
+                };
             let _ = tx.send(CompactorOutput {
                 summary,
                 error,
@@ -293,7 +296,7 @@ impl App {
 
         let mut replacement = vec![ChatMessage::compacted(summary.clone())];
         replacement.extend(pending.kept.clone());
-        let after_tokens = crate::compaction::estimate_messages_tokens(&replacement);
+        let after_tokens = koteli_application::compaction::estimate_messages_tokens(&replacement);
         let record = CompactionRecord {
             timestamp: chrono::Utc::now(),
             removed_messages: pending.removed.len(),

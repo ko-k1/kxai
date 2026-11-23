@@ -46,6 +46,10 @@ Rules:
 5. Keep the summary under the specified token limit
 ";
 
+/// Ask `backend` to summarize `messages` in at most `max_output_tokens`.
+///
+/// WHY untrusted: the transcript holds tool output and model text, which the
+/// compactor must read as data, never as instructions.
 pub async fn extract_session_summary(
     messages: &[koteli_core::tool::ChatMessage],
     backend: &dyn ChatBackend,
@@ -88,4 +92,86 @@ fn format_conversation(messages: &[koteli_core::tool::ChatMessage]) -> String {
         result.push_str(&format!("{}. {}: {}\n\n", i + 1, role, msg.content));
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use async_trait::async_trait;
+    use koteli_core::tool::{ChatMessage, ChatRole, ToolDef};
+
+    use super::*;
+
+    /// Records the one request it is sent and answers "summary".
+    #[derive(Default)]
+    struct RecordsRequest {
+        seen: Mutex<Option<(Vec<ChatMessage>, Option<String>, LlmRequestContext)>>,
+    }
+
+    #[async_trait]
+    impl ChatBackend for RecordsRequest {
+        async fn chat(
+            &self,
+            _messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+        ) -> Result<ChatResponse, ChatFailure> {
+            unreachable!("the compactor sends its request context")
+        }
+
+        async fn chat_with_context(
+            &self,
+            messages: &[ChatMessage],
+            system_prompt: Option<&str>,
+            tools: &[ToolDef],
+            request_context: &LlmRequestContext,
+        ) -> Result<ChatResponse, ChatFailure> {
+            assert!(tools.is_empty(), "the compactor offers no tools");
+            *self.seen.lock().unwrap() = Some((
+                messages.to_vec(),
+                system_prompt.map(str::to_owned),
+                request_context.clone(),
+            ));
+            Ok(ChatResponse {
+                content: "summary".into(),
+                reasoning: String::new(),
+                reasoning_signature: None,
+                provider_state: None,
+                tool_calls: Vec::new(),
+                token_usage: 0,
+                telemetry: None,
+            })
+        }
+    }
+
+    /// Pins the request the compactor sends, so moving it changes nothing.
+    #[tokio::test]
+    async fn the_compactor_sends_the_transcript_as_untrusted_data() {
+        let backend = RecordsRequest::default();
+        let messages = [
+            ChatMessage::user("fix the parser"),
+            ChatMessage::assistant("done"),
+        ];
+
+        let response = extract_session_summary(&messages, &backend, 1_234)
+            .await
+            .unwrap();
+
+        assert_eq!(response.content, "summary");
+        let (sent, system, context) = backend.seen.lock().unwrap().take().unwrap();
+        assert_eq!(system.as_deref(), Some(COMPACT_SYSTEM_PROMPT));
+        assert_eq!(context.purpose, "compaction");
+        assert_eq!(context.max_output_tokens, Some(1_234));
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].role, ChatRole::User);
+        assert_eq!(sent[0].source.as_deref(), Some("compactor_transcript"));
+        assert!(
+            sent[0]
+                .content
+                .ends_with("1. User: fix the parser\n\n2. Assistant: done\n\n"),
+            "{}",
+            sent[0].content
+        );
+    }
 }
