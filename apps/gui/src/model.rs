@@ -11,7 +11,7 @@ use koteli_graph::{AgentGraph, GraphScope};
 use koteli_protocol::{
     AgentProfileEntry, ChatAgentEvent, ChatAgentStartParams, ChatConfirmationAction,
     ChatFailedTurn, ChatMessage, ChatRole, DaemonEndpoint, EventFrame, GraphNodeDetail,
-    GraphSnapshotResult, PromptAnswer, TaskPlan, TaskSummary,
+    GraphSnapshotResult, PromptAnswer, TaskPlan, TaskSummary, UnattendedMode,
 };
 use koteli_shared::context::ContextManifest;
 use koteli_shared::event::{AgentControlMode, Event};
@@ -75,6 +75,10 @@ pub const SLASH_COMMANDS: &[SlashCommandSpec] = &[
         name: "/stop",
         description: "Stop the running turn",
     },
+    SlashCommandSpec {
+        name: "/unattended",
+        description: "Show or set what prompts do while no client answers (wait, automate)",
+    },
 ];
 
 /// What a composer line asks for.
@@ -87,6 +91,8 @@ pub enum SlashCommand {
     Graph,
     Retry,
     Stop,
+    /// `/unattended [wait|automate]`: the argument, when one was given.
+    Unattended(Option<String>),
     Unknown,
 }
 
@@ -120,6 +126,9 @@ pub fn parse_slash_command(input: &str) -> Option<SlashCommand> {
         ("/graph", true) => SlashCommand::Graph,
         ("/retry", true) => SlashCommand::Retry,
         ("/stop", true) => SlashCommand::Stop,
+        ("/unattended", _) => {
+            SlashCommand::Unattended((!rest.is_empty()).then(|| rest.to_string()))
+        }
         _ => SlashCommand::Unknown,
     };
     Some(command)
@@ -300,6 +309,11 @@ pub struct Thread {
     /// The turn running here is another client's, so its opening message
     /// is shown with who sent it.
     following_other: bool,
+    /// The conversation's unattended mode as the daemon last said, or as
+    /// `/unattended` chose; `None`: the daemon's default.
+    pub unattended: Option<UnattendedMode>,
+    /// A mode `/unattended` chose, sent with the next turn only.
+    unattended_next: Option<UnattendedMode>,
 }
 
 impl Thread {
@@ -319,6 +333,8 @@ impl Thread {
             loaded: true,
             awaiting: None,
             following_other: false,
+            unattended: None,
+            unattended_next: None,
         }
     }
 
@@ -329,6 +345,7 @@ impl Thread {
             stored: true,
             loaded: false,
             awaiting: summary.awaiting.clone(),
+            unattended: summary.unattended,
             ..Self::new(summary.conversation_id.clone(), title, None)
         }
     }
@@ -345,6 +362,7 @@ impl Thread {
         self.stored = true;
         self.loaded = true;
         self.awaiting = stored.summary.awaiting;
+        self.learn_unattended(stored.summary.unattended);
         if let Some(title) = stored.summary.title {
             self.title = thread_title(&title);
         }
@@ -352,6 +370,13 @@ impl Thread {
 
     pub fn is_busy(&self) -> bool {
         self.turn != TurnPhase::Idle
+    }
+
+    /// Take the daemon's mode, unless a choice made here waits to be sent.
+    fn learn_unattended(&mut self, stored: Option<UnattendedMode>) {
+        if self.unattended_next.is_none() {
+            self.unattended = stored;
+        }
     }
 
     /// A failed turn the daemon says is safe to replay.
@@ -411,7 +436,13 @@ impl Thread {
         }
     }
 
-    fn start_params(&self, messages: Vec<ChatMessage>, retry: Option<ChatFailedTurn>) -> Effect {
+    /// WHY `&mut`: a chosen unattended mode is sent once, so a later switch
+    /// by another client is not overwritten by this window's older choice.
+    fn start_params(
+        &mut self,
+        messages: Vec<ChatMessage>,
+        retry: Option<ChatFailedTurn>,
+    ) -> Effect {
         Effect::StartAgentTurn {
             thread_id: self.id.clone(),
             params: Box::new(ChatAgentStartParams {
@@ -429,13 +460,14 @@ impl Thread {
                 system_prompt: None,
                 allow_destructive: false,
                 interactive_input: false,
+                unattended: self.unattended_next.take(),
             }),
         }
     }
 
     /// The effect that runs a turn of `messages`: only the new messages for
     /// a conversation the daemon keeps, the whole history otherwise.
-    fn turn_effect(&self, messages: Vec<ChatMessage>) -> Effect {
+    fn turn_effect(&mut self, messages: Vec<ChatMessage>) -> Effect {
         if !self.stored {
             return self.start_params(messages, None);
         }
@@ -446,6 +478,7 @@ impl Thread {
                 root: ".".into(),
                 messages,
                 profile: self.profile.clone(),
+                unattended: self.unattended_next.take(),
                 ..koteli_protocol::ConversationSendParams::default()
             }),
         }
@@ -913,6 +946,8 @@ pub struct GuiModel {
     pub agent_profiles: Vec<AgentProfileEntry>,
     /// The profile a new thread inherits, or the daemon's default.
     pub draft_profile: Option<String>,
+    /// The unattended mode a new thread's first turn sets.
+    pub draft_unattended: Option<UnattendedMode>,
     /// Output from the last slash command, shown above the composer.
     pub composer_notice: Option<String>,
     events: VecDeque<String>,
@@ -946,6 +981,7 @@ impl GuiModel {
             threads: Vec::new(),
             agent_profiles: Vec::new(),
             draft_profile: None,
+            draft_unattended: None,
             composer_notice: None,
             events: VecDeque::with_capacity(EVENT_HISTORY_CAPACITY),
             show_terminal,
@@ -1090,6 +1126,16 @@ impl GuiModel {
             Nav::Chat(Some(id)) => self.thread(id),
             _ => None,
         }
+    }
+
+    /// The unattended mode the composer shows for `thread`, or for the
+    /// draft when none is open.
+    pub fn unattended_label(&self, thread: Option<&Thread>) -> &'static str {
+        let mode = match thread {
+            Some(thread) => thread.unattended,
+            None => self.draft_unattended,
+        };
+        mode.map_or("daemon default", unattended_name)
     }
 
     /// The profile the composer should show: a thread's own choice, or the
@@ -1327,6 +1373,7 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
                     Some(thread) => {
                         thread.stored = true;
                         thread.awaiting = summary.awaiting.clone();
+                        thread.learn_unattended(summary.unattended);
                     }
                     // WHY after this window's own threads: the daemon lists
                     // newest first, and threads made here are newer still.
@@ -1857,9 +1904,10 @@ fn send_prompt(model: &mut GuiModel, text: String, new_thread_id: ThreadId) -> V
         Nav::Chat(Some(id)) if model.thread(id).is_some() => id.clone(),
         _ => {
             let profile = model.draft_profile.clone();
-            model
-                .threads
-                .insert(0, Thread::new(new_thread_id.clone(), &text, profile));
+            let mut thread = Thread::new(new_thread_id.clone(), &text, profile);
+            thread.unattended_next = model.draft_unattended.take();
+            thread.unattended = thread.unattended_next;
+            model.threads.insert(0, thread);
             model.nav = Nav::Chat(Some(new_thread_id.clone()));
             new_thread_id
         }
@@ -1957,6 +2005,7 @@ fn run_command(model: &mut GuiModel, input: &str) -> Vec<Effect> {
         SlashCommand::Graph => graph_command(model),
         SlashCommand::Retry => retry_command(model),
         SlashCommand::Stop => stop_command(model),
+        SlashCommand::Unattended(requested) => unattended_command(model, requested.as_deref()),
         SlashCommand::Unknown => {
             model.composer_notice = None;
             model.operation_error = Some(format!(
@@ -2048,6 +2097,54 @@ fn agent_roster_notice(model: &GuiModel) -> String {
     format!(
         "Agent: {current}. Profiles: {names}. Use /agent <name> to switch or /agent default to reset."
     )
+}
+
+/// `/unattended [wait|automate]`: show the mode, or choose it from the
+/// next turn on (ADR-0015 Decision 4); on the draft, for the new thread.
+fn unattended_command(model: &mut GuiModel, requested: Option<&str>) -> Vec<Effect> {
+    let mode = match requested.map(str::trim) {
+        None => {
+            model.composer_notice = Some(format!(
+                "Unattended: {}",
+                model.unattended_label(model.current_thread())
+            ));
+            return Vec::new();
+        }
+        Some("wait") => UnattendedMode::Wait,
+        Some("automate") => UnattendedMode::Automate,
+        Some(_) => {
+            model.operation_error = Some("Usage: /unattended [wait|automate]".into());
+            return Vec::new();
+        }
+    };
+    match model.current_thread_mut() {
+        Some(thread) => {
+            thread.unattended_next = Some(mode);
+            thread.unattended = Some(mode);
+            thread.push_notice(
+                NoticeTone::Info,
+                format!(
+                    "Unattended set to {} from the next turn.",
+                    unattended_name(mode)
+                ),
+            );
+        }
+        None => {
+            model.draft_unattended = Some(mode);
+            model.composer_notice = Some(format!(
+                "Unattended set to {} for the next thread.",
+                unattended_name(mode)
+            ));
+        }
+    }
+    Vec::new()
+}
+
+fn unattended_name(mode: UnattendedMode) -> &'static str {
+    match mode {
+        UnattendedMode::Wait => "wait",
+        UnattendedMode::Automate => "automate",
+    }
 }
 
 fn command_help() -> String {
@@ -3513,6 +3610,99 @@ mod tests {
         assert_eq!(params.conversation_id, "c1");
         assert_eq!(params.messages.len(), 1, "the daemon holds the history");
         assert_eq!(params.messages[0].content, "next");
+    }
+
+    /// The daemon's mode is shown; `/unattended` sends a choice with the
+    /// next turn only, on a stored thread and on a new one.
+    #[test]
+    fn unattended_is_shown_and_sent_once_with_the_next_turn() {
+        let mut model = connected();
+        let mut automated = summary("c1", None);
+        automated.unattended = Some(UnattendedMode::Automate);
+        listed(&mut model, vec![automated]);
+        opened(&mut model, "c1");
+        assert_eq!(
+            model.unattended_label(model.current_thread()),
+            "daemon default",
+            "the loaded record names none"
+        );
+        listed(
+            &mut model,
+            vec![{
+                let mut again = summary("c1", None);
+                again.unattended = Some(UnattendedMode::Automate);
+                again
+            }],
+        );
+        assert_eq!(model.unattended_label(model.current_thread()), "automate");
+
+        reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/unattended wait".into(),
+            },
+        );
+        // A list that still says automate does not undo a choice not yet sent.
+        listed(
+            &mut model,
+            vec![{
+                let mut again = summary("c1", None);
+                again.unattended = Some(UnattendedMode::Automate);
+                again
+            }],
+        );
+        assert_eq!(model.unattended_label(model.current_thread()), "wait");
+        let send = |model: &mut GuiModel| {
+            let effects = reduce(
+                model,
+                Action::SendPrompt {
+                    text: "next".into(),
+                    new_thread_id: "unused".into(),
+                },
+            );
+            let [Effect::SendToConversation { params, .. }] = effects.as_slice() else {
+                panic!("a stored conversation sends, got {effects:?}");
+            };
+            params.unattended
+        };
+        assert_eq!(send(&mut model), Some(UnattendedMode::Wait));
+        model.thread_mut("c1").unwrap().turn = TurnPhase::Idle;
+        assert_eq!(send(&mut model), None, "sent once");
+
+        reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/unattended sometimes".into(),
+            },
+        );
+        assert_eq!(
+            model.operation_error.as_deref(),
+            Some("Usage: /unattended [wait|automate]")
+        );
+
+        reduce(&mut model, Action::Navigate(Nav::Chat(None)));
+        reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/unattended automate".into(),
+            },
+        );
+        assert_eq!(model.unattended_label(None), "automate");
+        let effects = reduce(
+            &mut model,
+            Action::SendPrompt {
+                text: "fresh".into(),
+                new_thread_id: "t2".into(),
+            },
+        );
+        let [Effect::StartAgentTurn { params, .. }] = effects.as_slice() else {
+            panic!("a new thread imports, got {effects:?}");
+        };
+        assert_eq!(params.unattended, Some(UnattendedMode::Automate));
+        assert_eq!(
+            model.draft_unattended, None,
+            "the draft's choice moved to t2"
+        );
     }
 
     #[test]

@@ -15,7 +15,7 @@ use std::time::Duration;
 use clap::Args;
 use koteli_protocol::{
     ChatAgentConfirmParams, ChatAgentEvent, ChatAgentStartParams, ChatConfirmationAction,
-    ChatMessage, TaskStateCategory, TaskSummary, task_tree,
+    ChatMessage, TaskStateCategory, TaskSummary, UnattendedMode, task_tree,
 };
 use serde::Serialize;
 use tokio::sync::mpsc;
@@ -55,6 +55,29 @@ pub struct AskCommand {
     /// merge with y/N, a worker's question in text
     #[arg(long, conflicts_with = "yes")]
     pub interactive: bool,
+
+    /// The conversation's unattended mode from this turn on: `wait` leaves a
+    /// prompt this command would deny for another client to answer (a TUI
+    /// opening the conversation), `automate` has the daemon answer every
+    /// prompt by policy. Absent, the daemon's `[conversations] unattended`.
+    #[arg(long, value_enum)]
+    pub unattended: Option<UnattendedArg>,
+}
+
+/// `--unattended`'s values, as [`UnattendedMode`] spells them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum UnattendedArg {
+    Wait,
+    Automate,
+}
+
+impl From<UnattendedArg> for UnattendedMode {
+    fn from(arg: UnattendedArg) -> Self {
+        match arg {
+            UnattendedArg::Wait => Self::Wait,
+            UnattendedArg::Automate => Self::Automate,
+        }
+    }
 }
 
 /// What one asked turn left behind; the `--output json` document.
@@ -115,6 +138,8 @@ pub(crate) struct AskRequest {
     pub stream: bool,
     /// Answer each prompt from the terminal (`--interactive`).
     pub interactive: bool,
+    /// The conversation's unattended mode from this turn on.
+    pub unattended: Option<UnattendedMode>,
 }
 
 pub async fn handle_ask(command: AskCommand, output: OutputFormat) -> CliResult<()> {
@@ -151,6 +176,7 @@ pub async fn handle_ask(command: AskCommand, output: OutputFormat) -> CliResult<
         timeout: command.timeout.map(Duration::from_secs),
         stream: output == OutputFormat::Text,
         interactive: command.interactive,
+        unattended: command.unattended.map(UnattendedMode::from),
     };
     let conversation_id = request.conversation_id.clone();
     let mut stdout = std::io::stdout();
@@ -242,6 +268,7 @@ pub(crate) async fn run_ask_answering(
             system_prompt: None,
             allow_destructive: request.allow_destructive,
             interactive_input: false,
+            unattended: request.unattended,
         })
         .await?;
 
@@ -469,6 +496,23 @@ async fn render_turn(
                     }
                 }
             }
+            // WHY left unanswered: in `wait` a prompt this command would
+            // deny waits for another client instead (ADR-0015 Decision 4);
+            // the turn goes on once one answers.
+            ChatAgentEvent::ConfirmRequest { name, .. }
+                if !request.allow_destructive
+                    && request.unattended == Some(UnattendedMode::Wait) =>
+            {
+                if request.stream {
+                    writeln!(
+                        err,
+                        "{name} waits for an answer from another client (session {})",
+                        request.conversation_id
+                    )
+                } else {
+                    Ok(())
+                }
+            }
             ChatAgentEvent::ConfirmRequest { id, name, .. } => {
                 let action = if request.allow_destructive {
                     ChatConfirmationAction::AllowOnce
@@ -637,6 +681,7 @@ mod tests {
             timeout: None,
             stream,
             interactive: false,
+            unattended: None,
         }
     }
 
@@ -819,6 +864,60 @@ mod tests {
         assert!(
             err.contains("denied run_coding_task: rerun with --yes"),
             "{err}"
+        );
+    }
+
+    /// `--unattended` names the mode on the turn it starts; in `wait` a
+    /// prompt this command would deny is left for another client.
+    #[tokio::test]
+    async fn unattended_wait_leaves_a_prompt_for_another_client() {
+        let daemon = ScriptedDaemon::new(delegation());
+        let mut waiting = request(false, true);
+        waiting.unattended = Some(UnattendedMode::Wait);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+
+        let report = run_ask(&daemon, waiting, &mut out, &mut err).await.unwrap();
+
+        assert_eq!(
+            daemon.started.lock().unwrap()[0].unattended,
+            Some(UnattendedMode::Wait)
+        );
+        assert!(daemon.confirmations.lock().unwrap().is_empty());
+        assert!(report.denied.is_empty());
+        let err = String::from_utf8(err).unwrap();
+        assert!(
+            err.contains("run_coding_task waits for an answer from another client"),
+            "{err}"
+        );
+
+        let automated = ScriptedDaemon::new(delegation());
+        let mut automate = request(true, false);
+        automate.unattended = Some(UnattendedMode::Automate);
+        run_ask(&automated, automate, &mut Vec::new(), &mut Vec::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            automated.started.lock().unwrap()[0].unattended,
+            Some(UnattendedMode::Automate)
+        );
+        // Not waiting: `--yes` still answers.
+        assert_eq!(automated.confirmations.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn unattended_is_parsed_from_the_command_line() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(flatten)]
+            ask: AskCommand,
+        }
+        let parsed = Cli::try_parse_from(["ask", "--unattended", "automate", "hi"]).unwrap();
+        assert_eq!(parsed.ask.unattended, Some(UnattendedArg::Automate));
+        assert!(Cli::try_parse_from(["ask", "--unattended", "never", "hi"]).is_err());
+        assert_eq!(
+            Cli::try_parse_from(["ask", "hi"]).unwrap().ask.unattended,
+            None
         );
     }
 

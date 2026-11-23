@@ -144,6 +144,7 @@ impl App {
         target: ChatOpenTarget,
         stored: StoredConversation,
     ) {
+        let mode = stored.unattended;
         let title = self
             .chat
             .daemon_conversations
@@ -177,6 +178,9 @@ impl App {
         match target {
             ChatOpenTarget::FocusedPane => self.switch_chat_session(id),
             ChatOpenTarget::SplitPane => self.switch_chat_session_in_split(id),
+        }
+        if let Some(chat) = self.chat_model_mut() {
+            chat.unattended = mode;
         }
     }
 }

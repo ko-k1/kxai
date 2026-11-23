@@ -263,6 +263,49 @@ impl ChatModel {
         self.agent_busy && !self.remote_observation && self.launcher.outlives_client()
     }
 
+    /// The conversation's unattended mode as `/status` and `/unattended`
+    /// show it.
+    pub(crate) fn unattended_label(&self) -> String {
+        use koteli_protocol::UnattendedMode;
+        let name = |mode| match mode {
+            UnattendedMode::Wait => "wait",
+            UnattendedMode::Automate => "automate",
+        };
+        match (self.unattended_next, self.unattended) {
+            (Some(next), _) => format!("{} from the next turn", name(next)),
+            (None, Some(mode)) => name(mode).to_string(),
+            (None, None) => "the daemon's default".to_string(),
+        }
+    }
+
+    /// `/unattended [wait|automate]`: show the mode, or choose it for the
+    /// conversation from its next turn (ADR-0015 Decision 4).
+    ///
+    /// WHY refused in process: nothing outlives this TUI there, so no
+    /// prompt is ever left without a client.
+    pub(crate) fn unattended_command(&mut self, argument: &str) {
+        use koteli_protocol::UnattendedMode;
+        let mode = match argument.trim() {
+            "" => {
+                self.notify_info(format!("Unattended: {}", self.unattended_label()));
+                return;
+            }
+            "wait" => UnattendedMode::Wait,
+            "automate" => UnattendedMode::Automate,
+            _ => {
+                self.notify_warn("Usage: /unattended [wait|automate]");
+                return;
+            }
+        };
+        if !self.launcher.outlives_client() {
+            self.notify_warn("Unattended mode needs the daemon: turns here end with this TUI.");
+            return;
+        }
+        self.unattended_next = Some(mode);
+        self.unattended = Some(mode);
+        self.notify_info(format!("Unattended: {}", self.unattended_label()));
+    }
+
     /// Leave the running turn to the daemon on quit.
     ///
     /// WHY drop the write-ahead retry: it exists so a quit mid-turn reopens

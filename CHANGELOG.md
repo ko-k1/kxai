@@ -3,6 +3,12 @@
 ## [Unreleased]
 
 ### Added
+- **Unattended mode in every client**: `/unattended [wait|automate]` in the TUI and the GUI shows
+  a conversation's unattended mode or sets it from its next turn (`/status` and the GUI composer's
+  hint show it too), and `koteli-cli ask --unattended wait|automate` sets it for the turn it starts.
+  With `wait`, `ask` leaves a prompt it would deny waiting for another client instead; with
+  `automate`, the daemon answers every prompt by policy. `koteli-cli conversation list` shows a
+  chosen mode, and `chat_agent.start` takes an optional `unattended` (older daemons ignore it).
 - **The TUI lists the daemon's conversations**: `/sessions` now shows the conversations the daemon
   keeps beside local sessions, including ones started in `koteli-cli` or the GUI (their agent
   column reads `daemon`), and marks one `awaiting you: <prompt>` while its turn waits on you.

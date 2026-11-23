@@ -111,11 +111,11 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `chat_session.get` | session ID | retained terminal state |
 | `chat_session.resolve` | conversation UUID | newest provider stream |
 | `chat_session.cancel` | conversation ID | `cancelled` |
-| `chat_agent.start` | conversation, root, history, profile | opaque session ID; the daemon runs the agent turn; `history` replaces the stored conversation (an import, kept for one migration release, [ADR-0015](../adr/0015-daemon-owned-conversations.md)) |
+| `chat_agent.start` | conversation, root, history, profile, `unattended?` | opaque session ID; the daemon runs the agent turn; `history` replaces the stored conversation (an import, kept for one migration release, [ADR-0015](../adr/0015-daemon-owned-conversations.md)); `unattended` sets the conversation's mode from this turn on, as on `conversation.send` (an older daemon ignores it) |
 | `conversation.create` | `title?`, `unattended?` | `ConversationSummary` of a new, empty conversation |
 | `conversation.list` | — | `conversations` (most recently updated first: id, title, times, `message_count`, `last_outcome`, `retry_available`, `unattended`, `size_bytes`, and `awaiting`, the prompt a running turn waits on), `unreadable` records with why |
 | `conversation.get` | `conversation_id`, `offset?`, `limit?` (at most 500) | `summary`, a page of `messages`, `offset`, the stored `failed_turn` |
-| `conversation.send` | `conversation_id`, root, this turn's `messages` or `retry: true`, profile choices (absent: the stored ones) | opaque session ID; the daemon supplies the history; `NotFound` for an unknown conversation, `Conflict` while a turn runs |
+| `conversation.send` | `conversation_id`, root, this turn's `messages` or `retry: true`, profile choices (absent: the stored ones), `unattended?` (the mode from this turn on) | opaque session ID; the daemon supplies the history; `NotFound` for an unknown conversation, `Conflict` while a turn runs |
 | `conversation.compact` | `conversation_id`, optional `target_tokens` (keep about this much after the cut), `context_window` (sizes the summary), `expected_message_count` | the new `summary`, `removed_messages` (from the start; 0 when nothing was compacted), `summary_text`, `method` (`llm` or `local_fallback`), `reason` when nothing was compacted, `token_usage`, `telemetry`; `Conflict` while a turn runs or when the stored count differs |
 | `conversation.rename` | `conversation_id`, `title` | `ConversationSummary` |
 | `conversation.delete` | `conversation_id` | `deleted`; `Conflict` while a turn runs |
@@ -177,7 +177,7 @@ Interactive:
   koteli-cli conversation list         # the daemon's conversations, newest first (--output json: one per line)
 
 Scripted (one turn in the running daemon's chat):
-  koteli-cli ask "<prompt>" | - [--yes | --interactive] [--profile <name>] [--root <dir>] [--timeout <secs>]
+  koteli-cli ask "<prompt>" | - [--yes | --interactive] [--unattended wait|automate] [--profile <name>] [--root <dir>] [--timeout <secs>]
 
 Daemon Control:
   koteli-cli start [--workers] [--repo-path] [--llm-*]
@@ -211,7 +211,12 @@ denied and listed. With `--interactive` (not with `--yes`, nor a prompt read
 from stdin) each prompt is asked on the terminal instead, as the typed
 `Prompt`: a tool with y/N or a message for the agent, the merge gate with
 y/N, a worker's question with a text answer (Enter alone declines it);
-`koteli-cli chat --resume` asks the same way. `--timeout` and Ctrl+C cancel the turn in the daemon,
+`koteli-cli chat --resume` asks the same way. `--unattended` sets the
+conversation's [unattended mode](conversational-agent.md#current-implementation)
+from this turn on: with `wait`, a prompt `ask` would deny is left waiting
+instead (`<prompt> waits for an answer from another client (session <id>)`),
+for a TUI or another client to answer; with `automate`, the daemon answers
+every prompt by policy, so none reaches `ask`. `--timeout` and Ctrl+C cancel the turn in the daemon,
 which cancels the task the turn was waiting on (and its split children), as
 an interrupt in the TUI does. Exit status: 0 when the turn
 completed and none of its tasks failed, 2 for an empty prompt or bad root,
@@ -251,7 +256,9 @@ someone else settles (`· write_file allowed by client-3`; a late local answer
 is reported as not used). The in-process provider options are refused with
 `--resume`; `/undo` takes back this terminal's last turn.
 `koteli-cli conversation list` prints each conversation's id, title, message
-count, and state (`awaiting you: <prompt>` while a prompt waits). The TUI chat view
+count, and state (`awaiting you: <prompt>` while a prompt waits), and
+`unattended: wait` or `unattended: automate` when the conversation chose a
+mode. The TUI chat view
 renders assistant markdown (headings, lists, code, links, quotes, tables)
 with terminal-native styling. Unknown HTML tags such as the `<String>` in
 `Vec<String>` stay as text, HTML blocks render their contents as markdown,
@@ -447,7 +454,11 @@ failures and backpressure.
   opens; such a row's agent column reads `daemon`), and marks a row
   `awaiting you: <prompt>` while its turn waits; opening a conversation only
   the daemon has reads it (`conversation.get`) into a new local session under
-  the same id and follows a running turn. The TUI
+  the same id and follows a running turn. `/unattended` shows the
+  conversation's unattended mode (as the daemon last said it, or the
+  daemon's default when it chose none), and `/unattended wait|automate`
+  sets it, sent once with the next turn; `/status` shows it too. It is
+  refused for a turn run in process, which never outlives the TUI. The TUI
   attaches asking for `prompt_resolved`: a prompt it shows that another
   client, automation, or the expiry settles closes at once, saying how
   (`Another client allowed write_file.`); it follows a turn another client
@@ -532,7 +543,10 @@ coding agent: a thread sidebar, a transcript, and a composer.
   the composer.
 - **Slash commands.** A single-line composer entry starting with `/` runs a
   command instead of a prompt: `/help`, `/agent [name]`, `/new`, `/tasks`,
-  `/graph`, `/retry`, and `/stop`. `/agent` lists the daemon's profiles
+  `/graph`, `/retry`, `/stop`, and `/unattended [wait|automate]`, which shows
+  the thread's unattended mode or sets it from its next turn (or the next
+  thread's, when none is open); the composer's hint shows the mode beside the
+  agent. `/agent` lists the daemon's profiles
   (`get_agent_profiles`) and the current choice; `/agent <name>` switches the
   current thread, or the next thread when none is open, and the choice travels
   as `chat_agent.start`'s `profile`. `/agent default` returns a thread, or the

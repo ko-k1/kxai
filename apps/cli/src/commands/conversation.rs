@@ -66,9 +66,16 @@ fn print_conversations(
                 } else {
                     ""
                 };
+                // WHY only when chosen: absent, the daemon's default applies,
+                // which this command does not know.
+                let unattended = match summary.unattended {
+                    Some(koteli_protocol::UnattendedMode::Wait) => ", unattended: wait",
+                    Some(koteli_protocol::UnattendedMode::Automate) => ", unattended: automate",
+                    None => "",
+                };
                 writeln!(
                     output,
-                    "  {}  {}  ({} messages, {state}{retry})",
+                    "  {}  {}  ({} messages, {state}{retry}{unattended})",
                     summary.conversation_id,
                     summary.title.as_deref().unwrap_or("(untitled)"),
                     summary.message_count,
@@ -124,6 +131,7 @@ mod tests {
         waiting.awaiting = Some("write_file".into());
         let mut interrupted = summary("c3", Some(ConversationOutcome::Interrupted));
         interrupted.retry_available = true;
+        interrupted.unattended = Some(koteli_protocol::UnattendedMode::Automate);
         ConversationListResult {
             conversations: vec![
                 summary("c1", Some(ConversationOutcome::Completed)),
@@ -149,7 +157,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("c3  c3 title  (4 messages, interrupted, retry)"),
+            text.contains("c3  c3 title  (4 messages, interrupted, retry, unattended: automate)"),
             "{text}"
         );
     }

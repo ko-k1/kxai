@@ -109,12 +109,17 @@ impl App {
         if tab.chat.agent_busy || tab.chat.messages.len() != known_messages {
             return false;
         }
+        // WHY before reconciling: the mode is the daemon's whatever the
+        // messages say, and another client may have switched it.
+        let mode_changed = tab.chat.unattended != stored.unattended;
+        tab.chat.unattended = stored.unattended;
         let Some(session_id) = tab.session_id else {
             return false;
         };
         let has_retry = tab.chat.offers_retry();
+        let pending_mode = tab.chat.unattended_next;
         let (tail, retry) = match reconcile_stored(&tab.chat.messages, has_retry, stored) {
-            StoredReconcile::Nothing => return false,
+            StoredReconcile::Nothing => return mode_changed,
             StoredReconcile::Diverged => {
                 tab.chat.notify_warn(
                     "The daemon's copy of this conversation differs from this TUI's; \
@@ -166,6 +171,8 @@ impl App {
             .as_mut()
             .and_then(|workspace| workspace.tab_mut(tab_id))
         {
+            chat.unattended = stored.unattended;
+            chat.unattended_next = pending_mode;
             tab.chat = chat;
         }
         true
@@ -229,6 +236,7 @@ mod tests {
             ],
             last_outcome: Some(ConversationOutcome::Completed),
             retry: None,
+            unattended: None,
         };
 
         assert!(app.adopt_stored_conversation(tab_id, 2, &stored));
@@ -244,6 +252,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// The daemon's mode reaches the tab with the read, even when the
+    /// messages already match.
+    #[test]
+    fn the_stored_unattended_mode_reaches_the_tab() {
+        let root = std::env::temp_dir().join(format!("koteli-adopt-{}", uuid::Uuid::now_v7()));
+        let (mut app, tab_id, _) = app_with_session(&root);
+        let stored = StoredConversation {
+            messages: vec![ChatMessage::user("first"), ChatMessage::assistant("one")],
+            last_outcome: Some(ConversationOutcome::Completed),
+            retry: None,
+            unattended: Some(koteli_protocol::UnattendedMode::Automate),
+        };
+
+        assert!(app.adopt_stored_conversation(tab_id, 2, &stored));
+        assert!(
+            !app.adopt_stored_conversation(tab_id, 2, &stored),
+            "unchanged"
+        );
+
+        let tab = app.chat.workspace.as_ref().unwrap().tab(tab_id).unwrap();
+        assert_eq!(
+            tab.chat.unattended,
+            Some(koteli_protocol::UnattendedMode::Automate)
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn an_interrupted_turn_is_offered_as_a_retry_once() {
         let root = std::env::temp_dir().join(format!("koteli-adopt-{}", uuid::Uuid::now_v7()));
@@ -252,6 +287,7 @@ mod tests {
             messages: vec![ChatMessage::user("first"), ChatMessage::assistant("one")],
             last_outcome: Some(ConversationOutcome::Interrupted),
             retry: Some((vec![ChatMessage::user("long job")], true)),
+            unattended: None,
         };
 
         assert!(app.adopt_stored_conversation(tab_id, 2, &stored));

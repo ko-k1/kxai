@@ -45,6 +45,7 @@ pub(crate) async fn read_stored_conversation(
             .collect(),
         last_outcome: read.summary.last_outcome,
         retry,
+        unattended: read.summary.unattended,
     }))
 }
 
