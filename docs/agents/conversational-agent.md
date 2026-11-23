@@ -118,9 +118,15 @@ it into `src/a.rs`, and the task merged (`Merged`, verification `PARTIAL`, no
 `Cargo.toml`); the conversation ended `completed`. The run first found the
 two faults the previous paragraph describes as fixed.
 
+The TUI answers prompts as before: its confirmation's `Ask agent` choice
+sends typed text, which a worker's question takes as its answer.
+
 Future, accepted in ADR-0015: an automated merge-gate or worker-question
-answer published as `PromptResolved` (only automated tool answers are), and
-the TUI offering text answers to typed prompts.
+answer published as `PromptResolved` (only automated tool answers are); the
+TUI listing the daemon's conversations, showing a worker's question as a
+question, and quitting while a prompt is open; showing and switching a
+conversation's unattended mode in the TUI and GUI, and
+`koteli-cli ask --unattended`.
 
 ## Choosing the model and thinking level
 

@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-045 Daemon-owned sessions every client can share (in progress)
+### I-045 Daemon-owned sessions every client can share
 
 #### T-205: I-045 S6 — two clients on one conversation, live
 - **Status**: ✅ done | **Priority**: medium | **Area**: application, docs

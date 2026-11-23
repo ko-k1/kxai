@@ -1,6 +1,6 @@
 # Daemon-owned sessions that every client can share (I-045 proposal)
 
-Status: in progress — 2026-11-20 (approved as I-045; S1 is T-196)
+Status: complete — 2026-11-24 (I-045 closed on its exit criteria)
 
 ## Goal
 
