@@ -1081,11 +1081,28 @@ mod tests {
         relay.relay(deltas, events, &confirm).await;
     }
 
+    /// The request that starts a turn, after answering the turn's check of
+    /// the daemon's stored copy with "none stored": these fakes keep no
+    /// conversations, so the turn imports its history.
+    async fn receive_turn_start(stream: &mut TcpStream) -> RequestEnvelope {
+        let request = receive(stream).await;
+        if request.method != RpcMethod::ConversationGet.as_str() {
+            return request;
+        }
+        transport::send_frame(
+            stream,
+            &ResponseEnvelope::coded_err(request.id, ProtocolErrorCode::NotFound, "none stored"),
+        )
+        .await
+        .unwrap();
+        receive(stream).await
+    }
+
     /// Answer the start of the owner's turn on the control connection.
     async fn accept_turn_start(listener: &TcpListener) {
         let (mut control, _) = listener.accept().await.unwrap();
         answer_status_probe(&mut control).await;
-        let start = receive(&mut control).await;
+        let start = receive_turn_start(&mut control).await;
         assert_eq!(start.method, RpcMethod::ChatAgentStart.as_str());
         transport::send_frame(
             &mut control,
@@ -1467,7 +1484,7 @@ mod tests {
         let server = tokio::spawn(async move {
             let (mut control, _) = listener.accept().await.unwrap();
             answer_status_probe(&mut control).await;
-            let start = receive(&mut control).await;
+            let start = receive_turn_start(&mut control).await;
             assert_eq!(start.method, RpcMethod::ChatAgentStart.as_str());
             let params: ChatAgentStartParams = serde_json::from_value(start.params).unwrap();
             assert_eq!(params.history, wire_messages(&["earlier"]));
