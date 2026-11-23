@@ -1,7 +1,7 @@
 ---
 title: Now
 description: The single active development Initiative and its slice queue, or None.
-last_updated: 2026-11-20
+last_updated: 2026-11-24
 ---
 
 # Now
@@ -15,64 +15,54 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-045
-- **Status**: approved ("approve I-045", 2026-11-20)
-- **Outcome**: a conversation lives in the daemon, as an opencode server's sessions do: a model turn keeps running after the client that started it exits; the TUI, `koteli-cli`, and the GUI can attach to one session at once and see the same stream; and anything the daemon asks a human (a tool permission, the merge gate, a worker's `ask_human` question) reaches every attached client in one typed shape that each can answer, in text where the prompt accepts it. A secure remote session stays a small step away.
-- **Why now**: the user asked for it on 2026-11-20 ("keep llm working on daemon even exit client, so this behavior like opencode server and client. session are able to connect multiple client spaces, make this to more easier feature secure remote session"; the web dashboard excluded), to follow I-044 ("Separate Initiatives"): a recorded override by the user. Today the loop already runs in the daemon and a turn's stream outlives its connection ([daemon transports](../docs/architecture/architecture.md#daemon-transports)), but the conversation is the client's: each turn ends with a transcript the client sends back ([ADR-0005](../docs/adr/0005-daemon-owned-agent-loop.md)); quitting the TUI cancels its turns (`QUIT_CANCEL_GRACE`, `apps/tui/src/runtime.rs`); every prompt is a `ConfirmRequest` named by convention, which the GUI cannot answer in text and `koteli-cli ask` answers by itself ([who can answer](../docs/core/adaptive-orchestration.md#asking-the-delegating-human-mid-task-design)). Full proposal: [plan](../.agents/plans/2026-11-20-daemon-owned-sessions.md).
-- **Source gaps**: none in [`gaps.md`](gaps.md) (a user request); owning pages: [conversational agent](../docs/agents/conversational-agent.md), [architecture](../docs/architecture/architecture.md#daemon-transports), [security model](../docs/core/security-model.md), ADR-0005 (to be superseded).
+- **ID**: I-046
+- **Status**: proposed
+- **Outcome**: every client does its whole part of [ADR-0015](../docs/adr/0015-daemon-owned-conversations.md) (Decision 8): the TUI lists the daemon's conversations, those started in `koteli-cli` or the GUI included, marking which await you; a conversation's unattended mode is shown and switched in the TUI and GUI and set by `koteli-cli ask --unattended`; the TUI shows a worker's question as a question and quits while a prompt is open (the turn keeps running); and an automated merge-gate or worker-question answer is published as `PromptResolved` like an automated tool answer.
+- **Why now**: the accepted ADR's remaining parts, found unbuilt when I-045 closed; the [Daemon-owned conversations](gaps.md#sessions-and-task-ownership) row is Partial and in pre-release scope (it is not deferred), and every other Design, Not Yet Documented, and Partial part is deferred past the release by the user (2026-11-19).
+- **Source gaps**: [Daemon-owned conversations every client shares](gaps.md#sessions-and-task-ownership) (Partial); owning pages: [ADR-0015](../docs/adr/0015-daemon-owned-conversations.md), [conversational agent](../docs/agents/conversational-agent.md), [interaction model](../docs/agents/interaction-model.md).
 - **Scope**:
-  - S1 (design, ADR): the daemon's session store (what is persisted, where, schema version, eviction), the session lifecycle (start, detach, re-attach, cancel, end), several attached clients (who sends the next message; a prompt answered once and shown resolved to the others), one typed prompt event (kind, allowed answers, whether text is accepted), compatibility with older clients and daemons, and what a remote session would add (listener, TLS, token scope) without building it; evidence with code citations, options, constraints, unknowns, a migration plan, and S2's acceptance.
-  - S2 (code): the daemon keeps the conversation; a client sends only the new message; sessions survive a daemon restart; the transcript form still works for the migration release.
-  - S3 (code): quitting a client detaches instead of cancelling (an explicit interrupt still cancels); reopening lists the session and follows its running turn.
-  - S4 (code): the TUI, `koteli-cli chat`, and the GUI attach to one session and render the same stream; a prompt reaches all, the first answer wins, the others show it answered.
-  - S5 (code): the typed prompt event, answered by the TUI, the GUI, and `koteli-cli` (`chat` and `ask`), in text where accepted.
-  - S6 (live): two clients on one session; one quits mid-turn, the other answers a worker's question in text, the task merges.
-- **Non-goals**: the web dashboard; remote access itself (a non-loopback listener, TLS, remote tokens are designed, not built); several human users with separate identities.
-- **Decisions to make**: the ADR (S1), accepted ("accept change", 2026-11-20) with unattended mode (`wait`, 24 h by default, or `automate`), its additions approved: the `conversation.*` methods, the new events and attach `events` list, the conversation record, and `[conversations]` keys; the wire changes (a session-scoped start, the typed prompt event) and the persisted session store, ask-first ([compatibility](../.agents/rules/compatibility.md)); a `docs/migrations/` guide for the transcript-to-session change.
-- **First Vertical Slice**: S1: the ADR names the store, the lifecycle, the multi-client rules, the prompt event, the compatibility plan, and S2's acceptance.
+  - S1 (TUI): the session picker lists the daemon's conversations beside local sessions, marked `awaiting you` while a prompt waits; opening one the TUI never had loads it from the daemon (`conversation.get`) into a new local session and follows a running turn.
+  - S2 (all clients): unattended mode shown per conversation and switched for its next turn (`conversation.send`'s `unattended`; no new method): a TUI command, a GUI control, and `koteli-cli ask --unattended wait|automate`.
+  - S3 (TUI): a worker's question shown as a question with a text box first (typed `Prompt`), and quitting while a prompt is open detaches as quitting mid-turn does.
+  - S4 (daemon): an automated merge-gate or worker-question answer published as `PromptResolved` with `by_client: "automation"`.
+  - S5 (live): a conversation started by `koteli-cli ask --unattended wait` waits on a worker question, a TUI lists it as awaiting, opens it, and answers; recorded in the owning page.
+- **Non-goals**: remote access; the web dashboard; a method to switch the mode without a turn (ADR-0015 sets it on create or send).
+- **Decisions to make**: none expected; S1 may show that listing every daemon conversation in the TUI's user-wide picker needs a project filter, which would be asked then.
+- **First Vertical Slice**: S1: a TUI lists a conversation `koteli-cli` started, marked `awaiting you` while its prompt waits, and opens it, seen in a pty.
 - **Dependencies**: none beyond the current code.
-- **Verification**: S1: code citations, check_docs and the link check; S2 to S5: tests seen failing first, real-binary checks (the TUI in a pty, `koteli-cli`), the full gate; S6: the live run's commands and output.
-- **Feedback checkpoint**: after S1 (the ADR and the wire and persisted changes need acceptance), after S3 (a turn surviving its client, the first user-visible change), and after S6.
-- **Exit criteria**: S1 to S6 done; seen live: a turn finishes after its client quit, two clients share one session, and a worker's question is answered in text from a client other than the TUI; feedback recorded.
-- **Deferred**: remote access; the web dashboard.
+- **Verification**: tests seen failing first; the TUI in a pty and `koteli-cli` against a real daemon; the GUI by reducer tests (on screen UNVERIFIED unless the user's display is used with their approval); gate.
+- **Feedback checkpoint**: after S1 (the first visible change), and after S5.
+- **Exit criteria**: S1 to S5 done; seen live: a TUI opens a conversation another client started and answers its waiting question.
+- **Deferred**: remote access; the web dashboard; GUI text answers to a typed prompt in its own box (the composer answers today).
 
 ## Queue
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | An accepted ADR superseding ADR-0005's client-held transcript, with the store, lifecycle, multi-client rules, typed prompt event, compatibility and migration plan, remote-session notes, and S2's acceptance; `check_docs.py` and the link check pass. | T-196 | done |
-| S2 | The daemon keeps the conversation: a client sends only the new message, a session survives a daemon restart, an older client's transcript still works; tests seen failing first; gate passes. | T-197 | done |
-| S3a | A TUI that quits mid-turn leaves the turn running and says so once; a new TUI shows the finished turn, from the live stream or the daemon's stored conversation (also after a daemon restart), seen in a pty; an interrupt still stops a turn; migration guide; gate passes. | T-198 | done |
-| S3b | Unattended mode: a prompt with no client attached waits up to `[conversations] unattended_wait` in `wait` mode, and is answered by policy and recorded in `automate` mode; `[conversations]` keys; gate passes. | T-199 | done |
-| S4a | The daemon owns the conversation's history: `conversation.compact` summarizes and rewrites the stored record, `chat_agent.undo` trims it, and the TUI sends only new messages (`conversation.send`), importing a local-only session once; tests seen failing first; seen in a pty; gate passes. | T-200 | done |
-| S4b | The daemon's `UserMessage` and `PromptResolved` events, sent to attachments that name them in the attach `events` list; the TUI renders another client's message and shows a prompt answered elsewhere as answered; gate passes. | T-201 | done |
-| S4c | `koteli-cli chat --resume <id>` and a conversation list render the same stream and answer prompts; gate passes. | T-202 | done |
-| S4d | The GUI lists and attaches to conversations and renders the same stream; gate passes. | T-203 | done |
-| S5 | Every prompt arrives as one typed event; the GUI and `koteli-cli` answer a worker's question in text; gate passes. | T-204 | done |
-| S6 | Live: two clients on one session, one quits mid-turn, the other answers a worker's question in text, the task merges; recorded in the owning page. | T-205 | done |
+| S1 | A TUI lists the daemon's conversations, one `koteli-cli` started included, marked `awaiting you` while a prompt waits, and opens one it never had (loaded from the daemon, a running turn followed), seen in a pty; tests seen failing first; gate passes. | to create | pending |
+| S2 | A conversation's unattended mode is shown and switched for its next turn in the TUI and the GUI, and `koteli-cli ask --unattended automate` runs a turn whose prompts are answered by policy; gate passes. | to create | pending |
+| S3 | The TUI shows a worker's question as a question with a text box, and quitting while any prompt is open detaches with the usual notice, seen in a pty; gate passes. | to create | pending |
+| S4 | An automated merge-gate or worker-question answer is published as `PromptResolved` by `automation`, and a client attaching later sees it; gate passes. | to create | pending |
+| S5 | Live: `koteli-cli ask --unattended wait` leaves a worker question waiting; a TUI lists the conversation as awaiting, opens it, answers in text, and the task merges; recorded in the owning page. | to create | pending |
 
 ## Last closed
 
-I-044 (transitive impact analysis) closed 2026-11-20 on its exit criteria.
-The user approved it ("yes right"). S1 (T-193, #382) measured this
-repository: one changed file reaches 3 files directly (median), 15 within two
-hops, and 68 in its closure (max 61% of the files); second-hop files changed
-with the commit 11% of the time against 27% at one hop. The user accepted
-recommendation C ("accept"). S2 (T-194, #383) built it: a depth-2 walk in two
-index scans per commit, a chain told only when the worker did not read the
-middle file, at most 5 per notice, worded as weaker, and an optional `via` on
-`ReadDependency`. S3 (T-195, #384) saw it live: a held task that read only
-`src/c.rs` was told about a commit to `src/a.rs` through `src/b.rs`, in its
-stream, its worker's next turn, the daemon log, and `task status`
-(`affected: src/c.rs:2 uses src/b.rs → src/a.rs`). Feedback: none
-("close"). Deferred: what real models do with a second-hop notice
-(UNVERIFIED); impact past two hops, symbol-level impact, and the `invalid`
-and `affected plan` branches.
+I-045 (daemon-owned sessions every client can share) closed 2026-11-24 on
+its exit criteria; the user moved to the next work without other feedback
+("next work"). S1 (T-196) wrote [ADR-0015](../docs/adr/0015-daemon-owned-conversations.md),
+accepted with unattended mode. S2 (T-197) stored conversations in the daemon;
+S3a (T-198) made a TUI quit detach and catch up; S3b (T-199) added unattended
+`wait` and `automate`; S4a (T-200) moved compaction and undo into the daemon
+(`conversation.compact`, approved); S4b (T-201) added `UserMessage` and
+`PromptResolved`; S4c (T-202) `koteli-cli chat --resume` and `conversation
+list`; S4d (T-203) the GUI's conversations (on screen UNVERIFIED); S5 (T-204)
+the typed `Prompt` and text answers in the GUI and `koteli-cli`; S6 (T-205)
+saw it live (a TUI quit mid-turn, `koteli-cli` answered a worker's question
+in text, the task merged) and fixed a replay re-asking settled prompts.
+Deferred into I-046: the TUI's conversation list and question display, quit
+while a prompt is open, unattended mode in the clients, and `PromptResolved`
+for automated gate and question answers.
 
 ## Overrides in force
 
-- 2026-11-23: S4 split into S4a (the daemon owns history: compaction and undo move to the daemon, a new `conversation.compact` RPC approved by the user), S4b (shared-stream events and the TUI), S4c (`koteli-cli`), S4d (GUI), one task each; the user chose "Move them to daemon" and "Split".
-
-- 2026-11-20: S3 split into S3a (the TUI detaches and reads the stored conversation) and S3b (unattended mode), one task each; scope unchanged.
-
-- The user, 2026-11-20: I-045 (daemon-owned sessions every client can share) after I-044, with no source gap ("Separate Initiatives").
+None.
