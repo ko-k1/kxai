@@ -3,6 +3,12 @@
 ## [Unreleased]
 
 ### Added
+- **`koteli-cli chat --resume <id>` and `koteli-cli conversation list`**: resume a conversation the
+  running daemon keeps (the TUI's included) from the terminal. It shows the conversation's last
+  messages, sends each turn with only its new message, and shows what other clients do on it while
+  you wait: their turns (`[client-3] > …`) and the prompts they settle (`· write_file allowed by
+  client-3`). `conversation list` shows each conversation's id, title, size, and whether a prompt
+  awaits you (`--output json` prints one per line). `chat` without `--resume` is unchanged.
 - **Several clients on one conversation see the same stream**: a daemon agent turn now opens with a
   `UserMessage` event (the turn's messages and the sending connection's label, `client-<n>`), and a
   tool prompt that is answered, expires, or is answered by unattended automation is published as

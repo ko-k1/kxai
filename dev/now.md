@@ -46,7 +46,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S3b | Unattended mode: a prompt with no client attached waits up to `[conversations] unattended_wait` in `wait` mode, and is answered by policy and recorded in `automate` mode; `[conversations]` keys; gate passes. | T-199 | done |
 | S4a | The daemon owns the conversation's history: `conversation.compact` summarizes and rewrites the stored record, `chat_agent.undo` trims it, and the TUI sends only new messages (`conversation.send`), importing a local-only session once; tests seen failing first; seen in a pty; gate passes. | T-200 | done |
 | S4b | The daemon's `UserMessage` and `PromptResolved` events, sent to attachments that name them in the attach `events` list; the TUI renders another client's message and shows a prompt answered elsewhere as answered; gate passes. | T-201 | done |
-| S4c | `koteli-cli chat --resume <id>` and a conversation list render the same stream and answer prompts; gate passes. | to create | pending |
+| S4c | `koteli-cli chat --resume <id>` and a conversation list render the same stream and answer prompts; gate passes. | T-202 | done |
 | S4d | The GUI lists and attaches to conversations and renders the same stream; gate passes. | to create | pending |
 | S5 | Every prompt arrives as one typed event; the GUI and `koteli-cli` answer a worker's question in text; gate passes. | to create | pending |
 | S6 | Live: two clients on one session, one quits mid-turn, the other answers a worker's question in text, the task merges; recorded in the owning page. | to create | pending |

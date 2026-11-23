@@ -12,12 +12,12 @@ use koteli_protocol::{
     ChatSessionCancelledResult, ChatSessionDeltaFrame, ChatSessionIdParams,
     ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult,
     ChatStreamDelta, ClientToken, ConversationCompactParams, ConversationCompactResult,
-    ConversationGetParams, ConversationGetResult, ConversationSendParams, DaemonEndpoint,
-    DaemonStatusResult, GraphNodeDetail, GraphNodeParams, GraphSnapshotResult, ProtocolErrorCode,
-    RequestEnvelope, RetryTaskParams, RpcMethod, SubscribeFilter, SubscribeParams, SubscribeResult,
-    TaskCancelledResult, TaskIdParams, TaskRetriedResult, TaskSummary, WorkspaceCallParams,
-    WorkspaceCallResult, WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams,
-    WorkspaceOpenResult,
+    ConversationGetParams, ConversationGetResult, ConversationListResult, ConversationSendParams,
+    DaemonEndpoint, DaemonStatusResult, GraphNodeDetail, GraphNodeParams, GraphSnapshotResult,
+    ProtocolErrorCode, RequestEnvelope, RetryTaskParams, RpcMethod, SubscribeFilter,
+    SubscribeParams, SubscribeResult, TaskCancelledResult, TaskIdParams, TaskRetriedResult,
+    TaskSummary, WorkspaceCallParams, WorkspaceCallResult, WorkspaceClosedResult,
+    WorkspaceIdParams, WorkspaceOpenParams, WorkspaceOpenResult,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::AgentSteer;
@@ -435,6 +435,13 @@ impl DaemonClient {
         params: ConversationGetParams,
     ) -> Result<ConversationGetResult, ClientError> {
         self.call(RpcMethod::ConversationGet, params).await
+    }
+
+    /// List the conversations the daemon keeps for its project, most
+    /// recently updated first.
+    pub async fn conversation_list(&mut self) -> Result<ConversationListResult, ClientError> {
+        self.call(RpcMethod::ConversationList, serde_json::Value::Null)
+            .await
     }
 
     /// Run a turn on a stored conversation with only its new messages; the

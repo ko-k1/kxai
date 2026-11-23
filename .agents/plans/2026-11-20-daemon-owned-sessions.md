@@ -105,3 +105,8 @@ session." Ordering: "Separate Initiatives", after I-044.
   (it shows another client's prompt from the session request already).
   Automated gate/question answers have no `PromptResolved` until S5. Next:
   S4c (`koteli-cli chat --resume`).
+- 2026-11-23 — S4c (T-202) done: `koteli-cli chat` stays in-process; only
+  `--resume` connects to the daemon. The resumed REPL reads stdin on a
+  detached thread (`forward_stdin`) because tokio's blocking stdin would
+  hold runtime shutdown; it follows unseen turns even when finished (a
+  quick turn ends between one-second checks). Next: S4d (the GUI).

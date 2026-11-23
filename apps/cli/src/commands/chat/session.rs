@@ -2,19 +2,21 @@ use koteli_protocol::{
     ChatAgentConfirmParams, ChatAgentEvent, ChatAgentStartParams, ChatAgentUndoParams, ChatMessage,
     ChatSessionDelta,
 };
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 use crate::error::CliResult;
 use crate::gateway::{ChatAgentGateway, ChatGateway, StatusGateway};
 
-use super::render::{render_banner, render_chat_event};
+use super::render::{
+    AnswerInput, prompt_resolved_line, render_banner, render_chat_event, user_message_line,
+};
 
 /// Deltas buffered between the daemon's turn and the terminal.
 ///
 /// WHY: bounded so a slow terminal — or a user staring at a confirmation
 /// prompt — applies backpressure to the daemon instead of growing a queue.
-const DELTA_CHANNEL_CAPACITY: usize = 64;
+pub(super) const DELTA_CHANNEL_CAPACITY: usize = 64;
 
 /// WHY: the REPL owns input scheduling and conversation history while the
 /// daemon owns the agent loop and every tool it runs. Closing the CLI mid-turn
@@ -157,9 +159,36 @@ async fn undo_last_turn(
     line
 }
 
+/// The line a shared-stream event prints, if any: another client's opening
+/// message (never this terminal's own), and a prompt settled by someone
+/// other than this terminal.
+fn shared_event_line(
+    event: &ChatAgentEvent,
+    own_turn: bool,
+    answered: &std::collections::HashSet<String>,
+) -> Option<String> {
+    match event {
+        ChatAgentEvent::UserMessage {
+            messages,
+            by_client,
+        } if !own_turn => Some(user_message_line(by_client, messages)),
+        ChatAgentEvent::PromptResolved {
+            id,
+            name,
+            answer,
+            by_client,
+        } if !answered.contains(id) => Some(prompt_resolved_line(
+            name,
+            answer.as_ref(),
+            by_client.as_deref(),
+        )),
+        _ => None,
+    }
+}
+
 /// What one daemon turn left behind for the REPL.
 #[derive(Debug)]
-struct TurnOutcome {
+pub(super) struct TurnOutcome {
     /// The daemon's whole conversation after the turn, when it sent one.
     transcript: Option<Vec<ChatMessage>>,
     /// Streamed assistant text, kept only for when no transcript arrives.
@@ -189,7 +218,7 @@ async fn stream_turn(
     gateway: &impl ChatAgentGateway,
     session_id: &str,
     cursor: u64,
-    input: &mut (impl AsyncBufRead + Unpin),
+    input: &mut impl AnswerInput,
 ) -> CliResult<TurnOutcome> {
     let (tx, mut rx) = mpsc::channel(DELTA_CHANNEL_CAPACITY);
     let attach = gateway.attach_session(session_id, cursor, tx);
@@ -204,8 +233,23 @@ async fn render_deltas(
     gateway: &impl ChatAgentGateway,
     session_id: &str,
     deltas: &mut mpsc::Receiver<ChatSessionDelta>,
-    input: &mut (impl AsyncBufRead + Unpin),
+    input: &mut impl AnswerInput,
 ) -> CliResult<TurnOutcome> {
+    render_deltas_as(gateway, session_id, deltas, input, true).await
+}
+
+/// Render one turn's deltas. `own_turn` is whether this terminal sent the
+/// turn: another client's opening message is shown, its own is not.
+pub(super) async fn render_deltas_as(
+    gateway: &impl ChatAgentGateway,
+    session_id: &str,
+    deltas: &mut mpsc::Receiver<ChatSessionDelta>,
+    input: &mut impl AnswerInput,
+    own_turn: bool,
+) -> CliResult<TurnOutcome> {
+    // The prompts this terminal's answer settled: their resolution needs
+    // no line, the user just gave it.
+    let mut answered = std::collections::HashSet::new();
     let mut reply = String::new();
     let mut transcript = None;
     let mut streamed_reasoning = String::new();
@@ -227,6 +271,13 @@ async fn render_deltas(
                 transcript = Some(messages);
                 continue;
             }
+            shared @ (ChatAgentEvent::UserMessage { .. }
+            | ChatAgentEvent::PromptResolved { .. }) => {
+                if let Some(line) = shared_event_line(&shared, own_turn, &answered) {
+                    println!("\n{line}");
+                }
+                continue;
+            }
             other => other,
         };
         if let ChatAgentEvent::Token { text } = &event {
@@ -235,6 +286,7 @@ async fn render_deltas(
         match render_chat_event(event, &mut streamed_reasoning, input).await {
             Ok(None) => {}
             Ok(Some(answer)) => {
+                let confirmation_id = answer.confirmation_id.clone();
                 let confirmed = gateway
                     .confirm_agent_tool(ChatAgentConfirmParams {
                         session_id: session_id.to_owned(),
@@ -245,10 +297,14 @@ async fn render_deltas(
                 match confirmed {
                     // The daemon denies a question nobody answered in time, so
                     // say so rather than let the user think the tool ran.
+                    // WHY not "denied": another client may have answered
+                    // first, either way.
                     Ok(result) if !result.delivered => eprintln!(
-                        "confirmation arrived after the daemon stopped waiting; the tool was denied"
+                        "your answer arrived after the prompt was settled; it was not used"
                     ),
-                    Ok(_) => {}
+                    Ok(_) => {
+                        answered.insert(confirmation_id);
+                    }
                     Err(error) => failure = Some(error),
                 }
             }
@@ -264,6 +320,59 @@ async fn render_deltas(
 
 #[cfg(test)]
 mod tests {
+    /// The table of what the shared events print (ADR-0015, I-045 S4c).
+    #[test]
+    fn shared_events_print_only_what_happened_elsewhere() {
+        let asked = ChatAgentEvent::UserMessage {
+            messages: vec![ChatMessage::user("fix the parser")],
+            by_client: "client-2".into(),
+        };
+        let settled = |answer, by: Option<&str>| ChatAgentEvent::PromptResolved {
+            id: "call-1".into(),
+            name: "write_file".into(),
+            answer,
+            by_client: by.map(str::to_owned),
+        };
+        let none = std::collections::HashSet::new();
+        let mine = std::collections::HashSet::from(["call-1".to_string()]);
+        let strip = |line: Option<String>| {
+            line.map(|line| {
+                line.replace("\x1b[36m", "")
+                    .replace("\x1b[2m", "")
+                    .replace("\x1b[0m", "")
+            })
+        };
+
+        assert_eq!(
+            strip(shared_event_line(&asked, true, &none)),
+            None,
+            "own message"
+        );
+        assert_eq!(
+            strip(shared_event_line(&asked, false, &none)).as_deref(),
+            Some("[client-2] > fix the parser")
+        );
+        let allowed = settled(Some(ChatConfirmationAction::AllowOnce), Some("client-3"));
+        assert_eq!(
+            strip(shared_event_line(&allowed, true, &none)).as_deref(),
+            Some("· write_file allowed by client-3")
+        );
+        assert_eq!(
+            shared_event_line(&allowed, true, &mine),
+            None,
+            "answered here"
+        );
+        let automated = settled(Some(ChatConfirmationAction::AllowOnce), Some("automation"));
+        assert_eq!(
+            strip(shared_event_line(&automated, true, &none)).as_deref(),
+            Some("· write_file allowed by automation")
+        );
+        assert_eq!(
+            strip(shared_event_line(&settled(None, None), true, &none)).as_deref(),
+            Some("· the write_file prompt expired unanswered; the call was denied")
+        );
+    }
+
     use std::sync::Mutex;
 
     use async_trait::async_trait;

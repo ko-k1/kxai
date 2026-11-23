@@ -172,6 +172,9 @@ Agent Management:
 
 Interactive:
   koteli-cli chat [--provider <name>] [--allow-destructive]
+  koteli-cli chat --resume <conversation-id> [--allow-destructive]
+                                       # a conversation the running daemon keeps, shared with other clients
+  koteli-cli conversation list         # the daemon's conversations, newest first (--output json: one per line)
 
 Scripted (one turn in the running daemon's chat):
   koteli-cli ask "<prompt>" | - [--yes] [--profile <name>] [--root <dir>] [--timeout <secs>]
@@ -233,7 +236,18 @@ failed, interrupted, and `task retry` runs it again
 
 Chat runs a tool-capable REPL (`koteli-cli chat [--provider <name>]
 [--allow-destructive]`); see
-[`conversational-agent.md`](conversational-agent.md). The TUI chat view
+[`conversational-agent.md`](conversational-agent.md). `koteli-cli chat
+--resume <id>` instead connects to the running daemon (exit 3 without one, 2
+for an unknown id, 4 for a daemon without `conversation.*`), shows the
+conversation's title and last six messages, and sends each turn with
+`conversation.send` and only its new message. It attaches asking for
+`user_message` and `prompt_resolved`: while it waits for input it shows a
+turn another client sends (`[client-3] > …`, then the answer), and a prompt
+someone else settles (`· write_file allowed by client-3`; a late local answer
+is reported as not used). The in-process provider options are refused with
+`--resume`; `/undo` takes back this terminal's last turn.
+`koteli-cli conversation list` prints each conversation's id, title, message
+count, and state (`awaiting you: <prompt>` while a prompt waits). The TUI chat view
 renders assistant markdown (headings, lists, code, links, quotes, tables)
 with terminal-native styling. Unknown HTML tags such as the `<String>` in
 `Vec<String>` stay as text, HTML blocks render their contents as markdown,

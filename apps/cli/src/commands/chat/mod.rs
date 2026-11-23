@@ -1,11 +1,12 @@
 use clap::Parser;
 
 use crate::error::{CliError, CliResult};
-use crate::gateway::{ChatGateway, LocalGateway, StatusGateway};
+use crate::gateway::{ChatGateway, DaemonGateway, LocalGateway, StatusGateway};
 
 use super::init::{self, CliConfig};
 
 pub(super) mod render;
+pub(super) mod resume;
 pub(super) mod session;
 
 #[derive(Parser)]
@@ -49,6 +50,16 @@ pub struct ChatCommand {
     /// Repository path for coding tasks
     #[arg(long)]
     pub repo_path: Option<std::path::PathBuf>,
+
+    /// Resume a conversation the running daemon keeps (`koteli-cli
+    /// conversation list` shows them), instead of a new in-process chat;
+    /// other clients on it are shown as they send and answer
+    #[arg(
+        long,
+        value_name = "ID",
+        conflicts_with_all = ["provider", "model", "api_key", "base_url", "temperature", "workers", "repo_path"]
+    )]
+    pub resume: Option<String>,
 }
 
 pub async fn handle_chat(cmd: ChatCommand) -> CliResult<()> {
@@ -60,6 +71,19 @@ pub async fn handle_chat(cmd: ChatCommand) -> CliResult<()> {
         })?
         .to_string_lossy()
         .to_string();
+
+    if let Some(conversation_id) = cmd.resume {
+        return resume_chat(
+            &conversation_id,
+            resume::ResumeOptions {
+                root: root_canonical,
+                allow_destructive: cmd.allow_destructive,
+                system_prompt: cmd.system,
+                watch_every: std::time::Duration::from_secs(1),
+            },
+        )
+        .await;
+    }
 
     let rt_config = CliConfig {
         llm_provider: cmd.provider.clone(),
@@ -80,6 +104,37 @@ pub async fn handle_chat(cmd: ChatCommand) -> CliResult<()> {
     )
     .await;
     init::join_run_and_shutdown(run_result, gateway.shutdown().await)
+}
+
+/// `chat --resume`: the REPL runs against the daemon that keeps the
+/// conversation, not an in-process runtime.
+async fn resume_chat(conversation_id: &str, options: resume::ResumeOptions) -> CliResult<()> {
+    let root = std::path::Path::new(&options.root);
+    let gateway = DaemonGateway::connect(root).await?.into_chat();
+    render::render_banner("the running daemon");
+    let mut lines = render::ForwardedLines(forward_stdin());
+    resume::run_resumed_chat(&gateway, conversation_id, &options, &mut lines).await
+}
+
+/// Lines typed on stdin, read by a thread of their own.
+///
+/// WHY a detached OS thread: the resumed REPL waits on stdin and the daemon
+/// at once, so stdin is read apart from it; a tokio blocking read would hold
+/// the runtime's shutdown until another line came, and an OS thread does not
+/// keep the process alive. It ends at the end of input, or when the REPL
+/// drops the receiver and the next line finds no one to send to.
+fn forward_stdin() -> tokio::sync::mpsc::Receiver<String> {
+    let (lines, received) = tokio::sync::mpsc::channel(16);
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            if lines.blocking_send(line).is_err() {
+                break;
+            }
+        }
+    });
+    received
 }
 
 /// Resolve the provider for the banner, failing before the first prompt when
@@ -148,6 +203,7 @@ mod tests {
             root: Some(directory.path().join("missing").display().to_string()),
             workers: None,
             repo_path: None,
+            resume: None,
         };
 
         let error = handle_chat(command).await.unwrap_err();
