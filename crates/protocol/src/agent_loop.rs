@@ -261,6 +261,11 @@ pub struct ChatAgentUndoResult {
     /// The turn delegated a coding task; its merged change stays.
     #[serde(default)]
     pub delegated_kept: bool,
+    /// The stored conversation was cut to this many messages, taking the
+    /// turn out of it too (ADR-0015); absent when the daemon does not know
+    /// where the turn began, and the client then holds the only trimmed copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_trimmed_to: Option<u64>,
 }
 
 #[cfg(test)]

@@ -1,5 +1,7 @@
 use koteli_core::tool::{ChatMessage, ChatRole};
 
+/// A rough token count of `messages`: four bytes per token of content and
+/// tool calls.
 pub fn estimate_messages_tokens(messages: &[ChatMessage]) -> u64 {
     messages.iter().map(estimate_message_tokens).sum()
 }
@@ -51,16 +53,22 @@ pub fn whole_turn_split(messages: &[ChatMessage], target_tokens: Option<u64>) ->
         .or_else(|| user_starts.iter().copied().find(|start| *start > 0))
 }
 
+/// The summary's output limit: a tenth of the context window, 256 to 2000
+/// tokens, or 1000 when the window is unknown.
 pub fn summary_output_limit(context_window: Option<u64>) -> u64 {
     context_window
         .map(|window| (window / 10).clamp(256, 2_000))
         .unwrap_or(1_000)
 }
 
+/// Whether `summary` is worth keeping: not empty, and smaller than what it
+/// replaces.
 pub fn accepts_summary(summary: &str, removed_tokens: u64) -> bool {
     !summary.trim().is_empty() && (estimate_text_tokens(summary) as u64) < removed_tokens
 }
 
+/// A summary built without a model, from the messages themselves: the
+/// fallback when the compactor fails or does not shrink the context.
 pub fn local_structured_summary(messages: &[ChatMessage], max_tokens: u64) -> String {
     let latest_user = messages
         .iter()

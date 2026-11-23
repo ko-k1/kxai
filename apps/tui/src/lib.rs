@@ -6,7 +6,9 @@
 
 #![cfg(feature = "phase0-bench")]
 
-pub mod compaction;
+/// Compaction moved to `koteli-application` (ADR-0015 S4a); re-exported so the
+/// benchmark keeps its path.
+pub use koteli_application::compaction;
 pub mod markdown;
 pub mod render;
 pub mod session;

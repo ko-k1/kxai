@@ -61,7 +61,25 @@ pub(crate) struct ConversationRecord {
     /// cancel or a daemon stop leaves it replayable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed_turn: Option<ChatFailedTurn>,
+    /// Where each recent turn began in `messages`, oldest first, so
+    /// `chat_agent.undo` can take a turn out of the conversation. Absent in
+    /// records written before I-045 S4a: their turns are undone in the
+    /// client only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turns: Vec<TurnMark>,
 }
+
+/// Where one turn began in a conversation's messages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct TurnMark {
+    /// The turn's session id, which `chat_agent.undo` names it by.
+    pub turn_id: String,
+    pub start: u64,
+}
+
+/// How many turn starts a record keeps: the undo records the daemon keeps
+/// per conversation, so an older turn could not be undone anyway.
+const KEPT_TURN_MARKS: usize = 20;
 
 impl ConversationRecord {
     fn new(conversation_id: String) -> Self {
@@ -81,6 +99,7 @@ impl ConversationRecord {
             previous_manifest: None,
             last_outcome: None,
             failed_turn: None,
+            turns: Vec::new(),
         }
     }
 
@@ -162,6 +181,8 @@ pub(crate) struct TurnStart {
     pub model_profile: Option<String>,
     pub reasoning_effort: Option<ReasoningEffort>,
     pub unattended: Option<UnattendedMode>,
+    /// The turn's session id; `None` records no start for it.
+    pub turn_id: Option<String>,
 }
 
 /// How a turn ended, as its record keeps it.
@@ -348,8 +369,92 @@ impl ConversationStore {
             record.unattended = start.unattended.or(record.unattended);
             record.last_outcome = Some(ConversationOutcome::Running);
             record.failed_turn = Some(start.pending);
+            if let Some(turn_id) = start.turn_id {
+                record.turns.push(TurnMark {
+                    turn_id,
+                    start: len_u64(record.messages.len()),
+                });
+                let excess = record.turns.len().saturating_sub(KEPT_TURN_MARKS);
+                record.turns.drain(..excess);
+            }
             write(directory, &mut record)?;
             Ok(record)
+        })
+    }
+
+    /// Replace the first `split` messages with `summary`, if the record is
+    /// still at `revision`.
+    ///
+    /// WHY the revision: the summary was made outside the lock, from the
+    /// record as read then; a turn that started since must not lose its
+    /// messages to a summary that never saw them.
+    pub fn compact(
+        &self,
+        id: &str,
+        revision: u64,
+        split: usize,
+        summary: ChatMessage,
+    ) -> Result<ConversationRecord, ConversationError> {
+        self.locked(|directory| {
+            let (mut record, _) = read(directory, id)?;
+            if record.revision != revision || split > record.messages.len() {
+                return Err(ConversationError::Changed { id: id.to_owned() });
+            }
+            let removed = len_u64(split);
+            // INVARIANT: every offset into `messages` moves with them; one
+            // message (the summary) now stands where `split` were.
+            let moved = |offset: u64| (offset >= removed).then(|| offset - removed + 1);
+            record.messages.splice(..split, [summary]);
+            record.turns = std::mem::take(&mut record.turns)
+                .into_iter()
+                .filter_map(|mark| {
+                    moved(mark.start).map(|start| TurnMark {
+                        turn_id: mark.turn_id,
+                        start,
+                    })
+                })
+                .collect();
+            record.failed_turn = record.failed_turn.take().and_then(|mut turn| {
+                turn.turn_start = moved(turn.turn_start)?;
+                turn.checkpoint_len = moved(turn.checkpoint_len)?;
+                Some(turn)
+            });
+            write(directory, &mut record)?;
+            Ok(record)
+        })
+    }
+
+    /// Take the turn `turn_id` and every later one out of the conversation,
+    /// after `chat_agent.undo` took back its files. Returns the length the
+    /// conversation was cut to, or `None` when the record does not know
+    /// where that turn began.
+    pub fn undo_turn(&self, id: &str, turn_id: &str) -> Result<Option<u64>, ConversationError> {
+        self.locked(|directory| {
+            let (mut record, _) = read(directory, id)?;
+            let Some(position) = record.turns.iter().position(|mark| mark.turn_id == turn_id)
+            else {
+                return Ok(None);
+            };
+            let start = record.turns[position].start;
+            let Ok(cut) = usize::try_from(start) else {
+                return Ok(None);
+            };
+            if cut > record.messages.len() {
+                return Ok(None);
+            }
+            record.messages.truncate(cut);
+            record.turns.truncate(position);
+            // A replay of the undone turn, or of a later one, would run it
+            // again on a conversation that no longer holds it.
+            if record
+                .failed_turn
+                .as_ref()
+                .is_some_and(|turn| turn.turn_start >= start)
+            {
+                record.failed_turn = None;
+            }
+            write(directory, &mut record)?;
+            Ok(Some(start))
         })
     }
 
@@ -634,6 +739,7 @@ mod tests {
             model_profile: None,
             reasoning_effort: None,
             unattended: None,
+            turn_id: None,
         }
     }
 
@@ -913,6 +1019,98 @@ mod tests {
             store.load(&created.conversation_id),
             Err(ConversationError::NotFound(_))
         ));
+    }
+
+    /// Two finished turns, `t1` (first / one) and `t2` (second / two).
+    fn two_turns(store: &ConversationStore) {
+        let texts = [("t1", "first", "one"), ("t2", "second", "two")];
+        let mut messages = Vec::new();
+        for (turn, asked, answered) in texts {
+            let mut begin = start("c1", Some(messages.clone()), asked);
+            begin.turn_id = Some(turn.into());
+            store.begin_turn(begin).unwrap();
+            messages.push(ChatMessage::user(asked));
+            messages.push(ChatMessage::assistant(answered));
+            store
+                .finish_turn(
+                    "c1",
+                    TurnEnd {
+                        messages: messages.clone(),
+                        failed_turn: None,
+                        outcome: ConversationOutcome::Completed,
+                        previous_manifest: None,
+                    },
+                )
+                .unwrap();
+        }
+    }
+
+    fn contents(record: &ConversationRecord) -> Vec<&str> {
+        record.messages.iter().map(|m| m.content.as_str()).collect()
+    }
+
+    #[test]
+    fn an_undone_turn_and_every_later_one_leave_the_conversation() {
+        let (_dir, store) = store();
+        two_turns(&store);
+        let (before, _) = store.load("c1").unwrap();
+        assert_eq!(
+            before
+                .turns
+                .iter()
+                .map(|m| (m.turn_id.as_str(), m.start))
+                .collect::<Vec<_>>(),
+            [("t1", 0), ("t2", 2)]
+        );
+
+        assert_eq!(store.undo_turn("c1", "unknown").unwrap(), None);
+        assert_eq!(store.undo_turn("c1", "t2").unwrap(), Some(2));
+        let (after, _) = store.load("c1").unwrap();
+        assert_eq!(contents(&after), ["first", "one"]);
+        assert_eq!(after.turns.len(), 1);
+        assert!(after.revision > before.revision);
+
+        two_turns(&store);
+        assert_eq!(store.undo_turn("c1", "t1").unwrap(), Some(0));
+        let (emptied, _) = store.load("c1").unwrap();
+        assert!(emptied.messages.is_empty(), "t2 went with t1");
+        assert!(emptied.turns.is_empty());
+    }
+
+    #[test]
+    fn compaction_replaces_the_older_turns_and_moves_every_offset() {
+        let (_dir, store) = store();
+        two_turns(&store);
+        let (read, _) = store.load("c1").unwrap();
+
+        // A record that changed since it was read is refused.
+        assert!(matches!(
+            store.compact(
+                "c1",
+                read.revision + 1,
+                2,
+                ChatMessage::assistant("summary")
+            ),
+            Err(ConversationError::Changed { .. })
+        ));
+        store
+            .compact("c1", read.revision, 2, ChatMessage::assistant("summary"))
+            .unwrap();
+
+        let (compacted, _) = store.load("c1").unwrap();
+        assert_eq!(contents(&compacted), ["summary", "second", "two"]);
+        // `t1` is inside the summary now; `t2` starts right after it.
+        assert_eq!(
+            compacted
+                .turns
+                .iter()
+                .map(|m| (m.turn_id.as_str(), m.start))
+                .collect::<Vec<_>>(),
+            [("t2", 1)]
+        );
+        assert_eq!(store.undo_turn("c1", "t2").unwrap(), Some(1));
+        let (undone, _) = store.load("c1").unwrap();
+        assert_eq!(contents(&undone), ["summary"]);
     }
 
     #[cfg(unix)]

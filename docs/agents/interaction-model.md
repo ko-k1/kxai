@@ -116,11 +116,12 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `conversation.list` | — | `conversations` (most recently updated first: id, title, times, `message_count`, `last_outcome`, `retry_available`, `unattended`, `size_bytes`, and `awaiting`, the prompt a running turn waits on), `unreadable` records with why |
 | `conversation.get` | `conversation_id`, `offset?`, `limit?` (at most 500) | `summary`, a page of `messages`, `offset`, the stored `failed_turn` |
 | `conversation.send` | `conversation_id`, root, this turn's `messages` or `retry: true`, profile choices (absent: the stored ones) | opaque session ID; the daemon supplies the history; `NotFound` for an unknown conversation, `Conflict` while a turn runs |
+| `conversation.compact` | `conversation_id`, optional `target_tokens` (keep about this much after the cut), `context_window` (sizes the summary), `expected_message_count` | the new `summary`, `removed_messages` (from the start; 0 when nothing was compacted), `summary_text`, `method` (`llm` or `local_fallback`), `reason` when nothing was compacted, `token_usage`, `telemetry`; `Conflict` while a turn runs or when the stored count differs |
 | `conversation.rename` | `conversation_id`, `title` | `ConversationSummary` |
 | `conversation.delete` | `conversation_id` | `deleted`; `Conflict` while a turn runs |
 | `chat_agent.confirm` | session ID, confirmation ID, action | `delivered` |
 | `chat_agent.input` | conversation ID, call ID, one line of `input` for a running interactive `bash` call | `delivered`; false when the call already ended |
-| `chat_agent.undo` | conversation, the turn's session ID | `reverted` paths, `delegated_kept`; `Conflict` while a turn runs, when a later turn must be undone first, or when a file changed since |
+| `chat_agent.undo` | conversation, the turn's session ID | `reverted` paths, `delegated_kept`, `conversation_trimmed_to` (the stored conversation was cut to that many messages, absent when the daemon does not know where the turn began); `Conflict` while a turn runs, when a later turn must be undone first, or when a file changed since |
 | `workspace.open` / `workspace.call` / `workspace.commit` / `workspace.rollback` | workspace ops | receipts |
 | `daemon_status` | — | scheduler + event bus stats |
 | `subscribe` | `filter`, optional next `cursor` | `subscription_id`, `start_cursor` |

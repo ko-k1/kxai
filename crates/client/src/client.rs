@@ -11,7 +11,8 @@ use koteli_protocol::{
     ChatConfirmationAction, ChatSessionAttachParams, ChatSessionCancelParams,
     ChatSessionCancelledResult, ChatSessionDeltaFrame, ChatSessionIdParams,
     ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult,
-    ChatStreamDelta, ClientToken, ConversationGetParams, ConversationGetResult, DaemonEndpoint,
+    ChatStreamDelta, ClientToken, ConversationCompactParams, ConversationCompactResult,
+    ConversationGetParams, ConversationGetResult, ConversationSendParams, DaemonEndpoint,
     DaemonStatusResult, GraphNodeDetail, GraphNodeParams, GraphSnapshotResult, ProtocolErrorCode,
     RequestEnvelope, RetryTaskParams, RpcMethod, SubscribeFilter, SubscribeParams, SubscribeResult,
     TaskCancelledResult, TaskIdParams, TaskRetriedResult, TaskSummary, WorkspaceCallParams,
@@ -434,6 +435,24 @@ impl DaemonClient {
         params: ConversationGetParams,
     ) -> Result<ConversationGetResult, ClientError> {
         self.call(RpcMethod::ConversationGet, params).await
+    }
+
+    /// Run a turn on a stored conversation with only its new messages; the
+    /// daemon supplies the history (ADR-0015). Attach to the returned
+    /// session to follow it.
+    pub async fn conversation_send(
+        &mut self,
+        params: ConversationSendParams,
+    ) -> Result<ChatSessionStartResult, ClientError> {
+        self.call(RpcMethod::ConversationSend, params).await
+    }
+
+    /// Summarize a stored conversation's older turns into one message.
+    pub async fn conversation_compact(
+        &mut self,
+        params: ConversationCompactParams,
+    ) -> Result<ConversationCompactResult, ClientError> {
+        self.call(RpcMethod::ConversationCompact, params).await
     }
 
     /// Read a whole stored conversation, page by page.

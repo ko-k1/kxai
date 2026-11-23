@@ -688,7 +688,7 @@ impl ChatService {
             }
             // INVARIANT: recorded under the same lock, so the stored
             // conversation says `running` exactly while a turn is bound.
-            let (recorder, chosen) = self.begin_recording(&params, source).await?;
+            let (recorder, chosen) = self.begin_recording(&params, &session.id, source).await?;
             prepared = prepared
                 .with_recorder(recorder)
                 .with_unattended(self.unattended.effective(chosen), self.unattended.clone());
@@ -803,10 +803,28 @@ impl ChatService {
                 })
             })
             .await?;
+        // WHY under the same lock: the conversation must lose the turn
+        // before another can start on it. WHY not fatal: the files are back
+        // already; a client whose copy differs imports it on its next turn.
+        let conversation_trimmed_to = if conversations::valid_id(&params.conversation_id) {
+            let store = self.conversations.clone();
+            let (id, turn) = (params.conversation_id.clone(), params.session_id.clone());
+            match conversation_api::blocking(move || store.undo_turn(&id, &turn)).await {
+                Ok(cut) => cut,
+                Err(ConversationError::NotFound(_)) => None,
+                Err(error) => {
+                    warn!(conversation = %params.conversation_id, %error, "could not take the undone turn out of the stored conversation");
+                    None
+                }
+            }
+        } else {
+            None
+        };
         drop(bindings);
         Ok(ChatAgentUndoResult {
             reverted: outcome.reverted,
             delegated_kept: outcome.delegated_kept,
+            conversation_trimmed_to,
         })
     }
 

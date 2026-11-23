@@ -392,7 +392,7 @@ impl ChatModel {
     /// turn. Half the trigger leaves as much room to grow as was freed.
     pub fn auto_compaction_message_target(&self) -> Option<u64> {
         let window = self.context_window?;
-        let summary = crate::compaction::summary_output_limit(Some(window));
+        let summary = koteli_application::compaction::summary_output_limit(Some(window));
         Some(
             (self.auto_compaction_trigger(window) / 2)
                 .saturating_sub(self.fixed_request_tokens())
@@ -422,7 +422,7 @@ impl ChatModel {
             fixed_tokens: self.fixed_request_tokens(),
             window,
         };
-        let Some(split) = crate::compaction::whole_turn_split(
+        let Some(split) = koteli_application::compaction::whole_turn_split(
             &self.messages,
             self.auto_compaction_message_target(),
         ) else {
@@ -430,8 +430,10 @@ impl ChatModel {
             // queued turn alone are what exceed the trigger.
             return unhelpful;
         };
-        let removed = crate::compaction::estimate_messages_tokens(&self.messages[..split]);
-        let summary = crate::compaction::summary_output_limit(Some(window)).min(removed);
+        let removed =
+            koteli_application::compaction::estimate_messages_tokens(&self.messages[..split]);
+        let summary =
+            koteli_application::compaction::summary_output_limit(Some(window)).min(removed);
         let mut kept = self.messages[split..].to_vec();
         kept.extend_from_slice(turn);
         let after = koteli_core::model::context::estimate_request_tokens(
@@ -442,7 +444,7 @@ impl ChatModel {
         .saturating_add(summary);
         // WHY room for one more turn: a compaction landing just under the
         // trigger would be due again as soon as the answer arrives.
-        let next_turn = crate::compaction::estimate_messages_tokens(turn);
+        let next_turn = koteli_application::compaction::estimate_messages_tokens(turn);
         if after.saturating_add(next_turn) >= self.auto_compaction_trigger(window) {
             unhelpful
         } else {
@@ -1070,7 +1072,7 @@ mod tests {
         assert!(chat.messages[split].is_direct_user_request());
 
         // A summary as large as its budget, then the queued turn's answer.
-        let summary_budget = crate::compaction::summary_output_limit(Some(4_000));
+        let summary_budget = koteli_application::compaction::summary_output_limit(Some(4_000));
         let kept = chat.messages[split..].to_vec();
         chat.apply_persisted_compaction("s".repeat(summary_budget as usize * 4), kept);
         chat.messages.push(turn[0].clone());

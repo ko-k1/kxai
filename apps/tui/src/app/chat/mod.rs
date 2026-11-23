@@ -122,6 +122,9 @@ struct CompactorOutput {
     telemetry: Option<koteli_shared::context::LlmCallTelemetry>,
     token_usage: u64,
     method: String,
+    /// The daemon compacted its stored copy, replacing this many messages
+    /// from the start; `None` when the TUI summarized locally.
+    daemon_split: Option<usize>,
 }
 
 impl App {

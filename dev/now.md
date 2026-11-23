@@ -44,7 +44,10 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S2 | The daemon keeps the conversation: a client sends only the new message, a session survives a daemon restart, an older client's transcript still works; tests seen failing first; gate passes. | T-197 | done |
 | S3a | A TUI that quits mid-turn leaves the turn running and says so once; a new TUI shows the finished turn, from the live stream or the daemon's stored conversation (also after a daemon restart), seen in a pty; an interrupt still stops a turn; migration guide; gate passes. | T-198 | done |
 | S3b | Unattended mode: a prompt with no client attached waits up to `[conversations] unattended_wait` in `wait` mode, and is answered by policy and recorded in `automate` mode; `[conversations]` keys; gate passes. | T-199 | done |
-| S4 | The TUI, `koteli-cli chat`, and the GUI on one session render the same stream; a prompt answered in one shows answered in the others; gate passes. | to create | pending |
+| S4a | The daemon owns the conversation's history: `conversation.compact` summarizes and rewrites the stored record, `chat_agent.undo` trims it, and the TUI sends only new messages (`conversation.send`), importing a local-only session once; tests seen failing first; seen in a pty; gate passes. | T-200 | done |
+| S4b | The daemon's `UserMessage` and `PromptResolved` events, sent to attachments that name them in the attach `events` list; the TUI renders another client's message and shows a prompt answered elsewhere as answered; gate passes. | to create | pending |
+| S4c | `koteli-cli chat --resume <id>` and a conversation list render the same stream and answer prompts; gate passes. | to create | pending |
+| S4d | The GUI lists and attaches to conversations and renders the same stream; gate passes. | to create | pending |
 | S5 | Every prompt arrives as one typed event; the GUI and `koteli-cli` answer a worker's question in text; gate passes. | to create | pending |
 | S6 | Live: two clients on one session, one quits mid-turn, the other answers a worker's question in text, the task merges; recorded in the owning page. | to create | pending |
 
@@ -67,6 +70,8 @@ stream, its worker's next turn, the daemon log, and `task status`
 and `affected plan` branches.
 
 ## Overrides in force
+
+- 2026-11-23: S4 split into S4a (the daemon owns history: compaction and undo move to the daemon, a new `conversation.compact` RPC approved by the user), S4b (shared-stream events and the TUI), S4c (`koteli-cli`), S4d (GUI), one task each; the user chose "Move them to daemon" and "Split".
 
 - 2026-11-20: S3 split into S3a (the TUI detaches and reads the stored conversation) and S3b (unattended mode), one task each; scope unchanged.
 

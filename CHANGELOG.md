@@ -297,6 +297,13 @@
   `src/lib.rs`. Paths are now normalized when stored, matching every other platform.
 
 ### Changed
+- **The daemon compacts and undoes the conversation it keeps**: `/compact` in the TUI now asks the
+  daemon (new `conversation.compact`), which replaces older whole turns with one summary in its
+  stored copy, and `/undo` also takes the turn out of that copy (`chat_agent.undo` reports
+  `conversation_trimmed_to`). The TUI then sends each turn with only its new message
+  (`conversation.send`) while the daemon's copy matches its own, and imports its history only when
+  it does not. Against an older daemon the TUI compacts and sends as before. The compaction helpers
+  moved from the TUI crate to `koteli-application`.
 - **Quitting the TUI no longer stops its turns**: a turn the TUI started keeps running in `kotelid`
   and finishes on its own; after the terminal is restored the TUI prints which turns keep running
   and that `Esc` twice in a reopened TUI stops them. Reopening the session follows the turn live,
