@@ -38,6 +38,73 @@ pub(crate) fn format_retry_delay(delay_ms: u64) -> String {
     }
 }
 
+/// Where a confirmation answer is read from: the REPL's stdin reader, or the
+/// lines a resumed chat's stdin task forwards.
+///
+/// WHY a trait: a resumed chat watches the daemon while it waits for input,
+/// and `read_line` cannot be cancelled inside `select!` without losing a
+/// partial line, so its stdin is read by a task of its own.
+#[async_trait::async_trait]
+pub(super) trait AnswerInput: Send {
+    /// One line; empty when the input is closed.
+    async fn read_answer(&mut self) -> std::io::Result<String>;
+}
+
+#[async_trait::async_trait]
+impl<R: AsyncBufRead + Unpin + Send> AnswerInput for R {
+    async fn read_answer(&mut self) -> std::io::Result<String> {
+        let mut answer = String::new();
+        self.read_line(&mut answer).await?;
+        Ok(answer)
+    }
+}
+
+/// Lines forwarded from stdin by a task (see [`AnswerInput`]).
+pub(super) struct ForwardedLines(pub(super) tokio::sync::mpsc::Receiver<String>);
+
+#[async_trait::async_trait]
+impl AnswerInput for ForwardedLines {
+    async fn read_answer(&mut self) -> std::io::Result<String> {
+        Ok(self.0.recv().await.unwrap_or_default())
+    }
+}
+
+/// How another client's message is shown: who sent it, then its text.
+pub(super) fn user_message_line(
+    by_client: &str,
+    messages: &[koteli_protocol::ChatMessage],
+) -> String {
+    let text = messages
+        .iter()
+        .map(|message| message.content.trim())
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!("\x1b[36m[{by_client}] > {text}\x1b[0m")
+}
+
+/// How a prompt settled outside this terminal is shown.
+pub(super) fn prompt_resolved_line(
+    name: &str,
+    answer: Option<&ChatConfirmationAction>,
+    by_client: Option<&str>,
+) -> String {
+    let Some(answer) = answer else {
+        return format!(
+            "\x1b[2m· the {name} prompt expired unanswered; the call was denied\x1b[0m"
+        );
+    };
+    let decided = match answer {
+        ChatConfirmationAction::AllowOnce
+        | ChatConfirmationAction::AllowSession
+        | ChatConfirmationAction::AllowDir => "allowed",
+        ChatConfirmationAction::AskAgent { .. } => "answered",
+        ChatConfirmationAction::Deny => "denied",
+    };
+    let who = by_client.unwrap_or("another client");
+    format!("\x1b[2m· {name} {decided} by {who}\x1b[0m")
+}
+
 /// Render one agent step, reading a confirmation answer from `input` when the
 /// step asks for one.
 ///
@@ -46,7 +113,7 @@ pub(crate) fn format_retry_delay(delay_ms: u64) -> String {
 pub(super) async fn render_chat_event(
     event: ChatAgentEvent,
     streamed_reasoning: &mut String,
-    input: &mut (impl AsyncBufRead + Unpin),
+    input: &mut impl AnswerInput,
 ) -> CliResult<Option<ConfirmationAnswer>> {
     match event {
         ChatAgentEvent::Retry(status) => {
@@ -99,8 +166,7 @@ pub(super) async fn render_chat_event(
         ChatAgentEvent::ConfirmRequest { id, details, .. } => {
             print!("\x1b[33m{details} {CONFIRMATION_HINT} \x1b[0m");
             tokio::io::stdout().flush().await?;
-            let mut answer = String::new();
-            input.read_line(&mut answer).await?;
+            let answer = input.read_answer().await?;
             return Ok(Some(ConfirmationAnswer {
                 confirmation_id: id,
                 action: confirmation_action(&answer),
@@ -115,8 +181,8 @@ pub(super) async fn render_chat_event(
         // History is the REPL's concern, not the terminal's.
         ChatAgentEvent::Transcript { .. } => {}
         ChatAgentEvent::Done => {}
-        // WHY ignored: `koteli-cli` does not ask for these when it attaches,
-        // so a daemon never sends them; rendering them comes with I-045 S4c.
+        // WHY not here: whether to show them depends on whose turn and whose
+        // answer it was, which the REPL knows (`session.rs`).
         ChatAgentEvent::UserMessage { .. } | ChatAgentEvent::PromptResolved { .. } => {}
         ChatAgentEvent::Error(error) => {
             return Err(CliError::OperationFailed(format!(

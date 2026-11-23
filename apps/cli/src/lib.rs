@@ -38,6 +38,9 @@ pub enum Command {
     /// Ask the running daemon's chat for work in one turn, for scripts
     Ask(commands::ask::AskCommand),
 
+    /// List the running daemon's conversations (resume one with `chat --resume`)
+    Conversation(commands::conversation::ConversationCommand),
+
     /// Run runtime in daemon mode
     Start(commands::start::StartCommand),
 
@@ -69,6 +72,9 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         Some(Command::Task(command)) => commands::task::handle_task(command, output).await,
         Some(Command::Agent(command)) => commands::agent::handle_agent(command, output).await,
         Some(Command::Ask(command)) => commands::ask::handle_ask(command, output).await,
+        Some(Command::Conversation(command)) => {
+            commands::conversation::handle_conversation(command, output).await
+        }
         Some(Command::Chat(command)) => {
             output.require_text("chat")?;
             commands::chat::handle_chat(command).await
@@ -124,6 +130,7 @@ mod tests {
                 "agent",
                 "chat",
                 "ask",
+                "conversation",
                 "start",
                 "status",
                 "dashboard",
@@ -211,6 +218,18 @@ mod tests {
             vec!["koteli", "metrics"],
             vec!["koteli", "config", "show"],
             vec!["koteli", "config", "validate"],
+            vec!["koteli", "conversation", "list"],
+            vec!["koteli", "--output", "json", "conversation", "list"],
+            vec!["koteli", "chat", "--resume", "c1"],
+            vec![
+                "koteli",
+                "chat",
+                "--resume",
+                "c1",
+                "--allow-destructive",
+                "--root",
+                ".",
+            ],
         ];
 
         for invocation in invocations {
@@ -218,6 +237,16 @@ mod tests {
                 Cli::try_parse_from(&invocation).is_ok(),
                 "documented invocation stopped parsing: {invocation:?}"
             );
+        }
+    }
+
+    /// A resumed chat runs in the daemon, on its provider: the in-process
+    /// chat's provider options would be silently ignored, so they are refused.
+    #[test]
+    fn resuming_refuses_the_in_process_provider_options() {
+        for option in [["--provider", "mock"], ["--model", "m"], ["--workers", "2"]] {
+            let invocation = ["koteli", "chat", "--resume", "c1", option[0], option[1]];
+            assert!(Cli::try_parse_from(invocation).is_err(), "{invocation:?}");
         }
     }
 

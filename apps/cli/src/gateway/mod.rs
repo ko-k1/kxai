@@ -100,6 +100,47 @@ pub trait ChatAgentGateway: Send + Sync {
     async fn undo_agent_turn(&self, params: ChatAgentUndoParams) -> CliResult<ChatAgentUndoResult>;
 }
 
+/// The newest agent turn of a conversation, as the daemon resolves it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LatestTurn {
+    pub session_id: String,
+    pub running: bool,
+    /// The oldest cursor the daemon still replays.
+    pub oldest_cursor: u64,
+}
+
+/// The conversations a daemon keeps (ADR-0015): only a running `kotelid`
+/// holds them, so only its gateway implements this.
+#[async_trait]
+pub trait ConversationGateway: Send + Sync {
+    async fn list_conversations(&self) -> CliResult<koteli_protocol::ConversationListResult>;
+
+    /// The whole stored conversation, page by page.
+    async fn read_conversation(
+        &self,
+        conversation_id: &str,
+    ) -> CliResult<koteli_protocol::ConversationGetResult>;
+
+    /// Run a turn on the stored conversation with only its new messages.
+    async fn send_to_conversation(
+        &self,
+        params: koteli_protocol::ConversationSendParams,
+    ) -> CliResult<ChatSessionStartResult>;
+
+    /// The conversation's newest agent turn; `None` when it has none.
+    async fn latest_turn(&self, conversation_id: &str) -> CliResult<Option<LatestTurn>>;
+
+    /// [`ChatAgentGateway::attach_session`], asking for the newer events
+    /// named in `events`.
+    async fn attach_with_events(
+        &self,
+        session_id: &str,
+        cursor: u64,
+        events: &[&str],
+        deltas: tokio::sync::mpsc::Sender<ChatSessionDelta>,
+    ) -> CliResult<()>;
+}
+
 /// Reads the tasks a turn delegated.
 ///
 /// WHY `&self`, unlike [`TaskGateway`]: `ask` shares one gateway with the

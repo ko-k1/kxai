@@ -123,6 +123,88 @@ impl ChatAgentGateway for DaemonChatGateway {
 }
 
 #[async_trait]
+impl super::ConversationGateway for DaemonChatGateway {
+    async fn list_conversations(&self) -> CliResult<koteli_protocol::ConversationListResult> {
+        self.client
+            .lock()
+            .await
+            .conversation_list()
+            .await
+            .map_err(map_request_error)
+    }
+
+    async fn read_conversation(
+        &self,
+        conversation_id: &str,
+    ) -> CliResult<koteli_protocol::ConversationGetResult> {
+        self.client
+            .lock()
+            .await
+            .conversation_read_all(conversation_id)
+            .await
+            .map_err(map_request_error)
+    }
+
+    async fn send_to_conversation(
+        &self,
+        params: koteli_protocol::ConversationSendParams,
+    ) -> CliResult<ChatSessionStartResult> {
+        self.client
+            .lock()
+            .await
+            .conversation_send(params)
+            .await
+            .map_err(map_request_error)
+    }
+
+    async fn latest_turn(&self, conversation_id: &str) -> CliResult<Option<super::LatestTurn>> {
+        let resolved = self
+            .client
+            .lock()
+            .await
+            .chat_session_resolve(conversation_id)
+            .await;
+        match resolved {
+            // WHY only agent turns: a plain completion bound to the
+            // conversation (an older client's provider call) is no turn.
+            Ok(binding)
+                if binding.request.request_context.purpose
+                    == koteli_protocol::CHAT_AGENT_PURPOSE =>
+            {
+                Ok(Some(super::LatestTurn {
+                    running: binding.status == koteli_protocol::ChatSessionStatus::Running,
+                    session_id: binding.session_id,
+                    oldest_cursor: binding.oldest_cursor,
+                }))
+            }
+            Ok(_) => Ok(None),
+            Err(ClientError::Daemon {
+                code: Some(ProtocolErrorCode::NotFound),
+                ..
+            }) => Ok(None),
+            Err(error) => Err(map_request_error(error)),
+        }
+    }
+
+    async fn attach_with_events(
+        &self,
+        session_id: &str,
+        cursor: u64,
+        events: &[&str],
+        deltas: tokio::sync::mpsc::Sender<ChatSessionDelta>,
+    ) -> CliResult<()> {
+        let stream = DaemonClient::connect_endpoint(self.endpoint.clone())
+            .await
+            .map_err(map_connection_error)?;
+        stream
+            .chat_session_attach_with_events(session_id, cursor, events, deltas)
+            .await
+            .map(|_| ())
+            .map_err(map_request_error)
+    }
+}
+
+#[async_trait]
 impl SessionTaskGateway for DaemonChatGateway {
     async fn list_tasks(&self) -> CliResult<Vec<TaskSummary>> {
         self.client

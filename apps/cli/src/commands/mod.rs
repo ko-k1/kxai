@@ -3,6 +3,7 @@ pub mod ask;
 pub mod audit;
 pub mod chat;
 pub mod config;
+pub mod conversation;
 pub mod dashboard;
 pub(crate) mod ids;
 pub mod init;
