@@ -103,10 +103,13 @@ mod tests {
 
     use super::*;
 
+    /// One request as the backend saw it: messages, system prompt, context.
+    type SeenRequest = (Vec<ChatMessage>, Option<String>, LlmRequestContext);
+
     /// Records the one request it is sent and answers "summary".
     #[derive(Default)]
     struct RecordsRequest {
-        seen: Mutex<Option<(Vec<ChatMessage>, Option<String>, LlmRequestContext)>>,
+        seen: Mutex<Option<SeenRequest>>,
     }
 
     #[async_trait]
