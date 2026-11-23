@@ -509,3 +509,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-24 | review | approve change P41, applied by hand | used: - | helped: - | misled: - | changed: P41, live-check-delegation
 - 2026-11-24 | review | approve change P42, applied by hand | used: - | helped: - | misled: - | changed: P42, live-check-delegation
 - 2026-11-24 | review | approve change P38, applied by hand | used: - | helped: - | misled: - | changed: P38, verify-change
+- 2026-11-24 | task | Applied approved proposals P38, P41, P42; committed the user's TUI ellipsis edit; closed I-045 on its exit criteria and proposed I-046 (finish ADR-0015 in every client) | used: improve-agents, select-work, verify-change | helped: - | misled: - | changed: P38, P41, P42
