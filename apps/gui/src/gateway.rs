@@ -98,6 +98,30 @@ pub trait DaemonGateway: Send + Sync {
     /// Ask, interrupt, or take control of a running worker; it acts at its
     /// next step and reports through agent-node events.
     async fn steer_agent(&self, agent_id: &AgentId, steer: AgentSteer) -> Result<(), ClientError>;
+
+    /// The conversations the daemon keeps for its project (ADR-0015).
+    async fn list_conversations(
+        &self,
+    ) -> Result<koteli_protocol::ConversationListResult, ClientError>;
+
+    /// One stored conversation, whole.
+    async fn read_conversation(
+        &self,
+        conversation_id: &str,
+    ) -> Result<koteli_protocol::ConversationGetResult, ClientError>;
+
+    /// Run a turn on a stored conversation with only its new messages.
+    async fn send_to_conversation(
+        &self,
+        params: koteli_protocol::ConversationSendParams,
+    ) -> Result<ChatSessionStartResult, ClientError>;
+
+    /// The newest agent turn of a conversation, and the cursor to follow it
+    /// from; `None` when it has none.
+    async fn latest_turn(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Option<(String, u64)>, ClientError>;
 }
 
 pub struct ClientDaemonGateway {
@@ -213,7 +237,17 @@ impl DaemonGateway for ClientDaemonGateway {
         loop {
             let attached_at = next_cursor;
             let (delta_tx, delta_rx) = mpsc::channel(AGENT_EVENT_CAPACITY);
-            let attach = client.chat_session_attach_sequenced(&session_id, attached_at, delta_tx);
+            // WHY these events: another client's message and a prompt
+            // settled elsewhere show in the thread (ADR-0015 Decision 5).
+            let attach = client.chat_session_attach_with_events(
+                &session_id,
+                attached_at,
+                &[
+                    koteli_protocol::EVENT_USER_MESSAGE,
+                    koteli_protocol::EVENT_PROMPT_RESOLVED,
+                ],
+                delta_tx,
+            );
             let relay = relay_agent_steps(delta_rx, &events);
             let (attached, (relayed_to, listening)) = tokio::join!(attach, relay);
             next_cursor = next_cursor.max(relayed_to.unwrap_or(next_cursor));
@@ -242,6 +276,56 @@ impl DaemonGateway for ClientDaemonGateway {
             {
                 next_cursor = next_cursor.max(state.oldest_cursor);
             }
+        }
+    }
+
+    async fn list_conversations(
+        &self,
+    ) -> Result<koteli_protocol::ConversationListResult, ClientError> {
+        self.client.lock().await.conversation_list().await
+    }
+
+    async fn read_conversation(
+        &self,
+        conversation_id: &str,
+    ) -> Result<koteli_protocol::ConversationGetResult, ClientError> {
+        self.client
+            .lock()
+            .await
+            .conversation_read_all(conversation_id)
+            .await
+    }
+
+    async fn send_to_conversation(
+        &self,
+        params: koteli_protocol::ConversationSendParams,
+    ) -> Result<ChatSessionStartResult, ClientError> {
+        self.client.lock().await.conversation_send(params).await
+    }
+
+    async fn latest_turn(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Option<(String, u64)>, ClientError> {
+        match self
+            .client
+            .lock()
+            .await
+            .chat_session_resolve(conversation_id)
+            .await
+        {
+            Ok(binding)
+                if binding.request.request_context.purpose
+                    == koteli_protocol::CHAT_AGENT_PURPOSE =>
+            {
+                Ok(Some((binding.session_id, binding.oldest_cursor)))
+            }
+            Ok(_) => Ok(None),
+            Err(ClientError::Daemon {
+                code: Some(koteli_protocol::ProtocolErrorCode::NotFound),
+                ..
+            }) => Ok(None),
+            Err(error) => Err(error),
         }
     }
 
@@ -611,7 +695,17 @@ mod tests {
                             }),
                         )
                     } else if request.method == RpcMethod::ChatSessionAttach.as_str() {
-                        if let AttachReply::Refuse = reply {
+                        // The follower asks for the shared-stream events
+                        // (ADR-0015); a fake refuses an attach that does not.
+                        let params: koteli_protocol::ChatSessionAttachParams =
+                            serde_json::from_value(request.params).unwrap();
+                        let asks = params.events == ["user_message", "prompt_resolved"];
+                        if !asks {
+                            ResponseEnvelope::err(
+                                id,
+                                "the attach did not ask for the shared events",
+                            )
+                        } else if let AttachReply::Refuse = reply {
                             ResponseEnvelope::err(id, "unknown chat session")
                         } else {
                             let steps = [

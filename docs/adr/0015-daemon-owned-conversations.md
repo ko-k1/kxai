@@ -10,13 +10,13 @@ reading_order: 15
 # ADR-0015: The Daemon Owns Conversations, and Every Client Can Share One
 
 Status: **Partial — accepted decision; Decisions 1 to 4 built and 5 in part,
-3 for the TUI and 5 for the TUI and `koteli-cli`** as of 2026-11-23 (I-045 S2: the conversation store and the
+3 for the TUI and 5 for every client, without the typed prompt** as of 2026-11-23 (I-045 S2: the conversation store and the
 `conversation.*` methods; S3a: quitting the TUI detaches, and a reopened TUI
 catches up from the stored conversation; S3b: unattended mode, without
 `PromptResolved`, which comes with S5; S4a: compaction and undo in the daemon,
 the TUI on `conversation.send`; S4b: `UserMessage` and `PromptResolved` with
 the attach `events` list, rendered by the TUI; S4c: `koteli-cli chat --resume`
-and `conversation list`). Accepted by the user
+and `conversation list`; S4d: the GUI lists, opens, and follows conversations). Accepted by the user
 ([decisions](#decisions-accepted-2026-11-20)); I-045 S3 to S6 build the rest.
 It supersedes the client-held transcript of
 [ADR-0005](0005-daemon-owned-agent-loop.md) (Consequence "clients must send

@@ -536,7 +536,59 @@ impl App {
             }
             Effect::StartAgentTurn { thread_id, params } => {
                 cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                    run_agent_turn(gateway, thread_id, *params, this, cx).await;
+                    run_agent_turn(gateway, thread_id, TurnStart::Import(*params), this, cx).await;
+                })
+                .detach();
+            }
+            Effect::SendToConversation { thread_id, params } => {
+                cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                    run_agent_turn(gateway, thread_id, TurnStart::Send(*params), this, cx).await;
+                })
+                .detach();
+            }
+            Effect::FollowTurn {
+                thread_id,
+                session_id,
+            } => {
+                cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                    // WHY from 0: the turn opens with who sent it.
+                    let start = TurnStart::Follow {
+                        session_id,
+                        cursor: 0,
+                    };
+                    run_agent_turn(gateway, thread_id, start, this, cx).await;
+                })
+                .detach();
+            }
+            Effect::FollowLatest(thread_id) => {
+                cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                    let start = TurnStart::FollowLatest(thread_id.clone());
+                    run_agent_turn(gateway, thread_id, start, this, cx).await;
+                })
+                .detach();
+            }
+            Effect::LoadConversations => {
+                cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                    let result = gateway
+                        .list_conversations()
+                        .await
+                        .map_err(|error| error.to_string());
+                    let _ = this.update(cx, |this, cx| {
+                        this.dispatch(Action::ConversationsLoaded(result), cx);
+                    });
+                })
+                .detach();
+            }
+            Effect::LoadConversation(thread_id) => {
+                cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                    let result = gateway
+                        .read_conversation(&thread_id)
+                        .await
+                        .map(Box::new)
+                        .map_err(|error| error.to_string());
+                    let _ = this.update(cx, |this, cx| {
+                        this.dispatch(Action::ConversationLoaded { thread_id, result }, cx);
+                    });
                 })
                 .detach();
             }
@@ -738,7 +790,15 @@ fn lost_connection(effect: Effect) -> Action {
     match effect {
         Effect::CancelTask(_) => Action::CancelFinished(Err(LOST.into())),
         Effect::RetryTask(_) => Action::RetryFinished(Err(LOST.into())),
-        Effect::StartAgentTurn { thread_id, .. } => Action::TurnFinished {
+        Effect::LoadConversations => Action::ConversationsLoaded(Err(LOST.into())),
+        Effect::LoadConversation(thread_id) => Action::ConversationLoaded {
+            thread_id,
+            result: Err(LOST.into()),
+        },
+        Effect::SendToConversation { thread_id, .. }
+        | Effect::FollowTurn { thread_id, .. }
+        | Effect::FollowLatest(thread_id)
+        | Effect::StartAgentTurn { thread_id, .. } => Action::TurnFinished {
             thread_id,
             result: Err(LOST.into()),
         },
@@ -760,25 +820,77 @@ fn lost_connection(effect: Effect) -> Action {
     }
 }
 
-/// Start one agent turn and relay its steps into the model until it ends.
+/// How a thread's turn begins.
+enum TurnStart {
+    /// A new turn carrying the whole history (a thread the daemon does not
+    /// keep yet).
+    Import(koteli_protocol::ChatAgentStartParams),
+    /// A new turn on a conversation the daemon keeps, with only its new
+    /// messages (ADR-0015).
+    Send(koteli_protocol::ConversationSendParams),
+    /// Another client's turn, already running.
+    Follow { session_id: String, cursor: u64 },
+    /// The conversation's newest turn, running when it was read.
+    FollowLatest(ThreadId),
+}
+
+/// The session a turn runs in and where to follow it from.
+async fn begin_turn(
+    gateway: &Arc<dyn DaemonGateway>,
+    start: TurnStart,
+) -> Result<Option<(String, u64)>, String> {
+    let started = match start {
+        TurnStart::Import(params) => gateway
+            .start_agent_turn(params)
+            .await
+            .map(|started| Some((started.session_id, started.next_cursor))),
+        TurnStart::Send(params) => gateway
+            .send_to_conversation(params)
+            .await
+            .map(|started| Some((started.session_id, started.next_cursor))),
+        TurnStart::Follow { session_id, cursor } => return Ok(Some((session_id, cursor))),
+        TurnStart::FollowLatest(conversation_id) => gateway.latest_turn(&conversation_id).await,
+    };
+    started.map_err(|error| error.to_string())
+}
+
+/// Start or join one agent turn and relay its steps into the model until it
+/// ends.
 ///
 /// INVARIANT: always ends with exactly one `TurnFinished` for `thread_id`, so
 /// the thread never stays busy after its turn is gone.
 async fn run_agent_turn(
     gateway: Arc<dyn DaemonGateway>,
     thread_id: ThreadId,
-    params: koteli_protocol::ChatAgentStartParams,
+    start: TurnStart,
     this: WeakEntity<App>,
     cx: &mut AsyncApp,
 ) {
-    let started = match gateway.start_agent_turn(params).await {
-        Ok(started) => started,
+    let started = match begin_turn(&gateway, start).await {
+        Ok(Some((session_id, next_cursor))) => koteli_protocol::ChatSessionStartResult {
+            session_id,
+            next_cursor,
+            status: koteli_protocol::ChatSessionStatus::Running,
+        },
+        // Nothing left to follow: the turn ended before it was asked for.
+        Ok(None) => {
+            let _ = this.update(cx, |this, cx| {
+                this.dispatch(
+                    Action::TurnFinished {
+                        thread_id,
+                        result: Ok(()),
+                    },
+                    cx,
+                );
+            });
+            return;
+        }
         Err(error) => {
             let _ = this.update(cx, |this, cx| {
                 this.dispatch(
                     Action::TurnFinished {
                         thread_id,
-                        result: Err(error.to_string()),
+                        result: Err(error),
                     },
                     cx,
                 );

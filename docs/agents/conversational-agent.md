@@ -89,10 +89,12 @@ automated tool prompt is published as `PromptResolved`, the first answer
 winning. Both reach only attachments that ask for them in
 `chat_session.attach`'s `events`. The TUI asks for `prompt_resolved`;
 `koteli-cli chat --resume <id>` asks for both and shows another client's turns
-and answers (I-045 S4c, [CLI](interaction-model.md#cli-koteli-cli)).
+and answers (I-045 S4c, [CLI](interaction-model.md#cli-koteli-cli)); the GUI
+lists and opens the daemon's conversations, asks for both, and follows a turn
+another client starts on an open thread (I-045 S4d,
+[GUI](interaction-model.md#gui-koteli-gui)).
 
-Future, accepted in ADR-0015 (I-045 S4d to S6): the GUI renders the shared
-stream, every prompt (the merge gate and worker questions
+Future, accepted in ADR-0015 (I-045 S5 and S6): every prompt (the merge gate and worker questions
 included) arrives in one typed shape each client can answer, in text where it
 accepts text, and an automated gate or question answer is published as
 `PromptResolved`.
