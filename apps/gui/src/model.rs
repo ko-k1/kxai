@@ -11,7 +11,7 @@ use koteli_graph::{AgentGraph, GraphScope};
 use koteli_protocol::{
     AgentProfileEntry, ChatAgentEvent, ChatAgentStartParams, ChatConfirmationAction,
     ChatFailedTurn, ChatMessage, ChatRole, DaemonEndpoint, EventFrame, GraphNodeDetail,
-    GraphSnapshotResult, TaskPlan, TaskSummary,
+    GraphSnapshotResult, PromptAnswer, TaskPlan, TaskSummary,
 };
 use koteli_shared::context::ContextManifest;
 use koteli_shared::event::{AgentControlMode, Event};
@@ -248,6 +248,10 @@ pub enum TranscriptItem {
         name: String,
         details: String,
         state: ConfirmState,
+        /// The answers to offer, in order (ADR-0015 Decision 6).
+        answers: Vec<PromptAnswer>,
+        /// A text answer is accepted, typed in the composer.
+        accepts_text: bool,
     },
     Notice {
         tone: NoticeTone,
@@ -384,6 +388,19 @@ impl Thread {
         } else {
             ThreadStatus::Idle
         }
+    }
+
+    /// The open prompt a text answer settles, if any.
+    pub fn open_text_prompt(&self) -> Option<String> {
+        self.items.iter().rev().find_map(|item| match item {
+            TranscriptItem::Confirm {
+                id,
+                state: ConfirmState::Pending,
+                accepts_text: true,
+                ..
+            } => Some(id.clone()),
+            _ => None,
+        })
     }
 
     fn session_id(&self) -> Option<&str> {
@@ -538,12 +555,36 @@ impl Thread {
                     progress.push(text);
                 }
             }
+            // An older daemon's prompt: the answers this window always gave.
             ChatAgentEvent::ConfirmRequest { id, name, details } => {
                 self.items.push(TranscriptItem::Confirm {
                     id,
                     name,
                     details,
                     state: ConfirmState::Pending,
+                    answers: vec![
+                        PromptAnswer::AllowOnce,
+                        PromptAnswer::AllowSession,
+                        PromptAnswer::Deny,
+                    ],
+                    accepts_text: false,
+                });
+            }
+            ChatAgentEvent::Prompt {
+                id,
+                title,
+                details,
+                answers,
+                accepts_text,
+                ..
+            } => {
+                self.items.push(TranscriptItem::Confirm {
+                    id,
+                    name: title,
+                    details,
+                    state: ConfirmState::Pending,
+                    answers,
+                    accepts_text,
                 });
             }
             ChatAgentEvent::TokenUsage { tokens } => self.tokens = tokens,
@@ -1801,6 +1842,17 @@ fn send_prompt(model: &mut GuiModel, text: String, new_thread_id: ThreadId) -> V
         model.operation_error = Some("Cannot send while the daemon is disconnected.".into());
         return Vec::new();
     }
+    // WHY the composer answers: a worker's question waits for text, and the
+    // composer is where text is typed (ADR-0015 Decision 6).
+    if let Some(confirmation_id) = model.current_thread().and_then(Thread::open_text_prompt) {
+        return reduce(
+            model,
+            Action::AnswerConfirm {
+                confirmation_id,
+                action: ChatConfirmationAction::AskAgent { message: text },
+            },
+        );
+    }
     let thread_id = match &model.nav {
         Nav::Chat(Some(id)) if model.thread(id).is_some() => id.clone(),
         _ => {
@@ -2043,6 +2095,19 @@ pub fn user_bubble_text(text: &str, from: Option<&str>) -> String {
         None => text.to_owned(),
     }
 }
+
+/// A prompt answer's button text.
+pub fn answer_label(answer: PromptAnswer) -> &'static str {
+    match answer {
+        PromptAnswer::AllowOnce => "Allow once",
+        PromptAnswer::AllowSession => "Allow for session",
+        PromptAnswer::AllowDir => "Allow in this directory",
+        PromptAnswer::Deny => "Deny",
+    }
+}
+
+/// What a prompt that accepts text tells the user.
+pub const TEXT_ANSWER_HINT: &str = "Or type an answer in the composer and send it.";
 
 pub fn confirmation_label(action: &ChatConfirmationAction) -> &'static str {
     match action {
@@ -3646,6 +3711,124 @@ mod tests {
             "{effects:?}"
         );
         assert!(model.thread("c1").unwrap().is_busy());
+    }
+
+    fn question(model: &mut GuiModel) {
+        event(
+            model,
+            ChatAgentEvent::Prompt {
+                id: "ask_human-task-1-1".into(),
+                kind: koteli_protocol::PromptKind::WorkerQuestion {
+                    task_id: "task-1".into(),
+                },
+                title: "A worker asks a question".into(),
+                details: "seconds or milliseconds?".into(),
+                answers: vec![PromptAnswer::AllowOnce, PromptAnswer::Deny],
+                accepts_text: true,
+            },
+        );
+    }
+
+    #[test]
+    fn a_typed_prompt_offers_its_own_answers() {
+        let mut model = running_thread();
+        question(&mut model);
+
+        let card = thread(&model).items.last().cloned();
+        let Some(TranscriptItem::Confirm {
+            name,
+            answers,
+            accepts_text,
+            state,
+            ..
+        }) = card
+        else {
+            panic!("a card, got {card:?}");
+        };
+        assert_eq!(name, "A worker asks a question");
+        assert_eq!(answers, [PromptAnswer::AllowOnce, PromptAnswer::Deny]);
+        assert!(accepts_text);
+        assert_eq!(state, ConfirmState::Pending);
+        assert_eq!(
+            answers.iter().map(|a| answer_label(*a)).collect::<Vec<_>>(),
+            ["Allow once", "Deny"]
+        );
+    }
+
+    #[test]
+    fn the_composer_answers_an_open_question_in_text() {
+        let mut model = running_thread();
+        question(&mut model);
+
+        let effects = reduce(
+            &mut model,
+            Action::SendPrompt {
+                text: "  seconds  ".into(),
+                new_thread_id: "unused".into(),
+            },
+        );
+
+        let [
+            Effect::AnswerConfirm {
+                confirmation_id,
+                action,
+                ..
+            },
+        ] = effects.as_slice()
+        else {
+            panic!("the text answers the question, got {effects:?}");
+        };
+        assert_eq!(confirmation_id, "ask_human-task-1-1");
+        assert_eq!(
+            action,
+            &ChatConfirmationAction::AskAgent {
+                message: "seconds".into()
+            }
+        );
+        assert!(
+            thread(&model).open_text_prompt().is_none(),
+            "no longer open"
+        );
+        assert_eq!(model.threads.len(), 1, "no new thread");
+    }
+
+    #[test]
+    fn an_older_daemons_prompt_keeps_its_buttons_and_takes_no_text() {
+        let mut model = running_thread();
+        event(
+            &mut model,
+            ChatAgentEvent::ConfirmRequest {
+                id: "call-1".into(),
+                name: "write_file".into(),
+                details: "notes.txt".into(),
+            },
+        );
+        let Some(TranscriptItem::Confirm {
+            answers,
+            accepts_text,
+            ..
+        }) = thread(&model).items.last().cloned()
+        else {
+            panic!("a card");
+        };
+        assert_eq!(
+            answers,
+            [
+                PromptAnswer::AllowOnce,
+                PromptAnswer::AllowSession,
+                PromptAnswer::Deny
+            ]
+        );
+        assert!(!accepts_text);
+
+        let effects = reduce(
+            &mut model,
+            Action::SendPrompt {
+                text: "hello".into(),
+                new_thread_id: "unused".into(),
+            },
+        );
+        assert!(effects.is_empty(), "the turn is busy: {effects:?}");
     }
 
     #[test]

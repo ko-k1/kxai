@@ -1,4 +1,4 @@
-use koteli_protocol::{ChatAgentEvent, ChatConfirmationAction};
+use koteli_protocol::{ChatAgentEvent, ChatConfirmationAction, PromptKind};
 use koteli_shared::context::truncate_chars;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt};
 
@@ -45,7 +45,7 @@ pub(crate) fn format_retry_delay(delay_ms: u64) -> String {
 /// and `read_line` cannot be cancelled inside `select!` without losing a
 /// partial line, so its stdin is read by a task of its own.
 #[async_trait::async_trait]
-pub(super) trait AnswerInput: Send {
+pub(crate) trait AnswerInput: Send {
     /// One line; empty when the input is closed.
     async fn read_answer(&mut self) -> std::io::Result<String>;
 }
@@ -60,7 +60,7 @@ impl<R: AsyncBufRead + Unpin + Send> AnswerInput for R {
 }
 
 /// Lines forwarded from stdin by a task (see [`AnswerInput`]).
-pub(super) struct ForwardedLines(pub(super) tokio::sync::mpsc::Receiver<String>);
+pub(crate) struct ForwardedLines(pub(crate) tokio::sync::mpsc::Receiver<String>);
 
 #[async_trait::async_trait]
 impl AnswerInput for ForwardedLines {
@@ -103,6 +103,39 @@ pub(super) fn prompt_resolved_line(
     };
     let who = by_client.unwrap_or("another client");
     format!("\x1b[2m· {name} {decided} by {who}\x1b[0m")
+}
+
+/// What to type after a typed prompt.
+pub(crate) fn prompt_hint(kind: &PromptKind) -> &'static str {
+    match kind {
+        PromptKind::WorkerQuestion { .. } => "[type an answer; Enter alone declines]",
+        PromptKind::MergeGate { .. } => "[y/N]",
+        PromptKind::ToolPermission { .. } => "[y/N, or a message for the agent]",
+    }
+}
+
+/// The answer a line typed after a typed prompt gives.
+///
+/// WHY anything but yes denies a call or a merge: they gate a write, so an
+/// ambiguous answer must not authorize it. A worker's question takes the
+/// text as its answer; only a blank line declines it.
+pub(crate) fn prompt_answer(kind: &PromptKind, line: &str) -> ChatConfirmationAction {
+    let text = line.trim();
+    let yes = matches!(text.to_lowercase().as_str(), "y" | "yes");
+    let no = matches!(text.to_lowercase().as_str(), "" | "n" | "no");
+    match kind {
+        PromptKind::WorkerQuestion { .. } if text.is_empty() => ChatConfirmationAction::Deny,
+        PromptKind::WorkerQuestion { .. } => ChatConfirmationAction::AskAgent {
+            message: text.to_owned(),
+        },
+        PromptKind::MergeGate { .. } if yes => ChatConfirmationAction::AllowOnce,
+        PromptKind::MergeGate { .. } => ChatConfirmationAction::Deny,
+        PromptKind::ToolPermission { .. } if yes => ChatConfirmationAction::AllowOnce,
+        PromptKind::ToolPermission { .. } if no => ChatConfirmationAction::Deny,
+        PromptKind::ToolPermission { .. } => ChatConfirmationAction::AskAgent {
+            message: text.to_owned(),
+        },
+    }
 }
 
 /// Render one agent step, reading a confirmation answer from `input` when the
@@ -172,6 +205,22 @@ pub(super) async fn render_chat_event(
                 action: confirmation_action(&answer),
             }));
         }
+        ChatAgentEvent::Prompt {
+            id,
+            kind,
+            title,
+            details,
+            ..
+        } => {
+            println!("\n\x1b[33m{title}\x1b[0m");
+            print!("\x1b[33m{details} {} \x1b[0m", prompt_hint(&kind));
+            tokio::io::stdout().flush().await?;
+            let answer = input.read_answer().await?;
+            return Ok(Some(ConfirmationAnswer {
+                confirmation_id: id,
+                action: prompt_answer(&kind, &answer),
+            }));
+        }
         ChatAgentEvent::TokenUsage { .. } => {}
         ChatAgentEvent::LlmCallCompleted(_) => {}
         ChatAgentEvent::ContextWarning {
@@ -210,6 +259,39 @@ fn confirmation_action(answer: &str) -> ChatConfirmationAction {
 
 #[cfg(test)]
 mod tests {
+    /// The table of what a typed line answers (ADR-0015, I-045 S5).
+    #[test]
+    fn a_typed_line_answers_each_kind_of_prompt() {
+        use koteli_protocol::PromptKind;
+        let question = PromptKind::WorkerQuestion {
+            task_id: "t".into(),
+        };
+        let gate = PromptKind::MergeGate {
+            task_id: "t".into(),
+        };
+        let tool = PromptKind::ToolPermission {
+            tool: "bash".into(),
+        };
+        let text = |message: &str| ChatConfirmationAction::AskAgent {
+            message: message.into(),
+        };
+        let cases = [
+            (&question, "use seconds\n", text("use seconds")),
+            (&question, "y", text("y")),
+            (&question, "  \n", ChatConfirmationAction::Deny),
+            (&gate, "yes", ChatConfirmationAction::AllowOnce),
+            (&gate, "merge it", ChatConfirmationAction::Deny),
+            (&gate, "", ChatConfirmationAction::Deny),
+            (&tool, "Y", ChatConfirmationAction::AllowOnce),
+            (&tool, "n", ChatConfirmationAction::Deny),
+            (&tool, "", ChatConfirmationAction::Deny),
+            (&tool, "use a temp dir", text("use a temp dir")),
+        ];
+        for (kind, line, expected) in cases {
+            assert_eq!(prompt_answer(kind, line), expected, "{kind:?} {line:?}");
+        }
+    }
+
     use super::*;
 
     #[test]

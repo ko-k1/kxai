@@ -223,6 +223,7 @@ fn the_shared_stream_events_keep_their_field_names() {
         ("user_message", EVENT_USER_MESSAGE),
         ("prompt_resolved", EVENT_PROMPT_RESOLVED),
         ("prompt_expired", EVENT_PROMPT_RESOLVED),
+        ("prompt", koteli_protocol::EVENT_PROMPT),
     ] {
         let event: ChatAgentEvent = serde_json::from_value(pinned[key].clone()).unwrap();
         assert_eq!(event.opt_in_name(), Some(opt_in), "{key}");
@@ -240,6 +241,24 @@ fn the_shared_stream_events_keep_their_field_names() {
     assert_eq!(by_client.as_deref(), Some("client-3"));
     // Every event an older client already decodes needs no opt-in.
     assert_eq!(ChatAgentEvent::Done.opt_in_name(), None);
+    let prompt: ChatAgentEvent = serde_json::from_value(pinned["prompt"].clone()).unwrap();
+    let ChatAgentEvent::Prompt {
+        kind,
+        answers,
+        accepts_text,
+        ..
+    } = prompt
+    else {
+        panic!("not a prompt");
+    };
+    assert_eq!(
+        kind,
+        koteli_protocol::PromptKind::WorkerQuestion {
+            task_id: "task-1".into()
+        }
+    );
+    assert_eq!(answers[1].action(), ChatConfirmationAction::Deny);
+    assert!(accepts_text);
 }
 
 #[test]

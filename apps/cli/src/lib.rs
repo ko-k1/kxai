@@ -218,6 +218,7 @@ mod tests {
             vec!["koteli", "metrics"],
             vec!["koteli", "config", "show"],
             vec!["koteli", "config", "validate"],
+            vec!["koteli", "ask", "tidy it", "--interactive"],
             vec!["koteli", "conversation", "list"],
             vec!["koteli", "--output", "json", "conversation", "list"],
             vec!["koteli", "chat", "--resume", "c1"],
@@ -248,6 +249,13 @@ mod tests {
             let invocation = ["koteli", "chat", "--resume", "c1", option[0], option[1]];
             assert!(Cli::try_parse_from(invocation).is_err(), "{invocation:?}");
         }
+    }
+
+    /// `--yes` allows every prompt unasked; it cannot also ask.
+    #[test]
+    fn asking_interactively_refuses_yes() {
+        let invocation = ["koteli", "ask", "tidy it", "--interactive", "--yes"];
+        assert!(Cli::try_parse_from(invocation).is_err());
     }
 
     #[test]

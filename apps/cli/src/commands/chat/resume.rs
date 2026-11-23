@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use koteli_protocol::{
     ChatAgentUndoParams, ChatMessage, ChatRole, ConversationGetResult, ConversationSendParams,
-    EVENT_PROMPT_RESOLVED, EVENT_USER_MESSAGE,
+    EVENT_PROMPT, EVENT_PROMPT_RESOLVED, EVENT_USER_MESSAGE,
 };
 use koteli_shared::context::truncate_chars;
 use tokio::io::AsyncWriteExt;
@@ -128,7 +128,7 @@ async fn follow(
     let attach = gateway.attach_with_events(
         session_id,
         cursor,
-        &[EVENT_USER_MESSAGE, EVENT_PROMPT_RESOLVED],
+        &[EVENT_USER_MESSAGE, EVENT_PROMPT_RESOLVED, EVENT_PROMPT],
         tx,
     );
     let render = render_deltas_as(gateway, session_id, &mut rx, lines, own_turn);
@@ -386,7 +386,7 @@ mod tests {
         assert_eq!(sent[0].messages[0].content, "next question");
         let attached = daemon.attached.lock().unwrap();
         assert_eq!(attached[0].0, "own-1");
-        assert_eq!(attached[0].2, ["user_message", "prompt_resolved"]);
+        assert_eq!(attached[0].2, ["user_message", "prompt_resolved", "prompt"]);
     }
 
     /// Another client's turn is shown while this terminal is idle, also

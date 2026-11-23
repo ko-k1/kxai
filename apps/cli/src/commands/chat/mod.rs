@@ -123,7 +123,7 @@ async fn resume_chat(conversation_id: &str, options: resume::ResumeOptions) -> C
 /// the runtime's shutdown until another line came, and an OS thread does not
 /// keep the process alive. It ends at the end of input, or when the REPL
 /// drops the receiver and the next line finds no one to send to.
-fn forward_stdin() -> tokio::sync::mpsc::Receiver<String> {
+pub(crate) fn forward_stdin() -> tokio::sync::mpsc::Receiver<String> {
     let (lines, received) = tokio::sync::mpsc::channel(16);
     std::thread::spawn(move || {
         use std::io::BufRead;

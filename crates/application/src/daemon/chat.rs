@@ -5,6 +5,7 @@ mod coding_task;
 mod conversation_api;
 mod conversations;
 mod instructions;
+mod prompt;
 mod session;
 mod unattended;
 mod usage;

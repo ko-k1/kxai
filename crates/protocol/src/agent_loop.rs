@@ -137,6 +137,22 @@ pub enum ChatAgentEvent {
         /// `http`, or `in-process`); it names no person.
         by_client: String,
     },
+    /// Something the daemon asks a human, in one typed shape (ADR-0015
+    /// Decision 6). Sent only to attachments that name [`EVENT_PROMPT`];
+    /// every other one gets the same prompt as
+    /// [`ChatAgentEvent::ConfirmRequest`]. Answered with `chat_agent.confirm`
+    /// quoting `id`; text is `ChatConfirmationAction::AskAgent`.
+    Prompt {
+        id: String,
+        kind: PromptKind,
+        /// One line naming what is asked.
+        title: String,
+        details: String,
+        /// The answers that apply, in the order to offer them.
+        answers: Vec<PromptAnswer>,
+        /// A text answer is accepted (`AskAgent { message }`).
+        accepts_text: bool,
+    },
     /// A prompt was settled, so every other client closes it (ADR-0015
     /// Decision 5). Sent only to attachments that name
     /// [`EVENT_PROMPT_RESOLVED`].
@@ -157,6 +173,44 @@ pub enum ChatAgentEvent {
     },
 }
 
+/// What a [`ChatAgentEvent::Prompt`] asks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PromptKind {
+    /// May the turn run this tool call?
+    ToolPermission { tool: String },
+    /// May a delegated task's change merge without full verification?
+    MergeGate { task_id: String },
+    /// A worker on a delegated task asks a question.
+    WorkerQuestion { task_id: String },
+}
+
+/// One answer a [`ChatAgentEvent::Prompt`] offers, as the
+/// `ChatConfirmationAction` without a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptAnswer {
+    AllowOnce,
+    AllowSession,
+    AllowDir,
+    Deny,
+}
+
+impl PromptAnswer {
+    /// The confirmation action that gives this answer.
+    pub fn action(self) -> ChatConfirmationAction {
+        match self {
+            Self::AllowOnce => ChatConfirmationAction::AllowOnce,
+            Self::AllowSession => ChatConfirmationAction::AllowSession,
+            Self::AllowDir => ChatConfirmationAction::AllowDir,
+            Self::Deny => ChatConfirmationAction::Deny,
+        }
+    }
+}
+
+/// The name that asks `chat_session.attach` for [`ChatAgentEvent::Prompt`].
+pub const EVENT_PROMPT: &str = "prompt";
+
 /// The name that asks `chat_session.attach` for
 /// [`ChatAgentEvent::UserMessage`].
 pub const EVENT_USER_MESSAGE: &str = "user_message";
@@ -176,6 +230,7 @@ impl ChatAgentEvent {
     pub fn opt_in_name(&self) -> Option<&'static str> {
         match self {
             Self::UserMessage { .. } => Some(EVENT_USER_MESSAGE),
+            Self::Prompt { .. } => Some(EVENT_PROMPT),
             Self::PromptResolved { .. } => Some(EVENT_PROMPT_RESOLVED),
             _ => None,
         }

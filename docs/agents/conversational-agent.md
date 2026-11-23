@@ -94,10 +94,16 @@ lists and opens the daemon's conversations, asks for both, and follows a turn
 another client starts on an open thread (I-045 S4d,
 [GUI](interaction-model.md#gui-koteli-gui)).
 
-Future, accepted in ADR-0015 (I-045 S5 and S6): every prompt (the merge gate and worker questions
-included) arrives in one typed shape each client can answer, in text where it
-accepts text, and an automated gate or question answer is published as
-`PromptResolved`.
+Every prompt also arrives in one typed shape, `Prompt` (I-045 S5), to clients
+that ask for it: its kind (a tool's permission, the merge gate, a worker's
+question), the answers that apply, and whether it takes text; the GUI and
+`koteli-cli` (`chat --resume`, `ask --interactive`) answer a worker's question
+in text.
+
+Future, accepted in ADR-0015: an automated merge-gate or worker-question
+answer published as `PromptResolved` (only automated tool answers are), and
+the TUI offering text answers to typed prompts; I-045 S6 records a live run of
+two clients on one conversation.
 
 ## Choosing the model and thinking level
 

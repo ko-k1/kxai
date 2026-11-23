@@ -245,6 +245,7 @@ impl DaemonGateway for ClientDaemonGateway {
                 &[
                     koteli_protocol::EVENT_USER_MESSAGE,
                     koteli_protocol::EVENT_PROMPT_RESOLVED,
+                    koteli_protocol::EVENT_PROMPT,
                 ],
                 delta_tx,
             );
@@ -699,7 +700,7 @@ mod tests {
                         // (ADR-0015); a fake refuses an attach that does not.
                         let params: koteli_protocol::ChatSessionAttachParams =
                             serde_json::from_value(request.params).unwrap();
-                        let asks = params.events == ["user_message", "prompt_resolved"];
+                        let asks = params.events == ["user_message", "prompt_resolved", "prompt"];
                         if !asks {
                             ResponseEnvelope::err(
                                 id,

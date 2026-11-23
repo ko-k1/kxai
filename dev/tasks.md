@@ -28,6 +28,11 @@ None.
 
 ### I-045 Daemon-owned sessions every client can share (in progress)
 
+#### T-204: I-045 S5 — one typed prompt, answered in text
+- **Status**: ✅ done | **Priority**: medium | **Area**: protocol, application, cli, gui, docs
+- **Desc**: `ChatAgentEvent::Prompt` (`kind`: tool permission, merge gate, worker question; `title`, `details`, the `answers` that apply, `accepts_text`), derived on the way out from the one stored `ConfirmRequest` for attachments that name `prompt`, so one prompt keeps one cursor; `koteli-cli ask --interactive` and `chat --resume` answer it on the terminal (a worker's question in text); the GUI's cards offer the listed answers and the composer answers an open question. The TUI answers prompts as before (ADR-0015 Decision 8).
+- **Acceptance passed** (2026-11-24): tests seen failing against deliberate breaks (no typed shaping, kinds mixed up, a question always declined, `--interactive` ignored, the composer never answering, typed prompts dropped in the GUI): the kind table, one prompt in both shapes at one cursor, the typed-line table, `ask --interactive` answering a question in text, a tool with y, and an older daemon's `ConfirmRequest`, the GUI's card answers and composer answer, the parse checks, the protocol fixture. Live in a pty against a real `kotelid`: `ask --interactive` showed `Allow write_file?` with its hint; a text answer reached the agent (`user asked agent: use a different path please`) and wrote no file; `y` wrote `notes-y.txt`. A worker's question answered live is S6's; the GUI on screen is UNVERIFIED (S4d). Docs, `CHANGELOG.md`; gate passes.
+
 #### T-203: I-045 S4d — the GUI opens the daemon's conversations
 - **Status**: ✅ done | **Priority**: medium | **Area**: gui, docs
 - **Desc**: on connecting (and on refresh) the GUI lists the daemon's conversations as threads that load when opened (`conversation.get`: text, tool calls as settled cards; a running turn followed), marked approval-needed while a prompt awaits; a thread the daemon keeps sends with `conversation.send`, a new thread's first turn imports and later turns send; the follower asks for `user_message` and `prompt_resolved`; a `ChatTurnStarted` on the event stream for an idle open thread is followed, another client's prompt shown with its label, and an approval card settled elsewhere closes with who answered.
