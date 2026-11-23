@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Added
+- **One typed prompt, answered in text**: a client that asks for it (`events: ["prompt"]` on
+  `chat_session.attach`) now gets every prompt as a typed `Prompt` event (a tool's permission, the
+  merge gate, or a worker's question, with the answers that apply and whether it takes text);
+  others keep getting `ConfirmRequest`. `koteli-cli ask --interactive` asks each prompt on the
+  terminal (a tool with y/N or a message for the agent, a worker's question with a text answer),
+  as `koteli-cli chat --resume` does, and in the GUI a prompt card offers its own answers while the
+  composer answers an open question.
 - **The GUI opens the daemon's conversations**: on connecting, `koteli-gui` lists the conversations
   the daemon keeps (the TUI's and `koteli-cli`'s included) beside its own threads, marked when a
   prompt awaits; opening one shows its history, tool calls included, and follows a turn that is

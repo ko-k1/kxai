@@ -20,6 +20,7 @@ use koteli_protocol::{
 use serde::Serialize;
 use tokio::sync::mpsc;
 
+use super::chat::render::AnswerInput;
 use crate::error::{CliError, CliResult};
 use crate::gateway::{ChatAgentGateway, DaemonGateway, SessionTaskGateway};
 use crate::output::format::{self, OutputFormat};
@@ -49,6 +50,11 @@ pub struct AskCommand {
     /// Cancel the turn after this many seconds.
     #[arg(long)]
     pub timeout: Option<u64>,
+
+    /// Answer each prompt on the terminal instead of denying it: a tool or a
+    /// merge with y/N, a worker's question in text
+    #[arg(long, conflicts_with = "yes")]
+    pub interactive: bool,
 }
 
 /// What one asked turn left behind; the `--output json` document.
@@ -107,9 +113,16 @@ pub(crate) struct AskRequest {
     pub timeout: Option<Duration>,
     /// Stream text as it arrives; JSON output prints only the report.
     pub stream: bool,
+    /// Answer each prompt from the terminal (`--interactive`).
+    pub interactive: bool,
 }
 
 pub async fn handle_ask(command: AskCommand, output: OutputFormat) -> CliResult<()> {
+    if command.interactive && command.prompt == "-" {
+        return Err(CliError::InvalidInput(
+            "--interactive reads its answers from stdin; give the prompt as an argument".into(),
+        ));
+    }
     let prompt = if command.prompt == "-" {
         let mut text = String::new();
         std::io::stdin()
@@ -137,12 +150,22 @@ pub async fn handle_ask(command: AskCommand, output: OutputFormat) -> CliResult<
         allow_destructive: command.yes,
         timeout: command.timeout.map(Duration::from_secs),
         stream: output == OutputFormat::Text,
+        interactive: command.interactive,
     };
     let conversation_id = request.conversation_id.clone();
     let mut stdout = std::io::stdout();
     let mut stderr = std::io::stderr();
+    // WHY the detached reader: a Ctrl+C while a prompt waits must exit at
+    // once, which a blocked tokio stdin read would hold up.
+    let mut answers = super::chat::render::ForwardedLines(super::chat::forward_stdin());
     let report = tokio::select! {
-        report = run_ask(&gateway, request, &mut stdout, &mut stderr) => report?,
+        report = run_ask_answering(
+            &gateway,
+            request,
+            &mut answers,
+            &mut stdout,
+            &mut stderr,
+        ) => report?,
         _ = tokio::signal::ctrl_c() => {
             // The daemon would run the turn on after this process exits.
             let _ = gateway.cancel_turn(&conversation_id).await;
@@ -183,9 +206,22 @@ fn new_conversation_id() -> String {
 }
 
 /// Run one turn: start it, stream it, answer its confirmations, and report.
+#[cfg(test)]
 pub(crate) async fn run_ask(
     gateway: &(impl ChatAgentGateway + SessionTaskGateway),
     request: AskRequest,
+    out: &mut (impl Write + Send),
+    err: &mut (impl Write + Send),
+) -> CliResult<AskReport> {
+    run_ask_answering(gateway, request, &mut &b""[..], out, err).await
+}
+
+/// [`run_ask`], reading each prompt's answer from `answers` when the request
+/// is interactive.
+pub(crate) async fn run_ask_answering(
+    gateway: &(impl ChatAgentGateway + SessionTaskGateway),
+    request: AskRequest,
+    answers: &mut (dyn AnswerInput + Send),
     out: &mut (impl Write + Send),
     err: &mut (impl Write + Send),
 ) -> CliResult<AskReport> {
@@ -215,11 +251,19 @@ pub(crate) async fn run_ask(
         ..AskReport::default()
     };
     let (tx, mut rx) = mpsc::channel(DELTA_CHANNEL_CAPACITY);
-    let attach = gateway.attach_session(&started.session_id, started.next_cursor, tx);
+    // WHY typed prompts only when answering: a denial needs no kind.
+    let events: &[&str] = if request.interactive {
+        &[koteli_protocol::EVENT_PROMPT]
+    } else {
+        &[]
+    };
+    let attach =
+        gateway.attach_session_with_events(&started.session_id, started.next_cursor, events, tx);
     let render = render_turn(
         gateway,
         &started.session_id,
         &request,
+        answers,
         &mut rx,
         &mut report,
         out,
@@ -282,10 +326,12 @@ async fn session_tasks(
 
 /// Write the turn's text to `out` and its steps to `err`, and answer each
 /// confirmation: allowed with `--yes`, otherwise denied and noted.
+#[allow(clippy::too_many_arguments)]
 async fn render_turn(
     gateway: &impl ChatAgentGateway,
     session_id: &str,
     request: &AskRequest,
+    answers: &mut (dyn AnswerInput + Send),
     deltas: &mut mpsc::Receiver<koteli_protocol::ChatSessionDelta>,
     report: &mut AskReport,
     out: &mut (impl Write + Send),
@@ -347,6 +393,81 @@ async fn render_turn(
                     "  {}",
                     crate::output::format::progress_line(&task_id, &text)
                 )
+            }
+            // Asked on the terminal (`--interactive`): a typed prompt, or the
+            // `ConfirmRequest` an older daemon sends instead.
+            ChatAgentEvent::Prompt {
+                id,
+                kind,
+                title,
+                details,
+                ..
+            } if request.interactive => {
+                let _ = write!(
+                    err,
+                    "{title}\n{details} {} ",
+                    super::chat::render::prompt_hint(&kind)
+                )
+                .and_then(|()| err.flush());
+                let line = match answers.read_answer().await {
+                    Ok(line) => line,
+                    Err(error) => {
+                        failure = Some(CliError::internal(error));
+                        continue;
+                    }
+                };
+                let action = super::chat::render::prompt_answer(&kind, &line);
+                if action == ChatConfirmationAction::Deny {
+                    report.denied.push(title.clone());
+                }
+                match gateway
+                    .confirm_agent_tool(ChatAgentConfirmParams {
+                        session_id: session_id.to_owned(),
+                        confirmation_id: id,
+                        action,
+                    })
+                    .await
+                {
+                    Ok(_) => Ok(()),
+                    Err(error) => {
+                        failure = Some(error);
+                        continue;
+                    }
+                }
+            }
+            ChatAgentEvent::ConfirmRequest { id, name, details } if request.interactive => {
+                let kind = koteli_protocol::PromptKind::ToolPermission { tool: name.clone() };
+                let _ = write!(
+                    err,
+                    "{details} {} ",
+                    super::chat::render::prompt_hint(&kind)
+                )
+                .and_then(|()| err.flush());
+                let line = match answers.read_answer().await {
+                    Ok(line) => line,
+                    Err(error) => {
+                        failure = Some(CliError::internal(error));
+                        continue;
+                    }
+                };
+                let action = super::chat::render::prompt_answer(&kind, &line);
+                if action == ChatConfirmationAction::Deny {
+                    report.denied.push(name.clone());
+                }
+                match gateway
+                    .confirm_agent_tool(ChatAgentConfirmParams {
+                        session_id: session_id.to_owned(),
+                        confirmation_id: id,
+                        action,
+                    })
+                    .await
+                {
+                    Ok(_) => Ok(()),
+                    Err(error) => {
+                        failure = Some(error);
+                        continue;
+                    }
+                }
             }
             ChatAgentEvent::ConfirmRequest { id, name, .. } => {
                 let action = if request.allow_destructive {
@@ -515,7 +636,86 @@ mod tests {
             allow_destructive,
             timeout: None,
             stream,
+            interactive: false,
         }
+    }
+
+    /// `--interactive` answers each prompt from the terminal: a worker's
+    /// question in text, a tool with y/N, and the `ConfirmRequest` an older
+    /// daemon sends as a tool's.
+    #[tokio::test]
+    async fn interactive_answers_each_prompt_from_the_terminal() {
+        let daemon = ScriptedDaemon::new(vec![
+            ChatAgentEvent::Prompt {
+                id: "ask_human-task-1-1".into(),
+                kind: koteli_protocol::PromptKind::WorkerQuestion {
+                    task_id: "task-1".into(),
+                },
+                title: "A worker asks a question".into(),
+                details: "seconds or milliseconds?".into(),
+                answers: vec![
+                    koteli_protocol::PromptAnswer::AllowOnce,
+                    koteli_protocol::PromptAnswer::Deny,
+                ],
+                accepts_text: true,
+            },
+            ChatAgentEvent::Prompt {
+                id: "call-2".into(),
+                kind: koteli_protocol::PromptKind::ToolPermission {
+                    tool: "write_file".into(),
+                },
+                title: "Allow write_file?".into(),
+                details: "notes.txt".into(),
+                answers: vec![koteli_protocol::PromptAnswer::AllowOnce],
+                accepts_text: true,
+            },
+            ChatAgentEvent::ConfirmRequest {
+                id: "call-3".into(),
+                name: "bash".into(),
+                details: "rm -rf build".into(),
+            },
+            ChatAgentEvent::Done,
+        ]);
+        let mut interactive = request(false, true);
+        interactive.interactive = true;
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+
+        let report = run_ask_answering(
+            &daemon,
+            interactive,
+            &mut &b"seconds\ny\n\n"[..],
+            &mut out,
+            &mut err,
+        )
+        .await
+        .unwrap();
+
+        let answered: Vec<_> = daemon
+            .confirmations
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|params| (params.confirmation_id.clone(), params.action.clone()))
+            .collect();
+        assert_eq!(
+            answered,
+            [
+                (
+                    "ask_human-task-1-1".to_string(),
+                    ChatConfirmationAction::AskAgent {
+                        message: "seconds".into()
+                    }
+                ),
+                ("call-2".to_string(), ChatConfirmationAction::AllowOnce),
+                ("call-3".to_string(), ChatConfirmationAction::Deny),
+            ]
+        );
+        assert_eq!(report.denied, ["bash"]);
+        let shown = String::from_utf8(err).unwrap();
+        assert!(
+            shown.contains("seconds or milliseconds? [type an answer"),
+            "{shown}"
+        );
     }
 
     fn delegation() -> Vec<ChatAgentEvent> {

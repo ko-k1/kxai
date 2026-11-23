@@ -107,7 +107,7 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `get_agent_profiles` | — | `Map<String, AgentProfileEntry>` |
 | `chat_completion` / `chat_completion_stream` | conversation, backend | response / deltas |
 | `chat_session.start` | conversation | opaque session ID |
-| `chat_session.attach` | session ID, cursor, optional `events` (`user_message`, `prompt_resolved`; unknown names ignored) | replayed + live deltas; an agent turn opens with `UserMessage` (its messages and the sending connection's label, `client-<n>`), and a settled prompt is `PromptResolved` (answer, or none when it expired, and who: a label or `automation`); an attachment that does not name one gets an empty delta at its cursor, so the sequence stays unbroken ([ADR-0015](../adr/0015-daemon-owned-conversations.md)) |
+| `chat_session.attach` | session ID, cursor, optional `events` (`user_message`, `prompt`, `prompt_resolved`; unknown names ignored) | replayed + live deltas; an agent turn opens with `UserMessage` (its messages and the sending connection's label, `client-<n>`), and a settled prompt is `PromptResolved` (answer, or none when it expired, and who: a label or `automation`); a prompt is the typed `Prompt` (`id`, `kind`: `tool_permission { tool }`, `merge_gate { task_id }`, or `worker_question { task_id }`, `title`, `details`, the `answers` that apply, `accepts_text`) for an attachment that names `prompt`, and the `ConfirmRequest` it always was for others; it is answered with `chat_agent.confirm`, text as `ask_agent`; an attachment that does not name one gets an empty delta at its cursor, so the sequence stays unbroken ([ADR-0015](../adr/0015-daemon-owned-conversations.md)) |
 | `chat_session.get` | session ID | retained terminal state |
 | `chat_session.resolve` | conversation UUID | newest provider stream |
 | `chat_session.cancel` | conversation ID | `cancelled` |
@@ -177,7 +177,7 @@ Interactive:
   koteli-cli conversation list         # the daemon's conversations, newest first (--output json: one per line)
 
 Scripted (one turn in the running daemon's chat):
-  koteli-cli ask "<prompt>" | - [--yes] [--profile <name>] [--root <dir>] [--timeout <secs>]
+  koteli-cli ask "<prompt>" | - [--yes | --interactive] [--profile <name>] [--root <dir>] [--timeout <secs>]
 
 Daemon Control:
   koteli-cli start [--workers] [--repo-path] [--llm-*]
@@ -207,7 +207,11 @@ task summaries — and `error` when the turn failed). The turn runs with
 to delegate. The seeded `build` profile names a hosted provider, so a fresh
 install needs that provider's key, or `provider = "mock"` in
 `~/.koteli/agents.toml`, before `ask` answers. Without `--yes` every confirmation, delegation included, is
-denied and listed. `--timeout` and Ctrl+C cancel the turn in the daemon,
+denied and listed. With `--interactive` (not with `--yes`, nor a prompt read
+from stdin) each prompt is asked on the terminal instead, as the typed
+`Prompt`: a tool with y/N or a message for the agent, the merge gate with
+y/N, a worker's question with a text answer (Enter alone declines it);
+`koteli-cli chat --resume` asks the same way. `--timeout` and Ctrl+C cancel the turn in the daemon,
 which cancels the task the turn was waiting on (and its split children), as
 an interrupt in the TUI does. Exit status: 0 when the turn
 completed and none of its tasks failed, 2 for an empty prompt or bad root,
@@ -511,6 +515,9 @@ coding agent: a thread sidebar, a transcript, and a composer.
   client starts on an open thread (announced by `ChatTurnStarted` on the
   event stream) is followed, its prompt shown as `client-3 · …`, and an
   approval card someone else settles closes as `Allowed once by client-3`.
+  It asks for typed prompts too: a card offers the answers the prompt lists,
+  and while one that accepts text is open (a worker's question), what the
+  composer sends answers it.
   Threads made here and not yet sent live in memory only.
 - **Input.** Fields are focusable, IME-aware GPUI text inputs: `Enter` sends,
   `Shift+Enter` adds a line, `Tab` moves between form fields (or completes the

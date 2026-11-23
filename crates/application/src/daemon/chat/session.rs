@@ -218,7 +218,19 @@ impl ChatSession {
         output: mpsc::Sender<ChatSessionDelta>,
         accepted: &[String],
     ) -> Result<ChatCompletionResult, ChatSessionError> {
-        let visible = |delta: ChatSessionDelta| {
+        let typed_prompts = accepted
+            .iter()
+            .any(|name| name == koteli_protocol::EVENT_PROMPT);
+        let visible = |mut delta: ChatSessionDelta| {
+            // WHY on the way out: the replay keeps the one `ConfirmRequest`,
+            // and each attachment gets the shape it decodes.
+            if typed_prompts
+                && let Some(ChatAgentEvent::ConfirmRequest { id, name, details }) =
+                    delta.event.as_deref()
+            {
+                delta.event = Some(Box::new(super::prompt::typed_prompt(id, name, details)));
+                return delta;
+            }
             let hidden = delta
                 .event
                 .as_deref()
@@ -537,6 +549,49 @@ mod tests {
         assert!(matches!(
             newer[0].event.as_deref(),
             Some(ChatAgentEvent::UserMessage { by_client, .. }) if by_client == "client-1"
+        ));
+    }
+
+    /// One prompt, one cursor: typed for an attachment that asks for it,
+    /// the `ConfirmRequest` it always was for every other (ADR-0015).
+    #[tokio::test]
+    async fn a_prompt_reaches_each_attachment_in_the_shape_it_decodes() {
+        let session = Arc::new(ChatSession::new("s".into(), request()));
+        session
+            .publish_event(ChatAgentEvent::ConfirmRequest {
+                id: "call-1".into(),
+                name: "write_file".into(),
+                details: "notes.txt".into(),
+            })
+            .await;
+        session.finish(Ok(completion("done"))).await;
+
+        let first = |accepted: Vec<String>| {
+            let session = session.clone();
+            async move {
+                let (output, mut deltas) = mpsc::channel(4);
+                session
+                    .attach_accepting(0, output, &accepted)
+                    .await
+                    .unwrap();
+                deltas.try_recv().unwrap()
+            }
+        };
+        let older = first(Vec::new()).await;
+        let newer = first(vec!["prompt".into()]).await;
+
+        assert_eq!((older.cursor, newer.cursor), (0, 0));
+        assert!(matches!(
+            older.event.as_deref(),
+            Some(ChatAgentEvent::ConfirmRequest { .. })
+        ));
+        assert!(matches!(
+            newer.event.as_deref(),
+            Some(ChatAgentEvent::Prompt {
+                id,
+                kind: koteli_protocol::PromptKind::ToolPermission { tool },
+                ..
+            }) if id == "call-1" && tool == "write_file"
         ));
     }
 

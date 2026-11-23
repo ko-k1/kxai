@@ -588,7 +588,9 @@ impl App {
                 name,
                 details,
                 state,
-            } => render_confirm(id, name, details, state, cx),
+                answers,
+                accepts_text,
+            } => render_confirm(id, name, details, state, answers, *accepts_text, cx),
             TranscriptItem::Notice { tone, text } => {
                 let (color, tint) = match tone {
                     NoticeTone::Info => (theme::TEXT_SECONDARY, theme::BG_SURFACE),
@@ -632,8 +634,10 @@ impl App {
     ) -> impl IntoElement {
         let focused = self.composer.focus_handle(cx).is_focused(window);
         let busy = thread.is_some_and(Thread::is_busy);
+        // WHY Send while busy: an open question takes its answer from here.
+        let answering = thread.and_then(Thread::open_text_prompt).is_some();
         let can_send = self.model.is_connected() && !self.composer.read(cx).is_empty();
-        let action = if busy {
+        let action = if busy && !answering {
             button("composer-stop", "Stop", ButtonKind::Danger)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.stop_turn(cx)))
         } else {
@@ -1237,36 +1241,42 @@ fn render_confirm(
     name: &str,
     details: &str,
     state: &ConfirmState,
+    answers: &[koteli_protocol::PromptAnswer],
+    accepts_text: bool,
     cx: &mut Context<App>,
 ) -> AnyElement {
     let footer: AnyElement = match state {
-        ConfirmState::Pending => div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(8.))
-            .child(confirm_button(
-                id,
-                "Allow once",
-                ButtonKind::Primary,
-                ChatConfirmationAction::AllowOnce,
-                cx,
-            ))
-            .child(confirm_button(
-                id,
-                "Allow for session",
-                ButtonKind::Secondary,
-                ChatConfirmationAction::AllowSession,
-                cx,
-            ))
-            .child(confirm_button(
-                id,
-                "Deny",
-                ButtonKind::Danger,
-                ChatConfirmationAction::Deny,
-                cx,
-            ))
-            .into_any_element(),
+        ConfirmState::Pending => {
+            let buttons = answers.iter().enumerate().fold(
+                div().flex().flex_row().flex_wrap().gap(px(8.)),
+                |row, (index, answer)| {
+                    let kind = match answer {
+                        koteli_protocol::PromptAnswer::Deny => ButtonKind::Danger,
+                        _ if index == 0 => ButtonKind::Primary,
+                        _ => ButtonKind::Secondary,
+                    };
+                    row.child(confirm_button(
+                        id,
+                        koteli_gui::model::answer_label(*answer),
+                        kind,
+                        answer.action(),
+                        cx,
+                    ))
+                },
+            );
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(buttons)
+                .when(accepts_text, |footer| {
+                    footer.child(status_text(
+                        koteli_gui::model::TEXT_ANSWER_HINT.into(),
+                        theme::TEXT_SECONDARY,
+                    ))
+                })
+                .into_any_element()
+        }
         ConfirmState::Sending(label) => status_text(format!("{label}…"), theme::TEXT_SECONDARY),
         ConfirmState::Answered(label) => status_text(label.clone(), theme::ACCENT_GREEN),
         ConfirmState::Expired => {

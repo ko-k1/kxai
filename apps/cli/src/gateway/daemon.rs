@@ -90,6 +90,17 @@ impl ChatAgentGateway for DaemonChatGateway {
             .map_err(map_request_error)
     }
 
+    async fn attach_session_with_events(
+        &self,
+        session_id: &str,
+        cursor: u64,
+        events: &[&str],
+        deltas: tokio::sync::mpsc::Sender<ChatSessionDelta>,
+    ) -> CliResult<()> {
+        super::ConversationGateway::attach_with_events(self, session_id, cursor, events, deltas)
+            .await
+    }
+
     async fn confirm_agent_tool(
         &self,
         params: ChatAgentConfirmParams,

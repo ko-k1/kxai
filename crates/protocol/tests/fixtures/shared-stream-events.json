@@ -2,23 +2,51 @@
   "attach": {
     "session_id": "s1",
     "cursor": 4,
-    "events": ["user_message", "prompt_resolved", "a_future_event"]
+    "events": [
+      "user_message",
+      "prompt_resolved",
+      "a_future_event"
+    ]
   },
   "user_message": {
     "event": "user_message",
-    "messages": [{"role": "user", "content": "fix the parser", "trust": "user_instruction", "source": "user_request"}],
+    "messages": [
+      {
+        "role": "user",
+        "content": "fix the parser",
+        "trust": "user_instruction",
+        "source": "user_request"
+      }
+    ],
     "by_client": "client-2"
   },
   "prompt_resolved": {
     "event": "prompt_resolved",
     "id": "call-1",
     "name": "write_file",
-    "answer": {"action": "allow_once"},
+    "answer": {
+      "action": "allow_once"
+    },
     "by_client": "client-3"
   },
   "prompt_expired": {
     "event": "prompt_resolved",
     "id": "call-2",
     "name": "bash"
+  },
+  "prompt": {
+    "event": "prompt",
+    "id": "ask_human-task-1-1",
+    "kind": {
+      "type": "worker_question",
+      "task_id": "task-1"
+    },
+    "title": "A worker asks a question",
+    "details": "seconds or milliseconds?",
+    "answers": [
+      "allow_once",
+      "deny"
+    ],
+    "accepts_text": true
   }
 }

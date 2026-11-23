@@ -85,6 +85,19 @@ pub trait ChatAgentGateway: Send + Sync {
         deltas: tokio::sync::mpsc::Sender<ChatSessionDelta>,
     ) -> CliResult<()>;
 
+    /// [`Self::attach_session`], asking for the newer events named in
+    /// `events` (ADR-0015); a gateway that cannot ask ignores them, and its
+    /// daemon sends the older shapes.
+    async fn attach_session_with_events(
+        &self,
+        session_id: &str,
+        cursor: u64,
+        _events: &[&str],
+        deltas: tokio::sync::mpsc::Sender<ChatSessionDelta>,
+    ) -> CliResult<()> {
+        self.attach_session(session_id, cursor, deltas).await
+    }
+
     async fn confirm_agent_tool(
         &self,
         params: ChatAgentConfirmParams,

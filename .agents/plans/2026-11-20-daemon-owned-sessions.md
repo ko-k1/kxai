@@ -115,3 +115,10 @@ session." Ordering: "Separate Initiatives", after I-044.
   The GUI follows other clients' turns from the event stream's
   `ChatTurnStarted`, not by polling. Next: S5 (typed prompt event; text
   answers to worker questions in the GUI and `koteli-cli ask --interactive`).
+- 2026-11-24 — S5 (T-204) done: the typed `Prompt` is derived from the
+  stored `ConfirmRequest` per attachment (`chat/prompt.rs`), never stored.
+  Not done, recorded as Future: automated gate/question `PromptResolved`,
+  text answers in the TUI. Next: S6, the live run (two clients, one quits
+  mid-turn, the other answers a worker's question in text, the task
+  merges), which needs the live-check-delegation stub to script a worker
+  question.

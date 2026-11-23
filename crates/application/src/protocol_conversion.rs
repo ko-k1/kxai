@@ -300,6 +300,30 @@ pub fn chat_agent_event_to_core(event: wire::ChatAgentEvent) -> ClientAgentStep 
                 answer,
             };
         }
+        // A client that asks for typed prompts and bridges to core events
+        // renders one as the confirmation it always rendered.
+        wire::ChatAgentEvent::Prompt {
+            id, kind, details, ..
+        } => {
+            let name = match kind {
+                wire::PromptKind::ToolPermission { tool } => tool,
+                wire::PromptKind::MergeGate { .. } => "merge_unverified".to_owned(),
+                wire::PromptKind::WorkerQuestion { .. } => {
+                    koteli_core::human_question::ASK_HUMAN_TOOL.to_owned()
+                }
+            };
+            let (response, answer) = oneshot::channel();
+            return ClientAgentStep::Confirm {
+                event: ChatEvent::ConfirmRequest {
+                    id: id.clone(),
+                    name,
+                    details,
+                    response,
+                },
+                id,
+                answer,
+            };
+        }
         wire::ChatAgentEvent::TokenUsage { tokens } => ChatEvent::TokenUsage(tokens),
         wire::ChatAgentEvent::LlmCallCompleted(telemetry) => {
             ChatEvent::LlmCallCompleted(*telemetry)
