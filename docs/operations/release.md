@@ -50,7 +50,7 @@ The official release is ready when:
 ## Versioning
 
 - Every crate inherits one version from `[workspace.package]` in the root
-  `Cargo.toml` (currently `0.1.0`). Bump it there, never per crate.
+  `Cargo.toml` (currently `0.2.0-rc.1`). Bump it there, never per crate.
 - `CHANGELOG.md` collects changes under `## [Unreleased]`: an optional short
   highlights list, then one section per kind, each once and in this order:
   `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`. Add an

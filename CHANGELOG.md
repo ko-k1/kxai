@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.2.0-rc.1] — 2026-11-24
+
+A pre-release of 0.2.0. Not verified for it: the GUI build and the terminal acceptance suite on
+Windows (no Windows host ran them); they run before 0.2.0. Binaries are built for macOS only.
+
 Highlights since 0.1.0:
 
 - **Conversations live in the daemon**: a turn outlives the client that started it, several

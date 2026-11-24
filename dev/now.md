@@ -39,7 +39,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | An audit in `.agents/plans/` checks each readiness item (gate, Windows-only checks, version-pinned tests on a scratch bump, changelog shape, release workflow, docs naming the version) with its state and blocker; the user decides each open item; `check_agent_files.py` passes. | T-227 | done |
 | S2 | The [audit](../.agents/plans/2026-11-24-pre-release-readiness.md)'s decisions: `[Unreleased]` regrouped into one section per kind (every entry kept, a highlights summary on top); the migration-release test compares `major.minor`, so the 0.2 line is the migration release, seen passing at `0.1.0` and failing on a scratch `0.3.0`; docs checks and the gate pass. | T-228 | done |
-| S3 | `0.2.0-rc.1`: version bumped, changelog section renamed and dated, the Windows-only checks recorded as UNVERIFIED in the release notes, gate green, PR opened; tagging `v0.2.0-rc.1` asked of the user. | to create | pending |
+| S3 | `0.2.0-rc.1`: version bumped, changelog section renamed and dated, the Windows-only checks recorded as UNVERIFIED in the release notes, gate green, PR opened; tagging `v0.2.0-rc.1` asked of the user. | T-229 | done |
 
 ## Last closed
 
