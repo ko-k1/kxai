@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-047 Secure remote sessions
+
+#### T-211: I-047 S1 — design remote sessions
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs
+- **Desc**: the [remote sessions design](../docs/core/security-model.md#remote-sessions-design): evidence from the listeners, the handshake, the token file, client discovery, and labels; a threat model; options (in-daemon TLS, SSH tunnel, both in order); the recommended build slices with observable acceptance; the persisted, wire, and dependency decisions for the user. A Design row in `gaps.md`.
+- **Acceptance passed** (2026-11-24): the user accepted option C (tokens, remote endpoint, TLS listener, labels, live), `rcgen` for the key, the persisted files and public surface as designed, and loopback unchanged; recorded in the design's Decisions and [ADR-0016](../docs/adr/0016-remote-daemon-clients.md). `check_docs.py` and the link check pass.
+
 ### I-046 Finish ADR-0015 in every client (closed 2026-11-24)
 
 #### T-210: I-046 S5 — live: a TUI answers a conversation `koteli-cli` left waiting

@@ -1005,8 +1005,200 @@ host.
 4. A runtime that fails while checking fails the check hard; validation
    never falls back to the host.
 
+## Remote sessions (design)
+
+**Accepted by the user 2026-11-24 (I-047 S1: option C, `rcgen`, the surface as designed, loopback unchanged), recorded in [ADR-0016](../adr/0016-remote-daemon-clients.md); not built.** A user
+on another machine attaches a koteli client to their own daemon over a
+connection they opted into, which is encrypted and authenticated, works in
+its conversations as a local client does, and can list and revoke each
+remote client's access. A daemon with no remote opt-in behaves exactly as
+today. [ADR-0015](../adr/0015-daemon-owned-conversations.md) §9 ("Remote-ready,
+not remote") names the parts: a TLS listener opt-in, per-client tokens with
+expiry and revocation from a pairing command, a client label taken from the
+token, and a cap on attached clients.
+
+### Evidence
+
+- **Both listeners are loopback only.** `kotelid` binds TCP and HTTP to
+  `127.0.0.1` (`apps/kotelid/src/server.rs:30-31`); no setting changes it.
+- **One secret per daemon start, shared by every client.** `AuthToken::generate`
+  draws 32 random bytes (`apps/kotelid/src/auth.rs:25`) and `publish` writes
+  them to `~/.koteli/auth/<tcp-port>.token`, 0600 on Unix (`:80`), removed
+  when the daemon stops ([ADR-0009](../adr/0009-authenticated-daemon-clients.md)).
+  Copying that file to another machine would hand it a secret that never
+  expires, cannot be revoked alone, and changes at every restart.
+- **The handshake already carries any token.** The first TCP request must be
+  `authenticate { token }` within 10 s (`apps/kotelid/src/handler.rs:55`),
+  compared in constant time; a refusal closes the connection. Unauthenticated
+  connections are bounded at 64 per listener ([daemon throttling](#daemon-throttling)).
+  A second kind of token needs no new request, only another check behind it.
+- **Client labels are per connection, not per client.** Each TCP connection
+  is labelled `client-<n>` from a counter (`apps/kotelid/src/handler.rs:43`),
+  whose comment already says a remote session would take the label from its
+  token. `UserMessage.by_client` and `PromptResolved.by_client` carry it as a
+  plain string (`crates/protocol/src/agent_loop.rs:138`, `:172`), so a token's
+  name fits without a wire change.
+- **Clients cannot name a daemon on another host.** Discovery reads runtime
+  records under the start directory's project, older project endpoint files,
+  the user-wide endpoint, then the loopback default
+  (`crates/client/src/discovery.rs:140-147`). `DaemonEndpoint.host` exists
+  (`crates/protocol/src/status.rs:31`), but the token is looked up by port
+  alone (`read_auth_token`, `crates/client/src/discovery.rs:333`;
+  `config_dir::auth_token`, `crates/shared/src/config_dir.rs:89`), so two
+  daemons on different hosts with one port would share a token file.
+- **The HTTP API refuses any non-loopback `Host`** to defeat DNS rebinding
+  (`apps/kotelid/src/http.rs:316-329`); the dashboard is out of this design's
+  scope and keeps that guard.
+- **Some client features read the client's own disk.** The TUI completes and
+  attaches `@` mentions from the checkout it runs in
+  (`apps/tui/src/app/project_context.rs`, through
+  `koteli_application::project_context`) and shows the branch from its own
+  `.git` (`apps/tui/src/app/git_head.rs`). Conversation content and tool
+  calls already run in the daemon (ADR-0015 §9: attachments travel as
+  content, and `root` stays project-relative).
+- **Dependencies at hand.** `rustls` 0.23 and `tokio-rustls` 0.26 are already
+  in `Cargo.lock`, pulled in by `reqwest`'s `rustls-tls`; `blake3` and
+  `getrandom` are direct workspace dependencies. Generating a certificate
+  would need a new crate (such as `rcgen`).
+
+### Threat model
+
+| Threat | Today | Design answer |
+|---|---|---|
+| A network peer reads or changes traffic | No network listener | Encryption with a server key the client pinned at pairing; or SSH (option B). |
+| A stolen client secret | The per-start token lives only in the owner's home | Per-client tokens with an expiry, revocable one by one; the daemon stores only their hashes. |
+| Guessing a token | 256-bit secret, 10 s deadline, 64 waiting connections | Unchanged for client tokens; remote connections share the same bound. |
+| A remote client exhausting the daemon | Not reachable | A cap on authenticated remote connections. |
+| A repository opening the daemon to the network | Not possible | The opt-in is read from the user's `~/.koteli/koteli.toml` only, never from a project's `.koteli/`. |
+| A remote client widening its own access | Not reachable | Client tokens cannot issue, list, or revoke tokens; only a loopback connection with the per-start token can. |
+
+A client token is as powerful as its owner on the daemon: it starts turns
+whose agents write files and run commands, as any local client does.
+Per-client permissions and separate human identities are non-goals.
+
+### Options
+
+- **A. A TLS listener in the daemon.** An opt-in third listener serving the
+  same TCP JSON frames over TLS (`tokio-rustls`). The daemon creates a
+  self-signed key once (a new crate such as `rcgen`, or a key and
+  certificate the user supplies), and pairing gives the client its SHA-256
+  fingerprint to pin, so no certificate authority is involved. Works from
+  any client machine; adds a network-facing surface in the daemon and a TLS
+  stack the project maintains.
+- **B. Loopback only, reached through SSH.** No new listener: the user runs
+  `ssh -L 42137:127.0.0.1:42137 host`, and the client talks to its own
+  loopback port. SSH supplies encryption and host authentication; the daemon
+  needs only per-client tokens and a way for the client to name the
+  endpoint. No new dependency and no new listener, but it needs SSH access
+  to the daemon's host, and the daemon cannot tell a tunnelled client from a
+  local one except by its token.
+- **C. Both, in order.** Build what every option needs first (per-client
+  tokens, then clients naming a remote endpoint), which makes B usable at
+  once, then add A's listener.
+
+### Recommended shape (option C)
+
+1. **Per-client tokens (first build slice).** `koteli-cli pair --name <label>
+   [--expires <duration>]` (default 30 days, at most 365) asks the daemon over a
+   loopback connection authenticated with the per-start token, and prints the
+   token once: `kt1_<id>_<secret>`, 32 random bytes of secret. The daemon
+   stores `~/.koteli/auth/clients.json` (0600, `schema_version: 1`): per
+   token its `id`, `label`, a `blake3` hash of the secret, `created_at`,
+   `expires_at`, and `last_used_at`. `authenticate` accepts the per-start
+   token as today, or a client token whose `id` is stored, whose hash matches
+   in constant time, and which has not expired. `koteli-cli clients` lists
+   tokens (never secrets) and `koteli-cli clients revoke <label>` removes one
+   and closes its live connections at once; a connection whose token expires
+   is closed too. New RPCs `client_token.issue`, `client_token.list`, and
+   `client_token.revoke` answer only a per-start-token connection. A client
+   token's connections take its label as `by_client`, so S5's label work
+   reduces to the clients showing it.
+2. **Clients name a remote daemon.** `koteli-cli remote add <name> <host:port>
+   --token <token> [--fingerprint <sha256>]` stores
+   `~/.koteli/remotes.json` (0600, `schema_version: 1`); `--daemon <name>`
+   on `koteli-cli`, `koteli`, and `koteli-gui` (and `KOTELI_DAEMON`) connects
+   to it instead of discovery. Tokens are looked up by the remote's name, not
+   by port. With a local `ssh -L` this is option B, usable at once.
+3. **The TLS listener.** `[remote] listen = "<addr:port>"` and
+   `max_clients` (default 8) in the user's `koteli.toml` only; absent, the
+   daemon binds nothing new. The listener serves TCP frames only over TLS
+   1.3 and accepts only client tokens, never the per-start token. Each
+   connection counts against `max_clients` once authenticated; one past the
+   cap is refused with `permission_denied` naming the cap. The key and
+   certificate are created on first start with the setting, kept in
+   `~/.koteli/auth/remote-key.pem` (0600), and `pair` prints the
+   fingerprint. A remote stored with a fingerprint connects over TLS and
+   refuses a different certificate.
+4. **Labels in every client.** `UserMessage` and `PromptResolved` already
+   carry the label; the TUI, GUI, and `koteli-cli` show the token's label
+   where they show `client-<n>` today.
+5. **Live check.** A client in a second network namespace (or host)
+   attaches over each built path, answers a waiting prompt, and is refused
+   after its token is revoked.
+
+Observable acceptance per build slice:
+
+| Slice | Acceptance |
+|---|---|
+| Tokens | Against a real daemon: `pair` prints a token; `koteli-cli status` with it succeeds and `clients` lists it with `last_used_at`; after `revoke`, or past a short `--expires`, the same command fails with `permission_denied`, and an open `ask` with it is closed; a client token cannot call `client_token.*`. |
+| Remote endpoint | `koteli-cli --daemon <name> status` reaches a daemon through `ssh -L` (or a port forward) with its client token and from a directory with no project; a wrong token is refused. |
+| TLS listener | With `[remote] listen` set, a client in another network namespace attaches over TLS with the pinned fingerprint and runs `ask`; a changed certificate, the per-start token, and a connection past `max_clients` are refused; without the setting, `ss` shows only the two loopback listeners. |
+| Labels | A remote client's message and answer show its label in a second, local TUI attached to the same conversation. |
+
+### Constraints
+
+- Without `[remote]` nothing listens beyond loopback, and loopback clients
+  keep the per-start token exactly as [ADR-0009](../adr/0009-authenticated-daemon-clients.md) decides.
+- The opt-in is the user's alone; a project's `.koteli/` cannot set
+  `[remote]` (as with [validation in a container](#validation-in-a-container-design)).
+- Secrets are never logged, never stored in clear on the daemon side, and
+  printed once at pairing; `Debug` output is redacted as for the per-start
+  token.
+- The wire stays additive: `authenticate` keeps its shape; new RPCs and
+  config keys only ([compatibility](../../.agents/rules/compatibility.md)).
+- The dashboard keeps its loopback `Host` guard; HTTP is not served
+  remotely.
+
+### Unknowns
+
+- **Client features that read the client's disk.** `@` mentions and the
+  branch label read the client's own checkout; on a machine without one they
+  find nothing. Whether a remote client needs daemon-side mention completion
+  (a new RPC) is left to feedback; the first build lists what a remote TUI
+  cannot do instead.
+- **Windows file permissions** for `clients.json`, `remotes.json`, and the key
+  follow the per-start token's (the user profile's access list); not seen
+  for the new files.
+- **Expiry while a turn runs.** Closing an expired client's connection leaves
+  its turn running in the daemon (ADR-0015), as quitting does; whether users
+  expect the turn stopped is unknown.
+- **Network-namespace test rig** on the NixOS host (`ip netns` needs root);
+  a second machine is the fallback for the live check.
+
+### Decisions (accepted 2026-11-24)
+
+1. Option C's order (tokens, remote endpoint, TLS listener, labels, live),
+   which splits the Initiative's queue into one more slice than proposed.
+   Accepted.
+2. New production dependencies for the TLS listener: `tokio-rustls` and
+   `rustls` as direct dependencies of `kotelid` and `koteli-client`
+   (already in the lockfile), and `rcgen` to create the key, or no `rcgen`
+   and a user-supplied key and certificate. Accepted: `rcgen`.
+3. The persisted formats: `~/.koteli/auth/clients.json` (daemon side) and
+   `~/.koteli/remotes.json` (client side), both `schema_version: 1`.
+   Accepted.
+4. The public surface: RPCs `client_token.issue|list|revoke`; commands
+   `koteli-cli pair`, `koteli-cli clients [revoke]`, `koteli-cli remote
+   add|list|remove`; option `--daemon` and `KOTELI_DAEMON` on every client;
+   config `[remote] listen` and `max_clients`. Accepted as designed.
+5. Loopback clients keep the per-start token (recommended), so ADR-0009
+   stands; the accepted decisions are then recorded in a new ADR,
+   "Remote daemon clients", that extends ADR-0009 without superseding it.
+   Accepted: [ADR-0016](../adr/0016-remote-daemon-clients.md).
+
 ## Related documents
 
+- [ADR-0016: Remote Daemon Clients](../adr/0016-remote-daemon-clients.md)
 - [Repository model](repository-model.md)
 - [Workflow](workflow.md)
 - [Conversational agent](../agents/conversational-agent.md)

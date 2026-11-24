@@ -1,7 +1,7 @@
 ---
 title: Implementation Gaps
 subtitle: What the docs describe vs. what actually exists
-last_updated: 2026-11-20
+last_updated: 2026-11-24
 ---
 
 # Implementation Gaps
@@ -274,6 +274,7 @@ Pages: [Security model](../docs/core/security-model.md)
 | Sandbox (Firecracker microVM) | ⚪ Design | Not implemented. |
 | Capability-based agent permissions | 🟢 Done | `CapabilityEnforcer` wraps worker overlays, denies empty grants by default, and checks proposal actions according to task file scopes. |
 | Signed capability grants | ⚪ Design | Not implemented. |
+| Remote sessions (per-client tokens, remote listener) | ⚪ Design | Both listeners bind `127.0.0.1` and every client shares the per-start token ([ADR-0009](../docs/adr/0009-authenticated-daemon-clients.md)); clients cannot name a daemon on another host. Designed in [remote sessions](../docs/core/security-model.md#remote-sessions-design) and decided in [ADR-0016](../docs/adr/0016-remote-daemon-clients.md) (I-047 S1, accepted 2026-11-24). |
 | Audit trail (security events) | 🟡 Partial | Denials and human-mediated allows are journaled as `SecurityDecision` events and listed by `koteli-cli audit` ([audit trail](../docs/core/security-model.md#audit-trail)), including a daemon chat turn's shell or command tool refused by policy (`shell_policy`, I-008 S1), a command tool value it refuses (`command_value`, I-008 S2), and an agent-supplied path a file tool or `bash` workdir refuses (`project_path`, I-008 S3). Missing: retention longer than the journal's, a per-task cap on repeated denials, tamper evidence, and authenticated approver identity. A daemon chat turn's file-tool path refused through a link is recorded (I-014 S2), and so are the file-tool refusals in a `workspace.*` workspace a daemon client opens (I-020 S1). |
 
 ## MCP / Distributed Protocol
