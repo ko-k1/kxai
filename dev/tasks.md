@@ -28,6 +28,11 @@ None.
 
 ### I-051 Runtime robustness
 
+#### T-233: I-051 S3b — a gate no turn waits on is asked in its conversation
+- **Status**: ✅ done | **Priority**: medium | **Area**: application (approvals, chat turns), CLI
+- **Desc**: the [plan](../.agents/plans/2026-11-25-i051-s3b-parked-gates.md): a merge gate with no registered turn parks per conversation (or is decided by policy in `automate`), the conversation gets a notice, and the next turn there asks it before its model runs; 30-minute limit; a task with no conversation is refused as before. Corrected the S2 docs, which said such a gate waits for a `task approve` command that does not exist.
+- **Acceptance passed** (2026-11-25): live with a scratch `kotelid`: a high-risk task (`src/auth/session.rs`) was killed mid-attempt and resumed at start; the log showed `parked a merge approval for the conversation's next turn`, the conversation got `Task … waits for your approval to merge its change. Send any message …`; `koteli-cli chat --resume <id>` sent `any news?`, was asked `Merge a change that was not fully verified? … [y/N]`, answered `y`; the log showed `unverified merge approved … by=the human in chat session …`, the task `Merged`, and the file changed. Unit tests, each seen failing first: parked and asked by the next turn (an ignored prompt parks again), a deny refuses, no turn in time refuses, the CLI shows a notice as `·`. UNVERIFIED: the `automate` branch live (it reuses the existing policy decision), and the TUI and GUI asking it live (they show any turn's prompt).
+
 #### T-232: I-051 S3 — suspend on provider outages
 - **Status**: ✅ done | **Priority**: medium | **Area**: core (runtime), shared, application (delegation)
 - **Desc**: the [plan](../.agents/plans/2026-11-25-i051-s3-suspend-on-outage.md): an attempt that fails on an unavailable provider with a checkpoint suspends the task (`Running -> Suspended`, attempt recorded `failed (provider)`); a runtime-owned timer queues it again after 60 s (`Suspended -> Queued`, new transition) and it continues from the checkpoint, for up to 30 minutes from the first suspension, then fails as before; suspended time is off the task's budget and `run_coding_task`'s wait deadline, whose progress says it is suspended. Gates after a restart (ADR-0017 Decision 3) split off to S3b.

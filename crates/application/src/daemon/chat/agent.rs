@@ -5,6 +5,7 @@
 //! daemon the single owner of tool execution, and reuses the session replay so
 //! a reconnecting client sees every step it missed.
 
+use crate::daemon::ChatApprovals;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -98,6 +99,9 @@ pub(super) struct PreparedAgentTurn {
     /// What the turn's prompts do while no client can answer them, and
     /// where its mode is published for the coding-task approvals.
     unattended: Option<(UnattendedMode, Unattended)>,
+    /// Asked for the gates parked for this turn's conversation before its
+    /// model runs (ADR-0017 Decision 3).
+    parked_gates: Option<ChatApprovals>,
 }
 
 impl PreparedAgentTurn {
@@ -147,6 +151,15 @@ impl PreparedAgentTurn {
             model: String::new(),
             recorder: None,
             unattended: None,
+            parked_gates: None,
+        }
+    }
+
+    /// Ask the gates `approvals` parked for this conversation first.
+    pub(super) fn with_parked_gates(self, approvals: Option<ChatApprovals>) -> Self {
+        Self {
+            parked_gates: approvals,
+            ..self
         }
     }
 
@@ -203,6 +216,7 @@ pub(super) async fn run_turn(
         model,
         recorder,
         unattended,
+        parked_gates,
     } = prepared;
     let automate = matches!(unattended, Some((UnattendedMode::Automate, _)));
     // WHY held for the whole turn: the merge gate and a worker's question
@@ -318,6 +332,12 @@ pub(super) async fn run_turn(
     };
 
     let turn = async {
+        // WHY first, and inside the joined future: the forwarder below must
+        // run to carry the question to the clients, and the human answers a
+        // waiting task before the model takes this turn's message.
+        if let Some(approvals) = &parked_gates {
+            approvals.ask_parked(&conversation_id, &progress).await;
+        }
         let outcome = match input {
             AgentTurnInput::Fresh(messages) => {
                 agent.process_prepared_turn(messages, event_tx).await

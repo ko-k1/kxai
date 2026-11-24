@@ -9,8 +9,12 @@ reading_order: 17
 
 # ADR-0017: Interrupted Work Resumes on Its Own
 
-Status: **Partial — accepted decision; decisions 1, 2, and 5 built (I-051
-S2), 4 built (I-051 S3), 3 not yet** as of 2026-11-25.
+Status: **Current — accepted decision; every decision built and seen live
+on a scratch daemon** as of 2026-11-25 (I-051 S2, S3, S3b).
+Amended 2026-11-25 (I-051 S3b): the human answers at the conversation's
+next turn, prompted by a notice, within 30 minutes; and a task with no
+conversation is refused, as before, since no `task approve` command exists
+(Decision 3's last sentence named one in error).
 Amended 2026-11-25 (I-051 S3): suspension is the task state `Suspended`,
 not the agent lifecycle states; each try runs a new agent that continues
 from the checkpoint, and a suspended attempt is recorded `failed (provider)`

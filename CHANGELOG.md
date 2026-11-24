@@ -16,6 +16,11 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **A resumed task asks for its merge approval in its conversation**: a task that reaches the
+  merge gate with no chat turn waiting on it (resumed after a restart) no longer has its change
+  refused at once; the conversation gets a notice, and the next message sent there, from any
+  client, first asks the approval prompt. It waits up to 30 minutes; an `automate` conversation
+  decides by policy. `koteli-cli chat --resume` shows notices as `·` lines (ADR-0017, I-051 S3b).
 - **A provider outage suspends a task instead of failing it**: when the model provider stays
   unavailable and a delegated worker already completed a model turn, the task shows `Suspended`
   and tries again every minute from where it stopped, for up to 30 minutes, then fails as before;

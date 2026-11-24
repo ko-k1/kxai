@@ -482,6 +482,12 @@ impl CodingTaskPipeline {
     /// grant allows delegation (write and execute, see
     /// [`coding_task::delegation_granted`]) and it is rooted inside the task
     /// repository, where a task can name its files.
+    /// The merge approvals, which also hold the gates parked for a
+    /// conversation's next turn.
+    pub(super) fn approvals(&self) -> ChatApprovals {
+        self.approvals.clone()
+    }
+
     pub(super) fn tool_for_turn(&self, turn: DelegatingTurn) -> Option<Arc<dyn Tool>> {
         if !coding_task::delegation_granted(turn.permissions) {
             return None;

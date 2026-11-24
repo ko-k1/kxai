@@ -6,7 +6,7 @@
 //! only approver: no agent's authority holds `approve:unverified-merge`.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -28,6 +28,7 @@ use koteli_shared::task::Task;
 use tracing::info;
 
 use super::ProgressSink;
+use crate::daemon::chat::notices::NoticeBoard;
 use crate::daemon::chat::unattended::{
     AUTOMATED_QUESTION_REPLY, AUTOMATION_APPROVER, AutomateMerge, Unattended,
 };
@@ -47,7 +48,27 @@ pub struct ChatApprovals {
     question_limit: Duration,
     /// Which conversations answer their prompts by policy (ADR-0015).
     unattended: Unattended,
+    /// Where a gate no turn can ask is announced; set once by the daemon.
+    notices: Arc<OnceLock<NoticeBoard>>,
+    /// Gates no turn could ask, by conversation, asked by its next turn
+    /// (ADR-0017 Decision 3).
+    parked: Arc<Mutex<HashMap<String, Vec<ParkedGate>>>>,
+    /// How long a parked gate waits for that turn before it refuses.
+    park_limit: Duration,
 }
+
+/// A gate waiting for its conversation's next turn to ask it.
+struct ParkedGate {
+    task: TaskId,
+    /// The confirmation id and question the turn asks.
+    id: String,
+    details: String,
+    /// Where the answer goes: `Some(allowed)`.
+    reply: tokio::sync::oneshot::Sender<bool>,
+}
+
+/// How long a parked gate waits for a turn in its conversation.
+const PARK_LIMIT: Duration = Duration::from_secs(30 * 60);
 
 impl Default for ChatApprovals {
     fn default() -> Self {
@@ -56,6 +77,9 @@ impl Default for ChatApprovals {
             events: None,
             question_limit: QUESTION_LIMIT,
             unattended: Unattended::default(),
+            notices: Arc::default(),
+            parked: Arc::default(),
+            park_limit: PARK_LIMIT,
         }
     }
 }
@@ -104,6 +128,98 @@ impl ChatApprovals {
             .saturating_add(QUESTION_LIMIT);
         self.unattended = unattended;
         self
+    }
+
+    /// Let a parked gate wait at most `limit` for a turn.
+    #[cfg(test)]
+    pub(crate) fn with_park_limit(mut self, limit: Duration) -> Self {
+        self.park_limit = limit;
+        self
+    }
+
+    /// Announce gates no turn can ask on `board`; without it they are
+    /// refused at once, as before ADR-0017. Later calls are ignored.
+    pub(crate) fn install_notices(&self, board: NoticeBoard) {
+        if self.notices.set(board).is_err() {
+            tracing::warn!("the approvals' notice board was installed twice");
+        }
+    }
+
+    /// Ask, through `turn`, every gate parked for conversation `session`,
+    /// one at a time; a gate left unanswered (the turn ended, the prompt
+    /// expired) parks again for the next turn.
+    pub(in crate::daemon::chat) async fn ask_parked(&self, session: &str, turn: &ProgressSink) {
+        let gates = self
+            .parked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(session)
+            .unwrap_or_default();
+        for gate in gates {
+            if gate.reply.is_closed() {
+                continue;
+            }
+            info!(task = %gate.task, conversation = %session, "asking a parked merge approval");
+            match turn.ask(gate.id.clone(), gate.details.clone()).await {
+                Some(allowed) => {
+                    // WHY ignored: the gate stopped waiting (its limit
+                    // passed) between the question and the answer.
+                    let _ = gate.reply.send(allowed);
+                }
+                None => self.park(session, gate),
+            }
+        }
+    }
+
+    fn park(&self, session: &str, gate: ParkedGate) {
+        self.parked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(session.to_owned())
+            .or_default()
+            .push(gate);
+    }
+
+    /// Ask the human of `session` at their next turn there, telling them so
+    /// in the conversation now; `None` when no notice board is installed.
+    async fn ask_at_next_turn(
+        &self,
+        task: &Task,
+        session: &str,
+        details: String,
+    ) -> Option<Option<bool>> {
+        let board = self.notices.get()?;
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        self.park(
+            session,
+            ParkedGate {
+                task: task.id,
+                id: format!("{GATE_CONFIRMATION}-{}", task.id),
+                details,
+                reply,
+            },
+        );
+        board
+            .post(
+                session,
+                format!(
+                    "Task {} waits for your approval to merge its change. Send any message in this \
+                     conversation to be asked; it waits up to {} minutes, then the change is refused.",
+                    task.id,
+                    self.park_limit.as_secs() / 60
+                ),
+            )
+            .await;
+        info!(task = %task.id, conversation = %session, "parked a merge approval for the conversation's next turn");
+        let answered = tokio::time::timeout(self.park_limit, answer).await;
+        // WHY on every path: a gate that stopped waiting must not be asked.
+        self.parked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(session.to_owned())
+            .or_default()
+            .retain(|gate| gate.task != task.id);
+        Some(answered.ok().and_then(Result::ok))
     }
 
     /// Record each gate decision on `events`.
@@ -160,10 +276,9 @@ impl ChatApprovals {
             .asker(task)
             .filter(|asker| asker.approver.may_approve_merge())
         else {
-            let refused = GateDecision::Refused {
-                reason: NO_APPROVER.into(),
-            };
-            return (refused, DecidedBy::Policy, None);
+            return self
+                .ask_without_turn(task, verification, checks, need)
+                .await;
         };
         // WHY decided here, unasked: in `automate` nobody is expected to
         // answer, and `[conversations] automate_merge` is the human's
@@ -221,6 +336,64 @@ impl ChatApprovals {
             ),
         };
         (decision, by, Some(asker.session))
+    }
+}
+
+impl ChatApprovals {
+    /// Decide a gate no turn is waiting on (a task resumed at start): by
+    /// policy in an `automate` conversation, else at the conversation's next
+    /// turn (ADR-0017 Decision 3); with no conversation, refused as before.
+    async fn ask_without_turn(
+        &self,
+        task: &Task,
+        verification: &Verification,
+        checks: &[ValidationResult],
+        need: &ApprovalNeed,
+    ) -> (GateDecision, DecidedBy, Option<String>) {
+        let no_approver = || GateDecision::Refused {
+            reason: NO_APPROVER.into(),
+        };
+        let Some(session) = task.session.clone() else {
+            return (no_approver(), DecidedBy::Policy, None);
+        };
+        if self.unattended.automates(&session) {
+            let decision = match self.unattended.settings().automate_merge {
+                AutomateMerge::Merge => GateDecision::Approved {
+                    by: AUTOMATION_APPROVER.into(),
+                },
+                AutomateMerge::Refuse => GateDecision::Refused {
+                    reason: "unattended automation refuses merges \
+                             ([conversations] automate_merge = \"refuse\")"
+                        .into(),
+                },
+            };
+            info!(task = %task.id, ?decision, "unattended automation decided a merge no turn waited on");
+            return (decision, DecidedBy::Policy, Some(session));
+        }
+        let details = question(task, verification, checks, need);
+        let Some(answer) = self.ask_at_next_turn(task, &session, details).await else {
+            return (no_approver(), DecidedBy::Policy, None);
+        };
+        let human = Approver::human(format!("the human in chat session {session}"));
+        let (decision, by) = match answer {
+            Some(true) => (GateDecision::Approved { by: human.name }, DecidedBy::Human),
+            Some(false) => (
+                GateDecision::Refused {
+                    reason: "the human declined".into(),
+                },
+                DecidedBy::Human,
+            ),
+            None => (
+                GateDecision::Refused {
+                    reason: format!(
+                        "no turn in the conversation answered within {} minutes",
+                        self.park_limit.as_secs() / 60
+                    ),
+                },
+                DecidedBy::Unanswered,
+            ),
+        };
+        (decision, by, Some(session))
     }
 }
 
@@ -460,6 +633,7 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::*;
+    use crate::daemon::chat::conversations::ConversationStore;
     use crate::daemon::tasks::{TaskRequest, build_task};
 
     fn high_risk() -> Task {
@@ -715,6 +889,146 @@ mod tests {
         assert_eq!(
             approvals.decide(&task, &partial(), &[], &RISKY).await,
             refused
+        );
+    }
+
+    /// Approvals that park gates no turn waits on, announcing them in a
+    /// stored conversation; with that conversation's id.
+    fn parking(limit: Duration) -> (tempfile::TempDir, ChatApprovals, ConversationStore, String) {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ConversationStore::new(directory.path().join("conversations"));
+        let conversation = store.create(None, None).unwrap().conversation_id;
+        let approvals = ChatApprovals::default().with_park_limit(limit);
+        approvals.install_notices(NoticeBoard::new(
+            store.clone(),
+            crate::daemon::EventService::new(Arc::new(EventBus::new())),
+        ));
+        (directory, approvals, store, conversation)
+    }
+
+    /// The notices conversation `id` holds.
+    fn notices(store: &ConversationStore, id: &str) -> Vec<String> {
+        store
+            .load(id)
+            .unwrap()
+            .0
+            .messages
+            .into_iter()
+            .filter(|message| {
+                message.source.as_deref() == Some(koteli_protocol::TASK_NOTICE_SOURCE)
+            })
+            .map(|message| message.content)
+            .collect()
+    }
+
+    async fn until_parked(approvals: &ChatApprovals, session: &str) {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !approvals
+                .parked
+                .lock()
+                .unwrap()
+                .get(session)
+                .is_some_and(|gates| !gates.is_empty())
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_gate_no_turn_waits_on_is_asked_by_the_conversations_next_turn() {
+        let (_dir, approvals, store, conversation) = parking(Duration::from_secs(30));
+        let mut task = high_risk();
+        task.session = Some(conversation.clone());
+        let verification = partial();
+
+        let asking = async {
+            until_parked(&approvals, &conversation).await;
+            // A turn whose prompt goes unanswered parks it again.
+            let (ignored, mut ignored_rx) = listening().await;
+            tokio::join!(
+                approvals.ask_parked(&conversation, &ignored),
+                answer(&mut ignored_rx, None)
+            );
+            until_parked(&approvals, &conversation).await;
+            let (turn, mut receiver) = listening().await;
+            let ((), (name, details)) = tokio::join!(
+                approvals.ask_parked(&conversation, &turn),
+                answer(&mut receiver, Some(ConfirmationAction::AllowOnce))
+            );
+            (name, details)
+        };
+        let (decision, (name, details)) =
+            tokio::join!(approvals.decide(&task, &verification, &[], &RISKY), asking);
+
+        assert_eq!(
+            decision,
+            GateDecision::Approved {
+                by: format!("the human in chat session {conversation}")
+            }
+        );
+        let told = notices(&store, &conversation);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(
+            told[0].contains(&format!("Task {} waits for your approval", task.id))
+                && told[0].contains("Send any message"),
+            "{told:?}"
+        );
+        assert_eq!(name, GATE_CONFIRMATION);
+        assert!(details.contains("src/auth/session.rs"), "{details}");
+        assert!(
+            approvals
+                .parked
+                .lock()
+                .unwrap()
+                .get(&conversation)
+                .is_none_or(Vec::is_empty)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_parked_gate_refuses_when_denied_or_when_no_turn_comes_in_time() {
+        let (_dir, approvals, _store, conversation) = parking(Duration::from_secs(30));
+        let mut task = high_risk();
+        task.session = Some(conversation.clone());
+        let denying = async {
+            until_parked(&approvals, &conversation).await;
+            let (turn, mut receiver) = listening().await;
+            tokio::join!(
+                approvals.ask_parked(&conversation, &turn),
+                answer(&mut receiver, Some(ConfirmationAction::Deny))
+            );
+        };
+        let verification = partial();
+        let (denied, ()) =
+            tokio::join!(approvals.decide(&task, &verification, &[], &RISKY), denying);
+        assert_eq!(
+            denied,
+            GateDecision::Refused {
+                reason: "the human declined".into()
+            }
+        );
+
+        let (_dir, approvals, _store, conversation) = parking(Duration::from_millis(50));
+        let mut task = high_risk();
+        task.session = Some(conversation.clone());
+        let unanswered = approvals.decide(&task, &partial(), &[], &RISKY).await;
+        assert_eq!(
+            unanswered,
+            GateDecision::Refused {
+                reason: "no turn in the conversation answered within 0 minutes".into()
+            }
+        );
+        assert!(
+            approvals
+                .parked
+                .lock()
+                .unwrap()
+                .get(&conversation)
+                .is_none_or(Vec::is_empty),
+            "a gate that stopped waiting is not asked"
         );
     }
 
