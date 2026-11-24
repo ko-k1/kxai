@@ -1007,7 +1007,7 @@ host.
 
 ## Remote sessions (design)
 
-**Proposed 2026-11-24 (I-047 S1); not built, and not accepted yet.** A user
+**Accepted by the user 2026-11-24 (I-047 S1: option C, `rcgen`, the surface as designed, loopback unchanged), recorded in [ADR-0016](../adr/0016-remote-daemon-clients.md); not built.** A user
 on another machine attaches a koteli client to their own daemon over a
 connection they opted into, which is encrypted and authenticated, works in
 its conversations as a local client does, and can list and revoke each
@@ -1175,26 +1175,30 @@ Observable acceptance per build slice:
 - **Network-namespace test rig** on the NixOS host (`ip netns` needs root);
   a second machine is the fallback for the live check.
 
-### Decisions to make
+### Decisions (accepted 2026-11-24)
 
 1. Option C's order (tokens, remote endpoint, TLS listener, labels, live),
    which splits the Initiative's queue into one more slice than proposed.
+   Accepted.
 2. New production dependencies for the TLS listener: `tokio-rustls` and
    `rustls` as direct dependencies of `kotelid` and `koteli-client`
    (already in the lockfile), and `rcgen` to create the key, or no `rcgen`
-   and a user-supplied key and certificate.
+   and a user-supplied key and certificate. Accepted: `rcgen`.
 3. The persisted formats: `~/.koteli/auth/clients.json` (daemon side) and
    `~/.koteli/remotes.json` (client side), both `schema_version: 1`.
+   Accepted.
 4. The public surface: RPCs `client_token.issue|list|revoke`; commands
    `koteli-cli pair`, `koteli-cli clients [revoke]`, `koteli-cli remote
    add|list|remove`; option `--daemon` and `KOTELI_DAEMON` on every client;
-   config `[remote] listen` and `max_clients`.
+   config `[remote] listen` and `max_clients`. Accepted as designed.
 5. Loopback clients keep the per-start token (recommended), so ADR-0009
    stands; the accepted decisions are then recorded in a new ADR,
    "Remote daemon clients", that extends ADR-0009 without superseding it.
+   Accepted: [ADR-0016](../adr/0016-remote-daemon-clients.md).
 
 ## Related documents
 
+- [ADR-0016: Remote Daemon Clients](../adr/0016-remote-daemon-clients.md)
 - [Repository model](repository-model.md)
 - [Workflow](workflow.md)
 - [Conversational agent](../agents/conversational-agent.md)
