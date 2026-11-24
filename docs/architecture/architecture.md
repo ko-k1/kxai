@@ -10,7 +10,7 @@ reading_order: 2
 # Architecture
 
 Status: **Current — runtime, with the Future semantic direction mapped onto it** as of
-2026-11-12.
+2026-11-24.
 
 ## Running forms
 
@@ -31,7 +31,9 @@ koteli has daemon-backed and self-contained execution paths.
 ```
 
 `kotelid` starts the TCP listener and the loopback HTTP server (HTTP is normal
-startup, not a plugin). `koteli-cli` commands that need the daemon reach it
+startup, not a plugin), and, when the user's `koteli.toml` sets
+`[remote] listen`, a TLS listener for clients on other machines
+([remote sessions](../core/security-model.md#remote-sessions-design)). `koteli-cli` commands that need the daemon reach it
 through `DaemonGateway`. Four do not: `chat` runs the same application
 services in its own process through `LocalGateway`, `start` runs a runtime
 with no listener, and `config` and `task cost` read local files.
@@ -162,7 +164,9 @@ presentation receiver never invalidates the final RPC result.
 TCP length-prefixed JSON request/response frames, dedicated TCP
 event-subscription connections, daemon-owned cursor-replayable chat streams
 over attachment connections, loopback HTTP task/status endpoints, and SSE
-streaming plus the bundled dashboard. Streaming execution belongs to
+streaming plus the bundled dashboard. The opt-in remote listener serves the
+same TCP frames over TLS 1.3 to client tokens only
+([client tokens](../agents/interaction-model.md#client-tokens)). Streaming execution belongs to
 `ChatService`, not the starting connection: `chat_session.start` returns an
 opaque ID, `attach` replays from the caller's cursor then follows live
 deltas, `get` exposes retained terminal state, and `resolve` maps a TUI
@@ -201,14 +205,17 @@ for request, chat, and subscription sockets — a discovered non-default host is
 never silently replaced with loopback. Single-flight requests reject ID
 mismatches, wrong shapes, unsupported versions, missing/invalid typed
 results, and early disconnects; chat deltas and subscription frames are
-validated the same way. No client-local transport module exists; the bounded
-protocol codec is shared.
+validated the same way. The bounded protocol codec is shared; the one socket
+type, `koteli_client::socket::Transport`, is plain TCP or TLS that accepts
+only the certificate a stored remote pins.
 
 Discovery takes the runtime records under `~/.koteli/runtime` whose project
 root holds the start directory (nearest first), then project records an older
 daemon left from the start directory through parents, then the platform
 user-wide endpoint, then `127.0.0.1:42137`
-([endpoint discovery](../agents/interaction-model.md#endpoint-discovery)). Malformed records stay as diagnostics without hiding
+([endpoint discovery](../agents/interaction-model.md#endpoint-discovery));
+`--daemon <name>` skips discovery for a stored remote
+([remote daemons](../agents/interaction-model.md#remote-daemons)). Malformed records stay as diagnostics without hiding
 lower-precedence candidates. Current records carry bound host/port, schema,
 protocol, process, instance, startup, and project diagnostics, and legacy port
 JSON still decodes as loopback schema 0. `kotelid` is the only writer: it

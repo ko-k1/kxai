@@ -10,7 +10,7 @@ reading_order: 2
 # Self-contained operation
 
 Status: **Current — scoped behavior with platform evidence stated explicitly** as
-of 2026-11-12.
+of 2026-11-24.
 
 Core, CLI, daemon, and TUI paths can build, test, and run in offline/mock mode
 without a database, message broker, daemon service, API credential, or remote
@@ -65,7 +65,9 @@ and explicitly shuts down its runtime on success or error.
 `koteli_application::daemon::load_daemon_config`; which file applies to which
 process, and the option/file/default precedence, are documented in
 [Configuration](../architecture/configuration.md). Commands that talk to a
-running daemon take no daemon setting.
+running daemon take no daemon settings; they find it by discovery, or connect
+to the stored remote that `--daemon <name>` names
+([remote daemons](../agents/interaction-model.md#remote-daemons)).
 
 ## Local state
 
@@ -105,8 +107,16 @@ running daemon take no daemon setting.
   ([configuration](../architecture/configuration.md#kotelitoml)). These files
   hold conversation text and earlier contents of project files; do not share
   them.
-- `~/.koteli/auth/<tcp-port>.token` is the running daemon's client token, and
-  `~/.koteli/kotelid.log` the log of a daemon started with `--daemonize`.
+- `~/.koteli/auth/<tcp-port>.token` is the running daemon's per-start token,
+  `~/.koteli/auth/clients.json` the client tokens it accepts besides (hashes
+  only; [client tokens](../agents/interaction-model.md#client-tokens)), and
+  `~/.koteli/auth/remote-key.pem` the remote listener's TLS key and
+  certificate, made the first time `[remote] listen` is set
+  ([configuration](../architecture/configuration.md#kotelitoml)); all are
+  readable by the user only. `~/.koteli/kotelid.log` is the log of a daemon
+  started with `--daemonize`.
+- `~/.koteli/remotes.json` holds the remote daemons a client connects to with
+  `--daemon`, with their client tokens, readable by the user only.
 - a daemon may publish one user-wide endpoint record for discovery outside the
   project.
 
