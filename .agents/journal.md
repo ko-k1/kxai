@@ -528,3 +528,5 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-24 | task | I-047 S4: TLS listener with pinned certs; max_clients amended to tokens after live run; gate passes | used: plan-change, rules/architecture, rules/compatibility, rules/docs, rules/rust, verify-change | helped: - | misled: - | changed: -
 - 2026-11-24 | task | I-047 S5: TUI names the client on messages and settled prompts, seen live; gate passes | used: plan-change, rules/clients, rules/docs, rules/rust, verify-change | helped: - | misled: - | changed: -
 - 2026-11-24 | task | I-047 S6: seen live from a rootless netns client over TLS and ssh -L; I-047 closed | used: live-check-delegation, rules/docs, select-work | helped: live-check-delegation | misled: - | changed: -
+- 2026-11-24 | task | chore: propose I-048 consistency and polish after release scope Done | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-24 | task | I-048 S1: consistency audit (12 items), user picked N1-N5 M1 M2 J1 D1 D2 | used: plan-change, select-work | helped: - | misled: - | changed: -
