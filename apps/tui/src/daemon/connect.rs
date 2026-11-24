@@ -21,6 +21,25 @@ impl DaemonHandle {
         Self::finish_connect(client).await
     }
 
+    /// Connect to the remote daemon `name` the user stored with
+    /// `koteli-cli remote add`.
+    pub async fn connect_remote(name: String) -> Result<(Self, Vec<TaskSummary>), ClientError> {
+        let client = DaemonClient::connect_remote(&name).await?;
+        let (mut handle, tasks) = Self::finish_connect(client).await?;
+        handle.remote = true;
+        Ok((handle, tasks))
+    }
+
+    /// The root a turn names: `local_root` on this machine's daemon, the
+    /// daemon's project root (`.`) on a remote one.
+    pub fn turn_root(&self, local_root: &str) -> String {
+        if self.remote {
+            ".".to_owned()
+        } else {
+            local_root.to_owned()
+        }
+    }
+
     pub async fn connect_to(port: u16) -> Result<(Self, Vec<TaskSummary>), ClientError> {
         let client = DaemonClient::connect_endpoint(DaemonEndpoint::loopback(port)).await?;
         Self::finish_connect(client).await
@@ -86,6 +105,7 @@ impl DaemonHandle {
                 auto_compact_threshold: status.auto_compact_threshold.unwrap_or(80),
                 endpoint: Some(endpoint),
                 graph_snapshot,
+                remote: false,
             },
             tasks,
         ))
@@ -107,6 +127,7 @@ impl DaemonHandle {
             auto_compact_threshold: 80,
             endpoint: None,
             graph_snapshot: None,
+            remote: false,
         }
     }
 
@@ -173,6 +194,14 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
+
+    #[test]
+    fn a_remote_daemon_gets_its_project_root_as_the_turn_root() {
+        let mut handle = DaemonHandle::disconnected();
+        assert_eq!(handle.turn_root("/home/me/project"), "/home/me/project");
+        handle.remote = true;
+        assert_eq!(handle.turn_root("/home/me/project"), ".");
+    }
 
     /// The cursors each subscription asked for (`None` for the live tail).
     type Subscriptions = Arc<StdMutex<Vec<Option<u64>>>>;

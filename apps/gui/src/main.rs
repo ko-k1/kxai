@@ -19,6 +19,11 @@ struct Args {
     /// Show the event log / terminal output panel
     #[arg(short, long)]
     verbose: bool,
+
+    /// Connect to this remote daemon (see `koteli-cli remote`) instead of the
+    /// local one; `KOTELI_DAEMON` when absent
+    #[arg(long, value_name = "NAME")]
+    daemon: Option<String>,
 }
 
 #[cfg(windows)]
@@ -55,6 +60,10 @@ fn main() {
         .init();
 
     let verbose = args.verbose;
+    let remote = args
+        .daemon
+        .or_else(|| std::env::var("KOTELI_DAEMON").ok())
+        .filter(|name| !name.is_empty());
     let rt = tokio::runtime::Runtime::new().expect("failed to create tokio runtime");
     let _guard = rt.enter();
 
@@ -85,6 +94,7 @@ fn main() {
             |window, cx| {
                 cx.new(|cx| {
                     let mut app = App::new(verbose, window, cx);
+                    app.use_remote(remote.clone());
                     app.connect(cx);
                     app
                 })

@@ -8,6 +8,7 @@ pub mod conversation;
 pub mod dashboard;
 pub(crate) mod ids;
 pub mod init;
+pub mod remote;
 pub mod start;
 pub mod status;
 pub mod task;

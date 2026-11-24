@@ -359,7 +359,11 @@ pub(super) fn load_agent_launcher(
         .or_else(|| daemon.get_context_window());
     let system_prompt = agent_type.system_prompt().to_string();
     (
-        Arc::new(DaemonTurnLauncher::new(daemon_endpoint, profile_name, root)),
+        Arc::new(DaemonTurnLauncher::new(
+            daemon_endpoint,
+            profile_name,
+            daemon.turn_root(root),
+        )),
         model,
         system_prompt,
         context_window,

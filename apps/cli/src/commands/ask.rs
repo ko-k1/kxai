@@ -161,16 +161,15 @@ pub async fn handle_ask(command: AskCommand, output: OutputFormat) -> CliResult<
     if prompt.is_empty() {
         return Err(CliError::InvalidInput("the prompt is empty".into()));
     }
-    let root = command.root.unwrap_or_else(|| PathBuf::from("."));
-    let root = std::fs::canonicalize(&root).map_err(|error| {
-        CliError::InvalidInput(format!("invalid root {}: {error}", root.display()))
-    })?;
+    let root = crate::gateway::turn_root(command.root.as_deref())?;
 
-    let gateway = DaemonGateway::connect(&root).await?.into_chat();
+    let gateway = DaemonGateway::connect(std::path::Path::new(&root))
+        .await?
+        .into_chat();
     let request = AskRequest {
         conversation_id: new_conversation_id(),
         prompt,
-        root: root.to_string_lossy().into_owned(),
+        root,
         profile: command.profile,
         allow_destructive: command.yes,
         timeout: command.timeout.map(Duration::from_secs),

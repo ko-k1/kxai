@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **Connect to a daemon on another machine**: `koteli-cli remote add <name> <host:port> --token -`
+  stores a daemon with the client token `koteli-cli pair` printed on its machine (in
+  `~/.koteli/remotes.json`, mode 0600), and `--daemon <name>` (or `KOTELI_DAEMON=<name>`) on
+  `koteli-cli`, `koteli`, and `koteli-gui` connects to it instead of a local daemon. Until the daemon
+  serves TLS, reach it through a local forward such as `ssh -N -L 43137:127.0.0.1:42137 <host>`
+  and add `127.0.0.1:43137`; other addresses are refused. Against a remote, `ask` and
+  `chat --resume` take `--root` relative to its project, and plain `chat` (which runs in-process)
+  is refused. `koteli-cli remote list` and `remote remove` manage the stored daemons.
 - **Client tokens**: `koteli-cli pair --name <name> [--expires 30d]` issues a named token another
   machine can authenticate to your daemon with, printed once (at most 365 days; 30 by default).
   `koteli-cli clients` lists them and when each was last used, and `koteli-cli clients revoke

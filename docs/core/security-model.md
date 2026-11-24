@@ -1012,7 +1012,7 @@ host.
 
 ## Remote sessions (design)
 
-**Accepted by the user 2026-11-24 (I-047 S1: option C, `rcgen`, the surface as designed, loopback unchanged), recorded in [ADR-0016](../adr/0016-remote-daemon-clients.md). Per-client tokens are built (I-047 S2); the rest is not. Where Evidence describes the code, it describes it before S2.** A user
+**Accepted by the user 2026-11-24 (I-047 S1: option C, `rcgen`, the surface as designed, loopback unchanged), recorded in [ADR-0016](../adr/0016-remote-daemon-clients.md). Per-client tokens (I-047 S2) and clients naming a remote daemon over a loopback forward (S3) are built; the TLS listener and the label in clients are not. Where Evidence describes the code, it describes it before S2.** A user
 on another machine attaches a koteli client to their own daemon over a
 connection they opted into, which is encrypted and authenticated, works in
 its conversations as a local client does, and can list and revoke each

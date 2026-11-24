@@ -47,6 +47,15 @@ impl DaemonClient {
     }
 
     /// Connect with an explicit discovery policy.
+    /// Connect to the remote daemon `name` stored in the user's
+    /// `~/.koteli/remotes.json`, with its client token (ADR-0016).
+    pub async fn connect_remote(name: &str) -> Result<Self, ClientError> {
+        let endpoint = crate::remotes::Remotes::user()
+            .endpoint(name)
+            .map_err(|error| ClientError::DaemonNotFound(error.to_string()))?;
+        Self::connect_endpoint(endpoint).await
+    }
+
     pub async fn connect_with_discovery(
         start_dir: &Path,
         discovery: &DaemonDiscovery,

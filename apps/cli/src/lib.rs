@@ -20,6 +20,16 @@ pub struct Cli {
     #[arg(long, global = true, value_enum, default_value_t)]
     pub output: OutputFormat,
 
+    /// Connect to this remote daemon (see `koteli-cli remote`) instead of the local one
+    #[arg(
+        long,
+        global = true,
+        env = "KOTELI_DAEMON",
+        hide_env_values = true,
+        value_name = "NAME"
+    )]
+    pub daemon: Option<String>,
+
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -65,6 +75,9 @@ pub enum Command {
     /// List or revoke client tokens
     Clients(commands::clients::ClientsCommand),
 
+    /// Name remote daemons to connect to with `--daemon` (add, list, remove)
+    Remote(commands::remote::RemoteCommand),
+
     /// Show metrics
     Metrics,
 
@@ -74,6 +87,7 @@ pub enum Command {
 
 pub async fn run(cli: Cli) -> CliResult<()> {
     let output = cli.output;
+    gateway::select_remote(cli.daemon);
     match cli.command {
         Some(Command::Task(command)) => commands::task::handle_task(command, output).await,
         Some(Command::Agent(command)) => commands::agent::handle_agent(command, output).await,
@@ -96,6 +110,7 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         Some(Command::Audit(command)) => commands::audit::handle_audit(command, output).await,
         Some(Command::Pair(command)) => commands::clients::handle_pair(command, output).await,
         Some(Command::Clients(command)) => commands::clients::handle_clients(command, output).await,
+        Some(Command::Remote(command)) => commands::remote::handle_remote(command, output),
         Some(Command::Metrics) => commands::status::handle_metrics(output).await,
         Some(Command::Config(command)) => commands::config::handle_config(command, output).await,
         None => {
@@ -147,6 +162,7 @@ mod tests {
                 "audit",
                 "pair",
                 "clients",
+                "remote",
                 "metrics",
                 "config"
             ]

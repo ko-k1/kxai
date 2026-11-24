@@ -183,6 +183,8 @@ pub enum ConnectionStatus {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConnectionTarget {
     DiscoverFrom(PathBuf),
+    /// A remote daemon stored with `koteli-cli remote add` (ADR-0016).
+    Remote(String),
     Endpoint(DaemonEndpoint),
     EndpointFile(PathBuf),
 }

@@ -28,6 +28,10 @@ fn main() -> anyhow::Result<()> {
 
     theme::load_saved_theme();
     let mut app = App::new_disconnected();
+    app.use_remote(remote_daemon(
+        std::env::args().skip(1),
+        std::env::var("KOTELI_DAEMON").ok(),
+    ));
     app.retry_connect_default();
     let _tracing_guard = init_tracing(app.tui_log_dir());
 
@@ -38,6 +42,21 @@ fn main() -> anyhow::Result<()> {
         eprintln!("{notice}");
     }
     result
+}
+
+/// The remote daemon to connect to: `--daemon <name>` (or `--daemon=<name>`)
+/// first, then `KOTELI_DAEMON` (ADR-0016 Decision 3).
+fn remote_daemon(args: impl IntoIterator<Item = String>, env: Option<String>) -> Option<String> {
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg == "--daemon" {
+            return args.next();
+        }
+        if let Some(name) = arg.strip_prefix("--daemon=") {
+            return Some(name.to_owned());
+        }
+    }
+    env
 }
 
 fn init_tracing(
@@ -73,4 +92,30 @@ fn init_tracing(
 
 fn log_filter() -> EnvFilter {
     EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,koteli=debug"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::remote_daemon;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_daemon_option_wins_over_the_environment() {
+        assert_eq!(
+            remote_daemon(args(&["--daemon", "home"]), Some("env".into())),
+            Some("home".into())
+        );
+        assert_eq!(
+            remote_daemon(args(&["--daemon=home"]), None),
+            Some("home".into())
+        );
+        assert_eq!(
+            remote_daemon(args(&[]), Some("env".into())),
+            Some("env".into())
+        );
+        assert_eq!(remote_daemon(args(&[]), None), None);
+    }
 }

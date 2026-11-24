@@ -101,6 +101,13 @@ pub fn client_tokens() -> Option<PathBuf> {
     auth_dir().map(|dir| dir.join("clients.json"))
 }
 
+/// The remote daemons this user's clients can name with `--daemon`,
+/// `~/.koteli/remotes.json` (ADR-0016 Decision 3), or `None` without a home
+/// directory. It holds client tokens, so it is readable by the user only.
+pub fn remotes() -> Option<PathBuf> {
+    home().map(|dir| dir.join("remotes.json"))
+}
+
 /// The home and project config files, in increasing order of precedence.
 ///
 /// Callers read them in order and let each later file override the keys it
