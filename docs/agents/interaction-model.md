@@ -444,7 +444,13 @@ failures and backpressure.
   Quitting leaves a turn this TUI started in the daemon running and prints,
   once the terminal is restored, which turns keep running and that `Esc`
   twice in a reopened TUI stops them; an in-process turn is interrupted
-  instead. A reopened session follows a running turn live; when the daemon
+  instead. A tool prompt offers allow once, per session, on this directory,
+  a message for the agent, and deny. A worker's question (`ask_human`)
+  opens as a question instead (` A worker asks `): the question, then an
+  answer box; Enter sends the typed answer, and Enter alone or `Esc`
+  declines it. `Ctrl+Q` quits while any prompt is open, as quitting mid-turn
+  does: the prompt stays unanswered in the daemon, for another client or
+  the conversation's unattended wait. A reopened session follows a running turn live; when the daemon
   no longer streams it, the tab reads the stored conversation once
   (`conversation.get`), appends a turn that finished meanwhile to the local
   session, and offers `/retry` for one the daemon could not finish

@@ -33,7 +33,9 @@ pub(super) fn render_confirmation_pane(f: &mut Frame, chat: &ChatModel, area: Re
         return;
     };
 
-    let title = if pc.ask_mode {
+    let title = if pc.is_question() {
+        " A worker asks "
+    } else if pc.ask_mode {
         " Ask agent "
     } else {
         " Destructive command required "
@@ -119,10 +121,12 @@ fn wrapped_confirmation_text(text: String, style: Style, max_width: usize) -> Ve
 }
 
 fn confirmation_help_line(pc: &PendingConfirmation, max_width: usize) -> Line<'static> {
-    let help = if pc.ask_mode {
-        "Enter to send · Esc back"
+    let help = if pc.is_question() {
+        "Enter to answer · Enter alone or Esc declines · Ctrl+Q quit"
+    } else if pc.ask_mode {
+        "Enter to send · Esc back · Ctrl+Q quit"
     } else {
-        "hjkl/Tab · Enter confirm · Esc deny"
+        "hjkl/Tab · Enter confirm · Esc deny · Ctrl+Q quit"
     };
     clip_line(
         Line::from(Span::styled(help, Style::default().fg(theme().muted))),
@@ -181,6 +185,10 @@ fn confirmation_lines(
     }
 
     let max_width = max_width.max(1);
+
+    if pc.is_question() {
+        return question_lines(pc, max_width, max_lines);
+    }
 
     if pc.ask_mode {
         let text = if pc.ask_text.is_empty() {
@@ -281,6 +289,49 @@ fn confirmation_lines(
     lines
 }
 
+/// A worker's question: the question first, then the answer being typed,
+/// then the keys; the question is clipped before the answer or the keys.
+fn question_lines(
+    pc: &PendingConfirmation,
+    max_width: usize,
+    max_lines: usize,
+) -> Vec<Line<'static>> {
+    let answer = if pc.ask_text.is_empty() {
+        Span::styled("Type your answer", Style::default().fg(theme().muted))
+    } else {
+        Span::styled(pc.ask_text.clone(), Style::default().fg(theme().text))
+    };
+    let answer_line = clip_line(
+        Line::from(vec![
+            Span::styled(
+                "Answer: ",
+                Style::default()
+                    .fg(theme().warn)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            answer,
+        ]),
+        max_width,
+    );
+    let controls = match max_lines {
+        1 => vec![answer_line],
+        _ => vec![answer_line, confirmation_help_line(pc, max_width)],
+    };
+    let mut lines = truncate_lines(
+        wrapped_confirmation_text(
+            pc.details.clone(),
+            Style::default()
+                .fg(theme().text)
+                .add_modifier(Modifier::BOLD),
+            max_width,
+        ),
+        max_lines.saturating_sub(controls.len()),
+        max_width,
+    );
+    lines.extend(controls);
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,6 +375,35 @@ mod tests {
         assert!(lines.iter().all(|line| line.width() <= 32));
         assert!(text.contains("Allow once"));
         assert!(text.contains("Enter confirm"));
+    }
+
+    /// A worker's question shows the question and an answer box, not the
+    /// tool buttons, and keeps the keys visible.
+    #[test]
+    fn a_question_shows_the_question_and_an_answer_box() {
+        let mut pc = pending_confirmation_for_test("Which marker text should I append?", true);
+        pc.name = "ask_human".into();
+
+        let text = lines_text(&confirmation_lines(&pc, 80, 7)).join("\n");
+        assert!(
+            text.contains("Which marker text should I append?"),
+            "{text}"
+        );
+        assert!(text.contains("Answer: Type your answer"), "{text}");
+        assert!(text.contains("Ctrl+Q quit"), "{text}");
+        assert!(
+            !text.contains("Allow once") && !text.contains("Tool:"),
+            "{text}"
+        );
+
+        pc.ask_text = "the word koteli".into();
+        let tight = confirmation_lines(&pc, 30, 3);
+        let tight_text = lines_text(&tight).join("\n");
+        assert!(tight.len() <= 3 && tight.iter().all(|line| line.width() <= 30));
+        assert!(
+            tight_text.contains("Answer: the word koteli"),
+            "{tight_text}"
+        );
     }
 
     #[test]

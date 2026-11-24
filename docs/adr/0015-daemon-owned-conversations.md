@@ -20,7 +20,8 @@ and `conversation list`; S4d: the GUI lists, opens, and follows conversations;
 S5: the typed `Prompt`, answered in text by the GUI and `koteli-cli`; S6: seen
 live, a TUI quitting mid-turn and `koteli-cli` answering a worker's question;
 I-046 S1: the TUI lists the daemon's conversations; S2: every client shows
-and switches the unattended mode). Accepted by the user
+and switches the unattended mode; S3: the TUI shows a worker's question and
+quits while a prompt is open). Accepted by the user
 ([decisions](#decisions-accepted-2026-11-20)); I-045 S3 to S6 build the rest.
 It supersedes the client-held transcript of
 [ADR-0005](0005-daemon-owned-agent-loop.md) (Consequence "clients must send
