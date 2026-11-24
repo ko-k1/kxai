@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Added
+- **The TUI asks a worker's question as a question**: a delegated worker's question now opens as
+  `A worker asks` with an answer box instead of the tool-approval buttons; Enter sends what you
+  typed, and Enter alone or Esc declines. `Ctrl+Q` quits while any prompt is open, leaving the turn
+  running and the prompt waiting in the daemon for another client.
 - **Unattended mode in every client**: `/unattended [wait|automate]` in the TUI and the GUI shows
   a conversation's unattended mode or sets it from its next turn (`/status` and the GUI composer's
   hint show it too), and `koteli-cli ask --unattended wait|automate` sets it for the turn it starts.

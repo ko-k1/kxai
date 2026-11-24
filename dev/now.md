@@ -41,7 +41,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | A TUI lists the daemon's conversations, one `koteli-cli` started included, marked `awaiting you` while a prompt waits, and opens one it never had (loaded from the daemon, a running turn followed), seen in a pty; tests seen failing first; gate passes. | T-206 | done |
 | S2 | A conversation's unattended mode is shown and switched for its next turn in the TUI and the GUI, and `koteli-cli ask --unattended automate` runs a turn whose prompts are answered by policy; gate passes. | T-207 | done |
-| S3 | The TUI shows a worker's question as a question with a text box, and quitting while any prompt is open detaches with the usual notice, seen in a pty; gate passes. | to create | pending |
+| S3 | The TUI shows a worker's question as a question with a text box, and quitting while any prompt is open detaches with the usual notice, seen in a pty; gate passes. | T-208 | done |
 | S4 | An automated merge-gate or worker-question answer is published as `PromptResolved` by `automation`, and a client attaching later sees it; gate passes. | to create | pending |
 | S5 | Live: `koteli-cli ask --unattended wait` leaves a worker question waiting; a TUI lists the conversation as awaiting, opens it, answers in text, and the task merges; recorded in the owning page. | to create | pending |
 

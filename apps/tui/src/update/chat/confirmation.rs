@@ -2,22 +2,50 @@ use koteli_core::chat::ConfirmationAction;
 
 use crate::model::chat::ChatModel;
 
+/// Answer the open prompt from `key`; returns `true` to quit the app.
 pub(super) fn handle_confirmation_key(
     chat: &mut ChatModel,
     key: &crossterm::event::KeyEvent,
 ) -> bool {
-    use crossterm::event::KeyCode;
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    // WHY a quit key here: every other key answers the prompt, so without
+    // one the TUI could not be left while a prompt waits. The prompt stays
+    // unanswered: its answer channel drops, which sends nothing, and the
+    // daemon keeps it for another client or the unattended wait (ADR-0015).
+    if matches!(key.code, KeyCode::Char('q') | KeyCode::Char('Q'))
+        && key.modifiers.contains(KeyModifiers::CONTROL)
+    {
+        return true;
+    }
 
     let in_ask_mode = chat
         .pending_confirmation
         .as_ref()
         .is_some_and(|pc| pc.ask_mode);
+    let question = chat
+        .pending_confirmation
+        .as_ref()
+        .is_some_and(|pc| pc.is_question());
 
     if in_ask_mode {
         let pc = chat.pending_confirmation.as_mut().unwrap();
         match key.code {
+            // A question has no buttons to go back to: Esc declines it.
+            KeyCode::Esc if question => {
+                let pc = chat.pending_confirmation.take().unwrap();
+                let _ = pc.response_tx.send(ConfirmationAction::Deny);
+                false
+            }
             KeyCode::Esc => {
                 pc.ask_mode = false;
+                false
+            }
+            // WHY a blank answer declines: as `koteli-cli` does, so an
+            // accidental Enter never sends the worker an empty answer.
+            KeyCode::Enter if question && pc.ask_text.trim().is_empty() => {
+                let pc = chat.pending_confirmation.take().unwrap();
+                let _ = pc.response_tx.send(ConfirmationAction::Deny);
                 false
             }
             KeyCode::Enter => {
@@ -147,6 +175,96 @@ mod tests {
             4
         );
 
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn press(app: &mut crate::app::App, code: crossterm::event::KeyCode) -> bool {
+        use crossterm::event::{KeyEvent, KeyModifiers};
+        handle_confirmation_key(
+            app.chat_model_mut().unwrap(),
+            &KeyEvent::new(code, KeyModifiers::NONE),
+        )
+    }
+
+    fn ask_human(app: &mut crate::app::App) {
+        let pc = app
+            .chat_model_mut()
+            .unwrap()
+            .pending_confirmation
+            .as_mut()
+            .unwrap();
+        pc.name = "ask_human".into();
+        pc.ask_mode = true;
+    }
+
+    /// A worker's question takes typed text as its answer; Enter alone and
+    /// Esc decline it.
+    #[test]
+    fn a_question_is_answered_in_text_or_declined() {
+        use crossterm::event::KeyCode;
+        let root = test_root("confirm-question");
+
+        let mut app = test_app(&root);
+        let mut answer = pending_confirmation_for_test(&mut app);
+        ask_human(&mut app);
+        for ch in "seconds".chars() {
+            assert!(!press(&mut app, KeyCode::Char(ch)));
+        }
+        assert!(!press(&mut app, KeyCode::Enter));
+        assert!(matches!(
+            answer.try_recv(),
+            Ok(ConfirmationAction::AskAgent(text)) if text == "seconds"
+        ));
+
+        for decline in [KeyCode::Enter, KeyCode::Esc] {
+            let mut answer = pending_confirmation_for_test(&mut app);
+            ask_human(&mut app);
+            assert!(!press(&mut app, decline));
+            assert!(
+                matches!(answer.try_recv(), Ok(ConfirmationAction::Deny)),
+                "{decline:?} declines"
+            );
+            assert!(app.chat_model().unwrap().pending_confirmation.is_none());
+        }
+
+        // A tool's ask box still goes back to its buttons on Esc.
+        let mut answer = pending_confirmation_for_test(&mut app);
+        app.chat_model_mut()
+            .unwrap()
+            .pending_confirmation
+            .as_mut()
+            .unwrap()
+            .ask_mode = true;
+        assert!(!press(&mut app, KeyCode::Esc));
+        assert!(answer.try_recv().is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Ctrl+Q quits while any prompt is open and leaves it unanswered.
+    #[test]
+    fn ctrl_q_quits_from_an_open_prompt_without_answering() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let root = test_root("confirm-quit");
+        let mut app = test_app(&root);
+        for question in [false, true] {
+            let mut answer = pending_confirmation_for_test(&mut app);
+            if question {
+                ask_human(&mut app);
+            }
+
+            let quit = handle_confirmation_key(
+                app.chat_model_mut().unwrap(),
+                &KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL),
+            );
+
+            assert!(quit, "question: {question}");
+            assert!(matches!(
+                answer.try_recv(),
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+            ));
+            // A plain q is typed, not a quit.
+            assert!(!press(&mut app, KeyCode::Char('q')));
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 }

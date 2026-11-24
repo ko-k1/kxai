@@ -28,6 +28,11 @@ None.
 
 ### I-046 Finish ADR-0015 in every client (in progress)
 
+#### T-208: I-046 S3 — the TUI asks a worker's question as a question and quits while a prompt is open
+- **Status**: ✅ done | **Priority**: medium | **Area**: tui, docs
+- **Desc**: a worker's question (`ask_human`) opens as `A worker asks` with an answer box instead of the tool buttons; Enter sends the typed answer, Enter alone or Esc declines. `Ctrl+Q` quits while any prompt is open, leaving it unanswered in the daemon (its answer channel drops, which sends nothing).
+- **Acceptance passed** (2026-11-24): tests seen failing against deliberate breaks (a question opening on the buttons, the view drawing the tool pane, Esc going back instead of declining, a blank Enter sending an empty answer, `Ctrl+Q` not quitting): the question opening in its answer box, the answer sent or declined, a tool's ask box still going back on Esc, `Ctrl+Q` quitting from a tool prompt and a question without answering (a plain `q` typed), the question pane's lines. Live in a pty against a real `kotelid` and the stub: a TUI delegation's question opened as `A worker asks` / `Which marker text should I append?` / `Answer: Type your answer`, the typed answer reached the worker (`The human answered: use the word koteli`) and the task merged; a second run pressed `Ctrl+Q` with the question open, the TUI exited 0 with `A turn keeps running in kotelid`, and `conversation list` still showed it `awaiting you: ask_human`. Docs, `CHANGELOG.md`; gate passes.
+
 #### T-207: I-046 S2 — unattended mode shown and switched in every client
 - **Status**: ✅ done | **Priority**: medium | **Area**: protocol, application, tui, gui, cli, docs
 - **Desc**: `/unattended [wait|automate]` in the TUI and the GUI shows the conversation's mode or sets it, sent once with the next turn; `koteli-cli ask --unattended wait|automate` sets it for its turn (`wait` leaves a prompt it would deny for another client); `conversation list` shows a chosen mode. `chat_agent.start` gained an optional `unattended` so a client's first, importing turn can set it (additive; an older daemon ignores it).

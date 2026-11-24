@@ -29,6 +29,17 @@ pub struct PendingConfirmation {
     pub ask_mode: bool,
 }
 
+impl PendingConfirmation {
+    /// A worker's question, answered in text rather than allowed or denied.
+    ///
+    /// WHY by name: the client bridge names every typed `WorkerQuestion`
+    /// prompt `ask_human` (`chat_agent_event_to_core`), and an older daemon's
+    /// `ConfirmRequest` uses the same name.
+    pub fn is_question(&self) -> bool {
+        self.name == koteli_core::human_question::ASK_HUMAN_TOOL
+    }
+}
+
 /// How long a remote session observation stays detached after the user
 /// interrupts it, so the TUI does not immediately re-reattach to the same
 /// (still-live or freshly-cancelled) session and re-emit the
@@ -856,7 +867,7 @@ impl ChatModel {
                     details,
                     response,
                 } => {
-                    self.pending_confirmation = Some(PendingConfirmation {
+                    let mut prompt = PendingConfirmation {
                         id,
                         details,
                         name,
@@ -864,7 +875,11 @@ impl ChatModel {
                         selection: 0,
                         ask_text: String::new(),
                         ask_mode: false,
-                    });
+                    };
+                    // WHY straight to the text box: a question wants an
+                    // answer, not an allow (ADR-0015 Decision 6).
+                    prompt.ask_mode = prompt.is_question();
+                    self.pending_confirmation = Some(prompt);
                 }
                 // Settled above: the notice and the closed prompt are all it does.
                 ChatEvent::PromptResolved { .. } => {}
@@ -1133,6 +1148,30 @@ mod tests {
             log: Vec::new(),
             tool_durations_ms: Default::default(),
         });
+    }
+
+    /// A worker's question opens in its answer box; a tool's prompt opens
+    /// on its buttons.
+    #[test]
+    fn a_workers_question_opens_ready_for_a_text_answer() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        chat.event_rx = rx;
+        for (name, question) in [("ask_human", true), ("write_file", false)] {
+            let (response, _answer) = tokio::sync::oneshot::channel();
+            tx.try_send(ChatEvent::ConfirmRequest {
+                id: format!("{name}-1"),
+                name: name.into(),
+                details: "Which marker?".into(),
+                response,
+            })
+            .unwrap();
+            chat.poll_events();
+
+            let prompt = chat.pending_confirmation.take().unwrap();
+            assert_eq!(prompt.is_question(), question, "{name}");
+            assert_eq!(prompt.ask_mode, question, "{name}");
+        }
     }
 
     #[test]

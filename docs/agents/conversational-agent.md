@@ -137,10 +137,16 @@ delegation to `Merged`, its worker's question answered by policy; a TUI set
 `automate` on a conversation's first turn and `wait` on its second
 (`conversation.send`), and the record kept each.
 
+The TUI shows a worker's question as a question with an answer box, and
+`Ctrl+Q` quits while a prompt is open, leaving it unanswered in the daemon
+(I-046 S3, [TUI](interaction-model.md#tui-koteli)). Seen live in a pty: a
+worker's question opened as `A worker asks` with `Answer:`, the typed
+answer reached the worker and the task merged; in a second run `Ctrl+Q`
+quit with the usual notice and `conversation list` still showed the
+conversation `awaiting you: ask_human`.
+
 Future, accepted in ADR-0015: an automated merge-gate or worker-question
-answer published as `PromptResolved` (only automated tool answers are); the
-TUI showing a worker's question as a question and quitting while a prompt is
-open.
+answer published as `PromptResolved` (only automated tool answers are).
 
 ## Choosing the model and thinking level
 
