@@ -46,6 +46,14 @@ pub enum TaskAction {
         #[arg(long)]
         fresh: bool,
     },
+    /// Answer the merge approval a task waits on with no chat turn to ask
+    /// (a task resumed after a restart): allow the merge, or refuse it.
+    Approve {
+        task_id: String,
+        /// Refuse the merge instead of allowing it.
+        #[arg(long)]
+        deny: bool,
+    },
 }
 
 pub async fn handle_task(command: TaskCommand, output: OutputFormat) -> CliResult<()> {
@@ -80,6 +88,15 @@ pub async fn handle_task(command: TaskCommand, output: OutputFormat) -> CliResul
             print!(
                 "{}",
                 query::cancel_task(&mut gateway, &task_id, output).await?
+            );
+            Ok(())
+        }
+        TaskAction::Approve { task_id, deny } => {
+            let task_id = parse_task_id(&task_id)?;
+            let mut gateway = DaemonGateway::connect_current_dir().await?;
+            print!(
+                "{}",
+                query::approve_task(&mut gateway, &task_id, deny, output).await?
             );
             Ok(())
         }

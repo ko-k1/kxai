@@ -75,6 +75,13 @@ impl TaskGateway for LocalGateway {
             })
             .map_err(map_application_error)
     }
+
+    async fn approve_task(&mut self, task_id: &TaskId, deny: bool) -> CliResult<bool> {
+        self.application
+            .chat()
+            .answer_task_approval(*task_id, deny)
+            .map_err(map_application_error)
+    }
 }
 
 #[async_trait]
