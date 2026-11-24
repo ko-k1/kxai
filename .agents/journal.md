@@ -520,3 +520,10 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-24 | review | approve change P40, applied by hand | used: - | helped: - | misled: - | changed: P40, rules/rust
 - 2026-11-24 | review | approve change P43, applied by hand | used: - | helped: - | misled: - | changed: P43, live-check-delegation
 - 2026-11-24 | task | chore: apply approved P39 P40 P43 and close I-046 on its exit criteria | used: improve-agents, rules/docs, select-work | helped: - | misled: live-check-delegation | changed: P44
+- 2026-11-24 | review | approve change P44, applied by hand | used: - | helped: - | misled: - | changed: P44, live-check-delegation
+- 2026-11-24 | task | chore: propose I-047 secure remote sessions after release scope reached Done | used: rules/docs, select-work | helped: - | misled: - | changed: -
+- 2026-11-24 | task | I-047 S1: remote sessions design accepted as ADR-0016; queue S2-S6 | used: plan-change, rules/docs, select-work | helped: - | misled: - | changed: -
+- 2026-11-24 | task | I-047 S2: client tokens (pair, clients, client_token.*), seen live; gate passes | used: plan-change, rules/architecture, rules/compatibility, rules/docs, rules/rust, select-work, verify-change | helped: - | misled: - | changed: -
+- 2026-11-24 | task | I-047 S3: remotes and --daemon in every client, seen live through a forward; gate passes | used: plan-change, rules/clients, rules/compatibility, rules/docs, rules/rust, verify-change | helped: - | misled: - | changed: -
+- 2026-11-24 | task | I-047 S4: TLS listener with pinned certs; max_clients amended to tokens after live run; gate passes | used: plan-change, rules/architecture, rules/compatibility, rules/docs, rules/rust, verify-change | helped: - | misled: - | changed: -
+- 2026-11-24 | task | I-047 S5: TUI names the client on messages and settled prompts, seen live; gate passes | used: plan-change, rules/clients, rules/docs, rules/rust, verify-change | helped: - | misled: - | changed: -
