@@ -271,13 +271,34 @@ mod tests {
         assert!(super::removed_method_guidance("list_tasks").is_none());
     }
 
-    /// The workspace version while human task creation was removed, before
-    /// any release shipped the removal.
-    const REMOVED_AFTER: &str = "0.1.0";
+    /// The release line (`major.minor`) while human task creation was removed,
+    /// before any release shipped the removal.
+    const REMOVED_AFTER: &str = "0.1";
 
-    /// The release that ships the removal and its guidance: set to the new
-    /// version when that release is cut, as this file's test then says.
+    /// The release line that ships the removal and its guidance: set when the
+    /// first release of that line is cut, as this file's test then says.
+    ///
+    /// WHY a line, not a version: a pre-release and its final release are one
+    /// migration release to a user, so the guidance lasts through `0.2.0-rc.1`
+    /// and `0.2.0` and goes at `0.3.0` (decided by the user, I-050 S1).
     const MIGRATION_RELEASE: Option<&str> = None;
+
+    /// `major.minor` of a version: `0.2.0-rc.1` and `0.2.0` are both `0.2`.
+    fn release_line(version: &str) -> &str {
+        let mut dots = version.match_indices('.');
+        match (dots.next(), dots.next()) {
+            (Some(_), Some((second, _))) => &version[..second],
+            _ => version,
+        }
+    }
+
+    #[test]
+    fn a_pre_release_and_its_release_share_a_line() {
+        assert_eq!(release_line("0.2.0-rc.1"), "0.2");
+        assert_eq!(release_line("0.2.0"), "0.2");
+        assert_eq!(release_line("1.10.3"), "1.10");
+        assert_eq!(release_line("0"), "0");
+    }
 
     /// WHY a test: the guidance must last exactly one migration release
     /// (`.agents/rules/compatibility.md`), and the next version number is not
@@ -288,15 +309,15 @@ mod tests {
     /// migration release, so the removal message lists them too.
     #[test]
     fn removed_path_guidance_lasts_one_migration_release() {
-        let version = env!("CARGO_PKG_VERSION");
+        let line = release_line(env!("CARGO_PKG_VERSION"));
         match MIGRATION_RELEASE {
             None => assert_eq!(
-                version, REMOVED_AFTER,
-                "this release ships the removal of human task creation: set MIGRATION_RELEASE \
-                 in crates/protocol/src/method.rs to {version:?}"
+                line, REMOVED_AFTER,
+                "this release line ships the removal of human task creation: set \
+                 MIGRATION_RELEASE in crates/protocol/src/method.rs to Some({line:?})"
             ),
             Some(release) => assert_eq!(
-                version, release,
+                line, release,
                 "the migration release {release} is out: remove the guidance for removed task \
                  creation (`removed_method_guidance` and `TASKS_COME_FROM_AGENTS` here, \
                  `task_creation_removed` in apps/kotelid/src/http.rs, the removed-method \

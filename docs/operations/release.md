@@ -51,10 +51,13 @@ The official release is ready when:
 
 - Every crate inherits one version from `[workspace.package]` in the root
   `Cargo.toml` (currently `0.1.0`). Bump it there, never per crate.
-- `CHANGELOG.md` collects changes under `## [Unreleased]` with `Added`,
-  `Changed`, `Fixed`, and `Security` sections. Add an entry in the same
-  change that alters behaviour; at release time rename `[Unreleased]` to the
-  version and date.
+- `CHANGELOG.md` collects changes under `## [Unreleased]`: an optional short
+  highlights list, then one section per kind, each once and in this order:
+  `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`. Add an
+  entry in the same change that alters behaviour, at the top of its kind's
+  existing section, never as a new heading (repeated headings piled up until
+  I-050 regrouped them); at release time rename `[Unreleased]` to the version
+  and date.
 - No git tags exist yet; the first tagged release will be the first `v*` tag.
 
 ## Building release binaries
