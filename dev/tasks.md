@@ -26,7 +26,7 @@ None.
 
 ## Completed
 
-### I-046 Finish ADR-0015 in every client (in progress)
+### I-046 Finish ADR-0015 in every client (closed 2026-11-24)
 
 #### T-210: I-046 S5 — live: a TUI answers a conversation `koteli-cli` left waiting
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs

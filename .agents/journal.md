@@ -516,3 +516,7 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-24 | task | feat(tui): a worker question opens as a question, and Ctrl+Q quits while a prompt is open (I-046 S3, T-208) | used: live-check-delegation, plan-change, rules/clients, rules/docs, select-work, verify-change | helped: live-check-delegation | misled: - | changed: -
 - 2026-11-24 | task | feat(application): automated gate and question answers are published as PromptResolved (I-046 S4, T-209) | used: live-check-delegation, plan-change, rules/docs, rules/rust, select-work, verify-change | helped: live-check-delegation | misled: - | changed: -
 - 2026-11-24 | task | docs: I-046 S5 seen live, a TUI answers a conversation koteli-cli left waiting (T-210) | used: live-check-delegation, rules/docs, select-work, update-docs, verify-change | helped: live-check-delegation | misled: - | changed: -
+- 2026-11-24 | review | approve change P39, applied by hand | used: - | helped: - | misled: - | changed: P39, debug-issue
+- 2026-11-24 | review | approve change P40, applied by hand | used: - | helped: - | misled: - | changed: P40, rules/rust
+- 2026-11-24 | review | approve change P43, applied by hand | used: - | helped: - | misled: - | changed: P43, live-check-delegation
+- 2026-11-24 | task | chore: apply approved P39 P40 P43 and close I-046 on its exit criteria | used: improve-agents, rules/docs, select-work | helped: - | misled: live-check-delegation | changed: P44
