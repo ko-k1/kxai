@@ -28,6 +28,11 @@ None.
 
 ### I-046 Finish ADR-0015 in every client (in progress)
 
+#### T-209: I-046 S4 — automated merge-gate and worker-question answers published as `PromptResolved`
+- **Status**: ✅ done | **Priority**: medium | **Area**: application, docs
+- **Desc**: in `automate`, `ChatApprovals` now announces what it decided on the turn's stream: the merge gate as `allow_once` or `deny` (`automate_merge`), a worker's question as `ask_agent` with the fixed reply, both `by: automation`, through the delegation's `ProgressSink` (bounded wait, never holding the merge or the worker). No prompt is shown, as before.
+- **Acceptance passed** (2026-11-24): the automate test now asserts the two announcements (names, ids, answers, `automation`) for both `automate_merge` values and that nobody is asked; it failed with the announcement removed. Live against a real `kotelid` and the stub: `koteli-cli ask --unattended automate "TARGETS: src/auth/session.rs"` ran, the gate refused (the default `refuse`), and a client attaching late to the finished turn with `prompt_resolved` replayed `run_coding_task` `allow_once`, `ask_human` `ask_agent` (the reply the worker logged), and `merge_unverified` `deny`, all `by_client: "automation"`. Docs, `CHANGELOG.md`; gate passes.
+
 #### T-208: I-046 S3 — the TUI asks a worker's question as a question and quits while a prompt is open
 - **Status**: ✅ done | **Priority**: medium | **Area**: tui, docs
 - **Desc**: a worker's question (`ask_human`) opens as `A worker asks` with an answer box instead of the tool buttons; Enter sends the typed answer, Enter alone or Esc declines. `Ctrl+Q` quits while any prompt is open, leaving it unanswered in the daemon (its answer channel drops, which sends nothing).

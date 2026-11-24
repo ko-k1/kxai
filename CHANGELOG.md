@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Added
+- **Automated gate and question answers are announced**: in `automate` mode, the merge gate's
+  decision and the reply a worker's question got are now published as `PromptResolved` by
+  `automation`, as automated tool answers already were, so a client attaching later sees what was
+  decided for it.
 - **The TUI asks a worker's question as a question**: a delegated worker's question now opens as
   `A worker asks` with an answer box instead of the tool-approval buttons; Enter sends what you
   typed, and Enter alone or Esc declines. `Ctrl+Q` quits while any prompt is open, leaving the turn

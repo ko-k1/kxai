@@ -86,8 +86,11 @@ transcript keeps the call and its result.
 Several clients share one conversation's stream (I-045 S4b): every agent turn
 opens with `UserMessage`, naming the connection that sent it (`client-<n>`;
 `in-process` for the CLI's local gateway), and an answered, expired, or
-automated tool prompt is published as `PromptResolved`, the first answer
-winning. Both reach only attachments that ask for them in
+automated prompt is published as `PromptResolved`, the first answer
+winning. In `automate` the merge gate and a worker's question are never
+shown, but their answers are still published, `by_client: "automation"`:
+the gate's as `allow_once` or `deny` (`automate_merge`), a question's as
+`ask_agent` with the reply the worker got (I-046 S4). Both reach only attachments that ask for them in
 `chat_session.attach`'s `events`. The TUI asks for `prompt_resolved`;
 `koteli-cli chat --resume <id>` asks for both and shows another client's turns
 and answers (I-045 S4c, [CLI](interaction-model.md#cli-koteli-cli)); the GUI
@@ -145,8 +148,11 @@ answer reached the worker and the task merged; in a second run `Ctrl+Q`
 quit with the usual notice and `conversation list` still showed the
 conversation `awaiting you: ask_human`.
 
-Future, accepted in ADR-0015: an automated merge-gate or worker-question
-answer published as `PromptResolved` (only automated tool answers are).
+Seen live (I-046 S4): `koteli-cli ask --unattended automate` delegated a
+high-risk target, and a client attaching to the finished turn with
+`prompt_resolved` replayed three answers by `automation`: `run_coding_task`
+allowed, the worker's `ask_human` answered, and `merge_unverified` denied
+(the default `automate_merge = "refuse"`, so the change was discarded).
 
 ## Choosing the model and thinking level
 
