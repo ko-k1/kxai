@@ -1933,6 +1933,96 @@ the stub always asks, and the answer came back within milliseconds, so the
 300 s limit and its expiry were not reached live (the offline tests cover
 them). Whether real models ask well is one of the [unknowns](#unknowns-5).
 
+## Ordered plan steps (design)
+
+**Accepted by the user 2026-11-25 (I-051 S4), with the four decisions below; not built yet.** A
+split task's steps can wait for each other: a file that defines what other
+targets use changes first, and the files that use it change after, in
+smaller steps, still landing in one commit. Today every coupled group is
+one step and all steps run at once ([execution runtime](execution-runtime.md#delivery-slices), S6).
+
+### Evidence
+
+- **Coupled targets are merged, not ordered.** `task_policy::target_groups`
+  joins every pair of targets with a call edge into one group (union-find,
+  `crates/core/src/task_policy.rs:295`), and `execution_plan::compile`
+  makes each group one step that "run[s] in parallel"
+  (`crates/core/src/execution_plan.rs:18`). The edge's direction
+  (`CallEdge { caller, callee }`) is known and thrown away.
+- **The recorded runs had no long chains.** Two real-model runs (I-026,
+  I-028; [recorded runs](#recorded-run-2026-11-17-task-set-2)) split 16
+  plans into at most 2 steps, each with one coupled step of up to 6 targets,
+  and re-planned none. Every attempt failed first on the provider or the
+  agent, so the runs cannot say whether smaller steps would succeed more
+  often (UNVERIFIED). The user chose on 2026-11-25 to design ordering anyway
+  (I-051 S4).
+- **Tasks already wait for each other.** `Task::dependencies` and the
+  scheduler's DAG hold a task until its dependencies merge
+  (`crates/core/src/scheduler.rs`), and cancel dependents of one that fails;
+  a coordinator's steps are child tasks
+  (`crates/agents/src/coordinator.rs`) submitted with no dependencies.
+- **A later step cannot see an earlier step's change.** Steps stage their
+  accepted change into the coordinator (one commit per split task); a step's
+  worker reads the project, and its validation runs against the project, not
+  against what earlier steps staged ([one commit per split
+  task](#one-commit-per-split-task-design)).
+
+### Options
+
+| Option | What changes | Cost |
+|---|---|---|
+| A. Order coupled groups by reference direction | A coupled group splits into layers by its call edges: callees (the files that define) first, each caller in a later layer. Each layer's targets are steps that depend on every earlier layer's steps; a step starts from the earlier steps' staged changes and is validated on that tree. One commit as now. | Runtime: child tasks with dependencies, staging that seeds a dependent step; the plan shows the order (an optional wire field). Longer wall time: layers run one after another. |
+| B. Keep one step, order inside the worker | The coupled step's brief lists its targets in reference order ("change `lexer.rs` before `parser.rs`"). | Prompt only; no runtime change; no smaller steps, so no gain in focus or budget per step. |
+| C. Keep as is | Nothing. | The evidence's default; leaves the Design row open. |
+
+### Recommended shape (option A)
+
+1. **Layers from the call edges.** Within a coupled group, a target whose
+   callees in the group are all in earlier layers goes in the next layer
+   (Kahn's order over `callee -> caller`). Targets in a cycle stay together
+   as one step in the layer where the cycle becomes ready. A group with one
+   layer is one step, as today, so an uncoupled plan does not change.
+2. **Steps wait for earlier layers.** Each step of layer *n* is a child task
+   whose `dependencies` are every step of layers before *n*; the scheduler
+   already holds it and cancels it when one fails, and a re-plan supersedes
+   dependents with the rest.
+3. **A dependent step builds on what came before.** Its worker's overlay is
+   seeded with the staged changes of the steps it depends on, and its
+   validation runs on the project plus those changes, so it compiles against
+   the definitions it uses. Nothing reaches the project until the
+   coordinator's one commit, as today.
+4. **Budgets and time.** Tokens split by target count as now; a chain's
+   layers share the task's time budget in order, and a step whose
+   dependencies took the time left fails by the existing budget checks.
+5. **Visible.** `TaskPlan` gains an optional `after` per step (the indices
+   of the steps it waits for), shown by `task status` (`step 2 after 1`);
+   absent when no step waits, so older clients read the plan as before.
+
+### Constraints
+
+- One commit per split task stays: a failed layer lands nothing.
+- Deterministic: the order comes from the code graph's call edges, never a
+  model (ADR-0013).
+- No cycle is ever split: mutually calling targets change in one worker.
+- A plan's step count stays within the coordinator's limits; layering adds
+  steps only inside a group that already was one step.
+
+### Unknowns
+
+- Whether smaller, ordered steps succeed more often than one coupled step
+  (no recorded success to compare; UNVERIFIED until a benchmark run).
+- How often coupled groups are acyclic in real tasks; the recorded plans'
+  coupled steps were not inspected for direction.
+
+### Decisions (accepted 2026-11-25)
+
+1. Build option A.
+2. Order by `callee` before `caller`; keep cycles as one step.
+3. Seed a dependent step's overlay and validation with the staged changes
+   of the steps it waits for.
+4. Add the optional `after` field to `TaskPlan` (wire; older clients ignore
+   it, older daemons never send it).
+
 ## Open questions
 
 - The root of a delegated task's subtree: the session's chat agent for the

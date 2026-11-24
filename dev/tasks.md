@@ -28,6 +28,11 @@ None.
 
 ### I-051 Runtime robustness
 
+#### T-235: I-051 S4 — design ordered plan steps
+- **Status**: ✅ done | **Priority**: medium | **Area**: orchestration (design)
+- **Desc**: [ordered plan steps (design)](../docs/core/adaptive-orchestration.md#ordered-plan-steps-design): evidence (coupled targets merged by union-find, direction discarded; recorded runs had no chains; tasks already support dependencies; a later step cannot see an earlier step's staged change), three options, option A recommended.
+- **Acceptance passed** (2026-11-25): the user chose to design despite the recorded runs, then accepted all four decisions (option A; callee before caller, cycles kept together; dependent steps seeded with earlier staged changes; optional `after` on `TaskPlan` steps); docs checks pass.
+
 #### T-233: I-051 S3b — a gate no turn waits on is asked in its conversation
 - **Status**: ✅ done | **Priority**: medium | **Area**: application (approvals, chat turns), CLI
 - **Desc**: the [plan](../.agents/plans/2026-11-25-i051-s3b-parked-gates.md): a merge gate with no registered turn parks per conversation (or is decided by policy in `automate`), the conversation gets a notice, and the next turn there asks it before its model runs; 30-minute limit; a task with no conversation is refused as before. Corrected the S2 docs, which said such a gate waits for a `task approve` command that does not exist.
