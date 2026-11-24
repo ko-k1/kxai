@@ -281,7 +281,7 @@ mod tests {
     /// WHY a line, not a version: a pre-release and its final release are one
     /// migration release to a user, so the guidance lasts through `0.2.0-rc.1`
     /// and `0.2.0` and goes at `0.3.0` (decided by the user, I-050 S1).
-    const MIGRATION_RELEASE: Option<&str> = Some("0.2");
+    const MIGRATION_RELEASE: Option<&str> = None;
 
     /// `major.minor` of a version: `0.2.0-rc.1` and `0.2.0` are both `0.2`.
     fn release_line(version: &str) -> &str {
