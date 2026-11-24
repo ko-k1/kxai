@@ -15,7 +15,29 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-049
+- **Status**: proposed
+- **Outcome**: every GUI flow built since I-045 (daemon conversations and their list, `awaiting you`, prompts and text answers, a prompt settled elsewhere, unattended mode, the agent graph, `--daemon` remotes, the I-048 wording, the disconnected state) is seen working on a real display, and what is wrong on screen is fixed.
+- **Why now**: the user chose it on 2026-11-24 when `now.md` was None after I-048: those GUI changes were checked only by model tests and are UNVERIFIED on screen in I-045 to I-048, and the GUI is a release target (Windows, Linux).
+- **Source gaps**: none (verification of Done rows); owning pages: [interaction model](../docs/agents/interaction-model.md#gui-koteli-gui), [node graph](../docs/operations/node-graph.md).
+- **Scope**:
+  - S1 (look, no code): a scratch daemon (stub model) and `koteli-gui` on the user's Hyprland display, driven from `koteli-cli` (conversations, waiting prompts, answers from another client, a remote via `--daemon`) and by keys sent to the GUI's window only (`hyprctl dispatch sendshortcut`); screenshots cropped to the GUI window by its geometry (`hyprctl clients`, `grim -g`), kept under the job's tmp and never committed; a checklist of each flow with what it showed, and each defect with a proposed fix, for the user to pick.
+  - S2 onward: one slice per picked batch of fixes, each seen fixed on screen.
+- **Non-goals**: a visual redesign; Windows on-screen checks (no Windows host here); accessibility (GPUI 0.2 has no API for it).
+- **Decisions to make**: S1 opens windows on the user's display and sends keys to the GUI window, with the user's approval of this Initiative; which defects to fix (at S1's checkpoint).
+- **First Vertical Slice**: S1's checklist with cropped screenshots.
+- **Dependencies**: the user's Hyprland session (`WAYLAND_DISPLAY`), `grim`, `hyprctl`; no new tools.
+- **Verification**: each flow seen on screen (cropped screenshot plus what the daemon recorded); fixes with model tests seen failing first, then seen fixed on screen; gate per build slice.
+- **Feedback checkpoint**: after S1 (the user picks fixes), and after the first fix slice.
+- **Exit criteria**: every flow on the S1 checklist is seen working on screen or its defect is fixed or dropped by the user.
+- **Deferred**: Windows on-screen checks.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | A checklist in `.agents/plans/` covers each GUI flow from I-045 to I-048, each with what the screen showed (screenshots cropped to the GUI window, kept out of git) and the daemon's record; each defect has a proposed fix; the user picks; `check_agent_files.py` passes. | to create | pending |
+| S2 | The first picked batch is fixed, model tests seen failing first, each fix seen on screen; docs and `CHANGELOG.md`; gate passes (scope set by S1). | to create | pending |
 
 ## Last closed
 
