@@ -4,6 +4,7 @@
 //! `~/.koteli/runtime/<project>/conversations/<id>.json`, rewritten whole
 //! after each change through a temp file, sync, and rename.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -204,6 +205,32 @@ pub(crate) struct ConversationStore {
     directory: PathBuf,
     /// `true` once records a previous daemon left `running` were settled.
     recovered: Arc<Mutex<bool>>,
+    /// Notices that arrived while their conversation's turn ran, appended
+    /// when it ends. WHY not written at once: a turn's end replaces the
+    /// record's messages with its own, which would drop them.
+    queued: Arc<Mutex<HashMap<String, Vec<ChatMessage>>>>,
+}
+
+pub(crate) use koteli_protocol::TASK_NOTICE_SOURCE;
+
+/// A notice about a task, as a conversation stores it.
+///
+/// WHY a user message of untrusted data: it is not the user's instruction,
+/// so the next turn's model reads it as data, and every daemon that reads
+/// conversation records already reads this shape (no new message kind).
+pub(crate) fn task_notice(text: impl Into<String>) -> ChatMessage {
+    let mut notice = ChatMessage::user_instruction(text, TASK_NOTICE_SOURCE);
+    notice.trust = koteli_shared::context::ContextTrust::UntrustedData;
+    notice
+}
+
+/// Where [`ConversationStore::append_notice`] put a notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoticePlaced {
+    /// Written to the record now.
+    Appended,
+    /// Held until the running turn ends.
+    Queued,
 }
 
 impl ConversationStore {
@@ -211,7 +238,39 @@ impl ConversationStore {
         Self {
             directory,
             recovered: Arc::new(Mutex::new(false)),
+            queued: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Add `notice` to conversation `id`: at once when no turn runs in it,
+    /// otherwise after that turn ends, so the turn neither sees it as its
+    /// own input nor drops it.
+    pub fn append_notice(
+        &self,
+        id: &str,
+        notice: ChatMessage,
+    ) -> Result<NoticePlaced, ConversationError> {
+        self.locked(|directory| {
+            let (mut record, _) = read(directory, id)?;
+            if record.last_outcome == Some(ConversationOutcome::Running) {
+                self.queue().entry(id.to_owned()).or_default().push(notice);
+                return Ok(NoticePlaced::Queued);
+            }
+            record.messages.push(notice);
+            write(directory, &mut record)?;
+            Ok(NoticePlaced::Appended)
+        })
+    }
+
+    fn queue(&self) -> std::sync::MutexGuard<'_, HashMap<String, Vec<ChatMessage>>> {
+        self.queued
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The notices held for `id`'s running turn, taken.
+    fn take_queued(&self, id: &str) -> Vec<ChatMessage> {
+        self.queue().remove(id).unwrap_or_default()
     }
 
     /// Run `operation` under the store's lock, after settling what an
@@ -482,6 +541,7 @@ impl ConversationStore {
                 Err(error) => return Err(error),
             };
             record.messages = end.messages;
+            record.messages.extend(self.take_queued(id));
             record.failed_turn = end.failed_turn;
             record.last_outcome = Some(end.outcome);
             if end.previous_manifest.is_some() {
@@ -508,6 +568,7 @@ impl ConversationStore {
                 return Ok(());
             }
             record.last_outcome = Some(outcome);
+            record.messages.extend(self.take_queued(id));
             write(directory, &mut record)
         })
     }
@@ -891,6 +952,79 @@ mod tests {
         assert_eq!(ended.last_outcome, Some(ConversationOutcome::Completed));
         assert!(ended.failed_turn.is_none());
         assert!(ended.revision > running.revision);
+    }
+
+    #[test]
+    fn a_notice_is_appended_to_an_idle_conversation_as_data() {
+        let (_dir, store) = store();
+        let created = store.create(None, None).unwrap();
+        let id = created.conversation_id;
+
+        let placed = store
+            .append_notice(&id, task_notice("task merged"))
+            .unwrap();
+
+        let (record, _) = store.load(&id).unwrap();
+        assert_eq!(placed, NoticePlaced::Appended);
+        assert_eq!(record.messages.len(), 1);
+        let notice = &record.messages[0];
+        assert_eq!(notice.content, "task merged");
+        assert_eq!(notice.source.as_deref(), Some(TASK_NOTICE_SOURCE));
+        assert_eq!(
+            notice.trust,
+            koteli_shared::context::ContextTrust::UntrustedData
+        );
+        assert!(record.revision > created.revision);
+        assert!(matches!(
+            store.append_notice("missing", task_notice("x")),
+            Err(ConversationError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn a_notice_during_a_turn_lands_after_the_turn_ends() {
+        for interrupted in [false, true] {
+            let (_dir, store) = store();
+            store
+                .begin_turn(start("c1", Some(Vec::new()), "first"))
+                .unwrap();
+
+            let placed = store
+                .append_notice("c1", task_notice("task merged"))
+                .unwrap();
+            let (running, _) = store.load("c1").unwrap();
+            assert_eq!(placed, NoticePlaced::Queued);
+            assert!(running.messages.is_empty(), "not the turn's input");
+
+            let turn = vec![ChatMessage::user("first"), ChatMessage::assistant("done")];
+            if interrupted {
+                store
+                    .settle_running("c1", ConversationOutcome::Cancelled)
+                    .unwrap();
+            } else {
+                store
+                    .finish_turn(
+                        "c1",
+                        TurnEnd {
+                            messages: turn.clone(),
+                            failed_turn: None,
+                            outcome: ConversationOutcome::Completed,
+                            previous_manifest: None,
+                        },
+                    )
+                    .unwrap();
+            }
+
+            let (ended, _) = store.load("c1").unwrap();
+            let contents: Vec<&str> = ended.messages.iter().map(|m| m.content.as_str()).collect();
+            let expected: &[&str] = if interrupted {
+                &["task merged"]
+            } else {
+                &["first", "done", "task merged"]
+            };
+            assert_eq!(contents, expected, "interrupted: {interrupted}");
+            assert!(store.take_queued("c1").is_empty());
+        }
     }
 
     #[test]

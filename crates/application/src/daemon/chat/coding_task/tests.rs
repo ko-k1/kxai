@@ -2562,6 +2562,7 @@ fn a_sub_agents_own_children_descend_from_the_delegated_task() {
         brief: Default::default(),
         session: None,
         parent,
+        resumes: None,
     };
     let root = linked(None);
     let child = linked(Some(root.id));

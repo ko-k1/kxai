@@ -11,7 +11,7 @@ use koteli_graph::{AgentGraph, GraphScope};
 use koteli_protocol::{
     AgentProfileEntry, ChatAgentEvent, ChatAgentStartParams, ChatConfirmationAction,
     ChatFailedTurn, ChatMessage, ChatRole, DaemonEndpoint, EventFrame, GraphNodeDetail,
-    GraphSnapshotResult, PromptAnswer, TaskPlan, TaskSummary, UnattendedMode,
+    GraphSnapshotResult, PromptAnswer, TASK_NOTICE_SOURCE, TaskPlan, TaskSummary, UnattendedMode,
 };
 use koteli_shared::context::ContextManifest;
 use koteli_shared::event::{AgentControlMode, Event};
@@ -1234,6 +1234,23 @@ impl GuiModel {
         vec![Effect::LoadConversations]
     }
 
+    /// Reload a loaded, idle conversation the daemon added a notice to (a
+    /// task it resumed at start ended, ADR-0017), so the notice shows.
+    ///
+    /// WHY idle only: the daemon announces a notice once no turn runs in the
+    /// conversation, and a busy thread's own turn end brings its messages.
+    fn notice_effects(&self, event: &Event) -> Vec<Effect> {
+        let Event::ConversationNoticeAdded { session } = event else {
+            return Vec::new();
+        };
+        match self.thread(session) {
+            Some(thread) if thread.loaded && !thread.is_busy() => {
+                vec![Effect::LoadConversation(thread.id.clone())]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// Where `Ctrl+L` goes from a view other than a conversation: back to
     /// the last open conversation while it still exists, else a new one
     /// (I-049 G6).
@@ -1594,6 +1611,7 @@ fn reduce_action(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             let mut effects = model.apply_graph_event(&frame.event.event, frame.cursor);
             effects.extend(model.follow_started_turn(&frame.event.event));
             effects.extend(model.list_change_effects(&frame.event.event));
+            effects.extend(model.notice_effects(&frame.event.event));
             model.apply_event(frame);
             effects
         }
@@ -2109,6 +2127,14 @@ fn transcript_items(messages: &[ChatMessage]) -> Vec<TranscriptItem> {
     let mut items = Vec::new();
     for message in messages {
         match message.role {
+            // A notice the daemon added about a task it resumed (ADR-0017):
+            // not something the user typed.
+            ChatRole::User if message.source.as_deref() == Some(TASK_NOTICE_SOURCE) => {
+                items.push(TranscriptItem::Notice {
+                    tone: NoticeTone::Info,
+                    text: message.content.trim().to_owned(),
+                });
+            }
             ChatRole::User => {
                 let text = message.content.trim();
                 if !text.is_empty() {
@@ -2726,6 +2752,57 @@ mod tests {
                 .as_deref()
                 .unwrap()
                 .contains("refused")
+        );
+    }
+
+    /// A notice the daemon added (ADR-0017) reloads a loaded, idle
+    /// conversation; a busy or unknown one waits.
+    #[test]
+    fn a_task_notice_reloads_an_idle_open_conversation() {
+        let mut model = connected();
+        model.conversations_supported = true;
+        let notice = |session: &str| {
+            frame(Event::ConversationNoticeAdded {
+                session: session.into(),
+            })
+        };
+        let reloads = |effects: &[Effect]| {
+            effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::LoadConversation(id) if id == "t1"))
+        };
+        reduce(
+            &mut model,
+            Action::SendPrompt {
+                text: "fix the bug".into(),
+                new_thread_id: "t1".into(),
+            },
+        );
+
+        let busy = reduce(&mut model, notice("t1"));
+        assert!(
+            !reloads(&busy),
+            "a busy thread's turn brings its messages: {busy:?}"
+        );
+        model.thread_mut("t1").unwrap().turn = TurnPhase::Idle;
+        let idle = reduce(&mut model, notice("t1"));
+        assert!(reloads(&idle), "{idle:?}");
+        assert!(reduce(&mut model, notice("unknown")).is_empty());
+    }
+
+    #[test]
+    fn a_stored_task_notice_shows_as_a_notice_not_a_prompt() {
+        let mut notice =
+            ChatMessage::user_instruction("Task t-1 … ended merged.", TASK_NOTICE_SOURCE);
+        notice.trust = koteli_shared::context::ContextTrust::UntrustedData;
+
+        let items = transcript_items(&[ChatMessage::user("fix it"), notice]);
+
+        assert!(matches!(&items[0], TranscriptItem::User { text, .. } if text == "fix it"));
+        assert!(
+            matches!(&items[1], TranscriptItem::Notice { tone: NoticeTone::Info, text } if text == "Task t-1 … ended merged."),
+            "{:?}",
+            items[1]
         );
     }
 

@@ -257,6 +257,11 @@ pub struct Task {
     /// child task is submitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<TaskId>,
+    /// The interrupted task this one resumes, when the daemon resumed it on
+    /// its own at start (ADR-0017). WHY kept: a task that carries it is not
+    /// resumed again, so work that stops every daemon never loops.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumes: Option<TaskId>,
     /// Acceptance criteria, constraints, and risk; empty and `Low` for a
     /// task built without them.
     #[serde(default)]

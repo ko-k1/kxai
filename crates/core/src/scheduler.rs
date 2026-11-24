@@ -414,6 +414,7 @@ mod tests {
             brief: Default::default(),
             session: None,
             parent: None,
+            resumes: None,
         }
     }
 
@@ -462,10 +463,12 @@ mod tests {
         let parent = writing(&["src/"]);
         let child = Task {
             parent: Some(parent.id),
+            resumes: None,
             ..writing(&["src/a.rs"])
         };
         let grandchild = Task {
             parent: Some(child.id),
+            resumes: None,
             ..writing(&["src/a.rs"])
         };
         let reader = queued_task();

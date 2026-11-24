@@ -563,6 +563,7 @@ pub(crate) fn child_for(task: &Task, step: &PlanStep, owner: AgentId, max_tokens
         brief: task.brief.clone(),
         session: task.session.clone(),
         parent: None,
+        resumes: None,
     }
 }
 
@@ -1087,6 +1088,7 @@ mod tests {
             },
             session: None,
             parent: None,
+            resumes: None,
         }
     }
 

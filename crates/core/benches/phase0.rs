@@ -25,6 +25,7 @@ fn queued_task() -> Task {
         brief: Default::default(),
         session: None,
         parent: None,
+        resumes: None,
     }
 }
 

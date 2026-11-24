@@ -8,6 +8,8 @@ mod profile_resolver;
 mod public_items;
 mod repository_scope;
 mod resumes;
+#[cfg(test)]
+pub(crate) use resumes::tests as resume_fakes;
 mod retry_measure;
 mod reviewer;
 mod spend;

@@ -148,6 +148,7 @@ fn task(path: &str) -> Task {
         brief: Default::default(),
         session: None,
         parent: None,
+        resumes: None,
     }
 }
 

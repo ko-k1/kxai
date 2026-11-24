@@ -8,6 +8,7 @@ mod error;
 mod events;
 mod graph;
 mod provider_health;
+mod resume_at_start;
 mod state;
 mod tasks;
 mod trace_export;

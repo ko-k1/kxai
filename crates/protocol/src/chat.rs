@@ -50,6 +50,11 @@ pub struct ChatMessage {
     pub source: Option<String>,
 }
 
+/// The `source` of a notice the daemon adds to a conversation about a task
+/// it resumed on its own after a restart (ADR-0017); clients show it as a
+/// notice, not as something the user typed.
+pub const TASK_NOTICE_SOURCE: &str = "task_notice";
+
 impl ChatMessage {
     pub fn user(content: impl Into<String>) -> Self {
         Self::user_instruction(content, "user_request")

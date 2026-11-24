@@ -120,6 +120,7 @@ pub fn classify(event: &Event) -> Option<(DeltaKind, Option<EvidenceRef>)> {
         | Event::ChatTurnStarted { .. }
         | Event::ChatTurnAwaiting { .. }
         | Event::ChatTurnEnded { .. }
+        | Event::ConversationNoticeAdded { .. }
         | Event::AIThinkStarted { .. }
         | Event::AIThinkCompleted { .. }
         | Event::SnapshotCreated(_)

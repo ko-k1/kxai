@@ -56,7 +56,10 @@ the set
 ([methods](interaction-model.md#supported-methods)). While a turn runs, the
 record holds the conversation before it and the turn as its replay, so an
 interrupt stores `cancelled` and a daemon that stops mid-turn leaves it
-`interrupted` on the next daemon's first conversation call; either is
+`interrupted` on the next daemon's first conversation call (a task it
+delegated resumes on its own and its end arrives as a notice in the
+conversation, see [resuming at
+start](../core/execution-runtime.md#resuming-at-start)); either is
 replayable with `retry` unless the turn had called a tool. `chat_agent.start`
 with `history` still works for one migration release, as an import: the
 client's history replaces the stored conversation (an empty one empties it),

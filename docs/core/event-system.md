@@ -64,6 +64,10 @@ The current `Event` enum declares these groups:
   and a human steering it ([node graph](../operations/node-graph.md));
 - chat turns: `ChatTurnStarted`, `ChatTurnAwaiting` (the turn waits for a
   human's approval), and `ChatTurnEnded`, published by daemon-run turns;
+  `ConversationNoticeAdded` when the daemon adds a notice to a conversation
+  outside any turn (a task it resumed at start ended,
+  [execution runtime](execution-runtime.md#resuming-at-start)), so clients
+  showing it reload it;
 - security: `SecurityDecision`, one per recorded denial or human-mediated
   allow ([audit trail](security-model.md#audit-trail));
 - model observation: `AIThinkStarted`, `AIThinkCompleted`, `AIThinkToken`, and

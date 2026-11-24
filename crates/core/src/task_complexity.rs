@@ -298,6 +298,7 @@ mod tests {
             retry_feedback: Vec::new(),
             session: None,
             parent: None,
+            resumes: None,
             brief: TaskBrief {
                 acceptance_criteria: Vec::new(),
                 constraints: Vec::new(),
