@@ -28,6 +28,11 @@ None.
 
 ### I-049 GUI on screen
 
+#### T-225: I-049 S4 — every GUI view reachable from the keyboard
+- **Status**: ✅ done | **Priority**: medium | **Area**: gui, docs
+- **Desc**: checklist item G7. Window-wide keys: `Alt+Up`/`Alt+Down` open the previous or next conversation (`adjacent_conversation`, clamped; from none, the first), `Ctrl+G` the open conversation's graph or every one's (`graph_target`), `Ctrl+R` refresh, and `Alt+1`–`Alt+4` the waiting prompt's answers (`prompt_answer_action`, the same `AnswerConfirm` a button sends), each button showing its key. Departs from the queue's wording on purpose: `Alt` keys instead of Up/Down in the sidebar and Tab on the card, since the composer keeps Up/Down for its command list and Tab for completion.
+- **Acceptance passed** (2026-11-24): model tests for the three helpers, seen failing against a break of the stepping. On screen (guarded captures): `Alt+Down` opened the first conversation and then the next; `Ctrl+G` opened that conversation's graph; a delegation card showed `Allow once  Alt+1` … `Deny  Alt+4`, and `Alt+1` allowed it (`Allowed once`, the task ran). UNVERIFIED on screen: `Ctrl+R` (no visible change without new data; it dispatches the existing refresh).
+
 #### T-224: I-049 S3 — readable tasks table, Ctrl+L returns, rows say awaiting and when
 - **Status**: ✅ done | **Priority**: medium | **Area**: gui, docs
 - **Desc**: checklist items G3, G4, G6, G8, G9. The tasks row narrows its fixed columns and gives the description a 140 px floor; times show as `MM-DD HH:MM UTC` through a pure `short_time` (no date library in the GUI); the model records the conversation open last after every action, and `Ctrl+L` from another view goes there (`composer_target`), a new conversation only when none exists; a waiting sidebar row says `awaiting you`, others show the daemon's `updated_at`.

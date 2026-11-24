@@ -35,6 +35,9 @@
   `--profile` still works.
 
 ### Added
+- **The GUI works without a mouse**: `Alt+Up`/`Alt+Down` open the previous or next conversation,
+  `Ctrl+G` opens the agent graph, `Ctrl+R` refreshes, and `Alt+1` to `Alt+4` answer a waiting
+  prompt (each button shows its key).
 - **`/stop` in the TUI** stops the running turn at once, as `Esc` twice and the GUI's `/stop` do.
 - **Bare `koteli-cli conversation` and `koteli-cli remote` list**, as `koteli-cli clients` does.
 - **The TUI says which client sent a message or answered a prompt**: when another client sends into

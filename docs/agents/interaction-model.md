@@ -658,7 +658,12 @@ or the remote's advice), never as an error banner.
   `Shift+Enter` adds a line, `Tab` moves between form fields (or completes the
   highlighted slash command), and clipboard and selection keys use the platform
   modifier. `Ctrl+N` opens a new conversation, `Ctrl+T` the background tasks, `Ctrl+L`
-  the composer (from another view, back in the conversation open last). A
+  the composer (from another view, back in the conversation open last),
+  `Ctrl+G` the open conversation's agent graph (every conversation's when none
+  is open), and `Ctrl+R` refreshes the tasks and the conversation list;
+  `Alt+Up`/`Alt+Down` open the previous or next conversation in the sidebar,
+  and `Alt+1` to `Alt+4` choose a waiting prompt's answers in the order its
+  buttons show them (each button names its key). A
   sidebar row shows `awaiting you` while its prompt waits, otherwise when the
   daemon last changed it (`MM-DD HH:MM`, UTC); the background tasks list shows
   each task's description, conversation, kind, verification, and creation

@@ -19,7 +19,22 @@ use koteli_gui::model::{
     parse_slash_command, reduce, step_command_selection,
 };
 
-actions!(koteli, [NewThread, ShowTasks, FocusComposer]);
+actions!(
+    koteli,
+    [
+        NewThread,
+        ShowTasks,
+        FocusComposer,
+        PreviousConversation,
+        NextConversation,
+        OpenGraph,
+        Refresh,
+        Answer1,
+        Answer2,
+        Answer3,
+        Answer4,
+    ]
+);
 
 actions!(
     agent_graph,
@@ -58,6 +73,17 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("secondary-n", NewThread, None),
         KeyBinding::new("secondary-t", ShowTasks, None),
         KeyBinding::new("secondary-l", FocusComposer, None),
+        // WHY these keys: every view stays reachable without a mouse (I-049
+        // G7); `Ctrl+G` is the TUI's graph key, and `Alt` leaves the
+        // composer's own Up/Down to its command list.
+        KeyBinding::new("alt-up", PreviousConversation, None),
+        KeyBinding::new("alt-down", NextConversation, None),
+        KeyBinding::new("secondary-g", OpenGraph, None),
+        KeyBinding::new("secondary-r", Refresh, None),
+        KeyBinding::new("alt-1", Answer1, None),
+        KeyBinding::new("alt-2", Answer2, None),
+        KeyBinding::new("alt-3", Answer3, None),
+        KeyBinding::new("alt-4", Answer4, None),
         KeyBinding::new("tab", NextCard, canvas),
         KeyBinding::new("shift-tab", PreviousCard, canvas),
         KeyBinding::new("enter", OpenCard, canvas),
@@ -422,6 +448,64 @@ impl App {
         cx: &mut Context<Self>,
     ) {
         self.navigate_to(Nav::TaskList, window, cx);
+    }
+
+    pub(crate) fn on_previous_conversation(
+        &mut self,
+        _: &PreviousConversation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = self.model.adjacent_conversation(-1) {
+            self.navigate_to(Nav::Chat(Some(id)), window, cx);
+        }
+    }
+
+    pub(crate) fn on_next_conversation(
+        &mut self,
+        _: &NextConversation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = self.model.adjacent_conversation(1) {
+            self.navigate_to(Nav::Chat(Some(id)), window, cx);
+        }
+    }
+
+    pub(crate) fn on_open_graph(
+        &mut self,
+        _: &OpenGraph,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = self.model.graph_target();
+        self.navigate_to(target, window, cx);
+    }
+
+    pub(crate) fn on_refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
+        self.refresh_tasks(cx);
+    }
+
+    fn answer_prompt(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(action) = self.model.prompt_answer_action(index) {
+            self.dispatch(action, cx);
+        }
+    }
+
+    pub(crate) fn on_answer1(&mut self, _: &Answer1, _: &mut Window, cx: &mut Context<Self>) {
+        self.answer_prompt(0, cx);
+    }
+
+    pub(crate) fn on_answer2(&mut self, _: &Answer2, _: &mut Window, cx: &mut Context<Self>) {
+        self.answer_prompt(1, cx);
+    }
+
+    pub(crate) fn on_answer3(&mut self, _: &Answer3, _: &mut Window, cx: &mut Context<Self>) {
+        self.answer_prompt(2, cx);
+    }
+
+    pub(crate) fn on_answer4(&mut self, _: &Answer4, _: &mut Window, cx: &mut Context<Self>) {
+        self.answer_prompt(3, cx);
     }
 
     pub(crate) fn on_focus_composer(
