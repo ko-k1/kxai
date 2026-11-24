@@ -503,10 +503,12 @@ failures and backpressure.
   sets it, sent once with the next turn; `/status` shows it too. It is
   refused for a turn run in process, which never outlives the TUI. The TUI
   attaches asking for `prompt_resolved`: a prompt it shows that another
-  client, automation, or the expiry settles closes at once, saying how
-  (`Another client allowed write_file.`); it follows a turn another client
-  sends on the same conversation and adopts it, so its own next turn still
-  sends only its new message
+  client, automation, or the expiry settles closes at once, saying who and
+  how (`` `laptop` allowed write_file. ``, with the connection's label, a
+  client token's name for a [remote daemon's](#remote-daemons) client); it
+  follows a turn another client sends on the same conversation, asking for
+  `user_message` too and saying who sent it (``Message from `laptop` ``), and
+  adopts it, so its own next turn still sends only its new message
 - **Node Graph** (`g`) — agent cards on a canvas with ports and wires; drag
   cards and the view with the mouse; an agent pane that steers a running
   worker ([node graph](../operations/node-graph.md#tui-koteli))

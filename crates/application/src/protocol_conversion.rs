@@ -214,6 +214,10 @@ pub fn chat_agent_event_from_core(
             answer: answer.map(confirmation_action_from_core),
             by_client: by,
         },
+        ChatEvent::UserMessage { messages, by } => wire::ChatAgentEvent::UserMessage {
+            messages: messages.into_iter().map(chat_message_from_core).collect(),
+            by_client: by,
+        },
         ChatEvent::Error(failure) => wire::ChatAgentEvent::Error(chat_failure_from_core(failure)),
     };
     (wire_event, None)

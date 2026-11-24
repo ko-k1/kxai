@@ -359,10 +359,19 @@ async fn follow_agent_session(
         let (delta_tx, delta_rx) = mpsc::channel(CHAT_STREAM_CHANNEL_CAPACITY);
         // WHY only this one: a prompt answered in another client closes here
         // at once; the turn's messages this tab shows already.
+        // WHY the sender only when observing: this tab's own turn needs no
+        // name for its own message.
+        let events_wanted: &[&str] = match relay.follower {
+            Follower::Owner => &[koteli_protocol::EVENT_PROMPT_RESOLVED],
+            Follower::Observer { .. } => &[
+                koteli_protocol::EVENT_PROMPT_RESOLVED,
+                koteli_protocol::EVENT_USER_MESSAGE,
+            ],
+        };
         let attach = client.chat_session_attach_with_events(
             session_id.clone(),
             attached_at,
-            &[koteli_protocol::EVENT_PROMPT_RESOLVED],
+            events_wanted,
             delta_tx,
         );
         let (attached, listening) = tokio::join!(attach, relay.relay(delta_rx, &events, &confirm));
@@ -430,7 +439,19 @@ impl DeltaRelay {
                 // WHY skipped: this tab already shows the turn's messages, as
                 // its own prompt or from the session's request when it
                 // follows another client's turn; it does not ask for these.
-                ClientAgentStep::UserMessage { .. } => continue,
+                // An observed turn names its sender (ADR-0016 Decision 5).
+                ClientAgentStep::UserMessage {
+                    messages,
+                    by_client,
+                } => {
+                    if !matches!(self.follower, Follower::Observer { .. }) {
+                        continue;
+                    }
+                    ChatEvent::UserMessage {
+                        messages,
+                        by: by_client,
+                    }
+                }
                 ClientAgentStep::Transcript {
                     messages,
                     failed_turn,
