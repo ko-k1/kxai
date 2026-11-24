@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-11-20.
+Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-11-24.
 
 ## Current implementation
 
@@ -153,6 +153,19 @@ high-risk target, and a client attaching to the finished turn with
 `prompt_resolved` replayed three answers by `automation`: `run_coding_task`
 allowed, the worker's `ask_human` answered, and `merge_unverified` denied
 (the default `automate_merge = "refuse"`, so the change was discarded).
+
+Seen live end to end (I-046 S5, a real `kotelid` with the stub model, the
+TUI in a pty): `koteli-cli ask --unattended wait "TARGETS: src/a.rs"` printed
+`run_coding_task waits for an answer from another client` and kept running;
+`conversation list` showed `awaiting you: run_coding_task, unattended: wait`.
+A fresh TUI's `/sessions` listed `TARGETS: src/a.rs … daemon … awaiting you:
+run_coding_task`; Enter showed `Opening the conversation from the daemon…`
+and `Loaded session`, then the tool prompt, which it allowed. When the
+worker asked, `ask` printed `ask_human waits for an answer from another
+client`, the list showed `awaiting you: ask_human`, and the TUI opened
+`A worker asks` with the question and an answer box; the typed answer
+reached the worker (`The human answered: append the word koteli`), the task
+merged, and `ask` reported it `Merged`.
 
 ## Choosing the model and thinking level
 

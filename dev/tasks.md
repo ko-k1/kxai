@@ -28,6 +28,11 @@ None.
 
 ### I-046 Finish ADR-0015 in every client (in progress)
 
+#### T-210: I-046 S5 — live: a TUI answers a conversation `koteli-cli` left waiting
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs
+- **Desc**: the Initiative's exit run, recorded in the conversational agent page; no code change.
+- **Acceptance passed** (2026-11-24): against a real `kotelid` with the stub model and a fresh scratch home, the TUI in a pty: `koteli-cli ask --unattended wait "TARGETS: src/a.rs"` left `run_coding_task` for another client and `conversation list` showed `awaiting you: run_coding_task, unattended: wait`; a fresh TUI's `/sessions` listed the row with `daemon` and `awaiting you: run_coding_task`, opened it from the daemon (`Opening the conversation from the daemon…`, `Loaded session`), and allowed the delegation; the worker's question left `ask` waiting (`ask_human waits for an answer from another client`, list `awaiting you: ask_human`), the TUI showed `A worker asks` with the question and an answer box, and the typed answer reached the worker (`The human answered: append the word koteli`); the task merged and `ask` reported `Merged`; the list then read `4 messages, completed`. Gate passes.
+
 #### T-209: I-046 S4 — automated merge-gate and worker-question answers published as `PromptResolved`
 - **Status**: ✅ done | **Priority**: medium | **Area**: application, docs
 - **Desc**: in `automate`, `ChatApprovals` now announces what it decided on the turn's stream: the merge gate as `allow_once` or `deny` (`automate_merge`), a worker's question as `ask_agent` with the fixed reply, both `by: automation`, through the delegation's `ProgressSink` (bounded wait, never holding the merge or the worker). No prompt is shown, as before.
