@@ -21,3 +21,4 @@ A green suite proves only what its assertions check — not that the reported bu
 
 - A failure that comes and goes is a real bug — ordering, a race, or a bound. Never retry it into green.
 - A daemon from an older build, a daemon started for another checkout, and locked `.exe` files all look like code bugs: [runtime](../../reference/runtime.md).
+- A test that fails only in the gate: loop the binary `cargo test --workspace --all-targets` built (path on its `Running` line), not `cargo test -p`. Reason: workspace feature unification builds a different test binary, and a race may show only there.
