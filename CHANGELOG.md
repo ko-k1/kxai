@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Added
+- **The TUI says which client sent a message or answered a prompt**: when another client sends into
+  the conversation a TUI has open, the TUI says ``Message from `<client>` ``, and a prompt answered
+  elsewhere now names who answered (`` `laptop` allowed write_file. `` instead of "Another client
+  …"). With client tokens the name is the token's, as `koteli-cli chat --resume` (`[laptop] > …`)
+  and the GUI already showed.
 - **A TLS listener for remote clients**: `[remote] listen = "0.0.0.0:42139"` in `~/.koteli/koteli.toml`
   (never a project's file) makes `kotelid` serve its TCP API over TLS 1.3 on that address too, with a
   self-signed certificate created once in `~/.koteli/auth/remote-key.pem`. It takes client tokens

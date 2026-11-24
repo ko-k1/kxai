@@ -157,6 +157,14 @@ pub enum ChatEvent {
         answer: Option<ConfirmationAction>,
         by: Option<String>,
     },
+    /// The messages that started a turn this client follows, and the client
+    /// that sent them (`client-<n>`, `http`, or a client token's name;
+    /// ADR-0016 Decision 5). Raised only by a client relaying a daemon turn
+    /// it asked to be told about.
+    UserMessage {
+        messages: Vec<ChatMessage>,
+        by: String,
+    },
 }
 
 /// Longest live tail kept for the transcript.

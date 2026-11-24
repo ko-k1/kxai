@@ -617,7 +617,8 @@ impl ChatModel {
             let settles = match &event {
                 ChatEvent::ConfirmRequest { .. }
                 | ChatEvent::ToolProgress { .. }
-                | ChatEvent::ToolOutput { .. } => false,
+                | ChatEvent::ToolOutput { .. }
+                | ChatEvent::UserMessage { .. } => false,
                 ChatEvent::ToolSuccess { id, .. }
                 | ChatEvent::ToolError { id, .. }
                 | ChatEvent::PromptResolved { id, .. } => self
@@ -883,6 +884,11 @@ impl ChatModel {
                 }
                 // Settled above: the notice and the closed prompt are all it does.
                 ChatEvent::PromptResolved { .. } => {}
+                // WHY a notice: the transcript is rebuilt from messages, so
+                // who sent another client's turn is told, not stored.
+                ChatEvent::UserMessage { by, .. } => {
+                    self.notify_info(format!("Message from `{by}`"));
+                }
                 ChatEvent::Done => {
                     self.clear_interactive_input();
                     self.begin_turn_close(None);
@@ -1120,7 +1126,8 @@ fn prompt_resolved_notice(
         Some(koteli_protocol::BY_AUTOMATION) => {
             format!("Unattended automation {decided} {name}.")
         }
-        _ => format!("Another client {decided} {name}."),
+        Some(client) => format!("`{client}` {decided} {name}."),
+        None => format!("Another client {decided} {name}."),
     }
 }
 
@@ -2117,13 +2124,11 @@ mod tests {
         let none = || None;
         /// How a prompt was settled: the answer, who gave it, what is told.
         type Case<'a> = (fn() -> Option<ConfirmationAction>, Option<&'a str>, &'a str);
-        let cases: [Case; 4] = [
-            (
-                allow,
-                Some("client-4"),
-                "Another client allowed write_file.",
-            ),
-            (deny, Some("client-4"), "Another client denied write_file."),
+        let cases: [Case; 5] = [
+            (allow, Some("client-4"), "`client-4` allowed write_file."),
+            (deny, Some("client-4"), "`client-4` denied write_file."),
+            // A client token's name (ADR-0016 Decision 5).
+            (allow, Some("laptop"), "`laptop` allowed write_file."),
             (
                 allow,
                 Some(koteli_protocol::BY_AUTOMATION),
@@ -2169,6 +2174,36 @@ mod tests {
                 Some(told)
             );
         }
+    }
+
+    /// A followed turn names the client that sent it, and that leaves an
+    /// open prompt open (ADR-0016 Decision 5).
+    #[test]
+    fn a_followed_turn_says_which_client_sent_it() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        chat.event_rx = rx;
+        let (response, _answer) = tokio::sync::oneshot::channel();
+        tx.try_send(ChatEvent::ConfirmRequest {
+            id: "call-1".into(),
+            name: "write_file".into(),
+            details: "notes.txt".into(),
+            response,
+        })
+        .unwrap();
+        tx.try_send(ChatEvent::UserMessage {
+            messages: vec![ChatMessage::user("hello")],
+            by: "laptop".into(),
+        })
+        .unwrap();
+
+        chat.poll_events();
+
+        assert_eq!(
+            chat.notifications.last().map(|n| n.text.as_str()),
+            Some("Message from `laptop`")
+        );
+        assert!(chat.pending_confirmation.is_some(), "not an answer");
     }
 
     #[test]
