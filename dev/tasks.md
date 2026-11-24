@@ -28,6 +28,11 @@ None.
 
 ### I-049 GUI on screen
 
+#### T-224: I-049 S3 — readable tasks table, Ctrl+L returns, rows say awaiting and when
+- **Status**: ✅ done | **Priority**: medium | **Area**: gui, docs
+- **Desc**: checklist items G3, G4, G6, G8, G9. The tasks row narrows its fixed columns and gives the description a 140 px floor; times show as `MM-DD HH:MM UTC` through a pure `short_time` (no date library in the GUI); the model records the conversation open last after every action, and `Ctrl+L` from another view goes there (`composer_target`), a new conversation only when none exists; a waiting sidebar row says `awaiting you`, others show the daemon's `updated_at`.
+- **Acceptance passed** (2026-11-24): model tests for `short_time`, `composer_target` (including a conversation opened by a sent prompt, the case first seen failing on screen), and listed update times, seen failing against a break. On screen (the user's display, guarded captures of the check's window only): the sidebar showed `awaiting you` on the waiting row and times on the rest; the tasks table showed `Append a marker comm…` and `11-24 07:59 UTC`; after a fix, `Ctrl+L` from the tasks returned to the conversation just sent. A conversation made in the window shows no time until the next list reload (noted, not fixed).
+
 #### T-223: I-049 S2 — the GUI's list stays current, a lost connection reads as a state, remotes are named
 - **Status**: ✅ done | **Priority**: medium | **Area**: gui, docs
 - **Desc**: checklist items G1, G5, G10, G11. The model reloads the conversation list when `ChatTurnStarted`, `ChatTurnAwaiting`, or `ChatTurnEnded` names a conversation the window is not following, and a reload keeps the list newest first (threads made here and not stored on top, then the daemon's order); the last three "thread" strings say "conversation"; `ConnectionFailed` and `EventStreamClosed` set a `disconnect_reason` in the shared wording (with the remote's advice) shown muted under `Not connected · click to retry` (clamped to four lines) instead of the red error banner; the model records the remote it connects to, and the status reads `Connected · home (<host>:<port>)`.

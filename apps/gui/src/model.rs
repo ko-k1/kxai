@@ -316,6 +316,9 @@ pub struct Thread {
     pub unattended: Option<UnattendedMode>,
     /// A mode `/unattended` chose, sent with the next turn only.
     unattended_next: Option<UnattendedMode>,
+    /// When the daemon last changed it (RFC 3339), as its list said; shown
+    /// on the row so rows with one title can be told apart (I-049 G9).
+    pub updated_at: Option<String>,
 }
 
 impl Thread {
@@ -337,6 +340,7 @@ impl Thread {
             following_other: false,
             unattended: None,
             unattended_next: None,
+            updated_at: None,
         }
     }
 
@@ -348,6 +352,7 @@ impl Thread {
             loaded: false,
             awaiting: summary.awaiting.clone(),
             unattended: summary.unattended,
+            updated_at: Some(summary.updated_at.clone()).filter(|at| !at.is_empty()),
             ..Self::new(summary.conversation_id.clone(), title, None)
         }
     }
@@ -956,6 +961,9 @@ pub struct GuiModel {
     /// Why there is no connection, in the shared wording, shown as the
     /// connection's state rather than as an error (I-049 G10).
     pub disconnect_reason: Option<String>,
+    /// The conversation last open, which `Ctrl+L` returns to from another
+    /// view (I-049 G6).
+    pub last_chat: Option<ThreadId>,
     pub operation_error: Option<String>,
     pub tasks: Vec<TaskSummary>,
     /// Newest first.
@@ -996,6 +1004,7 @@ impl GuiModel {
             connection_error: None,
             remote: None,
             disconnect_reason: None,
+            last_chat: None,
             operation_error: None,
             tasks: Vec::new(),
             threads: Vec::new(),
@@ -1222,6 +1231,17 @@ impl GuiModel {
         vec![Effect::LoadConversations]
     }
 
+    /// Where `Ctrl+L` goes from a view other than a conversation: back to
+    /// the last open conversation while it still exists, else a new one
+    /// (I-049 G6).
+    pub fn composer_target(&self) -> Nav {
+        Nav::Chat(
+            self.last_chat
+                .clone()
+                .filter(|id| self.thread(id).is_some()),
+        )
+    }
+
     fn current_thread_mut(&mut self) -> Option<&mut Thread> {
         match &self.nav {
             Nav::Chat(Some(id)) => {
@@ -1365,6 +1385,16 @@ impl Default for GuiModel {
 }
 
 pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
+    let effects = reduce_action(model, action);
+    // WHY after every action: a conversation opens through `Navigate`, a sent
+    // prompt, and more; `Ctrl+L` returns to whichever was open last (I-049 G6).
+    if let Nav::Chat(Some(id)) = &model.nav {
+        model.last_chat = Some(id.clone());
+    }
+    effects
+}
+
+fn reduce_action(model: &mut GuiModel, action: Action) -> Vec<Effect> {
     match action {
         Action::RequestConnect(target) => {
             model.connection = ConnectionStatus::Connecting;
@@ -1442,6 +1472,9 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
                 thread.stored = true;
                 thread.awaiting = summary.awaiting.clone();
                 thread.learn_unattended(summary.unattended);
+                if !summary.updated_at.is_empty() {
+                    thread.updated_at = Some(summary.updated_at.clone());
+                }
                 ordered.push(thread);
             }
             ordered.extend(rest);
@@ -2263,6 +2296,23 @@ fn stop_command(model: &mut GuiModel) -> Vec<Effect> {
         return Vec::new();
     }
     reduce(model, Action::StopTurn)
+}
+
+/// An RFC 3339 time as `MM-DD HH:MM`, for rows that need to stay short; the
+/// daemon writes UTC. `None` when `time` is not of that shape.
+///
+/// WHY by hand: the GUI has no date library, and the daemon's format is fixed.
+pub fn short_time(time: &str) -> Option<String> {
+    let bytes = time.as_bytes();
+    let shaped = bytes.len() >= 16
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && (bytes[10] == b'T' || bytes[10] == b' ')
+        && bytes[13] == b':'
+        && [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15]
+            .iter()
+            .all(|&index| bytes[index].is_ascii_digit());
+    shaped.then(|| format!("{} {}", &time[5..10], &time[11..16]))
 }
 
 /// The label an answered confirmation shows.
@@ -3668,6 +3718,77 @@ mod tests {
             size_bytes: 0,
             awaiting: awaiting.map(str::to_owned),
         }
+    }
+
+    /// Times are shown to the minute (I-049 G4, G9); anything else is not
+    /// guessed at.
+    #[test]
+    fn short_time_keeps_the_day_and_minute() {
+        assert_eq!(
+            short_time("2026-11-24T07:59:39.39521Z").as_deref(),
+            Some("11-24 07:59")
+        );
+        assert_eq!(
+            short_time("2026-11-24 07:59:00+00:00").as_deref(),
+            Some("11-24 07:59")
+        );
+        for bad in ["", "2026-11-24", "yesterday at noon", "2026/11/24T07:59"] {
+            assert_eq!(short_time(bad), None, "{bad}");
+        }
+    }
+
+    /// `Ctrl+L` from another view returns to the last open conversation while
+    /// it exists (I-049 G6).
+    #[test]
+    fn the_composer_returns_to_the_last_conversation() {
+        let mut model = connected();
+        assert_eq!(model.composer_target(), Nav::Chat(None), "none opened yet");
+        listed(&mut model, vec![summary("a", None), summary("b", None)]);
+        reduce(&mut model, Action::Navigate(Nav::Chat(Some("b".into()))));
+        reduce(&mut model, Action::Navigate(Nav::TaskList));
+
+        assert_eq!(model.composer_target(), Nav::Chat(Some("b".into())));
+
+        model.threads.retain(|thread| thread.id != "b");
+        assert_eq!(
+            model.composer_target(),
+            Nav::Chat(None),
+            "a deleted one is not reopened"
+        );
+
+        // A sent prompt opens its conversation without `Navigate`.
+        reduce(&mut model, Action::Navigate(Nav::Chat(None)));
+        reduce(
+            &mut model,
+            Action::SendPrompt {
+                text: "fix it".into(),
+                new_thread_id: "sent".into(),
+            },
+        );
+        reduce(&mut model, Action::Navigate(Nav::TaskList));
+        assert_eq!(model.composer_target(), Nav::Chat(Some("sent".into())));
+    }
+
+    /// A listed conversation carries when the daemon last changed it.
+    #[test]
+    fn listed_conversations_carry_their_update_time() {
+        let mut model = connected();
+        let mut dated = summary("a", None);
+        dated.updated_at = "2026-11-24T07:59:39Z".into();
+        listed(&mut model, vec![dated, summary("b", None)]);
+
+        assert_eq!(
+            model
+                .thread("a")
+                .and_then(|thread| thread.updated_at.as_deref()),
+            Some("2026-11-24T07:59:39Z")
+        );
+        assert_eq!(
+            model
+                .thread("b")
+                .and_then(|thread| thread.updated_at.clone()),
+            None
+        );
     }
 
     /// A reload while the window is open puts a conversation another client
