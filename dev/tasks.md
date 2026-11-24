@@ -26,12 +26,7 @@ None.
 
 ## Completed
 
-### I-050 Pre-release 0.2.0-rc.1
-
-#### T-229: I-050 S3 — bump to 0.2.0-rc.1
-- **Status**: ✅ done | **Priority**: medium | **Area**: release
-- **Desc**: `[workspace.package].version` is `0.2.0-rc.1` (`Cargo.lock` follows); `MIGRATION_RELEASE` is `Some("0.2")`, as the test asked; `[Unreleased]` became `## [0.2.0-rc.1] — 2026-11-24` under a fresh empty `[Unreleased]`, with a note that the Windows-only checks were not run and that binaries are macOS only; the runbook names the current version.
-- **Acceptance passed** (2026-11-24): the full gate passed on the bumped version (12 steps); `koteli-cli --version` prints `koteli-cli 0.2.0-rc.1`. UNVERIFIED for the rc (by the user's decision): the GUI build and `terminal_acceptance` on Windows. The tag is the user's call.
+### I-050 Pre-release 0.2.0-rc.1 (stopped 2026-11-24)
 
 #### T-228: I-050 S2 — a readable changelog and the 0.2 line as the migration release
 - **Status**: ✅ done | **Priority**: medium | **Area**: changelog, protocol (test), docs
@@ -1777,4 +1772,9 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 422 filtered out; fi
 
 ## Cancelled
 
-None.
+### I-050 Pre-release 0.2.0-rc.1
+
+#### T-229: I-050 S3 — bump to 0.2.0-rc.1
+- **Status**: ❌ cancelled | **Priority**: medium | **Area**: release
+- **Desc**: `[workspace.package].version` is `0.2.0-rc.1` (`Cargo.lock` follows); `MIGRATION_RELEASE` is `Some("0.2")`, as the test asked; `[Unreleased]` became `## [0.2.0-rc.1] — 2026-11-24` under a fresh empty `[Unreleased]`, with a note that the Windows-only checks were not run and that binaries are macOS only; the runbook names the current version.
+- **Cancelled** (2026-11-24): merged as #426, then undone the same day by the user's decision (no tag: important features are still to come); `dev` is `0.1.0` again and `MIGRATION_RELEASE` is `None`. Before that: the full gate passed on the bumped version (12 steps); `koteli-cli --version` prints `koteli-cli 0.2.0-rc.1`. UNVERIFIED for the rc (by the user's decision): the GUI build and `terminal_acceptance` on Windows. The tag is the user's call.

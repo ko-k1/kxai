@@ -545,3 +545,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-24 | task | I-050 S1: pre-release readiness audit (10 items); scratch bump trips one bridge test; user chose rc with Windows UNVERIFIED, 0.2-line migration, regrouped changelog | used: plan-change, select-work | helped: - | misled: - | changed: -
 - 2026-11-24 | task | I-050 S2: changelog regrouped (349 entries verified), migration-release test by major.minor, runbook changelog rule | used: rules/docs, update-docs, verify-change | helped: - | misled: - | changed: -
 - 2026-11-24 | task | I-050 S3: bump to 0.2.0-rc.1, migration line recorded, changelog section dated; gate green | used: rules/git, verify-change | helped: - | misled: - | changed: -
+- 2026-11-24 | task | I-050 stopped by the user: bump undone (dev back to 0.1.0), four deferred areas back in pre-release scope | used: rules/docs, select-work | helped: - | misled: - | changed: -

@@ -378,20 +378,21 @@ stays Design or Partial and describes what exists.
 The scope below was approved by the user on 2026-11-19. Rows not named here
 are in pre-release scope with everything their Reality says is missing.
 
+**Taken back into pre-release scope by the user on 2026-11-24** (after I-050
+S3, "these still cant create tag, there are so many important feature left"):
+semantic memory and the Semantic World (the [Memory](#memory) and
+[Semantic World](#semantic-world) rows, the general Context Compiler), more
+agent roles (Domain Lead, Reviewer / Planner / Tester agents, the generic
+root hierarchy, and domain resource limits with them), smarter routing and
+cost (every missing part of the [Model Router](#model-router) rows), and
+runtime robustness (resuming from execution snapshots, ordered plan steps,
+the runtime suspending agents, repository operations in a container, and
+Podman). Their rows below no longer list them as deferred.
+
 **Whole rows deferred** past the official release:
 
 | Row | Section | Why |
 |-----|---------|-----|
-| Domain Lead agent | [Agent Hierarchy](#agent-hierarchy) | Needs a generic orchestration hierarchy, which is deferred too. |
-| Reviewer / Planner / Tester agents | [Agent Hierarchy](#agent-hierarchy) | The independent review ([AO7](#adaptive-orchestration)) already reviews risky changes. |
-| `MemoryStore` trait | [Memory](#memory) | No implementation; it waits on semantic memory. |
-| Semantic memory | [Memory](#memory) | Part of the Semantic World. |
-| Semantic World, world state, world versions | [Semantic World](#semantic-world) | The Semantic World is post-release research. |
-| Semantic blocks and entities | [Semantic World](#semantic-world) | Same. |
-| Cognitive state and cognitive transactions | [Semantic World](#semantic-world) | Same. |
-| Evidence graph and verification | [Semantic World](#semantic-world) | Same. |
-| Causal graph | [Semantic World](#semantic-world) | Same. |
-| Interaction routing | [Semantic World](#semantic-world) | Same. |
 | Input messages, deduplication, async tool dispatch, mailboxes, distributed runtime | [Durable Execution Runtime](#durable-execution-runtime) | The pre-release is a single-process runtime. |
 | Semantic conflict detection in scheduler | [Scheduler](#scheduler) | Depends on the semantic index. |
 | Semantic locking | [Consistency Model](#consistency-model) | Depends on the semantic index. |
@@ -402,22 +403,16 @@ are in pre-release scope with everything their Reality says is missing.
 | Signed capability grants | [Security Model](#security-model) | Only matters across processes or hosts. |
 | All five rows | [MCP / Distributed Protocol](#mcp--distributed-protocol) | Distributed. |
 | Deadlock detection | [Scheduler](#scheduler) | Its design is wait-for cycle detection over locks, and only the deferred semantic locking makes locks; dependency cycles are refused at registration and a task never waits on its own family. Deferred by the user 2026-11-19. |
-| Domain resource limits | [Scheduler](#scheduler) | Domains come from the deferred Domain Lead. Deferred by the user 2026-11-19. |
 | Complex priority scoring (deadline urgency, depth, etc.) | [Scheduler](#scheduler) | No input: agents create every task (ADR-0012), with priority 100, no deadline, and no dependencies. Deferred by the user 2026-11-19. |
-| Ordered plan steps (S6) | [Durable Execution Runtime](#durable-execution-runtime) | Its design builds it only on evidence of long chains of coupled steps; two recorded real-model runs planned at most 2 steps and re-planned none ([recorded run](../docs/core/adaptive-orchestration.md#recorded-run-2026-11-17-task-set-2)). Deferred by the user 2026-11-19 (I-039 S3). |
 
 **Partial rows whose missing parts are deferred**: what each row already
 does is the pre-release scope, and the rest of its Reality is deferred.
 
 | Row | Section | Deferred |
 |-----|---------|----------|
-| Root Coordinator agent | [Agent Hierarchy](#agent-hierarchy) | A generic root orchestration hierarchy. |
-| Suspension mechanism | [Agent Hierarchy](#agent-hierarchy) | The runtime suspending agents itself. |
-| Context Compiler | [Semantic World](#semantic-world) | A general compiler. |
 | Dependency Graph | [Semantic Analysis](#semantic-analysis) | `#[path]` and macro- or `cfg`-made modules. |
 | Call Graph | [Semantic Analysis](#semantic-analysis) | Type resolution. |
 | Impact Analysis Engine | [Semantic Analysis](#semantic-analysis) | Transitive and symbol-level impact, `invalid` and `affected plan` branches (stretch: transitive impact). |
-| All five rows | [Model Router](#model-router) | `Specialized`, routing by cost, task, or tier, re-routing within an attempt, escalation by spend and back down, non-Rust structure in scoring (stretch: routing by cost or tier). |
 | Policy engine and mode selection (AO2) | [Adaptive Orchestration](#adaptive-orchestration) | Imports in other languages, aliases, and Rust re-exports it misses. |
 | Execution plans per mode (AO3) | [Adaptive Orchestration](#adaptive-orchestration) | Roles, per-step permissions, the Full Orchestrated shape. |
 | Authority protocol (AO4) | [Adaptive Orchestration](#adaptive-orchestration) | Everything still missing. Keeping a parent's staged sub-task work across its retry: in two real-model runs no sub-task passed (0 of 12 parents failed after one did), so the work it would save is UNVERIFIED and a retry re-runs its sub-tasks; deferred by the user 2026-11-19 (I-039 S3). Recovering an interrupted rollback is built (I-037 S1), except one that replaced a directory. |
@@ -425,15 +420,12 @@ does is the pre-release scope, and the rest of its Reality is deferred.
 | Evidence-based completion (AO6) | [Adaptive Orchestration](#adaptive-orchestration) | Escalation of the mode, asking a human mid-task (stretch; built by I-041 S2, and a typed reply from the GUI and `koteli-cli` by I-045 S5, except from the dashboard), more re-plans. |
 | Full Orchestrated specialists (AO7) | [Adaptive Orchestration](#adaptive-orchestration) | Specialists, prover/falsifier pairs, other conflict resolution. |
 | Evaluation (AO8) | [Adaptive Orchestration](#adaptive-orchestration) | Re-plan and staged-work numbers, trends, threshold tuning. |
-| Container sandbox | [Workflow Pipeline](#workflow-pipeline) | Repository operations in a container. |
 | File-level snapshot isolation | [Consistency Model](#consistency-model) | Pins across a whole attempt, and outside edits read live. |
 | Durable or distributed event journal | [Event System](#event-system) | Distributed or shared journals only. |
 | Reasoning log viewer | [Observability](#observability) | A dedicated queryable product. |
 | Sandbox isolation (temp dir) | [Security Model](#security-model) | OS-level isolation, which the container row covers. |
 | Audit trail (security events) | [Security Model](#security-model) | Tamper evidence and authenticated approver identity; retention longer than the journal's and a per-task cap on repeated denials, which their [design](../docs/core/security-model.md#audit-trail) builds on a request or on denial loops showing, and neither has (the local journals hold no `SecurityDecision`), deferred by the user 2026-11-19 (I-039 S3). |
-| Sandbox (container) | [Security Model](#security-model) | Running under Podman: Podman is not installed on the development host, and rootful Docker is the verified OCI runtime for the pre-release (I-023 S1). Deferred by the user 2026-11-19 (I-039 S3). |
 | `/undo` command | [CLI (koteli-cli)](#cli-koteli-cli) | Undo records for `koteli-cli chat` across processes. |
-| Execution snapshots and store (R1, S2b) | [Durable Execution Runtime](#durable-execution-runtime) | Resuming from a snapshot: rebuilding in-flight work is ADR-0014's execution slices, whose row is deferred; code workers resume between turns from checkpoints (S7b). Deferred by the user 2026-11-19 (I-038 S3). |
 
 The three Partial rows that stated no missing part were checked by I-038 S2
 (2026-11-19): Parallel execution and Prometheus/metrics endpoint are Done,
