@@ -133,6 +133,7 @@ impl ClientDaemonGateway {
     pub async fn connect(target: &ConnectionTarget) -> Result<Arc<dyn DaemonGateway>, ClientError> {
         let client = match target {
             ConnectionTarget::DiscoverFrom(start_dir) => DaemonClient::connect(start_dir).await?,
+            ConnectionTarget::Remote(name) => DaemonClient::connect_remote(name).await?,
             ConnectionTarget::Endpoint(endpoint) => {
                 DaemonClient::connect_endpoint(endpoint.clone()).await?
             }

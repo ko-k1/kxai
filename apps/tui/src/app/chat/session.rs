@@ -298,6 +298,7 @@ impl App {
         let auto_compact = self.connection.daemon.get_auto_compact();
         let auto_compact_threshold = self.connection.daemon.get_auto_compact_threshold();
         let endpoint = self.connection.chat_daemon_endpoint.clone();
+        let turn_root = self.connection.daemon.turn_root(&root);
         let Some(workspace) = self.chat.workspace.as_mut() else {
             return;
         };
@@ -323,7 +324,7 @@ impl App {
             let launcher = std::sync::Arc::new(crate::daemon::DaemonTurnLauncher::new(
                 endpoint.clone(),
                 agent.profile_name(),
-                root.clone(),
+                turn_root.clone(),
             ));
             tab.chat.replace_turn_runtime(launcher, tool_defs, model);
             // Same precedence as `load_agent_launcher`: the agent's profile,

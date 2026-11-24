@@ -85,6 +85,27 @@ candidates keep the highest-precedence source. Current records hold `host`,
 They never hold the client token. Legacy host-less records still
 decode as loopback schema 0.
 
+#### Remote daemons
+
+`--daemon <name>` on `koteli-cli`, `koteli`, and `koteli-gui`, or
+`KOTELI_DAEMON=<name>`, skips discovery and connects to a daemon stored with
+`koteli-cli remote add <name> <host:port> --token <token>` (`--token -`
+reads it from stdin, keeping it out of shell history), authenticating with
+that [client token](#client-tokens) on every socket
+([ADR-0016](../adr/0016-remote-daemon-clients.md)). Remotes live in
+`~/.koteli/remotes.json` (mode 0600, `schema_version: 1`; a newer schema is
+refused, never rewritten); `koteli-cli remote list` shows names and addresses,
+never tokens, and `remote remove <name>` forgets one (the token stays valid
+until `koteli-cli clients revoke` on the daemon's machine). Until the daemon
+serves TLS, `remote add` takes only a loopback address, reached through a
+local forward such as `ssh -N -L 43137:127.0.0.1:42137 <host>`. A remote
+daemon does not share this machine's paths, so a turn's root is relative to
+its project: `ask` and `chat --resume` send `--root` as given (default `.`)
+and refuse an absolute one, the TUI sends `.`, and plain `koteli-cli chat`,
+which runs in this process, is refused with `--daemon`. A refused token or an
+unreachable tunnel each says what to fix. `@` mentions and the branch label
+in the TUI still read this machine's working directory.
+
 ### Supported Methods
 
 Only agents create tasks ([ADR-0012](../adr/0012-sessions-own-orchestration.md)),
@@ -194,6 +215,8 @@ System:
   koteli-cli pair --name <name> [--expires <n>s|m|h|d]
                                        # a client token for another machine, printed once
   koteli-cli clients [list] | koteli-cli clients revoke <name>
+  koteli-cli remote add <name> <host:port> --token <token>|- | koteli-cli remote list | koteli-cli remote remove <name>
+  koteli-cli --daemon <name> <command>  # any command against a stored remote (or KOTELI_DAEMON=<name>)
   koteli-cli config show | koteli-cli config validate | koteli-cli metrics
 
 Output:
@@ -437,7 +460,9 @@ highlighting is capped at 8 ms a frame and finishes on later frames.
 
 ## TUI (`koteli`)
 
-Ratatui dashboard over the auto-discovered daemon endpoint.
+Ratatui dashboard over the auto-discovered daemon endpoint, or the
+[remote daemon](#remote-daemons) `koteli --daemon <name>` (or
+`KOTELI_DAEMON`) names; it reconnects to the same one.
 Disconnected/manual/task/graph/chat input reduces through typed actions
 and effects; connection, task, chat, session, overlay, shell, and render
 state have separate owners; daemon/shell services are bounded with UI-visible
@@ -520,7 +545,9 @@ separator, or press `Alt+Shift+↑/↓` (terminal) and `Alt+Shift+←/→`
 ## GUI (`koteli-gui`)
 
 GPUI desktop app for Windows and Linux (Wayland/X11), laid out like a desktop
-coding agent: a thread sidebar, a transcript, and a composer.
+coding agent: a thread sidebar, a transcript, and a composer. It connects to
+the discovered daemon, or to the [remote daemon](#remote-daemons)
+`koteli-gui --daemon <name>` (or `KOTELI_DAEMON`) names, retrying the same one.
 
 - **Threads.** Each thread is one daemon conversation (`conversation_id`). A
   prompt starts a daemon-run agent turn (`chat_agent.start`, root `.`, the
@@ -615,9 +642,8 @@ its connections on that daemon at once, and on the user's other daemons
 within 2 s, as an expiring token's are. A turn such a connection started
 keeps running. A client-token connection cannot call `client_token.*`, and
 its messages and answers are labelled with the token's name instead of
-`client-<n>`. HTTP takes only the per-start token. No client can use a
-client token yet: naming a remote daemon with its token comes next
-([remote sessions](../core/security-model.md#remote-sessions-design)).
+`client-<n>`. HTTP takes only the per-start token. Clients use a client
+token through a stored [remote daemon](#remote-daemons).
 
 | Method | Route | Description |
 |--------|-------|-------------|

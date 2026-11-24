@@ -11,8 +11,10 @@ reading_order: 16
 
 Status: **Partial — accepted decision; Decision 1 (client tokens) built,
 with the token's label on the daemon's `by_client` (Decision 5 in the
-daemon; the clients' display is not built)** as of 2026-11-24 (I-047 S1,
-S2).
+daemon; the clients' display is not built); Decision 3 (remotes and
+`--daemon`) built for loopback addresses, without the certificate
+fingerprint, which comes with Decision 4** as of 2026-11-24 (I-047 S1, S2,
+S3).
 
 **Date:** 2026-11-24
 

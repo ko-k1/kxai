@@ -63,6 +63,27 @@ pub struct ChatCommand {
 }
 
 pub async fn handle_chat(cmd: ChatCommand) -> CliResult<()> {
+    if let Some(conversation_id) = cmd.resume {
+        let root = crate::gateway::turn_root(cmd.root.as_deref().map(std::path::Path::new))?;
+        return resume_chat(
+            &conversation_id,
+            resume::ResumeOptions {
+                root,
+                allow_destructive: cmd.allow_destructive,
+                system_prompt: cmd.system,
+                watch_every: std::time::Duration::from_secs(1),
+            },
+        )
+        .await;
+    }
+    // WHY refuse: this chat runs an in-process runtime, so it would ignore
+    // the remote the user named and work on this machine instead.
+    if let Some(name) = crate::gateway::selected_remote() {
+        return Err(CliError::InvalidInput(format!(
+            "`koteli-cli chat` runs on this machine; with --daemon {name} use `koteli-cli \
+             --daemon {name} chat --resume <conversation-id>` or `ask`"
+        )));
+    }
     let root_dir = cmd.root.clone().unwrap_or_else(|| ".".to_string());
     let root = std::path::PathBuf::from(&root_dir);
     let root_canonical = std::fs::canonicalize(&root)
@@ -71,19 +92,6 @@ pub async fn handle_chat(cmd: ChatCommand) -> CliResult<()> {
         })?
         .to_string_lossy()
         .to_string();
-
-    if let Some(conversation_id) = cmd.resume {
-        return resume_chat(
-            &conversation_id,
-            resume::ResumeOptions {
-                root: root_canonical,
-                allow_destructive: cmd.allow_destructive,
-                system_prompt: cmd.system,
-                watch_every: std::time::Duration::from_secs(1),
-            },
-        )
-        .await;
-    }
 
     let rt_config = CliConfig {
         llm_provider: cmd.provider.clone(),

@@ -3,6 +3,7 @@ mod connection;
 pub mod client;
 pub mod discovery;
 pub mod error;
+pub mod remotes;
 pub mod subscription;
 
 pub use client::DaemonClient;

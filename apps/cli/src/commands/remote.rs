@@ -1,0 +1,187 @@
+//! `koteli-cli remote`: name remote daemons that `--daemon <name>` connects
+//! to, each with its client token (ADR-0016 Decision 3). Needs no daemon.
+
+use std::io::{BufRead, Write};
+
+use clap::{Args, Subcommand};
+use koteli_client::remotes::{RemoteError, RemoteSummary, Remotes};
+
+use crate::error::{CliError, CliResult};
+use crate::output::format::OutputFormat;
+
+#[derive(Args)]
+pub struct RemoteCommand {
+    #[command(subcommand)]
+    pub command: RemoteSubcommand,
+}
+
+#[derive(Subcommand)]
+pub enum RemoteSubcommand {
+    /// Store a remote daemon under a name, with the client token `koteli-cli pair` printed on
+    /// its machine; until the daemon serves TLS, the address is a local forward such as
+    /// `ssh -L 43137:127.0.0.1:42137 <host>`
+    Add {
+        /// The name `--daemon` takes (A-Z a-z 0-9 . _ -)
+        name: String,
+        /// host:port, a loopback address (for example 127.0.0.1:43137)
+        address: String,
+        /// The client token, or `-` to read it from stdin (keeps it out of shell history)
+        #[arg(long)]
+        token: String,
+    },
+    /// List the stored remote daemons, never their tokens
+    List,
+    /// Forget a remote daemon (its token stays valid until revoked with `koteli-cli clients
+    /// revoke` on the daemon's machine)
+    Remove {
+        /// The remote's name
+        name: String,
+    },
+}
+
+pub fn handle_remote(command: RemoteCommand, output: OutputFormat) -> CliResult<()> {
+    let remotes = Remotes::user();
+    let mut stdout = std::io::stdout().lock();
+    match command.command {
+        RemoteSubcommand::Add {
+            name,
+            address,
+            token,
+        } => {
+            let token = if token == "-" {
+                read_token(std::io::stdin().lock())?
+            } else {
+                token
+            };
+            let added = remotes.add(&name, &address, &token).map_err(map_error)?;
+            print_one(
+                &added,
+                output,
+                &mut stdout,
+                &format!(
+                    "Added remote `{}` at {}; connect with `--daemon {}` or KOTELI_DAEMON={}.",
+                    added.name, added.address, added.name, added.name
+                ),
+            )
+        }
+        RemoteSubcommand::List => {
+            let listed = remotes.list().map_err(map_error)?;
+            print_list(&listed, output, &mut stdout)
+        }
+        RemoteSubcommand::Remove { name } => {
+            let removed = remotes.remove(&name).map_err(map_error)?;
+            print_one(
+                &removed,
+                output,
+                &mut stdout,
+                &format!(
+                    "Removed remote `{}`. Its token still opens the daemon until you run \
+                     `koteli-cli clients revoke` on that machine.",
+                    removed.name
+                ),
+            )
+        }
+    }
+}
+
+fn read_token(input: impl BufRead) -> CliResult<String> {
+    let line = input
+        .lines()
+        .next()
+        .transpose()
+        .map_err(CliError::internal)?
+        .unwrap_or_default();
+    Ok(line.trim().to_owned())
+}
+
+fn map_error(error: RemoteError) -> CliError {
+    match error {
+        RemoteError::Invalid(_) | RemoteError::NotFound(_) => {
+            CliError::InvalidInput(error.to_string())
+        }
+        RemoteError::NameTaken(_) => CliError::OperationFailed(error.to_string()),
+        RemoteError::Unavailable(_) => CliError::internal(anyhow::anyhow!(error.to_string())),
+    }
+}
+
+fn print_one(
+    remote: &RemoteSummary,
+    output_format: OutputFormat,
+    output: &mut impl Write,
+    text: &str,
+) -> CliResult<()> {
+    match output_format {
+        OutputFormat::Json => {
+            serde_json::to_writer(&mut *output, remote).map_err(CliError::internal)?;
+            writeln!(output).map_err(CliError::internal)
+        }
+        OutputFormat::Text => writeln!(output, "{text}").map_err(CliError::internal),
+    }
+}
+
+fn print_list(
+    listed: &[RemoteSummary],
+    output_format: OutputFormat,
+    output: &mut impl Write,
+) -> CliResult<()> {
+    match output_format {
+        OutputFormat::Json => {
+            for remote in listed {
+                serde_json::to_writer(&mut *output, remote).map_err(CliError::internal)?;
+                writeln!(output).map_err(CliError::internal)?;
+            }
+        }
+        OutputFormat::Text => {
+            writeln!(output, "Remote daemons:").map_err(CliError::internal)?;
+            if listed.is_empty() {
+                writeln!(
+                    output,
+                    "  (none; add one with `koteli-cli remote add <name> <host:port> --token -`)"
+                )
+                .map_err(CliError::internal)?;
+            }
+            for remote in listed {
+                writeln!(output, "  {}  {}", remote.name, remote.address)
+                    .map_err(CliError::internal)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_token_read_from_stdin_is_trimmed() {
+        assert_eq!(read_token("kt1_ab_cd\n".as_bytes()).unwrap(), "kt1_ab_cd");
+        assert_eq!(read_token("".as_bytes()).unwrap(), "");
+    }
+
+    #[test]
+    fn the_list_names_each_remote_and_its_address() {
+        let listed = [RemoteSummary {
+            name: "home".into(),
+            address: "127.0.0.1:43137".into(),
+        }];
+        let mut text = Vec::new();
+        print_list(&listed, OutputFormat::Text, &mut text).unwrap();
+        assert_eq!(
+            String::from_utf8(text).unwrap(),
+            "Remote daemons:\n  home  127.0.0.1:43137\n"
+        );
+        let mut json = Vec::new();
+        print_list(&listed, OutputFormat::Json, &mut json).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(json["address"], "127.0.0.1:43137");
+    }
+
+    #[test]
+    fn a_missing_remote_is_invalid_input() {
+        assert_eq!(
+            map_error(RemoteError::NotFound("away".into())).exit_status(),
+            CliError::InvalidInput(String::new()).exit_status()
+        );
+    }
+}

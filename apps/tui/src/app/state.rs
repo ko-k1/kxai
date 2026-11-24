@@ -31,6 +31,9 @@ pub struct ConnectionState {
     pub manual_port: String,
     pub manual_path: String,
     pub manual_focus: ManualConnectField,
+    /// The remote daemon `--daemon` or `KOTELI_DAEMON` named (ADR-0016);
+    /// the default connection and every reconnect go to it.
+    pub remote: Option<String>,
     pub(super) result_rx: Option<tokio::sync::oneshot::Receiver<connection::ConnectionResult>>,
     pub(super) task: Option<OwnedTask>,
     pub(super) initial: bool,
@@ -46,6 +49,7 @@ impl ConnectionState {
             manual_port: String::new(),
             manual_path: String::new(),
             manual_focus: ManualConnectField::Port,
+            remote: None,
             result_rx: None,
             task: None,
             initial: true,

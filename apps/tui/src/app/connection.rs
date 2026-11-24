@@ -11,6 +11,7 @@ use super::App;
 use super::config::provider_status_message;
 
 pub(super) type ConnectionResult = Result<(DaemonHandle, Vec<TaskSummary>), ClientError>;
+type BoxedConnection = std::pin::Pin<Box<dyn Future<Output = ConnectionResult> + Send>>;
 
 impl App {
     fn apply_daemon_connection(&mut self, mut daemon: DaemonHandle, tasks: Vec<TaskSummary>) {
@@ -48,7 +49,22 @@ impl App {
     }
 
     pub fn retry_connect_default(&mut self) {
-        self.start_user_connection(DaemonHandle::connect());
+        let connect = self.default_connection();
+        self.start_user_connection(connect);
+    }
+
+    /// Name the remote daemon the default connection goes to; empty or
+    /// `None` discovers a local daemon.
+    pub fn use_remote(&mut self, name: Option<String>) {
+        self.connection.remote = name.filter(|name| !name.is_empty());
+    }
+
+    /// The remote `--daemon` named, or discovery from the working directory.
+    fn default_connection(&self) -> BoxedConnection {
+        match self.connection.remote.clone() {
+            Some(name) => Box::pin(DaemonHandle::connect_remote(name)),
+            None => Box::pin(DaemonHandle::connect()),
+        }
     }
 
     pub fn retry_connect_with_port(&mut self, port: u16) {
@@ -125,7 +141,8 @@ impl App {
             && !self.is_connecting()
             && self.connection.daemon.reconnect_due()
         {
-            self.start_connection(DaemonHandle::connect());
+            let connect = self.default_connection();
+            self.start_connection(connect);
         }
     }
 

@@ -22,11 +22,60 @@ pub struct DaemonGateway {
     client: DaemonClient,
 }
 
+/// The remote daemon `--daemon` (or `KOTELI_DAEMON`) named for this
+/// process, set once by [`select_remote`] before any command connects.
+static REMOTE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+/// Connect every command of this process to the remote `name` instead of
+/// discovering a local daemon (ADR-0016 Decision 3).
+///
+/// WHY process-wide: every command connects through [`DaemonGateway::connect`],
+/// and the choice is one global option.
+pub fn select_remote(name: Option<String>) {
+    let _ = REMOTE.set(name.filter(|name| !name.is_empty()));
+}
+
+/// The remote daemon this process connects to, if `--daemon` named one.
+pub fn selected_remote() -> Option<&'static str> {
+    REMOTE.get().and_then(Option::as_deref)
+}
+
+/// The root a daemon turn names, from `--root` (default `.`).
+///
+/// WHY two rules: a local daemon shares this machine's paths, so the root is
+/// made absolute here; a remote daemon does not, so the root stays relative
+/// and the daemon resolves it against its own project.
+pub fn turn_root(given: Option<&Path>) -> CliResult<String> {
+    turn_root_for(selected_remote().is_some(), given)
+}
+
+fn turn_root_for(remote: bool, given: Option<&Path>) -> CliResult<String> {
+    let given = given.unwrap_or_else(|| Path::new("."));
+    if remote {
+        if given.is_absolute() {
+            return Err(CliError::InvalidInput(format!(
+                "--root {} is a path on this machine; with --daemon give a path relative to \
+                 the remote daemon's project",
+                given.display()
+            )));
+        }
+        return Ok(given.to_string_lossy().into_owned());
+    }
+    std::fs::canonicalize(given)
+        .map(|root| root.to_string_lossy().into_owned())
+        .map_err(|error| {
+            CliError::InvalidInput(format!("invalid root {}: {error}", given.display()))
+        })
+}
+
 impl DaemonGateway {
     pub async fn connect(start_dir: &Path) -> CliResult<Self> {
-        let client = DaemonClient::connect(start_dir)
-            .await
-            .map_err(map_connection_error)?;
+        let client = match REMOTE.get().and_then(Option::as_deref) {
+            Some(name) => connect_remote(name).await?,
+            None => DaemonClient::connect(start_dir)
+                .await
+                .map_err(map_connection_error)?,
+        };
         Ok(Self { client })
     }
 
@@ -446,6 +495,39 @@ impl EventGateway for DaemonGateway {
     }
 }
 
+/// Connect to the stored remote `name`, with errors that say what to fix:
+/// the name, the tunnel, or the token, never "start a daemon".
+async fn connect_remote(name: &str) -> CliResult<DaemonClient> {
+    let endpoint = koteli_client::remotes::Remotes::user()
+        .endpoint(name)
+        .map_err(|error| match error {
+            koteli_client::remotes::RemoteError::Unavailable(_) => {
+                CliError::internal(anyhow::anyhow!(error.to_string()))
+            }
+            _ => CliError::InvalidInput(error.to_string()),
+        })?;
+    let authority = endpoint.authority();
+    DaemonClient::connect_endpoint(endpoint)
+        .await
+        .map_err(|error| remote_connection_error(name, &authority, error))
+}
+
+fn remote_connection_error(name: &str, authority: &str, error: ClientError) -> CliError {
+    match error {
+        ClientError::Daemon {
+            code: Some(ProtocolErrorCode::PermissionDenied),
+            message,
+        } => CliError::Unavailable(format!(
+            "remote daemon `{name}` refused its client token ({message}); issue a new one with \
+             `koteli-cli pair` on its machine and store it again with `koteli-cli remote add`"
+        )),
+        error => CliError::Unavailable(format!(
+            "remote daemon `{name}` at {authority} is unreachable: {error}. Is its tunnel \
+             (`ssh -L`) open and the daemon running?"
+        )),
+    }
+}
+
 fn map_connection_error(error: ClientError) -> CliError {
     CliError::Unavailable(format!(
         "daemon unavailable: {error}. Start one with `kotelid` and retry"
@@ -478,6 +560,50 @@ fn map_request_error(error: ClientError) -> CliError {
             message,
         } => CliError::OperationFailed(message),
         error => CliError::internal(anyhow::anyhow!("daemon request failed: {error}")),
+    }
+}
+
+#[cfg(test)]
+mod remote_error_tests {
+    use super::*;
+
+    #[test]
+    fn a_remote_failure_says_what_to_fix() {
+        let refused = remote_connection_error(
+            "home",
+            "127.0.0.1:43137",
+            ClientError::Daemon {
+                code: Some(ProtocolErrorCode::PermissionDenied),
+                message: "invalid daemon token".into(),
+            },
+        );
+        assert!(refused.to_string().contains("koteli-cli pair"), "{refused}");
+        assert!(!refused.to_string().contains("kotelid"), "{refused}");
+        let unreachable = remote_connection_error(
+            "home",
+            "127.0.0.1:43137",
+            ClientError::ConnectionRefused("127.0.0.1:43137: refused".into()),
+        );
+        assert!(unreachable.to_string().contains("ssh -L"), "{unreachable}");
+        assert_eq!(unreachable.exit_status(), 3);
+    }
+
+    #[test]
+    fn a_remote_turn_root_stays_relative_and_a_local_one_is_absolute() {
+        assert_eq!(turn_root_for(true, None).unwrap(), ".");
+        assert_eq!(
+            turn_root_for(true, Some(Path::new("crates/core"))).unwrap(),
+            "crates/core"
+        );
+        let absolute = std::env::temp_dir();
+        assert_eq!(
+            turn_root_for(true, Some(&absolute))
+                .unwrap_err()
+                .exit_status(),
+            2
+        );
+        let local = turn_root_for(false, None).unwrap();
+        assert!(Path::new(&local).is_absolute(), "{local}");
     }
 }
 

@@ -40,6 +40,9 @@ pub struct DaemonHandle {
     endpoint: Option<DaemonEndpoint>,
     /// The daemon's graph at connect, until the app takes it.
     graph_snapshot: Option<koteli_protocol::GraphSnapshotResult>,
+    /// Reached as a remote daemon (`--daemon`): this machine's paths mean
+    /// nothing to it, so turns name the daemon's project root as `.`.
+    remote: bool,
 }
 
 impl DaemonHandle {

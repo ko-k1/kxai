@@ -88,6 +88,9 @@ const HISTORY_REQUEST_CAPACITY: usize = 4;
 pub struct App {
     pub model: GuiModel,
     gateway: Option<Arc<dyn DaemonGateway>>,
+    /// The remote daemon `--daemon` or `KOTELI_DAEMON` named (ADR-0016);
+    /// connecting and retrying go to it instead of discovery.
+    remote: Option<String>,
     /// Agents whose histories the event relay should load, in line with
     /// the events it relays.
     history_requests: Option<mpsc::Sender<AgentId>>,
@@ -193,16 +196,26 @@ impl App {
             graph_bounds: Rc::new(Cell::new(None)),
             graph_focus: cx.focus_handle(),
             steer_input,
+            remote: None,
             _subscriptions: subscriptions,
         }
     }
 
+    /// Send every connection to the remote daemon `name`.
+    pub fn use_remote(&mut self, name: Option<String>) {
+        self.remote = name;
+    }
+
+    /// Connect to the remote daemon [`Self::use_remote`] named, or discover
+    /// one from the working directory.
     pub fn connect(&mut self, cx: &mut Context<Self>) {
-        let start_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        self.dispatch(
-            Action::RequestConnect(ConnectionTarget::DiscoverFrom(start_dir)),
-            cx,
-        );
+        let target = match self.remote.clone() {
+            Some(name) => ConnectionTarget::Remote(name),
+            None => ConnectionTarget::DiscoverFrom(
+                std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            ),
+        };
+        self.dispatch(Action::RequestConnect(target), cx);
     }
 
     pub fn open_manual_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
