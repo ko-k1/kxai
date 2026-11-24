@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Changed
+- **The GUI's conversation list stays current**: it reloads when a turn starts, waits, or ends on
+  a conversation the window is not following, so one another client starts appears at the top
+  (newest first) and a waiting mark clears when its prompt is answered elsewhere. A lost or failed
+  connection now shows its reason under `Not connected · click to retry` in the shared wording
+  (with the remote's advice for `--daemon`) instead of a red `Daemon event stream closed` error, a
+  remote connection reads `Connected · home (<host>:<port>)`, and the last "thread" messages say
+  "conversation".
 - **The same event reads the same in every client**: a prompt settled elsewhere now reads
   `write_file allowed by laptop` (or `denied`, `answered`, `by automation`, or `the write_file prompt
   expired unanswered; the call was denied`) in `koteli-cli`, the TUI, and the GUI alike. A daemon that

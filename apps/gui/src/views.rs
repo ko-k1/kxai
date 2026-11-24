@@ -301,12 +301,38 @@ impl App {
                                     .text_size(px(12.))
                                     .text_color(theme::TEXT_SECONDARY)
                                     .child(match (connected, endpoint) {
-                                        (true, Some(endpoint)) => format!("Connected · {endpoint}"),
+                                        // WHY the name: a remote is chosen by name
+                                        // (`--daemon`), so the status says which one.
+                                        (true, Some(endpoint)) => match &self.model.remote {
+                                            Some(name) => {
+                                                format!("Connected · {name} ({endpoint})")
+                                            }
+                                            None => format!("Connected · {endpoint}"),
+                                        },
                                         (true, None) => "Connected".into(),
                                         _ if self.model.is_connecting() => "Connecting…".into(),
                                         _ => "Not connected · click to retry".into(),
                                     }),
                             ),
+                    )
+                    .when_some(
+                        (!connected && !self.model.is_connecting())
+                            .then(|| self.model.disconnect_reason.clone())
+                            .flatten(),
+                        |column, reason| {
+                            column.child(
+                                div()
+                                    .id("disconnect-reason")
+                                    .px(px(10.))
+                                    .pb(px(6.))
+                                    .text_size(px(11.))
+                                    .text_color(theme::TEXT_MUTED)
+                                    // WHY clamped: a discovery report names every
+                                    // endpoint it tried; the advice ends it.
+                                    .line_clamp(4)
+                                    .child(reason),
+                            )
+                        },
                     ),
             )
     }
