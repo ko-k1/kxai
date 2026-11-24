@@ -345,6 +345,37 @@ impl DaemonClient {
         self.call(RpcMethod::DaemonStatus, ()).await
     }
 
+    /// Issue a client token named `label` (ADR-0016); the daemon answers only
+    /// a connection authenticated with its per-start token.
+    pub async fn issue_client_token(
+        &mut self,
+        params: koteli_protocol::ClientTokenIssueParams,
+    ) -> Result<koteli_protocol::ClientTokenIssueResult, ClientError> {
+        self.call(RpcMethod::ClientTokenIssue, params).await
+    }
+
+    /// List the daemon's client tokens, never their secrets.
+    pub async fn list_client_tokens(
+        &mut self,
+    ) -> Result<koteli_protocol::ClientTokenListResult, ClientError> {
+        self.call(RpcMethod::ClientTokenList, serde_json::Value::Null)
+            .await
+    }
+
+    /// Revoke the client token named `label`; its connections close.
+    pub async fn revoke_client_token(
+        &mut self,
+        label: &str,
+    ) -> Result<koteli_protocol::ClientTokenRevokeResult, ClientError> {
+        self.call(
+            RpcMethod::ClientTokenRevoke,
+            koteli_protocol::ClientTokenRevokeParams {
+                label: label.to_owned(),
+            },
+        )
+        .await
+    }
+
     pub async fn get_agent_profiles(
         &mut self,
     ) -> Result<HashMap<String, AgentProfileEntry>, ClientError> {

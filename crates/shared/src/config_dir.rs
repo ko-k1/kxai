@@ -90,6 +90,17 @@ pub fn auth_token(port: u16) -> Option<PathBuf> {
     auth_dir().map(|dir| dir.join(format!("{port}.token")))
 }
 
+/// The client tokens a daemon accepts beside its per-start token,
+/// `~/.koteli/auth/clients.json` (ADR-0016), or `None` without a home
+/// directory.
+///
+/// WHY one file for the user, not one per port: a token names a client of the
+/// user, not of one daemon start, so it outlives restarts and opens each of
+/// the user's daemons on that machine.
+pub fn client_tokens() -> Option<PathBuf> {
+    auth_dir().map(|dir| dir.join("clients.json"))
+}
+
 /// The home and project config files, in increasing order of precedence.
 ///
 /// Callers read them in order and let each later file override the keys it

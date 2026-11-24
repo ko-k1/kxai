@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **Client tokens**: `koteli-cli pair --name <name> [--expires 30d]` issues a named token another
+  machine can authenticate to your daemon with, printed once (at most 365 days; 30 by default).
+  `koteli-cli clients` lists them and when each was last used, and `koteli-cli clients revoke
+  <name>` refuses it and closes its open connections. They are kept as hashes in
+  `~/.koteli/auth/clients.json`, survive daemon restarts, and open each of your daemons; a client
+  token cannot issue or revoke tokens. New RPCs `client_token.issue`, `client_token.list`, and
+  `client_token.revoke`; the per-start token works as before. Clients connect with a client token
+  once they can name a remote daemon (next, I-047 S3).
 - **Automated gate and question answers are announced**: in `automate` mode, the merge gate's
   decision and the reply a worker's question got are now published as `PromptResolved` by
   `automation`, as automated tool answers already were, so a client attaching later sees what was

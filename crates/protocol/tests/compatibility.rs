@@ -289,3 +289,66 @@ fn a_conversation_list_keeps_its_field_names() {
     let pinned: serde_json::Value = serde_json::from_str(CONVERSATION_LIST_RESULT).unwrap();
     assert_eq!(again, pinned);
 }
+
+const CLIENT_TOKEN_RESULTS: &str = include_str!("fixtures/client-token-results.json");
+
+#[test]
+fn client_token_messages_keep_their_field_names() {
+    use koteli_protocol::{
+        ClientTokenIssueParams, ClientTokenIssueResult, ClientTokenListResult,
+        ClientTokenRevokeParams, ClientTokenRevokeResult,
+    };
+    let pinned: serde_json::Value = serde_json::from_str(CLIENT_TOKEN_RESULTS).unwrap();
+
+    let issue: ClientTokenIssueParams =
+        serde_json::from_value(pinned["issue_params"].clone()).unwrap();
+    assert_eq!(issue.label, "laptop");
+    assert_eq!(issue.expires_in_secs, Some(2_592_000));
+    // Without an expiry the daemon's default applies.
+    let bare: ClientTokenIssueParams =
+        serde_json::from_value(serde_json::json!({ "label": "laptop" })).unwrap();
+    assert_eq!(bare.expires_in_secs, None);
+
+    let issued: ClientTokenIssueResult =
+        serde_json::from_value(pinned["issue_result"].clone()).unwrap();
+    assert!(
+        issued
+            .token
+            .starts_with(koteli_protocol::CLIENT_TOKEN_PREFIX)
+    );
+    // Never used yet: no `last_used_at_unix_ms`.
+    assert_eq!(issued.summary.last_used_at_unix_ms, None);
+    let listed: ClientTokenListResult =
+        serde_json::from_value(pinned["list_result"].clone()).unwrap();
+    assert_eq!(
+        listed.tokens[0].last_used_at_unix_ms,
+        Some(1_764_000_600_000)
+    );
+    let revoke: ClientTokenRevokeParams =
+        serde_json::from_value(pinned["revoke_params"].clone()).unwrap();
+    let revoked: ClientTokenRevokeResult =
+        serde_json::from_value(pinned["revoke_result"].clone()).unwrap();
+    assert_eq!(revoked.revoked.label, revoke.label);
+
+    // Re-encoding keeps every spelling the fixture pins.
+    assert_eq!(
+        serde_json::to_value(&issue).unwrap(),
+        pinned["issue_params"]
+    );
+    assert_eq!(
+        serde_json::to_value(&issued).unwrap(),
+        pinned["issue_result"]
+    );
+    assert_eq!(
+        serde_json::to_value(&listed).unwrap(),
+        pinned["list_result"]
+    );
+    assert_eq!(
+        serde_json::to_value(&revoke).unwrap(),
+        pinned["revoke_params"]
+    );
+    assert_eq!(
+        serde_json::to_value(&revoked).unwrap(),
+        pinned["revoke_result"]
+    );
+}

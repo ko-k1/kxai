@@ -9,8 +9,10 @@ reading_order: 16
 
 # ADR-0016: Remote Daemon Clients
 
-Status: **Future — accepted decision; nothing built** as of 2026-11-24
-(I-047 S1).
+Status: **Partial — accepted decision; Decision 1 (client tokens) built,
+with the token's label on the daemon's `by_client` (Decision 5 in the
+daemon; the clients' display is not built)** as of 2026-11-24 (I-047 S1,
+S2).
 
 **Date:** 2026-11-24
 

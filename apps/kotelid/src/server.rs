@@ -12,7 +12,8 @@ use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tracing::{error, info};
 
-use crate::auth::{AuthToken, AuthTokenFile};
+use crate::auth::{AuthToken, AuthTokenFile, Authenticator};
+use crate::client_tokens::ClientTokens;
 use crate::config::Cli;
 use crate::endpoint::{EndpointFiles, build_daemon_endpoint};
 use crate::handler::handle_connection;
@@ -65,10 +66,16 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     // One set per listener: each listener fills its own, `GET /metrics`
     // reports both.
     let connections = Connections::new(DEFAULT_WAITING_CONNECTIONS);
+    // WHY no failure here: a missing or unreadable `clients.json` only
+    // refuses client tokens; the per-start token keeps working.
+    let authenticator = Authenticator::new(
+        token.clone(),
+        Arc::new(ClientTokens::new(koteli_shared::config_dir::client_tokens())),
+    );
     let mut tcp_server = tokio::spawn(serve_tcp(
         tcp_listener,
         application.clone(),
-        token.clone(),
+        authenticator,
         shutdown_rx.clone(),
         connections.tcp.clone(),
     ));
@@ -167,7 +174,7 @@ fn publish_token(port: u16) -> anyhow::Result<AuthTokenFile> {
 pub(crate) async fn serve_tcp(
     listener: TcpListener,
     application: Arc<DaemonApplication>,
-    token: AuthToken,
+    authenticator: Authenticator,
     mut shutdown: watch::Receiver<bool>,
     waiting: Arc<WaitingConnections>,
 ) -> std::io::Result<()> {
@@ -186,7 +193,7 @@ pub(crate) async fn serve_tcp(
                         connections.spawn(handle_connection(
                             stream,
                             application.clone(),
-                            token.clone(),
+                            authenticator.clone(),
                             shutdown.clone(),
                             waiting.admit(),
                         ));
@@ -347,7 +354,7 @@ mod tests {
         let server = tokio::spawn(serve_tcp(
             listener,
             application.clone(),
-            test_support::token(),
+            test_support::authenticator(),
             shutdown_rx,
             WaitingConnections::new(ListenerKind::Tcp, DEFAULT_WAITING_CONNECTIONS),
         ));

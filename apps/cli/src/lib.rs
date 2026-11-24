@@ -59,6 +59,12 @@ pub enum Command {
     /// List recorded security decisions (the audit trail)
     Audit(commands::audit::AuditCommand),
 
+    /// Issue a client token another machine connects to this daemon with
+    Pair(commands::clients::PairCommand),
+
+    /// List or revoke client tokens
+    Clients(commands::clients::ClientsCommand),
+
     /// Show metrics
     Metrics,
 
@@ -88,6 +94,8 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         Some(Command::Trace(command)) => commands::trace::handle_trace(command, output).await,
         Some(Command::Log(command)) => commands::trace::handle_log(command, output).await,
         Some(Command::Audit(command)) => commands::audit::handle_audit(command, output).await,
+        Some(Command::Pair(command)) => commands::clients::handle_pair(command, output).await,
+        Some(Command::Clients(command)) => commands::clients::handle_clients(command, output).await,
         Some(Command::Metrics) => commands::status::handle_metrics(output).await,
         Some(Command::Config(command)) => commands::config::handle_config(command, output).await,
         None => {
@@ -137,6 +145,8 @@ mod tests {
                 "trace",
                 "log",
                 "audit",
+                "pair",
+                "clients",
                 "metrics",
                 "config"
             ]

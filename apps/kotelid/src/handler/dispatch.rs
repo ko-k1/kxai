@@ -30,6 +30,16 @@ pub(super) async fn dispatch(
                 authenticated: true,
             },
         ),
+        // WHY refused here: the TCP handler answers these with the
+        // connection's credential, which this dispatch does not know.
+        Ok(
+            RpcMethod::ClientTokenIssue | RpcMethod::ClientTokenList | RpcMethod::ClientTokenRevoke,
+        ) => ResponseEnvelope::coded_err(
+            request.id,
+            koteli_protocol::ProtocolErrorCode::PermissionDenied,
+            "client tokens are managed only over a TCP connection authenticated with the \
+             per-start token",
+        ),
         Ok(RpcMethod::ListTasks) => list_tasks(request, state).await,
         Ok(RpcMethod::GetTask) => get_task(request, state).await,
         Ok(RpcMethod::CancelTask) => cancel_task(request, state).await,

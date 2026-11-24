@@ -66,6 +66,13 @@ pub enum RpcMethod {
     ConversationDelete,
     /// Fetch a coherent daemon status snapshot.
     DaemonStatus,
+    /// Issue a named client token with an expiry (ADR-0016); answered only
+    /// on a connection authenticated with the per-start token.
+    ClientTokenIssue,
+    /// List the client tokens, never their secrets.
+    ClientTokenList,
+    /// Revoke a client token and close its connections.
+    ClientTokenRevoke,
     /// Open a task-scoped transactional workspace.
     WorkspaceOpen,
     /// Invoke one allowed workspace tool.
@@ -114,6 +121,9 @@ impl RpcMethod {
             Self::ConversationRename => "conversation.rename",
             Self::ConversationDelete => "conversation.delete",
             Self::DaemonStatus => "daemon_status",
+            Self::ClientTokenIssue => "client_token.issue",
+            Self::ClientTokenList => "client_token.list",
+            Self::ClientTokenRevoke => "client_token.revoke",
             Self::WorkspaceOpen => "workspace.open",
             Self::WorkspaceCall => "workspace.call",
             Self::WorkspaceCommit => "workspace.commit",
@@ -186,6 +196,9 @@ impl FromStr for RpcMethod {
             "conversation.rename" => Ok(Self::ConversationRename),
             "conversation.delete" => Ok(Self::ConversationDelete),
             "daemon_status" => Ok(Self::DaemonStatus),
+            "client_token.issue" => Ok(Self::ClientTokenIssue),
+            "client_token.list" => Ok(Self::ClientTokenList),
+            "client_token.revoke" => Ok(Self::ClientTokenRevoke),
             "workspace.open" => Ok(Self::WorkspaceOpen),
             "workspace.call" => Ok(Self::WorkspaceCall),
             "workspace.commit" => Ok(Self::WorkspaceCommit),
@@ -233,6 +246,9 @@ mod tests {
             RpcMethod::ConversationRename,
             RpcMethod::ConversationDelete,
             RpcMethod::DaemonStatus,
+            RpcMethod::ClientTokenIssue,
+            RpcMethod::ClientTokenList,
+            RpcMethod::ClientTokenRevoke,
             RpcMethod::WorkspaceOpen,
             RpcMethod::WorkspaceCall,
             RpcMethod::WorkspaceCommit,

@@ -17,6 +17,18 @@ pub fn token() -> AuthToken {
     AuthToken::fixed(TEST_TOKEN)
 }
 
+/// The per-start [`TEST_TOKEN`] with no client tokens.
+pub fn authenticator() -> crate::auth::Authenticator {
+    authenticator_with(crate::client_tokens::ClientTokens::new(None))
+}
+
+/// The per-start [`TEST_TOKEN`] beside `clients`.
+pub fn authenticator_with(
+    clients: crate::client_tokens::ClientTokens,
+) -> crate::auth::Authenticator {
+    crate::auth::Authenticator::new(token(), std::sync::Arc::new(clients))
+}
+
 /// Authenticate a raw test connection with [`TEST_TOKEN`].
 pub async fn authenticate(stream: &mut TcpStream) {
     let request = RequestEnvelope::new(

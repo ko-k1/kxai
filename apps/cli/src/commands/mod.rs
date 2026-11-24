@@ -2,6 +2,7 @@ pub mod agent;
 pub mod ask;
 pub mod audit;
 pub mod chat;
+pub mod clients;
 pub mod config;
 pub mod conversation;
 pub mod dashboard;
