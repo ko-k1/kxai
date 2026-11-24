@@ -371,8 +371,9 @@ HTTP (I-010 S2), built from the [design](#daemon-throttling-design) below.
   refused ones) stays in the set and can be closed. An authenticated
   connection, an open event stream included, is never closed by the bound.
 - **What a closed peer sees.** Its socket closes, as an unauthenticated
-  peer's does; no new error code, so every client version reports
-  `daemon unavailable`, and a browser retries on a new connection.
+  peer's does; no new error code, so every client reports the daemon as
+  not reachable (`daemon not reachable: …`), and a browser retries on a new
+  connection.
 - **Metrics.** `GET /metrics` reports `koteli_connections_waiting` and
   `koteli_connections_evicted_total`, one sample per listener
   (`listener="tcp"`, `listener="http"`, and `listener="remote"` for the

@@ -20,7 +20,9 @@ pub(super) fn draw_disconnected(f: &mut Frame, area: Rect, app: &App) {
     let key_style = Style::default()
         .fg(theme().accent)
         .add_modifier(Modifier::BOLD);
-    let text = Text::from(vec![
+    // WHY by target: a remote daemon is not started here, so the local
+    // `kotelid` hint would be wrong advice (I-048 S3).
+    let mut lines = vec![
         Line::from(""),
         Line::from(vec![
             Span::styled("● ", Style::default().fg(state_color)),
@@ -28,7 +30,7 @@ pub(super) fn draw_disconnected(f: &mut Frame, area: Rect, app: &App) {
                 if connecting {
                     "Connecting…"
                 } else {
-                    "Looking for daemon…"
+                    koteli_protocol::NOT_CONNECTED
                 },
                 Style::default()
                     .fg(state_color)
@@ -36,14 +38,27 @@ pub(super) fn draw_disconnected(f: &mut Frame, area: Rect, app: &App) {
             ),
         ]),
         Line::from(""),
-        Line::from("koteli can't reach kotelid."),
-        Line::from("Start it in another terminal; reconnect is automatic."),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled("$ ", Style::default().fg(theme().muted)),
-            Span::styled("kotelid", Style::default().fg(theme().success)),
+    ];
+    match app.connection.remote.as_deref() {
+        None => lines.extend([
+            Line::from("koteli can't reach kotelid."),
+            Line::from("Start it in another terminal; reconnect is automatic."),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled("$ ", Style::default().fg(theme().muted)),
+                Span::styled("kotelid", Style::default().fg(theme().success)),
+            ]),
         ]),
-        Line::from(""),
+        Some(name) => lines.extend([
+            Line::from(format!("koteli can't reach remote daemon `{name}`.")),
+            Line::from(format!(
+                "{}; reconnect is automatic.",
+                capitalize(&koteli_protocol::daemon_advice(Some(name)))
+            )),
+        ]),
+    }
+    lines.push(Line::from(""));
+    lines.extend([
         Line::from(vec![
             Span::styled("r", key_style),
             Span::raw(" retry now     "),
@@ -57,6 +72,7 @@ pub(super) fn draw_disconnected(f: &mut Frame, area: Rect, app: &App) {
             Span::raw(" open chat"),
         ]),
     ]);
+    let text = Text::from(lines);
 
     let block = Block::default()
         .borders(Borders::ALL)
@@ -146,4 +162,11 @@ pub(super) fn draw_manual_connect(f: &mut Frame, area: Rect, app: &mut App) {
     let area = super::centered_rect(area, 60, 40);
     clear(f, area);
     f.render_widget(Paragraph::new(text).block(block).centered(), area);
+}
+
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }

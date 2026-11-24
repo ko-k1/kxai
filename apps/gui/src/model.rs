@@ -667,23 +667,33 @@ impl Thread {
             }
             ChatAgentEvent::PromptResolved {
                 id,
+                name,
                 answer,
                 by_client,
-                ..
             } => {
                 // WHY only an open one: this window's own answer already
                 // settled its card.
                 if let Some(state) = self.confirm_mut(&id)
                     && matches!(state, ConfirmState::Pending | ConfirmState::Sending(_))
                 {
-                    *state = match answer {
-                        Some(answer) => ConfirmState::Answered(format!(
-                            "{} by {}",
-                            confirmation_label(&answer),
-                            by_client.as_deref().unwrap_or("another client")
-                        )),
-                        None => ConfirmState::Expired,
-                    };
+                    // WHY the shared sentence: every client words a settled
+                    // prompt alike.
+                    let decision = answer.as_ref().map(|answer| match answer {
+                        ChatConfirmationAction::AllowOnce
+                        | ChatConfirmationAction::AllowSession
+                        | ChatConfirmationAction::AllowDir => {
+                            koteli_protocol::PromptDecision::Allowed
+                        }
+                        ChatConfirmationAction::AskAgent { .. } => {
+                            koteli_protocol::PromptDecision::Answered
+                        }
+                        ChatConfirmationAction::Deny => koteli_protocol::PromptDecision::Denied,
+                    });
+                    *state = ConfirmState::Answered(koteli_protocol::prompt_settled_text(
+                        &name,
+                        decision,
+                        by_client.as_deref(),
+                    ));
                 }
             }
             ChatAgentEvent::Error(failure) => {
@@ -1439,7 +1449,8 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
                 effects.push(Effect::LoadConversations);
                 effects
             } else {
-                model.operation_error = Some("Cannot refresh tasks while disconnected.".into());
+                model.operation_error =
+                    Some("Cannot refresh tasks: not connected to the daemon.".into());
                 Vec::new()
             }
         }
@@ -1465,7 +1476,8 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
                 model.operation_error = None;
                 vec![Effect::CancelTask(task_id)]
             } else {
-                model.operation_error = Some("Cannot cancel a task while disconnected.".into());
+                model.operation_error =
+                    Some("Cannot cancel a task: not connected to the daemon.".into());
                 Vec::new()
             }
         }
@@ -1484,7 +1496,8 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
                 model.operation_error = None;
                 vec![Effect::RetryTask(task_id)]
             } else {
-                model.operation_error = Some("Cannot retry a task while disconnected.".into());
+                model.operation_error =
+                    Some("Cannot retry a task: not connected to the daemon.".into());
                 Vec::new()
             }
         }
@@ -1562,7 +1575,7 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
         Action::RunCommand { input } => run_command(model, &input),
         Action::RetryTurn => {
             if !model.is_connected() {
-                model.operation_error = Some("Cannot retry while disconnected.".into());
+                model.operation_error = Some("Cannot retry: not connected to the daemon.".into());
                 return Vec::new();
             }
             let Some(thread) = model.current_thread_mut() else {
@@ -1888,7 +1901,7 @@ fn send_prompt(model: &mut GuiModel, text: String, new_thread_id: ThreadId) -> V
         return Vec::new();
     }
     if !model.is_connected() {
-        model.operation_error = Some("Cannot send while the daemon is disconnected.".into());
+        model.operation_error = Some("Cannot send: not connected to the daemon.".into());
         return Vec::new();
     }
     // WHY the composer answers: a worker's question waits for text, and the
@@ -3848,14 +3861,20 @@ mod tests {
             (
                 Some(ChatConfirmationAction::AllowOnce),
                 Some("client-4"),
-                ConfirmState::Answered("Allowed once by client-4".into()),
+                ConfirmState::Answered("write_file allowed by client-4".into()),
             ),
             (
                 Some(ChatConfirmationAction::Deny),
                 Some("automation"),
-                ConfirmState::Answered("Denied by automation".into()),
+                ConfirmState::Answered("write_file denied by automation".into()),
             ),
-            (None, None, ConfirmState::Expired),
+            (
+                None,
+                None,
+                ConfirmState::Answered(
+                    "the write_file prompt expired unanswered; the call was denied".into(),
+                ),
+            ),
         ];
         for (answer, by, expected) in cases {
             let mut model = running_thread();

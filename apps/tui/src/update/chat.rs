@@ -257,7 +257,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
                     let is_slash = input.starts_with('/');
                     if !is_slash && !daemon_connected {
                         chat.notify_warn(
-                            "Daemon not connected. Start kotelid or reconnect; draft preserved.",
+                            "Not connected to the daemon; reconnect to send (draft kept).",
                         );
                         return false;
                     }
@@ -1226,7 +1226,7 @@ mod tests {
                 .last()
                 .unwrap()
                 .text
-                .contains("draft preserved")
+                .contains("draft kept")
         );
         let _ = std::fs::remove_dir_all(root);
     }

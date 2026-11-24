@@ -21,7 +21,7 @@ use tokio::sync::{mpsc, oneshot};
 use super::{ChatSessionLedger, SharedDaemonEndpoint};
 use crate::model::chat::{AgentTurnResult, TurnInput, TurnLauncher, TurnRequest, TurnStream};
 
-const NOT_CONNECTED: &str = "daemon not connected; start kotelid or reconnect from the TUI";
+const NOT_CONNECTED: &str = "Not connected to the daemon; reconnect to send";
 
 /// How often a lost attachment is re-established before the turn is reported
 /// lost, and how long to wait before each try.
@@ -892,7 +892,7 @@ mod tests {
             .await
             .unwrap_err();
 
-        assert!(error.to_string().contains("daemon not connected"));
+        assert!(error.to_string().contains("Not connected to the daemon"));
     }
 
     /// What the daemon answers a turn's `conversation.get` with.
@@ -1665,7 +1665,7 @@ mod tests {
         let Some(ChatEvent::Error(error)) = events.recv().await else {
             panic!("an unreachable daemon must fail the turn");
         };
-        assert!(error.to_string().contains("daemon not connected"));
+        assert!(error.to_string().contains("Not connected to the daemon"));
         // No result: the model falls back to its pre-turn snapshot and retry.
         assert!(result.await.is_err());
         task.await.unwrap();

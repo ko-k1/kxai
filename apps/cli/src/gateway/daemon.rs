@@ -522,9 +522,9 @@ fn remote_connection_error(name: &str, authority: &str, error: ClientError) -> C
              token needs a new one from `koteli-cli pair` on its machine, stored again with \
              `koteli-cli remote add`"
         )),
-        error => CliError::Unavailable(format!(
-            "remote daemon `{name}` at {authority}: {error}. Check that the daemon runs, and \
-             that its tunnel is open if the remote is a local forward"
+        error => CliError::Unavailable(koteli_protocol::daemon_not_reachable(
+            Some(name),
+            &format!("{authority}: {error}"),
         )),
     }
 }
@@ -539,8 +539,9 @@ fn map_stream_connection_error(endpoint: &DaemonEndpoint, error: ClientError) ->
 }
 
 fn map_connection_error(error: ClientError) -> CliError {
-    CliError::Unavailable(format!(
-        "daemon unavailable: {error}. Start one with `kotelid` and retry"
+    CliError::Unavailable(koteli_protocol::daemon_not_reachable(
+        None,
+        &error.to_string(),
     ))
 }
 

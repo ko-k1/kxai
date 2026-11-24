@@ -89,20 +89,18 @@ pub(super) fn prompt_resolved_line(
     answer: Option<&ChatConfirmationAction>,
     by_client: Option<&str>,
 ) -> String {
-    let Some(answer) = answer else {
-        return format!(
-            "\x1b[2m· the {name} prompt expired unanswered; the call was denied\x1b[0m"
-        );
-    };
-    let decided = match answer {
+    let decision = answer.map(|answer| match answer {
         ChatConfirmationAction::AllowOnce
         | ChatConfirmationAction::AllowSession
-        | ChatConfirmationAction::AllowDir => "allowed",
-        ChatConfirmationAction::AskAgent { .. } => "answered",
-        ChatConfirmationAction::Deny => "denied",
-    };
-    let who = by_client.unwrap_or("another client");
-    format!("\x1b[2m· {name} {decided} by {who}\x1b[0m")
+        | ChatConfirmationAction::AllowDir => koteli_protocol::PromptDecision::Allowed,
+        ChatConfirmationAction::AskAgent { .. } => koteli_protocol::PromptDecision::Answered,
+        ChatConfirmationAction::Deny => koteli_protocol::PromptDecision::Denied,
+    });
+    // WHY the shared sentence: every client words a settled prompt alike.
+    format!(
+        "\x1b[2m· {}\x1b[0m",
+        koteli_protocol::prompt_settled_text(name, decision, by_client)
+    )
 }
 
 /// What to type after a typed prompt.

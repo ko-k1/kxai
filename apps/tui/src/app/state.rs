@@ -43,7 +43,11 @@ impl ConnectionState {
     pub(super) fn disconnected() -> Self {
         Self {
             connected: false,
-            status_message: "Daemon not found — start kotelid".into(),
+            status_message: format!(
+                "{} — {}",
+                koteli_protocol::NOT_CONNECTED,
+                koteli_protocol::daemon_advice(None)
+            ),
             daemon: DaemonHandle::disconnected(),
             chat_daemon_endpoint: SharedDaemonEndpoint::default(),
             manual_port: String::new(),
