@@ -28,6 +28,11 @@ None.
 
 ### I-051 Runtime robustness
 
+#### T-235: I-051 S4 — design ordered plan steps
+- **Status**: ✅ done | **Priority**: medium | **Area**: orchestration (design)
+- **Desc**: [ordered plan steps (design)](../docs/core/adaptive-orchestration.md#ordered-plan-steps-design): evidence (coupled targets merged by union-find, direction discarded; recorded runs had no chains; tasks already support dependencies; a later step cannot see an earlier step's staged change), three options, option A recommended.
+- **Acceptance passed** (2026-11-25): the user chose to design despite the recorded runs, then accepted all four decisions (option A; callee before caller, cycles kept together; dependent steps seeded with earlier staged changes; optional `after` on `TaskPlan` steps); docs checks pass.
+
 #### T-234: `koteli-cli task approve` — answer a waiting merge from any terminal
 - **Status**: ✅ done | **Priority**: medium | **Area**: protocol, kotelid, client, CLI, application (approvals)
 - **Desc**: asked for by the user 2026-11-25 ("task approve, next") after S3b. New RPC `approve_task` (`task_id`, `deny?`) → `task_id`, `approved`; `koteli-cli task approve <id> [--deny]`. It answers a gate parked by S3b; a task with no conversation now parks too (without a notice) instead of being refused, answerable only this way; 30-minute limit as before. The conversation notice names the command.
