@@ -88,6 +88,24 @@ impl App {
         self.queue_live_chat_observation(session_id, 1);
     }
 
+    /// `/stop`: stop the focused tab's running turn at once, as `Esc` twice
+    /// does; `false` when no turn runs there.
+    pub(crate) fn stop_focused_turn(&mut self) -> bool {
+        let Some(tab) = self
+            .chat
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.focused_tab())
+        else {
+            return false;
+        };
+        if !tab.chat.agent_busy {
+            return false;
+        }
+        let tab_id = tab.id;
+        self.interrupt_chat_tab(tab_id)
+    }
+
     pub(crate) fn interrupt_focused_chat(&mut self) -> bool {
         let Some(workspace) = self.chat.workspace.as_mut() else {
             return false;
@@ -206,8 +224,9 @@ impl App {
                         observation.task,
                     );
                     if live {
-                        tab.chat
-                            .notify_info("Attached to live session from another TUI.");
+                        tab.chat.notify_info(
+                            "Following this conversation's live turn from another client.",
+                        );
                     }
                     changed = true;
                 }
@@ -228,8 +247,9 @@ impl App {
                         .as_mut()
                         .and_then(|workspace| workspace.tab_mut(tab_id))
                     {
-                        tab.chat
-                            .notify_warn(format!("Live session attach failed: {error}"));
+                        tab.chat.notify_warn(format!(
+                            "Following the live conversation failed: {error}"
+                        ));
                         changed = true;
                     }
                 }

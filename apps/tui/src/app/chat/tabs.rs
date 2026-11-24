@@ -12,7 +12,7 @@ impl App {
         self.sync_chat_session();
         let Some(new_chat) = self
             .chat_model()
-            .map(|chat| chat.blank_with_current_defaults("Started new session."))
+            .map(|chat| chat.blank_with_current_defaults("Started a new conversation."))
         else {
             return;
         };
@@ -62,7 +62,7 @@ impl App {
         }
         self.session.store.current_id = None;
         self.sync_active_shell_session();
-        self.connection.status_message = "Started new session.".into();
+        self.connection.status_message = "Started a new conversation.".into();
         self.mode = Mode::Chat;
     }
 
@@ -82,7 +82,7 @@ impl App {
             .map(ChatWorkspace::focused_tab_id);
         let Some(replacement) = self
             .chat_model()
-            .map(|chat| chat.blank_with_current_defaults("Started new session."))
+            .map(|chat| chat.blank_with_current_defaults("Started a new conversation."))
         else {
             return;
         };

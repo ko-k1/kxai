@@ -53,19 +53,19 @@ pub const SLASH_COMMANDS: &[SlashCommandSpec] = &[
     },
     SlashCommandSpec {
         name: "/agent",
-        description: "Switch, list, or reset this thread's agent profile",
+        description: "Choose this conversation's agent profile",
     },
     SlashCommandSpec {
         name: "/new",
-        description: "Start a new thread",
+        description: "Start a new conversation",
     },
     SlashCommandSpec {
         name: "/tasks",
-        description: "Open background tasks",
+        description: "Show background tasks",
     },
     SlashCommandSpec {
         name: "/graph",
-        description: "Open this thread's agent graph",
+        description: "Show this conversation's agent graph",
     },
     SlashCommandSpec {
         name: "/retry",
@@ -2061,11 +2061,11 @@ fn select_agent(model: &mut GuiModel, requested: Option<String>) -> Vec<Effect> 
             thread.profile = None;
             thread.push_notice(
                 NoticeTone::Info,
-                "Agent reset to the daemon default for this thread.",
+                "Agent reset to the daemon default for this conversation.",
             );
         } else {
             model.composer_notice =
-                Some("Agent reset to the daemon default for the next thread.".into());
+                Some("Agent reset to the daemon default for the next conversation.".into());
         }
         return Vec::new();
     }
@@ -2075,7 +2075,7 @@ fn select_agent(model: &mut GuiModel, requested: Option<String>) -> Vec<Effect> 
         thread.profile = Some(name.clone());
         thread.push_notice(
             NoticeTone::Info,
-            format!("Agent set to {name} for this thread."),
+            format!("Agent set to {name} for this conversation."),
         );
     } else {
         model.composer_notice = Some(format!("Agent set to {name} for the next thread."));
@@ -2163,7 +2163,7 @@ fn graph_command(model: &mut GuiModel) -> Vec<Effect> {
         return Vec::new();
     };
     let Some(scope) = session_scope(&thread.id) else {
-        model.operation_error = Some("This thread has no session graph.".into());
+        model.operation_error = Some("This conversation has no graph.".into());
         return Vec::new();
     };
     reduce(model, Action::Navigate(Nav::Graph(scope)))
@@ -2199,7 +2199,7 @@ pub fn user_bubble_text(text: &str, from: Option<&str>) -> String {
 pub fn answer_label(answer: PromptAnswer) -> &'static str {
     match answer {
         PromptAnswer::AllowOnce => "Allow once",
-        PromptAnswer::AllowSession => "Allow for session",
+        PromptAnswer::AllowSession => "Allow for this conversation",
         PromptAnswer::AllowDir => "Allow in this directory",
         PromptAnswer::Deny => "Deny",
     }
@@ -2211,7 +2211,7 @@ pub const TEXT_ANSWER_HINT: &str = "Or type an answer in the composer and send i
 pub fn confirmation_label(action: &ChatConfirmationAction) -> &'static str {
     match action {
         ChatConfirmationAction::AllowOnce => "Allowed once",
-        ChatConfirmationAction::AllowSession => "Allowed for this session",
+        ChatConfirmationAction::AllowSession => "Allowed for this conversation",
         ChatConfirmationAction::AllowDir => "Allowed in this directory",
         ChatConfirmationAction::AskAgent { .. } => "Sent back to the agent",
         ChatConfirmationAction::Deny => "Denied",

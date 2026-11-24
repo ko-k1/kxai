@@ -172,7 +172,7 @@ impl App {
                 })
             });
         if let Err(error) = created {
-            self.notify_focused_chat(format!("Session write failed: {error}"));
+            self.notify_focused_chat(format!("Saving the conversation failed: {error}"));
             return;
         }
         match target {

@@ -96,19 +96,19 @@ fn handle_session_rename(app: &mut App, key: &crossterm::event::KeyEvent) -> Opt
             };
             match app.session.store.rename_session(session_id, &title) {
                 Ok(title) => {
-                    app.connection.status_message = format!("Renamed session to \"{title}\".");
+                    app.connection.status_message = format!("Renamed conversation to \"{title}\".");
                     if let Some(chat) = app.chat_model_mut() {
                         chat.session_rename = None;
-                        chat.notify_info(format!("Renamed session to \"{title}\"."));
+                        chat.notify_info(format!("Renamed conversation to \"{title}\"."));
                     }
                     clamp_session_picker_to_filter(app);
                 }
                 Err(error) => {
                     if let Some(chat) = app.chat_model_mut() {
                         if error.kind() == std::io::ErrorKind::InvalidInput {
-                            chat.notify_warn("Session title cannot be blank.");
+                            chat.notify_warn("Conversation title cannot be blank.");
                         } else {
-                            chat.notify_error(format!("Session rename failed: {error}"));
+                            chat.notify_error(format!("Conversation rename failed: {error}"));
                         }
                     }
                 }
@@ -909,14 +909,18 @@ mod tests {
 
         assert_eq!(app.session.store.current_id, Some(session_id));
         assert_eq!(app.session.store.sessions.len(), 1);
-        assert!(app.connection.status_message.contains("deleting sessions"));
+        assert!(
+            app.connection
+                .status_message
+                .contains("deleting conversations")
+        );
         let chat = app.chat_model().unwrap();
         assert!(chat.pending_session_delete.is_none());
         assert!(chat.show_session_picker);
         assert!(
             chat.notifications
                 .iter()
-                .any(|notice| notice.text.contains("deleting sessions"))
+                .any(|notice| notice.text.contains("deleting conversations"))
         );
 
         let _ = std::fs::remove_dir_all(root);

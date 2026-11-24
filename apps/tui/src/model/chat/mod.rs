@@ -936,7 +936,7 @@ mod tests {
                 .last()
                 .unwrap()
                 .text
-                .contains("Started new session")
+                .contains("Started a new conversation")
         );
     }
 

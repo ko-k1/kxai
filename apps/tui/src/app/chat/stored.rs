@@ -156,7 +156,7 @@ impl App {
             write_error = Some(error.to_string());
         }
         if let Some(error) = write_error {
-            self.notify_focused_chat(format!("Session write failed: {error}"));
+            self.notify_focused_chat(format!("Saving the conversation failed: {error}"));
             return true;
         }
         let Some((mut chat, _, _)) = self.load_chat_session_model(session_id) else {

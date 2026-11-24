@@ -33,9 +33,14 @@ pub struct AskCommand {
     /// What to ask for; `-` reads it from stdin.
     pub prompt: String,
 
-    /// Agent profile the turn runs with. It must grant write and bash for the
-    /// turn to delegate work as tasks.
-    #[arg(long, default_value = "build")]
+    /// Agent profile the turn runs with (`--profile` is the older name). It
+    /// must grant write and bash for the turn to delegate work as tasks.
+    #[arg(
+        long = "agent",
+        alias = "profile",
+        value_name = "NAME",
+        default_value = "build"
+    )]
     pub profile: String,
 
     /// Run destructive tools and delegation without asking; without it each
@@ -251,7 +256,7 @@ pub(crate) async fn run_ask_answering(
     err: &mut (impl Write + Send),
 ) -> CliResult<AskReport> {
     if request.stream {
-        writeln!(err, "session {}", request.conversation_id).map_err(CliError::internal)?;
+        writeln!(err, "conversation {}", request.conversation_id).map_err(CliError::internal)?;
     }
     let started = gateway
         .start_agent_turn(ChatAgentStartParams {
@@ -505,7 +510,7 @@ async fn render_turn(
                 if request.stream {
                     writeln!(
                         err,
-                        "{name} waits for an answer from another client (session {})",
+                        "{name} waits for an answer from another client (conversation {})",
                         request.conversation_id
                     )
                 } else {
@@ -798,7 +803,7 @@ mod tests {
             "I will delegate this.\n Done.\n"
         );
         let err = String::from_utf8(err).unwrap();
-        assert!(err.starts_with("session 0193-session\n"), "{err}");
+        assert!(err.starts_with("conversation 0193-session\n"), "{err}");
         assert!(err.contains("⚙ run_coding_task"), "{err}");
         assert_eq!(report.status, "completed");
         assert!(report.denied.is_empty());

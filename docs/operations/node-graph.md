@@ -349,7 +349,7 @@ the canvas in pixels, `model.rs` for the reducer, `graph_view.rs` for the
 view):
 
 - three ways in: `Agent graph` in the sidebar shows every agent under its
-  session's root; a thread's `Graph` button shows that chat's session; a
+  session's root; a conversation's `Graph` button shows that chat's session; a
   task's `Graph` button shows the task and its descendants;
 - cards and wires follow the TUI's rules (the shared `tree_slots`): a tree
   growing to the right, a curved wire from a parent's right edge to the
@@ -357,7 +357,7 @@ view):
   the node label as a tag, the state (`needs you` when the worker waits for
   a human, `waiting for sub-agents` when a parent waits on them), the newest step or output, and the step and tool counts with
   tokens and run time;
-- the root card is the session's chat agent (tag `chat`). For a thread of
+- the root card is the session's chat agent (tag `chat`). For a conversation of
   this window it shows the turn (`turn running`, `needs approval`), else its
   state as in [Sessions](#sessions); the pane of a chat that runs elsewhere
   names that state too;
@@ -374,7 +374,7 @@ view):
 - clicking a card opens its pane: an agent's timeline (task, thinking, tool
   calls with results, its conversation, steering, approvals, output, and
   its task's end), or for a root card the session's task counts with `Open
-  thread`, `Stop` while the thread's turn runs, and `Session graph` from the
+  conversation`, `Stop` while the conversation's turn runs, and `Conversation graph` from the
   overview;
 - the pane steers a running worker through `agent.steer`, as the TUI, web, and
   `koteli-cli agent steer`
@@ -393,7 +393,7 @@ view):
   retained history, resuming once at the oldest kept event when older ones
   are gone. A reconnect starts again. Task events refresh the task list
   (one refresh at a time), which names each task's session;
-- GUI thread ids are UUIDs, so each thread's session has a graph view;
+- GUI conversation ids are UUIDs, so each conversation has a graph view;
 - a screen reader cannot read the canvas: GPUI 0.2 has no accessibility
   API, so cards are drawn but not exposed. The keys above still work.
 

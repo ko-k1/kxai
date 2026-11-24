@@ -43,7 +43,7 @@ impl PendingConfirmation {
 /// How long a remote session observation stays detached after the user
 /// interrupts it, so the TUI does not immediately re-reattach to the same
 /// (still-live or freshly-cancelled) session and re-emit the
-/// "Attached to live session from another TUI." notification.
+/// "Following this conversation's live turn from another client." notification.
 const OBSERVATION_SUPPRESS_WINDOW: Duration = Duration::from_secs(4);
 
 impl ChatModel {

@@ -76,22 +76,22 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
             .and_then(|tab| tab.session_id);
         let Some(session_id) = session_id else {
             if let Some(chat) = app.chat_model_mut() {
-                chat.notify_warn("Save the session by sending a message before renaming it.");
+                chat.notify_warn("Send a message to save the conversation before renaming it.");
                 chat.clear_input();
             }
             return false;
         };
         match app.session.store.rename_session(session_id, title) {
             Ok(title) => {
-                app.connection.status_message = format!("Renamed session to \"{title}\".");
+                app.connection.status_message = format!("Renamed conversation to \"{title}\".");
                 if let Some(chat) = app.chat_model_mut() {
-                    chat.notify_info(format!("Renamed session to \"{title}\"."));
+                    chat.notify_info(format!("Renamed conversation to \"{title}\"."));
                     chat.clear_input();
                 }
             }
             Err(error) => {
                 if let Some(chat) = app.chat_model_mut() {
-                    chat.notify_error(format!("Session rename failed: {error}"));
+                    chat.notify_error(format!("Conversation rename failed: {error}"));
                     chat.clear_input();
                 }
             }
@@ -281,7 +281,19 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
         return false;
     }
 
-    if matches!(input, "/session" | "/sessions" | "/session list") {
+    if input == "/stop" {
+        if !app.stop_focused_turn()
+            && let Some(chat) = app.chat_model_mut()
+        {
+            chat.notify_warn("No turn is running to stop.");
+        }
+        if let Some(chat) = app.chat_model_mut() {
+            chat.clear_input();
+        }
+        return false;
+    }
+
+    if matches!(input, "/conversations" | "/conversations list") {
         app.show_chat_session_picker(false);
         return false;
     }
@@ -593,10 +605,10 @@ fn status_summary(app: &App) -> String {
         "not connected"
     };
     let Some(chat) = app.chat_model() else {
-        return format!("Session: {session}\nDaemon: {daemon}");
+        return format!("Conversation: {session}\nDaemon: {daemon}");
     };
     format!(
-        "Agent: {}\nModel: {}\nProject: {}\nSession: {session}\nDaemon: {daemon}\nUnattended: {}\nTokens: {}",
+        "Agent: {}\nModel: {}\nProject: {}\nConversation: {session}\nDaemon: {daemon}\nUnattended: {}\nTokens: {}",
         chat.current_agent.name(),
         display_model(&chat.model_display()),
         app.session.current_dir,
@@ -636,7 +648,8 @@ fn live_tab_summary(app: &App) -> String {
         labels.push(format!("{focus}{}:{title}{busy}{pending}", display_idx + 1));
     }
     if labels.is_empty() {
-        return "Tabs: no saved session tabs | /new starts a blank session here".to_string();
+        return "Tabs: no saved conversation tabs | /new starts a blank conversation here"
+            .to_string();
     }
     format!(
         "Tabs: {} | Alt+Left/Right switch | Alt+1..4 jump | Ctrl+N new | Ctrl+W close",
@@ -805,7 +818,7 @@ mod tests {
         assert!(
             chat.notifications
                 .iter()
-                .any(|notice| notice.text.contains("Started new session"))
+                .any(|notice| notice.text.contains("Started a new conversation"))
         );
 
         app.chat_model_mut()
@@ -920,7 +933,7 @@ mod tests {
         assert_eq!(app.chat_workspace().unwrap().tab_count(), 2);
         assert_eq!(app.session.store.sessions.len(), session_count);
         assert_eq!(app.session.store.load_messages(existing_id).len(), 1);
-        assert_eq!(app.connection.status_message, "Started new session.");
+        assert_eq!(app.connection.status_message, "Started a new conversation.");
 
         let workspace = app.chat_workspace().unwrap();
         let busy_chat = &workspace
@@ -1046,7 +1059,7 @@ mod tests {
         assert!(!handle_slash_command(&mut app, "/rename New title"));
         assert_eq!(
             app.chat_model().unwrap().notifications.last().unwrap().text,
-            "Save the session by sending a message before renaming it."
+            "Send a message to save the conversation before renaming it."
         );
 
         let session_id = app
@@ -1142,6 +1155,26 @@ mod tests {
         chat.input = command.into();
         chat.cursor = chat.input.len();
         handle_slash_command(app, command)
+    }
+
+    /// `/stop` stops a running turn at once, as `Esc` twice does, and says
+    /// so when nothing runs (I-048 S2, as the GUI's `/stop`).
+    #[test]
+    fn slash_stop_stops_a_running_turn_or_says_none_runs() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = test_app(root.path());
+
+        assert!(!run_slash(&mut app, "/stop"));
+        let chat = app.chat_model().unwrap();
+        assert_eq!(
+            chat.notifications.last().map(|notice| notice.text.as_str()),
+            Some("No turn is running to stop.")
+        );
+        assert!(chat.input.is_empty(), "the command is cleared");
+
+        app.chat_model_mut().unwrap().agent_busy = true;
+        assert!(!run_slash(&mut app, "/stop"));
+        assert!(!app.chat_model().unwrap().agent_busy, "the turn stopped");
     }
 
     #[test]
@@ -1290,7 +1323,7 @@ mod tests {
             "Agent: ",
             "Model: qwen-3",
             "Project: ",
-            "Session: not saved yet",
+            "Conversation: not saved yet",
             "Daemon: ",
             "Tokens: ",
         ] {

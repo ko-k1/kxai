@@ -49,12 +49,12 @@ impl App {
             .err();
         if let Some(chat) = self.chat_model_mut() {
             if let Some(error) = persistence_error {
-                chat.notify_error(format!("Session write failed: {error}"));
+                chat.notify_error(format!("Saving the conversation failed: {error}"));
             } else {
                 chat.notify_info(if setting.enabled {
                     format!("Auto-compaction enabled at {}%.", setting.threshold)
                 } else {
-                    "Auto-compaction disabled for this session.".into()
+                    "Auto-compaction disabled for this conversation.".into()
                 });
             }
         }
@@ -305,7 +305,7 @@ impl App {
             {
                 chat.notify_warn(result.error.unwrap_or_else(|| "Compaction failed.".into()));
                 if let Some(error) = metadata_error {
-                    chat.notify_error(format!("Session write failed: {error}"));
+                    chat.notify_error(format!("Saving the conversation failed: {error}"));
                 }
                 if let Some(mut turn) = pending.queued_turn {
                     chat.fit_prepared_turn(&mut turn);
