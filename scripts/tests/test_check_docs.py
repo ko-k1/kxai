@@ -76,6 +76,11 @@ SOURCES = {
         "Usage: koteli-cli [COMMAND]\n\nCommands:\n  task  Watch tasks\n  help  Print this message\n\n"
         "Options:\n  -h, --help  Print help\n"
     ),
+    "apps/tui/src/model/chat/input.rs": (
+        'pub const SLASH_COMMANDS: &[SlashCommand] = &[\n    slash_command("/help", "Show slash commands"),\n'
+        '    slash_command_with_args(\n        "/rename",\n        "<title>",\n        "Rename it",\n    ),\n];\n\n'
+        'pub const SLASH_ALIASES: &[(&str, &str)] = &[\n    ("/q", "/exit"),\n];\n'
+    ),
     "crates/shared/src/event.rs": "pub enum Event {\n    /// A task was created.\n    TaskCreated(Task),\n    Tick,\n}\n",
     "crates/application/src/daemon/config.rs": (
         "pub struct DaemonFileConfig {\n    pub port: Option<u16>,\n    pub workers: Option<usize>,\n}\n"
@@ -94,7 +99,11 @@ SOURCES = {
     "crates/shared/src/lifecycle.rs": "pub enum LifecycleState {\n    Created,\n    Archived,\n}\n",
 }
 METHODS = "## TCP\n\n### Supported Methods\n\n| Method | Returns |\n|---|---|\n| `list_tasks` | tasks |\n| `graph.node` | a node |\n\n"
-INTERACTION = METHODS + "## HTTP\n\n`/api/tasks` and `/healthz`.\n\n## CLI\n\n`koteli-cli task list`\n"
+INTERACTION = (
+    METHODS
+    + "## HTTP\n\n`/api/tasks` and `/healthz`.\n\n## CLI\n\n`koteli-cli task list`\n\n"
+    + "## TUI (`koteli`)\n\n`/help`, `/rename`, and `/q`.\n\n## GUI\n\n`/stop`.\n"
+)
 CONFIGURATION = (
     "## Keys\n\nThe accepted top-level fields are exactly:\n\n```text\nport, workers\n```\n\n"
     "## Daemon CLI\n\n```text\n      --port <PORT>\n      --http-port <HTTP_PORT>\n```\n"
@@ -439,6 +448,19 @@ class CheckSurfacesTest(ScratchRepository):
     def test_rejects_cli_command_the_page_lacks(self) -> None:
         self.append_source("apps/cli/src/help_snapshot.txt", "  task  Watch tasks\n", "  audit  List decisions\n")
         self.assert_fails_with("docs/agents/interaction-model.md: does not name the CLI command `audit`")
+
+    def test_rejects_tui_slash_command_the_tui_section_lacks(self) -> None:
+        self.append_source(
+            "apps/tui/src/model/chat/input.rs",
+            '    slash_command("/help", "Show slash commands"),\n',
+            '    slash_command("/stop", "Stop the running turn"),\n',
+        )
+        # Named only in the GUI section: still missing from the TUI's.
+        self.assert_fails_with("docs/agents/interaction-model.md: does not name the TUI slash command `/stop`")
+
+    def test_rejects_tui_alias_the_tui_section_lacks(self) -> None:
+        self.append_source("apps/tui/src/model/chat/input.rs", '    ("/q", "/exit"),\n', '    ("/resume", "/conversations"),\n')
+        self.assert_fails_with("does not name the TUI slash command `/resume`")
 
     def test_rejects_event_the_page_lacks(self) -> None:
         self.append_source("crates/shared/src/event.rs", "    Tick,\n", "    SecurityDecision {\n        allowed: bool,\n    },\n")

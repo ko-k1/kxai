@@ -322,7 +322,95 @@ is reported as not used). The in-process provider options are refused with
 `koteli-cli conversation list` prints each conversation's id, title, message
 count, and state (`awaiting you: <prompt>` while a prompt waits), and
 `unattended: wait` or `unattended: automate` when the conversation chose a
-mode. The TUI chat view
+mode.
+
+## TUI (`koteli`)
+
+Ratatui dashboard over the auto-discovered daemon endpoint, or the
+[remote daemon](#remote-daemons) `koteli --daemon <name>` (or
+`KOTELI_DAEMON`) names; it reconnects to the same one.
+Disconnected/manual/task/graph/chat input reduces through typed actions
+and effects; connection, task, chat, session, overlay, shell, and render
+state have separate owners; daemon/shell services are bounded with UI-visible
+failures and backpressure.
+
+- **Task List** — ID, session, description, kind, state, verification
+  state, created timestamp; children sit under their parent
+- **Task Detail** — info pane + scrollable 100-event log
+- **Chat Mode** — conversation + input panes + collapsible tool-call sidebar.
+  Quitting leaves a turn this TUI started in the daemon running and prints,
+  once the terminal is restored, which turns keep running and that `Esc`
+  twice in a reopened TUI stops them; an in-process turn is interrupted
+  instead. A tool prompt offers allow once, per session, on this directory,
+  a message for the agent, and deny. A worker's question (`ask_human`)
+  opens as a question instead (` A worker asks `): the question, then an
+  answer box; Enter sends the typed answer, and Enter alone or `Esc`
+  declines it. `Ctrl+Q` quits while any prompt is open, as quitting mid-turn
+  does: the prompt stays unanswered in the daemon, for another client or
+  the conversation's unattended wait. A reopened session follows a running turn live; when the daemon
+  no longer streams it, the tab reads the stored conversation once
+  (`conversation.get`), appends a turn that finished meanwhile to the local
+  session, and offers `/retry` for one the daemon could not finish
+  ([migration](../migrations/2026-11-turns-outlive-the-tui.md)). The conversation
+  picker (`/conversations`) also lists the daemon's conversations, those another
+  client started included (`conversation.list`, asked each time the picker
+  opens; such a row's agent column reads `daemon`), and marks a row
+  `awaiting you: <prompt>` while its turn waits; opening a conversation only
+  the daemon has reads it (`conversation.get`) into a new local session under
+  the same id and follows a running turn. `/unattended` shows the
+  conversation's unattended mode (as the daemon last said it, or the
+  daemon's default when it chose none), and `/unattended wait|automate`
+  sets it, sent once with the next turn; `/status` shows it too. It is
+  refused for a turn run in process, which never outlives the TUI. The TUI
+  attaches asking for `prompt_resolved`: a prompt it shows that another
+  client, automation, or the expiry settles closes at once, saying who and
+  how (`write_file allowed by laptop`, with the connection's label, a
+  client token's name for a [remote daemon's](#remote-daemons) client); it
+  follows a turn another client sends on the same conversation, asking for
+  `user_message` too and saying who sent it (``Message from `laptop` ``), and
+  adopts it, so its own next turn still sends only its new message
+- **Node Graph** (`g`) — agent cards on a canvas with ports and wires; drag
+  cards and the view with the mouse; an agent pane that steers a running
+  worker ([node graph](../operations/node-graph.md#tui-koteli))
+
+The TUI starts on chat; `/tasks` opens the task list. Keys there: `j/k` or
+the arrows navigate, `Enter` detail, `Esc` back to chat, `r` refresh
+snapshot, `c` or `Delete` cancel, `t` retry, `g` graph, `q` quit; the list
+also refreshes every 5 s. Views track
+daemon snapshots over the supervised connection (reconnect on drop); chat
+sessions persist as versioned transactional index/message/archive records
+with startup recovery (see the [0.1.0 compatibility migration
+guide](../migrations/phase-12-compatibility-release.md)).
+
+The chat screen splits into the chat panes, a bottom terminal pane, and a
+right sidebar, divided by one-cell line separators rather than frames; split
+chat panes are divided the same way. `!` in an empty composer opens the
+terminal pane under the chat panes and focuses it, starting the focused
+tab's shell in the session's directory; the composer stays usable above it.
+`Ctrl+X` hides the pane and leaves its shells running; a tab without a shell
+shows a hint, and `Enter` in the focused pane starts one or restarts one that
+exited. `Ctrl+B` (outside the terminal) shows or hides the sidebar, which
+spans the full height right of the chat and is not drawn while the window is
+narrower than the chat's 40 columns, a separator, and its 24. Its **Files**
+tab is an expandable tree of the directory the TUI was opened in (the one the
+status bar shows), filtered like `@` mentions, with a muted `│` rail under
+each open folder's icon like an expanded thought's; by default each row draws
+a Nerd Font filetype or open/closed folder icon, and `[ui] file_icons` or
+`/preferences` switch to `▸`/`▾` arrows with a muted `▫` or `≡` on files for
+terminals without a Nerd Font: `Enter` or a click opens a
+folder, and `Enter` or a double click on a file inserts it into the composer
+as an `@` mention. **Changes** lists `git status` below that directory (up to
+10 000 paths, agent-ignored paths left out); `Enter` or a click opens the
+file's coloured diff against `HEAD` (an untracked file's whole content, cut
+at 256 KiB), `Esc` or `←` returns to the list. In the sidebar `j/k` or the
+arrows move, `Tab` or `1`/`2` switch tabs, `r` reloads, and `Esc` returns to
+the chat; both tabs reload when shown and after a chat turn ends, off the UI
+thread. `Ctrl+H/J/K/L` move focus across chat panes, the terminal below
+them, and the sidebar to their right, and a click focuses a region. Drag a
+separator, or press `Alt+Shift+↑/↓` (terminal) and `Alt+Shift+←/→`
+(sidebar), to resize; sizes and what is shown last for the TUI run.
+
+The TUI chat view
 renders assistant markdown (headings, lists, code, links, quotes, tables)
 with terminal-native styling. Unknown HTML tags such as the `<String>` in
 `Vec<String>` stay as text, HTML blocks render their contents as markdown,
@@ -443,15 +531,7 @@ narrows it, `Ctrl+R` or `↑` steps to an older match and `↓` to a newer one,
 `Esc` restores the draft, and `Enter` or `Tab` keeps the match in the
 composer unsent. `Ctrl+W`, `Ctrl+B`,
 `Ctrl+F`, and `Ctrl+H/J/K/L` keep their workspace meaning (close tab,
-sidebar, find, focus). For users coming from Claude Code, OpenCode,
-Codex, or Gemini CLI, the TUI takes their names when typed in full, without
-listing them in completion or `/help`: `/q` runs `/exit`; `/resume`,
-`/continue`, and `/history` open the conversation picker (`/conversations`,
-also reached by its older names `/session` and `/sessions`); `/project` runs
-`/status`; `/model` runs `/models`; `/settings` and `/config` run `/preferences`; `/usage` runs
-`/cost`; `/themes` runs `/theme`; `/mode` and `/agents` run `/agent`;
-`/compress` runs `/compact`; `/thinking` runs `/details`; and `/effort` and
-`/variants` run `/models`, arguments kept.
+sidebar, find, focus).
 Names for features koteli lacks (`/btw`, `/plugins`, `/mcp`,
 `/permissions`, `/approvals`, `/memory`, `/login`, `/logout`) answer with a
 notice naming koteli's way instead of an unknown command. `/status` shows the
@@ -494,91 +574,46 @@ the top-level blocks that changed. The transcript renders only the entries in vi
 estimates the rest, so a restored session shows its whole history; syntax
 highlighting is capped at 8 ms a frame and finishes on later frames.
 
-## TUI (`koteli`)
+Slash commands, as `/help` lists them (`/conversations`, `/stop`, and the
+rest take no argument unless one is shown):
 
-Ratatui dashboard over the auto-discovered daemon endpoint, or the
-[remote daemon](#remote-daemons) `koteli --daemon <name>` (or
-`KOTELI_DAEMON`) names; it reconnects to the same one.
-Disconnected/manual/task/graph/chat input reduces through typed actions
-and effects; connection, task, chat, session, overlay, shell, and render
-state have separate owners; daemon/shell services are bounded with UI-visible
-failures and backpressure.
+| Command | Does |
+|---|---|
+| `/help` | Show slash commands |
+| `/agent` | Choose this conversation's agent profile |
+| `/new` | Start a new conversation |
+| `/rename` *title* | Rename this conversation |
+| `/tabs` | Show live tabs |
+| `/tab close` | Close the focused tab |
+| `/split` | Open a conversation in a split pane |
+| `/unsplit` | Collapse split panes |
+| `/tasks` | Show background tasks |
+| `/graph` | Show this conversation's agent graph (also `Ctrl+G`) |
+| `/exit`, `/quit` | Exit the app |
+| `/retry` | Retry the failed turn |
+| `/stop` | Stop the running turn (also `Esc` twice) |
+| `/undo` | Take back the last turn and its file changes |
+| `/details` | Toggle thoughts and tool details |
+| `/copy` | Copy the last answer's markdown |
+| `/export` [*file*] | Open the transcript in `$PAGER`, or write it to a new file |
+| `/compact` [`auto on`\|`off`\|*percent*] | Compact the conversation or configure auto mode |
+| `/context` | Show context and cache telemetry |
+| `/cost` | Show cumulative token spend |
+| `/status` | Show agent, model, project, and conversation |
+| `/preferences` (alias `/statusbar`) | Configure rendering and status-bar metrics |
+| `/models` | Choose the model and thinking level |
+| `/unattended` [`wait`\|`automate`] | Show or set what prompts do while no client answers |
+| `/theme` [*name* \| `create` *name*] | List, select, or create a color theme |
+| `/conversations` | Open the conversation picker |
+| `/init` | Create the project's `.koteli/` config |
 
-- **Task List** — ID, session, description, kind, state, verification
-  state, created timestamp; children sit under their parent
-- **Task Detail** — info pane + scrollable 100-event log
-- **Chat Mode** — conversation + input panes + collapsible tool-call sidebar.
-  Quitting leaves a turn this TUI started in the daemon running and prints,
-  once the terminal is restored, which turns keep running and that `Esc`
-  twice in a reopened TUI stops them; an in-process turn is interrupted
-  instead. A tool prompt offers allow once, per session, on this directory,
-  a message for the agent, and deny. A worker's question (`ask_human`)
-  opens as a question instead (` A worker asks `): the question, then an
-  answer box; Enter sends the typed answer, and Enter alone or `Esc`
-  declines it. `Ctrl+Q` quits while any prompt is open, as quitting mid-turn
-  does: the prompt stays unanswered in the daemon, for another client or
-  the conversation's unattended wait. A reopened session follows a running turn live; when the daemon
-  no longer streams it, the tab reads the stored conversation once
-  (`conversation.get`), appends a turn that finished meanwhile to the local
-  session, and offers `/retry` for one the daemon could not finish
-  ([migration](../migrations/2026-11-turns-outlive-the-tui.md)). The conversation
-  picker (`/conversations`) also lists the daemon's conversations, those another
-  client started included (`conversation.list`, asked each time the picker
-  opens; such a row's agent column reads `daemon`), and marks a row
-  `awaiting you: <prompt>` while its turn waits; opening a conversation only
-  the daemon has reads it (`conversation.get`) into a new local session under
-  the same id and follows a running turn. `/unattended` shows the
-  conversation's unattended mode (as the daemon last said it, or the
-  daemon's default when it chose none), and `/unattended wait|automate`
-  sets it, sent once with the next turn; `/status` shows it too. It is
-  refused for a turn run in process, which never outlives the TUI. The TUI
-  attaches asking for `prompt_resolved`: a prompt it shows that another
-  client, automation, or the expiry settles closes at once, saying who and
-  how (`write_file allowed by laptop`, with the connection's label, a
-  client token's name for a [remote daemon's](#remote-daemons) client); it
-  follows a turn another client sends on the same conversation, asking for
-  `user_message` too and saying who sent it (``Message from `laptop` ``), and
-  adopts it, so its own next turn still sends only its new message
-- **Node Graph** (`g`) — agent cards on a canvas with ports and wires; drag
-  cards and the view with the mouse; an agent pane that steers a running
-  worker ([node graph](../operations/node-graph.md#tui-koteli))
-
-The TUI starts on chat; `/tasks` opens the task list. Keys there: `j/k` or
-the arrows navigate, `Enter` detail, `Esc` back to chat, `r` refresh
-snapshot, `c` or `Delete` cancel, `t` retry, `g` graph, `q` quit; the list
-also refreshes every 5 s. Views track
-daemon snapshots over the supervised connection (reconnect on drop); chat
-sessions persist as versioned transactional index/message/archive records
-with startup recovery (see the [0.1.0 compatibility migration
-guide](../migrations/phase-12-compatibility-release.md)).
-
-The chat screen splits into the chat panes, a bottom terminal pane, and a
-right sidebar, divided by one-cell line separators rather than frames; split
-chat panes are divided the same way. `!` in an empty composer opens the
-terminal pane under the chat panes and focuses it, starting the focused
-tab's shell in the session's directory; the composer stays usable above it.
-`Ctrl+X` hides the pane and leaves its shells running; a tab without a shell
-shows a hint, and `Enter` in the focused pane starts one or restarts one that
-exited. `Ctrl+B` (outside the terminal) shows or hides the sidebar, which
-spans the full height right of the chat and is not drawn while the window is
-narrower than the chat's 40 columns, a separator, and its 24. Its **Files**
-tab is an expandable tree of the directory the TUI was opened in (the one the
-status bar shows), filtered like `@` mentions, with a muted `│` rail under
-each open folder's icon like an expanded thought's; by default each row draws
-a Nerd Font filetype or open/closed folder icon, and `[ui] file_icons` or
-`/preferences` switch to `▸`/`▾` arrows with a muted `▫` or `≡` on files for
-terminals without a Nerd Font: `Enter` or a click opens a
-folder, and `Enter` or a double click on a file inserts it into the composer
-as an `@` mention. **Changes** lists `git status` below that directory (up to
-10 000 paths, agent-ignored paths left out); `Enter` or a click opens the
-file's coloured diff against `HEAD` (an untracked file's whole content, cut
-at 256 KiB), `Esc` or `←` returns to the list. In the sidebar `j/k` or the
-arrows move, `Tab` or `1`/`2` switch tabs, `r` reloads, and `Esc` returns to
-the chat; both tabs reload when shown and after a chat turn ends, off the UI
-thread. `Ctrl+H/J/K/L` move focus across chat panes, the terminal below
-them, and the sidebar to their right, and a click focuses a region. Drag a
-separator, or press `Alt+Shift+↑/↓` (terminal) and `Alt+Shift+←/→`
-(sidebar), to resize; sizes and what is shown last for the TUI run.
+Names other harnesses use run a koteli command when typed in full, without
+showing in completion or `/help`: `/q` runs `/exit`; `/resume`, `/continue`,
+`/history`, `/session`, and `/sessions` run `/conversations`; `/project` runs
+`/status`; `/model`, `/effort`, and `/variants` run `/models`; `/settings` and
+`/config` run `/preferences`; `/usage` runs `/cost`; `/themes` runs `/theme`;
+`/mode` and `/agents` run `/agent`; `/compress` runs `/compact`; and
+`/thinking` runs `/details`; arguments are kept.
 
 ## GUI (`koteli-gui`)
 

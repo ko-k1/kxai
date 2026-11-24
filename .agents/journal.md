@@ -532,3 +532,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-24 | task | I-048 S1: consistency audit (12 items), user picked N1-N5 M1 M2 J1 D1 D2 | used: plan-change, select-work | helped: - | misled: - | changed: -
 - 2026-11-24 | task | I-048 S2: one name for conversations, TUI /stop, bare lists, shared descriptions, ask --agent; gate passes | used: plan-change, rules/clients, rules/compatibility, rules/docs, verify-change | helped: - | misled: - | changed: -
 - 2026-11-24 | task | I-048 S3: shared event wording (prompt settled, daemon not reachable) in all clients, JSON shapes documented; gate passes | used: plan-change, rules/architecture, rules/clients, rules/docs, verify-change | helped: - | misled: - | changed: -
+- 2026-11-24 | task | I-048 S4: TUI slash commands listed and held by check_docs; TUI chat text moved into the TUI section | used: rules/docs, update-docs | helped: - | misled: - | changed: -

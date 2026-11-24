@@ -28,6 +28,11 @@ None.
 
 ### I-048 Consistency and polish
 
+#### T-220: I-048 S4 — the TUI's slash commands listed and held by `check_docs.py`
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs, scripts
+- **Desc**: audit item D1. The interaction model's TUI section now lists every slash command `/help` shows (with arguments) and every alias with its target; `check_docs.py` gained a `TUI slash command` surface that reads the commands and `SLASH_ALIASES` from `apps/tui/src/model/chat/input.rs` and requires each in backticks under the `## TUI` heading. The TUI's chat-view text (markdown rendering, selection, find, `/undo`, the slash list, the composer), which sat under the CLI heading, moved into the TUI section unchanged, and its older aliases sentence gave way to the new list.
+- **Acceptance passed** (2026-11-24): before the table, `check_docs.py` failed with 41 `does not name the TUI slash command` errors; after it, it passes. Script tests for a missing command and a missing alias (a command named only in the GUI section still fails) pass with the rest of `test_check_docs.py`; `check_markdown_links.py` and `check_agent_files.py` pass.
+
 #### T-219: I-048 S3 — one sentence per event across clients, and the JSON shapes documented
 - **Status**: ✅ done | **Priority**: medium | **Area**: protocol (wording), cli, tui, gui, docs
 - **Desc**: audit items M1, M2, J1. `koteli_protocol::wording` holds the sentences every client shows: `prompt_settled_text` (`<tool> allowed|answered|denied by <client or automation>`, or the expiry), `NOT_CONNECTED`, `daemon_advice`, and `daemon_not_reachable` (local or remote). The CLI's connection errors, the TUI's status and disconnected screen (remote-aware: it names the remote and stops advising `kotelid` for it; the status bar says `Not connected`), the TUI's offline messages, and the GUI's connect failure and disconnected texts use them; the GUI shows a prompt that expired elsewhere with the expiry sentence. The interaction model documents which `--output json` lists print one array and which NDJSON (no output change).

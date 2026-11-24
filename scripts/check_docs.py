@@ -455,6 +455,24 @@ def help_commands(source: str) -> list[str]:
     return [name for name in names if name != "help"]
 
 
+def tui_slash_commands(source: str) -> list[str]:
+    """The TUI's slash commands and the aliases it takes, as `input.rs` lists them."""
+    commands = re.findall(r'slash_command(?:_with_args)?\(\s*"(/[a-z][a-z -]*)"', source)
+    aliases = re.search(r"^pub const SLASH_ALIASES\b.*?^\];", source, re.MULTILINE | re.DOTALL)
+    alias_names = re.findall(r'^\s*\("(/[a-z][a-z-]*)",', aliases.group(0), re.MULTILINE) if aliases else []
+    return unique(commands + alias_names)
+
+
+def in_tui_section(text: str, item: str) -> bool:
+    """`item` in backticks under the page's `## TUI` heading, before the next `## ` heading."""
+    start = re.search(r"^## TUI\b.*$", text, re.MULTILINE)
+    if not start:
+        return False
+    end = re.search(r"^## ", text[start.end() :], re.MULTILINE)
+    body = text[start.end() : start.end() + end.start()] if end else text[start.end() :]
+    return f"`{item}`" in body
+
+
 def metric_names(source: str) -> list[str]:
     # WHY: a histogram's _bucket, _sum, and _count samples are one metric.
     return unique([re.sub(r"_(bucket|sum|count)$", "", name) for name in re.findall(r'"(koteli_[a-z_]+)', source)])
@@ -518,6 +536,13 @@ SURFACES = (
         "docs/agents/interaction-model.md",
         help_commands,
         lambda text, item: as_word(text, f"koteli-cli {item}"),
+    ),
+    Surface(
+        "TUI slash command",
+        "apps/tui/src/model/chat/input.rs",
+        "docs/agents/interaction-model.md",
+        tui_slash_commands,
+        in_tui_section,
     ),
     Surface("event", "crates/shared/src/event.rs", "docs/core/event-system.md", enum_variants("Event"), in_backticks),
     Surface(
