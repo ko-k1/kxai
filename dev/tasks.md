@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-048 Consistency and polish
+
+#### T-217: I-048 S1 — audit names, messages, exit codes, and docs across clients
+- **Status**: ✅ done | **Priority**: medium | **Area**: cli, tui, gui, docs (audit only)
+- **Desc**: list each mismatch across `koteli-cli`, the TUI, and the GUI (names and options, messages for the same failure, exit codes) and each Current `docs/` page that no longer matches the code, with where it shows, a proposed fix, and its compatibility cost, in `.agents/plans/2026-11-24-consistency-audit.md`.
+- **Acceptance passed** (2026-11-24): the [audit](../.agents/plans/2026-11-24-consistency-audit.md) lists 12 items with code references, CLI exit codes run against a scratch home (no mismatch, E1), and mechanical docs checks (D2); the user picked N1–N5, M1, M2, J1 (document), D1, D2 and dropped M3; `check_agent_files.py` passes.
+
 ### I-047 Secure remote sessions (closed 2026-11-24)
 
 #### T-216: I-047 S6 — live: a client on another network attaches, answers, and is revoked
