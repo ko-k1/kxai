@@ -534,3 +534,5 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-24 | task | I-048 S3: shared event wording (prompt settled, daemon not reachable) in all clients, JSON shapes documented; gate passes | used: plan-change, rules/architecture, rules/clients, rules/docs, verify-change | helped: - | misled: - | changed: -
 - 2026-11-24 | task | I-048 S4: TUI slash commands listed and held by check_docs; TUI chat text moved into the TUI section | used: rules/docs, update-docs | helped: - | misled: - | changed: -
 - 2026-11-24 | task | I-048 S5: Current docs checked (mechanical all, 6 oldest by hand), 3 pages fixed; I-048 closed | used: rules/docs, select-work, update-docs | helped: - | misled: - | changed: -
+- 2026-11-24 | task | chore: propose I-049 GUI on-screen verification | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-24 | task | I-049 S1: GUI walked on screen (14 flows, 11 defects), user picked all; Hyprland 0.57 Lua send_shortcut by pid | used: select-work | helped: - | misled: - | changed: -

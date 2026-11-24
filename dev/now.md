@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-049
-- **Status**: proposed
+- **Status**: approved (by the user 2026-11-24, "approve")
 - **Outcome**: every GUI flow built since I-045 (daemon conversations and their list, `awaiting you`, prompts and text answers, a prompt settled elsewhere, unattended mode, the agent graph, `--daemon` remotes, the I-048 wording, the disconnected state) is seen working on a real display, and what is wrong on screen is fixed.
 - **Why now**: the user chose it on 2026-11-24 when `now.md` was None after I-048: those GUI changes were checked only by model tests and are UNVERIFIED on screen in I-045 to I-048, and the GUI is a release target (Windows, Linux).
 - **Source gaps**: none (verification of Done rows); owning pages: [interaction model](../docs/agents/interaction-model.md#gui-koteli-gui), [node graph](../docs/operations/node-graph.md).
@@ -36,8 +36,11 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A checklist in `.agents/plans/` covers each GUI flow from I-045 to I-048, each with what the screen showed (screenshots cropped to the GUI window, kept out of git) and the daemon's record; each defect has a proposed fix; the user picks; `check_agent_files.py` passes. | to create | pending |
-| S2 | The first picked batch is fixed, model tests seen failing first, each fix seen on screen; docs and `CHANGELOG.md`; gate passes (scope set by S1). | to create | pending |
+| S1 | A checklist in `.agents/plans/` covers each GUI flow from I-045 to I-048, each with what the screen showed (screenshots cropped to the GUI window, kept out of git) and the daemon's record; each defect has a proposed fix; the user picks; `check_agent_files.py` passes. | T-222 | done |
+| S2 | State and wording ([checklist](../.agents/plans/2026-11-24-gui-on-screen.md) G1, G5, G10, G11): the list reloads when a turn starts, waits, or ends on a conversation the GUI is not following; no "thread" left; a lost connection reads as the shared not-reachable sentence, not an error banner; a remote is named in the status with its advice on loss; model tests seen failing first; each seen on screen; gate passes. | to create | pending |
+| S3 | Layout (G3, G4, G6, G8, G9): the tasks table shows descriptions with an ellipsis and local times; `Ctrl+L` returns to the last open conversation; waiting rows say `awaiting you`, and rows show their last-updated time; seen on screen; gate passes. | to create | pending |
+| S4 | Keyboard (G7): Up/Down + Enter open a sidebar conversation, `Ctrl+G` opens the agent graph, Tab reaches a prompt card's answers, and a key refreshes; seen working by keys alone on screen; gate passes. | to create | pending |
+| S5 | `default_agent` (G2): a new key in the user's `koteli.toml` (default `build`) that the daemon reports and the TUI, GUI, and `koteli-cli ask` start with; documented in configuration; seen in all three; gate passes. | to create | pending |
 
 ## Last closed
 

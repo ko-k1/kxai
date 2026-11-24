@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-049 GUI on screen
+
+#### T-222: I-049 S1 — walk every GUI flow since I-045 on the display
+- **Status**: ✅ done | **Priority**: medium | **Area**: gui (looking only)
+- **Desc**: a scratch daemon (stub model) and `koteli-gui` on the user's Hyprland display, driven from `koteli-cli` and by keys sent to the GUI window; screenshots cropped to the window, kept out of git; a checklist with each flow's result and each defect's proposed fix in `.agents/plans/2026-11-24-gui-on-screen.md`.
+- **Acceptance passed** (2026-11-24): 14 flows walked on the display, 16 screenshots cropped to the check's own window (by pid; the user's own `koteli-gui` was never captured or sent keys), kept out of git; 11 defects with proposed fixes in the [checklist](../.agents/plans/2026-11-24-gui-on-screen.md); the user picked all eleven (G2 as a `default_agent` setting); `check_agent_files.py` passes. Mouse-only flows (opening a sidebar row, a card's buttons, Refresh) were not tried: no click input here, which is G7.
+
 ### I-048 Consistency and polish (closed 2026-11-24)
 
 #### T-221: I-048 S5 — Current docs pages checked against the code
