@@ -53,6 +53,14 @@ impl Render for App {
             .on_action(cx.listener(Self::on_new_thread))
             .on_action(cx.listener(Self::on_show_tasks))
             .on_action(cx.listener(Self::on_focus_composer))
+            .on_action(cx.listener(Self::on_previous_conversation))
+            .on_action(cx.listener(Self::on_next_conversation))
+            .on_action(cx.listener(Self::on_open_graph))
+            .on_action(cx.listener(Self::on_refresh))
+            .on_action(cx.listener(Self::on_answer1))
+            .on_action(cx.listener(Self::on_answer2))
+            .on_action(cx.listener(Self::on_answer3))
+            .on_action(cx.listener(Self::on_answer4))
             .flex()
             .flex_row()
             .size_full()
@@ -1308,13 +1316,17 @@ fn render_confirm(
                         _ if index == 0 => ButtonKind::Primary,
                         _ => ButtonKind::Secondary,
                     };
-                    row.child(confirm_button(
-                        id,
-                        koteli_gui::model::answer_label(*answer),
-                        kind,
-                        answer.action(),
-                        cx,
-                    ))
+                    // WHY the key in the label: `Alt+1`… answers without a
+                    // mouse, and the card says which key is which (I-049 G7).
+                    let label = match index {
+                        0..=3 => format!(
+                            "{}  Alt+{}",
+                            koteli_gui::model::answer_label(*answer),
+                            index + 1
+                        ),
+                        _ => koteli_gui::model::answer_label(*answer).to_owned(),
+                    };
+                    row.child(confirm_button(id, label, kind, answer.action(), cx))
                 },
             );
             div()
@@ -1389,7 +1401,7 @@ fn render_confirm(
 
 fn confirm_button(
     id: &str,
-    label: &'static str,
+    label: String,
     kind: ButtonKind,
     action: ChatConfirmationAction,
     cx: &mut Context<App>,

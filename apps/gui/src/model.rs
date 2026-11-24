@@ -1242,6 +1242,52 @@ impl GuiModel {
         )
     }
 
+    /// The conversation `step` rows from the open one in the sidebar's order
+    /// (`Alt+Up` is -1, `Alt+Down` +1), clamped to the list; from no open
+    /// conversation, the first (I-049 G7).
+    pub fn adjacent_conversation(&self, step: isize) -> Option<ThreadId> {
+        let last = self.threads.len().checked_sub(1)?;
+        let index = match &self.nav {
+            Nav::Chat(Some(id)) => match self.threads.iter().position(|thread| &thread.id == id) {
+                Some(index) => index.saturating_add_signed(step).min(last),
+                None => 0,
+            },
+            _ => 0,
+        };
+        self.threads.get(index).map(|thread| thread.id.clone())
+    }
+
+    /// Where `Ctrl+G` goes: the open conversation's graph, or every
+    /// conversation's when none is open (I-049 G7).
+    pub fn graph_target(&self) -> Nav {
+        Nav::Graph(
+            self.current_thread()
+                .and_then(|thread| session_scope(&thread.id))
+                .unwrap_or(GraphScope::All),
+        )
+    }
+
+    /// The action that answers the open conversation's waiting prompt with its
+    /// `index`th answer (`Alt+1` is 0), as its button would (I-049 G7).
+    pub fn prompt_answer_action(&self, index: usize) -> Option<Action> {
+        self.current_thread()?
+            .items
+            .iter()
+            .rev()
+            .find_map(|item| match item {
+                TranscriptItem::Confirm {
+                    id,
+                    state: ConfirmState::Pending,
+                    answers,
+                    ..
+                } => answers.get(index).map(|answer| Action::AnswerConfirm {
+                    confirmation_id: id.clone(),
+                    action: answer.action(),
+                }),
+                _ => None,
+            })
+    }
+
     fn current_thread_mut(&mut self) -> Option<&mut Thread> {
         match &self.nav {
             Nav::Chat(Some(id)) => {
@@ -4164,6 +4210,72 @@ mod tests {
             .filter(|item| matches!(item, TranscriptItem::User { .. }))
             .count();
         assert_eq!(users, 1);
+    }
+
+    /// `Alt+1`… answer the open conversation's waiting prompt as its buttons
+    /// would; nothing waits, nothing is sent (I-049 G7).
+    #[test]
+    fn alt_digits_answer_the_waiting_prompt() {
+        let mut model = running_thread();
+        assert!(model.prompt_answer_action(0).is_none(), "nothing waits yet");
+        event(
+            &mut model,
+            ChatAgentEvent::ConfirmRequest {
+                id: "call-1".into(),
+                name: "write_file".into(),
+                details: "notes.txt".into(),
+            },
+        );
+
+        assert!(
+            matches!(
+                model.prompt_answer_action(0),
+                Some(Action::AnswerConfirm { ref confirmation_id, action: ChatConfirmationAction::AllowOnce })
+                    if confirmation_id == "call-1"
+            ),
+            "the first answer allows once"
+        );
+        assert!(model.prompt_answer_action(9).is_none(), "no such answer");
+        let answer = model.prompt_answer_action(0).unwrap();
+        let effects = reduce(&mut model, answer);
+        assert!(
+            effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::AnswerConfirm { .. })),
+            "{effects:?}"
+        );
+        assert!(model.prompt_answer_action(0).is_none(), "answered once");
+    }
+
+    /// `Alt+Up`/`Alt+Down` move through the sidebar, and `Ctrl+G` opens the
+    /// open conversation's graph or every one's (I-049 G7).
+    #[test]
+    fn keys_move_through_conversations_and_open_the_graph() {
+        let mut model = connected();
+        assert_eq!(model.adjacent_conversation(1), None, "no conversations");
+        assert_eq!(model.graph_target(), Nav::Graph(GraphScope::All));
+        listed(
+            &mut model,
+            vec![summary("a", None), summary("b", None), summary("c", None)],
+        );
+
+        assert_eq!(
+            model.adjacent_conversation(1).as_deref(),
+            Some("a"),
+            "from none, the first"
+        );
+        reduce(&mut model, Action::Navigate(Nav::Chat(Some("b".into()))));
+        assert_eq!(model.adjacent_conversation(1).as_deref(), Some("c"));
+        assert_eq!(model.adjacent_conversation(-1).as_deref(), Some("a"));
+        reduce(&mut model, Action::Navigate(Nav::Chat(Some("c".into()))));
+        assert_eq!(
+            model.adjacent_conversation(1).as_deref(),
+            Some("c"),
+            "clamped at the end"
+        );
+
+        let expected = session_scope("c").map_or(Nav::Graph(GraphScope::All), Nav::Graph);
+        assert_eq!(model.graph_target(), expected);
     }
 
     #[test]
