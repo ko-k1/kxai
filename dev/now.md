@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-050
-- **Status**: proposed
+- **Status**: approved (by the user 2026-11-24, "approve")
 - **Outcome**: a `0.2.0-rc.1` pre-release that meets the [release plan](../docs/operations/release.md#release-milestones)'s readiness list: every row in release scope Done (true), the consistency and polish Initiatives closed (I-048, I-049), the full gate green including the Windows-only checks, a changelog a user can read, and a tag whose workflow builds the binaries.
 - **Why now**: the user chose it on 2026-11-24 ("Prepare the pre-release") when `now.md` was None after I-049; release scope is complete and the polish passes are closed, so the plan's next step is the pre-release, early by commit count (1,739 of about 2,500): a recorded override by the user.
 - **Source gaps**: none (release work); owning page: [release](../docs/operations/release.md), with [`CHANGELOG.md`](../CHANGELOG.md).
@@ -37,9 +37,9 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | An audit in `.agents/plans/` checks each readiness item (gate, Windows-only checks, version-pinned tests on a scratch bump, changelog shape, release workflow, docs naming the version) with its state and blocker; the user decides each open item; `check_agent_files.py` passes. | to create | pending |
-| S2 | The blockers S1 found are fixed (expected: the changelog regrouped into one section per kind); docs checks and the gate pass (scope set by S1). | to create | pending |
-| S3 | `0.2.0-rc.1`: version bumped, changelog section renamed, bridges resolved, gate green, PR opened; the tag left to the user. | to create | pending |
+| S1 | An audit in `.agents/plans/` checks each readiness item (gate, Windows-only checks, version-pinned tests on a scratch bump, changelog shape, release workflow, docs naming the version) with its state and blocker; the user decides each open item; `check_agent_files.py` passes. | T-227 | done |
+| S2 | The [audit](../.agents/plans/2026-11-24-pre-release-readiness.md)'s decisions: `[Unreleased]` regrouped into one section per kind (every entry kept, a highlights summary on top); the migration-release test compares `major.minor`, so the 0.2 line is the migration release, seen passing at `0.1.0` and failing on a scratch `0.3.0`; docs checks and the gate pass. | to create | pending |
+| S3 | `0.2.0-rc.1`: version bumped, changelog section renamed and dated, the Windows-only checks recorded as UNVERIFIED in the release notes, gate green, PR opened; tagging `v0.2.0-rc.1` asked of the user. | to create | pending |
 
 ## Last closed
 
