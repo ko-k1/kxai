@@ -18,16 +18,21 @@ pub struct RemoteCommand {
 #[derive(Subcommand)]
 pub enum RemoteSubcommand {
     /// Store a remote daemon under a name, with the client token `koteli-cli pair` printed on
-    /// its machine; until the daemon serves TLS, the address is a local forward such as
-    /// `ssh -L 43137:127.0.0.1:42137 <host>`
+    /// its machine: its TLS listener with `--fingerprint`, or a local forward such as
+    /// `ssh -L 43137:127.0.0.1:42137 <host>` without
     Add {
         /// The name `--daemon` takes (A-Z a-z 0-9 . _ -)
         name: String,
-        /// host:port, a loopback address (for example 127.0.0.1:43137)
+        /// host:port: the daemon's `[remote] listen` port with `--fingerprint`, else a
+        /// loopback address (for example 127.0.0.1:43137)
         address: String,
         /// The client token, or `-` to read it from stdin (keeps it out of shell history)
         #[arg(long)]
         token: String,
+        /// The daemon's TLS certificate fingerprint (`sha256:…`, printed by `koteli-cli pair`):
+        /// connect over TLS and accept only that certificate
+        #[arg(long)]
+        fingerprint: Option<String>,
     },
     /// List the stored remote daemons, never their tokens
     List,
@@ -47,13 +52,16 @@ pub fn handle_remote(command: RemoteCommand, output: OutputFormat) -> CliResult<
             name,
             address,
             token,
+            fingerprint,
         } => {
             let token = if token == "-" {
                 read_token(std::io::stdin().lock())?
             } else {
                 token
             };
-            let added = remotes.add(&name, &address, &token).map_err(map_error)?;
+            let added = remotes
+                .add(&name, &address, &token, fingerprint.as_deref())
+                .map_err(map_error)?;
             print_one(
                 &added,
                 output,
@@ -141,8 +149,16 @@ fn print_list(
                 .map_err(CliError::internal)?;
             }
             for remote in listed {
-                writeln!(output, "  {}  {}", remote.name, remote.address)
-                    .map_err(CliError::internal)?;
+                let transport = match &remote.fingerprint {
+                    Some(fingerprint) => format!("TLS {fingerprint}"),
+                    None => "loopback forward".to_owned(),
+                };
+                writeln!(
+                    output,
+                    "  {}  {}  ({transport})",
+                    remote.name, remote.address
+                )
+                .map_err(CliError::internal)?;
             }
         }
     }
@@ -161,20 +177,34 @@ mod tests {
 
     #[test]
     fn the_list_names_each_remote_and_its_address() {
-        let listed = [RemoteSummary {
-            name: "home".into(),
-            address: "127.0.0.1:43137".into(),
-        }];
+        let listed = [
+            RemoteSummary {
+                name: "home".into(),
+                address: "127.0.0.1:43137".into(),
+                fingerprint: None,
+            },
+            RemoteSummary {
+                name: "away".into(),
+                address: "192.168.1.5:42139".into(),
+                fingerprint: Some("sha256:ab".into()),
+            },
+        ];
         let mut text = Vec::new();
         print_list(&listed, OutputFormat::Text, &mut text).unwrap();
         assert_eq!(
             String::from_utf8(text).unwrap(),
-            "Remote daemons:\n  home  127.0.0.1:43137\n"
+            "Remote daemons:\n  home  127.0.0.1:43137  (loopback forward)\n  away  192.168.1.5:42139  (TLS sha256:ab)\n"
         );
         let mut json = Vec::new();
         print_list(&listed, OutputFormat::Json, &mut json).unwrap();
-        let json: serde_json::Value = serde_json::from_slice(&json).unwrap();
-        assert_eq!(json["address"], "127.0.0.1:43137");
+        let lines: Vec<serde_json::Value> = String::from_utf8(json)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines[0]["address"], "127.0.0.1:43137");
+        assert!(lines[0].get("fingerprint").is_none());
+        assert_eq!(lines[1]["fingerprint"], "sha256:ab");
     }
 
     #[test]

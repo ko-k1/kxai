@@ -9,12 +9,14 @@ reading_order: 16
 
 # ADR-0016: Remote Daemon Clients
 
-Status: **Partial — accepted decision; Decision 1 (client tokens) built,
-with the token's label on the daemon's `by_client` (Decision 5 in the
-daemon; the clients' display is not built); Decision 3 (remotes and
-`--daemon`) built for loopback addresses, without the certificate
-fingerprint, which comes with Decision 4** as of 2026-11-24 (I-047 S1, S2,
-S3).
+Status: **Partial — accepted decision; Decisions 1 (client tokens), 3
+(remotes and `--daemon`), and 4 (the TLS listener with pinned certificates)
+built; Decision 5 built in the daemon (`by_client` is the token's name), not
+yet shown by clients** as of 2026-11-24 (I-047 S1 to S4).
+Amended 2026-11-24 by the user (I-047 S4): `max_clients` counts distinct
+client tokens, each with as many connections as its client opens, not
+connections; one `koteli-cli ask` opens two and a TUI several, so counting
+connections refused a single client under a cap of 1.
 
 **Date:** 2026-11-24
 

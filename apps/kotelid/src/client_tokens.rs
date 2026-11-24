@@ -201,6 +201,7 @@ impl ClientTokens {
         Ok(ClientTokenIssueResult {
             token: format!("{CLIENT_TOKEN_PREFIX}{id}_{secret}"),
             summary,
+            remote: None,
         })
     }
 

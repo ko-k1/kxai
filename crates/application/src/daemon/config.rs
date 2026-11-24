@@ -97,6 +97,33 @@ pub struct TelemetryFileConfig {
     pub otlp_endpoint: Option<String>,
 }
 
+/// `[remote]`: the opt-in TLS listener for clients on other machines
+/// (ADR-0016 Decision 4). Like every daemon setting it is read from
+/// `~/.koteli/koteli.toml` only, so a repository can never open its user's
+/// daemon to the network.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct RemoteFileConfig {
+    /// The address the TLS listener binds, `<ip>:<port>` (for example
+    /// `0.0.0.0:42139`); absent, nothing listens beyond loopback.
+    pub listen: Option<String>,
+    /// How many authenticated remote connections may be open at once
+    /// (default [`DEFAULT_REMOTE_MAX_CLIENTS`], at most [`MAX_REMOTE_MAX_CLIENTS`]).
+    pub max_clients: Option<u16>,
+}
+
+/// Remote connections open at once when `[remote] max_clients` is unset.
+pub const DEFAULT_REMOTE_MAX_CLIENTS: u16 = 8;
+/// The largest `[remote] max_clients`.
+pub const MAX_REMOTE_MAX_CLIENTS: u16 = 64;
+
+/// Resolved `[remote]`: the TLS listener to start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RemoteListenerSettings {
+    pub listen: std::net::SocketAddr,
+    pub max_clients: usize,
+}
+
 /// The environment variable an OTLP endpoint is taken from when
 /// `[telemetry] otlp_endpoint` is not set: the OpenTelemetry standard one.
 pub const OTLP_ENDPOINT_ENV: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
@@ -169,6 +196,8 @@ pub struct DaemonFileConfig {
     pub telemetry: Option<TelemetryFileConfig>,
     /// What a prompt does while no client can answer it.
     pub conversations: Option<ConversationsFileConfig>,
+    /// The opt-in TLS listener for clients on other machines.
+    pub remote: Option<RemoteFileConfig>,
 }
 
 impl fmt::Debug for DaemonFileConfig {
@@ -201,6 +230,7 @@ impl fmt::Debug for DaemonFileConfig {
             .field("events", &self.events)
             .field("prices", &self.prices)
             .field("telemetry", &self.telemetry)
+            .field("remote", &self.remote)
             .finish()
     }
 }
@@ -283,6 +313,9 @@ pub struct ResolvedDaemonConfig {
     pub otlp_endpoint: Option<String>,
     /// What a prompt does while no client can answer it.
     pub conversations: super::chat::ConversationSettings,
+    /// The TLS listener for remote clients; `None` binds nothing beyond
+    /// loopback.
+    pub remote: Option<RemoteListenerSettings>,
 }
 
 impl ResolvedDaemonConfig {
@@ -342,6 +375,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("events", &self.events)
             .field("prices", &self.prices)
             .field("otlp_endpoint", &self.otlp_endpoint)
+            .field("remote", &self.remote)
             .finish()
     }
 }
@@ -572,6 +606,7 @@ pub fn resolve_daemon_config(
     // and must never export to a collector a developer's shell names; only
     // the real daemon adds the fallback (`with_otlp_endpoint_env`).
     let otlp_endpoint = otlp_endpoint(file.telemetry.unwrap_or_default(), None)?;
+    let remote = remote_listener(file.remote.unwrap_or_default())?;
 
     let repository_mode = overrides
         .repository_mode
@@ -622,7 +657,39 @@ pub fn resolve_daemon_config(
         events,
         otlp_endpoint,
         conversations,
+        remote,
     })
+}
+
+/// The TLS listener `[remote]` asks for, or `None` without `listen`.
+fn remote_listener(
+    file: RemoteFileConfig,
+) -> Result<Option<RemoteListenerSettings>, DaemonConfigError> {
+    let Some(listen) = file.listen else {
+        // WHY refuse: a cap alone suggests a listener the user believes is
+        // configured; say what is missing instead of ignoring it.
+        if file.max_clients.is_some() {
+            return Err(DaemonConfigError::Invalid(
+                "remote.max_clients needs remote.listen".into(),
+            ));
+        }
+        return Ok(None);
+    };
+    let listen = listen.trim().parse().map_err(|_| {
+        DaemonConfigError::Invalid(format!(
+            "remote.listen must be <ip>:<port>, such as \"0.0.0.0:42139\", not {listen:?}"
+        ))
+    })?;
+    let max_clients = file.max_clients.unwrap_or(DEFAULT_REMOTE_MAX_CLIENTS);
+    if max_clients == 0 || max_clients > MAX_REMOTE_MAX_CLIENTS {
+        return Err(DaemonConfigError::Invalid(format!(
+            "remote.max_clients must be 1 to {MAX_REMOTE_MAX_CLIENTS}, not {max_clients}"
+        )));
+    }
+    Ok(Some(RemoteListenerSettings {
+        listen,
+        max_clients: usize::from(max_clients),
+    }))
 }
 
 /// The endpoint traces go to: `[telemetry] otlp_endpoint`, else `env`;
@@ -907,6 +974,49 @@ mod tests {
         assert!(
             toml::from_str::<DaemonFileConfig>("[image]\nprovider = \"mock\"\nsize = 1").is_err()
         );
+    }
+
+    #[test]
+    fn the_remote_listener_is_opt_in_and_checked() {
+        let resolve_with = |section: &str| {
+            let file: DaemonFileConfig = toml::from_str(section).unwrap();
+            resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
+        };
+        assert_eq!(resolve_with("").unwrap().remote, None);
+        assert_eq!(
+            resolve_with("[remote]\nlisten = \"0.0.0.0:42139\"")
+                .unwrap()
+                .remote,
+            Some(RemoteListenerSettings {
+                listen: "0.0.0.0:42139".parse().unwrap(),
+                max_clients: 8,
+            })
+        );
+        assert_eq!(
+            resolve_with("[remote]\nlisten = \"[::]:42139\"\nmax_clients = 2")
+                .unwrap()
+                .remote
+                .unwrap()
+                .max_clients,
+            2
+        );
+        for (section, says) in [
+            ("[remote]\nmax_clients = 4", "needs remote.listen"),
+            ("[remote]\nlisten = \"example.com:42139\"", "remote.listen"),
+            ("[remote]\nlisten = \"0.0.0.0\"", "remote.listen"),
+            (
+                "[remote]\nlisten = \"0.0.0.0:1\"\nmax_clients = 0",
+                "1 to 64",
+            ),
+            (
+                "[remote]\nlisten = \"0.0.0.0:1\"\nmax_clients = 65",
+                "1 to 64",
+            ),
+        ] {
+            let refused = resolve_with(section).unwrap_err();
+            assert!(refused.to_string().contains(says), "{section}: {refused}");
+        }
+        assert!(toml::from_str::<DaemonFileConfig>("[remote]\nport = 1").is_err());
     }
 
     #[test]

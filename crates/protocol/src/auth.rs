@@ -81,6 +81,15 @@ pub struct ClientTokenSummary {
     pub last_used_at_unix_ms: Option<u64>,
 }
 
+/// How a daemon's remote TLS listener is reached (ADR-0016 Decision 4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteListenerInfo {
+    /// The address it binds, as `[remote] listen` names it.
+    pub listen: String,
+    /// `sha256:<hex>` of its certificate, which a client pins.
+    pub tls_fingerprint: String,
+}
+
 /// Result of [`crate::RpcMethod::ClientTokenIssue`]: the token, shown once.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientTokenIssueResult {
@@ -88,6 +97,10 @@ pub struct ClientTokenIssueResult {
     /// of the secret, so it cannot be shown again.
     pub token: String,
     pub summary: ClientTokenSummary,
+    /// The remote TLS listener, when `[remote] listen` started one; older
+    /// daemons and daemons without it send none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<RemoteListenerInfo>,
 }
 
 impl fmt::Debug for ClientTokenIssueResult {
@@ -97,6 +110,7 @@ impl fmt::Debug for ClientTokenIssueResult {
             .debug_struct("ClientTokenIssueResult")
             .field("token", &"<redacted>")
             .field("summary", &self.summary)
+            .field("remote", &self.remote)
             .finish()
     }
 }
@@ -144,6 +158,7 @@ mod tests {
                 expires_at_unix_ms: 2,
                 last_used_at_unix_ms: None,
             },
+            remote: None,
         };
         let debug = format!("{issued:?}");
         assert!(!debug.contains("secret-token-value"), "{debug}");

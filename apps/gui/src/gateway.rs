@@ -504,6 +504,7 @@ mod tests {
             project_root: Some("C:/project".into()),
             http_port: None,
             auth_token: None,
+            tls_fingerprint: None,
         };
         let target = ConnectionTarget::Endpoint(endpoint.clone());
 

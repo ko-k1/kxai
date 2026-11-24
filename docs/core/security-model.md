@@ -45,7 +45,11 @@ user can read (`~/.koteli/auth/<tcp-port>.token`): TCP connections send it
 first, and the HTTP API takes it as a bearer token or a session cookie set by
 a `koteli-cli dashboard` login link. Other local users and processes without that
 file are refused. See
-[ADR-0009](../adr/0009-authenticated-daemon-clients.md). A TCP connection
+[ADR-0009](../adr/0009-authenticated-daemon-clients.md). The daemon listens
+on loopback only unless the user's `koteli.toml` sets `[remote] listen`,
+which adds a TLS 1.3 listener with a self-signed, pinned certificate that
+takes client tokens only, at most `max_clients` distinct tokens at once
+([configuration](../architecture/configuration.md#kotelitoml)). A TCP connection
 may instead send a client token that `koteli-cli pair` issued: named,
 expiring, revocable, stored only as a hash in `~/.koteli/auth/clients.json`,
 and unable to manage tokens itself
@@ -369,7 +373,9 @@ HTTP (I-010 S2), built from the [design](#daemon-throttling-design) below.
   `daemon unavailable`, and a browser retries on a new connection.
 - **Metrics.** `GET /metrics` reports `koteli_connections_waiting` and
   `koteli_connections_evicted_total`, one sample per listener
-  (`listener="tcp"`, `listener="http"`). Evictions are not audit-trail
+  (`listener="tcp"`, `listener="http"`, and `listener="remote"` for the
+  remote TLS listener, which keeps a set of its own; a TLS handshake counts
+  against the same 10 s deadline). Evictions are not audit-trail
   decisions; the daemon logs at most one warning a minute per listener
   while it evicts.
 - **Measured, TCP,** with the flood from the design's evidence (a debug
@@ -1012,7 +1018,7 @@ host.
 
 ## Remote sessions (design)
 
-**Accepted by the user 2026-11-24 (I-047 S1: option C, `rcgen`, the surface as designed, loopback unchanged), recorded in [ADR-0016](../adr/0016-remote-daemon-clients.md). Per-client tokens (I-047 S2) and clients naming a remote daemon over a loopback forward (S3) are built; the TLS listener and the label in clients are not. Where Evidence describes the code, it describes it before S2.** A user
+**Accepted by the user 2026-11-24 (I-047 S1: option C, `rcgen`, the surface as designed, loopback unchanged), recorded in [ADR-0016](../adr/0016-remote-daemon-clients.md). Per-client tokens (I-047 S2), clients naming a remote daemon (S3), and the TLS listener with pinned certificates (S4) are built; the label in clients is not. `max_clients` counts distinct client tokens, not connections (amended by the user 2026-11-24, I-047 S4: one client opens several connections). Where Evidence describes the code, it describes it before S2.** A user
 on another machine attaches a koteli client to their own daemon over a
 connection they opted into, which is encrypted and authenticated, works in
 its conversations as a local client does, and can list and revoke each

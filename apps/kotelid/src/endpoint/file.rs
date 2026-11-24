@@ -189,6 +189,7 @@ mod tests {
             project_root: Some("project".to_owned()),
             http_port: None,
             auth_token: None,
+            tls_fingerprint: None,
         }
     }
 
