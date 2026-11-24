@@ -171,6 +171,10 @@ pub struct DaemonStatusResult {
     pub auto_compact: bool,
     #[serde(default)]
     pub auto_compact_threshold: Option<u8>,
+    /// The agent profile clients start a new conversation with
+    /// (`default_agent` in the user's `koteli.toml`); older daemons send none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_agent: Option<String>,
 }
 
 #[cfg(test)]

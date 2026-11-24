@@ -32,6 +32,9 @@ pub struct DaemonHandle {
     project_root: Option<String>,
     agent_profiles: HashMap<String, AgentProfileEntry>,
     llm_model: Option<String>,
+    /// The agent profile a new conversation starts with, as the daemon
+    /// reports it (`default_agent`); `None` from an older daemon.
+    default_agent: Option<String>,
     provider_status: Option<ProviderStatus>,
     provider_statuses: HashMap<String, ProviderStatus>,
     context_window: Option<u64>,
@@ -52,6 +55,10 @@ impl DaemonHandle {
 
     pub fn get_agent_profiles(&self) -> &HashMap<String, AgentProfileEntry> {
         &self.agent_profiles
+    }
+
+    pub fn default_agent(&self) -> Option<&str> {
+        self.default_agent.as_deref()
     }
 
     pub fn get_llm_model(&self) -> Option<&str> {

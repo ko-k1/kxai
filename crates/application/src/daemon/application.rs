@@ -25,6 +25,8 @@ pub struct DaemonStatusSettings {
     pub context_window: Option<u64>,
     pub auto_compact: bool,
     pub auto_compact_threshold: u8,
+    /// The agent profile clients start a new conversation with.
+    pub default_agent: String,
     /// What models cost; tasks are costed at these when read.
     pub prices: Arc<koteli_core::usage::PriceTable>,
 }
@@ -188,6 +190,7 @@ impl DaemonApplication {
             context_window: self.status.context_window,
             auto_compact: self.status.auto_compact,
             auto_compact_threshold: Some(self.status.auto_compact_threshold),
+            default_agent: Some(self.status.default_agent.clone()),
         })
     }
 

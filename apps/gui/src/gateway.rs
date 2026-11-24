@@ -66,6 +66,12 @@ pub trait DaemonGateway: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// The agent profile a new conversation starts with, as the daemon
+    /// reports it (`default_agent`); `None` from an older daemon.
+    async fn default_agent(&self) -> Result<Option<String>, ClientError> {
+        Ok(None)
+    }
+
     async fn cancel_task(&self, task_id: &TaskId) -> Result<(), ClientError>;
 
     async fn retry_task(&self, task_id: &TaskId) -> Result<(), ClientError>;
@@ -189,6 +195,11 @@ impl DaemonGateway for ClientDaemonGateway {
 
     async fn list_tasks(&self) -> Result<Vec<TaskSummary>, ClientError> {
         self.client.lock().await.list_tasks().await
+    }
+
+    async fn default_agent(&self) -> Result<Option<String>, ClientError> {
+        let status = self.client.lock().await.daemon_status().await?;
+        Ok(status.default_agent)
     }
 
     async fn agent_profiles(&self) -> Result<Vec<AgentProfileEntry>, ClientError> {

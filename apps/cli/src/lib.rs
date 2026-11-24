@@ -154,7 +154,7 @@ mod tests {
             let Some(Command::Ask(ask)) = cli.command else {
                 panic!("not ask");
             };
-            assert_eq!(ask.profile, "plan", "{flag}");
+            assert_eq!(ask.profile.as_deref(), Some("plan"), "{flag}");
         }
     }
 

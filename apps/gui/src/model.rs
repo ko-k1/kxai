@@ -759,6 +759,9 @@ impl Thread {
 #[derive(Debug)]
 pub enum Action {
     RequestConnect(ConnectionTarget),
+    /// The daemon's `default_agent`: a new conversation starts with it unless
+    /// `/agent` already chose (I-049 G2).
+    DefaultAgentLoaded(Option<String>),
     Connected {
         endpoint: DaemonEndpoint,
         tasks: Vec<TaskSummary>,
@@ -1453,6 +1456,12 @@ fn reduce_action(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             };
             model.operation_error = None;
             vec![Effect::Connect(target)]
+        }
+        Action::DefaultAgentLoaded(name) => {
+            if model.draft_profile.is_none() {
+                model.draft_profile = name;
+            }
+            Vec::new()
         }
         Action::Connected {
             endpoint,
@@ -4210,6 +4219,44 @@ mod tests {
             .filter(|item| matches!(item, TranscriptItem::User { .. }))
             .count();
         assert_eq!(users, 1);
+    }
+
+    /// A new conversation starts with the daemon's `default_agent` unless
+    /// `/agent` already chose one (I-049 G2).
+    #[test]
+    fn new_conversations_start_on_the_daemons_default_agent() {
+        let mut model = connected();
+        reduce(&mut model, Action::DefaultAgentLoaded(Some("build".into())));
+        assert_eq!(model.draft_profile.as_deref(), Some("build"));
+        reduce(
+            &mut model,
+            Action::SendPrompt {
+                text: "fix it".into(),
+                new_thread_id: "t1".into(),
+            },
+        );
+        assert_eq!(
+            model
+                .thread("t1")
+                .and_then(|thread| thread.profile.as_deref()),
+            Some("build")
+        );
+
+        let mut chosen = connected();
+        chosen.draft_profile = Some("planner".into());
+        reduce(
+            &mut chosen,
+            Action::DefaultAgentLoaded(Some("build".into())),
+        );
+        assert_eq!(
+            chosen.draft_profile.as_deref(),
+            Some("planner"),
+            "a choice is kept"
+        );
+
+        let mut older = connected();
+        reduce(&mut older, Action::DefaultAgentLoaded(None));
+        assert_eq!(older.draft_profile, None, "an older daemon names none");
     }
 
     /// `Alt+1`… answer the open conversation's waiting prompt as its buttons

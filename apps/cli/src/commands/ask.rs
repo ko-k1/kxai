@@ -33,15 +33,11 @@ pub struct AskCommand {
     /// What to ask for; `-` reads it from stdin.
     pub prompt: String,
 
-    /// Agent profile the turn runs with (`--profile` is the older name). It
-    /// must grant write and bash for the turn to delegate work as tasks.
-    #[arg(
-        long = "agent",
-        alias = "profile",
-        value_name = "NAME",
-        default_value = "build"
-    )]
-    pub profile: String,
+    /// Agent profile the turn runs with (`--profile` is the older name);
+    /// absent, the daemon's `default_agent` (`build` unless set). It must
+    /// grant write and bash for the turn to delegate work as tasks.
+    #[arg(long = "agent", alias = "profile", value_name = "NAME")]
+    pub profile: Option<String>,
 
     /// Run destructive tools and delegation without asking; without it each
     /// is denied.
@@ -168,14 +164,29 @@ pub async fn handle_ask(command: AskCommand, output: OutputFormat) -> CliResult<
     }
     let root = crate::gateway::turn_root(command.root.as_deref())?;
 
-    let gateway = DaemonGateway::connect(std::path::Path::new(&root))
-        .await?
-        .into_chat();
+    let mut gateway = DaemonGateway::connect(std::path::Path::new(&root)).await?;
+    // WHY the daemon's choice: every client starts on its `default_agent`
+    // (I-049 G2); an older daemon names none, and `build` is kept then.
+    let profile = match command.profile {
+        Some(profile) => profile,
+        None => {
+            use crate::gateway::StatusGateway;
+            ask_profile(
+                None,
+                gateway
+                    .status()
+                    .await
+                    .ok()
+                    .and_then(|status| status.default_agent),
+            )
+        }
+    };
+    let gateway = gateway.into_chat();
     let request = AskRequest {
         conversation_id: new_conversation_id(),
         prompt,
         root,
-        profile: command.profile,
+        profile,
         allow_destructive: command.yes,
         timeout: command.timeout.map(Duration::from_secs),
         stream: output == OutputFormat::Text,
@@ -558,6 +569,14 @@ async fn render_turn(
     }
 }
 
+/// The agent profile `ask` runs: `--agent` when given, else the daemon's
+/// `default_agent`, else `build` (an older daemon names none).
+fn ask_profile(given: Option<String>, daemon_default: Option<String>) -> String {
+    given
+        .or(daemon_default)
+        .unwrap_or_else(|| "build".to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
@@ -569,6 +588,13 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn ask_runs_the_given_agent_else_the_daemons_default_else_build() {
+        assert_eq!(ask_profile(Some("plan".into()), Some("ask".into())), "plan");
+        assert_eq!(ask_profile(None, Some("planner".into())), "planner");
+        assert_eq!(ask_profile(None, None), "build");
+    }
 
     /// Plays a scripted turn and records what the command sent.
     struct ScriptedDaemon {
