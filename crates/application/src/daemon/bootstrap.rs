@@ -577,6 +577,9 @@ pub async fn bootstrap_daemon_runtime(
         events.clone(),
     )
     .with_unattended(unattended);
+    // WHY after the chat service: a gate no turn waits on is announced in
+    // its conversation, which the chat service stores (ADR-0017).
+    approvals.install_notices(chat.notice_board());
     // WHY only with `execution_home`: records hold earlier file contents;
     // only the real daemon writes them under the user's home.
     let chat = match &config.execution_home {

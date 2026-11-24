@@ -195,6 +195,12 @@ fn resumed_lines(messages: &[ChatMessage]) -> Vec<String> {
         .map(|message| {
             let text = truncate_chars(message.content.trim(), SHOWN_CHARS);
             match message.role {
+                // A notice the daemon added (ADR-0017), not the user's words.
+                ChatRole::User
+                    if message.source.as_deref() == Some(koteli_protocol::TASK_NOTICE_SOURCE) =>
+                {
+                    format!("· {text}")
+                }
                 ChatRole::User => format!("> {text}"),
                 _ => text.to_string(),
             }
@@ -446,5 +452,18 @@ mod tests {
         let shown = resumed_lines(&messages);
 
         assert_eq!(shown, ["> q1", "a1", "> q2", "a2", "> q3", "a3"]);
+    }
+
+    #[test]
+    fn a_task_notice_is_shown_as_a_notice_not_as_the_users_words() {
+        let mut notice = ChatMessage::user_instruction(
+            "Task t-1 waits for your approval",
+            koteli_protocol::TASK_NOTICE_SOURCE,
+        );
+        notice.trust = koteli_shared::context::ContextTrust::UntrustedData;
+
+        let shown = resumed_lines(&[ChatMessage::user("fix it"), notice]);
+
+        assert_eq!(shown, ["> fix it", "· Task t-1 waits for your approval"]);
     }
 }

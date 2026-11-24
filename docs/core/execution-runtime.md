@@ -226,9 +226,21 @@ Once the notice is stored, the daemon publishes `ConversationNoticeAdded`;
 the TUI and the GUI reload a conversation they show that is idle, and show
 the notice as a muted line, not as a prompt. The next turn's model reads it
 as data. The conversation record does not change shape: a notice uses the
-`trust` and `source` every stored message already has. A gate a resumed task
-reaches waits as any task's gate does (`task approve`); asking it in the
-conversation is ADR-0017's next slice.
+`trust` and `source` every stored message already has.
+
+A merge gate a task reaches while no turn waits on it (a task resumed at
+start) is asked in its conversation since I-051 S3b (ADR-0017 Decision 3).
+In an `automate` conversation the merge is decided by `[conversations]
+automate_merge` at once. Otherwise `ChatApprovals` parks the gate, posts a
+notice (`Task <id> waits for your approval to merge its change. Send any
+message in this conversation to be asked; …`), and the next turn that starts
+in that conversation, from any client, asks the gate's usual
+`merge_unverified` prompt before its model runs. A prompt that turn leaves
+unanswered parks again; a gate no turn answers within 30 minutes is refused
+(`no turn in the conversation answered within 30 minutes`), and the decision
+is recorded for the audit trail as any gate's is. A task with no
+conversation is refused as before (`no human can approve this change`); no
+command approves it outside a chat.
 
 ## Suspension on provider outages
 

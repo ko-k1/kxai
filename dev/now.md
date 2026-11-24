@@ -42,7 +42,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S1 | An ADR and plan answer what a snapshot holds to resume, which states resume, a moved-on repository, suspension triggers, and the persisted and wire changes; the user agrees; docs checks pass. | T-230 | done |
 | S2 | Killing `kotelid` mid-task and starting it again finishes the task from its snapshot (seen live); a snapshot that cannot resume ends `interrupted` with its reason. | T-231 | done |
 | S3 | The runtime suspends and resumes an agent on the S1 triggers, with `AgentLifecycleChanged` showing `suspended` and `resuming` (seen live). | T-232 | done |
-| S3b | A gate a task reaches after a restart, or while no turn waits on it, is asked in its conversation as a typed prompt, answered there or by its unattended policy (ADR-0017 Decision 3). | to create | pending |
+| S3b | A gate a task reaches after a restart, or while no turn waits on it, is asked in its conversation as a typed prompt, answered there or by its unattended policy (ADR-0017 Decision 3). | T-233 | done |
 | S4 | A plan step waits for the steps it depends on (seen live with two dependent targets). | to create | pending |
 | S5 | Repository operations run in the OCI container, under Podman and Docker (live where installed). | to create | pending |
 
