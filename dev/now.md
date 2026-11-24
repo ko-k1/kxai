@@ -15,7 +15,29 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-048
+- **Status**: proposed
+- **Outcome**: the same operation looks and behaves the same in `koteli-cli`, the TUI, and the GUI (its name, options, messages, and outcome), and every `docs/` page labelled Current states shipped behavior, so a user who learns one client can use the others.
+- **Why now**: the user chose it on 2026-11-24 ("Start consistency polish") when `now.md` was None: every row in [release scope](gaps.md#release-scope) is Done and every other row is deferred, so the [release plan](../docs/operations/release.md#release-milestones)'s next phase, consistency and polish, starts early (dev is at 1,714 commits, the phase was set for about 2,300). It runs as Initiatives the user approves, since consistency is not a gap class: a recorded override by the user.
+- **Source gaps**: none (not a gap class); owning pages: [interaction model](../docs/agents/interaction-model.md) (CLI, TUI, GUI), [error handling](../docs/quality/error-handling.md), [release](../docs/operations/release.md#release-milestones), and each page the audit finds drifting.
+- **Scope**:
+  - S1 (audit, no code): one list of mismatches, each with where it shows, a proposed fix, and its compatibility cost (an alias for one release, a migration note, or none), in four areas: (a) names and options of the same operation across clients (conversations and sessions, unattended mode, remotes and `--daemon`, agent steering, `--output`); (b) user-facing messages for the same failure (daemon unavailable, token refused, turn failed, prompt answered elsewhere); (c) `koteli-cli` exit codes against the [exit contract](../.agents/rules/architecture.md); (d) Current `docs/` pages whose prose no longer matches the code, checked against the code, not against other docs. Saved in `.agents/plans/` with the user's pick per item.
+  - S2 onward (build, set by S1): one slice per approved batch, each changing only what the user picked, with aliases where the compatibility rule asks for them.
+- **Non-goals**: new features or systems; visual redesign of the TUI or GUI; the web dashboard beyond messages it shares with the API; reopening any deferred row.
+- **Decisions to make**: which audit items to fix, and how (asked at S1's checkpoint); any rename of a CLI option, config key, or wire name is ask-first and needs an alias.
+- **First Vertical Slice**: S1's audit, then the first approved batch.
+- **Dependencies**: none beyond the current code.
+- **Verification**: each fix seen where it shows (the CLI's output, the TUI in a pty, the GUI by model tests unless the user's display is used with their approval), tests seen failing first, docs checks, and the gate per slice.
+- **Feedback checkpoint**: after S1 (the user picks what to fix), and after the first build slice.
+- **Exit criteria**: every audit item the user approved is fixed or explicitly dropped by them; a fresh pass over the four areas finds no new mismatch in the approved categories.
+- **Deferred**: items the user leaves for the feedback phase after the pre-release.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | An audit in `.agents/plans/` lists each mismatch across the four areas with where it shows (command, key, screen, or page and line), a proposed fix, and its compatibility cost; the user picks per item; `check_agent_files.py` passes. | to create | pending |
+| S2 | The first batch the user picks is fixed, each change seen where it shows, tests seen failing first; docs and `CHANGELOG.md` updated; gate passes (scope set by S1). | to create | pending |
 
 ## Last closed
 
