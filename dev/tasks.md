@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-050 Pre-release 0.2.0-rc.1
+
+#### T-227: I-050 S1 — audit the pre-release readiness list
+- **Status**: ✅ done | **Priority**: medium | **Area**: release (audit only)
+- **Desc**: each readiness item with its state and blocker in `.agents/plans/2026-11-24-pre-release-readiness.md`: the gate, the Windows-only checks, the version-pinned tests on an uncommitted scratch bump, the changelog's shape, the release workflow, and the docs that name the version.
+- **Acceptance passed** (2026-11-24): ten items in the [audit](../.agents/plans/2026-11-24-pre-release-readiness.md); a scratch bump to `0.2.0-rc.1` (reverted, not committed) failed only `removed_path_guidance_lasts_one_migration_release`; the user chose to tag the rc with the Windows-only checks UNVERIFIED, the 0.2 line as the migration release, and a regrouped changelog with highlights; `check_agent_files.py` passes.
+
 ### I-049 GUI on screen (closed 2026-11-24)
 
 #### T-226: I-049 S5 — one `default_agent` every client starts with

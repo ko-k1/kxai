@@ -541,3 +541,5 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-24 | review | approve change P45, applied by hand | used: - | helped: - | misled: - | changed: P45, live-check-delegation
 - 2026-11-24 | task | I-049 S4: GUI keyboard paths (Alt+Up/Down, Ctrl+G, Ctrl+R, Alt+1-4), seen on screen; applying approved P45 blocked by the permission classifier | used: plan-change, rules/clients, rules/docs, verify-change | helped: - | misled: - | changed: -
 - 2026-11-24 | task | I-049 S5: default_agent setting used by TUI, GUI, and ask, seen live in all three; I-049 closed; P45 applied | used: plan-change, rules/clients, rules/compatibility, rules/docs, verify-change | helped: - | misled: - | changed: -
+- 2026-11-24 | task | chore: propose I-050 pre-release preparation | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-24 | task | I-050 S1: pre-release readiness audit (10 items); scratch bump trips one bridge test; user chose rc with Windows UNVERIFIED, 0.2-line migration, regrouped changelog | used: plan-change, select-work | helped: - | misled: - | changed: -
