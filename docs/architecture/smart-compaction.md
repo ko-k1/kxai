@@ -10,28 +10,38 @@ reading_order: 3
 # Chat Compaction Architecture
 
 Status: **Current — production path; removed prototypes are not capabilities** as
-of 2026-07-26.
+of 2026-11-24.
 
-The production TUI has one bounded-purpose conversation compaction path. The
+Conversations are compacted in the daemon, which holds the copy every client
+shares ([ADR-0015](../adr/0015-daemon-owned-conversations.md)); the TUI keeps
+a local copy and compacts it alone only when the daemon cannot. The
 former smart-pipeline, CCR, crusher, router, offload, progressive, skeleton,
 LTSC/LZW, and auto-tuning prototypes were removed in Phase 10 because they had
 no production caller or retrieval contract.
 
 ## Current behavior
 
-Manual `/compact` and automatic threshold compaction call the same application
-flow:
+Manual `/compact` and automatic threshold compaction take the same path:
 
-1. synchronize the active chat tab to its session;
-2. split history only at a complete conversation-turn boundary;
-3. estimate tokens for the removed and retained portions;
-4. ask the daemon's `compactor` chat profile for a summary;
-5. accept the summary only when it shrinks the removed context;
-6. fall back to a structured local summary when the LLM fails or does not
-   shrink;
-7. retain the current turn and any queued user turn;
-8. transactionally persist the archive, replacement message log, and session
+1. the TUI synchronizes the active tab to its session and picks a target
+   (below);
+2. it asks the daemon to compact the stored conversation
+   (`conversation.compact` with `target_tokens`, `context_window`, and the
+   message count it holds as `expected_message_count`);
+3. the daemon splits history only at a complete conversation-turn boundary,
+   asks its `compactor` chat profile for a summary, accepts the summary only
+   when it shrinks the removed context, falls back to a structured local
+   summary when the LLM fails or does not shrink, and stores the result;
+4. the TUI applies the same cut (the daemon's `removed_messages`) to its local
+   copy, retaining the current turn and any queued user turn, and
+   transactionally persists the archive, replacement message log, and session
    index.
+
+When the daemon cannot compact (it is not connected, is older than
+`conversation.compact`, does not hold the conversation, or holds a copy of a
+different length), the TUI runs the same split, summary, shrink check, and
+fallback itself, against the `compactor` profile through the daemon's chat
+completion, and persists as in step 4.
 
 The application owns each compaction task. Closing its tab drops the pending
 compaction and aborts the task. Only one compaction can run per tab.

@@ -9,7 +9,7 @@ reading_order: 7
 
 # Testing Strategy
 
-Status: **Current — repository policy** as of 2026-11-04.
+Status: **Current — repository policy** as of 2026-11-24.
 
 ## Design Principle
 

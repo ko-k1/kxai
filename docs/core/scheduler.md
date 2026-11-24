@@ -9,7 +9,7 @@ reading_order: 6
 
 # Scheduler
 
-Status: **Current** as of 2026-07-26.
+Status: **Current** as of 2026-11-24.
 
 The scheduler is a deterministic, in-memory queue owned by the runtime. It is
 not a distributed planner and does not estimate semantic complexity or cost.

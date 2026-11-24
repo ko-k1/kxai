@@ -26,7 +26,12 @@ None.
 
 ## Completed
 
-### I-048 Consistency and polish
+### I-048 Consistency and polish (closed 2026-11-24)
+
+#### T-221: I-048 S5 — Current docs pages checked against the code
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs
+- **Desc**: audit item D2. A scan of all 25 Current pages for cited files, line numbers, Rust paths, and `koteli-cli` flags found no drift; the six oldest pages were read claim by claim against the code. Fixed: `smart-compaction.md` (compaction runs in the daemon, local only as a fallback), `self-contained.md` (`--daemon`, and the client-token, TLS-key, and remotes files), `architecture.md` (the TLS listener, the client's socket type, `--daemon`). Re-dated after checking: `scheduler.md`, `web-tools.md`, `testing-strategy.md`. Recorded in the [audit](../.agents/plans/2026-11-24-consistency-audit.md#d2-pass-i-048-s5-2026-11-24).
+- **Acceptance passed** (2026-11-24): every drift found is fixed (none needed the user's pick); `check_docs.py`, `check_markdown_links.py`, and `check_agent_files.py` pass. UNVERIFIED: pages checked since 2026-11-12 were not read line by line beyond the lists `check_docs.py` holds.
 
 #### T-220: I-048 S4 — the TUI's slash commands listed and held by `check_docs.py`
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs, scripts

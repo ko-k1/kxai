@@ -43,3 +43,21 @@ Recorded 2026-11-24 at the S1 checkpoint:
 - Fix: N1, N2, N3, N4, N5 (S2); M1, M2 (S3); J1 by documenting both shapes, no break (S3); D1 (S4); D2 (S5).
 - Dropped: M3 (empty-list wording stays as it is).
 - No change needed: E1.
+
+## D2 pass (I-048 S5, 2026-11-24)
+
+Mechanical, over all 25 pages labelled Current (design sections and code fences skipped): every cited file exists and every cited line is within its file; every `koteli_<crate>::…` path names a declared module or item; every `--flag` beside `koteli-cli` exists in the CLI. Nothing drifted; the 52 raw hits were examples (`src/a.rs`, a user's `.koteli/`, code being indexed) or relative links.
+
+By hand, the oldest pages by their `as of` date, each claim against the code:
+
+| Page | Found | Done |
+|---|---|---|
+| `docs/core/scheduler.md` (2026-07-26) | Matches (heap, priority formula, overlap, capacity yielding). | Re-dated. |
+| `docs/core/web-tools.md` (2026-09-21) | Matches (providers and their variables, limits, cache TTL and directory). | Re-dated. |
+| `docs/architecture/smart-compaction.md` (2026-07-26) | Described the TUI compacting locally; it compacts through the daemon's `conversation.compact` and applies the cut locally, compacting alone only when the daemon cannot. | Current behavior rewritten. |
+| `docs/operations/self-contained.md` (2026-11-12) | "Commands … take no daemon setting" predates `--daemon`; the local state list missed `clients.json`, `remote-key.pem`, and `remotes.json`. | Fixed. |
+| `docs/quality/testing-strategy.md` (2026-11-04) | Matches `gate.py`, `rust.yml`, and the pinned `rust-toolchain.toml`. | Re-dated. |
+| `docs/architecture/architecture.md` (2026-11-12) | Listed two listeners and said no client transport module exists; I-047 added the TLS listener and `koteli_client::socket::Transport`, and `--daemon` skips discovery. | Fixed. |
+
+Not read line by line: the pages checked since 2026-11-12 by the slices that changed them; their lists (RPC methods, routes, CLI and TUI commands, events, config keys, metrics, states) are held by `check_docs.py`.
+

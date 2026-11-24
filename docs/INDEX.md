@@ -51,10 +51,10 @@ System structure, crate layout, configuration, chat compaction
 
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
-| [Architecture](architecture/architecture.md) | Current | 2026-11-12 | required | 2 | core, system-structure, daemon, client |
+| [Architecture](architecture/architecture.md) | Current | 2026-11-24 | required | 2 | core, system-structure, daemon, client |
 | [Configuration](architecture/configuration.md) | Current | 2026-11-13 | required | 7 | config, environment, cli, setup |
 | [Project structure](architecture/project-structure.md) | Current | 2026-11-12 | required | 3 | project, structure, crates, layout, dependencies |
-| [Chat Compaction Architecture](architecture/smart-compaction.md) | Current | 2026-07-26 | required | 3 | compaction, chat, tokens, persistence |
+| [Chat Compaction Architecture](architecture/smart-compaction.md) | Current | 2026-11-24 | required | 3 | compaction, chat, tokens, persistence |
 
 ### core/
 
@@ -67,10 +67,10 @@ Runtime components: tasks, scheduler, events, repository, security, consistency,
 | [Event system](core/event-system.md) | Current | 2026-11-12 | required | 4 | events, communication, journal, subscriptions, errors |
 | [Execution Runtime](core/execution-runtime.md) | Partial | 2026-11-05 | required | 14 | runtime, lifecycle, persistence, recovery, snapshots |
 | [Repository Model](core/repository-model.md) | Current | 2026-11-19 | required | 6 | repository, snapshot, proposal, transaction, rollback |
-| [Scheduler](core/scheduler.md) | Current | 2026-07-26 | required | 6 | scheduling, orchestration, resource-management, dag |
+| [Scheduler](core/scheduler.md) | Current | 2026-11-24 | required | 6 | scheduling, orchestration, resource-management, dag |
 | [Security Model](core/security-model.md) | Current | 2026-11-13 | required | 5 | security, capabilities, filesystem, process, prompt-injection |
 | [Task system](core/task-system.md) | Current | 2026-11-12 | required | 4 | tasks, lifecycle, state-machine, dependencies, validation |
-| [Web tools](core/web-tools.md) | Current | 2026-09-21 | recommended | 6 | tools, web, network, ssrf, cache, untrusted-content |
+| [Web tools](core/web-tools.md) | Current | 2026-11-24 | recommended | 6 | tools, web, network, ssrf, cache, untrusted-content |
 | [Workflow](core/workflow.md) | Current | 2026-11-14 | required | 3 | execution, pipeline, validation, commit |
 
 ### agents/
@@ -96,7 +96,7 @@ Testing, error handling, failure modes, coding restrictions
 | [Error Handling](quality/error-handling.md) | Partial | 2026-11-12 | required | 7 | errors, recovery, logging, resilience, edge-cases |
 | [Failure Mode Catalog](quality/failure-mode.md) | Partial | 2026-11-12 | required | 6 | failure, errors, recovery, resilience, fault-tolerance |
 | [Phase 0/12 performance and release evidence](quality/phase-12-performance-baseline.md) | Current | 2026-07-26 | required | 8 | performance, baseline, benchmark, release, evidence |
-| [Testing Strategy](quality/testing-strategy.md) | Current | 2026-11-04 | required | 7 | testing, quality, ci, validation |
+| [Testing Strategy](quality/testing-strategy.md) | Current | 2026-11-24 | required | 7 | testing, quality, ci, validation |
 
 ### operations/
 
@@ -110,7 +110,7 @@ Observability, model routing, deploy runbooks, indexing
 | [Observability](operations/observability.md) | Partial | 2026-11-19 | required | 6 | observability, tracing, metrics, logging, monitoring |
 | [Project Manager](operations/project-manager.md) | Future | 2026-07-26 | required | 3 | project-management, workflow, planning, task-organization, handoff |
 | [Release](operations/release.md) | Partial | 2026-10-13 | recommended | 8 | release, versioning, ci, binaries, changelog |
-| [Self-contained operation](operations/self-contained.md) | Current | 2026-11-12 | required | 2 | isolation, dependencies, build, cross-platform |
+| [Self-contained operation](operations/self-contained.md) | Current | 2026-11-24 | required | 2 | isolation, dependencies, build, cross-platform |
 | [Semantic indexing](operations/semantic-indexing.md) | Current | 2026-11-12 | required | 5 | semantic, parsing, ast, symbol, graph, tree-sitter, code-graph |
 
 ### mcp/
