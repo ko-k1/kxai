@@ -321,7 +321,9 @@ client opens. Without `listen` nothing binds beyond loopback, and
 only, accepts client tokens only, and uses a self-signed certificate created
 on first start in `~/.koteli/auth/remote-key.pem` (mode 0600) and kept, so a
 pinned fingerprint survives restarts; a listener that cannot start stops the
-daemon. Like every daemon setting it is read from `~/.koteli/koteli.toml`
+daemon. A listener bound to one address keeps it, so on a machine whose
+address changes (a laptop moving between networks) bind `0.0.0.0` instead:
+only TLS and a client token get past it. Like every daemon setting it is read from `~/.koteli/koteli.toml`
 only, so a project can never open its user's daemon to the network
 ([remote daemons](../agents/interaction-model.md#remote-daemons)).
 

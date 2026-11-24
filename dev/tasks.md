@@ -26,7 +26,12 @@ None.
 
 ## Completed
 
-### I-047 Secure remote sessions
+### I-047 Secure remote sessions (closed 2026-11-24)
+
+#### T-216: I-047 S6 — live: a client on another network attaches, answers, and is revoked
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs
+- **Desc**: the Initiative's exit run, recorded in the interaction model's remote daemons section; no code change. No root was available, so the client ran in a rootless `unshare -rn` namespace (only `lo`) reaching the daemon only through a Unix-socket bridge, with a rootless `sshd` for the `ssh -L` path. The run found that a `[remote] listen` on one address goes stale when the machine's address changes; the configuration page now says to bind `0.0.0.0` on such machines.
+- **Acceptance passed** (2026-11-24): against a real `kotelid` with the stub model and `[remote] listen = "0.0.0.0:47615"`: inside the namespace the daemon's address was `Network is unreachable`; over `tls` (pinned fingerprint, through the bridge) `conversation list` showed `awaiting you: run_coding_task` left by a local `ask --unattended wait`, and `chat --resume` allowed it; the local `ask` printed `Merged` and `src/a.rs` gained `// touched`; over a real `ssh -L` `conversation list` showed it `completed`; after `clients revoke ns-laptop2` both `--daemon tls status` and `--daemon ssh status` exited 3 with `refused the connection: invalid daemon token`. UNVERIFIED: a physically separate host; the GUI on screen.
 
 #### T-215: I-047 S5 — clients show the token's name
 - **Status**: ✅ done | **Priority**: medium | **Area**: core (chat event), application (conversion), tui, docs

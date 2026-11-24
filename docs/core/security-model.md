@@ -18,6 +18,8 @@ recorded too ([design](#recording-a-file-tools-link-refusal-design), I-014 S2).
 With `[validation] sandbox = "oci"` validation's cargo checks and a worker's
 `check_change` run in the container (I-019 S2, S3;
 [container validation](#workspace-validation-and-commit-binding)).
+Remote clients connect with named, revocable client tokens, through a local
+forward or the opt-in TLS listener (I-047, [remote sessions](#remote-sessions-design)).
 
 ## Scope and trust assumptions
 
@@ -1018,7 +1020,7 @@ host.
 
 ## Remote sessions (design)
 
-**Accepted by the user 2026-11-24 (I-047 S1: option C, `rcgen`, the surface as designed, loopback unchanged), recorded in [ADR-0016](../adr/0016-remote-daemon-clients.md). Per-client tokens (I-047 S2), clients naming a remote daemon (S3), and the TLS listener with pinned certificates (S4) are built; the label in clients is not. `max_clients` counts distinct client tokens, not connections (amended by the user 2026-11-24, I-047 S4: one client opens several connections). Where Evidence describes the code, it describes it before S2.** A user
+**Accepted by the user 2026-11-24 (I-047 S1: option C, `rcgen`, the surface as designed, loopback unchanged), recorded in [ADR-0016](../adr/0016-remote-daemon-clients.md). Built by I-047 S2 to S5 and seen live in S6 ([remote daemons](../agents/interaction-model.md#remote-daemons)). `max_clients` counts distinct client tokens, not connections (amended by the user 2026-11-24, I-047 S4: one client opens several connections). Where Evidence describes the code, it describes it before S2.** A user
 on another machine attaches a koteli client to their own daemon over a
 connection they opted into, which is encrypted and authenticated, works in
 its conversations as a local client does, and can list and revoke each

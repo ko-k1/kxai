@@ -112,6 +112,20 @@ which runs in this process, is refused with `--daemon`. A refused token, a
 full listener, or an unreachable daemon each says what to fix. `@` mentions and the branch label
 in the TUI still read this machine's working directory.
 
+Seen live (I-047 S6, 2026-11-24): a client in its own network namespace
+(`unshare -rn`, only `lo`; the daemon's LAN address unreachable from it),
+reaching the daemon only through a Unix-socket bridge, stored the daemon as
+`tls` (`--fingerprint`, the `[remote]` listener) and as `ssh` (a real
+`ssh -L` through an `sshd`). Over `tls` it listed a conversation that a local
+`koteli-cli ask --unattended wait "TARGETS: src/a.rs"` left `awaiting you:
+run_coding_task`, and allowed it with `chat --resume`; the local `ask` then
+reported the task `Merged` and the file changed. Over `ssh` it listed the
+same conversation as completed. After `koteli-cli clients revoke` on the
+daemon's machine, both refused the next command: `refused the connection:
+invalid daemon token`. The same run found that a `[remote] listen` naming one
+address stops answering when the machine's address changes (the socket keeps
+the old one); `0.0.0.0` follows it.
+
 ### Supported Methods
 
 Only agents create tasks ([ADR-0012](../adr/0012-sessions-own-orchestration.md)),
