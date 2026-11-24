@@ -28,6 +28,11 @@ None.
 
 ### I-050 Pre-release 0.2.0-rc.1
 
+#### T-228: I-050 S2 — a readable changelog and the 0.2 line as the migration release
+- **Status**: ✅ done | **Priority**: medium | **Area**: changelog, protocol (test), docs
+- **Desc**: the audit's decisions. `[Unreleased]` regrouped by a script into one section per kind (Added 200, Changed 70, Deprecated 2, Removed 4, Fixed 71, Security 2), every entry verbatim and newest first, under a four-item highlights list; the release runbook now says to add an entry under its kind's existing section, never a new heading. `removed_path_guidance_lasts_one_migration_release` compares the version's `major.minor` (`release_line`), so the guidance and the deprecated paths last through the 0.2 line.
+- **Acceptance passed** (2026-11-24): the regroup kept all 349 entries (a second check: the 2,015 sorted entry lines before and after are identical; only the highlights are new). The test passes at `0.1.0`; scratch bumps (reverted) to `0.2.0-rc.1` and `0.3.0` fail asking for `Some("0.2")` and `Some("0.3")`; `release_line` has its own test. Docs checks and the gate pass.
+
 #### T-227: I-050 S1 — audit the pre-release readiness list
 - **Status**: ✅ done | **Priority**: medium | **Area**: release (audit only)
 - **Desc**: each readiness item with its state and blocker in `.agents/plans/2026-11-24-pre-release-readiness.md`: the gate, the Windows-only checks, the version-pinned tests on an uncommitted scratch bump, the changelog's shape, the release workflow, and the docs that name the version.

@@ -2,37 +2,18 @@
 
 ## [Unreleased]
 
-### Changed
-- **GUI rows and tasks read at a glance**: a waiting conversation now says `awaiting you`
-  beside its dot, other rows show when the daemon last changed them, the background tasks table
-  keeps the description readable and shows times as `11-24 07:59 UTC` instead of a raw timestamp,
-  and `Ctrl+L` from the tasks or graph returns to the conversation open last instead of a new one.
-- **The GUI's conversation list stays current**: it reloads when a turn starts, waits, or ends on
-  a conversation the window is not following, so one another client starts appears at the top
-  (newest first) and a waiting mark clears when its prompt is answered elsewhere. A lost or failed
-  connection now shows its reason under `Not connected · click to retry` in the shared wording
-  (with the remote's advice for `--daemon`) instead of a red `Daemon event stream closed` error, a
-  remote connection reads `Connected · home (<host>:<port>)`, and the last "thread" messages say
-  "conversation".
-- **The same event reads the same in every client**: a prompt settled elsewhere now reads
-  `write_file allowed by laptop` (or `denied`, `answered`, `by automation`, or `the write_file prompt
-  expired unanswered; the call was denied`) in `koteli-cli`, the TUI, and the GUI alike. A daemon that
-  cannot be reached reads ``daemon not reachable: <why>; start `kotelid` and retry`` (``remote daemon
-  `<name>` not reachable: …; check that remote daemon `<name>` runs and that its tunnel, if any, is
-  open`` with `--daemon`), and the TUI and GUI say `Not connected to the daemon` while disconnected.
-  The TUI's disconnected screen names a remote daemon and stops advising `kotelid` for it. The
-  interaction model now says which `--output json` lists print one array and which one object per
-  line.
-- **One name for a conversation in every client**: the TUI and GUI now say "conversation" where
-  they said "session" or "thread" (the picker, `/new`, `/rename`, `/status`, the graph, the
-  per-conversation allow button), as `koteli-cli` already did. The TUI's picker is
-  `/conversations`; `/session` and `/sessions` still open it. `koteli-cli ask` prints
-  `conversation <id>` first on stderr, and `task list` heads its column `Conversation`; JSON fields
-  are unchanged.
-- **Shared slash commands read the same** in the TUI and GUI (`/help`, `/agent`, `/new`, `/tasks`,
-  `/graph`, `/retry`, `/stop`, `/unattended`).
-- **`koteli-cli ask --agent <name>`** names the agent profile, as `/agent` does in the TUI and GUI;
-  `--profile` still works.
+Highlights since 0.1.0:
+
+- **Conversations live in the daemon**: a turn outlives the client that started it, several
+  clients follow one conversation and see who sent and answered what, and unattended modes keep a
+  conversation waiting or answer by policy while no one watches.
+- **Remote sessions**: client tokens, `--daemon` remotes in every client, and an opt-in TLS
+  listener with pinned certificates.
+- **Orchestration**: tasks routed by risk, tier, and cost; a worker can ask the human who
+  delegated it; running tasks are told about changes that reach what they read; delegated tasks
+  export as OpenTelemetry traces.
+- **One product across clients**: one name for a conversation, the same wording for the same event,
+  a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
 - **One default agent for every client**: `default_agent` in `~/.koteli/koteli.toml` (default
@@ -229,421 +210,6 @@
   adjacent lines, files over 32 KiB, non-UTF-8 files, or a read file that also moved on still fail
   `writes_unchanged` and retry. The merge is written in `koteli-core` (`koteli_core::merge`), with
   no new dependency ([design](docs/core/consistency-model.md#commit-conflict-resolution-design)).
-
-### Removed
-- **The TUI's `/model` command**: it only printed the project directory, which `/status` already
-  shows. Typed in full, `/model` now opens the `/models` pane, and `/project` runs `/status`
-  ([slash commands](docs/agents/interaction-model.md)).
-- **`dev/status.md` and `dev/progress.md`**: both restated facts other files own (component state,
-  product phases, packages, commands, test counts) and had drifted from them, e.g. "No rate
-  limiting" beside a ledger row for the built connection bounds. Component state is in
-  `dev/gaps.md`, phases in the roadmap, and each page's label in the generated documentation index.
-  The hand-written per-page blocks of `docs/INDEX.md` (`concepts`, `depends_on`, `referenced_by`)
-  and the README's document table are gone for the same reason.
-- **0.1.0 discovery aliases**: `koteli_client::discovery::{default_daemon_info, daemon_port_path,
-  read_port_file}`, deprecated in 0.1.0, its migration release. Use `default_daemon_endpoint`,
-  `daemon_endpoint_path`, and `read_endpoint_file`
-  ([0.1.0 guide](docs/migrations/phase-12-compatibility-release.md)).
-- **Human task creation** (ADR-0012; [migration guide](docs/migrations/2026-10-session-owned-tasks.md)):
-  only agents create tasks, so the `submit_task` RPC, `POST /api/tasks`, the dashboard's `+ New`,
-  `DaemonClient::submit_task`, `koteli-cli task create`, the TUI submit form and its `n` key, the
-  GUI's New task form, and `TaskService::submit_task` are gone. For one release old callers get
-  guidance: `submit_task` answers `method_not_found` with it, `POST /api/tasks` answers 405, and
-  `task create` prints it and exits 2. `SubmitTaskParams` and `TaskCreatedResult` leave the protocol
-  crate; delegation validates a `koteli_application::daemon::TaskRequest`. Ask a chat for the
-  work instead; humans keep list, status, cancel, and retry. A boundary check keeps task creation
-  out of `apps/` and `crates/client`.
-
-### Fixed
-- **A client that joins a running turn is no longer asked what was already settled**: replaying a
-  turn from its start (`koteli-cli chat --resume`, a reopened TUI or GUI) used to ask a prompt
-  another client had already answered, and the next line typed went to that stale prompt. A
-  settled prompt now replays as nothing.
-- **`conversation.list` stops saying a prompt awaits once it is answered**: an answered delegation
-  prompt kept showing as `awaiting` for as long as the delegation ran.
-- **Each model call of a delegated task is its own trace span**: an agent that called its model
-  twice exported one `model.call` span over its whole think loop, with the last call's tokens;
-  each call is now a span of its own with that call's tokens, its start reconstructed from the
-  agent's previous call or tool call.
-- **A task whose written file moved on is retried, not failed**: when a chat turn's commit or undo,
-  or an edit outside the daemon, changed a file a running task had changed, the task's commit was
-  refused as a merge conflict and the task failed at once, after its validation, with retries left
-  and its checks dropped. The workflow now fails a `writes_unchanged` check instead (hard, not
-  fatal): before validation when the change is seen then, or when the repository refuses the
-  commit. The task retries on the file's new version and keeps its checks in `task status`; the
-  no-progress stop ignores the check, as it ignores `reads_unchanged`
-  ([design](docs/core/consistency-model.md#commit-conflict-resolution-design)).
-- **Empty messages and tool results no longer fail a provider call**: a request carried an empty
-  system prompt, an empty user message, an empty text part beside an image, or an empty tool result
-  as sent, and Cohere (behind the Kilo gateway) refused each with `400`, as Anthropic and Gemini
-  refuse empty text blocks and parts. The OpenAI-compatible, Anthropic, and Gemini adapters now
-  leave empty texts out, Gemini leaves out a turn with nothing to send, and an empty tool result is
-  sent as `(no output)`. A tool call that arrives with no arguments now means none, where it failed
-  the response as malformed JSON.
-- **A model that answers with reasoning only no longer fails the next call**: the empty assistant
-  turn it left was replayed on the next OpenAI-compatible request, and Cohere (behind the Kilo
-  gateway) refused it with `400` "content items of type 'thinking' must be followed by content
-  items of type 'text'", which failed a worker's attempt right after its push-back. Such a turn is
-  now left out of the request, as the Anthropic adapter already did.
-- **A model call no longer fails when its provider streams a burst**: an OpenAI-compatible,
-  Anthropic, or Gemini stream parsed every event of one network read without yielding and sent
-  each delta without waiting, so a gateway that buffered its stream and flushed more than 64
-  events at once failed the call with "chat stream consumer could not keep up", however fast the
-  consumer drained. On the Kilo gateway this ended 6 of 28 benchmark attempts. The stream reader now
-  waits for room in the delta channel; a closed receiver still never fails the call.
-- **A delegated coding task on a large file no longer spends its token budget re-sending it**: a
-  worker was shown each target file whole, and every model turn re-sent it, so one 157 KB target
-  cost about 42,000 tokens a turn and used up the default 200,000-token budget in five turns. A
-  target above 32 KiB is now shown as a numbered outline of its definitions (or its first 200
-  lines when it has fewer than ten), and the worker reads the ranges it needs with `read_file`. On
-  a scripted seven-turn task on that file the attempt went from 332,021 tokens to 60,533
-  ([design](docs/agents/worker-agent.md#large-targets-and-the-token-budget-design)).
-- **The TUI no longer spins in a focus-report loop in ghostty**: each focus report made the TUI
-  re-send `?1004h`, which ghostty answers with another focus report, and each round forced a
-  full-screen repaint. In ghostty 1.3.1 that drew about 590 frames every 5 s with the TUI idle, past
-  the 60 fps cap, until the terminal fell behind and frames blocked for seconds on output, delaying
-  keys and mouse events. A focus report while the TUI already counts itself focused now changes
-  nothing, and a focus recapture no longer asks for focus reports again.
-- **Opening a long session in the TUI draws its first frame sooner**: every line of every tool
-  output, collapsed ones too, was split into graphemes before the TUI checked whether it fit its row.
-  A line that fits now skips that work; on a 600-message, 1.5 MB session the first frame went from
-  about 0.21 s to 0.12 s in a release build.
-- **Scrolling a long TUI transcript costs less per frame**: each frame re-hashed every entry's text
-  and tool output with SipHash to tell which entries changed, half of each scroll frame on a 1.5 MB
-  transcript. The render key now uses a fast in-tree hasher, which hashes that transcript in about
-  80 µs at `opt-level = 3` against 505 µs for SipHash.
-- **Moving the mouse over the TUI chat no longer redraws every frame**: with mouse capture on, the
-  terminal reports each pointer move, and each report drew a whole frame. A move that changes no
-  hover target (tab, separator, toggle row, pinned prompt, version label, copy button) now draws
-  nothing.
-- **A split delegated task that a provider outage failed is resumed**: `run_coding_task` resumed a
-  task the model provider failed (rate limited, overloaded, unreachable) only when it had not split,
-  because a split task's merged sub-tasks were thought to have landed; since sub-tasks stage their
-  changes, none had. A split task is now resumed the same way, after 30, 60, and 60 s, and its
-  coordinator re-plans from the project as it was; one with a step that failed its checks is not
-  ([provider outages](docs/agents/conversational-agent.md#provider-outages)).
-- **A delegated task that wrote no file is no longer reported merged**: a worker whose model
-  described its change in prose and wrote no file was committed as an empty change, ended `Merged`,
-  and the chat was told its change was committed. The worker now pushes back once per attempt,
-  naming its targets; an attempt that still writes nothing fails a new soft `files_written` check
-  before validation, retries with that feedback, and ends `RetryExhausted`, and the chat's tool
-  result is an error naming the check. A task delegated on the default `mock` provider, which
-  writes nothing, now ends this way instead of merging
-  ([design](docs/core/workflow.md#an-attempt-that-wrote-no-file-design)).
-- **OCI isolation works under Docker**: with `[agent_shell] mode = "oci"` or `[validation] sandbox
-  = "oci"`, Docker refused every container, because the mount carried a bare `rw` that only Podman
-  accepts, so the daemon would not start with validation in a container and the shell never ran.
-  The shell's container also ran as a root without capabilities that could not write into the
-  workspace; it now runs as the workspace's owner, as build containers already did. Seen live under
-  rootful Docker ([security model](docs/core/security-model.md#validation-in-a-container-design)).
-- **`koteli-cli config show` says where each setting comes from**: it lists the home, shared
-  project, and personal (`.koteli/koteli.local.toml`) files, names each key's level, and lists under
-  "Set but not applied" what a file sets that nothing applies from it: a shared
-  `allow_destructive = true`, a project file's daemon keys (the daemon reads only `~/.koteli`), and
-  any personal-file key but `allow_destructive`. Before, it merged only the home and project files
-  under one path, showed a shared `allow_destructive = true` as if it applied, and never showed the
-  personal file. `--output json` keeps `found`, `path`, and `config` (now with `allow_destructive`
-  as it applies) and adds `files`, `sources`, and `ignored`.
-- **Refusals in a client's workspace reach the audit trail**: a file tool that a daemon client
-  calls through `workspace.call` and that refuses a path outside the task's writable scope or one
-  that is not a project path is now recorded as a `SecurityDecision` with the task and agent, and
-  listed by `koteli-cli audit`, as an in-process task worker's refusal already was. Before, it
-  appeared only in the tool result.
-- **The TUI's `/init` help names `.koteli/`**: the command list said `/init` creates `./koteli/`.
-  The README and the configuration page now state the two levels as they work: `~/.koteli/` is
-  always loaded, `/init` gives a repository configuration of its own, and the first chat turn
-  that may write files creates `.koteli/store/` in its directory, with or without `/init`.
-- **`koteli-cli --help` names every `task` and `agent` subcommand**: the two summaries left out
-  `cost`, `stats`, and `steer`.
-- **Pages that described an earlier koteli** (`docs/`, `README.md`, `dev/gaps.md`): the pages were
-  read against the code and corrected; no behavior changed. The architecture page, glossary,
-  roadmap, and README no longer call the event journal and task state volatile, say no sandbox
-  exists, call the web and GUI graphs planned, or name the CLI binary `koteli`. The TUI, GUI, and
-  configuration pages no longer describe submitting tasks (`--connect`, submit forms, the `i`
-  key). The worker and agent pages say a worker takes any number of writable targets and list
-  `edit_file`, `check_change`, `spawn_subtask`, and `dispute_review`. `task.list` and `task.get`
-  are spelled `list_tasks` and `get_task`, as the protocol spells them. The method table gains
-  `chat_agent.input`, the event page's list the eight variants it lacked, the error page `Interrupted`
-  and `PathRefused`, the daemon options `--repository-mode`, and the metrics table the two
-  connection metrics. The project structure lists every module, the self-contained page lists
-  what `kotelid` keeps under `~/.koteli/runtime/<project-hash>/`, and the README says the build
-  needs a C compiler for tree-sitter. Ledger rows that named events nothing publishes
-  (`CommitProposal`, `RollbackInitiated`) now say so.
-- **The working-tree repository no longer follows a link outside its root**: `WorkingTreeRepository`
-  read and wrote through a symbolic link to outside the working tree; it now refuses a link
-  component with `PathRefused`, as the project store does. Only tool definitions used it in
-  production, so no daemon turn was exposed.
-- **A command behind `sudo` keeps its output in the `bash` result**: `pam_systemd` wraps a sudo
-  session's output in OSC 3008 markers ended by `ESC \`, and the PTY output sanitizer stripped
-  everything from the first such sequence to the last one, so the model and the saved session saw
-  only the password prompt (e.g. none of `paru -Syu`'s pacman output). An OSC sequence now ends at
-  its first terminator; OSC 8 hyperlink text is kept too.
-- **Ignored files no longer enter a turn snapshot or a shell sandbox**: the documented default
-  agent-ignore policy now applies even before a project has an `.agentignore`, and snapshot and
-  `bash` materialization filter paths before reading their contents. `.git/`, `.koteli/`, `target/`,
-  `node_modules/`, `.claude/`, `.direnv/`, local secrets and build output are never read, hashed,
-  stored or staged; a read-only chat turn takes no snapshot at all.
-- **A command keeps its output when staging is incomplete**: a build artifact that vanishes during
-  reconcile, an ignored path, or a command-created symlink (including one that replaces a tracked
-  file or directory) now produces a staging warning beside the command output instead of replacing
-  it with `failed to stage sandbox changes`; a replacement link cannot stage a deletion.
-- **The call that passes a token limit is recorded**: the tool loop returned its token-limit error
-  before handing the answer to its observer, so an attempt stopped by its token budget left that
-  last call out of its usage and cost (and a chat turn out of its log line).
-- **`/details` also opens new thoughts and tool calls**: the command changed only the entries
-  already in the tab, so a `bash` call started afterwards began folded and stayed at its four-row
-  preview; the tab now keeps the choice and an entry created later follows it through completion.
-- **A finished bash call keeps the end of its output**: the folded preview showed the first four
-  rows, hiding the command's final lines; it now keeps the newest four rows, matching the running
-  tail, and expanding still reveals the whole result.
-- **Typing into a running bash call no longer quits the TUI**: a key the bash input consumed was
-  returned as "quit" to the event loop, so the first letter typed at a `sudo` or `read -p` prompt
-  closed koteli (exit code 0, no panic message).
-- **A bash prompt no longer steals the confirmation dialog's keys or drops shifted characters**:
-  while a destructive-command confirmation was open, hjkl, Tab, Esc and Enter went into the running
-  call's bash input instead of the dialog; capital letters and symbols (`?`, `@`) and pasted text
-  fell through into the hidden chat draft. The dialog now keeps its keys, and shifted characters
-  and paste go to the bash input.
-- **A command that prompts twice can be answered twice**: sending a line dropped the bash input's
-  focus, so after a `sudo` password the `Proceed? [Y/n]` answer went into the chat draft, and a bare
-  Enter (accept the default) was never sent. The input now stays on the call until it finishes or
-  Ctrl+X detaches, and every Enter is sent.
-- **A prompt that follows other output appears while it waits**: the live view coalesces output
-  and flushes it on a timer, but the terminal runner never ticked it, so `[sudo] password` after
-  `Sorry, try again.` (or the last lines before a pause) stayed hidden until more output came.
-- **Output behind `sudo` reaches the model**: sudo's terminal relay ends lines with `\r\r\n`, and
-  the output cleanup read the extra `\r` as in-place progress and erased every line, so a failed
-  `paru -Syu` showed only its password prompts and hid pacman's error.
-- **Repository paths are `/`-separated on Windows too**: `WorkspaceView` stored `PathBuf`
-  strings verbatim, so on Windows a written file was tracked as `src\\lib.rs` instead of
-  `src/lib.rs`. Paths are now normalized when stored, matching every other platform.
-
-### Changed
-- **The daemon compacts and undoes the conversation it keeps**: `/compact` in the TUI now asks the
-  daemon (new `conversation.compact`), which replaces older whole turns with one summary in its
-  stored copy, and `/undo` also takes the turn out of that copy (`chat_agent.undo` reports
-  `conversation_trimmed_to`). The TUI then sends each turn with only its new message
-  (`conversation.send`) while the daemon's copy matches its own, and imports its history only when
-  it does not. Against an older daemon the TUI compacts and sends as before. The compaction helpers
-  moved from the TUI crate to `koteli-application`.
-- **Quitting the TUI no longer stops its turns**: a turn the TUI started keeps running in `kotelid`
-  and finishes on its own; after the terminal is restored the TUI prints which turns keep running
-  and that `Esc` twice in a reopened TUI stops them. Reopening the session follows the turn live,
-  or, once the daemon no longer streams it (15 minutes on, or after a restart), reads the stored
-  conversation and shows the turn that finished meanwhile; a turn the daemon could not finish is
-  offered as `/retry`. Turns run without a daemon still stop on quit
-  ([migration guide](docs/migrations/2026-11-turns-outlive-the-tui.md)).
-- **A delegated task's report no longer waits on a read of the whole event journal**: when a
-  task's first records have left `kotelid`'s 4096-record event cache, the journal now reads only
-  the segments written since the task was created, on a blocking thread, instead of parsing every
-  segment on an async worker. On a 250 MiB journal (the default cap), a task created three
-  segments before the newest is read in 148 ms instead of 1.24 s. A task created before the
-  daemon started is still found by reading every segment. No change to the journal's files or
-  settings ([durable journal](docs/core/event-system.md#durable-journal)).
-- **TUI agent graph restyle**: the graph canvas has no frame; a bold title row names the scope
-  (`Session <id> · <chat title>`) and turns muted while the side pane has focus. Agent cards keep
-  rounded corners when selected or waiting, matching the wires' rounded elbows, and mark those
-  states by border colour and weight instead of heavy square glyphs. The `Chat agent` pane has
-  square corners.
-- **A retry's complexity score counts what its rejected attempt changed**: after validation rejects
-  a change, the retry's plan gains a `lines changed` factor (lines added plus removed, 0.05, full
-  at 400) and, when the attempt removed or re-signed a `pub` item, a `public API break` factor that
-  fills the public API weight to its full 0.125, so a large or API-breaking failed attempt can move
-  its retry to a stronger tier. The measure is kept in memory with the plan, not in the task's
-  record ([design](docs/operations/model-router.md#recommendation)).
-- **A change scoring 0.80 or more asks a human before it merges unverified**: the completion gate
-  now also asks when the task's complexity score is at least 0.80 and its checks assess below
-  `VERIFIED`, not only for a high-risk task. The `merge_unverified` question names the score and
-  its factors (`scores 0.85 (powerful: …)`), and the `CompletionGate` result names the score
-  (`change scoring 0.85 (powerful) at PARTIAL not approved: …`). A high-risk change's wording is
-  unchanged ([design](docs/operations/model-router.md#above-080)).
-- **The complexity score counts the targets no test covers**: a new `coverage gap` factor (0.075,
-  full at 4 files) counts the Rust target files that define a function, hold no test code of their
-  own, and none of whose functions test code calls by name (a directory target stands for its
-  indexed files), so untested work scores higher
-  ([design](docs/operations/model-router.md#measuring-the-missing-factors-design)).
-- **The complexity score counts the public API at stake**: a new `public API` factor counts the
-  files of other packages that name one of a task's targets (a directory target stands for its
-  indexed files), so a small change other crates use scores higher. To make room, the weights
-  change: files 0.175, dependents 0.15, coupling 0.10, security 0.125, persisted or build 0.075,
-  areas 0.075, new work 0.05, public API 0.125. A task no new factor applies to scores slightly
-  lower (`0.07 fast: files 1 (+0.02), new work 1 (+0.05)` for one file), so a task just above 0.30
-  or 0.60 can move down a tier
-  ([design](docs/operations/model-router.md#measuring-the-missing-factors-design)).
-- **A worker that reads the same lines again no longer pays for them twice**: every `read_file`
-  result stayed in a worker's conversation and was re-sent on each later turn, 62–82% of an
-  attempt's tokens when a large target is read in ranges. A result whose lines a later read of the
-  same file returns again is now re-sent as one line naming the file and range. A scripted worker
-  that reads a 165 KB target's window 13 times merges at 134,565 tokens, where it overflowed a
-  32,000-token window after 8 reads. Reading new lines each time costs what it did. The
-  orchestration benchmark's signals also count the lines outlined reads asked for and asked for
-  again, and its scorecard lists each read's range.
-- **TUI sidebar files show an icon**: in the **Files** tab each row draws an icon in the two cells
-  left of its name, where files were blank and folders drew a `▸`/`▾` arrow. By default these are
-  per-filetype Nerd Font glyphs in Neovim devicon colours, with open and closed folder glyphs in
-  place of the arrows, so a terminal without a Nerd Font shows boxes there. `[ui] file_icons` in
-  `tui.toml` (also a `/preferences` row) switches the style: `"nerd"` (default), `"plain"` (the
-  arrows and a muted `▫` on files), or `"text"` (the arrows and a muted `≡` page); both work in any
-  font.
-- **Debug builds run the TUI about 4x faster**: the dev profile builds dependencies at
-  `opt-level = 2` and the `koteli` crate at `opt-level = 1`, so `cargo run -p koteli` redraws a long
-  transcript in about 1.6 ms instead of 7.0 ms (`render_probe` warm frame). An edit to the TUI still
-  rebuilds in about 5 s; the first build after this change, and every cold build such as CI's,
-  compiles the dependencies optimized and takes longer. Release builds keep `opt-level = "z"`.
-- **The Rust toolchain is pinned to 1.100.0**: `rust-toolchain.toml` selects
-  1.100.0 with rustfmt and Clippy, every crate inherits `rust-version = "1.100"`
-  and the workspace MIT license, and Cargo 1.100's unused-dependency lint no
-  longer warns about `anyhow` in `koteli-agents`. `CONTRIBUTING.md`, the release
-  limits, the workspace reference, and the testing strategy name the pinned
-  toolchain and the bump procedure.
-- **The TUI shell is a bottom terminal pane**: `!` no longer replaces the composer and a band above
-  the transcript; the shell opens in a pane below the chat behind a line separator, resized by
-  dragging it or with `Alt+Shift+↑/↓`, and focused with `Ctrl+J`/`Ctrl+K` or a click while the
-  composer stays usable. `Ctrl+X` still hides it. Split chat panes are divided by one-cell line
-  separators instead of sitting edge to edge, so each split pane is one column or row smaller.
-- **A project's shared `.koteli/koteli.toml` may tighten but not relax, and can be committed**
-  (I-016 S7; [migration guide](docs/migrations/2026-11-state-outside-repository.md)): the TUI
-  ignores `allow_destructive = true` from that file and says so when a chat starts, because a
-  cloned repository brings it; the value counts only from `~/.koteli/koteli.toml` or the new
-  personal `.koteli/koteli.local.toml`, which "allow for this directory" now writes instead of the
-  shared file. `/init` writes a `.koteli/.gitignore` that keeps the personal file and commit
-  staging out of git.
-- **koteli keeps no state in the repository it works in** (I-016 S2;
-  [migration guide](docs/migrations/2026-11-state-outside-repository.md)): the first chat turn or
-  task in a directory used to create `.koteli/store/` there, holding a copy of every file the
-  agent could see, and the daemon's web cache sat inside it. Under `kotelid` the store is now
-  `~/.koteli/runtime/<hash of the root>/store/` and the web cache
-  `~/.koteli/runtime/<project-hash>/web-cache/`; a runtime without a home, such as
-  `koteli-cli chat`, uses a temporary directory that is removed at exit. A commit still stages its
-  files in `.koteli/store/transactions/<id>`, because they are installed by rename, and now
-  removes the `.koteli` directories it leaves empty. An existing `.koteli/store/` is left as it is
-  and no longer written; a commit a crash interrupted before the upgrade is still recovered.
-- **`/init` writes only what a project can set** (I-016 S4): it wrote the daemon's whole
-  `koteli.toml` template and an `agents.toml` into the project, though the daemon reads both from
-  `~/.koteli` alone and the TUI applies one key of the first. It now writes a `koteli.toml` holding
-  that key, `allow_destructive`, commented out, and the root `.agentignore`; an existing project
-  file is left as it is.
-- **A daemon's endpoint record lives under `~/.koteli/runtime/`, not in the project** (I-016 S3;
-  [migration guide](docs/migrations/2026-11-state-outside-repository.md)): `kotelid` wrote
-  `.koteli/daemon.json` into a project that had a `.koteli`, and otherwise only the single
-  user-wide record, which the newest daemon overwrote, so a client in one project could reach
-  another project's daemon. Each daemon now writes `~/.koteli/runtime/<project-hash>/daemon.json`,
-  and clients take the records whose project root holds their directory, nearest first, before the
-  older project file, the user-wide record, and the default port.
-- **The docs check holds the code's lists against their pages** (`scripts/check_docs.py`;
-  [code surfaces](docs/document-manifest.md#code-surfaces)): the gate now fails when the code
-  declares an RPC method, HTTP route, `koteli-cli` command, `Event` variant, daemon config key or
-  option, error variant, metric, task or lifecycle state, or package that the page documenting
-  that list does not name. The method table and the config key list are held both ways, so a name
-  the code no longer has fails too. A change that adds one of these names must name it in its
-  page. The check also rejects a `(Future)`-style status tag in a glossary entry: an entry defines
-  a term and links the page whose `Status` line says how much is built. On the tree before this
-  change the new rules report 77 problems.
-- **Documents have one owner per fact, and the gate checks it** (`scripts/check_docs.py`, a new gate
-  and CI step; [document manifest](docs/document-manifest.md#one-owner-per-fact)): every page's
-  `Status` line now reads `**<label> — <detail>** as of <date>` with the label first and one of
-  `Current`, `Partial`, `Experimental`, `Future`, whose meanings the manifest defines; an ADR's label
-  describes the behavior it decides. Pages whose label contradicted the code were relabelled
-  (ADR-0013 and the roadmap's Phase 4 said Future while slices were built; "Future … with a Current
-  subset" pages are Partial). `docs/INDEX.md` lists every page with its label and date in tables
-  generated from the pages (`python scripts/check_docs.py --write-index`). Each `dev/gaps.md`
-  section names the pages that own its design, and the check fails when a page labelled Future owns
-  a Done row or any other label owns no Partial or Done row; rows that contradicted another row
-  (human task creation listed as working) are removed with a note. The check also fails on a
-  missing skeleton part, a `related` path that is not a file, a `docs/` directory the manifest does
-  not place, and an index that differs from the pages.
-- **`scripts/check_markdown_links.py` checks `#heading` fragments**: a link to a heading that was
-  renamed or removed now fails, in the linking file or another one; before, only the target file's
-  existence was checked, though the manifest said header renames were enforced.
-- **A coordinator's steps land as one commit, or not at all** (ADR-0013 AO4, I-012 S3;
-  `crates/agents/src/coordinator.rs`): each step stages its accepted change as an implementer's
-  sub-task does; once every current step merged, the coordinator proposes their changes as its own,
-  so one validation, review, completion gate, and commit cover the whole task. A failed step, or a
-  combined change that fails validation (a cross-step break the step checks missed), lands nothing,
-  where before the passing steps stayed committed. A step a re-plan superseded is left out. The
-  report counts the coordinator's own checks, which now cover every step's files. Costs one more
-  validation per split task, and for an elevated or high-risk task with criteria one more review call.
-- **An implementer's sub-tasks land with its commit, or not at all** (ADR-0013 AO4, I-012;
-  `crates/core/src/staging.rs`): a sub-task started with `spawn_subtask` still runs every check,
-  the review, and the completion gate, but its accepted change is staged in the implementer's work
-  instead of committed. The implementer's one commit lands both, validated and reviewed together; an
-  implementer that fails lands nothing, where before the sub-task's files stayed changed. A staged
-  sub-task ends `Merged` with a passed `Staged` check, publishes no `CommitAccepted`, and tells no
-  running task its files changed. The report of a failed task says its sub-tasks' changes were
-  discarded instead of "Committed by sub-tasks". A retry re-runs the sub-tasks.
-- **Elevated-risk tasks with acceptance criteria get the independent review too** (ADR-0013 AO7a,
-  I-011; `crates/application/src/agent/reviewer.rs`): a delegated change to a build file, CI
-  workflow, manifest, or a directory, whose brief states acceptance criteria, is reviewed against
-  them once its checks pass, as high-risk changes already were; an unmet criterion that quotes a
-  line of the change sends it back to the implementer. One more model call (up to 30 s) per such
-  validated attempt, from the task's budget. The report says "The acceptance criteria were reviewed
-  by an independent model" instead of "not checked by the system", and no longer claims the written
-  files raised the risk for such a review. A finding the implementer still disputes leaves the
-  change `PARTIAL`; for an elevated-risk change no human is asked, and the `ReviewDispute` check
-  says so instead of "a human decides". Low-risk tasks and tasks without criteria are not reviewed.
-- **Host-mode `bash` runs every command in a real terminal**: commands that need one (`sudo`,
-  `passwd`, `ssh`, `read -p`, y/n prompts) now prompt instead of hanging on a closed stdin, the TUI
-  routes typed input to any running `bash` call, and terminal escapes and `\r` progress are stripped
-  from the text the model sees.
-- **A bash call's output uses the code background**: the command block now shares a fenced code
-  block's background and keeps its success or error accent bar; other tool output is unchanged.
-- **A retry after stale reads continues the attempt**: when a task's change failed only
-  `reads_unchanged`, the runtime keeps the worker's checkpoint and builds the next attempt with
-  `BehaviorFactory::continue_behavior` (by default a fresh one). The daemon's factory resumes the
-  worker's conversation and edits, shows it the latest retry feedback, and asks it to read the
-  changed files again, instead of redoing the attempt; it starts over when a file the attempt
-  edited changed too.
-- **A task's change commits only while the files it read still hold what it read**: a worker's
-  overlay reports the files it read and left unchanged with their hashes, and the workflow checks
-  them before validation and again right before the commit. A file that moved on or is gone fails a
-  hard, non-fatal `reads_unchanged` check, so the task is retried within its retries and the next
-  attempt is told which files to read again; before, the change committed from the older versions.
-  `WorkflowDriver::complete_task` takes a `Proposed` (changes and reads) in place of the changes.
-- **A provider with a fallback gives up quickly**: in a fallback chain, every profile but the last
-  retries a failed call once, within 5 s and without waiting out a longer `Retry-After`, so a dead
-  provider costs about 2 s before the fallback answers instead of up to 2 minutes (seen live: 41 s
-  down to 2 s). The chain's last profile and profiles without a fallback keep the full retries.
-- **A fallback profile also takes over a partly streamed answer**: the stream announces each fallback
-  as a retry notice, with `reset_partial` when part of the failed answer already streamed, so chat
-  clients discard that part before the fallback's answer arrives. Before, a call that had streamed
-  any of its answer failed instead of falling back.
-- **A task's token budget bounds all its attempts**: each retry is charged what the task's earlier worker
-  attempts and their gateway questions spent, as earlier reviews already were, so a task with three retries no
-  longer spends up to four times its budget, nor a child more than its share. A resumed attempt is charged only
-  the checkpoint tokens not already recorded. When nothing is left the attempt is refused (`SpentBudget` now
-  names `earlier`); `task retry` starts a new task with the whole budget. A split task's earlier attempt counts
-  its gateway question and everything its children spent; a worker's own sub-tasks count once, in its meter.
-- **A split task's retry runs on one worker**: when the merged steps of a coordinator's task fail validation
-  softly, the runtime's retry no longer re-runs every step as a new worker. The policy runs it on one worker
-  with every target and the failure as feedback (`a retry after its change failed validation`), and asks no
-  gateway: one worker instead of one per step, and the fix sees every file the failure spans.
-- **Provider retry backoff is jittered**: each wait is shortened by up to half at random, so agents
-  sharing one endpoint stop retrying it in lockstep. A provider's `Retry-After` is still taken as given.
-- **Leftover agent snapshots are removed at start** instead of kept: nothing can resume those agents,
-  and their tasks return through the task records.
-- **`ToolLoopObserver::on_tool_result` takes the call's duration** as a third argument; implementations
-  add it. Calls that ran together report in the order they finished.
-- **A delegation's completion questions wait their turn**: concurrent delegations of one chat turn ask
-  the human one question at a time. The TUI keeps a pending question while other calls report
-  progress or finish.
-- **Validation's cargo commands run without credential variables**: names carrying `SECRET`,
-  `PASSWORD`, `TOKEN`, `API_KEY`, or `CREDENTIAL`, or ending in `_KEY`, are removed from their
-  environment (cargo registry tokens stay), so a build script cannot print them to an agent.
-- **A check that times out is no longer a verdict on the change** (S3b): in a warm slot it runs again,
-  at most twice more, resuming the build. A soft check that still does not finish is `Skipped` with
-  the timeout as its reason, so the task is not retried with a new model run for it (verification
-  reads `PARTIAL`; a high-risk change goes to the human gate). A hard one stays `Failed`, saying
-  validation could not finish.
-- **`ValidationPipeline::validate` takes the workflow's `WaitClock`**, so a pipeline can keep time
-  spent waiting for a shared resource off the task's deadline; implementations add the parameter.
-- **A human answering the completion gate is no longer charged to the task's deadline**: the
-  workflow runs on a `HumanWaitClock`, and `WorkflowDriver::complete_task` takes it as a new
-  parameter (implementations mark their human waits with `HumanWaitClock::waiting()`).
-- **TUI thought bodies are dimmed but keep their colours**: a thought block's body uses
-  `Modifier::DIM` so it recedes behind the answer while keeping its markdown and syntax colours;
-  the already-muted thought rail keeps its default colour instead of being dimmed away.
-
-### Added
 - **Benchmark counts I-034's decisions**: the orchestration benchmark's signals (offline table, live
   table, and JSON scorecard) also count budget warnings sent, warned tasks that finished within their
   budget, retries stopped for no progress, and retries refused for budget (`p/e/o/r/l/a/s/w/f/n/u`).
@@ -1649,7 +1215,6 @@
   `ApplicationBehaviorFactory::with_code_graph`, and
   `IndexView::definitions_in` support it. See
   `docs/adr/0008-graph-projected-worker-context.md`.
-
 - **Task workers query the code graph** (`crates/application/src/agent/`):
   a worker granted `read` in a daemon whose task repository is on disk gets
   `find_symbol`, `find_references`, and `call_graph`, answered over the
@@ -1675,6 +1240,259 @@
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **GUI rows and tasks read at a glance**: a waiting conversation now says `awaiting you`
+  beside its dot, other rows show when the daemon last changed them, the background tasks table
+  keeps the description readable and shows times as `11-24 07:59 UTC` instead of a raw timestamp,
+  and `Ctrl+L` from the tasks or graph returns to the conversation open last instead of a new one.
+- **The GUI's conversation list stays current**: it reloads when a turn starts, waits, or ends on
+  a conversation the window is not following, so one another client starts appears at the top
+  (newest first) and a waiting mark clears when its prompt is answered elsewhere. A lost or failed
+  connection now shows its reason under `Not connected · click to retry` in the shared wording
+  (with the remote's advice for `--daemon`) instead of a red `Daemon event stream closed` error, a
+  remote connection reads `Connected · home (<host>:<port>)`, and the last "thread" messages say
+  "conversation".
+- **The same event reads the same in every client**: a prompt settled elsewhere now reads
+  `write_file allowed by laptop` (or `denied`, `answered`, `by automation`, or `the write_file prompt
+  expired unanswered; the call was denied`) in `koteli-cli`, the TUI, and the GUI alike. A daemon that
+  cannot be reached reads ``daemon not reachable: <why>; start `kotelid` and retry`` (``remote daemon
+  `<name>` not reachable: …; check that remote daemon `<name>` runs and that its tunnel, if any, is
+  open`` with `--daemon`), and the TUI and GUI say `Not connected to the daemon` while disconnected.
+  The TUI's disconnected screen names a remote daemon and stops advising `kotelid` for it. The
+  interaction model now says which `--output json` lists print one array and which one object per
+  line.
+- **One name for a conversation in every client**: the TUI and GUI now say "conversation" where
+  they said "session" or "thread" (the picker, `/new`, `/rename`, `/status`, the graph, the
+  per-conversation allow button), as `koteli-cli` already did. The TUI's picker is
+  `/conversations`; `/session` and `/sessions` still open it. `koteli-cli ask` prints
+  `conversation <id>` first on stderr, and `task list` heads its column `Conversation`; JSON fields
+  are unchanged.
+- **Shared slash commands read the same** in the TUI and GUI (`/help`, `/agent`, `/new`, `/tasks`,
+  `/graph`, `/retry`, `/stop`, `/unattended`).
+- **`koteli-cli ask --agent <name>`** names the agent profile, as `/agent` does in the TUI and GUI;
+  `--profile` still works.
+- **The daemon compacts and undoes the conversation it keeps**: `/compact` in the TUI now asks the
+  daemon (new `conversation.compact`), which replaces older whole turns with one summary in its
+  stored copy, and `/undo` also takes the turn out of that copy (`chat_agent.undo` reports
+  `conversation_trimmed_to`). The TUI then sends each turn with only its new message
+  (`conversation.send`) while the daemon's copy matches its own, and imports its history only when
+  it does not. Against an older daemon the TUI compacts and sends as before. The compaction helpers
+  moved from the TUI crate to `koteli-application`.
+- **Quitting the TUI no longer stops its turns**: a turn the TUI started keeps running in `kotelid`
+  and finishes on its own; after the terminal is restored the TUI prints which turns keep running
+  and that `Esc` twice in a reopened TUI stops them. Reopening the session follows the turn live,
+  or, once the daemon no longer streams it (15 minutes on, or after a restart), reads the stored
+  conversation and shows the turn that finished meanwhile; a turn the daemon could not finish is
+  offered as `/retry`. Turns run without a daemon still stop on quit
+  ([migration guide](docs/migrations/2026-11-turns-outlive-the-tui.md)).
+- **A delegated task's report no longer waits on a read of the whole event journal**: when a
+  task's first records have left `kotelid`'s 4096-record event cache, the journal now reads only
+  the segments written since the task was created, on a blocking thread, instead of parsing every
+  segment on an async worker. On a 250 MiB journal (the default cap), a task created three
+  segments before the newest is read in 148 ms instead of 1.24 s. A task created before the
+  daemon started is still found by reading every segment. No change to the journal's files or
+  settings ([durable journal](docs/core/event-system.md#durable-journal)).
+- **TUI agent graph restyle**: the graph canvas has no frame; a bold title row names the scope
+  (`Session <id> · <chat title>`) and turns muted while the side pane has focus. Agent cards keep
+  rounded corners when selected or waiting, matching the wires' rounded elbows, and mark those
+  states by border colour and weight instead of heavy square glyphs. The `Chat agent` pane has
+  square corners.
+- **A retry's complexity score counts what its rejected attempt changed**: after validation rejects
+  a change, the retry's plan gains a `lines changed` factor (lines added plus removed, 0.05, full
+  at 400) and, when the attempt removed or re-signed a `pub` item, a `public API break` factor that
+  fills the public API weight to its full 0.125, so a large or API-breaking failed attempt can move
+  its retry to a stronger tier. The measure is kept in memory with the plan, not in the task's
+  record ([design](docs/operations/model-router.md#recommendation)).
+- **A change scoring 0.80 or more asks a human before it merges unverified**: the completion gate
+  now also asks when the task's complexity score is at least 0.80 and its checks assess below
+  `VERIFIED`, not only for a high-risk task. The `merge_unverified` question names the score and
+  its factors (`scores 0.85 (powerful: …)`), and the `CompletionGate` result names the score
+  (`change scoring 0.85 (powerful) at PARTIAL not approved: …`). A high-risk change's wording is
+  unchanged ([design](docs/operations/model-router.md#above-080)).
+- **The complexity score counts the targets no test covers**: a new `coverage gap` factor (0.075,
+  full at 4 files) counts the Rust target files that define a function, hold no test code of their
+  own, and none of whose functions test code calls by name (a directory target stands for its
+  indexed files), so untested work scores higher
+  ([design](docs/operations/model-router.md#measuring-the-missing-factors-design)).
+- **The complexity score counts the public API at stake**: a new `public API` factor counts the
+  files of other packages that name one of a task's targets (a directory target stands for its
+  indexed files), so a small change other crates use scores higher. To make room, the weights
+  change: files 0.175, dependents 0.15, coupling 0.10, security 0.125, persisted or build 0.075,
+  areas 0.075, new work 0.05, public API 0.125. A task no new factor applies to scores slightly
+  lower (`0.07 fast: files 1 (+0.02), new work 1 (+0.05)` for one file), so a task just above 0.30
+  or 0.60 can move down a tier
+  ([design](docs/operations/model-router.md#measuring-the-missing-factors-design)).
+- **A worker that reads the same lines again no longer pays for them twice**: every `read_file`
+  result stayed in a worker's conversation and was re-sent on each later turn, 62–82% of an
+  attempt's tokens when a large target is read in ranges. A result whose lines a later read of the
+  same file returns again is now re-sent as one line naming the file and range. A scripted worker
+  that reads a 165 KB target's window 13 times merges at 134,565 tokens, where it overflowed a
+  32,000-token window after 8 reads. Reading new lines each time costs what it did. The
+  orchestration benchmark's signals also count the lines outlined reads asked for and asked for
+  again, and its scorecard lists each read's range.
+- **TUI sidebar files show an icon**: in the **Files** tab each row draws an icon in the two cells
+  left of its name, where files were blank and folders drew a `▸`/`▾` arrow. By default these are
+  per-filetype Nerd Font glyphs in Neovim devicon colours, with open and closed folder glyphs in
+  place of the arrows, so a terminal without a Nerd Font shows boxes there. `[ui] file_icons` in
+  `tui.toml` (also a `/preferences` row) switches the style: `"nerd"` (default), `"plain"` (the
+  arrows and a muted `▫` on files), or `"text"` (the arrows and a muted `≡` page); both work in any
+  font.
+- **Debug builds run the TUI about 4x faster**: the dev profile builds dependencies at
+  `opt-level = 2` and the `koteli` crate at `opt-level = 1`, so `cargo run -p koteli` redraws a long
+  transcript in about 1.6 ms instead of 7.0 ms (`render_probe` warm frame). An edit to the TUI still
+  rebuilds in about 5 s; the first build after this change, and every cold build such as CI's,
+  compiles the dependencies optimized and takes longer. Release builds keep `opt-level = "z"`.
+- **The Rust toolchain is pinned to 1.100.0**: `rust-toolchain.toml` selects
+  1.100.0 with rustfmt and Clippy, every crate inherits `rust-version = "1.100"`
+  and the workspace MIT license, and Cargo 1.100's unused-dependency lint no
+  longer warns about `anyhow` in `koteli-agents`. `CONTRIBUTING.md`, the release
+  limits, the workspace reference, and the testing strategy name the pinned
+  toolchain and the bump procedure.
+- **The TUI shell is a bottom terminal pane**: `!` no longer replaces the composer and a band above
+  the transcript; the shell opens in a pane below the chat behind a line separator, resized by
+  dragging it or with `Alt+Shift+↑/↓`, and focused with `Ctrl+J`/`Ctrl+K` or a click while the
+  composer stays usable. `Ctrl+X` still hides it. Split chat panes are divided by one-cell line
+  separators instead of sitting edge to edge, so each split pane is one column or row smaller.
+- **A project's shared `.koteli/koteli.toml` may tighten but not relax, and can be committed**
+  (I-016 S7; [migration guide](docs/migrations/2026-11-state-outside-repository.md)): the TUI
+  ignores `allow_destructive = true` from that file and says so when a chat starts, because a
+  cloned repository brings it; the value counts only from `~/.koteli/koteli.toml` or the new
+  personal `.koteli/koteli.local.toml`, which "allow for this directory" now writes instead of the
+  shared file. `/init` writes a `.koteli/.gitignore` that keeps the personal file and commit
+  staging out of git.
+- **koteli keeps no state in the repository it works in** (I-016 S2;
+  [migration guide](docs/migrations/2026-11-state-outside-repository.md)): the first chat turn or
+  task in a directory used to create `.koteli/store/` there, holding a copy of every file the
+  agent could see, and the daemon's web cache sat inside it. Under `kotelid` the store is now
+  `~/.koteli/runtime/<hash of the root>/store/` and the web cache
+  `~/.koteli/runtime/<project-hash>/web-cache/`; a runtime without a home, such as
+  `koteli-cli chat`, uses a temporary directory that is removed at exit. A commit still stages its
+  files in `.koteli/store/transactions/<id>`, because they are installed by rename, and now
+  removes the `.koteli` directories it leaves empty. An existing `.koteli/store/` is left as it is
+  and no longer written; a commit a crash interrupted before the upgrade is still recovered.
+- **`/init` writes only what a project can set** (I-016 S4): it wrote the daemon's whole
+  `koteli.toml` template and an `agents.toml` into the project, though the daemon reads both from
+  `~/.koteli` alone and the TUI applies one key of the first. It now writes a `koteli.toml` holding
+  that key, `allow_destructive`, commented out, and the root `.agentignore`; an existing project
+  file is left as it is.
+- **A daemon's endpoint record lives under `~/.koteli/runtime/`, not in the project** (I-016 S3;
+  [migration guide](docs/migrations/2026-11-state-outside-repository.md)): `kotelid` wrote
+  `.koteli/daemon.json` into a project that had a `.koteli`, and otherwise only the single
+  user-wide record, which the newest daemon overwrote, so a client in one project could reach
+  another project's daemon. Each daemon now writes `~/.koteli/runtime/<project-hash>/daemon.json`,
+  and clients take the records whose project root holds their directory, nearest first, before the
+  older project file, the user-wide record, and the default port.
+- **The docs check holds the code's lists against their pages** (`scripts/check_docs.py`;
+  [code surfaces](docs/document-manifest.md#code-surfaces)): the gate now fails when the code
+  declares an RPC method, HTTP route, `koteli-cli` command, `Event` variant, daemon config key or
+  option, error variant, metric, task or lifecycle state, or package that the page documenting
+  that list does not name. The method table and the config key list are held both ways, so a name
+  the code no longer has fails too. A change that adds one of these names must name it in its
+  page. The check also rejects a `(Future)`-style status tag in a glossary entry: an entry defines
+  a term and links the page whose `Status` line says how much is built. On the tree before this
+  change the new rules report 77 problems.
+- **Documents have one owner per fact, and the gate checks it** (`scripts/check_docs.py`, a new gate
+  and CI step; [document manifest](docs/document-manifest.md#one-owner-per-fact)): every page's
+  `Status` line now reads `**<label> — <detail>** as of <date>` with the label first and one of
+  `Current`, `Partial`, `Experimental`, `Future`, whose meanings the manifest defines; an ADR's label
+  describes the behavior it decides. Pages whose label contradicted the code were relabelled
+  (ADR-0013 and the roadmap's Phase 4 said Future while slices were built; "Future … with a Current
+  subset" pages are Partial). `docs/INDEX.md` lists every page with its label and date in tables
+  generated from the pages (`python scripts/check_docs.py --write-index`). Each `dev/gaps.md`
+  section names the pages that own its design, and the check fails when a page labelled Future owns
+  a Done row or any other label owns no Partial or Done row; rows that contradicted another row
+  (human task creation listed as working) are removed with a note. The check also fails on a
+  missing skeleton part, a `related` path that is not a file, a `docs/` directory the manifest does
+  not place, and an index that differs from the pages.
+- **`scripts/check_markdown_links.py` checks `#heading` fragments**: a link to a heading that was
+  renamed or removed now fails, in the linking file or another one; before, only the target file's
+  existence was checked, though the manifest said header renames were enforced.
+- **A coordinator's steps land as one commit, or not at all** (ADR-0013 AO4, I-012 S3;
+  `crates/agents/src/coordinator.rs`): each step stages its accepted change as an implementer's
+  sub-task does; once every current step merged, the coordinator proposes their changes as its own,
+  so one validation, review, completion gate, and commit cover the whole task. A failed step, or a
+  combined change that fails validation (a cross-step break the step checks missed), lands nothing,
+  where before the passing steps stayed committed. A step a re-plan superseded is left out. The
+  report counts the coordinator's own checks, which now cover every step's files. Costs one more
+  validation per split task, and for an elevated or high-risk task with criteria one more review call.
+- **An implementer's sub-tasks land with its commit, or not at all** (ADR-0013 AO4, I-012;
+  `crates/core/src/staging.rs`): a sub-task started with `spawn_subtask` still runs every check,
+  the review, and the completion gate, but its accepted change is staged in the implementer's work
+  instead of committed. The implementer's one commit lands both, validated and reviewed together; an
+  implementer that fails lands nothing, where before the sub-task's files stayed changed. A staged
+  sub-task ends `Merged` with a passed `Staged` check, publishes no `CommitAccepted`, and tells no
+  running task its files changed. The report of a failed task says its sub-tasks' changes were
+  discarded instead of "Committed by sub-tasks". A retry re-runs the sub-tasks.
+- **Elevated-risk tasks with acceptance criteria get the independent review too** (ADR-0013 AO7a,
+  I-011; `crates/application/src/agent/reviewer.rs`): a delegated change to a build file, CI
+  workflow, manifest, or a directory, whose brief states acceptance criteria, is reviewed against
+  them once its checks pass, as high-risk changes already were; an unmet criterion that quotes a
+  line of the change sends it back to the implementer. One more model call (up to 30 s) per such
+  validated attempt, from the task's budget. The report says "The acceptance criteria were reviewed
+  by an independent model" instead of "not checked by the system", and no longer claims the written
+  files raised the risk for such a review. A finding the implementer still disputes leaves the
+  change `PARTIAL`; for an elevated-risk change no human is asked, and the `ReviewDispute` check
+  says so instead of "a human decides". Low-risk tasks and tasks without criteria are not reviewed.
+- **Host-mode `bash` runs every command in a real terminal**: commands that need one (`sudo`,
+  `passwd`, `ssh`, `read -p`, y/n prompts) now prompt instead of hanging on a closed stdin, the TUI
+  routes typed input to any running `bash` call, and terminal escapes and `\r` progress are stripped
+  from the text the model sees.
+- **A bash call's output uses the code background**: the command block now shares a fenced code
+  block's background and keeps its success or error accent bar; other tool output is unchanged.
+- **A retry after stale reads continues the attempt**: when a task's change failed only
+  `reads_unchanged`, the runtime keeps the worker's checkpoint and builds the next attempt with
+  `BehaviorFactory::continue_behavior` (by default a fresh one). The daemon's factory resumes the
+  worker's conversation and edits, shows it the latest retry feedback, and asks it to read the
+  changed files again, instead of redoing the attempt; it starts over when a file the attempt
+  edited changed too.
+- **A task's change commits only while the files it read still hold what it read**: a worker's
+  overlay reports the files it read and left unchanged with their hashes, and the workflow checks
+  them before validation and again right before the commit. A file that moved on or is gone fails a
+  hard, non-fatal `reads_unchanged` check, so the task is retried within its retries and the next
+  attempt is told which files to read again; before, the change committed from the older versions.
+  `WorkflowDriver::complete_task` takes a `Proposed` (changes and reads) in place of the changes.
+- **A provider with a fallback gives up quickly**: in a fallback chain, every profile but the last
+  retries a failed call once, within 5 s and without waiting out a longer `Retry-After`, so a dead
+  provider costs about 2 s before the fallback answers instead of up to 2 minutes (seen live: 41 s
+  down to 2 s). The chain's last profile and profiles without a fallback keep the full retries.
+- **A fallback profile also takes over a partly streamed answer**: the stream announces each fallback
+  as a retry notice, with `reset_partial` when part of the failed answer already streamed, so chat
+  clients discard that part before the fallback's answer arrives. Before, a call that had streamed
+  any of its answer failed instead of falling back.
+- **A task's token budget bounds all its attempts**: each retry is charged what the task's earlier worker
+  attempts and their gateway questions spent, as earlier reviews already were, so a task with three retries no
+  longer spends up to four times its budget, nor a child more than its share. A resumed attempt is charged only
+  the checkpoint tokens not already recorded. When nothing is left the attempt is refused (`SpentBudget` now
+  names `earlier`); `task retry` starts a new task with the whole budget. A split task's earlier attempt counts
+  its gateway question and everything its children spent; a worker's own sub-tasks count once, in its meter.
+- **A split task's retry runs on one worker**: when the merged steps of a coordinator's task fail validation
+  softly, the runtime's retry no longer re-runs every step as a new worker. The policy runs it on one worker
+  with every target and the failure as feedback (`a retry after its change failed validation`), and asks no
+  gateway: one worker instead of one per step, and the fix sees every file the failure spans.
+- **Provider retry backoff is jittered**: each wait is shortened by up to half at random, so agents
+  sharing one endpoint stop retrying it in lockstep. A provider's `Retry-After` is still taken as given.
+- **Leftover agent snapshots are removed at start** instead of kept: nothing can resume those agents,
+  and their tasks return through the task records.
+- **`ToolLoopObserver::on_tool_result` takes the call's duration** as a third argument; implementations
+  add it. Calls that ran together report in the order they finished.
+- **A delegation's completion questions wait their turn**: concurrent delegations of one chat turn ask
+  the human one question at a time. The TUI keeps a pending question while other calls report
+  progress or finish.
+- **Validation's cargo commands run without credential variables**: names carrying `SECRET`,
+  `PASSWORD`, `TOKEN`, `API_KEY`, or `CREDENTIAL`, or ending in `_KEY`, are removed from their
+  environment (cargo registry tokens stay), so a build script cannot print them to an agent.
+- **A check that times out is no longer a verdict on the change** (S3b): in a warm slot it runs again,
+  at most twice more, resuming the build. A soft check that still does not finish is `Skipped` with
+  the timeout as its reason, so the task is not retried with a new model run for it (verification
+  reads `PARTIAL`; a high-risk change goes to the human gate). A hard one stays `Failed`, saying
+  validation could not finish.
+- **`ValidationPipeline::validate` takes the workflow's `WaitClock`**, so a pipeline can keep time
+  spent waiting for a shared resource off the task's deadline; implementations add the parameter.
+- **A human answering the completion gate is no longer charged to the task's deadline**: the
+  workflow runs on a `HumanWaitClock`, and `WorkflowDriver::complete_task` takes it as a new
+  parameter (implementations mark their human waits with `HumanWaitClock::waiting()`).
+- **TUI thought bodies are dimmed but keep their colours**: a thought block's body uses
+  `Modifier::DIM` so it recedes behind the answer while keeping its markdown and syntax colours;
+  the already-muted thought rail keeps its default colour instead of being dimmed away.
 - **A full agent graph keeps its live agents** (`crates/graph/src/lib.rs`,
   `apps/kotelid/web/graph.js`): at 256 nodes the daemon's graph and every client's drop the oldest
   done or failed agent instead of the oldest one, so a long-lived daemon keeps running agents and
@@ -1848,7 +1666,200 @@
   `NotImplemented` parser, `SemanticIndex`, graph collections, and
   `ExperimentalError` stubs are removed.
 
+### Deprecated
+- **`koteli_core::message::HumanWaitClock` and `HumanWait`**: renamed `WaitClock` and `WaitGuard`,
+  since the clock now also marks waits for a validation slot; the old names are aliases until a later
+  release.
+- **`koteli_core::agent::AgentState` and `Agent`**: superseded by `LifecycleState`, which the runtime
+  drives; `Agent` was never constructed. Both are removed in a later release.
+
+### Removed
+- **The TUI's `/model` command**: it only printed the project directory, which `/status` already
+  shows. Typed in full, `/model` now opens the `/models` pane, and `/project` runs `/status`
+  ([slash commands](docs/agents/interaction-model.md)).
+- **`dev/status.md` and `dev/progress.md`**: both restated facts other files own (component state,
+  product phases, packages, commands, test counts) and had drifted from them, e.g. "No rate
+  limiting" beside a ledger row for the built connection bounds. Component state is in
+  `dev/gaps.md`, phases in the roadmap, and each page's label in the generated documentation index.
+  The hand-written per-page blocks of `docs/INDEX.md` (`concepts`, `depends_on`, `referenced_by`)
+  and the README's document table are gone for the same reason.
+- **0.1.0 discovery aliases**: `koteli_client::discovery::{default_daemon_info, daemon_port_path,
+  read_port_file}`, deprecated in 0.1.0, its migration release. Use `default_daemon_endpoint`,
+  `daemon_endpoint_path`, and `read_endpoint_file`
+  ([0.1.0 guide](docs/migrations/phase-12-compatibility-release.md)).
+- **Human task creation** (ADR-0012; [migration guide](docs/migrations/2026-10-session-owned-tasks.md)):
+  only agents create tasks, so the `submit_task` RPC, `POST /api/tasks`, the dashboard's `+ New`,
+  `DaemonClient::submit_task`, `koteli-cli task create`, the TUI submit form and its `n` key, the
+  GUI's New task form, and `TaskService::submit_task` are gone. For one release old callers get
+  guidance: `submit_task` answers `method_not_found` with it, `POST /api/tasks` answers 405, and
+  `task create` prints it and exits 2. `SubmitTaskParams` and `TaskCreatedResult` leave the protocol
+  crate; delegation validates a `koteli_application::daemon::TaskRequest`. Ask a chat for the
+  work instead; humans keep list, status, cancel, and retry. A boundary check keeps task creation
+  out of `apps/` and `crates/client`.
+
 ### Fixed
+- **A client that joins a running turn is no longer asked what was already settled**: replaying a
+  turn from its start (`koteli-cli chat --resume`, a reopened TUI or GUI) used to ask a prompt
+  another client had already answered, and the next line typed went to that stale prompt. A
+  settled prompt now replays as nothing.
+- **`conversation.list` stops saying a prompt awaits once it is answered**: an answered delegation
+  prompt kept showing as `awaiting` for as long as the delegation ran.
+- **Each model call of a delegated task is its own trace span**: an agent that called its model
+  twice exported one `model.call` span over its whole think loop, with the last call's tokens;
+  each call is now a span of its own with that call's tokens, its start reconstructed from the
+  agent's previous call or tool call.
+- **A task whose written file moved on is retried, not failed**: when a chat turn's commit or undo,
+  or an edit outside the daemon, changed a file a running task had changed, the task's commit was
+  refused as a merge conflict and the task failed at once, after its validation, with retries left
+  and its checks dropped. The workflow now fails a `writes_unchanged` check instead (hard, not
+  fatal): before validation when the change is seen then, or when the repository refuses the
+  commit. The task retries on the file's new version and keeps its checks in `task status`; the
+  no-progress stop ignores the check, as it ignores `reads_unchanged`
+  ([design](docs/core/consistency-model.md#commit-conflict-resolution-design)).
+- **Empty messages and tool results no longer fail a provider call**: a request carried an empty
+  system prompt, an empty user message, an empty text part beside an image, or an empty tool result
+  as sent, and Cohere (behind the Kilo gateway) refused each with `400`, as Anthropic and Gemini
+  refuse empty text blocks and parts. The OpenAI-compatible, Anthropic, and Gemini adapters now
+  leave empty texts out, Gemini leaves out a turn with nothing to send, and an empty tool result is
+  sent as `(no output)`. A tool call that arrives with no arguments now means none, where it failed
+  the response as malformed JSON.
+- **A model that answers with reasoning only no longer fails the next call**: the empty assistant
+  turn it left was replayed on the next OpenAI-compatible request, and Cohere (behind the Kilo
+  gateway) refused it with `400` "content items of type 'thinking' must be followed by content
+  items of type 'text'", which failed a worker's attempt right after its push-back. Such a turn is
+  now left out of the request, as the Anthropic adapter already did.
+- **A model call no longer fails when its provider streams a burst**: an OpenAI-compatible,
+  Anthropic, or Gemini stream parsed every event of one network read without yielding and sent
+  each delta without waiting, so a gateway that buffered its stream and flushed more than 64
+  events at once failed the call with "chat stream consumer could not keep up", however fast the
+  consumer drained. On the Kilo gateway this ended 6 of 28 benchmark attempts. The stream reader now
+  waits for room in the delta channel; a closed receiver still never fails the call.
+- **A delegated coding task on a large file no longer spends its token budget re-sending it**: a
+  worker was shown each target file whole, and every model turn re-sent it, so one 157 KB target
+  cost about 42,000 tokens a turn and used up the default 200,000-token budget in five turns. A
+  target above 32 KiB is now shown as a numbered outline of its definitions (or its first 200
+  lines when it has fewer than ten), and the worker reads the ranges it needs with `read_file`. On
+  a scripted seven-turn task on that file the attempt went from 332,021 tokens to 60,533
+  ([design](docs/agents/worker-agent.md#large-targets-and-the-token-budget-design)).
+- **The TUI no longer spins in a focus-report loop in ghostty**: each focus report made the TUI
+  re-send `?1004h`, which ghostty answers with another focus report, and each round forced a
+  full-screen repaint. In ghostty 1.3.1 that drew about 590 frames every 5 s with the TUI idle, past
+  the 60 fps cap, until the terminal fell behind and frames blocked for seconds on output, delaying
+  keys and mouse events. A focus report while the TUI already counts itself focused now changes
+  nothing, and a focus recapture no longer asks for focus reports again.
+- **Opening a long session in the TUI draws its first frame sooner**: every line of every tool
+  output, collapsed ones too, was split into graphemes before the TUI checked whether it fit its row.
+  A line that fits now skips that work; on a 600-message, 1.5 MB session the first frame went from
+  about 0.21 s to 0.12 s in a release build.
+- **Scrolling a long TUI transcript costs less per frame**: each frame re-hashed every entry's text
+  and tool output with SipHash to tell which entries changed, half of each scroll frame on a 1.5 MB
+  transcript. The render key now uses a fast in-tree hasher, which hashes that transcript in about
+  80 µs at `opt-level = 3` against 505 µs for SipHash.
+- **Moving the mouse over the TUI chat no longer redraws every frame**: with mouse capture on, the
+  terminal reports each pointer move, and each report drew a whole frame. A move that changes no
+  hover target (tab, separator, toggle row, pinned prompt, version label, copy button) now draws
+  nothing.
+- **A split delegated task that a provider outage failed is resumed**: `run_coding_task` resumed a
+  task the model provider failed (rate limited, overloaded, unreachable) only when it had not split,
+  because a split task's merged sub-tasks were thought to have landed; since sub-tasks stage their
+  changes, none had. A split task is now resumed the same way, after 30, 60, and 60 s, and its
+  coordinator re-plans from the project as it was; one with a step that failed its checks is not
+  ([provider outages](docs/agents/conversational-agent.md#provider-outages)).
+- **A delegated task that wrote no file is no longer reported merged**: a worker whose model
+  described its change in prose and wrote no file was committed as an empty change, ended `Merged`,
+  and the chat was told its change was committed. The worker now pushes back once per attempt,
+  naming its targets; an attempt that still writes nothing fails a new soft `files_written` check
+  before validation, retries with that feedback, and ends `RetryExhausted`, and the chat's tool
+  result is an error naming the check. A task delegated on the default `mock` provider, which
+  writes nothing, now ends this way instead of merging
+  ([design](docs/core/workflow.md#an-attempt-that-wrote-no-file-design)).
+- **OCI isolation works under Docker**: with `[agent_shell] mode = "oci"` or `[validation] sandbox
+  = "oci"`, Docker refused every container, because the mount carried a bare `rw` that only Podman
+  accepts, so the daemon would not start with validation in a container and the shell never ran.
+  The shell's container also ran as a root without capabilities that could not write into the
+  workspace; it now runs as the workspace's owner, as build containers already did. Seen live under
+  rootful Docker ([security model](docs/core/security-model.md#validation-in-a-container-design)).
+- **`koteli-cli config show` says where each setting comes from**: it lists the home, shared
+  project, and personal (`.koteli/koteli.local.toml`) files, names each key's level, and lists under
+  "Set but not applied" what a file sets that nothing applies from it: a shared
+  `allow_destructive = true`, a project file's daemon keys (the daemon reads only `~/.koteli`), and
+  any personal-file key but `allow_destructive`. Before, it merged only the home and project files
+  under one path, showed a shared `allow_destructive = true` as if it applied, and never showed the
+  personal file. `--output json` keeps `found`, `path`, and `config` (now with `allow_destructive`
+  as it applies) and adds `files`, `sources`, and `ignored`.
+- **Refusals in a client's workspace reach the audit trail**: a file tool that a daemon client
+  calls through `workspace.call` and that refuses a path outside the task's writable scope or one
+  that is not a project path is now recorded as a `SecurityDecision` with the task and agent, and
+  listed by `koteli-cli audit`, as an in-process task worker's refusal already was. Before, it
+  appeared only in the tool result.
+- **The TUI's `/init` help names `.koteli/`**: the command list said `/init` creates `./koteli/`.
+  The README and the configuration page now state the two levels as they work: `~/.koteli/` is
+  always loaded, `/init` gives a repository configuration of its own, and the first chat turn
+  that may write files creates `.koteli/store/` in its directory, with or without `/init`.
+- **`koteli-cli --help` names every `task` and `agent` subcommand**: the two summaries left out
+  `cost`, `stats`, and `steer`.
+- **Pages that described an earlier koteli** (`docs/`, `README.md`, `dev/gaps.md`): the pages were
+  read against the code and corrected; no behavior changed. The architecture page, glossary,
+  roadmap, and README no longer call the event journal and task state volatile, say no sandbox
+  exists, call the web and GUI graphs planned, or name the CLI binary `koteli`. The TUI, GUI, and
+  configuration pages no longer describe submitting tasks (`--connect`, submit forms, the `i`
+  key). The worker and agent pages say a worker takes any number of writable targets and list
+  `edit_file`, `check_change`, `spawn_subtask`, and `dispute_review`. `task.list` and `task.get`
+  are spelled `list_tasks` and `get_task`, as the protocol spells them. The method table gains
+  `chat_agent.input`, the event page's list the eight variants it lacked, the error page `Interrupted`
+  and `PathRefused`, the daemon options `--repository-mode`, and the metrics table the two
+  connection metrics. The project structure lists every module, the self-contained page lists
+  what `kotelid` keeps under `~/.koteli/runtime/<project-hash>/`, and the README says the build
+  needs a C compiler for tree-sitter. Ledger rows that named events nothing publishes
+  (`CommitProposal`, `RollbackInitiated`) now say so.
+- **The working-tree repository no longer follows a link outside its root**: `WorkingTreeRepository`
+  read and wrote through a symbolic link to outside the working tree; it now refuses a link
+  component with `PathRefused`, as the project store does. Only tool definitions used it in
+  production, so no daemon turn was exposed.
+- **A command behind `sudo` keeps its output in the `bash` result**: `pam_systemd` wraps a sudo
+  session's output in OSC 3008 markers ended by `ESC \`, and the PTY output sanitizer stripped
+  everything from the first such sequence to the last one, so the model and the saved session saw
+  only the password prompt (e.g. none of `paru -Syu`'s pacman output). An OSC sequence now ends at
+  its first terminator; OSC 8 hyperlink text is kept too.
+- **Ignored files no longer enter a turn snapshot or a shell sandbox**: the documented default
+  agent-ignore policy now applies even before a project has an `.agentignore`, and snapshot and
+  `bash` materialization filter paths before reading their contents. `.git/`, `.koteli/`, `target/`,
+  `node_modules/`, `.claude/`, `.direnv/`, local secrets and build output are never read, hashed,
+  stored or staged; a read-only chat turn takes no snapshot at all.
+- **A command keeps its output when staging is incomplete**: a build artifact that vanishes during
+  reconcile, an ignored path, or a command-created symlink (including one that replaces a tracked
+  file or directory) now produces a staging warning beside the command output instead of replacing
+  it with `failed to stage sandbox changes`; a replacement link cannot stage a deletion.
+- **The call that passes a token limit is recorded**: the tool loop returned its token-limit error
+  before handing the answer to its observer, so an attempt stopped by its token budget left that
+  last call out of its usage and cost (and a chat turn out of its log line).
+- **`/details` also opens new thoughts and tool calls**: the command changed only the entries
+  already in the tab, so a `bash` call started afterwards began folded and stayed at its four-row
+  preview; the tab now keeps the choice and an entry created later follows it through completion.
+- **A finished bash call keeps the end of its output**: the folded preview showed the first four
+  rows, hiding the command's final lines; it now keeps the newest four rows, matching the running
+  tail, and expanding still reveals the whole result.
+- **Typing into a running bash call no longer quits the TUI**: a key the bash input consumed was
+  returned as "quit" to the event loop, so the first letter typed at a `sudo` or `read -p` prompt
+  closed koteli (exit code 0, no panic message).
+- **A bash prompt no longer steals the confirmation dialog's keys or drops shifted characters**:
+  while a destructive-command confirmation was open, hjkl, Tab, Esc and Enter went into the running
+  call's bash input instead of the dialog; capital letters and symbols (`?`, `@`) and pasted text
+  fell through into the hidden chat draft. The dialog now keeps its keys, and shifted characters
+  and paste go to the bash input.
+- **A command that prompts twice can be answered twice**: sending a line dropped the bash input's
+  focus, so after a `sudo` password the `Proceed? [Y/n]` answer went into the chat draft, and a bare
+  Enter (accept the default) was never sent. The input now stays on the call until it finishes or
+  Ctrl+X detaches, and every Enter is sent.
+- **A prompt that follows other output appears while it waits**: the live view coalesces output
+  and flushes it on a timer, but the terminal runner never ticked it, so `[sudo] password` after
+  `Sorry, try again.` (or the last lines before a pause) stayed hidden until more output came.
+- **Output behind `sudo` reaches the model**: sudo's terminal relay ends lines with `\r\r\n`, and
+  the output cleanup read the extra `\r` as in-place progress and erased every line, so a failed
+  `paru -Syu` showed only its password prompts and hid pacman's error.
+- **Repository paths are `/`-separated on Windows too**: `WorkspaceView` stored `PathBuf`
+  strings verbatim, so on Windows a written file was tracked as `src\\lib.rs` instead of
+  `src/lib.rs`. Paths are now normalized when stored, matching every other platform.
 - **A `bash` call no longer reopens that lost update**: the shell's private copy of the
   workspace is taken without recording the versions it reads, so files the command did not touch
   keep the version the turn last read; a file the command changed is based on the bytes it was
@@ -2030,13 +2041,6 @@
   preflight). No CORS headers are sent, and the `tower-http` dependency is
   gone. The dashboard, the CLI, and other clients that send no `Origin` are
   unaffected.
-
-### Deprecated
-- **`koteli_core::message::HumanWaitClock` and `HumanWait`**: renamed `WaitClock` and `WaitGuard`,
-  since the clock now also marks waits for a validation slot; the old names are aliases until a later
-  release.
-- **`koteli_core::agent::AgentState` and `Agent`**: superseded by `LifecycleState`, which the runtime
-  drives; `Agent` was never constructed. Both are removed in a later release.
 
 ## [0.1.0] — 2026-07-26
 
