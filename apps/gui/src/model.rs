@@ -950,6 +950,12 @@ pub struct GuiModel {
     pub connection: ConnectionStatus,
     pub active_endpoint: Option<DaemonEndpoint>,
     pub connection_error: Option<String>,
+    /// The stored remote this window connects to (`--daemon`), shown in the
+    /// status and used in its advice; `None` for a discovered daemon.
+    pub remote: Option<String>,
+    /// Why there is no connection, in the shared wording, shown as the
+    /// connection's state rather than as an error (I-049 G10).
+    pub disconnect_reason: Option<String>,
     pub operation_error: Option<String>,
     pub tasks: Vec<TaskSummary>,
     /// Newest first.
@@ -988,6 +994,8 @@ impl GuiModel {
             connection: ConnectionStatus::Disconnected,
             active_endpoint: None,
             connection_error: None,
+            remote: None,
+            disconnect_reason: None,
             operation_error: None,
             tasks: Vec::new(),
             threads: Vec::new(),
@@ -1194,6 +1202,26 @@ impl GuiModel {
         }]
     }
 
+    /// Reload the conversation list when a turn starts, waits, or ends on a
+    /// conversation this window does not follow (I-049 G1).
+    ///
+    /// WHY: the list is read on connect; without this a conversation another
+    /// client starts never shows, and a row stays marked waiting after its
+    /// prompt is answered elsewhere.
+    fn list_change_effects(&self, event: &Event) -> Vec<Effect> {
+        let session = match event {
+            Event::ChatTurnStarted { session, .. }
+            | Event::ChatTurnAwaiting { session, .. }
+            | Event::ChatTurnEnded { session, .. } => session,
+            _ => return Vec::new(),
+        };
+        let followed = self.thread(session).is_some_and(|thread| thread.loaded);
+        if !self.conversations_supported || followed {
+            return Vec::new();
+        }
+        vec![Effect::LoadConversations]
+    }
+
     fn current_thread_mut(&mut self) -> Option<&mut Thread> {
         match &self.nav {
             Nav::Chat(Some(id)) => {
@@ -1342,6 +1370,11 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             model.connection = ConnectionStatus::Connecting;
             model.active_endpoint = None;
             model.connection_error = None;
+            model.disconnect_reason = None;
+            model.remote = match &target {
+                ConnectionTarget::Remote(name) => Some(name.clone()),
+                _ => None,
+            };
             model.operation_error = None;
             vec![Effect::Connect(target)]
         }
@@ -1380,18 +1413,39 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
         }
         Action::ConversationsLoaded(Ok(listed)) => {
             model.conversations_supported = true;
-            for summary in &listed.conversations {
-                match model.thread_mut(&summary.conversation_id) {
-                    Some(thread) => {
-                        thread.stored = true;
-                        thread.awaiting = summary.awaiting.clone();
-                        thread.learn_unattended(summary.unattended);
-                    }
-                    // WHY after this window's own threads: the daemon lists
-                    // newest first, and threads made here are newer still.
-                    None => model.threads.push(Thread::listed(summary)),
+            // WHY rebuild the order: the list now reloads while the window is
+            // open (I-049 G1), so a conversation another client started must
+            // land at the top, not after the ones already shown. Threads made
+            // here and not stored yet are newest of all; the daemon's follow
+            // in its order, newest first; any it no longer lists stay last.
+            let mut ordered = Vec::with_capacity(model.threads.len());
+            let mut rest = Vec::new();
+            for thread in std::mem::take(&mut model.threads) {
+                let listed_here = listed
+                    .conversations
+                    .iter()
+                    .any(|summary| summary.conversation_id == thread.id);
+                if !thread.stored && !listed_here {
+                    ordered.push(thread);
+                } else {
+                    rest.push(thread);
                 }
             }
+            for summary in &listed.conversations {
+                let mut thread = match rest
+                    .iter()
+                    .position(|thread| thread.id == summary.conversation_id)
+                {
+                    Some(index) => rest.remove(index),
+                    None => Thread::listed(summary),
+                };
+                thread.stored = true;
+                thread.awaiting = summary.awaiting.clone();
+                thread.learn_unattended(summary.unattended);
+                ordered.push(thread);
+            }
+            ordered.extend(rest);
+            model.threads = ordered;
             Vec::new()
         }
         // WHY quiet: an older daemon keeps no conversations; threads work as
@@ -1421,11 +1475,23 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             }
             Vec::new()
         }
-        Action::ConnectionFailed(error) | Action::EventStreamClosed(error) => {
+        Action::ConnectionFailed(reason) => {
             model.connection = ConnectionStatus::Disconnected;
             model.task_refresh = TaskRefresh::Idle;
             model.active_endpoint = None;
-            model.connection_error = Some(error);
+            // WHY the state, not the error banner: not reaching the daemon is
+            // a connection state with advice, worded as in every client.
+            model.disconnect_reason = Some(reason);
+            Vec::new()
+        }
+        Action::EventStreamClosed(_) => {
+            model.connection = ConnectionStatus::Disconnected;
+            model.task_refresh = TaskRefresh::Idle;
+            model.active_endpoint = None;
+            model.disconnect_reason = Some(koteli_protocol::daemon_not_reachable(
+                model.remote.as_deref(),
+                "the connection was lost",
+            ));
             Vec::new()
         }
         Action::AgentHistoryLoaded(Ok(detail)) => {
@@ -1439,6 +1505,7 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
         Action::EventReceived(frame) => {
             let mut effects = model.apply_graph_event(&frame.event.event, frame.cursor);
             effects.extend(model.follow_started_turn(&frame.event.event));
+            effects.extend(model.list_change_effects(&frame.event.event));
             model.apply_event(frame);
             effects
         }
@@ -2091,7 +2158,7 @@ fn select_agent(model: &mut GuiModel, requested: Option<String>) -> Vec<Effect> 
             format!("Agent set to {name} for this conversation."),
         );
     } else {
-        model.composer_notice = Some(format!("Agent set to {name} for the next thread."));
+        model.composer_notice = Some(format!("Agent set to {name} for the next conversation."));
     }
     Vec::new()
 }
@@ -2147,7 +2214,7 @@ fn unattended_command(model: &mut GuiModel, requested: Option<&str>) -> Vec<Effe
         None => {
             model.draft_unattended = Some(mode);
             model.composer_notice = Some(format!(
-                "Unattended set to {} for the next thread.",
+                "Unattended set to {} for the next conversation.",
                 unattended_name(mode)
             ));
         }
@@ -2172,7 +2239,7 @@ fn command_help() -> String {
 
 fn graph_command(model: &mut GuiModel) -> Vec<Effect> {
     let Some(thread) = model.current_thread() else {
-        model.operation_error = Some("Open a thread before opening its graph.".into());
+        model.operation_error = Some("Open a conversation before opening its graph.".into());
         return Vec::new();
     };
     let Some(scope) = session_scope(&thread.id) else {
@@ -2508,6 +2575,8 @@ mod tests {
         }
     }
 
+    /// A lost connection is a state in the shared wording, not an error
+    /// banner, and names the remote when there is one (I-049 G10, G11).
     #[test]
     fn a_stream_disconnect_is_model_state() {
         let mut model = connected();
@@ -2517,9 +2586,95 @@ mod tests {
             Action::EventStreamClosed("event stream closed".into()),
         );
         assert_eq!(model.connection, ConnectionStatus::Disconnected);
+        assert_eq!(model.connection_error, None, "no error banner");
         assert_eq!(
-            model.connection_error.as_deref(),
-            Some("event stream closed")
+            model.disconnect_reason.as_deref(),
+            Some("daemon not reachable: the connection was lost; start `kotelid` and retry")
+        );
+
+        reduce(
+            &mut model,
+            Action::RequestConnect(ConnectionTarget::Remote("home".into())),
+        );
+        assert_eq!(model.remote.as_deref(), Some("home"));
+        assert_eq!(model.disconnect_reason, None, "cleared while connecting");
+        reduce(
+            &mut model,
+            Action::EventStreamClosed("event stream closed".into()),
+        );
+        assert!(
+            model
+                .disconnect_reason
+                .as_deref()
+                .is_some_and(|reason| reason.starts_with("remote daemon `home` not reachable")),
+            "{:?}",
+            model.disconnect_reason
+        );
+        reduce(
+            &mut model,
+            Action::ConnectionFailed("remote daemon `home` not reachable: refused; check …".into()),
+        );
+        assert_eq!(model.connection_error, None);
+        assert!(
+            model
+                .disconnect_reason
+                .as_deref()
+                .unwrap()
+                .contains("refused")
+        );
+    }
+
+    /// Another client's turn on a conversation this window does not follow
+    /// reloads the list; one on a loaded conversation does not (I-049 G1).
+    #[test]
+    fn turns_elsewhere_reload_the_conversation_list() {
+        let mut model = connected();
+        model.conversations_supported = true;
+        let started = |session: &str| {
+            frame(Event::ChatTurnStarted {
+                session: session.into(),
+                turn_id: "turn-1".into(),
+            })
+        };
+        let ended = |session: &str| {
+            frame(Event::ChatTurnEnded {
+                session: session.into(),
+                turn_id: "turn-1".into(),
+                outcome: koteli_shared::event::ChatTurnOutcome::Completed,
+            })
+        };
+
+        for action in [started("unknown"), ended("unknown")] {
+            let effects = reduce(&mut model, action);
+            assert!(
+                effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::LoadConversations)),
+                "{effects:?}"
+            );
+        }
+        reduce(
+            &mut model,
+            Action::SendPrompt {
+                text: "fix the bug".into(),
+                new_thread_id: "t1".into(),
+            },
+        );
+        assert!(model.thread("t1").is_some_and(|thread| thread.loaded));
+        let effects = reduce(&mut model, ended("t1"));
+        assert!(
+            !effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::LoadConversations)),
+            "a followed conversation needs no reload: {effects:?}"
+        );
+        model.conversations_supported = false;
+        let effects = reduce(&mut model, started("unknown"));
+        assert!(
+            !effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::LoadConversations)),
+            "an older daemon has no list: {effects:?}"
         );
     }
 
@@ -2801,7 +2956,7 @@ mod tests {
                 .operation_error
                 .as_deref()
                 .unwrap()
-                .contains("Open a thread")
+                .contains("Open a conversation")
         );
 
         let id = Uuid::now_v7().to_string();
@@ -3513,6 +3668,41 @@ mod tests {
             size_bytes: 0,
             awaiting: awaiting.map(str::to_owned),
         }
+    }
+
+    /// A reload while the window is open puts a conversation another client
+    /// started first among the stored ones, keeps one made here on top, and
+    /// clears a waiting mark answered elsewhere (I-049 G1).
+    #[test]
+    fn a_reloaded_list_stays_newest_first_and_current() {
+        let mut model = connected();
+        listed(
+            &mut model,
+            vec![summary("b", Some("write_file")), summary("a", None)],
+        );
+        reduce(
+            &mut model,
+            Action::SendPrompt {
+                text: "made here".into(),
+                new_thread_id: "here".into(),
+            },
+        );
+
+        listed(
+            &mut model,
+            vec![summary("c", None), summary("b", None), summary("a", None)],
+        );
+
+        let order: Vec<&str> = model
+            .threads
+            .iter()
+            .map(|thread| thread.id.as_str())
+            .collect();
+        assert_eq!(order, ["here", "c", "b", "a"]);
+        assert_eq!(
+            model.thread("b").and_then(|thread| thread.awaiting.clone()),
+            None
+        );
     }
 
     fn listed(model: &mut GuiModel, summaries: Vec<koteli_protocol::ConversationSummary>) {

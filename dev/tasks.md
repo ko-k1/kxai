@@ -28,6 +28,11 @@ None.
 
 ### I-049 GUI on screen
 
+#### T-223: I-049 S2 — the GUI's list stays current, a lost connection reads as a state, remotes are named
+- **Status**: ✅ done | **Priority**: medium | **Area**: gui, docs
+- **Desc**: checklist items G1, G5, G10, G11. The model reloads the conversation list when `ChatTurnStarted`, `ChatTurnAwaiting`, or `ChatTurnEnded` names a conversation the window is not following, and a reload keeps the list newest first (threads made here and not stored on top, then the daemon's order); the last three "thread" strings say "conversation"; `ConnectionFailed` and `EventStreamClosed` set a `disconnect_reason` in the shared wording (with the remote's advice) shown muted under `Not connected · click to retry` (clamped to four lines) instead of the red error banner; the model records the remote it connects to, and the status reads `Connected · home (<host>:<port>)`.
+- **Acceptance passed** (2026-11-24): model tests for the reload rule, the list order and a cleared waiting mark, and the disconnect reason (local and remote, no banner), each seen failing against a break. On screen (scratch daemon, stub model, `koteli-gui` on the user's display, captures cropped to the check's window and refused while anything overlapped it): a conversation `koteli-cli` started appeared without a reconnect; one left waiting appeared at the top with its mark, which cleared when `koteli-cli chat --resume` answered it; stopping the daemon showed `daemon not reachable: the connection was lost; start kotelid and retry` under the status with no banner; with `--daemon home` the status read `Connected · home (127.0.0.1:47813)` and, after the daemon stopped, the remote's reason and advice. Two captures taken while one of the user's terminals covered the window showed that terminal instead; they were viewed, then deleted, and the capture helper now refuses while another window overlaps.
+
 #### T-222: I-049 S1 — walk every GUI flow since I-045 on the display
 - **Status**: ✅ done | **Priority**: medium | **Area**: gui (looking only)
 - **Desc**: a scratch daemon (stub model) and `koteli-gui` on the user's Hyprland display, driven from `koteli-cli` and by keys sent to the GUI window; screenshots cropped to the window, kept out of git; a checklist with each flow's result and each defect's proposed fix in `.agents/plans/2026-11-24-gui-on-screen.md`.

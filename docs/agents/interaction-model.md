@@ -621,6 +621,10 @@ GPUI desktop app for Windows and Linux (Wayland/X11), laid out like a desktop
 coding agent: a conversation sidebar, a transcript, and a composer. It connects to
 the discovered daemon, or to the [remote daemon](#remote-daemons)
 `koteli-gui --daemon <name>` (or `KOTELI_DAEMON`) names, retrying the same one.
+The status names a remote (`Connected · home (<host>:<port>)`). Without a
+connection it reads `Not connected · click to retry`, with the reason under it
+in the shared wording (``daemon not reachable: …; start `kotelid` and retry``,
+or the remote's advice), never as an error banner.
 
 - **Conversations.** Each sidebar entry is one daemon conversation (`conversation_id`). A
   prompt starts a daemon-run agent turn (`chat_agent.start`, root `.`, the
@@ -635,8 +639,10 @@ the discovered daemon, or to the [remote daemon](#remote-daemons)
   Retry. Stop (`Esc`) cancels with `chat_session.cancel`. Turns keep running in
   background conversations; the sidebar marks running, approval-needed, and failed
   conversations. On connecting it also lists the daemon's stored conversations
-  (`conversation.list`, again on refresh), marked approval-needed while a
-  prompt awaits; opening one reads it (`conversation.get`) into the conversation,
+  (`conversation.list`), newest first, marked approval-needed while a prompt
+  awaits, and lists them again on refresh and whenever a turn starts, waits, or
+  ends on a conversation it is not following, so one another client starts
+  appears at the top and a mark clears when its prompt is answered elsewhere; opening one reads it (`conversation.get`) into the conversation,
   tool calls as settled cards, and follows its turn if one is running. A
   conversation the daemon keeps sends each turn with `conversation.send` and only
   its new message; a new conversation's first turn imports as before. The GUI
