@@ -18,7 +18,12 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-047 Secure remote sessions
+
+#### T-211: I-047 S1 — design remote sessions
+- **Status**: 🔄 in_progress | **Priority**: medium | **Area**: docs
+- **Desc**: the [remote sessions design](../docs/core/security-model.md#remote-sessions-design): evidence from the listeners, the handshake, the token file, client discovery, and labels; a threat model; options (in-daemon TLS, SSH tunnel, both in order); the recommended build slices with observable acceptance; the persisted, wire, and dependency decisions for the user. A Design row in `gaps.md`.
+- **Acceptance**: the user accepts the design and each ask-first decision; `check_docs.py` and the link check pass.
 
 ## Backlog
 
