@@ -79,6 +79,9 @@ session index.
 `~/.koteli/auth/<tcp-port>.token`, readable only by the daemon's user. TCP
 clients send it first on every connection; the HTTP API takes it as a bearer
 token or a session cookie set by a `koteli-cli dashboard` link. See ADR-0009.
+A TCP connection may instead send a named, expiring, revocable client token
+(`kt1_…`) that `koteli-cli pair` issues; see
+[client tokens](agents/interaction-model.md#client-tokens) and ADR-0016.
 
 **CLI** — Command-line interface for interacting with the system (`koteli-cli chat`, `koteli-cli task list`, `koteli-cli status`, etc.). `koteli-cli task create` was removed by [ADR-0012](adr/0012-sessions-own-orchestration.md): only agents create tasks.
 

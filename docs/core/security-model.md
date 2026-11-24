@@ -45,7 +45,12 @@ user can read (`~/.koteli/auth/<tcp-port>.token`): TCP connections send it
 first, and the HTTP API takes it as a bearer token or a session cookie set by
 a `koteli-cli dashboard` login link. Other local users and processes without that
 file are refused. See
-[ADR-0009](../adr/0009-authenticated-daemon-clients.md). At most 64 TCP
+[ADR-0009](../adr/0009-authenticated-daemon-clients.md). A TCP connection
+may instead send a client token that `koteli-cli pair` issued: named,
+expiring, revocable, stored only as a hash in `~/.koteli/auth/clients.json`,
+and unable to manage tokens itself
+([client tokens](../agents/interaction-model.md#client-tokens), built from
+the [remote sessions design](#remote-sessions-design)). At most 64 TCP
 connections, and 64 HTTP connections, may wait to authenticate at once
 ([daemon throttling](#daemon-throttling)).
 
@@ -1007,7 +1012,7 @@ host.
 
 ## Remote sessions (design)
 
-**Accepted by the user 2026-11-24 (I-047 S1: option C, `rcgen`, the surface as designed, loopback unchanged), recorded in [ADR-0016](../adr/0016-remote-daemon-clients.md); not built.** A user
+**Accepted by the user 2026-11-24 (I-047 S1: option C, `rcgen`, the surface as designed, loopback unchanged), recorded in [ADR-0016](../adr/0016-remote-daemon-clients.md). Per-client tokens are built (I-047 S2); the rest is not. Where Evidence describes the code, it describes it before S2.** A user
 on another machine attaches a koteli client to their own daemon over a
 connection they opted into, which is encrypted and authenticated, works in
 its conversations as a local client does, and can list and revoke each

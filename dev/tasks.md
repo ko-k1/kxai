@@ -28,6 +28,11 @@ None.
 
 ### I-047 Secure remote sessions
 
+#### T-212: I-047 S2 — client tokens
+- **Status**: ✅ done | **Priority**: medium | **Area**: protocol, kotelid, client, cli, docs
+- **Desc**: ADR-0016 Decision 1. `kotelid::client_tokens` keeps `~/.koteli/auth/clients.json` (0600, `schema_version: 1`, `blake3` hashes only); `authenticate` accepts the per-start token or a client token; a client-token connection takes the token's name as its `by_client`, cannot call `client_token.*`, and closes when its token is revoked (at once on that daemon) or expires or is revoked elsewhere (checked every 2 s), also mid-request. New RPCs `client_token.issue|list|revoke`, `DaemonClient` methods, and `koteli-cli pair` and `koteli-cli clients [list|revoke]`.
+- **Acceptance passed** (2026-11-24): store and connection tests seen failing against deliberate breaks (no close on revoke or expiry, client tokens allowed to manage tokens, the secret not checked); a protocol fixture pins the messages. Live against a real `kotelid` with a scratch home: `pair --name laptop` printed a `kt1_…` token (exit 0), a second `laptop` was refused (exit 5); a raw TCP client authenticated with it and `daemon_status` answered, `client_token.list` was `permission_denied`; `clients` listed `laptop` with `last used`; `clients.json` was mode 600 without the secret; a connection held open closed 2.1 s after `clients revoke laptop` was run at 2 s, and the token was then `invalid daemon token`; a `--expires 5s` token was refused with `client token expired` after 8 s; a token paired before a daemon restart authenticated after it; the per-start token's `status` kept working. UNVERIFIED live: a revoke closing a connection mid-stream (covered by the code path racing every request, not observed with a running turn, since no client can send a client token until S3).
+
 #### T-211: I-047 S1 — design remote sessions
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs
 - **Desc**: the [remote sessions design](../docs/core/security-model.md#remote-sessions-design): evidence from the listeners, the handshake, the token file, client discovery, and labels; a threat model; options (in-daemon TLS, SSH tunnel, both in order); the recommended build slices with observable acceptance; the persisted, wire, and dependency decisions for the user. A Design row in `gaps.md`.

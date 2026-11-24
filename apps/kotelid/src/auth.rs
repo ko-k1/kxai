@@ -64,6 +64,31 @@ impl fmt::Debug for AuthToken {
     }
 }
 
+/// What a TCP connection may authenticate with: the per-start token, or a
+/// client token (ADR-0016). Cheap to clone; every connection holds one.
+#[derive(Clone, Debug)]
+pub struct Authenticator {
+    token: AuthToken,
+    clients: std::sync::Arc<crate::client_tokens::ClientTokens>,
+}
+
+impl Authenticator {
+    pub fn new(
+        token: AuthToken,
+        clients: std::sync::Arc<crate::client_tokens::ClientTokens>,
+    ) -> Self {
+        Self { token, clients }
+    }
+
+    pub fn token(&self) -> &AuthToken {
+        &self.token
+    }
+
+    pub fn clients(&self) -> &crate::client_tokens::ClientTokens {
+        &self.clients
+    }
+}
+
 /// The token file of a running daemon, removed when the daemon stops.
 pub(crate) struct AuthTokenFile {
     path: PathBuf,

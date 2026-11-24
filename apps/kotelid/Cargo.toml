@@ -20,6 +20,7 @@ tracing-subscriber.workspace = true
 anyhow.workspace = true
 tempfile.workspace = true
 getrandom.workspace = true
+blake3 = "1.4"
 
 [dev-dependencies]
 # WHY: the daemon is tested against the real client, but never depends on it

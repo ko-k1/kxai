@@ -292,6 +292,38 @@ impl AgentGateway for DaemonGateway {
 }
 
 #[async_trait]
+impl super::ClientTokenGateway for DaemonGateway {
+    async fn issue_client_token(
+        &mut self,
+        params: koteli_protocol::ClientTokenIssueParams,
+    ) -> CliResult<koteli_protocol::ClientTokenIssueResult> {
+        self.client
+            .issue_client_token(params)
+            .await
+            .map_err(map_request_error)
+    }
+
+    async fn list_client_tokens(&mut self) -> CliResult<Vec<koteli_protocol::ClientTokenSummary>> {
+        self.client
+            .list_client_tokens()
+            .await
+            .map(|listed| listed.tokens)
+            .map_err(map_request_error)
+    }
+
+    async fn revoke_client_token(
+        &mut self,
+        label: &str,
+    ) -> CliResult<koteli_protocol::ClientTokenSummary> {
+        self.client
+            .revoke_client_token(label)
+            .await
+            .map(|result| result.revoked)
+            .map_err(map_request_error)
+    }
+}
+
+#[async_trait]
 impl StatusGateway for DaemonGateway {
     async fn status(&mut self) -> CliResult<DaemonStatusResult> {
         self.client.daemon_status().await.map_err(map_request_error)

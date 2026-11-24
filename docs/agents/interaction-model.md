@@ -94,7 +94,7 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 
 | Method | Params | Returns |
 |--------|--------|---------|
-| `authenticate` | `token`; first request on every connection | `authenticated` |
+| `authenticate` | `token` (the per-start token or a client token); first request on every connection | `authenticated`; `permission_denied` and the connection closed otherwise, saying so when a client token expired |
 | `list_tasks` | — | `Vec<TaskSummary>` |
 | `get_task` | `task_id` | `TaskSummary` |
 | `cancel_task` | `task_id` | `cancelled` |
@@ -124,6 +124,9 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `chat_agent.undo` | conversation, the turn's session ID | `reverted` paths, `delegated_kept`, `conversation_trimmed_to` (the stored conversation was cut to that many messages, absent when the daemon does not know where the turn began); `Conflict` while a turn runs, when a later turn must be undone first, or when a file changed since |
 | `workspace.open` / `workspace.call` / `workspace.commit` / `workspace.rollback` | workspace ops | receipts |
 | `daemon_status` | — | scheduler + event bus stats |
+| `client_token.issue` | `label` (1 to 64 of `A-Z a-z 0-9 . _ -`), `expires_in_secs?` (default 30 days, at most 365) | the whole `token`, shown once, and its `summary`; `Conflict` when the label is taken; per-start token only ([client tokens](#client-tokens)) |
+| `client_token.list` | — | `tokens`: each one's `id`, `label`, `created_at_unix_ms`, `expires_at_unix_ms`, `last_used_at_unix_ms?`, soonest to expire first; never a secret; per-start token only |
+| `client_token.revoke` | `label` | the `revoked` summary; its connections close; `NotFound` for an unknown label; per-start token only |
 | `subscribe` | `filter`, optional next `cursor` | `subscription_id`, `start_cursor` |
 | `unsubscribe` | `subscription_id` | — |
 
@@ -188,6 +191,9 @@ System:
   koteli-cli audit [--task <task-id>] [--denied]
                                        # recorded security decisions, oldest first, then exits
   koteli-cli dashboard                 # login link for the web dashboard
+  koteli-cli pair --name <name> [--expires <n>s|m|h|d]
+                                       # a client token for another machine, printed once
+  koteli-cli clients [list] | koteli-cli clients revoke <name>
   koteli-cli config show | koteli-cli config validate | koteli-cli metrics
 
 Output:
@@ -594,6 +600,24 @@ ends when the daemon restarts; run `koteli-cli dashboard` again.
 TCP clients send `authenticate { token }` as the first request on every
 connection; `koteli-client` does this itself, reading the token from
 `~/.koteli/auth/<tcp-port>.token`.
+
+#### Client tokens
+
+A TCP connection may authenticate with a client token instead
+([ADR-0016](../adr/0016-remote-daemon-clients.md)): a named secret
+`kt1_<id>_<secret>` that `koteli-cli pair --name <name>` issues for 30 days
+by default (`--expires`, at most 365 days) and prints once. Every daemon of
+the user reads the same `~/.koteli/auth/clients.json`, which keeps only a
+`blake3` hash of each secret, so a token opens each of them and survives
+restarts. `koteli-cli clients` lists the tokens and when each was last
+used; `koteli-cli clients revoke <name>` refuses it from then on and closes
+its connections on that daemon at once, and on the user's other daemons
+within 2 s, as an expiring token's are. A turn such a connection started
+keeps running. A client-token connection cannot call `client_token.*`, and
+its messages and answers are labelled with the token's name instead of
+`client-<n>`. HTTP takes only the per-start token. No client can use a
+client token yet: naming a remote daemon with its token comes next
+([remote sessions](../core/security-model.md#remote-sessions-design)).
 
 | Method | Route | Description |
 |--------|-------|-------------|

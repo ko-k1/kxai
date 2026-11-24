@@ -51,6 +51,20 @@ pub trait AgentGateway: Send {
     ) -> CliResult<AgentSteeredResult>;
 }
 
+/// Client tokens (ADR-0016), managed with the per-start token.
+#[async_trait]
+pub trait ClientTokenGateway: Send {
+    async fn issue_client_token(
+        &mut self,
+        params: koteli_protocol::ClientTokenIssueParams,
+    ) -> CliResult<koteli_protocol::ClientTokenIssueResult>;
+    async fn list_client_tokens(&mut self) -> CliResult<Vec<koteli_protocol::ClientTokenSummary>>;
+    async fn revoke_client_token(
+        &mut self,
+        label: &str,
+    ) -> CliResult<koteli_protocol::ClientTokenSummary>;
+}
+
 #[async_trait]
 pub trait StatusGateway: Send {
     async fn status(&mut self) -> CliResult<DaemonStatusResult>;

@@ -14,6 +14,8 @@ Commands:
   trace         Show trace for a task
   log           Show log for a task
   audit         List recorded security decisions (the audit trail)
+  pair          Issue a client token another machine connects to this daemon with
+  clients       List or revoke client tokens
   metrics       Show metrics
   config        Manage configuration
   help          Print this message or the help of the given subcommand(s)

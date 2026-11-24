@@ -1,4 +1,5 @@
 mod chat;
+mod client_token;
 mod conversation;
 mod dispatch;
 mod response;
@@ -11,8 +12,8 @@ use std::time::Duration;
 use koteli_application::daemon::DaemonApplication;
 use koteli_protocol::frame as transport;
 use koteli_protocol::{
-    AuthenticateParams, AuthenticateResult, ProtocolErrorCode, RequestEnvelope, ResponseEnvelope,
-    RpcMethod,
+    AuthenticateParams, AuthenticateResult, CLIENT_TOKEN_PREFIX, ProtocolErrorCode,
+    RequestEnvelope, ResponseEnvelope, RpcMethod,
 };
 use tokio::io::BufReader;
 use tokio::net::TcpStream;
@@ -21,7 +22,8 @@ use tracing::{info, warn};
 
 use self::response::{method_not_found_response, send_response, unsupported_version_response};
 use self::subscription::SubscriptionSet;
-use crate::auth::AuthToken;
+use crate::auth::Authenticator;
+use crate::client_tokens::{ClientIdentity, ClientTokenCheck, now_unix_ms};
 use crate::waiting::WaitingSlot;
 
 pub(crate) type SharedWriter = Arc<Mutex<tokio::net::tcp::OwnedWriteHalf>>;
@@ -54,22 +56,31 @@ fn next_client_label() -> String {
 /// partly received frame of up to `MAX_FRAME_BYTES`) open indefinitely.
 const AUTHENTICATION_DEADLINE: Duration = Duration::from_secs(10);
 
+/// How often a client-token connection re-checks that its token still exists
+/// and has not expired.
+///
+/// WHY a period: a revoke through another of the user's daemons reaches this
+/// one only through the shared file; a revoke here wakes connections at once.
+const REVALIDATE_EVERY: Duration = Duration::from_secs(2);
+
 /// Serve one TCP client until it disconnects or daemon shutdown is requested.
 ///
-/// The first request must authenticate with `token`, within
-/// [`AUTHENTICATION_DEADLINE`]; see [`authenticate`]. Until it does, the
-/// connection holds `waiting`, and is closed if a newer connection evicts it.
+/// The first request must authenticate with the per-start token or a client
+/// token, within [`AUTHENTICATION_DEADLINE`]; see [`authenticate`]. Until it
+/// does, the connection holds `waiting`, and is closed if a newer connection
+/// evicts it. A client-token connection closes when its token is revoked or
+/// expires.
 pub async fn handle_connection(
     stream: TcpStream,
     state: Arc<DaemonApplication>,
-    token: AuthToken,
+    authenticator: Authenticator,
     shutdown: watch::Receiver<bool>,
     waiting: WaitingSlot,
 ) {
     serve_connection(
         stream,
         state,
-        token,
+        authenticator,
         shutdown,
         AUTHENTICATION_DEADLINE,
         waiting,
@@ -77,23 +88,34 @@ pub async fn handle_connection(
     .await;
 }
 
+/// What a connection authenticated with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Credential {
+    /// The per-start token, read from the daemon user's token file.
+    Daemon,
+    /// A client token (ADR-0016).
+    Client(ClientIdentity),
+}
+
 async fn serve_connection(
     stream: TcpStream,
     state: Arc<DaemonApplication>,
-    token: AuthToken,
+    authenticator: Authenticator,
     mut shutdown: watch::Receiver<bool>,
     authentication_deadline: Duration,
     mut waiting: WaitingSlot,
 ) {
-    let mut authenticated = false;
+    let mut credential: Option<Credential> = None;
     let authenticate_by = tokio::time::Instant::now() + authentication_deadline;
     let (reader, writer) = stream.into_split();
     let writer = Arc::new(Mutex::new(writer));
     let mut reader = BufReader::new(reader);
     let mut subscriptions = SubscriptionSet::new();
-    let client = next_client_label();
+    let mut client = next_client_label();
+    let mut revocations = authenticator.clients().revocations();
 
     loop {
+        let authenticated = credential.is_some();
         // WHY: level-based `requested()` covers prior request + dropped
         // sender, so the borrow/changed pair collapses to one branch.
         subscriptions.reap_finished().await;
@@ -109,6 +131,10 @@ async fn serve_connection(
             // Logged once a minute by the waiting set, not per connection: a
             // flood would otherwise flood the log.
             () = waiting.evicted(), if !authenticated => break,
+            () = access_lost(credential.as_ref(), &authenticator, &mut revocations) => {
+                info!(client = %client, "closing connection: its client token was revoked or expired");
+                break;
+            }
             frame = transport::recv_frame(&mut reader) => frame,
         };
 
@@ -147,10 +173,16 @@ async fn serve_connection(
             continue;
         }
 
-        if !authenticated {
-            match authenticate(&request, &token) {
-                Authentication::Accepted(response) => {
-                    authenticated = true;
+        let Some(current) = credential.clone() else {
+            match authenticate(&request, &authenticator) {
+                Authentication::Accepted(response, accepted) => {
+                    // WHY the token's name: chat events name the client that
+                    // sent a message or answered a prompt (ADR-0016 Decision 5).
+                    if let Credential::Client(identity) = &accepted {
+                        info!(client = %identity.label, "client authenticated with a client token");
+                        client = identity.label.clone();
+                    }
+                    credential = Some(accepted);
                     waiting.release();
                     if send_response(&writer, &response).await.is_err() {
                         break;
@@ -165,68 +197,111 @@ async fn serve_connection(
                     break;
                 }
             }
-        }
+        };
 
-        match request.method.parse::<RpcMethod>() {
-            Ok(RpcMethod::Subscribe) => {
-                let (response, prepared) =
-                    match subscriptions.prepare(&request, state.events()).await {
-                        Ok(prepared) => prepared,
-                        Err(response) => {
-                            if send_response(&writer, &response).await.is_err() {
-                                break;
-                            }
-                            continue;
-                        }
-                    };
-                if send_response(&writer, &response).await.is_err() {
-                    break;
-                }
-                subscriptions.activate(prepared, writer.clone());
+        // WHY race the request: a chat stream or attach can run for a whole
+        // turn, and a revoked token must not keep following it.
+        let keep_serving = tokio::select! {
+            keep = serve_request(
+                &request,
+                &state,
+                &mut subscriptions,
+                &writer,
+                &client,
+                &current,
+                &authenticator,
+            ) => keep,
+            () = access_lost(Some(&current), &authenticator, &mut revocations) => {
+                info!(client = %client, "closing connection: its client token was revoked or expired");
+                false
             }
-            Ok(RpcMethod::Unsubscribe) => {
-                let response = subscriptions.unsubscribe(&request).await;
-                if send_response(&writer, &response).await.is_err() {
-                    break;
-                }
-            }
-            Ok(RpcMethod::ChatCompletionStream) => {
-                let response = chat::complete_stream(&request, state.chat(), &writer).await;
-                if send_response(&writer, &response).await.is_err() {
-                    break;
-                }
-            }
-            Ok(RpcMethod::ChatSessionAttach) => {
-                let response = chat::attach_session(&request, state.chat(), &writer).await;
-                if send_response(&writer, &response).await.is_err() {
-                    break;
-                }
-            }
-            Ok(_) => {
-                let response = dispatch::dispatch(&request, &state, &client).await;
-                if send_response(&writer, &response).await.is_err() {
-                    break;
-                }
-            }
-            Err(_) => {
-                let response = method_not_found_response(&request);
-                if send_response(&writer, &response).await.is_err() {
-                    break;
-                }
-            }
+        };
+        if !keep_serving {
+            break;
         }
     }
 
     subscriptions.shutdown().await;
 }
 
+/// Answer one authenticated request; `false` when the connection must close.
+async fn serve_request(
+    request: &RequestEnvelope,
+    state: &DaemonApplication,
+    subscriptions: &mut SubscriptionSet,
+    writer: &SharedWriter,
+    client: &str,
+    credential: &Credential,
+    authenticator: &Authenticator,
+) -> bool {
+    let response = match request.method.parse::<RpcMethod>() {
+        Ok(RpcMethod::Subscribe) => {
+            let (response, prepared) = match subscriptions.prepare(request, state.events()).await {
+                Ok(prepared) => prepared,
+                Err(response) => return send_response(writer, &response).await.is_ok(),
+            };
+            if send_response(writer, &response).await.is_err() {
+                return false;
+            }
+            subscriptions.activate(prepared, writer.clone());
+            return true;
+        }
+        Ok(RpcMethod::Unsubscribe) => subscriptions.unsubscribe(request).await,
+        Ok(RpcMethod::ChatCompletionStream) => {
+            chat::complete_stream(request, state.chat(), writer).await
+        }
+        Ok(RpcMethod::ChatSessionAttach) => {
+            chat::attach_session(request, state.chat(), writer).await
+        }
+        Ok(
+            method @ (RpcMethod::ClientTokenIssue
+            | RpcMethod::ClientTokenList
+            | RpcMethod::ClientTokenRevoke),
+        ) => client_token::respond(method, request, credential, authenticator.clients()),
+        Ok(_) => dispatch::dispatch(request, state, client).await,
+        Err(_) => method_not_found_response(request),
+    };
+    send_response(writer, &response).await.is_ok()
+}
+
+/// Completes when a client-token connection's token was revoked or expired;
+/// never for the per-start token or before authentication.
+async fn access_lost(
+    credential: Option<&Credential>,
+    authenticator: &Authenticator,
+    revocations: &mut watch::Receiver<u64>,
+) {
+    let Some(Credential::Client(identity)) = credential else {
+        return std::future::pending().await;
+    };
+    loop {
+        tokio::select! {
+            () = tokio::time::sleep(REVALIDATE_EVERY) => {}
+            changed = revocations.changed() => {
+                // WHY pending: the store outlives every connection, so a
+                // closed channel only means no revoke can come through it;
+                // the periodic check still runs.
+                if changed.is_err() {
+                    tokio::time::sleep(REVALIDATE_EVERY).await;
+                }
+            }
+        }
+        if !authenticator
+            .clients()
+            .still_valid(&identity.id, now_unix_ms())
+        {
+            return;
+        }
+    }
+}
+
 /// Check a connection's first request: it must be `authenticate` carrying
-/// the daemon's token.
+/// the daemon's per-start token or a client token.
 ///
 /// WHY: the daemon runs model-written code for its callers, and loopback
 /// admits every local user and process; the token file is readable by the
-/// daemon's user only.
-fn authenticate(request: &RequestEnvelope, token: &AuthToken) -> Authentication {
+/// daemon's user only, and a client token was handed out by that user.
+fn authenticate(request: &RequestEnvelope, authenticator: &Authenticator) -> Authentication {
     let denied = |message: &str| {
         Authentication::Refused(ResponseEnvelope::coded_err(
             request.id,
@@ -243,22 +318,37 @@ fn authenticate(request: &RequestEnvelope, token: &AuthToken) -> Authentication 
     let Ok(params) = serde_json::from_value::<AuthenticateParams>(request.params.clone()) else {
         return denied("invalid `authenticate` parameters");
     };
-    if !token.matches(&params.token) {
+    let credential = if authenticator.token().matches(&params.token) {
+        Credential::Daemon
+    } else if params.token.starts_with(CLIENT_TOKEN_PREFIX) {
+        match authenticator
+            .clients()
+            .authenticate(&params.token, now_unix_ms())
+        {
+            ClientTokenCheck::Accepted(identity) => Credential::Client(identity),
+            ClientTokenCheck::Expired => {
+                return denied(
+                    "client token expired: pair again with `koteli-cli pair` on the daemon's machine",
+                );
+            }
+            ClientTokenCheck::Refused => return denied("invalid daemon token"),
+        }
+    } else {
         return denied("invalid daemon token");
-    }
+    };
     let result = AuthenticateResult {
         authenticated: true,
     };
-    Authentication::Accepted(ResponseEnvelope::ok(
-        request.id,
-        serde_json::to_value(result).unwrap_or_default(),
-    ))
+    Authentication::Accepted(
+        ResponseEnvelope::ok(request.id, serde_json::to_value(result).unwrap_or_default()),
+        credential,
+    )
 }
 
 /// The answer to a connection's first request.
 enum Authentication {
-    /// Serve the connection.
-    Accepted(ResponseEnvelope),
+    /// Serve the connection as `Credential`.
+    Accepted(ResponseEnvelope, Credential),
     /// Answer once, then close the connection.
     Refused(ResponseEnvelope),
 }
@@ -299,7 +389,7 @@ mod tests {
                 tokio::spawn(handle_connection(
                     stream,
                     application.clone(),
-                    test_support::token(),
+                    test_support::authenticator(),
                     shutdown_rx.clone(),
                     set.admit(),
                 ));
@@ -361,7 +451,7 @@ mod tests {
                 tokio::spawn(serve_connection(
                     stream,
                     application.clone(),
-                    test_support::token(),
+                    test_support::authenticator(),
                     shutdown_rx.clone(),
                     Duration::from_millis(200),
                     slot(),
@@ -439,7 +529,7 @@ mod tests {
                     handle_connection(
                         stream,
                         application.clone(),
-                        test_support::token(),
+                        test_support::authenticator(),
                         shutdown_rx.clone(),
                         slot(),
                     )
@@ -519,6 +609,224 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_client_token_connects_cannot_manage_tokens_and_closes_when_revoked() {
+        let (_project_root, runtime, application) = test_support::daemon().await;
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("auth").join("clients.json");
+        let authenticator =
+            test_support::authenticator_with(crate::client_tokens::ClientTokens::new(Some(path)));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let server = tokio::spawn({
+            let application = application.clone();
+            let authenticator = authenticator.clone();
+            async move {
+                let mut connections = tokio::task::JoinSet::new();
+                while let Ok((stream, _)) = listener.accept().await {
+                    connections.spawn(handle_connection(
+                        stream,
+                        application.clone(),
+                        authenticator.clone(),
+                        shutdown_rx.clone(),
+                        slot(),
+                    ));
+                }
+            }
+        });
+        async fn call(
+            client: &mut TcpStream,
+            method: RpcMethod,
+            params: serde_json::Value,
+        ) -> Option<ResponseEnvelope> {
+            let request = RequestEnvelope::new(7, method.to_string(), params);
+            frame::send_frame(client, &request).await.ok()?;
+            match frame::recv_frame(client).await {
+                Ok(Some(value)) => Some(serde_json::from_value(value).unwrap()),
+                _ => None,
+            }
+        }
+        let authenticate = |token: String| serde_json::json!({ "token": token });
+
+        // The per-start token issues a token.
+        let mut admin = TcpStream::connect(address).await.unwrap();
+        test_support::authenticate(&mut admin).await;
+        let issued = call(
+            &mut admin,
+            RpcMethod::ClientTokenIssue,
+            serde_json::json!({ "label": "laptop" }),
+        )
+        .await
+        .unwrap();
+        assert!(issued.error.is_none(), "{:?}", issued.error);
+        let issued: koteli_protocol::ClientTokenIssueResult =
+            serde_json::from_value(issued.result.unwrap()).unwrap();
+
+        // The client token authenticates and is served.
+        let mut remote = TcpStream::connect(address).await.unwrap();
+        let accepted = call(
+            &mut remote,
+            RpcMethod::Authenticate,
+            authenticate(issued.token.clone()),
+        )
+        .await
+        .unwrap();
+        assert!(accepted.error.is_none(), "{:?}", accepted.error);
+        let status = call(
+            &mut remote,
+            RpcMethod::DaemonStatus,
+            serde_json::Value::Null,
+        )
+        .await
+        .unwrap();
+        assert!(status.error.is_none(), "{:?}", status.error);
+
+        // It cannot issue, list, or revoke tokens.
+        for (method, params) in [
+            (
+                RpcMethod::ClientTokenIssue,
+                serde_json::json!({ "label": "longer" }),
+            ),
+            (RpcMethod::ClientTokenList, serde_json::Value::Null),
+            (
+                RpcMethod::ClientTokenRevoke,
+                serde_json::json!({ "label": "laptop" }),
+            ),
+        ] {
+            let refused = call(&mut remote, method, params).await.unwrap();
+            assert_eq!(
+                refused.error_code,
+                Some(ProtocolErrorCode::PermissionDenied),
+                "{method}"
+            );
+        }
+
+        // The listing shows when it was used, never the secret.
+        let listed = call(
+            &mut admin,
+            RpcMethod::ClientTokenList,
+            serde_json::Value::Null,
+        )
+        .await
+        .unwrap();
+        let listed_text = listed.result.as_ref().unwrap().to_string();
+        assert!(
+            listed_text.contains("last_used_at_unix_ms"),
+            "{listed_text}"
+        );
+        assert!(!listed_text.contains(issued.token.rsplit('_').next().unwrap()));
+
+        // Revoking closes the open connection at once, and the token is refused.
+        let revoked = call(
+            &mut admin,
+            RpcMethod::ClientTokenRevoke,
+            serde_json::json!({ "label": "laptop" }),
+        )
+        .await
+        .unwrap();
+        assert!(revoked.error.is_none(), "{:?}", revoked.error);
+        let next = tokio::time::timeout(Duration::from_secs(1), frame::recv_frame(&mut remote));
+        assert!(
+            matches!(next.await, Ok(Ok(None) | Err(_))),
+            "a revoked token's connection stays open"
+        );
+        let mut again = TcpStream::connect(address).await.unwrap();
+        let refused = call(
+            &mut again,
+            RpcMethod::Authenticate,
+            authenticate(issued.token),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            refused.error_code,
+            Some(ProtocolErrorCode::PermissionDenied)
+        );
+        // The per-start connection is untouched.
+        let status = call(&mut admin, RpcMethod::DaemonStatus, serde_json::Value::Null)
+            .await
+            .unwrap();
+        assert!(status.error.is_none(), "{:?}", status.error);
+
+        shutdown_tx.send(true).unwrap();
+        server.abort();
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_expired_client_token_is_refused_and_its_connection_closes() {
+        let (_project_root, runtime, application) = test_support::daemon().await;
+        let home = tempfile::tempdir().unwrap();
+        let clients =
+            crate::client_tokens::ClientTokens::new(Some(home.path().join("clients.json")));
+        let issued = clients
+            .issue(
+                "short",
+                Some(Duration::from_secs(1)),
+                crate::client_tokens::now_unix_ms(),
+            )
+            .unwrap();
+        let authenticator = test_support::authenticator_with(clients);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let server = tokio::spawn({
+            let application = application.clone();
+            async move {
+                let mut connections = tokio::task::JoinSet::new();
+                while let Ok((stream, _)) = listener.accept().await {
+                    connections.spawn(handle_connection(
+                        stream,
+                        application.clone(),
+                        authenticator.clone(),
+                        shutdown_rx.clone(),
+                        slot(),
+                    ));
+                }
+            }
+        });
+        let authenticate = RequestEnvelope::new(
+            0,
+            RpcMethod::Authenticate.to_string(),
+            serde_json::json!({ "token": issued.token }),
+        );
+
+        let mut client = TcpStream::connect(address).await.unwrap();
+        frame::send_frame(&mut client, &authenticate).await.unwrap();
+        let accepted: ResponseEnvelope =
+            serde_json::from_value(frame::recv_frame(&mut client).await.unwrap().unwrap()).unwrap();
+        assert!(accepted.error.is_none(), "{:?}", accepted.error);
+        // Within one revalidation period after the expiry, it closes.
+        let next = tokio::time::timeout(
+            Duration::from_secs(1) + REVALIDATE_EVERY * 2,
+            frame::recv_frame(&mut client),
+        );
+        assert!(matches!(next.await, Ok(Ok(None) | Err(_))));
+
+        let mut late = TcpStream::connect(address).await.unwrap();
+        frame::send_frame(&mut late, &authenticate).await.unwrap();
+        let refused: ResponseEnvelope =
+            serde_json::from_value(frame::recv_frame(&mut late).await.unwrap().unwrap()).unwrap();
+        assert_eq!(
+            refused.error_code,
+            Some(ProtocolErrorCode::PermissionDenied)
+        );
+        assert!(
+            refused
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("expired"),
+            "{:?}",
+            refused.error
+        );
+
+        shutdown_tx.send(true).unwrap();
+        server.abort();
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn subscription_ack_precedes_cursor_bearing_events() {
         let (_project_root, runtime, application) = test_support::daemon().await;
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -531,7 +839,7 @@ mod tests {
                 handle_connection(
                     stream,
                     application,
-                    test_support::token(),
+                    test_support::authenticator(),
                     shutdown_rx,
                     slot(),
                 )
@@ -595,7 +903,7 @@ mod tests {
                     connections.push(tokio::spawn(handle_connection(
                         stream,
                         application.clone(),
-                        test_support::token(),
+                        test_support::authenticator(),
                         shutdown_rx.clone(),
                         slot(),
                     )));
