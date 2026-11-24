@@ -28,6 +28,11 @@ None.
 
 ### I-051 Runtime robustness
 
+#### T-234: `koteli-cli task approve` — answer a waiting merge from any terminal
+- **Status**: ✅ done | **Priority**: medium | **Area**: protocol, kotelid, client, CLI, application (approvals)
+- **Desc**: asked for by the user 2026-11-25 ("task approve, next") after S3b. New RPC `approve_task` (`task_id`, `deny?`) → `task_id`, `approved`; `koteli-cli task approve <id> [--deny]`. It answers a gate parked by S3b; a task with no conversation now parks too (without a notice) instead of being refused, answerable only this way; 30-minute limit as before. The conversation notice names the command.
+- **Acceptance passed** (2026-11-25): live with a scratch `kotelid`: a high-risk task (`src/auth/token.rs`) killed mid-attempt resumed at start and parked its gate; `koteli-cli task approve` on an unknown task printed `error: task … is not waiting for a merge approval`, exit 2; on the parked task printed `Approved the merge of task …`, exit 0, the log showed `unverified merge approved … by=the human using koteli-cli task approve`, the task `Merged`, the file changed; a second approve exited 2. Unit tests, each seen failing first: answering a parked gate with and without a conversation (and once only), the CLI's text, JSON, and exit 2. UNVERIFIED live: a task with no conversation (every daemon task comes from a chat; unit-tested).
+
 #### T-233: I-051 S3b — a gate no turn waits on is asked in its conversation
 - **Status**: ✅ done | **Priority**: medium | **Area**: application (approvals, chat turns), CLI
 - **Desc**: the [plan](../.agents/plans/2026-11-25-i051-s3b-parked-gates.md): a merge gate with no registered turn parks per conversation (or is decided by policy in `automate`), the conversation gets a notice, and the next turn there asks it before its model runs; 30-minute limit; a task with no conversation is refused as before. Corrected the S2 docs, which said such a gate waits for a `task approve` command that does not exist.

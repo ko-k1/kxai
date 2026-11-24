@@ -306,6 +306,13 @@ impl TaskGateway for DaemonGateway {
             })
             .map_err(map_request_error)
     }
+
+    async fn approve_task(&mut self, task_id: &TaskId, deny: bool) -> CliResult<bool> {
+        self.client
+            .approve_task(task_id, deny)
+            .await
+            .map_err(map_request_error)
+    }
 }
 
 #[async_trait]

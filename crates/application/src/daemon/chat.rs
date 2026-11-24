@@ -372,6 +372,27 @@ impl ChatService {
         notices::NoticeBoard::new(self.conversations.clone(), self.events.clone())
     }
 
+    /// Answer the merge approval `task` waits on from outside any chat
+    /// (`koteli-cli task approve`, ADR-0017): allow it, or refuse it when
+    /// `deny`.
+    pub fn answer_task_approval(
+        &self,
+        task: koteli_shared::id::TaskId,
+        deny: bool,
+    ) -> Result<bool, super::DaemonApplicationError> {
+        let answered = self
+            .coding_tasks
+            .as_ref()
+            .is_some_and(|pipeline| pipeline.approvals().answer(task, !deny));
+        if answered {
+            Ok(!deny)
+        } else {
+            Err(super::DaemonApplicationError::NotFound(format!(
+                "task {task} is not waiting for a merge approval"
+            )))
+        }
+    }
+
     /// Add a task notice to conversation `session` and tell its clients,
     /// once it is stored (ADR-0017 Decision 2).
     pub(crate) async fn post_task_notice(&self, session: &str, text: String) {

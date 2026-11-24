@@ -50,8 +50,9 @@ pub struct ChatApprovals {
     unattended: Unattended,
     /// Where a gate no turn can ask is announced; set once by the daemon.
     notices: Arc<OnceLock<NoticeBoard>>,
-    /// Gates no turn could ask, by conversation, asked by its next turn
-    /// (ADR-0017 Decision 3).
+    /// Gates no turn could ask, by conversation (`""` for a task with
+    /// none), asked by its next turn (ADR-0017 Decision 3) or answered by
+    /// `koteli-cli task approve`.
     parked: Arc<Mutex<HashMap<String, Vec<ParkedGate>>>>,
     /// How long a parked gate waits for that turn before it refuses.
     park_limit: Duration,
@@ -63,8 +64,8 @@ struct ParkedGate {
     /// The confirmation id and question the turn asks.
     id: String,
     details: String,
-    /// Where the answer goes: `Some(allowed)`.
-    reply: tokio::sync::oneshot::Sender<bool>,
+    /// Where the answer goes: whether it allows the merge, and who gave it.
+    reply: tokio::sync::oneshot::Sender<(bool, String)>,
 }
 
 /// How long a parked gate waits for a turn in its conversation.
@@ -164,10 +165,36 @@ impl ChatApprovals {
                 Some(allowed) => {
                     // WHY ignored: the gate stopped waiting (its limit
                     // passed) between the question and the answer.
-                    let _ = gate.reply.send(allowed);
+                    let _ = gate
+                        .reply
+                        .send((allowed, format!("the human in chat session {session}")));
                 }
                 None => self.park(session, gate),
             }
+        }
+    }
+
+    /// Answer the gate `task` waits on from outside any chat
+    /// (`koteli-cli task approve`): `false` when no gate of that task waits.
+    pub(crate) fn answer(&self, task: TaskId, allowed: bool) -> bool {
+        let gate = {
+            let mut parked = self
+                .parked
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            parked.values_mut().find_map(|gates| {
+                let index = gates.iter().position(|gate| gate.task == task)?;
+                Some(gates.remove(index))
+            })
+        };
+        match gate {
+            Some(gate) => {
+                info!(task = %task, allowed, "a parked merge approval was answered with koteli-cli task approve");
+                gate.reply
+                    .send((allowed, "the human using koteli-cli task approve".into()))
+                    .is_ok()
+            }
+            None => false,
         }
     }
 
@@ -180,18 +207,20 @@ impl ChatApprovals {
             .push(gate);
     }
 
-    /// Ask the human of `session` at their next turn there, telling them so
-    /// in the conversation now; `None` when no notice board is installed.
-    async fn ask_at_next_turn(
+    /// Park the gate of `task` until the next turn in `session` asks it or
+    /// `koteli-cli task approve` answers it, telling the conversation so;
+    /// `None` when no notice board is installed (outside the daemon).
+    async fn park_until_answered(
         &self,
         task: &Task,
-        session: &str,
+        session: Option<&str>,
         details: String,
-    ) -> Option<Option<bool>> {
+    ) -> Option<Option<(bool, String)>> {
         let board = self.notices.get()?;
+        let key = session.unwrap_or_default();
         let (reply, answer) = tokio::sync::oneshot::channel();
         self.park(
-            session,
+            key,
             ParkedGate {
                 task: task.id,
                 id: format!("{GATE_CONFIRMATION}-{}", task.id),
@@ -199,24 +228,33 @@ impl ChatApprovals {
                 reply,
             },
         );
-        board
-            .post(
-                session,
-                format!(
-                    "Task {} waits for your approval to merge its change. Send any message in this \
-                     conversation to be asked; it waits up to {} minutes, then the change is refused.",
-                    task.id,
-                    self.park_limit.as_secs() / 60
-                ),
-            )
-            .await;
-        info!(task = %task.id, conversation = %session, "parked a merge approval for the conversation's next turn");
+        let minutes = self.park_limit.as_secs() / 60;
+        match session {
+            Some(session) => {
+                board
+                    .post(
+                        session,
+                        format!(
+                            "Task {id} waits for your approval to merge its change. Send any message \
+                             in this conversation to be asked, or run `koteli-cli task approve {id}` \
+                             (`--deny` refuses); it waits up to {minutes} minutes, then the change \
+                             is refused.",
+                            id = task.id,
+                        ),
+                    )
+                    .await;
+                info!(task = %task.id, conversation = %session, "parked a merge approval for the conversation's next turn");
+            }
+            None => {
+                tracing::warn!(task = %task.id, minutes, "a merge waits for `koteli-cli task approve`");
+            }
+        }
         let answered = tokio::time::timeout(self.park_limit, answer).await;
         // WHY on every path: a gate that stopped waiting must not be asked.
         self.parked
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(session.to_owned())
+            .entry(key.to_owned())
             .or_default()
             .retain(|gate| gate.task != task.id);
         Some(answered.ok().and_then(Result::ok))
@@ -342,7 +380,8 @@ impl ChatApprovals {
 impl ChatApprovals {
     /// Decide a gate no turn is waiting on (a task resumed at start): by
     /// policy in an `automate` conversation, else at the conversation's next
-    /// turn (ADR-0017 Decision 3); with no conversation, refused as before.
+    /// turn (ADR-0017 Decision 3) or by `koteli-cli task approve`, which
+    /// alone answers a task with no conversation.
     async fn ask_without_turn(
         &self,
         task: &Task,
@@ -353,10 +392,10 @@ impl ChatApprovals {
         let no_approver = || GateDecision::Refused {
             reason: NO_APPROVER.into(),
         };
-        let Some(session) = task.session.clone() else {
-            return (no_approver(), DecidedBy::Policy, None);
-        };
-        if self.unattended.automates(&session) {
+        let session = task.session.clone();
+        if let Some(session) = session.clone()
+            && self.unattended.automates(&session)
+        {
             let decision = match self.unattended.settings().automate_merge {
                 AutomateMerge::Merge => GateDecision::Approved {
                     by: AUTOMATION_APPROVER.into(),
@@ -371,13 +410,16 @@ impl ChatApprovals {
             return (decision, DecidedBy::Policy, Some(session));
         }
         let details = question(task, verification, checks, need);
-        let Some(answer) = self.ask_at_next_turn(task, &session, details).await else {
+        let Some(answer) = self
+            .park_until_answered(task, session.as_deref(), details)
+            .await
+        else {
             return (no_approver(), DecidedBy::Policy, None);
         };
-        let human = Approver::human(format!("the human in chat session {session}"));
+        let minutes = self.park_limit.as_secs() / 60;
         let (decision, by) = match answer {
-            Some(true) => (GateDecision::Approved { by: human.name }, DecidedBy::Human),
-            Some(false) => (
+            Some((true, by)) => (GateDecision::Approved { by }, DecidedBy::Human),
+            Some((false, _)) => (
                 GateDecision::Refused {
                     reason: "the human declined".into(),
                 },
@@ -385,15 +427,20 @@ impl ChatApprovals {
             ),
             None => (
                 GateDecision::Refused {
-                    reason: format!(
-                        "no turn in the conversation answered within {} minutes",
-                        self.park_limit.as_secs() / 60
-                    ),
+                    reason: match session {
+                        Some(_) => format!(
+                            "no turn in the conversation answered, and no one ran \
+                             `koteli-cli task approve`, within {minutes} minutes"
+                        ),
+                        None => {
+                            format!("no one ran `koteli-cli task approve` within {minutes} minutes")
+                        }
+                    },
                 },
                 DecidedBy::Unanswered,
             ),
         };
-        (decision, by, Some(session))
+        (decision, by, session)
     }
 }
 
@@ -989,6 +1036,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn task_approve_answers_a_parked_gate_with_or_without_a_conversation() {
+        let (_dir, approvals, store, conversation) = parking(Duration::from_secs(30));
+        assert!(!approvals.answer(TaskId::new(), true), "nothing waits");
+
+        let lone = high_risk();
+        let answering = async {
+            until_parked(&approvals, "").await;
+            assert!(approvals.answer(lone.id, true));
+        };
+        let verification = partial();
+        let (approved, ()) = tokio::join!(
+            approvals.decide(&lone, &verification, &[], &RISKY),
+            answering
+        );
+        assert_eq!(
+            approved,
+            GateDecision::Approved {
+                by: "the human using koteli-cli task approve".into()
+            }
+        );
+        assert!(!approvals.answer(lone.id, true), "answered once");
+
+        let mut owned = high_risk();
+        owned.session = Some(conversation.clone());
+        let denying = async {
+            until_parked(&approvals, &conversation).await;
+            assert!(approvals.answer(owned.id, false));
+        };
+        let (denied, ()) = tokio::join!(
+            approvals.decide(&owned, &verification, &[], &RISKY),
+            denying
+        );
+        assert_eq!(
+            denied,
+            GateDecision::Refused {
+                reason: "the human declined".into()
+            }
+        );
+        let told = notices(&store, &conversation);
+        assert!(
+            told[0].contains(&format!("koteli-cli task approve {}", owned.id)),
+            "{told:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn a_parked_gate_refuses_when_denied_or_when_no_turn_comes_in_time() {
         let (_dir, approvals, _store, conversation) = parking(Duration::from_secs(30));
         let mut task = high_risk();
@@ -1018,7 +1111,9 @@ mod tests {
         assert_eq!(
             unanswered,
             GateDecision::Refused {
-                reason: "no turn in the conversation answered within 0 minutes".into()
+                reason: "no turn in the conversation answered, and no one ran \
+                         `koteli-cli task approve`, within 0 minutes"
+                    .into()
             }
         );
         assert!(

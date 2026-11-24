@@ -15,6 +15,9 @@ pub enum RpcMethod {
     CancelTask,
     /// Retry a terminal task.
     RetryTask,
+    /// Answer the merge approval a task waits on from outside any chat
+    /// (ADR-0017).
+    ApproveTask,
     /// List active agents.
     ListAgents,
     /// Stop an active agent.
@@ -96,6 +99,7 @@ impl RpcMethod {
             Self::GetTask => "get_task",
             Self::CancelTask => "cancel_task",
             Self::RetryTask => "retry_task",
+            Self::ApproveTask => "approve_task",
             Self::ListAgents => "list_agents",
             Self::KillAgent => "kill_agent",
             Self::AgentSteer => "agent.steer",
@@ -171,6 +175,7 @@ impl FromStr for RpcMethod {
             "get_task" => Ok(Self::GetTask),
             "cancel_task" => Ok(Self::CancelTask),
             "retry_task" => Ok(Self::RetryTask),
+            "approve_task" => Ok(Self::ApproveTask),
             "list_agents" => Ok(Self::ListAgents),
             "kill_agent" => Ok(Self::KillAgent),
             "agent.steer" => Ok(Self::AgentSteer),
@@ -222,6 +227,7 @@ mod tests {
             RpcMethod::GetTask,
             RpcMethod::CancelTask,
             RpcMethod::RetryTask,
+            RpcMethod::ApproveTask,
             RpcMethod::ListAgents,
             RpcMethod::KillAgent,
             RpcMethod::AgentSteer,

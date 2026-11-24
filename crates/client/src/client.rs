@@ -5,19 +5,19 @@ use std::time::Duration;
 
 use koteli_protocol::{
     AgentIdParams, AgentKilledResult, AgentProfileEntry, AgentSteerParams, AgentSteeredResult,
-    AuthenticateParams, AuthenticateResult, ChatAgentConfirmParams, ChatAgentConfirmResult,
-    ChatAgentInputParams, ChatAgentInputResult, ChatAgentStartParams, ChatAgentUndoParams,
-    ChatAgentUndoResult, ChatCompletionDelta, ChatCompletionParams, ChatCompletionResult,
-    ChatConfirmationAction, ChatSessionAttachParams, ChatSessionCancelParams,
+    ApproveTaskParams, AuthenticateParams, AuthenticateResult, ChatAgentConfirmParams,
+    ChatAgentConfirmResult, ChatAgentInputParams, ChatAgentInputResult, ChatAgentStartParams,
+    ChatAgentUndoParams, ChatAgentUndoResult, ChatCompletionDelta, ChatCompletionParams,
+    ChatCompletionResult, ChatConfirmationAction, ChatSessionAttachParams, ChatSessionCancelParams,
     ChatSessionCancelledResult, ChatSessionDeltaFrame, ChatSessionIdParams,
     ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult,
     ChatStreamDelta, ClientToken, ConversationCompactParams, ConversationCompactResult,
     ConversationGetParams, ConversationGetResult, ConversationListResult, ConversationSendParams,
     DaemonEndpoint, DaemonStatusResult, GraphNodeDetail, GraphNodeParams, GraphSnapshotResult,
     ProtocolErrorCode, RequestEnvelope, RetryTaskParams, RpcMethod, SubscribeFilter,
-    SubscribeParams, SubscribeResult, TaskCancelledResult, TaskIdParams, TaskRetriedResult,
-    TaskSummary, WorkspaceCallParams, WorkspaceCallResult, WorkspaceClosedResult,
-    WorkspaceIdParams, WorkspaceOpenParams, WorkspaceOpenResult,
+    SubscribeParams, SubscribeResult, TaskApprovedResult, TaskCancelledResult, TaskIdParams,
+    TaskRetriedResult, TaskSummary, WorkspaceCallParams, WorkspaceCallResult,
+    WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams, WorkspaceOpenResult,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::AgentSteer;
@@ -227,6 +227,26 @@ impl DaemonClient {
             .into()
         })?;
         Ok((new_task_id, resume))
+    }
+
+    /// Answer the merge approval `task_id` waits on from outside any chat:
+    /// allow it, or refuse it when `deny`. Whether it was allowed; a task
+    /// not waiting for one is a daemon `NotFound` error.
+    pub async fn approve_task(
+        &mut self,
+        task_id: &TaskId,
+        deny: bool,
+    ) -> Result<bool, ClientError> {
+        let result: TaskApprovedResult = self
+            .call(
+                RpcMethod::ApproveTask,
+                ApproveTaskParams {
+                    task_id: task_id.to_string(),
+                    deny,
+                },
+            )
+            .await?;
+        Ok(result.approved)
     }
 
     pub async fn workspace_open(

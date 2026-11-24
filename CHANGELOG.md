@@ -16,6 +16,10 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **`koteli-cli task approve <id> [--deny]`**: answers the merge approval a task waits on with no
+  chat turn to ask it (a task resumed after a restart), from any terminal; a task with no
+  conversation can now be approved this way instead of being refused at once. New RPC method
+  `approve_task`; an older daemon answers it as an unsupported method.
 - **A resumed task asks for its merge approval in its conversation**: a task that reaches the
   merge gate with no chat turn waiting on it (resumed after a restart) no longer has its change
   refused at once; the conversation gets a notice, and the next message sent there, from any

@@ -2,9 +2,9 @@
 
 use koteli_application::daemon::{DaemonApplication, DaemonApplicationError, parse_task_id};
 use koteli_protocol::{
-    AgentIdParams, AgentKilledResult, AgentSteerParams, AuthenticateResult, GraphNodeParams,
-    RequestEnvelope, ResponseEnvelope, RetryTaskParams, RpcMethod, TaskCancelledResult,
-    TaskIdParams, TaskRetriedResult,
+    AgentIdParams, AgentKilledResult, AgentSteerParams, ApproveTaskParams, AuthenticateResult,
+    GraphNodeParams, RequestEnvelope, ResponseEnvelope, RetryTaskParams, RpcMethod,
+    TaskApprovedResult, TaskCancelledResult, TaskIdParams, TaskRetriedResult,
 };
 use koteli_shared::id::{AgentId, TaskId};
 
@@ -44,6 +44,7 @@ pub(super) async fn dispatch(
         Ok(RpcMethod::GetTask) => get_task(request, state).await,
         Ok(RpcMethod::CancelTask) => cancel_task(request, state).await,
         Ok(RpcMethod::RetryTask) => retry_task(request, state).await,
+        Ok(RpcMethod::ApproveTask) => approve_task(request, state),
         Ok(RpcMethod::ListAgents) => list_agents(request, state).await,
         Ok(RpcMethod::KillAgent) => kill_agent(request, state).await,
         Ok(RpcMethod::AgentSteer) => steer_agent(request, state).await,
@@ -146,6 +147,27 @@ async fn retry_task(request: &RequestEnvelope, state: &DaemonApplication) -> Res
                 retried: task_id.to_string(),
                 new_task_id: retried.task_id.to_string(),
                 resume: retried.resume,
+            },
+        ),
+        Err(error) => service_error_response(request.id, error),
+    }
+}
+
+fn approve_task(request: &RequestEnvelope, state: &DaemonApplication) -> ResponseEnvelope {
+    let params: ApproveTaskParams = match parse_params_or_reply(request) {
+        Ok(params) => params,
+        Err(reply) => return *reply,
+    };
+    let task_id = match parse_task_id(&params.task_id) {
+        Ok(task_id) => task_id,
+        Err(error) => return service_error_response(request.id, error),
+    };
+    match state.chat().answer_task_approval(task_id, params.deny) {
+        Ok(approved) => serialized_response(
+            request.id,
+            TaskApprovedResult {
+                task_id: task_id.to_string(),
+                approved,
             },
         ),
         Err(error) => service_error_response(request.id, error),
