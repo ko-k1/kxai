@@ -35,6 +35,10 @@
   `--profile` still works.
 
 ### Added
+- **One default agent for every client**: `default_agent` in `~/.koteli/koteli.toml` (default
+  `build`) names the agent profile a new conversation starts with in the TUI, the GUI, and
+  `koteli-cli ask` without `--agent`; the daemon reports it in `daemon_status`. Before, the TUI
+  started on `ask`, `ask` on `build`, and the GUI on the daemon's own provider.
 - **The GUI works without a mouse**: `Alt+Up`/`Alt+Down` open the previous or next conversation,
   `Ctrl+G` opens the agent graph, `Ctrl+R` refreshes, and `Alt+1` to `Alt+4` answer a waiting
   prompt (each button shows its key).

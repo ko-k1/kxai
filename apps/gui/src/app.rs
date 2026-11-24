@@ -830,6 +830,9 @@ impl App {
                 error!("GUI agent profile refresh failed: {error}");
                 error.to_string()
             });
+            // WHY not fatal: without it new conversations keep the daemon's
+            // own provider, as before.
+            let default_agent = gateway.default_agent().await.ok().flatten();
 
             let endpoint = gateway.endpoint().clone();
             let (event_tx, mut event_rx) = mpsc::channel(EVENT_FORWARD_CAPACITY);
@@ -857,6 +860,7 @@ impl App {
                     },
                     cx,
                 );
+                this.dispatch(Action::DefaultAgentLoaded(default_agent), cx);
                 true
             });
             if !matches!(connected, Ok(true)) {

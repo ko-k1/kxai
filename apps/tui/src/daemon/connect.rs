@@ -98,6 +98,7 @@ impl DaemonHandle {
                 project_root: status.project_root,
                 agent_profiles,
                 llm_model: status.llm_model,
+                default_agent: status.default_agent,
                 provider_status: status.provider_status,
                 provider_statuses: status.provider_statuses,
                 context_window: status.context_window,
@@ -120,6 +121,7 @@ impl DaemonHandle {
             project_root: None,
             agent_profiles: HashMap::new(),
             llm_model: None,
+            default_agent: None,
             provider_status: None,
             provider_statuses: HashMap::new(),
             context_window: None,
@@ -171,6 +173,14 @@ impl DaemonHandle {
         );
         handle.auto_compact = auto_compact;
         handle.auto_compact_threshold = auto_compact_threshold;
+        handle
+    }
+
+    /// A disconnected handle reporting `default_agent`, as a connection would.
+    #[cfg(test)]
+    pub(crate) fn with_test_default_agent(default_agent: &str) -> Self {
+        let mut handle = Self::disconnected();
+        handle.default_agent = Some(default_agent.to_owned());
         handle
     }
 

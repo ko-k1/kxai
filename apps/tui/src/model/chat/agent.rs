@@ -55,6 +55,14 @@ impl AgentType {
             .find(|agent| agent.name() == name)
     }
 
+    /// The agent whose daemon profile is `profile`, if this build has one.
+    pub fn from_profile(profile: &str) -> Option<AgentType> {
+        Self::list()
+            .iter()
+            .copied()
+            .find(|agent| agent.profile_name() == profile)
+    }
+
     pub fn next_in_rotation(self) -> AgentType {
         let agents = Self::list();
         let idx = agents.iter().position(|agent| *agent == self).unwrap_or(0);

@@ -601,6 +601,7 @@ pub async fn bootstrap_daemon_runtime(
             context_window: config.context_window,
             auto_compact: config.auto_compact,
             auto_compact_threshold: config.auto_compact_threshold,
+            default_agent: config.default_agent.clone(),
         },
         chat,
     );

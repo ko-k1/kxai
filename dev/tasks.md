@@ -26,7 +26,12 @@ None.
 
 ## Completed
 
-### I-049 GUI on screen
+### I-049 GUI on screen (closed 2026-11-24)
+
+#### T-226: I-049 S5 — one `default_agent` every client starts with
+- **Status**: ✅ done | **Priority**: medium | **Area**: application (config, status), protocol, cli, tui, gui, docs
+- **Desc**: checklist item G2. A `default_agent` key in the user's `koteli.toml` (default `build`, empty refused) that the daemon reports in `daemon_status` (`default_agent`, optional and additive); `koteli-cli ask` uses it when `--agent` is absent (`ask_profile`), the TUI starts blank tabs on the agent whose profile it names (`AgentType::from_profile`, a custom profile leaves the TUI's own), and the GUI starts new conversations with it unless `/agent` chose (`DefaultAgentLoaded`).
+- **Acceptance passed** (2026-11-24): config, `ask_profile`, TUI, and GUI tests, the TUI and GUI ones seen failing against a break. Live with `default_agent = "planner"`: `koteli-cli --output json status` reported `planner`; `koteli-cli ask "hi"` ran on `profile "planner"` (its error named it); the TUI's `/status` showed `Agent: Plan`; the GUI's composer read `Agent: planner` (guarded capture).
 
 #### T-225: I-049 S4 — every GUI view reachable from the keyboard
 - **Status**: ✅ done | **Priority**: medium | **Area**: gui, docs

@@ -38,6 +38,7 @@ impl App {
         }
         self.task.list.graph.set_tasks(&self.task.list.tasks);
         self.rebind_session_store_to_daemon();
+        self.adopt_default_agent();
         self.refresh_chat_runtime();
         self.connection.connected = true;
         self.connection.status_message = status_message;
@@ -46,6 +47,28 @@ impl App {
         } else {
             Mode::TaskList
         };
+    }
+
+    /// Start blank tabs on the daemon's `default_agent` (I-049 G2): a tab
+    /// with no messages has made no choice yet. A profile this build has no
+    /// agent for leaves the tab as it is.
+    fn adopt_default_agent(&mut self) {
+        let Some(agent) = self
+            .connection
+            .daemon
+            .default_agent()
+            .and_then(crate::model::chat::AgentType::from_profile)
+        else {
+            return;
+        };
+        let Some(workspace) = self.chat.workspace.as_mut() else {
+            return;
+        };
+        for tab in workspace.tabs_mut() {
+            if tab.chat.messages.is_empty() && !tab.chat.agent_busy {
+                tab.chat.current_agent = agent;
+            }
+        }
     }
 
     pub fn retry_connect_default(&mut self) {
@@ -197,6 +220,38 @@ mod tests {
         // No override on this tab, so these are the daemon's defaults.
         assert!(!chat.effective_auto_compact());
         assert_eq!(chat.effective_auto_compact_threshold(), 60);
+    }
+
+    /// A blank tab starts on the daemon's `default_agent`; a tab with a
+    /// conversation keeps its agent, and a profile with no TUI agent changes
+    /// nothing (I-049 G2).
+    #[tokio::test]
+    async fn connecting_starts_blank_tabs_on_the_daemons_default_agent() {
+        use crate::model::chat::AgentType;
+        let mut app = App::new_disconnected();
+        assert_ne!(app.chat_model().unwrap().current_agent, AgentType::Build);
+
+        app.apply_daemon_connection(DaemonHandle::with_test_default_agent("build"), Vec::new());
+        assert_eq!(app.chat_model().unwrap().current_agent, AgentType::Build);
+
+        let chat = app.chat_model_mut().unwrap();
+        chat.current_agent = AgentType::Plan;
+        chat.messages
+            .push(koteli_core::tool::ChatMessage::user("already talking"));
+        app.apply_daemon_connection(DaemonHandle::with_test_default_agent("build"), Vec::new());
+        assert_eq!(
+            app.chat_model().unwrap().current_agent,
+            AgentType::Plan,
+            "kept"
+        );
+
+        app.chat_model_mut().unwrap().messages.clear();
+        app.apply_daemon_connection(DaemonHandle::with_test_default_agent("custom"), Vec::new());
+        assert_eq!(
+            app.chat_model().unwrap().current_agent,
+            AgentType::Plan,
+            "no such agent"
+        );
     }
 
     #[tokio::test]

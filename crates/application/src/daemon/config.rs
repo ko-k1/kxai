@@ -97,6 +97,10 @@ pub struct TelemetryFileConfig {
     pub otlp_endpoint: Option<String>,
 }
 
+/// The agent profile clients start a new conversation with when
+/// `default_agent` is not set.
+pub const DEFAULT_AGENT: &str = "build";
+
 /// `[remote]`: the opt-in TLS listener for clients on other machines
 /// (ADR-0016 Decision 4). Like every daemon setting it is read from
 /// `~/.koteli/koteli.toml` only, so a repository can never open its user's
@@ -172,6 +176,9 @@ pub struct DaemonFileConfig {
     pub context_window: Option<u64>,
     pub auto_compact: Option<bool>,
     pub auto_compact_threshold: Option<u8>,
+    /// The agent profile clients start a new conversation with; `build` when
+    /// absent (I-049 S5).
+    pub default_agent: Option<String>,
     pub repository_mode: Option<RepositoryMode>,
     pub repo_path: Option<PathBuf>,
     pub http_port: Option<u16>,
@@ -217,6 +224,7 @@ impl fmt::Debug for DaemonFileConfig {
             .field("context_window", &self.context_window)
             .field("auto_compact", &self.auto_compact)
             .field("auto_compact_threshold", &self.auto_compact_threshold)
+            .field("default_agent", &self.default_agent)
             .field("repository_mode", &self.repository_mode)
             .field("repo_path", &self.repo_path)
             .field("http_port", &self.http_port)
@@ -289,6 +297,8 @@ pub struct ResolvedDaemonConfig {
     pub context_window: Option<u64>,
     pub auto_compact: bool,
     pub auto_compact_threshold: u8,
+    /// The agent profile clients start a new conversation with.
+    pub default_agent: String,
     pub http_port: u16,
     pub sandbox: Option<RepositoryStoreConfig>,
     pub agent_sandbox: Option<AgentSandboxConfig>,
@@ -363,6 +373,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("context_window", &self.context_window)
             .field("auto_compact", &self.auto_compact)
             .field("auto_compact_threshold", &self.auto_compact_threshold)
+            .field("default_agent", &self.default_agent)
             .field("http_port", &self.http_port)
             .field("sandbox", &self.sandbox)
             .field("agent_sandbox", &self.agent_sandbox)
@@ -546,6 +557,17 @@ pub fn resolve_daemon_config(
             "context_window must be greater than zero".into(),
         ));
     }
+    // WHY one setting: the TUI, the GUI, and `koteli-cli ask` each started on
+    // a different agent, so one first message did different things (I-049 G2).
+    let default_agent = match file.default_agent.as_deref().map(str::trim) {
+        None => DEFAULT_AGENT.to_owned(),
+        Some("") => {
+            return Err(DaemonConfigError::Invalid(
+                "default_agent must name an agent profile".into(),
+            ));
+        }
+        Some(name) => name.to_owned(),
+    };
     let auto_compact_threshold = file
         .auto_compact_threshold
         .unwrap_or(DEFAULT_AUTO_COMPACT_THRESHOLD);
@@ -644,6 +666,7 @@ pub fn resolve_daemon_config(
         context_window,
         auto_compact: file.auto_compact.unwrap_or(true),
         auto_compact_threshold,
+        default_agent,
         http_port,
         sandbox: file.sandbox,
         agent_sandbox: file.agent_sandbox,
@@ -974,6 +997,23 @@ mod tests {
         assert!(
             toml::from_str::<DaemonFileConfig>("[image]\nprovider = \"mock\"\nsize = 1").is_err()
         );
+    }
+
+    #[test]
+    fn default_agent_is_build_unless_the_user_names_one() {
+        let resolve_with = |section: &str| {
+            let file: DaemonFileConfig = toml::from_str(section).unwrap();
+            resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
+        };
+        assert_eq!(resolve_with("").unwrap().default_agent, "build");
+        assert_eq!(
+            resolve_with("default_agent = \"planner\"")
+                .unwrap()
+                .default_agent,
+            "planner"
+        );
+        let refused = resolve_with("default_agent = \"  \"").unwrap_err();
+        assert!(refused.to_string().contains("default_agent"), "{refused}");
     }
 
     #[test]
