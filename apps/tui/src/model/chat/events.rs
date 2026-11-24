@@ -1112,23 +1112,15 @@ fn prompt_resolved_notice(
     answer: Option<&ConfirmationAction>,
     by: Option<&str>,
 ) -> String {
-    let Some(answer) = answer else {
-        return format!("The {name} prompt expired unanswered; the call was denied.");
-    };
-    let decided = match answer {
+    let decision = answer.map(|answer| match answer {
         ConfirmationAction::AllowOnce
         | ConfirmationAction::AllowSession
-        | ConfirmationAction::AllowDir => "allowed",
-        ConfirmationAction::AskAgent(_) => "answered with a message",
-        ConfirmationAction::Deny => "denied",
-    };
-    match by {
-        Some(koteli_protocol::BY_AUTOMATION) => {
-            format!("Unattended automation {decided} {name}.")
-        }
-        Some(client) => format!("`{client}` {decided} {name}."),
-        None => format!("Another client {decided} {name}."),
-    }
+        | ConfirmationAction::AllowDir => koteli_protocol::PromptDecision::Allowed,
+        ConfirmationAction::AskAgent(_) => koteli_protocol::PromptDecision::Answered,
+        ConfirmationAction::Deny => koteli_protocol::PromptDecision::Denied,
+    });
+    // WHY the shared sentence: every client words a settled prompt alike.
+    koteli_protocol::prompt_settled_text(name, decision, by)
 }
 
 #[cfg(test)]
@@ -2125,19 +2117,19 @@ mod tests {
         /// How a prompt was settled: the answer, who gave it, what is told.
         type Case<'a> = (fn() -> Option<ConfirmationAction>, Option<&'a str>, &'a str);
         let cases: [Case; 5] = [
-            (allow, Some("client-4"), "`client-4` allowed write_file."),
-            (deny, Some("client-4"), "`client-4` denied write_file."),
+            (allow, Some("client-4"), "write_file allowed by client-4"),
+            (deny, Some("client-4"), "write_file denied by client-4"),
             // A client token's name (ADR-0016 Decision 5).
-            (allow, Some("laptop"), "`laptop` allowed write_file."),
+            (allow, Some("laptop"), "write_file allowed by laptop"),
             (
                 allow,
                 Some(koteli_protocol::BY_AUTOMATION),
-                "Unattended automation allowed write_file.",
+                "write_file allowed by automation",
             ),
             (
                 none,
                 None,
-                "The write_file prompt expired unanswered; the call was denied.",
+                "the write_file prompt expired unanswered; the call was denied",
             ),
         ];
         for (answer, by, told) in cases {

@@ -208,7 +208,7 @@ fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
     } else if app.is_user_connecting() {
         "Connecting"
     } else {
-        "Looking for daemon"
+        "Not connected"
     };
     let status_message = app.connection.status_message.trim();
     let mut status_spans = vec![

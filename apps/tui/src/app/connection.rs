@@ -57,6 +57,13 @@ impl App {
     /// `None` discovers a local daemon.
     pub fn use_remote(&mut self, name: Option<String>) {
         self.connection.remote = name.filter(|name| !name.is_empty());
+        if !self.connection.connected {
+            self.connection.status_message = format!(
+                "{} — {}",
+                koteli_protocol::NOT_CONNECTED,
+                koteli_protocol::daemon_advice(self.connection.remote.as_deref())
+            );
+        }
     }
 
     /// The remote `--daemon` named, or discovery from the working directory.
@@ -131,7 +138,10 @@ impl App {
         match result {
             Ok((daemon, tasks)) => self.apply_daemon_connection(daemon, tasks),
             Err(error) => {
-                self.connection.status_message = format!("Daemon connection failed: {error}")
+                self.connection.status_message = koteli_protocol::daemon_not_reachable(
+                    self.connection.remote.as_deref(),
+                    &error.to_string(),
+                )
             }
         }
     }
@@ -284,7 +294,7 @@ mod tests {
         assert!(
             app.connection
                 .status_message
-                .starts_with("Daemon connection failed:")
+                .starts_with("daemon not reachable:")
         );
     }
 

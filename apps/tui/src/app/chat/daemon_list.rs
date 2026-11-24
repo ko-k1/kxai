@@ -65,7 +65,7 @@ impl App {
             return false;
         }
         let Some(endpoint) = self.connection.chat_daemon_endpoint.current() else {
-            self.notify_focused_chat("Cannot open it: the daemon is not connected.");
+            self.notify_focused_chat("Cannot open it: not connected to the daemon.");
             return true;
         };
         let (tx, rx) = tokio::sync::oneshot::channel();

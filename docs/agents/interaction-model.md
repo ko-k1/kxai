@@ -244,6 +244,20 @@ Output:
   koteli-cli --output json <non-interactive-command>
 ```
 
+With `--output json`, `task list`, `task status`, `task cost`, `task stats`,
+`agent`, and `status` print one JSON document (a list as one array), while
+`conversation list`, `audit`, `clients`, and `remote list` print one object
+per line (NDJSON), which a script can read as the list grows; `pair` and
+`remote add`/`remove` print one object. Every client words the same events
+alike: a prompt settled elsewhere reads `<tool> allowed|answered|denied by
+<client or automation>` (or `the <tool> prompt expired unanswered; the call
+was denied`), and a daemon that cannot be reached reads ``daemon not
+reachable: <why>; start `kotelid` and retry``, or, for a
+[remote daemon](#remote-daemons), ``remote daemon `<name>` not reachable:
+<why>; check that remote daemon `<name>` runs and that its tunnel, if any,
+is open``; while disconnected the TUI and GUI say `Not connected to the
+daemon`.
+
 `koteli-cli ask` runs one chat turn in the daemon, in a new conversation
 (stderr's first line is `conversation <id>`, and that id is the `session` of
 every task the turn delegates), and exits when the turn ends; a turn that delegates ends after
@@ -520,7 +534,7 @@ failures and backpressure.
   refused for a turn run in process, which never outlives the TUI. The TUI
   attaches asking for `prompt_resolved`: a prompt it shows that another
   client, automation, or the expiry settles closes at once, saying who and
-  how (`` `laptop` allowed write_file. ``, with the connection's label, a
+  how (`write_file allowed by laptop`, with the connection's label, a
   client token's name for a [remote daemon's](#remote-daemons) client); it
   follows a turn another client sends on the same conversation, asking for
   `user_message` too and saying who sent it (``Message from `laptop` ``), and
@@ -594,7 +608,7 @@ the discovered daemon, or to the [remote daemon](#remote-daemons)
   attaches asking for `user_message` and `prompt_resolved`: a turn another
   client starts on an open conversation (announced by `ChatTurnStarted` on the
   event stream) is followed, its prompt shown as `client-3 · …`, and an
-  approval card someone else settles closes as `Allowed once by client-3`.
+  approval card someone else settles closes as `write_file allowed by client-3`.
   It asks for typed prompts too: a card offers the answers the prompt lists,
   and while one that accepts text is open (a worker's question), what the
   composer sends answers it.

@@ -3,6 +3,15 @@
 ## [Unreleased]
 
 ### Changed
+- **The same event reads the same in every client**: a prompt settled elsewhere now reads
+  `write_file allowed by laptop` (or `denied`, `answered`, `by automation`, or `the write_file prompt
+  expired unanswered; the call was denied`) in `koteli-cli`, the TUI, and the GUI alike. A daemon that
+  cannot be reached reads ``daemon not reachable: <why>; start `kotelid` and retry`` (``remote daemon
+  `<name>` not reachable: …; check that remote daemon `<name>` runs and that its tunnel, if any, is
+  open`` with `--daemon`), and the TUI and GUI say `Not connected to the daemon` while disconnected.
+  The TUI's disconnected screen names a remote daemon and stops advising `kotelid` for it. The
+  interaction model now says which `--output json` lists print one array and which one object per
+  line.
 - **One name for a conversation in every client**: the TUI and GUI now say "conversation" where
   they said "session" or "thread" (the picker, `/new`, `/rename`, `/status`, the graph, the
   per-conversation allow button), as `koteli-cli` already did. The TUI's picker is

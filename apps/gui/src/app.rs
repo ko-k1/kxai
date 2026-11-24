@@ -676,15 +676,25 @@ impl App {
         let generation = self.connection_generation;
         let (cancel_tx, cancel_rx) = watch::channel(());
         self.connection_cancel = Some(cancel_tx);
+        let remote = match &target {
+            ConnectionTarget::Remote(name) => Some(name.clone()),
+            _ => None,
+        };
 
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let gateway = match ClientDaemonGateway::connect(&target).await {
                 Ok(gateway) => gateway,
                 Err(error) => {
                     error!("GUI daemon connect failed: {error}");
+                    // WHY the shared sentence: it names the remote and says
+                    // what to check, as `koteli-cli` and the TUI do.
+                    let message = koteli_protocol::daemon_not_reachable(
+                        remote.as_deref(),
+                        &error.to_string(),
+                    );
                     let _ = this.update(cx, |this, cx| {
                         if this.connection_generation == generation {
-                            this.dispatch(Action::ConnectionFailed(error.to_string()), cx);
+                            this.dispatch(Action::ConnectionFailed(message), cx);
                         }
                     });
                     return;

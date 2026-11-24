@@ -91,6 +91,32 @@ mod tests {
 
     use super::*;
 
+    /// A remote daemon is not started here: the screen names it and says what
+    /// to check, never to start `kotelid` (I-048 S3).
+    #[tokio::test]
+    async fn disconnected_screen_for_a_remote_names_it_and_its_advice() {
+        let mut app = App::new_disconnected();
+        app.use_remote(Some("home".into()));
+        app.mode = Mode::TaskList;
+        let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let mut text = String::new();
+        for y in 0..24 {
+            for x in 0..120 {
+                text.push_str(buffer[(x, y)].symbol());
+            }
+        }
+
+        assert!(text.contains("Not connected to the daemon"), "{text}");
+        assert!(text.contains("can't reach remote daemon `home`"), "{text}");
+        assert!(
+            text.contains("Check that remote daemon `home` runs"),
+            "{text}"
+        );
+        assert!(!text.contains("$ kotelid"), "{text}");
+    }
+
     #[tokio::test]
     async fn disconnected_screen_explains_reconnect_and_only_shows_valid_actions() {
         let mut app = App::new_disconnected();
@@ -111,7 +137,7 @@ mod tests {
         };
 
         let text = rendered(&terminal);
-        assert!(text.contains("Looking for daemon"));
+        assert!(text.contains("Not connected to the daemon"));
         assert!(text.contains("reconnect is automatic"));
         assert!(text.contains("connection options"));
         assert!(!text.contains("Reconnecting"));
@@ -128,6 +154,6 @@ mod tests {
             .unwrap();
         let text = rendered(&terminal);
         assert!(text.contains("Connecting…"));
-        assert!(!text.contains("Looking for daemon…"));
+        assert!(!text.contains("Not connected to the daemon"));
     }
 }

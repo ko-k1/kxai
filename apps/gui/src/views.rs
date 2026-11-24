@@ -304,7 +304,7 @@ impl App {
                                         (true, Some(endpoint)) => format!("Connected · {endpoint}"),
                                         (true, None) => "Connected".into(),
                                         _ if self.model.is_connecting() => "Connecting…".into(),
-                                        _ => "Disconnected · click to retry".into(),
+                                        _ => "Not connected · click to retry".into(),
                                     }),
                             ),
                     ),
@@ -663,7 +663,7 @@ impl App {
         let suggestion_count = suggestions.len();
         let hidden_rows = suggestion_count > SLASH_VISIBLE_ROWS;
         let hint = if !self.model.is_connected() {
-            "Daemon disconnected; reconnect to send".to_string()
+            "Not connected to the daemon; reconnect to send".to_string()
         } else if busy {
             "Esc stops the turn".to_string()
         } else if !suggestions.is_empty() {
