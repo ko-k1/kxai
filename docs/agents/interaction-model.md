@@ -658,7 +658,11 @@ or the remote's advice), never as an error banner.
   `Shift+Enter` adds a line, `Tab` moves between form fields (or completes the
   highlighted slash command), and clipboard and selection keys use the platform
   modifier. `Ctrl+N` opens a new conversation, `Ctrl+T` the background tasks, `Ctrl+L`
-  the composer.
+  the composer (from another view, back in the conversation open last). A
+  sidebar row shows `awaiting you` while its prompt waits, otherwise when the
+  daemon last changed it (`MM-DD HH:MM`, UTC); the background tasks list shows
+  each task's description, conversation, kind, verification, and creation
+  time (`11-24 07:59 UTC`).
 - **Slash commands.** A single-line composer entry starting with `/` runs a
   command instead of a prompt: `/help`, `/agent [name]`, `/new`, `/tasks`,
   `/graph`, `/retry`, `/stop`, and `/unattended [wait|automate]`, which shows

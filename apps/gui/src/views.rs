@@ -138,6 +138,28 @@ impl App {
                         })
                         .child(thread.title.clone()),
                 )
+                // WHY text, not only the dot's colour: a colour alone says
+                // nothing to some readers, and the TUI and CLI say it in words
+                // (I-049 G8); otherwise the time tells same-titled rows apart
+                // (G9).
+                .child(match &thread.awaiting {
+                    Some(_) => div()
+                        .flex_shrink_0()
+                        .text_size(px(11.))
+                        .text_color(theme::ACCENT_ORANGE)
+                        .child("awaiting you"),
+                    None => div()
+                        .flex_shrink_0()
+                        .text_size(px(11.))
+                        .text_color(theme::TEXT_MUTED)
+                        .child(
+                            thread
+                                .updated_at
+                                .as_deref()
+                                .and_then(koteli_gui::model::short_time)
+                                .unwrap_or_default(),
+                        ),
+                })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.navigate_to(Nav::Chat(Some(id.clone())), window, cx);
                 }))
@@ -1456,7 +1478,7 @@ fn render_task_row(task: &TaskSummary, depth: usize, cx: &mut Context<App>) -> S
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(16.))
+        .gap(px(12.))
         .pl(px(20. + 20. * depth as f32))
         .pr(px(20.))
         .py(px(10.))
@@ -1464,36 +1486,49 @@ fn render_task_row(task: &TaskSummary, depth: usize, cx: &mut Context<App>) -> S
         .border_color(theme::BORDER_SUBTLE)
         .cursor_pointer()
         .hover(|style| style.bg(theme::BG_HOVER))
-        .child(state_badge(&task.state))
-        .child(div().flex_1().min_w(px(0.)).truncate().child(description))
+        .child(div().flex_shrink_0().child(state_badge(&task.state)))
+        // WHY a floor: the fixed columns used to leave the description a few
+        // characters at a normal window width (I-049 G3).
+        .child(div().flex_1().min_w(px(140.)).truncate().child(description))
         .child(
             div()
-                .w(px(80.))
+                .w(px(70.))
+                .flex_shrink_0()
                 .text_size(px(12.))
                 .text_color(theme::TEXT_MUTED)
                 .child(task.session_label()),
         )
         .child(
             div()
-                .w(px(90.))
+                .w(px(76.))
+                .flex_shrink_0()
+                .truncate()
                 .text_size(px(12.))
                 .text_color(theme::TEXT_SECONDARY)
                 .child(task.kind.clone()),
         )
         .child(
             div()
-                .w(px(90.))
+                .w(px(76.))
+                .flex_shrink_0()
+                .truncate()
                 .text_size(px(12.))
                 .text_color(theme::TEXT_SECONDARY)
                 .child(task.verification_label().to_owned()),
         )
+        // WHY short and labelled: the raw RFC 3339 value ran off the row
+        // (I-049 G4); the daemon writes UTC.
         .child(
             div()
-                .w(px(160.))
+                .w(px(108.))
+                .flex_shrink_0()
                 .text_size(px(12.))
                 .text_color(theme::TEXT_MUTED)
-                .truncate()
-                .child(task.created_at.clone()),
+                .child(
+                    koteli_gui::model::short_time(&task.created_at)
+                        .map(|time| format!("{time} UTC"))
+                        .unwrap_or_else(|| task.created_at.clone()),
+                ),
         )
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             if let Ok(id) = task_id.parse::<TaskId>() {

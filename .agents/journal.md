@@ -537,3 +537,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-24 | task | chore: propose I-049 GUI on-screen verification | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-24 | task | I-049 S1: GUI walked on screen (14 flows, 11 defects), user picked all; Hyprland 0.57 Lua send_shortcut by pid | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-24 | task | I-049 S2: GUI list live, disconnect as state, remotes named, seen on screen; captured user's terminal by mistake, deleted, guard added | used: plan-change, rules/clients, rules/docs, verify-change | helped: - | misled: - | changed: -
+- 2026-11-24 | task | I-049 S3: tasks table, short times, Ctrl+L returns, awaiting text and row times; Ctrl+L first failed on screen (sent prompt path), fixed | used: plan-change, rules/clients, rules/docs, verify-change | helped: - | misled: - | changed: -

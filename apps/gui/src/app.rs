@@ -431,7 +431,8 @@ impl App {
         cx: &mut Context<Self>,
     ) {
         if !matches!(self.model.nav, Nav::Chat(_)) {
-            self.navigate_to(Nav::Chat(None), window, cx);
+            let target = self.model.composer_target();
+            self.navigate_to(target, window, cx);
         } else {
             self.composer.focus_handle(cx).focus(window);
         }

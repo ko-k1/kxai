@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Changed
+- **GUI rows and tasks read at a glance**: a waiting conversation now says `awaiting you`
+  beside its dot, other rows show when the daemon last changed them, the background tasks table
+  keeps the description readable and shows times as `11-24 07:59 UTC` instead of a raw timestamp,
+  and `Ctrl+L` from the tasks or graph returns to the conversation open last instead of a new one.
 - **The GUI's conversation list stays current**: it reloads when a turn starts, waits, or ends on
   a conversation the window is not following, so one another client starts appears at the top
   (newest first) and a waiting mark clears when its prompt is answered elsewhere. A lost or failed
