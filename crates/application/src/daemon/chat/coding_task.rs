@@ -531,7 +531,9 @@ impl CodingTaskPipeline {
     ) -> Settled {
         let mut owners = HashSet::new();
         let mut last = None;
-        let deadline = Instant::now() + self.limits.deadline;
+        let mut deadline = Instant::now() + self.limits.deadline;
+        // When the task was last seen suspended for an unavailable provider.
+        let mut suspended_since: Option<Instant> = None;
         let mut poll = tokio::time::interval(self.limits.poll);
         poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
@@ -547,6 +549,25 @@ impl CodingTaskPipeline {
                 Ok(reading) => {
                     owners.extend(reading.agents.iter().copied());
                     follower.learn(&reading);
+                    // WHY: the runtime retries a suspended task on its own
+                    // (ADR-0017 Decision 4); the time it waits for the
+                    // provider must not run this wait out and cancel it.
+                    let now = Instant::now();
+                    if reading.state == TaskState::Suspended {
+                        match suspended_since.replace(now) {
+                            Some(seen) => deadline += now - seen,
+                            None => {
+                                progress
+                                    .publish_now(
+                                        task_id,
+                                        "suspended: the model provider is unavailable; the task tries again every minute for up to 30 minutes".to_owned(),
+                                    )
+                                    .await;
+                            }
+                        }
+                    } else {
+                        suspended_since = None;
+                    }
                     if reading.state.is_terminal() {
                         let reading = self
                             .final_reading(task_id, owners)

@@ -162,6 +162,7 @@ impl Runtime {
                         .await
                 }
             }
+            RuntimeOutcome::SuspensionEnded { task_id } => self.resume_suspended(task_id).await,
             RuntimeOutcome::WorkflowFinished {
                 task_id,
                 agent_id,
@@ -667,6 +668,100 @@ impl Runtime {
         }
     }
 
+    /// Whether `task_id`, whose attempt just failed on an unavailable
+    /// provider, suspends instead of failing (ADR-0017 Decision 4).
+    ///
+    /// WHY a checkpoint: the next try must continue the attempt, not start
+    /// over, and only a code worker that completed a turn has one. WHY not
+    /// while stopping: shutdown records it interrupted instead.
+    async fn may_suspend(&self, task_id: TaskId) -> bool {
+        if self.stopping {
+            return false;
+        }
+        if let Some(suspension) = self.suspensions.get(&task_id)
+            && suspension.since.elapsed() >= self.suspension_limits.limit
+        {
+            warn!(task = %task_id, "the model provider stayed unavailable past the suspension limit; failing the task");
+            return false;
+        }
+        let Some(store) = &self.checkpoint_store else {
+            return false;
+        };
+        matches!(store.load(task_id).await, Ok(Some(_)))
+    }
+
+    /// Suspend `task_id` until its next try: the attempt ends as failed on
+    /// the provider (as older daemons record it), the task waits off the
+    /// scheduler and off its time budget, and a timer wakes it.
+    async fn suspend(&mut self, task_id: TaskId) -> Result<(), SystemError> {
+        self.end_attempt(task_id, AttemptOutcome::Failed(FailureKind::Provider))
+            .await;
+        let now = Instant::now();
+        let suspension = self.suspensions.entry(task_id).or_insert(Suspension {
+            since: now,
+            at: None,
+        });
+        suspension.at = Some(now);
+        let until = suspension.since + self.suspension_limits.limit;
+        self.transition_task(task_id, TaskState::Suspended).await?;
+        let agents = self.remove_agents_for_task(task_id).await;
+        self.cancel_children_of(&agents).await;
+        self.scheduler.write().await.retry_task(task_id);
+        let retry_after = self.suspension_limits.retry_after;
+        let outcomes = self.outcome_tx.clone();
+        self.suspension_timers.spawn(async move {
+            tokio::time::sleep(retry_after).await;
+            if outcomes
+                .send(RuntimeOutcome::SuspensionEnded { task_id })
+                .await
+                .is_err()
+            {
+                warn!(task = %task_id, "runtime stopped before a suspended task woke");
+            }
+        });
+        warn!(
+            task = %task_id,
+            retry_after_secs = retry_after.as_secs(),
+            left_secs = until.saturating_duration_since(now).as_secs(),
+            "the model provider is unavailable; task suspended"
+        );
+        Ok(())
+    }
+
+    /// Queue a suspended task again, its next attempt continuing from its
+    /// checkpoint; a task cancelled meanwhile stays as it is.
+    async fn resume_suspended(&mut self, task_id: TaskId) -> Result<(), SystemError> {
+        if self.task_state(task_id).await != Some(TaskState::Suspended) {
+            return Ok(());
+        }
+        // WHY: suspended time is off the task's budget, as a human's gate
+        // answer is; moving its start forward keeps every later reading of
+        // the budget right.
+        if let Some(at) = self
+            .suspensions
+            .get_mut(&task_id)
+            .and_then(|suspension| suspension.at.take())
+            && let Some(started) = self.task_started_at.get_mut(&task_id)
+        {
+            *started += at.elapsed();
+        }
+        self.continuing.insert(task_id);
+        let queued = {
+            let mut tasks = self.tasks.write().await;
+            let task = tasks.get_mut(&task_id).ok_or_else(|| {
+                SystemError::Internal(format!("task {task_id} missing while resuming"))
+            })?;
+            TaskStateMachine::transition(task, TaskState::Queued).map_err(SystemError::Task)?;
+            task.clone()
+        };
+        info!(task = %task_id, "trying a suspended task again");
+        self.scheduler
+            .write()
+            .await
+            .queue_registered(queued)
+            .map_err(scheduler_system_error)
+    }
+
     pub(super) async fn handle_task_failure(
         &mut self,
         task_id: TaskId,
@@ -691,6 +786,15 @@ impl Runtime {
             self.remove_agents_for_task(task_id).await;
             return Ok(());
         }
+        if let SystemError::LLM(error) = &failure
+            && error.is_provider_unavailable()
+            && self.may_suspend(task_id).await
+        {
+            return self.suspend(task_id).await;
+        }
+        // WHY here: any other ending, or an outage past the limit, ends the
+        // suspension's bookkeeping with the attempt.
+        self.suspensions.remove(&task_id);
 
         let should_retry = matches!(
             &failure,

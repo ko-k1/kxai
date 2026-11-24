@@ -42,9 +42,19 @@ impl Runtime {
             task_started_at: HashMap::new(),
             committing_tasks: HashSet::new(),
             continuing: HashSet::new(),
+            suspensions: HashMap::new(),
+            suspension_limits: SuspensionLimits::default(),
+            suspension_timers: JoinSet::new(),
             agent_tasks: JoinSet::new(),
             workflow_tasks: JoinSet::new(),
         }
+    }
+
+    /// Try a task suspended for an unavailable provider again by `limits`
+    /// instead of every 60 s for 30 minutes.
+    pub fn with_suspension_limits(mut self, limits: SuspensionLimits) -> Self {
+        self.suspension_limits = limits;
+        self
     }
 
     /// Bounds spawning by `limits` instead of the defaults.
@@ -196,6 +206,11 @@ impl Runtime {
                         warn!("workflow task join failed: {error}");
                     }
                 }
+                result = self.suspension_timers.join_next(), if !self.suspension_timers.is_empty() => {
+                    if let Some(Err(error)) = result {
+                        warn!("suspension timer join failed: {error}");
+                    }
+                }
             }
         }
     }
@@ -264,6 +279,9 @@ impl Runtime {
     }
 
     async fn shutdown_runtime(&mut self) {
+        // WHY first: a suspended task waits on a timer, not an agent; the
+        // stop below records it interrupted like any unfinished task.
+        self.suspension_timers.shutdown().await;
         self.signal_agent_shutdown().await;
 
         let graceful_agents = async {

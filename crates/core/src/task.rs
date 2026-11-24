@@ -261,6 +261,7 @@ mod tests {
             (TaskState::Running, TaskState::Retry),
             (TaskState::Running, TaskState::Suspended),
             (TaskState::Suspended, TaskState::Running),
+            (TaskState::Suspended, TaskState::Queued),
             (TaskState::Retry, TaskState::Queued),
             (TaskState::Retry, TaskState::Running),
             (TaskState::Retry, TaskState::RetryExhausted),

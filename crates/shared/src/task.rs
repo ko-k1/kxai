@@ -77,6 +77,7 @@ impl TaskState {
                 | (TaskState::Running, TaskState::Retry)
                 | (TaskState::Running, TaskState::Suspended)
                 | (TaskState::Suspended, TaskState::Running)
+                | (TaskState::Suspended, TaskState::Queued)
                 | (TaskState::Retry, TaskState::Queued)
                 | (TaskState::Retry, TaskState::Running)
                 | (TaskState::Passed, TaskState::Merged)

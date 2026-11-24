@@ -339,13 +339,47 @@ enum RuntimeOutcome {
         /// The files the proposal changes, which a commit announces.
         changed: Vec<ChangedFile>,
     },
+    /// A task suspended for an unavailable provider is due to try again.
+    SuspensionEnded {
+        task_id: TaskId,
+    },
 }
 
 impl RuntimeOutcome {
     fn task_id(&self) -> TaskId {
         match self {
             Self::AgentCompleted { output, .. } => output.task_id,
-            Self::AgentFailed { task_id, .. } | Self::WorkflowFinished { task_id, .. } => *task_id,
+            Self::AgentFailed { task_id, .. }
+            | Self::WorkflowFinished { task_id, .. }
+            | Self::SuspensionEnded { task_id } => *task_id,
+        }
+    }
+}
+
+/// One task's suspension for an unavailable provider.
+#[derive(Debug, Clone, Copy)]
+struct Suspension {
+    /// When it was first suspended; the limit counts from here.
+    since: Instant,
+    /// When its current suspension began, or `None` while it runs again.
+    at: Option<Instant>,
+}
+
+/// How a task suspended for an unavailable provider tries again
+/// (ADR-0017 Decision 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SuspensionLimits {
+    /// The wait before each new try; the try's first model call is the probe.
+    pub retry_after: Duration,
+    /// How long after the first suspension a task stops trying and fails.
+    pub limit: Duration,
+}
+
+impl Default for SuspensionLimits {
+    fn default() -> Self {
+        Self {
+            retry_after: Duration::from_secs(60),
+            limit: Duration::from_secs(30 * 60),
         }
     }
 }
@@ -411,6 +445,12 @@ pub struct Runtime {
     /// Tasks whose next attempt continues the last one, kept with its
     /// checkpoint: its change failed only because files it read changed.
     continuing: HashSet<TaskId>,
+    /// Tasks suspended for an unavailable provider (ADR-0017 Decision 4).
+    suspensions: HashMap<TaskId, Suspension>,
+    /// How often a suspended task tries again, and for how long.
+    suspension_limits: SuspensionLimits,
+    /// The timers that wake suspended tasks; aborted at shutdown.
+    suspension_timers: JoinSet<()>,
     agent_tasks: JoinSet<()>,
     workflow_tasks: JoinSet<()>,
 }
@@ -2889,6 +2929,258 @@ mod tests {
                 AttemptOutcome::Failed(kind)
             );
         }
+    }
+
+    /// Holds a checkpoint per task id, and hands a minimal one back.
+    #[derive(Default)]
+    struct PresentCheckpoints(StdMutex<HashSet<TaskId>>);
+
+    #[async_trait]
+    impl crate::execution::CheckpointStore for PresentCheckpoints {
+        async fn save(
+            &self,
+            checkpoint: &crate::execution::WorkerCheckpoint,
+        ) -> Result<(), crate::execution::CheckpointStoreError> {
+            self.0.lock().unwrap().insert(checkpoint.task_id);
+            Ok(())
+        }
+        async fn load(
+            &self,
+            task_id: TaskId,
+        ) -> Result<
+            Option<crate::execution::WorkerCheckpoint>,
+            crate::execution::CheckpointStoreError,
+        > {
+            Ok(self.0.lock().unwrap().contains(&task_id).then(|| {
+                crate::execution::WorkerCheckpoint {
+                    checkpoint_version: crate::execution::CHECKPOINT_VERSION,
+                    task_id,
+                    saved_at: Utc::now(),
+                    turns: 1,
+                    tokens_spent: 0,
+                    messages: Vec::new(),
+                    files: Vec::new(),
+                    handed_off: Vec::new(),
+                    disputes: None,
+                }
+            }))
+        }
+        async fn task_ids(&self) -> Result<Vec<TaskId>, crate::execution::CheckpointStoreError> {
+            Ok(self.0.lock().unwrap().iter().copied().collect())
+        }
+        async fn remove(
+            &self,
+            task_id: TaskId,
+        ) -> Result<(), crate::execution::CheckpointStoreError> {
+            self.0.lock().unwrap().remove(&task_id);
+            Ok(())
+        }
+    }
+
+    /// Fails its first `outages` attempts on an unavailable provider, then
+    /// completes; records whether each attempt was created or continued.
+    struct OutageFactory {
+        outages: usize,
+        attempts: StdMutex<Vec<&'static str>>,
+    }
+
+    impl OutageFactory {
+        fn new(outages: usize) -> Self {
+            Self {
+                outages,
+                attempts: StdMutex::new(Vec::new()),
+            }
+        }
+
+        fn attempt(
+            &self,
+            how: &'static str,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Box<dyn AgentBehavior> {
+            let mut attempts = self.attempts.lock().unwrap();
+            attempts.push(how);
+            if attempts.len() <= self.outages {
+                struct Unavailable;
+                #[async_trait]
+                impl AgentBehavior for Unavailable {
+                    async fn execute(
+                        &self,
+                        _mailbox: &mut Mailbox,
+                        _bus: &EventBus,
+                    ) -> Result<AgentOutput, SystemError> {
+                        Err(SystemError::LLM(
+                            koteli_shared::error::LLMError::provider_error(
+                                "stub",
+                                koteli_shared::error::ProviderErrorKind::RateLimit,
+                                Some(503),
+                                None,
+                                "overloaded",
+                            ),
+                        ))
+                    }
+                }
+                return Box::new(Unavailable);
+            }
+            Box::new(ImmediateBehavior {
+                task_id: task.id,
+                agent_id,
+                reasoning: "done".into(),
+            })
+        }
+    }
+
+    #[async_trait]
+    impl BehaviorFactory for OutageFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            Ok(self.attempt("create", task, agent_id))
+        }
+
+        async fn continue_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            Ok(self.attempt("continue", task, agent_id))
+        }
+    }
+
+    fn outage_runtime(
+        factory: Arc<OutageFactory>,
+        checkpoints: &Arc<PresentCheckpoints>,
+        limits: SuspensionLimits,
+    ) -> Runtime {
+        Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(2))),
+            Arc::new(ScriptedWorkflow::committed()),
+            factory,
+        )
+        .with_checkpoint_store(checkpoints.clone())
+        .with_suspension_limits(limits)
+    }
+
+    #[tokio::test]
+    async fn a_provider_outage_suspends_the_task_and_it_continues_when_it_ends() {
+        let checkpoints = Arc::new(PresentCheckpoints::default());
+        let factory = Arc::new(OutageFactory::new(2));
+        let mut runtime = outage_runtime(
+            factory.clone(),
+            &checkpoints,
+            SuspensionLimits {
+                retry_after: Duration::from_millis(200),
+                limit: Duration::from_secs(60),
+            },
+        );
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let task = task();
+        checkpoints.0.lock().unwrap().insert(task.id);
+
+        api.submit_task(task.clone()).await.unwrap();
+        wait_for_state(&api, task.id, TaskState::Suspended).await;
+        wait_for_state(&api, task.id, TaskState::Merged).await;
+        let snapshot = api.snapshot().await.unwrap();
+        stop_runtime(&api, handle).await;
+
+        assert_eq!(
+            factory.attempts.lock().unwrap().clone(),
+            vec!["create", "continue", "continue"],
+            "each try continues the suspended attempt"
+        );
+        let outcomes: Vec<_> = snapshot
+            .timing(task.id)
+            .unwrap()
+            .attempts
+            .iter()
+            .map(|attempt| attempt.outcome)
+            .collect();
+        assert_eq!(
+            &outcomes[..2],
+            &[
+                AttemptOutcome::Failed(FailureKind::Provider),
+                AttemptOutcome::Failed(FailureKind::Provider)
+            ],
+            "recorded as older daemons read it"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_outage_past_the_limit_or_without_a_checkpoint_fails_the_task() {
+        for checkpointed in [true, false] {
+            let checkpoints = Arc::new(PresentCheckpoints::default());
+            let factory = Arc::new(OutageFactory::new(usize::MAX));
+            let mut runtime = outage_runtime(
+                factory.clone(),
+                &checkpoints,
+                SuspensionLimits {
+                    retry_after: Duration::from_millis(20),
+                    limit: Duration::from_millis(100),
+                },
+            );
+            let api = runtime.handle();
+            let handle = tokio::spawn(async move { runtime.run().await });
+            let task = task();
+            if checkpointed {
+                checkpoints.0.lock().unwrap().insert(task.id);
+            }
+
+            api.submit_task(task.clone()).await.unwrap();
+            wait_for_state(&api, task.id, TaskState::Failed).await;
+            stop_runtime(&api, handle).await;
+
+            let attempts = factory.attempts.lock().unwrap().len();
+            if checkpointed {
+                assert!(attempts >= 2, "it tried again until the limit: {attempts}");
+                assert!(
+                    checkpoints.0.lock().unwrap().contains(&task.id),
+                    "kept for a later retry"
+                );
+            } else {
+                assert_eq!(attempts, 1, "nothing to continue, so no suspension");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_suspended_task_can_be_cancelled_and_stays_cancelled() {
+        let checkpoints = Arc::new(PresentCheckpoints::default());
+        let factory = Arc::new(OutageFactory::new(usize::MAX));
+        let mut runtime = outage_runtime(
+            factory.clone(),
+            &checkpoints,
+            SuspensionLimits {
+                retry_after: Duration::from_millis(300),
+                limit: Duration::from_secs(60),
+            },
+        );
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let task = task();
+        checkpoints.0.lock().unwrap().insert(task.id);
+
+        api.submit_task(task.clone()).await.unwrap();
+        wait_for_state(&api, task.id, TaskState::Suspended).await;
+        api.cancel_task(task.id).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let state = api
+            .snapshot()
+            .await
+            .unwrap()
+            .task(task.id)
+            .map(|task| task.state);
+        stop_runtime(&api, handle).await;
+
+        assert_eq!(state, Some(TaskState::Cancelled));
+        assert_eq!(
+            factory.attempts.lock().unwrap().len(),
+            1,
+            "the timer did not wake it"
+        );
     }
 
     /// Completes at once, recording for each attempt whether it was created

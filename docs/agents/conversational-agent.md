@@ -461,7 +461,12 @@ succeeds. The resumed request is an automatic continuation, so an
 interrupt refuses it; in the daemon an interrupt also aborts the wait. Only
 an outage that outlasts the three cooldowns fails the turn.
 
-A delegated task that fails the same way is resumed by `run_coding_task`
+A delegated code worker that already completed a model turn is no longer
+failed by such an outage: the runtime suspends it and tries it again every
+minute for up to 30 minutes, off the call's deadline ([suspension on provider
+outages](../core/execution-runtime.md#suspension-on-provider-outages)). One
+the runtime does not suspend, or that stays failed past that limit, and
+fails the same way is resumed by `run_coding_task`
 itself, since the chat model cannot run `task retry`: the call waits 30 s,
 60 s, then 60 s, and resubmits the task as a retry that continues from the
 failed attempt's checkpoint (the same path as `task retry`), with the same

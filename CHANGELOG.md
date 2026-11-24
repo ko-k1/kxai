@@ -16,6 +16,10 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **A provider outage suspends a task instead of failing it**: when the model provider stays
+  unavailable and a delegated worker already completed a model turn, the task shows `Suspended`
+  and tries again every minute from where it stopped, for up to 30 minutes, then fails as before;
+  the time is off its budget and off the delegating turn's wait (ADR-0017, I-051 S3).
 - **Delegated work resumes after a daemon restart**: a task a stopped or crashed `kotelid` left
   running resumes on its own at the next start, from its last completed model turn, when the files
   it edited are unchanged; when it ends, the conversation that delegated it gets a notice (shown
