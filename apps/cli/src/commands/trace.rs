@@ -246,6 +246,10 @@ mod tests {
         ) -> CliResult<crate::gateway::Retry> {
             unreachable!("trace retries nothing")
         }
+
+        async fn approve_task(&mut self, _task_id: &TaskId, _deny: bool) -> CliResult<bool> {
+            unreachable!("trace approves nothing")
+        }
     }
 
     #[async_trait]

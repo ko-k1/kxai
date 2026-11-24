@@ -140,6 +140,7 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `get_task` | `task_id` | `TaskSummary` |
 | `cancel_task` | `task_id` | `cancelled` |
 | `retry_task` | `task_id` | `retried`, `new_task_id` |
+| `approve_task` | `task_id`, `deny?` | `task_id`, `approved`; answers the merge approval a task waits on with no chat turn to ask it ([execution runtime](../core/execution-runtime.md#resuming-at-start)); `NotFound` when none waits |
 | `list_agents` | — | `Vec<AgentId>` |
 | `kill_agent` | `agent_id` | `killed` |
 | `agent.steer` | `agent_id`, `steer` (`{action: ask, text}`, `interrupt`, `take_control`, `release`, `{action: approve, call_id}`, `{action: deny, call_id, reason?}`) | `agent_id`, `task_id`; `NotFound` when the agent is not running ([steering](#steering-a-worker)) |
@@ -206,6 +207,7 @@ Scripted and interactive use:
 Task Management (tasks come from agents; `task create` was removed):
   koteli-cli task list | koteli-cli task status <task-id>
   koteli-cli task cancel <task-id> | koteli-cli task retry <task-id> [--fresh]
+  koteli-cli task approve <task-id> [--deny]  # a merge waiting with no chat turn to ask
   koteli-cli task cost | koteli-cli task stats
 
 Agent Management:

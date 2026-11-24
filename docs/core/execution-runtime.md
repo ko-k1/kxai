@@ -236,11 +236,14 @@ notice (`Task <id> waits for your approval to merge its change. Send any
 message in this conversation to be asked; …`), and the next turn that starts
 in that conversation, from any client, asks the gate's usual
 `merge_unverified` prompt before its model runs. A prompt that turn leaves
-unanswered parks again; a gate no turn answers within 30 minutes is refused
-(`no turn in the conversation answered within 30 minutes`), and the decision
-is recorded for the audit trail as any gate's is. A task with no
-conversation is refused as before (`no human can approve this change`); no
-command approves it outside a chat.
+unanswered parks again. `koteli-cli task approve <id>` (`approve_task`,
+`--deny` refuses) answers a parked gate from outside any chat, and is the
+only way to answer one whose task has no conversation, which parks without
+a notice. A gate nothing answers within 30 minutes is refused (`no turn in
+the conversation answered, and no one ran koteli-cli task approve, within 30
+minutes`), and every decision is recorded for the audit trail with who made
+it (`the human in chat session …` or `the human using koteli-cli task
+approve`).
 
 ## Suspension on provider outages
 

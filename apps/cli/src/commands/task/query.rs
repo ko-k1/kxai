@@ -144,6 +144,26 @@ pub(super) async fn cancel_task(
     }
 }
 
+pub(super) async fn approve_task(
+    gateway: &mut impl TaskGateway,
+    task_id: &TaskId,
+    deny: bool,
+    output: OutputFormat,
+) -> CliResult<String> {
+    let approved = gateway.approve_task(task_id, deny).await?;
+    match output {
+        OutputFormat::Text => Ok(if approved {
+            format!("Approved the merge of task {task_id}\n")
+        } else {
+            format!("Refused the merge of task {task_id}\n")
+        }),
+        OutputFormat::Json => format::render_json(&serde_json::json!({
+            "task_id": task_id.to_string(),
+            "action": if approved { "merge_approved" } else { "merge_refused" },
+        })),
+    }
+}
+
 pub(super) async fn retry_task(
     gateway: &mut impl TaskGateway,
     task_id: &TaskId,
@@ -189,6 +209,7 @@ mod tests {
         cancelled: Vec<TaskId>,
         retried: Vec<TaskId>,
         retry_as: TaskId,
+        approved: Vec<(TaskId, bool)>,
     }
 
     struct FailingTaskGateway;
@@ -223,6 +244,11 @@ mod tests {
                 resume: (!fresh).then(|| "resuming from turn 4 with 1 restored file".into()),
             })
         }
+
+        async fn approve_task(&mut self, task_id: &TaskId, deny: bool) -> CliResult<bool> {
+            self.approved.push((*task_id, deny));
+            Ok(!deny)
+        }
     }
 
     #[async_trait]
@@ -245,6 +271,12 @@ mod tests {
             _fresh: bool,
         ) -> CliResult<crate::gateway::Retry> {
             Err(CliError::internal(anyhow::anyhow!("broken response")))
+        }
+
+        async fn approve_task(&mut self, task_id: &TaskId, _deny: bool) -> CliResult<bool> {
+            Err(CliError::InvalidInput(format!(
+                "task {task_id} is not waiting for a merge approval"
+            )))
         }
     }
 
@@ -320,6 +352,7 @@ mod tests {
             cancelled: Vec::new(),
             retried: Vec::new(),
             retry_as: TaskId::new(),
+            approved: Vec::new(),
         }
     }
 
@@ -386,6 +419,29 @@ mod tests {
             !list.contains("changed since"),
             "the list column stays short: {list}"
         );
+    }
+
+    #[tokio::test]
+    async fn approve_answers_a_waiting_merge_and_says_which_way() {
+        let task_id = TaskId::new();
+        let mut gateway = fake_gateway(task_id);
+
+        let allowed = approve_task(&mut gateway, &task_id, false, OutputFormat::Text)
+            .await
+            .unwrap();
+        let refused = approve_task(&mut gateway, &task_id, true, OutputFormat::Json)
+            .await
+            .unwrap();
+
+        assert_eq!(allowed, format!("Approved the merge of task {task_id}\n"));
+        let json: serde_json::Value = serde_json::from_str(&refused).unwrap();
+        assert_eq!(json["action"], "merge_refused");
+        assert_eq!(gateway.approved, [(task_id, false), (task_id, true)]);
+
+        let error = approve_task(&mut FailingTaskGateway, &task_id, false, OutputFormat::Text)
+            .await
+            .unwrap_err();
+        assert_eq!(error.exit_status(), 2, "nothing waits: invalid input");
     }
 
     #[tokio::test]

@@ -705,6 +705,23 @@ pub struct RetryTaskParams {
     pub fresh: bool,
 }
 
+/// Parameters for answering the merge approval a task waits on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApproveTaskParams {
+    pub task_id: String,
+    /// Refuse the merge instead of allowing it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deny: bool,
+}
+
+/// Result of answering a task's merge approval.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskApprovedResult {
+    pub task_id: String,
+    /// Whether the answer allowed the merge.
+    pub approved: bool,
+}
+
 /// Result returned after task retry creates a fresh task identity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskRetriedResult {

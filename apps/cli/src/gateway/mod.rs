@@ -26,6 +26,8 @@ pub trait TaskGateway: Send {
     async fn cancel_task(&mut self, task_id: &TaskId) -> CliResult<()>;
     /// Retry `task_id`; an interrupted one resumes unless `fresh`.
     async fn retry_task(&mut self, task_id: &TaskId, fresh: bool) -> CliResult<Retry>;
+    /// Answer the merge approval `task_id` waits on; whether it allowed it.
+    async fn approve_task(&mut self, task_id: &TaskId, deny: bool) -> CliResult<bool>;
 }
 
 /// A retry's new task, and what it does with an interrupted attempt.
