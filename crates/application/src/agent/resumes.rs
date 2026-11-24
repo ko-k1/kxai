@@ -188,7 +188,7 @@ async fn changed_since(
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use chrono::Utc;
     use koteli_core::execution::{CHECKPOINT_VERSION, CheckpointFile, CheckpointStoreError};
     use koteli_core::model::Message;
@@ -197,7 +197,7 @@ pub(super) mod tests {
     use super::*;
 
     #[derive(Default)]
-    pub(crate) struct MemoryStore(Mutex<HashMap<TaskId, WorkerCheckpoint>>);
+    pub(crate) struct MemoryStore(pub(crate) Mutex<HashMap<TaskId, WorkerCheckpoint>>);
 
     #[async_trait::async_trait]
     impl CheckpointStore for MemoryStore {
@@ -223,7 +223,9 @@ pub(super) mod tests {
         }
     }
 
-    async fn setup() -> (Resumes, Arc<MemoryStore>, Arc<InMemoryRepository>, TaskId) {
+    /// A checkpoint of `original` that restores `src/lib.rs` (held `old`)
+    /// and creates `src/new.rs`, against a project where `src/lib.rs` is `old`.
+    pub(crate) async fn setup() -> (Resumes, Arc<MemoryStore>, Arc<InMemoryRepository>, TaskId) {
         let repository = Arc::new(InMemoryRepository::new());
         repository
             .write_file(Path::new("src/lib.rs"), b"old")

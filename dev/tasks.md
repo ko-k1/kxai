@@ -28,6 +28,11 @@ None.
 
 ### I-051 Runtime robustness
 
+#### T-231: I-051 S2 — resume at start and tell the conversation
+- **Status**: ✅ done | **Priority**: medium | **Area**: application (daemon), shared, TUI, GUI
+- **Desc**: the [plan](../.agents/plans/2026-11-24-i051-s2-resume-at-start.md): at start the leftover agent snapshots name the tasks to resume; `TaskService::resume_at_start` retries each whose checkpoint resumes, with `resumes` set so it is never resumed on its own again, and skips split-task steps; a follower posts a `task_notice` message to the delegating conversation when each ends (held while a turn runs) and publishes `ConversationNoticeAdded`; the TUI and GUI show notices as muted lines and reload an idle conversation on the event.
+- **Acceptance passed** (2026-11-24): live with a scratch `kotelid` and a stub that held the worker's second call once: SIGKILL during the hold left `agent-….json` and `checkpoints/task-….json`; the next start logged `retrying task … resume=Resume { turns: 1, files: 1 }` and `code worker resumes an interrupted attempt`, the retry `Merged`, `src/a.rs` got the marker, and the conversation record's last message was `user untrusted_data task_notice | Task … resumed after the daemon restarted and ended Merged.` (since lowercased). Second run, `src/b.rs` edited while stopped: `stays interrupted … reason=src/b.rs changed since the interruption`, the edit kept. Unit tests, each seen failing first: choosing resumes and each skip reason, the notice on an idle and a running conversation, the task record with and without `resumes`, the notice text, the GUI reload and rendering, the TUI rendering. UNVERIFIED: the TUI and GUI reloading on the event live (unit-tested on the GUI only; the TUI path reuses its stored-conversation catch-up).
+
 #### T-230: I-051 S1 — design resume at start and runtime suspension
 - **Status**: ✅ done | **Priority**: medium | **Area**: runtime (design)
 - **Desc**: [ADR-0017](../docs/adr/0017-interrupted-work-resumes.md) and its [plan](../.agents/plans/2026-11-24-resume-and-suspend.md): snapshots index what to resume and checkpoints hold the state; a resumed task's outcome is a `notice` in the conversation that delegated it; a gate after a restart is a typed prompt there; provider outages suspend for up to 30 minutes; at most one automatic resume per task per start.

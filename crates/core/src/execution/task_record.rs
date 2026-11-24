@@ -245,6 +245,7 @@ pub(crate) mod tests {
             brief: Default::default(),
             session: Some("conversation-1".into()),
             parent: None,
+            resumes: None,
         }
     }
 
@@ -334,6 +335,30 @@ pub(crate) mod tests {
                 .unwrap()
                 .committed
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_resumed_task_keeps_what_it_resumes_and_another_writes_no_field() {
+        let original = TaskId::new();
+        let mut resumed = task();
+        resumed.resumes = Some(original);
+        let record = TaskRecord::new(resumed);
+        let encoded = serde_json::to_value(&record).unwrap();
+        assert_eq!(encoded["task"]["resumes"], serde_json::json!(original));
+        let decoded = TaskRecord::decode(&record.encode().unwrap()).unwrap();
+        assert_eq!(decoded.task.resumes, Some(original));
+
+        // WHY: a task not resumed at start must stay readable by a daemon
+        // that predates the field (ADR-0017).
+        let bare = serde_json::to_value(TaskRecord::new(task())).unwrap();
+        assert!(bare["task"].get("resumes").is_none(), "{bare}");
+        assert!(
+            TaskRecord::decode(V1_FIXTURE.as_bytes())
+                .unwrap()
+                .task
+                .resumes
+                .is_none()
         );
     }
 

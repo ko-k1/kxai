@@ -463,6 +463,17 @@ impl ChatModel {
         for (index, stored) in stored.iter().enumerate() {
             let message = &stored.message;
             match message.role {
+                // A notice the daemon added about a task it resumed
+                // (ADR-0017): shown as a muted line, not as a prompt.
+                ChatRole::User
+                    if message.source.as_deref() == Some(koteli_protocol::TASK_NOTICE_SOURCE) =>
+                {
+                    self.entries.push(ChatEntry {
+                        kind: ChatEntryKind::ResponseFooter,
+                        text: message.content.clone(),
+                        action: None,
+                    });
+                }
                 ChatRole::User => {
                     if message.is_direct_user_request() {
                         self.push_prompt_separator(stored.timestamp.with_timezone(&Local));
@@ -1016,6 +1027,44 @@ mod tests {
             model: "test".into(),
             token_usage: 0,
         }
+    }
+
+    /// A notice the daemon added about a resumed task (ADR-0017) shows as a
+    /// muted line, never as a prompt the user typed.
+    #[test]
+    fn a_stored_task_notice_restores_as_a_muted_line() {
+        let now = Local::now();
+        let mut notice = ChatMessage::user_instruction(
+            "Task t-1 resumed after the daemon restarted and ended merged.",
+            koteli_protocol::TASK_NOTICE_SOURCE,
+        );
+        notice.trust = koteli_shared::context::ContextTrust::UntrustedData;
+        let records = vec![
+            stored(now, ChatMessage::user("go")),
+            stored(now, ChatMessage::assistant("delegated")),
+            stored(now, notice),
+        ];
+
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.restore_session(records, 0, None, None, Vec::new(), 0);
+
+        let shown: Vec<(&ChatEntryKind, &str)> = chat
+            .entries
+            .iter()
+            .filter(|entry| entry.kind != ChatEntryKind::Separator)
+            .map(|entry| (&entry.kind, entry.text.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            vec![
+                (&ChatEntryKind::UserMessage, "go"),
+                (&ChatEntryKind::AssistantToken, "delegated"),
+                (
+                    &ChatEntryKind::ResponseFooter,
+                    "Task t-1 resumed after the daemon restarted and ended merged."
+                ),
+            ]
+        );
     }
 
     #[test]

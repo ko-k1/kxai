@@ -56,6 +56,39 @@ impl App {
         );
     }
 
+    /// Read again each tab showing a conversation in `noticed`: the daemon
+    /// added a notice to it outside any turn (ADR-0017), which the tab adopts
+    /// as the stored conversation's new tail.
+    pub(crate) fn reread_noticed_conversations(&mut self, noticed: &[String]) {
+        if noticed.is_empty() {
+            return;
+        }
+        let tabs: Vec<ChatTabId> = self
+            .chat
+            .workspace
+            .as_ref()
+            .map(|workspace| {
+                workspace
+                    .tabs()
+                    .iter()
+                    .filter(|tab| {
+                        tab.chat.conversation_id().is_some_and(|id| {
+                            let id = id.to_string();
+                            noticed.contains(&id)
+                        })
+                    })
+                    .map(|tab| tab.id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        for tab_id in tabs {
+            // WHY forget the check: a tab reads the daemon's copy once, on
+            // open; a notice is a new reason to read it again.
+            self.chat.stored_conversation_checked.remove(&tab_id);
+            self.queue_stored_conversation_read(tab_id);
+        }
+    }
+
     pub(crate) fn poll_stored_conversation_reads(&mut self) -> bool {
         let tab_ids: Vec<_> = self.chat.pending_stored_reads.keys().copied().collect();
         let mut changed = false;
@@ -133,6 +166,9 @@ impl App {
         let model = tab.chat.model_name.clone();
         let token_usage = tab.chat.token_usage;
         let adopted = tail.len();
+        let adopted_only_notices = tail
+            .iter()
+            .all(|message| message.source.as_deref() == Some(koteli_protocol::TASK_NOTICE_SOURCE));
         let mut write_error = None;
         for message in tail {
             if let Err(error) = self.session.store.append_chat_message(
@@ -162,7 +198,7 @@ impl App {
         let Some((mut chat, _, _)) = self.load_chat_session_model(session_id) else {
             return false;
         };
-        if adopted > 0 {
+        if adopted > 0 && !adopted_only_notices {
             chat.notify_info("Caught up with a turn that ran in the daemon after this TUI quit.");
         }
         if let Some(tab) = self

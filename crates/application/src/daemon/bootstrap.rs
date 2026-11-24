@@ -35,6 +35,7 @@ use koteli_infrastructure::validation::{
 use koteli_infrastructure::workflow::TransactionalWorkflowDriver;
 use koteli_protocol::ProviderReadinessState;
 use koteli_shared::error::{ProviderErrorKind, RepoError};
+use koteli_shared::id::TaskId;
 use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
@@ -58,6 +59,9 @@ use super::{
 pub struct DaemonRuntime {
     application: Arc<DaemonApplication>,
     runtime_task: Option<JoinHandle<()>>,
+    /// Follows the tasks resumed at start until each tells its conversation
+    /// how it ended; stopped at shutdown, when the runtime stops them too.
+    resume_follower: Option<JoinHandle<()>>,
     /// Each distinct code graph, closed at shutdown so no parse outlives it.
     code_graphs: Vec<CodeGraphService>,
     /// The durable event journal, closed at shutdown so its lock is free
@@ -75,6 +79,12 @@ impl DaemonRuntime {
             .runtime_task
             .take()
             .expect("daemon runtime task missing");
+        if let Some(follower) = self.resume_follower.take() {
+            follower.abort();
+            // WHY ignored: aborting is the only way it ends early, so the
+            // join reports only that cancellation.
+            let _ = follower.await;
+        }
         self.close_code_graphs();
         // WHY after closing: no refresh changes an index while it is stored.
         for graph in &self.code_graphs {
@@ -115,6 +125,9 @@ impl Drop for DaemonRuntime {
         self.close_code_graphs();
         if let Some(task) = &self.runtime_task {
             task.abort();
+        }
+        if let Some(follower) = &self.resume_follower {
+            follower.abort();
         }
         if let Some(journal) = &self.event_journal {
             journal.close();
@@ -505,9 +518,10 @@ pub async fn bootstrap_daemon_runtime(
     let mut runtime = Runtime::new(event_bus.clone(), scheduler, workflow, behaviors.clone())
         .with_spawn_limits(config.spawn_limits)
         .with_pin_registry(&pins);
+    let mut resume_candidates = Vec::new();
     if let Some(home) = &config.execution_home {
         let store = FileExecutionStore::for_project(home, &config.project_root);
-        clear_leftover_snapshots(&store).await;
+        resume_candidates = clear_leftover_snapshots(&store).await;
         let tasks = FileTaskRecordStore::for_project(home, &config.project_root);
         let previous = previous_tasks(&tasks, FINISHED_TASKS_KEPT).await;
         restore_plans(&behaviors.plans(), &previous);
@@ -630,9 +644,13 @@ pub async fn bootstrap_daemon_runtime(
     for graph in &code_graphs {
         drop(graph.warm());
     }
+    // WHY after the application exists: a resumed task's end is told to its
+    // conversation through the chat service.
+    let resume_follower = application.resume_at_start(&resume_candidates).await;
     Ok(DaemonRuntime {
         application,
         runtime_task: Some(runtime_task),
+        resume_follower,
         code_graphs,
         event_journal,
     })
@@ -782,25 +800,29 @@ const CODE_GRAPH_CACHE: &str = "code-graph.json";
 /// The agent graph's file in a project's runtime directory.
 const AGENT_GRAPH_FILE: &str = "agent-graph.json";
 
-/// Say how many agents a previous run left unfinished. They are kept:
-/// recovering them is a later slice (ADR-0014, S7), and nothing here may
-/// throw away the only record of interrupted work.
-/// Remove the agent snapshots a previous run left.
+/// Remove the agent snapshots a previous run left, and answer the tasks
+/// their agents were running: the candidates to resume (ADR-0017).
 ///
-/// WHY removed, not kept: nothing can resume those agents (their
-/// conversations and edits were in memory); their tasks come back from the
-/// task records as interrupted.
-async fn clear_leftover_snapshots(store: &FileExecutionStore) {
+/// WHY removed once read: a snapshot names the agent, not its state (its
+/// conversation and edits are in its task's checkpoint), and a resumed task
+/// runs under a new agent that saves snapshots of its own.
+async fn clear_leftover_snapshots(store: &FileExecutionStore) -> Vec<TaskId> {
     use koteli_core::execution::ExecutionStore;
     let listing = match store.list().await {
         Ok(listing) => listing,
         Err(error) => {
             warn!(%error, "could not list agent snapshots");
-            return;
+            return Vec::new();
         }
     };
     if listing.snapshots.is_empty() && listing.unreadable.is_empty() {
-        return;
+        return Vec::new();
+    }
+    let mut candidates: Vec<TaskId> = Vec::new();
+    for snapshot in &listing.snapshots {
+        if !candidates.contains(&snapshot.task_id) {
+            candidates.push(snapshot.task_id);
+        }
     }
     for snapshot in &listing.snapshots {
         if let Err(error) = store.remove(snapshot.agent_id).await {
@@ -811,8 +833,9 @@ async fn clear_leftover_snapshots(store: &FileExecutionStore) {
         removed = listing.snapshots.len(),
         unreadable = listing.unreadable.len(),
         directory = %store.root().display(),
-        "removed the agent snapshots a previous daemon run left; their tasks return as interrupted"
+        "removed the agent snapshots a previous daemon run left; their tasks resume when they can"
     );
+    candidates
 }
 
 /// Remove every worker checkpoint no retry can resume: one is kept only

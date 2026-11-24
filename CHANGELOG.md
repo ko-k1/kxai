@@ -16,6 +16,13 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **Delegated work resumes after a daemon restart**: a task a stopped or crashed `kotelid` left
+  running resumes on its own at the next start, from its last completed model turn, when the files
+  it edited are unchanged; when it ends, the conversation that delegated it gets a notice (shown
+  as a muted line in the TUI and the GUI), and clients reload it on the new
+  `ConversationNoticeAdded` event. A task that cannot resume stays interrupted with the reason in
+  the daemon log, and `task retry` still works; a task is resumed on its own at most once
+  (ADR-0017, I-051 S2).
 - **One default agent for every client**: `default_agent` in `~/.koteli/koteli.toml` (default
   `build`) names the agent profile a new conversation starts with in the TUI, the GUI, and
   `koteli-cli ask` without `--agent`; the daemon reports it in `daemon_status`. Before, the TUI

@@ -176,6 +176,23 @@ pub struct Retried {
     pub resume: Option<String>,
 }
 
+/// What the daemon did at start with one task a stopped daemon left running
+/// (ADR-0017 Decision 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartResume {
+    /// `retry` resumes `original` from its checkpoint.
+    Resumed {
+        original: TaskId,
+        retry: TaskId,
+        /// The conversation that delegated it, which hears how it ends.
+        session: Option<String>,
+        /// What the retry resumes, e.g. `resuming from turn 7 with 3 restored files`.
+        note: String,
+    },
+    /// `original` stays interrupted, for `reason`; `task retry` still works.
+    Skipped { original: TaskId, reason: String },
+}
+
 impl TaskService {
     pub fn new(runtime: RuntimeHandle) -> Self {
         Self::with_runtime(Arc::new(runtime))
@@ -362,6 +379,85 @@ impl TaskService {
         } else {
             ResumePlan::None
         };
+        self.submit_retry(task_id, retry, plan).await
+    }
+
+    /// Resume each task in `candidates` (the tasks whose agents a stopped
+    /// daemon left running) from its checkpoint, when it can resume.
+    ///
+    /// INVARIANT: called once, at start, after the runtime restored the
+    /// candidates as interrupted. A task resumes only when its checkpoint
+    /// does (its edited files are unchanged); everything else stays
+    /// interrupted for `task retry`, which then behaves as it always did.
+    pub async fn resume_at_start(&self, candidates: &[TaskId]) -> Vec<StartResume> {
+        let tasks = match self.runtime.tasks().await {
+            Ok(tasks) => tasks,
+            Err(error) => {
+                return candidates
+                    .iter()
+                    .map(|&original| StartResume::Skipped {
+                        original,
+                        reason: format!("the task list could not be read: {error}"),
+                    })
+                    .collect();
+            }
+        };
+        let mut outcomes = Vec::with_capacity(candidates.len());
+        for &original in candidates {
+            let skipped = |reason: &str| StartResume::Skipped {
+                original,
+                reason: reason.to_owned(),
+            };
+            let Some(task) = tasks.iter().find(|task| task.id == original) else {
+                outcomes.push(skipped("it has no task record"));
+                continue;
+            };
+            // WHY each refusal: an unfinished task is still running here; a
+            // task that was itself resumed at start stopped a daemon twice,
+            // so resuming it again could loop; a split task's step stages
+            // into its coordinator's one commit, which no longer runs.
+            let refusal = if !task.state.is_terminal() {
+                Some("it is not interrupted")
+            } else if task.resumes.is_some() {
+                Some("it was itself resumed at start and was interrupted again")
+            } else if task.parent.is_some() {
+                Some("it is one step of a split task")
+            } else {
+                None
+            };
+            if let Some(reason) = refusal {
+                outcomes.push(skipped(reason));
+                continue;
+            }
+            let mut retry = clone_for_retry(task.clone());
+            retry.resumes = Some(original);
+            let session = retry.session.clone();
+            let plan = self.resumes.prepare(original, retry.id, false).await;
+            let outcome = match plan {
+                ResumePlan::Resume { .. } => match self.submit_retry(original, retry, plan).await {
+                    Ok(retried) => StartResume::Resumed {
+                        original,
+                        retry: retried.task_id,
+                        session,
+                        note: retried.resume.unwrap_or_default(),
+                    },
+                    Err(error) => skipped(&format!("its resume was refused: {error}")),
+                },
+                ResumePlan::None => skipped("it left no checkpoint"),
+                ResumePlan::StartOver { reason } => skipped(&reason),
+            };
+            outcomes.push(outcome);
+        }
+        outcomes
+    }
+
+    async fn submit_retry(
+        &self,
+        task_id: TaskId,
+        retry: Task,
+        plan: ResumePlan,
+    ) -> Result<Retried, DaemonApplicationError> {
+        let retry_id = retry.id;
         info!(
             resume = ?plan,
             "daemon application retrying task {task_id} as {retry_id}"
@@ -459,6 +555,7 @@ pub fn build_task(params: TaskRequest) -> Result<Task, DaemonApplicationError> {
         retry_feedback: Vec::new(),
         session: None,
         parent: None,
+        resumes: None,
         brief: TaskBrief {
             acceptance_criteria: params.acceptance_criteria,
             constraints: params.constraints,
@@ -765,6 +862,7 @@ pub(crate) fn clone_for_retry(original: Task) -> Task {
         brief: original.brief,
         session: original.session,
         parent: None,
+        resumes: None,
     }
 }
 
@@ -1032,6 +1130,117 @@ mod tests {
                 "{target} must be accepted"
             );
         }
+    }
+
+    /// A service whose resumes hold a clean checkpoint of `original`
+    /// (`setup`), with `original` restored in `state` and changed by `edit`.
+    async fn start_resume(
+        state: TaskState,
+        edit: impl FnOnce(&mut Task),
+        checkpoint: bool,
+    ) -> (Vec<StartResume>, Arc<FakeRuntime>, TaskId) {
+        let (resumes, store, _, original) = crate::agent::resume_fakes::setup().await;
+        if !checkpoint {
+            store.0.lock().unwrap().clear();
+        }
+        let runtime = Arc::new(FakeRuntime::default());
+        let mut task = build_task(TaskRequest::new("work", ["src/lib.rs"], "implement")).unwrap();
+        task.id = original;
+        task.state = state;
+        task.session = Some("conversation-1".into());
+        edit(&mut task);
+        runtime.tasks.write().await.insert(original, task);
+        let service = TaskService::with_runtime(runtime.clone()).with_resumes(resumes);
+        (
+            service.resume_at_start(&[original]).await,
+            runtime,
+            original,
+        )
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_task_with_a_clean_checkpoint_resumes_at_start() {
+        let (outcomes, runtime, original) = start_resume(TaskState::Failed, |_| {}, true).await;
+
+        let submitted = runtime.submitted.lock().unwrap();
+        assert_eq!(submitted.len(), 1);
+        assert_eq!(submitted[0].resumes, Some(original));
+        assert_eq!(submitted[0].session.as_deref(), Some("conversation-1"));
+        assert_eq!(
+            outcomes,
+            vec![StartResume::Resumed {
+                original,
+                retry: submitted[0].id,
+                session: Some("conversation-1".into()),
+                note: "resuming from turn 4 with 2 restored files".into(),
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_task_that_cannot_resume_stays_interrupted_with_its_reason() {
+        type Case = (&'static str, TaskState, fn(&mut Task), bool);
+        let cases: [Case; 4] = [
+            ("it left no checkpoint", TaskState::Failed, |_| {}, false),
+            ("it is not interrupted", TaskState::Running, |_| {}, true),
+            (
+                "it was itself resumed at start and was interrupted again",
+                TaskState::Failed,
+                |task| task.resumes = Some(TaskId::new()),
+                true,
+            ),
+            (
+                "it is one step of a split task",
+                TaskState::Failed,
+                |task| task.parent = Some(TaskId::new()),
+                true,
+            ),
+        ];
+        for (reason, state, edit, checkpoint) in cases {
+            let (outcomes, runtime, original) = start_resume(state, edit, checkpoint).await;
+
+            assert!(runtime.submitted.lock().unwrap().is_empty(), "{reason}");
+            assert_eq!(
+                outcomes,
+                vec![StartResume::Skipped {
+                    original,
+                    reason: reason.into(),
+                }]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_task_whose_edited_file_changed_or_is_unknown_stays_interrupted() {
+        let (resumes, _, repository, original) = crate::agent::resume_fakes::setup().await;
+        repository
+            .write_file(Path::new("src/lib.rs"), b"edited while stopped")
+            .await
+            .unwrap();
+        let runtime = Arc::new(FakeRuntime::default());
+        let mut task = build_task(TaskRequest::new("work", ["src/lib.rs"], "implement")).unwrap();
+        task.id = original;
+        task.state = TaskState::Failed;
+        runtime.tasks.write().await.insert(original, task);
+        let service = TaskService::with_runtime(runtime.clone()).with_resumes(resumes);
+        let unknown = TaskId::new();
+
+        let outcomes = service.resume_at_start(&[original, unknown]).await;
+
+        assert!(runtime.submitted.lock().unwrap().is_empty());
+        assert_eq!(
+            outcomes,
+            vec![
+                StartResume::Skipped {
+                    original,
+                    reason: "src/lib.rs changed since the interruption".into(),
+                },
+                StartResume::Skipped {
+                    original: unknown,
+                    reason: "it has no task record".into(),
+                },
+            ]
+        );
     }
 
     #[tokio::test]

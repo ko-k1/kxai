@@ -25,6 +25,7 @@ pub fn maintenance_tick(app: &mut App) -> bool {
     if app.connection.connected && daemon_poll.disconnected {
         app.handle_daemon_disconnect();
     }
+    app.reread_noticed_conversations(&daemon_poll.noticed);
     app.auto_reconnect();
 
     app.monitor_focused_live_chat();

@@ -548,3 +548,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-24 | task | I-050 stopped by the user: bump undone (dev back to 0.1.0), four deferred areas back in pre-release scope | used: rules/docs, select-work | helped: - | misled: - | changed: -
 - 2026-11-24 | task | chore: propose I-051 runtime robustness | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-24 | task | I-051 S1: ADR-0017 resume at start and runtime suspension, decided by the user | used: plan-change, rules/docs, update-docs | helped: - | misled: - | changed: -
+- 2026-11-24 | task | I-051 S2: resume at start from snapshots+checkpoints, task notices to the conversation, clients render and reload; live kill/restart check | used: live-check-delegation, plan-change, update-docs, verify-change | helped: - | misled: - | changed: -

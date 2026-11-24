@@ -136,6 +136,12 @@ pub enum Event {
         turn_id: String,
         outcome: ChatTurnOutcome,
     },
+    /// The daemon added a notice to a conversation outside any turn (a task
+    /// it resumed at start ended, ADR-0017): clients showing it reload it.
+    /// Carries the conversation id only, never the notice.
+    ConversationNoticeAdded {
+        session: String,
+    },
 
     AIThinkStarted {
         agent_id: AgentId,
@@ -306,6 +312,9 @@ impl Event {
             Event::ChatTurnEnded {
                 session, outcome, ..
             } => format!("💬 Chat session {session}: turn {}", outcome.as_str()),
+            Event::ConversationNoticeAdded { session } => {
+                format!("💬 Chat session {session}: a task notice was added")
+            }
             Event::AIThinkStarted {
                 agent_id,
                 task_id,

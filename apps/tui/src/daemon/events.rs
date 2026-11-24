@@ -15,6 +15,9 @@ pub struct DaemonPollResult {
     pub disconnected: bool,
     pub error: Option<String>,
     pub visible_changed: bool,
+    /// Conversations the daemon added a notice to (ADR-0017), for the tabs
+    /// showing them to read again.
+    pub noticed: Vec<String>,
 }
 
 impl DaemonHandle {
@@ -108,6 +111,9 @@ impl DaemonHandle {
                 | Event::ChatTurnStarted { .. }
                 | Event::ChatTurnAwaiting { .. }
                 | Event::ChatTurnEnded { .. } => {}
+                Event::ConversationNoticeAdded { session } => {
+                    result.noticed.push(session.clone());
+                }
                 _ => {
                     let s = frame
                         .event

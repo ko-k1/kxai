@@ -328,6 +328,7 @@ mod tests {
             brief: Default::default(),
             session: None,
             parent: None,
+            resumes: None,
         }
     }
 

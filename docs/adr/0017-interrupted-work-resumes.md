@@ -9,8 +9,13 @@ reading_order: 17
 
 # ADR-0017: Interrupted Work Resumes on Its Own
 
-Status: **Future — accepted decision; nothing of it is built** as of
-2026-11-24 (I-051 S1).
+Status: **Partial — accepted decision; decisions 1, 2, and 5 built (I-051
+S2), 3 and 4 not yet** as of 2026-11-24.
+Amended 2026-11-24 (I-051 S2): a notice is an ordinary stored message (a
+user message of untrusted data with source `task_notice`), so the
+conversation record gains no message kind and older daemons read it; the
+retry's `resumes` field is ignored by older daemons, which do not refuse
+unknown task fields. Neither change needs a migration guide.
 
 **Date:** 2026-11-24
 

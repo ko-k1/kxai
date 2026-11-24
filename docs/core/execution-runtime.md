@@ -9,20 +9,23 @@ reading_order: 14
 
 # Execution Runtime
 
-Status: **Partial** as of 2026-11-05. The runtime drives each agent's
+Status: **Partial** as of 2026-11-24. The runtime drives each agent's
 lifecycle (`created`, `ready`, `running`, `waiting` on its children, then
 `completed`, `failed`, or `cancelled`), publishes every move, and the daemon
 saves a snapshot per move while the agent runs. A restart reports each
 unfinished task as failed, interrupted (S7a); retrying one resumes its code
 worker from its last completed model turn when the files it edited are
-unchanged (S7b). The runtime also
+unchanged (S7b), and since I-051 S2 the daemon does that retry itself at
+start for each task a stopped daemon left running and tells the delegating
+conversation how it ended ([resuming at start](#resuming-at-start)). The runtime also
 records where each task's time goes (S1), holds back tasks whose writes
 overlap a running one, and keeps a human's gate answer off the deadline
 (S2a). `suspended` and `resuming` are not used yet.
 
 Decided by [ADR-0014](../adr/0014-durable-execution-runtime.md); resuming at
-start and runtime suspension are decided, not built, by
-[ADR-0017](../adr/0017-interrupted-work-resumes.md).
+start and runtime suspension by
+[ADR-0017](../adr/0017-interrupted-work-resumes.md), of which suspension is
+not built yet.
 
 ## Goal
 
@@ -125,11 +128,11 @@ saved: earlier attempts as they ended, and the attempt that was running as
 long it ran is unknown. The usage log entry it gets then counts the
 attempts that ended; the interrupted attempt's spend is not known. A record
 without timing (written before the stop saved it) gives a dispatched task
-one such attempt and a queued one none. Nothing runs again
-on its own: no chat turn waits for the task anymore, and its human-gated
-commit would have no one to ask. `task retry` runs it again, resuming it
-when it can ([below](#resuming-an-interrupted-worker)). Children of an
-interrupted coordinator come back the same way.
+one such attempt and a queued one none. The daemon then resumes the ones it
+can on its own ([resuming at start](#resuming-at-start)); the rest wait for
+`task retry`, which runs one again, resuming it when it can
+([below](#resuming-an-interrupted-worker)). Children of an interrupted
+coordinator come back the same way.
 
 ## Resuming an interrupted worker
 
@@ -192,6 +195,37 @@ over, and soft-check retries inside one daemon run stay fresh except after
 stale reads alone. A delegation
 retries a provider-failed task this way itself (see the
 [conversational agent](../agents/conversational-agent.md#provider-outages)).
+
+## Resuming at start
+
+Since I-051 S2 ([ADR-0017](../adr/0017-interrupted-work-resumes.md)), the
+agent snapshots a stopped daemon left are the list of what to resume: at
+start `kotelid` reads the `task_id` of each, removes the snapshots, and once
+the runtime runs, retries each such task as `task retry` would, but only when
+its checkpoint resumes (`TaskService::resume_at_start`). A task stays
+interrupted, with the reason in the daemon log (`a task the previous daemon
+left running stays interrupted`), when it left no checkpoint, a file it
+edited changed meanwhile (its checkpoint is then dropped, as `task retry`
+drops it), it is one step of a split task (its coordinator's one commit no
+longer runs), or it was itself resumed at start: the retry records the task
+it resumes in `resumes`, and a task that carries `resumes` is never resumed
+again on its own, so work that stops every daemon cannot loop. `task retry`
+still works on every task that stayed interrupted.
+
+When a resumed task that a conversation delegated (`session`) ends, the
+daemon appends a notice to that conversation: a user message of untrusted
+data with source `task_notice`, such as `Task <id> ("Fix the parser")
+resumed after the daemon restarted and ended merged. koteli-cli task status
+<id> shows it.`, with the names of failed checks when it failed. A notice
+for a conversation whose turn is running is held in memory and written after
+that turn ends, so the turn neither reads it as its input nor drops it.
+Once the notice is stored, the daemon publishes `ConversationNoticeAdded`;
+the TUI and the GUI reload a conversation they show that is idle, and show
+the notice as a muted line, not as a prompt. The next turn's model reads it
+as data. The conversation record does not change shape: a notice uses the
+`trust` and `source` every stored message already has. A gate a resumed task
+reaches waits as any task's gate does (`task approve`); asking it in the
+conversation is ADR-0017's next slice.
 
 ## Execution snapshots
 
@@ -260,8 +294,12 @@ distributed runtime) are Future and unplanned.
 - `cargo test -p koteli-infrastructure execution_store` covers save and load,
   stale revisions, unreadable and misplaced files, removal, and per-project
   directories.
-- A snapshot exists only while its agent runs; after a clean shutdown the
-  directory is empty, and only a crash leaves files behind.
+- A snapshot exists only while its agent runs; a clean shutdown cancels
+  agents, so only a crash or a killed daemon leaves files behind, which the
+  next start reads as the tasks to resume.
+- `cargo test -p koteli-application resume` covers choosing what resumes at
+  start and each reason a task stays interrupted; `conversations` covers a
+  notice on an idle conversation and one held for a running turn.
 
 ## Related documents
 
