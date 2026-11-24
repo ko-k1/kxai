@@ -20,7 +20,9 @@ records where each task's time goes (S1), holds back tasks whose writes
 overlap a running one, and keeps a human's gate answer off the deadline
 (S2a). `suspended` and `resuming` are not used yet.
 
-Decided by [ADR-0014](../adr/0014-durable-execution-runtime.md).
+Decided by [ADR-0014](../adr/0014-durable-execution-runtime.md); resuming at
+start and runtime suspension are decided, not built, by
+[ADR-0017](../adr/0017-interrupted-work-resumes.md).
 
 ## Goal
 

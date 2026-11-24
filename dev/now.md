@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-051
-- **Status**: proposed
+- **Status**: approved (by the user 2026-11-24, "approve")
 - **Outcome**: delegated work survives what stops it today: a `kotelid` restart resumes each in-flight agent from its execution snapshot instead of deleting it; a plan's steps can wait for each other; the runtime itself suspends an agent (a budget or provider pause) and resumes it through the unused `suspended` and `resuming` states; repository operations can run in the OCI container, under Podman as well as Docker.
 - **Why now**: the user took runtime robustness back into pre-release scope on 2026-11-24 and chose it first ("Runtime robustness"), ahead of more agent roles, smarter routing, and semantic memory, which all run longer work that has to survive restarts.
 - **Source gaps**: [Ordered plan steps (S6)](gaps.md) (Design); Execution snapshots and store, Suspension mechanism, Container sandbox, Sandbox (container) (Partial). Owning pages: [execution runtime](../docs/core/execution-runtime.md), [security model](../docs/core/security-model.md).
@@ -39,7 +39,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | An ADR and plan answer what a snapshot holds to resume, which states resume, a moved-on repository, suspension triggers, and the persisted and wire changes; the user agrees; docs checks pass. | to create | pending |
+| S1 | An ADR and plan answer what a snapshot holds to resume, which states resume, a moved-on repository, suspension triggers, and the persisted and wire changes; the user agrees; docs checks pass. | T-230 | done |
 | S2 | Killing `kotelid` mid-task and starting it again finishes the task from its snapshot (seen live); a snapshot that cannot resume ends `interrupted` with its reason. | to create | pending |
 | S3 | The runtime suspends and resumes an agent on the S1 triggers, with `AgentLifecycleChanged` showing `suspended` and `resuming` (seen live). | to create | pending |
 | S4 | A plan step waits for the steps it depends on (seen live with two dependent targets). | to create | pending |
