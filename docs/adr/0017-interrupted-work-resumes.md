@@ -10,7 +10,11 @@ reading_order: 17
 # ADR-0017: Interrupted Work Resumes on Its Own
 
 Status: **Partial — accepted decision; decisions 1, 2, and 5 built (I-051
-S2), 3 and 4 not yet** as of 2026-11-24.
+S2), 4 built (I-051 S3), 3 not yet** as of 2026-11-25.
+Amended 2026-11-25 (I-051 S3): suspension is the task state `Suspended`,
+not the agent lifecycle states; each try runs a new agent that continues
+from the checkpoint, and a suspended attempt is recorded `failed (provider)`
+so older daemons read its record.
 Amended 2026-11-24 (I-051 S2): a notice is an ordinary stored message (a
 user message of untrusted data with source `task_notice`), so the
 conversation record gains no message kind and older daemons read it; the

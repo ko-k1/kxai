@@ -17,15 +17,18 @@ unfinished task as failed, interrupted (S7a); retrying one resumes its code
 worker from its last completed model turn when the files it edited are
 unchanged (S7b), and since I-051 S2 the daemon does that retry itself at
 start for each task a stopped daemon left running and tells the delegating
-conversation how it ended ([resuming at start](#resuming-at-start)). The runtime also
+conversation how it ended ([resuming at start](#resuming-at-start)). Since
+I-051 S3 a task whose provider stays unavailable is suspended and tried
+again instead of failing ([suspension](#suspension-on-provider-outages)).
+The runtime also
 records where each task's time goes (S1), holds back tasks whose writes
 overlap a running one, and keeps a human's gate answer off the deadline
-(S2a). `suspended` and `resuming` are not used yet.
+(S2a). The agent lifecycle states `suspended` and `resuming` are not used:
+suspension is a task state, and each try runs a new agent.
 
 Decided by [ADR-0014](../adr/0014-durable-execution-runtime.md); resuming at
-start and runtime suspension by
-[ADR-0017](../adr/0017-interrupted-work-resumes.md), of which suspension is
-not built yet.
+start and suspension on provider outages by
+[ADR-0017](../adr/0017-interrupted-work-resumes.md).
 
 ## Goal
 
@@ -227,6 +230,36 @@ as data. The conversation record does not change shape: a notice uses the
 reaches waits as any task's gate does (`task approve`); asking it in the
 conversation is ADR-0017's next slice.
 
+## Suspension on provider outages
+
+Since I-051 S3 ([ADR-0017](../adr/0017-interrupted-work-resumes.md) Decision
+4), an attempt that fails because its model provider stays unavailable (the
+errors `LLMError::is_provider_unavailable` names, after the HTTP client's own
+retries) no longer ends its task when the task has a checkpoint to continue
+from. The runtime instead:
+
+- ends the attempt as `failed (provider)` in its timing, the outcome older
+  daemons read, and moves the task `Running -> Suspended`, releasing its
+  scheduler slot and keeping its checkpoint;
+- after `SuspensionLimits::retry_after` (60 s) queues it again
+  (`Suspended -> Queued`), and its next attempt continues from the checkpoint,
+  as a stale-reads retry does; that attempt's first model call is the probe,
+  so no other request is sent;
+- suspends it again on the same failure, until `SuspensionLimits::limit` (30
+  minutes) after the first suspension, past which the task fails `Failed
+  (provider)` as before, its checkpoint kept for `task retry`.
+
+The time a task spends suspended is off its time budget (its start moves
+forward by it, as a human's gate answer is kept off), and `run_coding_task`
+does not count it toward its wait deadline; the delegation's progress says
+`suspended: the model provider is unavailable; …`. A task cancelled while
+suspended stays cancelled, and a daemon stop records it interrupted, its
+checkpoint kept for `task retry` (it ran no agent, so the next start does not
+resume it on its own). A task without a checkpoint (one that completed no
+model turn, a coordinator) still fails at once, and `run_coding_task`'s own
+three cooldowns still resume those
+([provider outages](../agents/conversational-agent.md#provider-outages)).
+
 ## Execution snapshots
 
 `ExecutionSnapshot` is what the runtime needs to rebuild an execution
@@ -297,6 +330,9 @@ distributed runtime) are Future and unplanned.
 - A snapshot exists only while its agent runs; a clean shutdown cancels
   agents, so only a crash or a killed daemon leaves files behind, which the
   next start reads as the tasks to resume.
+- `cargo test -p koteli-core suspend` covers a suspended task continuing,
+  cancelled while suspended, and (`an_outage_past`) failing past the limit
+  or without a checkpoint.
 - `cargo test -p koteli-application resume` covers choosing what resumes at
   start and each reason a task stays interrupted; `conversations` covers a
   notice on an idle conversation and one held for a running turn.

@@ -52,9 +52,14 @@ Pending -> Queued -> Running -> Passed -> Merged
                          +-> Failed
                          +-> Retry -> Queued/Running
                          |       \-> RetryExhausted
-                         +-> Suspended -> Running
+                         +-> Suspended -> Queued/Running
+                         |           \-> Cancelled
                          \-> Cancelled
 ```
+
+The runtime moves a task `Suspended` when its model provider stays
+unavailable and the attempt can continue, then `Queued` again for its next
+try ([execution runtime](execution-runtime.md#suspension-on-provider-outages)).
 
 `Failed`, `RetryExhausted`, `Cancelled`, and `Merged` are terminal.
 `TaskStateMachine::transition` validates every edge through

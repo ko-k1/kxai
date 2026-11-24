@@ -1457,6 +1457,33 @@ async fn a_task_past_its_deadline_is_cancelled_and_reported() {
     assert!(!harness.delegated.committed());
 }
 
+/// A task the runtime suspended for an unavailable provider waits off the
+/// deadline, so the delegation does not cancel it (ADR-0017 Decision 4).
+#[tokio::test]
+async fn a_suspended_task_outlasts_the_deadline_and_is_not_cancelled() {
+    let mut readings: Vec<TaskReading> = std::iter::repeat_with(|| reading(TaskState::Suspended))
+        .take(60)
+        .collect();
+    readings.push(reading(TaskState::Merged));
+    let harness = harness_with(
+        readings,
+        |_| Vec::new(),
+        WaitLimits {
+            deadline: Duration::from_millis(40),
+            poll: Duration::from_millis(2),
+        },
+    );
+
+    let result = harness.tool.call(call_args(json!(["src/lib.rs"]))).await;
+
+    let (ToolResult::Text(text) | ToolResult::Error(text)) = &result;
+    assert!(!text.contains("so it was cancelled"), "{text}");
+    assert!(
+        harness.runtime.cancelled.lock().unwrap().is_empty(),
+        "{text}"
+    );
+}
+
 #[tokio::test]
 async fn losing_sight_of_a_task_cancels_it() {
     // No reading at all: the runtime cannot be read after the submission.
