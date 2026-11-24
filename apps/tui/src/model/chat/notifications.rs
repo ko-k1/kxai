@@ -107,9 +107,9 @@ mod tests {
     #[test]
     fn duplicate_consecutive_notification_is_suppressed() {
         let mut chat = test_chat();
-        chat.notify_info("Attached to live session from another TUI.");
+        chat.notify_info("Following this conversation's live turn from another client.");
         assert_eq!(chat.notifications.len(), 1);
-        chat.notify_info("Attached to live session from another TUI.");
+        chat.notify_info("Following this conversation's live turn from another client.");
         assert_eq!(chat.notifications.len(), 1);
     }
 

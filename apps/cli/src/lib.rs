@@ -138,6 +138,26 @@ mod tests {
 
     use super::*;
 
+    /// Bare `conversation` and `remote` list, as `clients` does, and `ask`
+    /// takes `--agent` with `--profile` kept as its older name (I-048 S2).
+    #[test]
+    fn list_commands_default_to_list_and_ask_takes_agent() {
+        for args in [
+            ["koteli-cli", "conversation"],
+            ["koteli-cli", "remote"],
+            ["koteli-cli", "clients"],
+        ] {
+            assert!(Cli::try_parse_from(args).is_ok(), "{args:?}");
+        }
+        for flag in ["--agent", "--profile"] {
+            let cli = Cli::try_parse_from(["koteli-cli", "ask", flag, "plan", "hi"]).unwrap();
+            let Some(Command::Ask(ask)) = cli.command else {
+                panic!("not ask");
+            };
+            assert_eq!(ask.profile, "plan", "{flag}");
+        }
+    }
+
     #[test]
     fn root_parser_keeps_documented_command_surface() {
         let command = Cli::command();

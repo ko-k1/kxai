@@ -138,19 +138,20 @@ const fn slash_command_with_args(
 }
 
 pub const SLASH_COMMANDS: &[SlashCommand] = &[
-    slash_command("/help", "Show this help"),
-    slash_command("/agent", "Select agent (build/plan/ask/refactor)"),
-    slash_command("/new", "New session"),
-    slash_command_with_args("/rename", "<title>", "Rename the current saved session"),
+    slash_command("/help", "Show slash commands"),
+    slash_command("/agent", "Choose this conversation's agent profile"),
+    slash_command("/new", "Start a new conversation"),
+    slash_command_with_args("/rename", "<title>", "Rename this conversation"),
     slash_command("/tabs", "Show live tabs"),
     slash_command("/tab close", "Close focused tab"),
-    slash_command("/split", "Open session in split"),
+    slash_command("/split", "Open a conversation in a split pane"),
     slash_command("/unsplit", "Collapse split panes"),
-    slash_command("/tasks", "Show task list"),
-    slash_command("/graph", "Show this session's agent graph (Ctrl+G)"),
+    slash_command("/tasks", "Show background tasks"),
+    slash_command("/graph", "Show this conversation's agent graph"),
     slash_command("/exit", "Exit the app"),
     slash_command("/quit", "Exit the app (alias of /exit)"),
-    slash_command("/retry", "Re-send last message"),
+    slash_command("/retry", "Retry the failed turn"),
+    slash_command("/stop", "Stop the running turn"),
     slash_command("/undo", "Take back the last turn and its file changes"),
     slash_command("/details", "Toggle thoughts and tool details"),
     slash_command("/copy", "Copy the last answer's markdown"),
@@ -166,21 +167,21 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     ),
     slash_command("/context", "Show context and cache telemetry"),
     slash_command("/cost", "Show cumulative token spend"),
-    slash_command("/status", "Show agent, model, project, and session"),
+    slash_command("/status", "Show agent, model, project, and conversation"),
     slash_command("/preferences", "Configure rendering and status-bar metrics"),
     slash_command("/statusbar", "Compatibility alias for /preferences"),
     slash_command("/models", "Choose the model and thinking level"),
     slash_command_with_args(
         "/unattended",
         "[wait|automate]",
-        "Show or set what prompts do while no client answers",
+        "Show or set what prompts do while no client answers (wait, automate)",
     ),
     slash_command_with_args(
         "/theme",
         "[name | create <name>]",
         "List, select, or create a color theme",
     ),
-    slash_command("/session", "Open session picker"),
+    slash_command("/conversations", "Open the conversation picker"),
     slash_command("/init", "Create .koteli/ project config"),
 ];
 
@@ -191,9 +192,11 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
 /// doubling the completion list, so neither the list nor `/help` shows them.
 pub const SLASH_ALIASES: &[(&str, &str)] = &[
     ("/q", "/exit"),
-    ("/resume", "/session"),
-    ("/continue", "/session"),
-    ("/history", "/session"),
+    ("/resume", "/conversations"),
+    ("/continue", "/conversations"),
+    ("/history", "/conversations"),
+    ("/session", "/conversations"),
+    ("/sessions", "/conversations"),
     ("/project", "/status"),
     ("/model", "/models"),
     ("/settings", "/preferences"),
@@ -1026,9 +1029,11 @@ mod tests {
     fn aliases_resolve_to_koteli_commands_and_keep_arguments() {
         for (input, expected) in [
             ("/q", "/exit"),
-            ("/resume", "/session"),
-            ("/continue", "/session"),
-            ("/history", "/session"),
+            ("/resume", "/conversations"),
+            ("/continue", "/conversations"),
+            ("/history", "/conversations"),
+            ("/session", "/conversations"),
+            ("/sessions", "/conversations"),
             ("/project", "/status"),
             ("/model", "/models"),
             ("/settings", "/preferences"),
@@ -1041,8 +1046,10 @@ mod tests {
             ("/thinking", "/details"),
             ("/effort", "/models"),
             ("/variants", "/models"),
+            // The old names of the conversation picker.
+            ("/session", "/conversations"),
+            ("/sessions list", "/conversations list"),
             // Not aliases: unchanged.
-            ("/session", "/session"),
             ("/quick", "/quick"),
             ("/qq", "/qq"),
             ("/clear", "/clear"),
@@ -1087,7 +1094,7 @@ mod tests {
         let (shown, no_match) = displayed_slash_commands("/resume");
         assert!(!no_match);
         assert_eq!(shown.len(), 1);
-        assert_eq!(shown[0].name, "/session");
+        assert_eq!(shown[0].name, "/conversations");
     }
 
     #[test]
@@ -1143,7 +1150,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(names("/ctx").first(), Some(&"/context"), "letters in order");
-        assert_eq!(names("/ses")[0], "/session", "a prefix first");
+        assert_eq!(names("/conv")[0], "/conversations", "a prefix first");
         assert!(names("/plit").contains(&"/split"), "a substring");
         assert!(
             names("/spend").contains(&"/cost"),

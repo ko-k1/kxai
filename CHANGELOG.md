@@ -2,7 +2,21 @@
 
 ## [Unreleased]
 
+### Changed
+- **One name for a conversation in every client**: the TUI and GUI now say "conversation" where
+  they said "session" or "thread" (the picker, `/new`, `/rename`, `/status`, the graph, the
+  per-conversation allow button), as `koteli-cli` already did. The TUI's picker is
+  `/conversations`; `/session` and `/sessions` still open it. `koteli-cli ask` prints
+  `conversation <id>` first on stderr, and `task list` heads its column `Conversation`; JSON fields
+  are unchanged.
+- **Shared slash commands read the same** in the TUI and GUI (`/help`, `/agent`, `/new`, `/tasks`,
+  `/graph`, `/retry`, `/stop`, `/unattended`).
+- **`koteli-cli ask --agent <name>`** names the agent profile, as `/agent` does in the TUI and GUI;
+  `--profile` still works.
+
 ### Added
+- **`/stop` in the TUI** stops the running turn at once, as `Esc` twice and the GUI's `/stop` do.
+- **Bare `koteli-cli conversation` and `koteli-cli remote` list**, as `koteli-cli clients` does.
 - **The TUI says which client sent a message or answered a prompt**: when another client sends into
   the conversation a TUI has open, the TUI says ``Message from `<client>` ``, and a prompt answered
   elsewhere now names who answered (`` `laptop` allowed write_file. `` instead of "Another client

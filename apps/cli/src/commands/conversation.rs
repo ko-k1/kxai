@@ -12,8 +12,9 @@ use crate::output::format::OutputFormat;
 
 #[derive(Args)]
 pub struct ConversationCommand {
+    /// `list` when absent, as `koteli-cli clients` does.
     #[command(subcommand)]
-    pub command: ConversationSubcommand,
+    pub command: Option<ConversationSubcommand>,
 }
 
 #[derive(Subcommand)]
@@ -27,7 +28,7 @@ pub async fn handle_conversation(
     command: ConversationCommand,
     output: OutputFormat,
 ) -> CliResult<()> {
-    match command.command {
+    match command.command.unwrap_or(ConversationSubcommand::List) {
         ConversationSubcommand::List => {
             let gateway = DaemonGateway::connect_current_dir().await?.into_chat();
             let listed = gateway.list_conversations().await?;

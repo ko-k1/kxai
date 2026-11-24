@@ -149,7 +149,7 @@ fn confirmation_tool_line(pc: &PendingConfirmation, max_width: usize) -> Line<'s
 fn confirmation_button_line(pc: &PendingConfirmation, max_width: usize) -> Line<'static> {
     let buttons = [
         " Allow once ",
-        " Per-session ",
+        " Per-conversation ",
         " Allow on this dir ",
         " Ask agent ",
         " Deny ",

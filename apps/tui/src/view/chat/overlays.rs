@@ -766,7 +766,7 @@ fn render_session_picker(
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
         .border_style(Style::default().fg(theme().accent))
-        .title(" Sessions ")
+        .title(" Conversations ")
         .title_style(
             Style::default()
                 .fg(theme().accent)
@@ -790,7 +790,7 @@ fn render_session_picker(
     let mut content = vec![
         Line::from(""),
         Line::from(Span::styled(
-            "  Select Session",
+            "  Select Conversation",
             Style::default()
                 .fg(theme().accent)
                 .add_modifier(Modifier::BOLD),
@@ -802,12 +802,12 @@ fn render_session_picker(
 
     if catalog.sessions.is_empty() {
         content.push(Line::from(Span::styled(
-            "  No saved sessions",
+            "  No saved conversations",
             Style::default().fg(theme().muted),
         )));
     } else if sessions.is_empty() {
         content.push(Line::from(Span::styled(
-            "  No matching sessions",
+            "  No matching conversations",
             Style::default().fg(theme().muted),
         )));
     } else {
@@ -909,7 +909,7 @@ fn render_session_delete_confirmation(
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
         .border_style(Style::default().fg(theme().warn))
-        .title(" Delete session ")
+        .title(" Delete conversation ")
         .title_style(
             Style::default()
                 .fg(theme().warn)
@@ -920,7 +920,7 @@ fn render_session_delete_confirmation(
     let content = vec![
         Line::from(""),
         Line::from(Span::styled(
-            "  Delete this session?",
+            "  Delete this conversation?",
             Style::default()
                 .fg(theme().warn)
                 .add_modifier(Modifier::BOLD),

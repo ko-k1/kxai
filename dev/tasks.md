@@ -28,6 +28,11 @@ None.
 
 ### I-048 Consistency and polish
 
+#### T-218: I-048 S2 — one name for conversations, `/stop`, bare list commands, shared descriptions, `ask --agent`
+- **Status**: ✅ done | **Priority**: medium | **Area**: tui, gui, cli, docs
+- **Desc**: audit items N1–N5. User-facing "session" and "thread" become "conversation" in the TUI and GUI (picker, notices, `/status`, graph titles and buttons, the per-conversation allow button) and in `koteli-cli` (`ask`'s stderr line and its waiting message, `task list`'s column, `audit`'s label); JSON and wire names unchanged. TUI `/conversations` (the picker; `/session` and `/sessions` became aliases) and `/stop`; the eight slash commands both clients share now have one description; bare `koteli-cli conversation` and `remote` list; `ask --agent` with `--profile` as an alias.
+- **Acceptance passed** (2026-11-24): tests for `/stop` (idle notice and a stopped turn) and the parser (bare lists, `--agent` and `--profile`), each seen failing against a break; the TUI's, GUI's, and CLI's existing tests updated to the new wording and passing; a script comparing the shared slash descriptions found all eight equal. Live against a `mock` daemon: `ask --agent build "hi"` printed `conversation <id>` and the answer, `ask --profile build` still ran, bare `conversation` and `remote` listed; in a TUI pty `/conversations` and `/session` opened the `Conversations` picker (`Select Conversation`, `No saved conversations`), `/stop` while idle drew `No turn is running to stop`, `/new` drew `Started a new conversation.` UNVERIFIED: the GUI on screen (model tests).
+
 #### T-217: I-048 S1 — audit names, messages, exit codes, and docs across clients
 - **Status**: ✅ done | **Priority**: medium | **Area**: cli, tui, gui, docs (audit only)
 - **Desc**: list each mismatch across `koteli-cli`, the TUI, and the GUI (names and options, messages for the same failure, exit codes) and each Current `docs/` page that no longer matches the code, with where it shows, a proposed fix, and its compatibility cost, in `.agents/plans/2026-11-24-consistency-audit.md`.

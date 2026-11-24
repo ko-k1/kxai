@@ -171,7 +171,7 @@ impl ChatModel {
 
     #[cfg(test)]
     pub fn start_new_session(&mut self) {
-        self.reset_chat_state("Started new session.");
+        self.reset_chat_state("Started a new conversation.");
     }
 
     pub fn clear_deleted_current_session(&mut self, system_message: impl Into<String>) {

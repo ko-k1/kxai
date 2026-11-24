@@ -231,7 +231,7 @@ impl App {
                 }
                 if let Some(error) = outcome.error {
                     tab.chat
-                        .notify_error(format!("Session write failed: {error}"));
+                        .notify_error(format!("Saving the conversation failed: {error}"));
                 }
             }
         }

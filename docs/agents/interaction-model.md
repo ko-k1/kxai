@@ -218,10 +218,10 @@ Interactive:
   koteli-cli chat [--provider <name>] [--allow-destructive]
   koteli-cli chat --resume <conversation-id> [--allow-destructive]
                                        # a conversation the running daemon keeps, shared with other clients
-  koteli-cli conversation list         # the daemon's conversations, newest first (--output json: one per line)
+  koteli-cli conversation [list]       # the daemon's conversations, newest first (--output json: one per line)
 
 Scripted (one turn in the running daemon's chat):
-  koteli-cli ask "<prompt>" | - [--yes | --interactive] [--unattended wait|automate] [--profile <name>] [--root <dir>] [--timeout <secs>]
+  koteli-cli ask "<prompt>" | - [--yes | --interactive] [--unattended wait|automate] [--agent <name>] [--root <dir>] [--timeout <secs>]
 
 Daemon Control:
   koteli-cli start [--workers] [--repo-path] [--llm-*]
@@ -235,7 +235,7 @@ System:
   koteli-cli pair --name <name> [--expires <n>s|m|h|d]
                                        # a client token for another machine, printed once
   koteli-cli clients [list] | koteli-cli clients revoke <name>
-  koteli-cli remote add <name> <host:port> --token <token>|- | koteli-cli remote list | koteli-cli remote remove <name>
+  koteli-cli remote add <name> <host:port> --token <token>|- | koteli-cli remote [list] | koteli-cli remote remove <name>
   koteli-cli --daemon <name> <command>  # any command against a stored remote (or KOTELI_DAEMON=<name>)
   koteli-cli config show | koteli-cli config validate | koteli-cli metrics
 
@@ -244,15 +244,16 @@ Output:
   koteli-cli --output json <non-interactive-command>
 ```
 
-`koteli-cli ask` runs one chat turn in the daemon, in a new chat session
-(its id is printed to stderr and is the `session` of every task the turn
-delegates), and exits when the turn ends; a turn that delegates ends after
+`koteli-cli ask` runs one chat turn in the daemon, in a new conversation
+(stderr's first line is `conversation <id>`, and that id is the `session` of
+every task the turn delegates), and exits when the turn ends; a turn that delegates ends after
 the delegated work. The reply goes to stdout and tool steps to stderr,
 then one stderr line per task the turn delegated (`task <id> <state>:
 <description>`, split children indented); `--output json` prints one
 object (`session`, `reply`, `status`, `denied`, `tasks` — the session's
 task summaries — and `error` when the turn failed). The turn runs with
-`--profile` (default `build`), which must grant write and bash for the turn
+`--agent` (default `build`; `--profile` is its older name, still accepted),
+which must grant write and bash for the turn
 to delegate. The seeded `build` profile names a hosted provider, so a fresh
 install needs that provider's key, or `provider = "mock"` in
 `~/.koteli/agents.toml`, before `ask` answers. Without `--yes` every confirmation, delegation included, is
@@ -263,7 +264,7 @@ y/N, a worker's question with a text answer (Enter alone declines it);
 `koteli-cli chat --resume` asks the same way. `--unattended` sets the
 conversation's [unattended mode](conversational-agent.md#current-implementation)
 from this turn on: with `wait`, a prompt `ask` would deny is left waiting
-instead (`<prompt> waits for an answer from another client (session <id>)`),
+instead (`<prompt> waits for an answer from another client (conversation <id>)`),
 for a TUI or another client to answer; with `automate`, the daemon answers
 every prompt by policy, so none reaches `ask`. `--timeout` and Ctrl+C cancel the turn in the daemon,
 which cancels the task the turn was waiting on (and its split children), as
@@ -431,7 +432,8 @@ composer unsent. `Ctrl+W`, `Ctrl+B`,
 sidebar, find, focus). For users coming from Claude Code, OpenCode,
 Codex, or Gemini CLI, the TUI takes their names when typed in full, without
 listing them in completion or `/help`: `/q` runs `/exit`; `/resume`,
-`/continue`, and `/history` open the session picker; `/project` runs
+`/continue`, and `/history` open the conversation picker (`/conversations`,
+also reached by its older names `/session` and `/sessions`); `/project` runs
 `/status`; `/model` runs `/models`; `/settings` and `/config` run `/preferences`; `/usage` runs
 `/cost`; `/themes` runs `/theme`; `/mode` and `/agents` run `/agent`;
 `/compress` runs `/compact`; `/thinking` runs `/details`; and `/effort` and
@@ -505,8 +507,8 @@ failures and backpressure.
   no longer streams it, the tab reads the stored conversation once
   (`conversation.get`), appends a turn that finished meanwhile to the local
   session, and offers `/retry` for one the daemon could not finish
-  ([migration](../migrations/2026-11-turns-outlive-the-tui.md)). The session
-  picker (`/sessions`) also lists the daemon's conversations, those another
+  ([migration](../migrations/2026-11-turns-outlive-the-tui.md)). The conversation
+  picker (`/conversations`) also lists the daemon's conversations, those another
   client started included (`conversation.list`, asked each time the picker
   opens; such a row's agent column reads `daemon`), and marks a row
   `awaiting you: <prompt>` while its turn waits; opening a conversation only
@@ -567,13 +569,13 @@ separator, or press `Alt+Shift+↑/↓` (terminal) and `Alt+Shift+←/→`
 ## GUI (`koteli-gui`)
 
 GPUI desktop app for Windows and Linux (Wayland/X11), laid out like a desktop
-coding agent: a thread sidebar, a transcript, and a composer. It connects to
+coding agent: a conversation sidebar, a transcript, and a composer. It connects to
 the discovered daemon, or to the [remote daemon](#remote-daemons)
 `koteli-gui --daemon <name>` (or `KOTELI_DAEMON`) names, retrying the same one.
 
-- **Threads.** Each thread is one daemon conversation (`conversation_id`). A
+- **Conversations.** Each sidebar entry is one daemon conversation (`conversation_id`). A
   prompt starts a daemon-run agent turn (`chat_agent.start`, root `.`, the
-  thread's selected agent profile or the daemon default,
+  conversation's selected agent profile or the daemon default,
   `allow_destructive: false`) and the GUI follows its session
   (`chat_session.attach`), re-attaching up to three times after a lost
   connection. The transcript shows streamed text with fenced code blocks,
@@ -582,37 +584,37 @@ the discovered daemon, or to the [remote daemon](#remote-daemons)
   deny) answered with `chat_agent.confirm`. The `Transcript` event's messages
   become the next turn's history; a failed turn the daemon marks safe offers
   Retry. Stop (`Esc`) cancels with `chat_session.cancel`. Turns keep running in
-  background threads; the sidebar marks running, approval-needed, and failed
-  threads. On connecting it also lists the daemon's stored conversations
+  background conversations; the sidebar marks running, approval-needed, and failed
+  conversations. On connecting it also lists the daemon's stored conversations
   (`conversation.list`, again on refresh), marked approval-needed while a
-  prompt awaits; opening one reads it (`conversation.get`) into the thread,
+  prompt awaits; opening one reads it (`conversation.get`) into the conversation,
   tool calls as settled cards, and follows its turn if one is running. A
-  thread the daemon keeps sends each turn with `conversation.send` and only
-  its new message; a new thread's first turn imports as before. The GUI
+  conversation the daemon keeps sends each turn with `conversation.send` and only
+  its new message; a new conversation's first turn imports as before. The GUI
   attaches asking for `user_message` and `prompt_resolved`: a turn another
-  client starts on an open thread (announced by `ChatTurnStarted` on the
+  client starts on an open conversation (announced by `ChatTurnStarted` on the
   event stream) is followed, its prompt shown as `client-3 · …`, and an
   approval card someone else settles closes as `Allowed once by client-3`.
   It asks for typed prompts too: a card offers the answers the prompt lists,
   and while one that accepts text is open (a worker's question), what the
   composer sends answers it.
-  Threads made here and not yet sent live in memory only.
+  Conversations made here and not yet sent live in memory only.
 - **Input.** Fields are focusable, IME-aware GPUI text inputs: `Enter` sends,
   `Shift+Enter` adds a line, `Tab` moves between form fields (or completes the
   highlighted slash command), and clipboard and selection keys use the platform
-  modifier. `Ctrl+N` opens a new thread, `Ctrl+T` the background tasks, `Ctrl+L`
+  modifier. `Ctrl+N` opens a new conversation, `Ctrl+T` the background tasks, `Ctrl+L`
   the composer.
 - **Slash commands.** A single-line composer entry starting with `/` runs a
   command instead of a prompt: `/help`, `/agent [name]`, `/new`, `/tasks`,
   `/graph`, `/retry`, `/stop`, and `/unattended [wait|automate]`, which shows
-  the thread's unattended mode or sets it from its next turn (or the next
-  thread's, when none is open); the composer's hint shows the mode beside the
+  the conversation's unattended mode or sets it from its next turn (or the next
+  conversation's, when none is open); the composer's hint shows the mode beside the
   agent. `/agent` lists the daemon's profiles
   (`get_agent_profiles`) and the current choice; `/agent <name>` switches the
-  current thread, or the next thread when none is open, and the choice travels
-  as `chat_agent.start`'s `profile`. `/agent default` returns a thread, or the
-  next thread, to the daemon default; a declared profile named `default` still
-  wins. Switching is refused while that thread's turn runs, or for a profile
+  current conversation, or the next conversation when none is open, and the choice travels
+  as `chat_agent.start`'s `profile`. `/agent default` returns a conversation, or the
+  next conversation, to the daemon default; a declared profile named `default` still
+  wins. Switching is refused while that conversation's turn runs, or for a profile
   the daemon does not report. Matching command and profile names appear above
   the composer while you type; `Up`/`Down` move the highlight, `Tab` completes
   it, and `Esc` first trims the command to `/` and then clears it instead of

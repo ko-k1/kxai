@@ -192,14 +192,14 @@ impl App {
                             button.bg(theme::BG_ACTIVE)
                         })
                         .hover(|style| style.bg(theme::BG_HOVER))
-                        .child(div().text_size(px(13.)).child("+  New thread"))
+                        .child(div().text_size(px(13.)).child("+  New conversation"))
                         .child(shortcut_hint("Ctrl N"))
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.navigate_to(Nav::Chat(None), window, cx);
                         })),
                 ),
             )
-            .child(section_label("Threads"))
+            .child(section_label("Conversations"))
             .child(
                 div()
                     .id("thread-list")
@@ -217,7 +217,7 @@ impl App {
                                 .py(px(6.))
                                 .text_size(px(12.))
                                 .text_color(theme::TEXT_MUTED)
-                                .child("No threads yet"),
+                                .child("No conversations yet"),
                         )
                     })
                     .children(threads),
@@ -330,7 +330,9 @@ impl App {
                     .min_w(px(0.))
                     .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(thread.map_or_else(|| "New thread".to_string(), |t| t.title.clone())),
+                    .child(
+                        thread.map_or_else(|| "New conversation".to_string(), |t| t.title.clone()),
+                    ),
             )
             .when_some(thread, |header, thread| {
                 header.child(
@@ -384,7 +386,7 @@ impl App {
             ("Enter", "send"),
             ("Shift Enter", "new line"),
             ("Esc", "stop a running turn"),
-            ("Ctrl N", "new thread"),
+            ("Ctrl N", "new conversation"),
             ("Ctrl T", "background tasks"),
             ("/agent", "switch the agent profile"),
             ("/help", "show slash commands"),
@@ -845,7 +847,7 @@ impl App {
                             div()
                                 .p(px(24.))
                                 .text_color(theme::TEXT_SECONDARY)
-                                .child("No tasks yet. Tasks are created by agents: ask for the work in a thread, and its agent delegates it here."),
+                                .child("No tasks yet. Tasks are created by agents: ask for the work in a conversation, and its agent delegates it here."),
                         )
                     })
                     .children(rows),

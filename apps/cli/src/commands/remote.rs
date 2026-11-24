@@ -11,8 +11,9 @@ use crate::output::format::OutputFormat;
 
 #[derive(Args)]
 pub struct RemoteCommand {
+    /// `list` when absent, as `koteli-cli clients` does.
     #[command(subcommand)]
-    pub command: RemoteSubcommand,
+    pub command: Option<RemoteSubcommand>,
 }
 
 #[derive(Subcommand)]
@@ -47,7 +48,7 @@ pub enum RemoteSubcommand {
 pub fn handle_remote(command: RemoteCommand, output: OutputFormat) -> CliResult<()> {
     let remotes = Remotes::user();
     let mut stdout = std::io::stdout().lock();
-    match command.command {
+    match command.command.unwrap_or(RemoteSubcommand::List) {
         RemoteSubcommand::Add {
             name,
             address,
