@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-051 Runtime robustness
+
+#### T-230: I-051 S1 — design resume at start and runtime suspension
+- **Status**: ✅ done | **Priority**: medium | **Area**: runtime (design)
+- **Desc**: [ADR-0017](../docs/adr/0017-interrupted-work-resumes.md) and its [plan](../.agents/plans/2026-11-24-resume-and-suspend.md): snapshots index what to resume and checkpoints hold the state; a resumed task's outcome is a `notice` in the conversation that delegated it; a gate after a restart is a typed prompt there; provider outages suspend for up to 30 minutes; at most one automatic resume per task per start.
+- **Acceptance passed** (2026-11-24): the user chose auto-resume with the outcome posted, suspension on outages, and the record's `notice` kind with a migration note; docs checks pass.
+
 ### I-050 Pre-release 0.2.0-rc.1 (stopped 2026-11-24)
 
 #### T-228: I-050 S2 — a readable changelog and the 0.2 line as the migration release
