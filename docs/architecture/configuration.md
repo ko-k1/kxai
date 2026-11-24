@@ -235,7 +235,7 @@ port, http_port, workers, repository_mode, repo_path,
 llm_provider, llm_api_key, llm_model, llm_base_url,
 llm_temperature, context_window, auto_compact, auto_compact_threshold,
 sandbox, agent_shell, agent_sandbox, image, command_tool, orchestration,
-allow_destructive, validation, events, prices, telemetry, conversations
+allow_destructive, validation, events, prices, telemetry, conversations, remote
 ```
 
 `[image]` accepts `provider` (`openai_compat` or `mock`, required),
@@ -310,6 +310,26 @@ environment; with neither, nothing is exported and no exporter runs. Any
 other value refuses to start the daemon. Like every daemon setting it is
 read from `~/.koteli/koteli.toml` only, so a project cannot send its user's
 traces elsewhere ([trace export](../operations/observability.md#trace-export)).
+
+`[remote]` starts the opt-in TLS listener for clients on other machines
+([ADR-0016](../adr/0016-remote-daemon-clients.md)): `listen` is the
+`<ip>:<port>` it binds (for example `"0.0.0.0:42139"`; a host name is
+refused), and `max_clients` (1 to 64, default 8) is how many distinct client
+tokens may be connected at once, each with as many connections as its
+client opens. Without `listen` nothing binds beyond loopback, and
+`max_clients` alone is refused. The listener serves the TCP API over TLS 1.3
+only, accepts client tokens only, and uses a self-signed certificate created
+on first start in `~/.koteli/auth/remote-key.pem` (mode 0600) and kept, so a
+pinned fingerprint survives restarts; a listener that cannot start stops the
+daemon. Like every daemon setting it is read from `~/.koteli/koteli.toml`
+only, so a project can never open its user's daemon to the network
+([remote daemons](../agents/interaction-model.md#remote-daemons)).
+
+```toml
+[remote]
+listen = "0.0.0.0:42139"
+max_clients = 8
+```
 
 `[prices]` costs each task attempt's recorded model usage in `task status`
 and `get_task`. Each `[prices.models."<model>"]` table is keyed by the model

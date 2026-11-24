@@ -38,6 +38,7 @@ pub(crate) fn build_daemon_endpoint(
         http_port: Some(http_port),
         // WHY: the token reaches clients through the user's token file only.
         auth_token: None,
+        tls_fingerprint: None,
     }
 }
 
@@ -146,6 +147,7 @@ mod tests {
             project_root: Some(root.to_string_lossy().into_owned()),
             http_port: None,
             auth_token: None,
+            tls_fingerprint: None,
         }
     }
 

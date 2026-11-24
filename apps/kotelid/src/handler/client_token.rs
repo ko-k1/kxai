@@ -21,6 +21,7 @@ pub(super) fn respond(
     request: &RequestEnvelope,
     credential: &Credential,
     clients: &ClientTokens,
+    remote_listener: Option<&koteli_protocol::RemoteListenerInfo>,
 ) -> ResponseEnvelope {
     if *credential != Credential::Daemon {
         return ResponseEnvelope::coded_err(
@@ -42,7 +43,10 @@ pub(super) fn respond(
                     params.expires_in_secs.map(Duration::from_secs),
                     now_unix_ms(),
                 )
-                .map(|issued| serialized_response(request.id, issued))
+                .map(|mut issued| {
+                    issued.remote = remote_listener.cloned();
+                    serialized_response(request.id, issued)
+                })
         }
         RpcMethod::ClientTokenList => clients
             .list()

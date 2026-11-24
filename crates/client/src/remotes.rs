@@ -40,6 +40,9 @@ pub struct RemoteSummary {
     pub name: String,
     /// `host:port`.
     pub address: String,
+    /// The pinned TLS certificate fingerprint; absent for a loopback forward.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -53,6 +56,10 @@ struct StoredRemote {
     name: String,
     address: String,
     token: String,
+    /// The daemon's TLS certificate fingerprint; absent for a loopback
+    /// forward. Optional, so files written before it still read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fingerprint: Option<String>,
 }
 
 impl std::fmt::Debug for StoredRemote {
@@ -63,6 +70,7 @@ impl std::fmt::Debug for StoredRemote {
             .field("name", &self.name)
             .field("address", &self.address)
             .field("token", &"<redacted>")
+            .field("fingerprint", &self.fingerprint)
             .finish()
     }
 }
@@ -84,24 +92,30 @@ impl Remotes {
         Self { path }
     }
 
-    /// Store `token` for the daemon at `address` under `name`.
+    /// Store `token` for the daemon at `address` under `name`; with
+    /// `fingerprint` (`sha256:<hex>`), connections use TLS and accept only
+    /// that certificate.
     ///
-    /// WHY only loopback addresses: until the daemon serves TLS (ADR-0016
-    /// Decision 4) a client token would cross the network in clear; through
-    /// `ssh -L` or another local forward, the tunnel encrypts it.
+    /// WHY loopback only without a fingerprint: a client token must never
+    /// cross the network in clear; through `ssh -L` or another local forward
+    /// the tunnel encrypts it, and otherwise the daemon's TLS listener does
+    /// (ADR-0016 Decision 4).
     pub fn add(
         &self,
         name: &str,
         address: &str,
         token: &str,
+        fingerprint: Option<&str>,
     ) -> Result<RemoteSummary, RemoteError> {
         validate_name(name)?;
         let (host, port) = parse_address(address)?;
-        if !is_loopback(&host) {
+        let fingerprint = fingerprint.map(validate_fingerprint).transpose()?;
+        if fingerprint.is_none() && !is_loopback(&host) {
             return Err(RemoteError::Invalid(format!(
-                "`{host}` is not a loopback address: until the daemon serves TLS, reach it \
-                 through `ssh -L <port>:127.0.0.1:<daemon-port> <host>` and add \
-                 127.0.0.1:<port>"
+                "`{host}` is not a loopback address: give the daemon's TLS fingerprint \
+                 (`--fingerprint sha256:…`, printed by `koteli-cli pair` when it has \
+                 `[remote] listen`), or reach it through `ssh -L \
+                 <port>:127.0.0.1:<daemon-port> <host>` and add 127.0.0.1:<port>"
             )));
         }
         let token = token.trim();
@@ -120,6 +134,7 @@ impl Remotes {
             name: name.to_owned(),
             address: authority(&host, port),
             token: token.to_owned(),
+            fingerprint,
         };
         let summary = summary(&remote);
         stored.remotes.push(remote);
@@ -161,6 +176,7 @@ impl Remotes {
         let (host, port) = parse_address(&remote.address)?;
         let mut endpoint = DaemonEndpoint::new(host, port);
         endpoint.auth_token = Some(ClientToken::new(remote.token.clone()));
+        endpoint.tls_fingerprint = remote.fingerprint.clone();
         Ok(endpoint)
     }
 
@@ -175,6 +191,7 @@ fn summary(remote: &StoredRemote) -> RemoteSummary {
     RemoteSummary {
         name: remote.name.clone(),
         address: remote.address.clone(),
+        fingerprint: remote.fingerprint.clone(),
     }
 }
 
@@ -188,6 +205,21 @@ fn validate_name(name: &str) -> Result<(), RemoteError> {
         )));
     }
     Ok(())
+}
+
+/// `sha256:` and 64 hex digits, lower-cased.
+fn validate_fingerprint(fingerprint: &str) -> Result<String, RemoteError> {
+    let fingerprint = fingerprint.trim().to_ascii_lowercase();
+    let valid = fingerprint
+        .strip_prefix("sha256:")
+        .is_some_and(|hex| hex.len() == 64 && hex.chars().all(|digit| digit.is_ascii_hexdigit()));
+    if !valid {
+        return Err(RemoteError::Invalid(format!(
+            "`{fingerprint}` is not a fingerprint such as `sha256:` and 64 hex digits, as \
+             `koteli-cli pair` prints it"
+        )));
+    }
+    Ok(fingerprint)
 }
 
 /// `host:port`, with an IPv6 host in brackets.
@@ -307,8 +339,8 @@ mod tests {
     #[test]
     fn a_stored_remote_gives_its_endpoint_with_its_token() {
         let (_home, remotes) = store();
-        remotes.add("home", "127.0.0.1:43137", TOKEN).unwrap();
-        remotes.add("v6", "[::1]:43138", TOKEN).unwrap();
+        remotes.add("home", "127.0.0.1:43137", TOKEN, None).unwrap();
+        remotes.add("v6", "[::1]:43138", TOKEN, None).unwrap();
 
         let endpoint = remotes.endpoint("home").unwrap();
         assert_eq!(
@@ -322,11 +354,13 @@ mod tests {
             [
                 RemoteSummary {
                     name: "home".into(),
-                    address: "127.0.0.1:43137".into()
+                    address: "127.0.0.1:43137".into(),
+                    fingerprint: None,
                 },
                 RemoteSummary {
                     name: "v6".into(),
-                    address: "[::1]:43138".into()
+                    address: "[::1]:43138".into(),
+                    fingerprint: None,
                 },
             ]
         );
@@ -337,6 +371,52 @@ mod tests {
     }
 
     #[test]
+    fn a_remote_with_a_fingerprint_may_be_anywhere_and_uses_tls() {
+        let (_home, remotes) = store();
+        let pinned = format!("SHA256:{}", "AB".repeat(32));
+
+        let added = remotes
+            .add("away", "192.168.1.5:42139", TOKEN, Some(&pinned))
+            .unwrap();
+
+        let expected = format!("sha256:{}", "ab".repeat(32));
+        assert_eq!(added.fingerprint.as_deref(), Some(expected.as_str()));
+        let endpoint = remotes.endpoint("away").unwrap();
+        assert_eq!(endpoint.host, "192.168.1.5");
+        assert_eq!(endpoint.tls_fingerprint.as_deref(), Some(expected.as_str()));
+        assert_eq!(
+            remotes.endpoint("away").unwrap().auth_token,
+            Some(ClientToken::new(TOKEN))
+        );
+        for bad in [
+            "ab",
+            "sha256:xyz",
+            "sha1:abc",
+            &format!("sha256:{}", "a".repeat(63)),
+        ] {
+            assert!(
+                matches!(
+                    remotes.add("bad", "192.168.1.5:1", TOKEN, Some(bad)),
+                    Err(RemoteError::Invalid(_))
+                ),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_without_fingerprints_still_reads() {
+        let (home, remotes) = store();
+        std::fs::write(
+            home.path().join("remotes.json"),
+            r#"{"schema_version":1,"remotes":[{"name":"home","address":"127.0.0.1:1","token":"kt1_a_b"}]}"#,
+        )
+        .unwrap();
+        let endpoint = remotes.endpoint("home").unwrap();
+        assert_eq!(endpoint.tls_fingerprint, None);
+    }
+
+    #[test]
     fn a_remote_off_loopback_is_refused_until_tls() {
         let (_home, remotes) = store();
         for address in [
@@ -344,10 +424,15 @@ mod tests {
             "example.com:42137",
             "[2001:db8::1]:42137",
         ] {
-            let error = remotes.add("away", address, TOKEN).unwrap_err();
-            assert!(error.to_string().contains("ssh -L"), "{address}: {error}");
+            let error = remotes.add("away", address, TOKEN, None).unwrap_err();
+            assert!(
+                error.to_string().contains("--fingerprint"),
+                "{address}: {error}"
+            );
         }
-        remotes.add("local", "localhost:42137", TOKEN).unwrap();
+        remotes
+            .add("local", "localhost:42137", TOKEN, None)
+            .unwrap();
     }
 
     #[test]
@@ -365,15 +450,15 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    remotes.add(name, address, token),
+                    remotes.add(name, address, token, None),
                     Err(RemoteError::Invalid(_))
                 ),
                 "{name:?} {address:?} {token:?}"
             );
         }
-        remotes.add("home", "127.0.0.1:1", TOKEN).unwrap();
+        remotes.add("home", "127.0.0.1:1", TOKEN, None).unwrap();
         assert!(matches!(
-            remotes.add("home", "127.0.0.1:2", TOKEN),
+            remotes.add("home", "127.0.0.1:2", TOKEN, None),
             Err(RemoteError::NameTaken(_))
         ));
     }
@@ -381,7 +466,7 @@ mod tests {
     #[test]
     fn removing_forgets_the_remote() {
         let (_home, remotes) = store();
-        remotes.add("home", "127.0.0.1:1", TOKEN).unwrap();
+        remotes.add("home", "127.0.0.1:1", TOKEN, None).unwrap();
 
         assert_eq!(remotes.remove("home").unwrap().name, "home");
         assert!(remotes.list().unwrap().is_empty());
@@ -394,7 +479,7 @@ mod tests {
     #[test]
     fn the_file_is_private_and_versioned() {
         let (home, remotes) = store();
-        remotes.add("home", "127.0.0.1:1", TOKEN).unwrap();
+        remotes.add("home", "127.0.0.1:1", TOKEN, None).unwrap();
         let path = home.path().join("remotes.json");
 
         let text = std::fs::read_to_string(&path).unwrap();
@@ -417,7 +502,7 @@ mod tests {
         std::fs::write(&path, newer).unwrap();
 
         assert!(matches!(
-            remotes.add("home", "127.0.0.1:1", TOKEN),
+            remotes.add("home", "127.0.0.1:1", TOKEN, None),
             Err(RemoteError::Unavailable(_))
         ));
         assert!(matches!(

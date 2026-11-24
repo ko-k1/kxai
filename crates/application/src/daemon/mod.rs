@@ -26,9 +26,10 @@ pub use chat::{
 pub use config::{
     AgentSandboxConfig, AgentShellConfig, DEFAULT_AUTO_COMPACT_THRESHOLD, DEFAULT_HTTP_PORT,
     DEFAULT_PORT, DEFAULT_PROVIDER, DEFAULT_WORKERS, DaemonConfigError, DaemonConfigOverrides,
-    DaemonFileConfig, OTLP_ENDPOINT_ENV, RepositoryMode, ResolvedDaemonConfig, TelemetryFileConfig,
-    ValidationSandbox, initialize_project_config, load_daemon_config, load_daemon_file,
-    load_user_daemon_file, resolve_daemon_config, write_project_gitignore,
+    DaemonFileConfig, OTLP_ENDPOINT_ENV, RemoteFileConfig, RemoteListenerSettings, RepositoryMode,
+    ResolvedDaemonConfig, TelemetryFileConfig, ValidationSandbox, initialize_project_config,
+    load_daemon_config, load_daemon_file, load_user_daemon_file, resolve_daemon_config,
+    write_project_gitignore,
 };
 pub use config_sources::{
     ConfigFile, ConfigLevel, IgnoredReason, IgnoredSetting, LayeredDaemonFile,

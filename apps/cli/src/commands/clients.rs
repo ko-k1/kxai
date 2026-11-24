@@ -101,17 +101,39 @@ fn print_issued(
             serde_json::to_writer(&mut *output, issued).map_err(CliError::internal)?;
             writeln!(output).map_err(CliError::internal)
         }
-        OutputFormat::Text => writeln!(
-            output,
-            "Client token `{}`, expires {}:\n\n  {}\n\n\
-             It is shown only now: the daemon keeps a hash of it. Anyone holding it can use \
-             this daemon as you can. Revoke it with `koteli-cli clients revoke {}`.",
-            issued.summary.label,
-            timestamp(issued.summary.expires_at_unix_ms),
-            issued.token,
-            issued.summary.label,
-        )
-        .map_err(CliError::internal),
+        OutputFormat::Text => {
+            writeln!(
+                output,
+                "Client token `{}`, expires {}:\n\n  {}\n\n\
+                 It is shown only now: the daemon keeps a hash of it. Anyone holding it can use \
+                 this daemon as you can. Revoke it with `koteli-cli clients revoke {}`.",
+                issued.summary.label,
+                timestamp(issued.summary.expires_at_unix_ms),
+                issued.token,
+                issued.summary.label,
+            )
+            .map_err(CliError::internal)?;
+            let port = issued
+                .remote
+                .as_ref()
+                .and_then(|remote| remote.listen.parse::<std::net::SocketAddr>().ok())
+                .map(|address| address.port());
+            match (&issued.remote, port) {
+                (Some(remote), Some(port)) => writeln!(
+                    output,
+                    "\nThe daemon's TLS listener is {} (certificate {}). On the other machine:\n\n  \
+                     koteli-cli remote add <name> <this-machine>:{port} --fingerprint {} --token -",
+                    remote.listen, remote.tls_fingerprint, remote.tls_fingerprint,
+                ),
+                _ => writeln!(
+                    output,
+                    "\nThis daemon has no TLS listener (`[remote] listen`). On the other machine, \
+                     forward its port (`ssh -N -L 43137:127.0.0.1:<port> <this-machine>`), then:\n\n  \
+                     koteli-cli remote add <name> 127.0.0.1:43137 --token -"
+                ),
+            }
+            .map_err(CliError::internal)
+        }
     }
 }
 
@@ -227,9 +249,10 @@ mod tests {
 
     #[test]
     fn pairing_prints_the_token_once_with_how_to_revoke_it() {
-        let issued = ClientTokenIssueResult {
+        let mut issued = ClientTokenIssueResult {
             token: "kt1_ab_cd".into(),
             summary: summary("laptop", 1_766_592_000_000, None),
+            remote: None,
         };
         let mut text = Vec::new();
         print_issued(&issued, OutputFormat::Text, &mut text).unwrap();
@@ -237,6 +260,20 @@ mod tests {
 
         assert!(text.contains("\n  kt1_ab_cd\n"), "{text}");
         assert!(text.contains("koteli-cli clients revoke laptop"), "{text}");
+        assert!(text.contains("ssh -N -L"), "{text}");
+        issued.remote = Some(koteli_protocol::RemoteListenerInfo {
+            listen: "0.0.0.0:42139".into(),
+            tls_fingerprint: "sha256:ab".into(),
+        });
+        let mut text = Vec::new();
+        print_issued(&issued, OutputFormat::Text, &mut text).unwrap();
+        let text = String::from_utf8(text).unwrap();
+        assert!(
+            text.contains(
+                "remote add <name> <this-machine>:42139 --fingerprint sha256:ab --token -"
+            ),
+            "{text}"
+        );
         let mut json = Vec::new();
         print_issued(&issued, OutputFormat::Json, &mut json).unwrap();
         let json: serde_json::Value = serde_json::from_slice(&json).unwrap();

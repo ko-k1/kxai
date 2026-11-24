@@ -25,6 +25,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio::net::TcpStream;
 
+use crate::socket::Transport;
+
 use crate::connection;
 use crate::discovery::{self, DaemonDiscovery, DiscoveredDaemon, DiscoveryReport};
 use crate::error::{ClientError, ProtocolViolation};
@@ -35,7 +37,7 @@ const CHAT_SESSION_CHANNEL_CAPACITY: usize = 64;
 
 /// Single-flight request client for one fully identified daemon endpoint.
 pub struct DaemonClient {
-    stream: TcpStream,
+    stream: Transport,
     next_id: AtomicU64,
     endpoint: DaemonEndpoint,
 }
@@ -828,11 +830,17 @@ impl DaemonClient {
 ///
 /// WHY every socket: the daemon authenticates connections, not clients, and
 /// requests, subscriptions, and chat streams each use their own.
-async fn open_socket(endpoint: &DaemonEndpoint) -> Result<TcpStream, ClientError> {
+async fn open_socket(endpoint: &DaemonEndpoint) -> Result<Transport, ClientError> {
     let authority = endpoint.authority();
-    let mut stream = TcpStream::connect(&authority)
+    let stream = TcpStream::connect(&authority)
         .await
         .map_err(|error| ClientError::ConnectionRefused(format!("{authority}: {error}")))?;
+    // WHY TLS only with a fingerprint: a remote stored with one is reached
+    // over the daemon's TLS listener; every other endpoint is loopback.
+    let mut stream = match &endpoint.tls_fingerprint {
+        Some(fingerprint) => Transport::tls(stream, &endpoint.host, fingerprint).await?,
+        None => Transport::Plain(stream),
+    };
     let token = match &endpoint.auth_token {
         Some(token) => Some(token.clone()),
         None => discovery::read_auth_token(endpoint.port),
@@ -845,7 +853,7 @@ async fn open_socket(endpoint: &DaemonEndpoint) -> Result<TcpStream, ClientError
     Ok(stream)
 }
 
-async fn authenticate(stream: &mut TcpStream, token: &ClientToken) -> Result<(), ClientError> {
+async fn authenticate(stream: &mut Transport, token: &ClientToken) -> Result<(), ClientError> {
     let request = RequestEnvelope::new(
         0,
         RpcMethod::Authenticate.to_string(),

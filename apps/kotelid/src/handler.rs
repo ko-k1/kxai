@@ -26,7 +26,8 @@ use crate::auth::Authenticator;
 use crate::client_tokens::{ClientIdentity, ClientTokenCheck, now_unix_ms};
 use crate::waiting::WaitingSlot;
 
-pub(crate) type SharedWriter = Arc<Mutex<tokio::net::tcp::OwnedWriteHalf>>;
+/// The writing half of a connection, plain TCP or TLS.
+pub(crate) type SharedWriter = Arc<Mutex<Box<dyn tokio::io::AsyncWrite + Send + Unpin>>>;
 
 /// Dispatch as the HTTP API's tests call it, with the `http` label.
 #[cfg(test)]
@@ -77,12 +78,54 @@ pub async fn handle_connection(
     shutdown: watch::Receiver<bool>,
     waiting: WaitingSlot,
 ) {
+    let authenticate_by = tokio::time::Instant::now() + AUTHENTICATION_DEADLINE;
     serve_connection(
         stream,
         state,
         authenticator,
         shutdown,
-        AUTHENTICATION_DEADLINE,
+        authenticate_by,
+        waiting,
+    )
+    .await;
+}
+
+/// Serve one client of the remote TLS listener (ADR-0016 Decision 4).
+///
+/// The TLS handshake and the first `authenticate` share one
+/// [`AUTHENTICATION_DEADLINE`], and the connection holds `waiting` until it
+/// authenticates, so a peer that stalls in the handshake is bounded like one
+/// that never authenticates. `authenticator` accepts client tokens only.
+pub async fn handle_remote_connection(
+    stream: TcpStream,
+    acceptor: tokio_rustls::TlsAcceptor,
+    state: Arc<DaemonApplication>,
+    authenticator: Authenticator,
+    mut shutdown: watch::Receiver<bool>,
+    mut waiting: WaitingSlot,
+) {
+    let authenticate_by = tokio::time::Instant::now() + AUTHENTICATION_DEADLINE;
+    let tls = tokio::select! {
+        () = crate::shutdown::requested(&mut shutdown) => return,
+        () = tokio::time::sleep_until(authenticate_by) => {
+            warn!("closing remote connection that did not finish TLS in time");
+            return;
+        }
+        () = waiting.evicted() => return,
+        accepted = acceptor.accept(stream) => match accepted {
+            Ok(tls) => tls,
+            Err(error) => {
+                warn!("remote TLS handshake failed: {error}");
+                return;
+            }
+        },
+    };
+    serve_connection(
+        tls,
+        state,
+        authenticator,
+        shutdown,
+        authenticate_by,
         waiting,
     )
     .await;
@@ -97,18 +140,21 @@ pub(crate) enum Credential {
     Client(ClientIdentity),
 }
 
-async fn serve_connection(
-    stream: TcpStream,
+async fn serve_connection<S>(
+    stream: S,
     state: Arc<DaemonApplication>,
     authenticator: Authenticator,
     mut shutdown: watch::Receiver<bool>,
-    authentication_deadline: Duration,
+    authenticate_by: tokio::time::Instant,
     mut waiting: WaitingSlot,
-) {
+) where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
+{
     let mut credential: Option<Credential> = None;
-    let authenticate_by = tokio::time::Instant::now() + authentication_deadline;
-    let (reader, writer) = stream.into_split();
-    let writer = Arc::new(Mutex::new(writer));
+    // Held while the connection lives: one of the remote listener's slots.
+    let mut _remote_slot: Option<crate::auth::RemoteSlot> = None;
+    let (reader, writer) = tokio::io::split(stream);
+    let writer: SharedWriter = Arc::new(Mutex::new(Box::new(writer)));
     let mut reader = BufReader::new(reader);
     let mut subscriptions = SubscriptionSet::new();
     let mut client = next_client_label();
@@ -175,7 +221,8 @@ async fn serve_connection(
 
         let Some(current) = credential.clone() else {
             match authenticate(&request, &authenticator) {
-                Authentication::Accepted(response, accepted) => {
+                Authentication::Accepted(response, accepted, slot) => {
+                    _remote_slot = slot;
                     // WHY the token's name: chat events name the client that
                     // sent a message or answered a prompt (ADR-0016 Decision 5).
                     if let Credential::Client(identity) = &accepted {
@@ -257,7 +304,13 @@ async fn serve_request(
             method @ (RpcMethod::ClientTokenIssue
             | RpcMethod::ClientTokenList
             | RpcMethod::ClientTokenRevoke),
-        ) => client_token::respond(method, request, credential, authenticator.clients()),
+        ) => client_token::respond(
+            method,
+            request,
+            credential,
+            authenticator.clients(),
+            authenticator.remote_listener(),
+        ),
         Ok(_) => dispatch::dispatch(request, state, client).await,
         Err(_) => method_not_found_response(request),
     };
@@ -318,7 +371,10 @@ fn authenticate(request: &RequestEnvelope, authenticator: &Authenticator) -> Aut
     let Ok(params) = serde_json::from_value::<AuthenticateParams>(request.params.clone()) else {
         return denied("invalid `authenticate` parameters");
     };
-    let credential = if authenticator.token().matches(&params.token) {
+    let credential = if authenticator
+        .token()
+        .is_some_and(|token| token.matches(&params.token))
+    {
         Credential::Daemon
     } else if params.token.starts_with(CLIENT_TOKEN_PREFIX) {
         match authenticator
@@ -333,8 +389,27 @@ fn authenticate(request: &RequestEnvelope, authenticator: &Authenticator) -> Aut
             }
             ClientTokenCheck::Refused => return denied("invalid daemon token"),
         }
+    } else if authenticator.token().is_none() {
+        // WHY say so: on the remote listener the per-start token is refused
+        // even when right; it never leaves the daemon's machine.
+        return denied("this listener takes client tokens only: issue one with `koteli-cli pair`");
     } else {
         return denied("invalid daemon token");
+    };
+    // WHY after the token check: a stranger must not learn the cap, and a
+    // refused peer must not hold a slot.
+    let slot = match (authenticator.remote_slots(), &credential) {
+        (Some(slots), Credential::Client(identity)) => match slots.acquire(&identity.id) {
+            Some(slot) => Some(slot),
+            None => {
+                return denied(&format!(
+                    "this daemon allows {} remote clients at once (`[remote] max_clients`); \
+                     another client token must disconnect first",
+                    slots.capacity()
+                ));
+            }
+        },
+        _ => None,
     };
     let result = AuthenticateResult {
         authenticated: true,
@@ -342,13 +417,19 @@ fn authenticate(request: &RequestEnvelope, authenticator: &Authenticator) -> Aut
     Authentication::Accepted(
         ResponseEnvelope::ok(request.id, serde_json::to_value(result).unwrap_or_default()),
         credential,
+        slot,
     )
 }
 
 /// The answer to a connection's first request.
 enum Authentication {
-    /// Serve the connection as `Credential`.
-    Accepted(ResponseEnvelope, Credential),
+    /// Serve the connection as `Credential`, holding a remote slot if the
+    /// listener has a cap.
+    Accepted(
+        ResponseEnvelope,
+        Credential,
+        Option<crate::auth::RemoteSlot>,
+    ),
     /// Answer once, then close the connection.
     Refused(ResponseEnvelope),
 }
@@ -453,7 +534,7 @@ mod tests {
                     application.clone(),
                     test_support::authenticator(),
                     shutdown_rx.clone(),
-                    Duration::from_millis(200),
+                    tokio::time::Instant::now() + Duration::from_millis(200),
                     slot(),
                 ));
             }

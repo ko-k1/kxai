@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **A TLS listener for remote clients**: `[remote] listen = "0.0.0.0:42139"` in `~/.koteli/koteli.toml`
+  (never a project's file) makes `kotelid` serve its TCP API over TLS 1.3 on that address too, with a
+  self-signed certificate created once in `~/.koteli/auth/remote-key.pem`. It takes client tokens
+  only, at most `max_clients` (default 8) distinct tokens at once. `koteli-cli pair` then prints the
+  certificate fingerprint and the `koteli-cli remote add … --fingerprint sha256:…` line to run on the
+  other machine; a remote stored with a fingerprint may be any address, and a client refuses any
+  other certificate before sending its token. Without `[remote]` nothing listens beyond loopback.
+  `GET /metrics` gains `listener="remote"` samples.
 - **Connect to a daemon on another machine**: `koteli-cli remote add <name> <host:port> --token -`
   stores a daemon with the client token `koteli-cli pair` printed on its machine (in
   `~/.koteli/remotes.json`, mode 0600), and `--daemon <name>` (or `KOTELI_DAEMON=<name>`) on

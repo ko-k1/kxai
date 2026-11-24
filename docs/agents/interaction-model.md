@@ -96,14 +96,20 @@ that [client token](#client-tokens) on every socket
 `~/.koteli/remotes.json` (mode 0600, `schema_version: 1`; a newer schema is
 refused, never rewritten); `koteli-cli remote list` shows names and addresses,
 never tokens, and `remote remove <name>` forgets one (the token stays valid
-until `koteli-cli clients revoke` on the daemon's machine). Until the daemon
-serves TLS, `remote add` takes only a loopback address, reached through a
-local forward such as `ssh -N -L 43137:127.0.0.1:42137 <host>`. A remote
+until `koteli-cli clients revoke` on the daemon's machine). With
+`--fingerprint sha256:…` (printed by `koteli-cli pair` when the daemon has a
+[`[remote]` listener](../architecture/configuration.md#kotelitoml)), the
+remote may be any address: every socket to it uses TLS 1.3 and accepts only
+the certificate with that fingerprint, so a changed certificate is refused
+before the token is sent, naming both fingerprints. Without a fingerprint
+`remote add` takes only a loopback address, reached through a local forward
+such as `ssh -N -L 43137:127.0.0.1:42137 <host>`; a client token never
+crosses a network in clear. `remote list` shows each remote's transport. A remote
 daemon does not share this machine's paths, so a turn's root is relative to
 its project: `ask` and `chat --resume` send `--root` as given (default `.`)
 and refuse an absolute one, the TUI sends `.`, and plain `koteli-cli chat`,
-which runs in this process, is refused with `--daemon`. A refused token or an
-unreachable tunnel each says what to fix. `@` mentions and the branch label
+which runs in this process, is refused with `--daemon`. A refused token, a
+full listener, or an unreachable daemon each says what to fix. `@` mentions and the branch label
 in the TUI still read this machine's working directory.
 
 ### Supported Methods
@@ -145,7 +151,7 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `chat_agent.undo` | conversation, the turn's session ID | `reverted` paths, `delegated_kept`, `conversation_trimmed_to` (the stored conversation was cut to that many messages, absent when the daemon does not know where the turn began); `Conflict` while a turn runs, when a later turn must be undone first, or when a file changed since |
 | `workspace.open` / `workspace.call` / `workspace.commit` / `workspace.rollback` | workspace ops | receipts |
 | `daemon_status` | — | scheduler + event bus stats |
-| `client_token.issue` | `label` (1 to 64 of `A-Z a-z 0-9 . _ -`), `expires_in_secs?` (default 30 days, at most 365) | the whole `token`, shown once, and its `summary`; `Conflict` when the label is taken; per-start token only ([client tokens](#client-tokens)) |
+| `client_token.issue` | `label` (1 to 64 of `A-Z a-z 0-9 . _ -`), `expires_in_secs?` (default 30 days, at most 365) | the whole `token`, shown once, its `summary`, and `remote?` (the TLS listener's `listen` and `tls_fingerprint`, when `[remote]` started one); `Conflict` when the label is taken; per-start token only ([client tokens](#client-tokens)) |
 | `client_token.list` | — | `tokens`: each one's `id`, `label`, `created_at_unix_ms`, `expires_at_unix_ms`, `last_used_at_unix_ms?`, soonest to expire first; never a secret; per-start token only |
 | `client_token.revoke` | `label` | the `revoked` summary; its connections close; `NotFound` for an unknown label; per-start token only |
 | `subscribe` | `filter`, optional next `cursor` | `subscription_id`, `start_cursor` |
@@ -629,6 +635,11 @@ connection; `koteli-client` does this itself, reading the token from
 `~/.koteli/auth/<tcp-port>.token`.
 
 #### Client tokens
+
+The remote TLS listener (`[remote] listen`) takes client tokens only: the
+per-start token is refused there even when right, and a client token past
+`[remote] max_clients` distinct tokens is refused with `permission_denied`
+naming the cap.
 
 A TCP connection may authenticate with a client token instead
 ([ADR-0016](../adr/0016-remote-daemon-clients.md)): a named secret

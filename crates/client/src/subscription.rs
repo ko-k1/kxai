@@ -7,7 +7,6 @@ use koteli_protocol::{
 };
 use serde_json::Value;
 use tokio::io::AsyncReadExt;
-use tokio::net::TcpStream;
 
 /// Bytes reserved before each socket read of a subscription stream.
 const READ_CHUNK_BYTES: usize = 8 * 1024;
@@ -37,7 +36,7 @@ impl SubscriptionCheckpoint {
 
 /// A dedicated event subscription stream on its own TCP connection.
 pub struct EventStream {
-    pub(crate) stream: TcpStream,
+    pub(crate) stream: crate::socket::Transport,
     pub subscription_id: u64,
     pub start_cursor: u64,
     pub(crate) filter: SubscribeFilter,
@@ -85,7 +84,7 @@ struct RecordEnvelope {
 
 impl EventStream {
     pub(crate) fn new(
-        stream: TcpStream,
+        stream: crate::socket::Transport,
         subscription_id: u64,
         start_cursor: u64,
         filter: SubscribeFilter,
@@ -332,6 +331,8 @@ impl EventStream {
 
 #[cfg(test)]
 mod tests {
+    use tokio::net::TcpStream;
+
     use koteli_protocol::{
         EventGap, EventGapFrame, EventGapReason, ResponseEnvelope, SubscribeParams, SubscribeResult,
     };
@@ -360,7 +361,7 @@ mod tests {
         let client = connect.await.unwrap();
         (
             EventStream::new(
-                client,
+                crate::socket::Transport::Plain(client),
                 subscription_id,
                 start_cursor,
                 SubscribeFilter::all(),

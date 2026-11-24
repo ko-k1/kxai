@@ -68,24 +68,131 @@ impl fmt::Debug for AuthToken {
 /// client token (ADR-0016). Cheap to clone; every connection holds one.
 #[derive(Clone, Debug)]
 pub struct Authenticator {
-    token: AuthToken,
+    /// `None` on the remote listener, which takes client tokens only.
+    token: Option<AuthToken>,
     clients: std::sync::Arc<crate::client_tokens::ClientTokens>,
+    /// The remote listener's cap on authenticated connections.
+    remote_slots: Option<std::sync::Arc<RemoteSlots>>,
+    /// The remote listener, as `koteli-cli pair` tells a client to reach it.
+    remote_listener: Option<koteli_protocol::RemoteListenerInfo>,
 }
 
 impl Authenticator {
+    /// The loopback listener: the per-start token or a client token.
     pub fn new(
         token: AuthToken,
         clients: std::sync::Arc<crate::client_tokens::ClientTokens>,
     ) -> Self {
-        Self { token, clients }
+        Self {
+            token: Some(token),
+            clients,
+            remote_slots: None,
+            remote_listener: None,
+        }
     }
 
-    pub fn token(&self) -> &AuthToken {
-        &self.token
+    /// The remote TLS listener: client tokens only, at most `max_clients`
+    /// authenticated connections at once.
+    pub fn remote(
+        clients: std::sync::Arc<crate::client_tokens::ClientTokens>,
+        max_clients: usize,
+    ) -> Self {
+        Self {
+            token: None,
+            clients,
+            remote_slots: Some(std::sync::Arc::new(RemoteSlots::new(max_clients))),
+            remote_listener: None,
+        }
+    }
+
+    /// Tell token issuers how the remote listener is reached.
+    pub fn with_remote_listener(mut self, listener: koteli_protocol::RemoteListenerInfo) -> Self {
+        self.remote_listener = Some(listener);
+        self
+    }
+
+    pub fn token(&self) -> Option<&AuthToken> {
+        self.token.as_ref()
     }
 
     pub fn clients(&self) -> &crate::client_tokens::ClientTokens {
         &self.clients
+    }
+
+    pub(crate) fn remote_slots(&self) -> Option<&std::sync::Arc<RemoteSlots>> {
+        self.remote_slots.as_ref()
+    }
+
+    pub(crate) fn remote_listener(&self) -> Option<&koteli_protocol::RemoteListenerInfo> {
+        self.remote_listener.as_ref()
+    }
+}
+
+/// The remote listener's cap: at most `capacity` distinct client tokens
+/// connected at once (ADR-0016 Decision 4, as amended 2026-11-24).
+///
+/// WHY tokens, not connections: one client opens several connections (a
+/// request socket, an event subscription, a stream per chat), so counting
+/// connections let a single `koteli-cli ask` refuse itself under a cap of 1.
+#[derive(Debug)]
+pub struct RemoteSlots {
+    capacity: usize,
+    /// Open connections per client token id.
+    connected: std::sync::Mutex<std::collections::HashMap<String, usize>>,
+}
+
+impl RemoteSlots {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            capacity,
+            connected: std::sync::Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// A slot for one connection of token `id`: shared with the token's
+    /// other connections, or a new one while fewer than `capacity` tokens
+    /// are connected. `None` when the cap is reached.
+    pub fn acquire(self: &std::sync::Arc<Self>, id: &str) -> Option<RemoteSlot> {
+        let mut connected = self
+            .connected
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !connected.contains_key(id) && connected.len() >= self.capacity {
+            return None;
+        }
+        *connected.entry(id.to_owned()).or_insert(0) += 1;
+        Some(RemoteSlot {
+            slots: self.clone(),
+            id: id.to_owned(),
+        })
+    }
+}
+
+/// One connection's share of a token's slot; dropping it leaves.
+#[derive(Debug)]
+pub struct RemoteSlot {
+    slots: std::sync::Arc<RemoteSlots>,
+    id: String,
+}
+
+impl Drop for RemoteSlot {
+    fn drop(&mut self) {
+        let mut connected = self
+            .slots
+            .connected
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // INVARIANT: every slot incremented this entry once.
+        if let Some(count) = connected.get_mut(&self.id) {
+            *count -= 1;
+            if *count == 0 {
+                connected.remove(&self.id);
+            }
+        }
     }
 }
 
@@ -139,6 +246,28 @@ impl Drop for AuthTokenFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_slots_count_tokens_not_connections() {
+        let slots = std::sync::Arc::new(RemoteSlots::new(1));
+
+        let first = slots.acquire("laptop").expect("a first token");
+        let second_connection = slots
+            .acquire("laptop")
+            .expect("the same token shares its slot");
+        assert!(
+            slots.acquire("desk").is_none(),
+            "a second token is past the cap"
+        );
+
+        drop(first);
+        assert!(
+            slots.acquire("desk").is_none(),
+            "laptop still has a connection"
+        );
+        drop(second_connection);
+        assert!(slots.acquire("desk").is_some(), "laptop left, so desk fits");
+    }
 
     #[test]
     fn tokens_are_random_hex_of_the_intended_length() {

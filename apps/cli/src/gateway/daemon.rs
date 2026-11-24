@@ -131,7 +131,7 @@ impl ChatAgentGateway for DaemonChatGateway {
     ) -> CliResult<()> {
         let stream = DaemonClient::connect_endpoint(self.endpoint.clone())
             .await
-            .map_err(map_connection_error)?;
+            .map_err(|error| map_stream_connection_error(&self.endpoint, error))?;
         stream
             .chat_session_attach_sequenced(session_id, cursor, deltas)
             .await
@@ -255,7 +255,7 @@ impl super::ConversationGateway for DaemonChatGateway {
     ) -> CliResult<()> {
         let stream = DaemonClient::connect_endpoint(self.endpoint.clone())
             .await
-            .map_err(map_connection_error)?;
+            .map_err(|error| map_stream_connection_error(&self.endpoint, error))?;
         stream
             .chat_session_attach_with_events(session_id, cursor, events, deltas)
             .await
@@ -518,13 +518,23 @@ fn remote_connection_error(name: &str, authority: &str, error: ClientError) -> C
             code: Some(ProtocolErrorCode::PermissionDenied),
             message,
         } => CliError::Unavailable(format!(
-            "remote daemon `{name}` refused its client token ({message}); issue a new one with \
-             `koteli-cli pair` on its machine and store it again with `koteli-cli remote add`"
+            "remote daemon `{name}` refused the connection: {message}. A revoked or expired \
+             token needs a new one from `koteli-cli pair` on its machine, stored again with \
+             `koteli-cli remote add`"
         )),
         error => CliError::Unavailable(format!(
-            "remote daemon `{name}` at {authority} is unreachable: {error}. Is its tunnel \
-             (`ssh -L`) open and the daemon running?"
+            "remote daemon `{name}` at {authority}: {error}. Check that the daemon runs, and \
+             that its tunnel is open if the remote is a local forward"
         )),
+    }
+}
+
+/// A further connection to the daemon this gateway reached: a remote's
+/// failure says what to fix there, as its first connection's does.
+fn map_stream_connection_error(endpoint: &DaemonEndpoint, error: ClientError) -> CliError {
+    match selected_remote() {
+        Some(name) => remote_connection_error(name, &endpoint.authority(), error),
+        None => map_connection_error(error),
     }
 }
 
@@ -584,7 +594,7 @@ mod remote_error_tests {
             "127.0.0.1:43137",
             ClientError::ConnectionRefused("127.0.0.1:43137: refused".into()),
         );
-        assert!(unreachable.to_string().contains("ssh -L"), "{unreachable}");
+        assert!(unreachable.to_string().contains("tunnel"), "{unreachable}");
         assert_eq!(unreachable.exit_status(), 3);
     }
 

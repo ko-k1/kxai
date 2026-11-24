@@ -36,14 +36,17 @@ pub enum ListenerKind {
     Tcp,
     /// The loopback HTTP API and dashboard.
     Http,
+    /// The opt-in remote TLS listener (ADR-0016).
+    Remote,
 }
 
 impl ListenerKind {
-    /// The label value: `tcp` or `http`.
+    /// The label value: `tcp`, `http`, or `remote`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Tcp => "tcp",
             Self::Http => "http",
+            Self::Remote => "remote",
         }
     }
 }
@@ -144,6 +147,8 @@ pub struct Connections {
     pub tcp: Arc<WaitingConnections>,
     /// The HTTP API's and dashboard's set.
     pub http: Arc<WaitingConnections>,
+    /// The remote TLS listener's set; empty while no listener runs.
+    pub remote: Arc<WaitingConnections>,
 }
 
 impl Connections {
@@ -152,13 +157,15 @@ impl Connections {
         Self {
             tcp: WaitingConnections::new(ListenerKind::Tcp, capacity),
             http: WaitingConnections::new(ListenerKind::Http, capacity),
+            remote: WaitingConnections::new(ListenerKind::Remote, capacity),
         }
     }
 
     /// Each set's listener label, waiting count, and evictions, for
     /// [`crate::metrics::render_connections`].
-    pub fn counts(&self) -> [(&'static str, usize, u64); 2] {
-        [&self.tcp, &self.http].map(|set| (set.listener().as_str(), set.waiting(), set.evicted()))
+    pub fn counts(&self) -> [(&'static str, usize, u64); 3] {
+        [&self.tcp, &self.http, &self.remote]
+            .map(|set| (set.listener().as_str(), set.waiting(), set.evicted()))
     }
 }
 

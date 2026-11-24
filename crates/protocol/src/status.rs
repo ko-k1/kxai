@@ -51,6 +51,14 @@ pub struct DaemonEndpoint {
     /// other users may read, and the secret must never reach one.
     #[serde(skip)]
     pub auth_token: Option<crate::ClientToken>,
+    /// The SHA-256 fingerprint (`sha256:<hex>`) of the daemon's TLS
+    /// certificate: when set, the client connects over TLS and accepts only
+    /// that certificate (ADR-0016 Decision 4).
+    ///
+    /// WHY skipped: it comes from the user's stored remote, never from an
+    /// endpoint record.
+    #[serde(skip)]
+    pub tls_fingerprint: Option<String>,
 }
 
 impl DaemonEndpoint {
@@ -68,6 +76,7 @@ impl DaemonEndpoint {
             project_root: None,
             http_port: None,
             auth_token: None,
+            tls_fingerprint: None,
         }
     }
 

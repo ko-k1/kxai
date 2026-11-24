@@ -16,7 +16,7 @@ use crate::auth::{AuthToken, AuthTokenFile, Authenticator};
 use crate::client_tokens::ClientTokens;
 use crate::config::Cli;
 use crate::endpoint::{EndpointFiles, build_daemon_endpoint};
-use crate::handler::handle_connection;
+use crate::handler::{handle_connection, handle_remote_connection};
 use crate::waiting::{Connections, DEFAULT_WAITING_CONNECTIONS, WaitingConnections};
 
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
@@ -34,6 +34,12 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     let http_address = http_listener.local_addr()?;
     info!("daemon TCP listening on {tcp_address}");
     info!("HTTP dashboard listening on http://{}", http_address);
+    // WHY before the runtime: a listener the user configured and that cannot
+    // start must stop the daemon, not leave it quietly local.
+    let remote = match config.remote {
+        Some(settings) => Some(bind_remote(settings).await?),
+        None => None,
+    };
 
     let runtime = bootstrap_daemon_runtime(&config).await?;
     let application = runtime.application();
@@ -68,14 +74,28 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     let connections = Connections::new(DEFAULT_WAITING_CONNECTIONS);
     // WHY no failure here: a missing or unreadable `clients.json` only
     // refuses client tokens; the per-start token keeps working.
-    let authenticator = Authenticator::new(
-        token.clone(),
-        Arc::new(ClientTokens::new(koteli_shared::config_dir::client_tokens())),
-    );
+    let clients = Arc::new(ClientTokens::new(koteli_shared::config_dir::client_tokens()));
+    let mut authenticator = Authenticator::new(token.clone(), clients.clone());
+    let mut remote_server = None;
+    if let Some(remote) = remote {
+        authenticator = authenticator.with_remote_listener(koteli_protocol::RemoteListenerInfo {
+            listen: remote.address.to_string(),
+            tls_fingerprint: remote.identity.fingerprint.clone(),
+        });
+        remote_server = Some(tokio::spawn(serve_tcp(
+            remote.listener,
+            application.clone(),
+            Authenticator::remote(clients, remote.max_clients),
+            Some(tokio_rustls::TlsAcceptor::from(remote.identity.config)),
+            shutdown_rx.clone(),
+            connections.remote.clone(),
+        )));
+    }
     let mut tcp_server = tokio::spawn(serve_tcp(
         tcp_listener,
         application.clone(),
         authenticator,
+        None,
         shutdown_rx.clone(),
         connections.tcp.clone(),
     ));
@@ -91,15 +111,23 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         Signal(std::io::Result<()>),
         Tcp(Result<std::io::Result<()>, tokio::task::JoinError>),
         Http(Result<std::io::Result<()>, tokio::task::JoinError>),
+        Remote(Result<std::io::Result<()>, tokio::task::JoinError>),
     }
 
     let first_exit = tokio::select! {
         signal = stop_requested() => FirstExit::Signal(signal),
         result = &mut tcp_server => FirstExit::Tcp(result),
         result = &mut http_server => FirstExit::Http(result),
+        result = async {
+            match remote_server.as_mut() {
+                Some(server) => server.await,
+                None => std::future::pending().await,
+            }
+        } => FirstExit::Remote(result),
     };
     let mut tcp_done = false;
     let mut http_done = false;
+    let mut remote_done = false;
     let mut failure = None;
     match first_exit {
         FirstExit::Signal(Ok(())) => {
@@ -116,6 +144,10 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
             http_done = true;
             failure = Some(completed_server_failure("HTTP", result));
         }
+        FirstExit::Remote(result) => {
+            remote_done = true;
+            failure = Some(completed_server_failure("remote TLS", result));
+        }
     }
 
     let _ = shutdown_tx.send(true);
@@ -123,6 +155,12 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         record_failure(&mut failure, error);
     }
     if !http_done && let Some(error) = join_server("HTTP", &mut http_server).await {
+        record_failure(&mut failure, error);
+    }
+    if !remote_done
+        && let Some(server) = remote_server.as_mut()
+        && let Some(error) = join_server("remote TLS", server).await
+    {
         record_failure(&mut failure, error);
     }
     drop(endpoint_files);
@@ -171,10 +209,45 @@ fn publish_token(port: u16) -> anyhow::Result<AuthTokenFile> {
     Ok(file)
 }
 
+/// The bound remote listener and what it serves with.
+struct RemoteListener {
+    listener: TcpListener,
+    address: std::net::SocketAddr,
+    identity: crate::remote_tls::RemoteTlsIdentity,
+    max_clients: usize,
+}
+
+/// Bind `[remote] listen` with the TLS identity, creating it on first use.
+async fn bind_remote(
+    settings: koteli_application::daemon::RemoteListenerSettings,
+) -> anyhow::Result<RemoteListener> {
+    let path = crate::remote_tls::identity_path()
+        .context("no home directory to hold the remote listener's TLS key")?;
+    let identity = crate::remote_tls::load_or_create(&path)?;
+    let listener = TcpListener::bind(settings.listen)
+        .await
+        .with_context(|| format!("failed to bind [remote] listen = {}", settings.listen))?;
+    let address = listener.local_addr()?;
+    info!(
+        fingerprint = %identity.fingerprint,
+        max_clients = settings.max_clients,
+        "remote TLS listening on {address}"
+    );
+    Ok(RemoteListener {
+        listener,
+        address,
+        identity,
+        max_clients: settings.max_clients,
+    })
+}
+
+/// Accept connections on `listener` until shutdown; with `tls`, each one
+/// starts with a TLS handshake (the remote listener).
 pub(crate) async fn serve_tcp(
     listener: TcpListener,
     application: Arc<DaemonApplication>,
     authenticator: Authenticator,
+    tls: Option<tokio_rustls::TlsAcceptor>,
     mut shutdown: watch::Receiver<bool>,
     waiting: Arc<WaitingConnections>,
 ) -> std::io::Result<()> {
@@ -190,13 +263,23 @@ pub(crate) async fn serve_tcp(
                 match accepted {
                     Ok((stream, peer)) => {
                         info!("new connection from {peer}");
-                        connections.spawn(handle_connection(
-                            stream,
-                            application.clone(),
-                            authenticator.clone(),
-                            shutdown.clone(),
-                            waiting.admit(),
-                        ));
+                        match &tls {
+                            None => connections.spawn(handle_connection(
+                                stream,
+                                application.clone(),
+                                authenticator.clone(),
+                                shutdown.clone(),
+                                waiting.admit(),
+                            )),
+                            Some(acceptor) => connections.spawn(handle_remote_connection(
+                                stream,
+                                acceptor.clone(),
+                                application.clone(),
+                                authenticator.clone(),
+                                shutdown.clone(),
+                                waiting.admit(),
+                            )),
+                        };
                     }
                     Err(error) => {
                         // WHY never fatal: one failed accept used to end the
@@ -319,6 +402,139 @@ mod tests {
     use tokio::net::TcpStream;
 
     use super::*;
+
+    /// A remote TLS listener on an OS-assigned port, with its fingerprint.
+    async fn remote_listener(
+        application: Arc<DaemonApplication>,
+        clients: Arc<ClientTokens>,
+        max_clients: usize,
+        home: &std::path::Path,
+    ) -> (
+        std::net::SocketAddr,
+        String,
+        watch::Sender<bool>,
+        tokio::task::JoinHandle<std::io::Result<()>>,
+    ) {
+        let identity = crate::remote_tls::load_or_create(&home.join("remote-key.pem")).unwrap();
+        let fingerprint = identity.fingerprint.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let server = tokio::spawn(serve_tcp(
+            listener,
+            application,
+            Authenticator::remote(clients, max_clients),
+            Some(tokio_rustls::TlsAcceptor::from(identity.config)),
+            shutdown_rx,
+            WaitingConnections::new(ListenerKind::Remote, DEFAULT_WAITING_CONNECTIONS),
+        ));
+        (address, fingerprint, shutdown_tx, server)
+    }
+
+    fn remote_endpoint(
+        address: std::net::SocketAddr,
+        token: &str,
+        fingerprint: &str,
+    ) -> koteli_protocol::DaemonEndpoint {
+        let mut endpoint = koteli_protocol::DaemonEndpoint::new("127.0.0.1", address.port());
+        endpoint.auth_token = Some(koteli_protocol::ClientToken::new(token));
+        endpoint.tls_fingerprint = Some(fingerprint.to_owned());
+        endpoint
+    }
+
+    #[tokio::test]
+    async fn the_remote_listener_serves_a_pinned_client_token_over_tls_only() {
+        let (_project_root, runtime, application) = test_support::daemon().await;
+        let home = tempfile::tempdir().unwrap();
+        let clients = Arc::new(ClientTokens::new(Some(home.path().join("clients.json"))));
+        let issued = clients
+            .issue("laptop", None, crate::client_tokens::now_unix_ms())
+            .unwrap();
+        let (address, fingerprint, shutdown_tx, server) =
+            remote_listener(application.clone(), clients.clone(), 1, home.path()).await;
+
+        // The pinned certificate and a client token: served.
+        let mut client = koteli_client::DaemonClient::connect_endpoint(remote_endpoint(
+            address,
+            &issued.token,
+            &fingerprint,
+        ))
+        .await
+        .expect("a pinned client connects");
+        client.daemon_status().await.unwrap();
+
+        // The same token's second connection shares its slot.
+        let mut same_token = koteli_client::DaemonClient::connect_endpoint(remote_endpoint(
+            address,
+            &issued.token,
+            &fingerprint,
+        ))
+        .await
+        .expect("a token's second connection fits under max_clients = 1");
+        same_token.daemon_status().await.unwrap();
+        // Another token past `max_clients = 1`: refused, naming the cap.
+        let desk = clients
+            .issue("desk", None, crate::client_tokens::now_unix_ms())
+            .unwrap();
+        let past_cap = koteli_client::DaemonClient::connect_endpoint(remote_endpoint(
+            address,
+            &desk.token,
+            &fingerprint,
+        ))
+        .await
+        .err()
+        .expect("the cap refuses a second client token");
+        assert!(past_cap.to_string().contains("max_clients"), "{past_cap}");
+        drop(client);
+        drop(same_token);
+
+        // Another certificate: refused before any token is sent.
+        let other = format!("sha256:{}", "0".repeat(64));
+        let mismatch = koteli_client::DaemonClient::connect_endpoint(remote_endpoint(
+            address,
+            &issued.token,
+            &other,
+        ))
+        .await
+        .err()
+        .expect("a different certificate is refused");
+        assert!(mismatch.to_string().contains("fingerprint"), "{mismatch}");
+
+        // The per-start token: refused on this listener even when right.
+        match koteli_client::DaemonClient::connect_endpoint(remote_endpoint(
+            address,
+            test_support::TEST_TOKEN,
+            &fingerprint,
+        ))
+        .await
+        {
+            Err(error) => assert!(
+                error.to_string().contains("client tokens only"),
+                "unexpected refusal: {error}"
+            ),
+            Ok(_) => panic!("the per-start token was accepted remotely"),
+        }
+
+        // Plain TCP to the TLS port gets no daemon answer.
+        let mut plain = koteli_protocol::DaemonEndpoint::new("127.0.0.1", address.port());
+        plain.auth_token = Some(koteli_protocol::ClientToken::new(issued.token.clone()));
+        assert!(
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                koteli_client::DaemonClient::connect_endpoint(plain)
+            )
+            .await
+            .map_or(true, |connected| connected.is_err())
+        );
+
+        shutdown_tx.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        runtime.shutdown().await.unwrap();
+    }
     use crate::test_support;
     use crate::waiting::ListenerKind;
 
@@ -355,6 +571,7 @@ mod tests {
             listener,
             application.clone(),
             test_support::authenticator(),
+            None,
             shutdown_rx,
             WaitingConnections::new(ListenerKind::Tcp, DEFAULT_WAITING_CONNECTIONS),
         ));

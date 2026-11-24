@@ -433,6 +433,7 @@ mod tests {
             project_root: Some("project".into()),
             http_port: None,
             auth_token: None,
+            tls_fingerprint: None,
         }
     }
 
