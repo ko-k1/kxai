@@ -180,6 +180,18 @@ impl ChatApprovals {
                 },
             };
             info!(task = %task.id, ?decision, "unattended automation decided a merge");
+            let answer = match decision {
+                GateDecision::Approved { .. } => ConfirmationAction::AllowOnce,
+                GateDecision::Refused { .. } => ConfirmationAction::Deny,
+            };
+            asker
+                .turn
+                .announce_automated(
+                    format!("{GATE_CONFIRMATION}-{}", task.id),
+                    GATE_CONFIRMATION,
+                    answer,
+                )
+                .await;
             return (decision, DecidedBy::Policy, Some(asker.session));
         }
         info!(task = %task.id, state = %verification.state, "asking the delegating chat to approve a merge");
@@ -265,10 +277,18 @@ impl HumanAsker for ChatApprovals {
         let Some(asker) = self.asker(task) else {
             return HumanReply::Unanswered;
         };
+        let id = format!("{ASK_HUMAN_TOOL}-{}-{}", task.id, question_number());
         if self.unattended.automates(&asker.session) {
+            asker
+                .turn
+                .announce_automated(
+                    id,
+                    ASK_HUMAN_TOOL,
+                    ConfirmationAction::AskAgent(AUTOMATED_QUESTION_REPLY.into()),
+                )
+                .await;
             return HumanReply::Answered(AUTOMATED_QUESTION_REPLY.into());
         }
-        let id = format!("{ASK_HUMAN_TOOL}-{}-{}", task.id, question_number());
         let details = format!("A worker on coding task {} asks: {question}", task.id);
         // WHY the limit around the queue too: a sibling's question or the
         // gate may hold the turn's one prompt, and the worker's wait must
@@ -401,6 +421,34 @@ impl ProgressSink {
         };
         sender.send(request).await.ok()?;
         answer.await.ok()
+    }
+
+    /// Tell the turn's clients that automation answered the prompt `id`
+    /// (`name`) with `answer`, though nobody was asked.
+    ///
+    /// WHY: as for an automated tool answer, a client attaching later sees
+    /// what automation decided (ADR-0015 Decision 4); the turn's stream
+    /// keeps it for the replay. Waits at most [`super::CRITICAL_SEND_LIMIT`]
+    /// for room, so a full channel never holds the merge or the worker.
+    async fn announce_automated(&self, id: String, name: &str, answer: ConfirmationAction) {
+        let Some(sender) = self.sender().await else {
+            return;
+        };
+        let resolved = ChatEvent::PromptResolved {
+            id,
+            name: name.into(),
+            answer: Some(answer),
+            by: Some(koteli_protocol::BY_AUTOMATION.to_owned()),
+        };
+        if tokio::time::timeout(super::CRITICAL_SEND_LIMIT, sender.send(resolved))
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                prompt = name,
+                "an automated answer was not announced: the turn channel stayed full"
+            );
+        }
     }
 }
 
@@ -757,7 +805,44 @@ mod tests {
                 .await
                 .expect("the question is answered without asking");
 
-            assert!(receiver.try_recv().is_err(), "{merge:?}: nobody was asked");
+            // Nobody was asked; each answer was announced as automation's.
+            let mut announced = Vec::new();
+            while let Ok(event) = receiver.try_recv() {
+                match event {
+                    ChatEvent::PromptResolved {
+                        id,
+                        name,
+                        answer,
+                        by,
+                    } => {
+                        assert_eq!(by.as_deref(), Some(koteli_protocol::BY_AUTOMATION));
+                        assert!(id.starts_with(&name), "{id}");
+                        announced.push((name, answer));
+                    }
+                    other => panic!("{merge:?}: nobody is asked, got {other:?}"),
+                }
+            }
+            let gate_answer = match merge {
+                AutomateMerge::Merge => ConfirmationAction::AllowOnce,
+                AutomateMerge::Refuse => ConfirmationAction::Deny,
+            };
+            // WHY Debug: `ConfirmationAction` has no `PartialEq`.
+            assert_eq!(
+                format!("{announced:?}"),
+                format!(
+                    "{:?}",
+                    [
+                        (GATE_CONFIRMATION.to_owned(), Some(gate_answer)),
+                        (
+                            ASK_HUMAN_TOOL.to_owned(),
+                            Some(ConfirmationAction::AskAgent(
+                                AUTOMATED_QUESTION_REPLY.into()
+                            ))
+                        ),
+                    ]
+                ),
+                "{merge:?}"
+            );
             assert_eq!(reply, HumanReply::Answered(AUTOMATED_QUESTION_REPLY.into()));
             match merge {
                 AutomateMerge::Merge => assert!(
