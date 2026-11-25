@@ -556,3 +556,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-25 | task | I-051 S4b: ordered plan steps built (layers, sibling deps, StagedBase, deferred checks, after field); live run found 2 bugs, fixed | used: live-check-delegation, plan-change, rules/workers, update-docs, verify-change | helped: - | misled: - | changed: -
 - 2026-11-25 | task | I-051 S5: OCI checks pass under rootless Podman (no code change); repo ops kept on host; I-051 closed | used: live-check-delegation, rules/docs, update-docs | helped: - | misled: - | changed: -
 - 2026-11-25 | task | I-052 S1: specialist roles design accepted (Tester, Planner, Domain Lead) | used: rules/docs, update-docs | helped: - | misled: - | changed: -
+- 2026-11-25 | task | chore: propose I-052 specialist agent roles | used: select-work | helped: - | misled: - | changed: -
