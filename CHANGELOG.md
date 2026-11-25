@@ -16,6 +16,11 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **Workers are told what earlier tasks on their files taught (I-054 S3)**: each fresh worker
+  attempt that may read gets a `Project memory` block after the code map, holding the remembered
+  failures, unknowns, and merged decisions on its targets and their code-graph dependents (live, not
+  superseded; at most 8 items and 2 KiB) as untrusted data. Repeated failures across attempts are
+  remembered once.
 - **koteli remembers what finished tasks taught (I-054 S2)**: when a task ends, the daemon
   records its failed checks, its merged change (`verified` only when `VERIFIED`), and what its plan
   left unresolved into `~/.koteli/runtime/<project-hash>/memory.jsonl` (version 1, newest 500 kept);

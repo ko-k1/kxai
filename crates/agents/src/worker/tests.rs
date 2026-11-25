@@ -1133,6 +1133,43 @@ async fn worker_context_carries_the_code_map_after_the_files() {
 }
 
 #[tokio::test]
+async fn worker_context_carries_the_project_memory_after_the_code_map_only_when_it_may_read() {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    let memory = "Project memory: [failure · unverified · 2026-11-26 · task-1] Tests failed";
+
+    let backend = Arc::new(ScriptedBackend::new(vec![response("done", 1, vec![])]));
+    let input = worker_input(
+        task("src/lib.rs"),
+        AgentId::new(),
+        backend.clone(),
+        repo.clone(),
+    )
+    .with_code_map("map".into())
+    .with_project_memory(memory.into());
+    let messages = first_turn_messages(input, backend).await;
+
+    let map_at = position_of(&messages, "worker_code_map").expect("code map");
+    let memory_at = position_of(&messages, "worker_project_memory").expect("project memory");
+    assert!(map_at < memory_at, "{messages:?}");
+    assert!(messages[memory_at].1.contains(memory));
+    assert!(
+        messages[memory_at].1.contains("koteli_untrusted_data"),
+        "it is data, not instructions"
+    );
+
+    let mut blind = task("src/lib.rs");
+    blind.tool_permissions.read = false;
+    let backend = Arc::new(ScriptedBackend::new(vec![response("done", 1, vec![])]));
+    let input = worker_input(blind, AgentId::new(), backend.clone(), repo)
+        .with_project_memory(memory.into());
+    let messages = first_turn_messages(input, backend).await;
+    assert_eq!(position_of(&messages, "worker_project_memory"), None);
+}
+
+#[tokio::test]
 async fn worker_context_preloads_a_large_target_as_an_outline_and_a_small_one_whole() {
     let big: String = (0..400)
         .map(|index| {

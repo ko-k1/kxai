@@ -1475,13 +1475,20 @@ mod tests {
              src/lib.rs:6:22:\nassertion `left == right` failed\n  left: 4\n right: 5\n\
              error: test failed, to rerun pass `--lib`"
         );
-        assert_eq!(super::failure_message(stderr, stdout, 2).lines().count(), 3, "bounded");
+        assert_eq!(
+            super::failure_message(stderr, stdout, 2).lines().count(),
+            3,
+            "bounded"
+        );
         assert_eq!(
             super::failure_message("error[E0308]: mismatched types\n", "", 20),
             "error[E0308]: mismatched types",
             "any other failure is as before"
         );
-        assert_eq!(super::failure_message("", "lint: 2 problems\n", 20), "lint: 2 problems");
+        assert_eq!(
+            super::failure_message("", "lint: 2 problems\n", 20),
+            "lint: 2 problems"
+        );
     }
 
     use koteli_core::message::WaitClock;

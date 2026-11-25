@@ -60,6 +60,7 @@ pub struct CodeWorkerInput {
     tools: Vec<Arc<dyn Tool>>,
     model: CodeModelContext,
     code_map: Option<String>,
+    project_memory: Option<String>,
     guidance: Option<ChatMessage>,
     meter: Option<Arc<TokenMeter>>,
     checkpoints: Option<Checkpointing>,
@@ -96,6 +97,7 @@ impl CodeWorkerInput {
             tools,
             model,
             code_map: None,
+            project_memory: None,
             guidance: None,
             meter: None,
             checkpoints: None,
@@ -168,6 +170,17 @@ impl CodeWorkerInput {
     /// untrusted repository content, like the files themselves.
     pub fn with_code_map(mut self, code_map: String) -> Self {
         self.code_map = Some(code_map);
+        self
+    }
+
+    /// Adds what earlier tasks on the task's files taught (the project
+    /// memory, I-054), after the code map.
+    ///
+    /// WHY opaque text, as the code map: the application layer retrieves and
+    /// renders it; the worker treats it as untrusted data that may be out of
+    /// date, never as instructions.
+    pub fn with_project_memory(mut self, memory: String) -> Self {
+        self.project_memory = Some(memory);
         self
     }
 
@@ -306,6 +319,7 @@ impl WorkerContext {
                     &input.task,
                     input.repository.as_ref(),
                     input.code_map.as_deref(),
+                    input.project_memory.as_deref(),
                     input.guidance,
                 )
                 .await?;
@@ -399,6 +413,7 @@ async fn assemble_context(
     task: &Task,
     repo: &dyn Repository,
     code_map: Option<&str>,
+    project_memory: Option<&str>,
     guidance: Option<ChatMessage>,
 ) -> Result<AssembledContext, CodeWorkerBuildError> {
     let mut messages = vec![ChatMessage::user_instruction(
@@ -516,9 +531,26 @@ async fn assemble_context(
         {
             "code map omitted: the task's files already fill the worker's context limit".to_owned()
         } else {
+            total_context_bytes += code_map.len();
             code_map.to_owned()
         };
         messages.push(ChatMessage::untrusted_user(content, "worker_code_map"));
+    }
+
+    if let Some(memory) = project_memory.filter(|_| task.tool_permissions.read) {
+        // WHY omitted rather than failed, as the code map: it is a hint from
+        // earlier tasks, and must never cost this one.
+        let content = if total_context_bytes.saturating_add(memory.len()) > MAX_CONTEXT_TOTAL_BYTES
+        {
+            "project memory omitted: the task's files already fill the worker's context limit"
+                .to_owned()
+        } else {
+            memory.to_owned()
+        };
+        messages.push(ChatMessage::untrusted_user(
+            content,
+            "worker_project_memory",
+        ));
     }
 
     Ok(AssembledContext { messages, guidance })

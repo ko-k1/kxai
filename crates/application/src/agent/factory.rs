@@ -209,6 +209,8 @@ pub struct ApplicationBehaviorFactory {
     runtime: OnceLock<RuntimeHandle>,
     /// The code graph of `repository`'s files, when they are on disk.
     code_graph: Option<CodeGraphService>,
+    /// The project memory workers are told from (I-054 S3).
+    memory: Option<Arc<dyn koteli_core::memory::MemoryStore>>,
     /// Compiles a worker's edits on demand, when the project has a warm
     /// build slot.
     change_check: Option<Arc<dyn ChangeCheck>>,
@@ -315,6 +317,7 @@ impl ApplicationBehaviorFactory {
             code_behaviors: CodeBehaviorFactory::default(),
             runtime: OnceLock::new(),
             code_graph: None,
+            memory: None,
             change_check: None,
             resumes: Resumes::default(),
             plans: PlanLog::default(),
@@ -357,6 +360,13 @@ impl ApplicationBehaviorFactory {
     /// graph has never seen, and a map of other files would mislead it.
     pub fn with_code_graph(mut self, code_graph: CodeGraphService) -> Self {
         self.code_graph = Some(code_graph);
+        self
+    }
+
+    /// Tell each code worker what earlier tasks on its files taught, from
+    /// `memory` (I-054 S3).
+    pub fn with_memory(mut self, memory: Arc<dyn koteli_core::memory::MemoryStore>) -> Self {
+        self.memory = Some(memory);
         self
     }
 
@@ -1116,6 +1126,12 @@ impl ApplicationBehaviorFactory {
             Some(code_map) => input.with_code_map(code_map),
             None => input,
         };
+        // WHY for every attempt: a retry is told what its own earlier
+        // attempts are not, failures of other tasks on these files.
+        let input = match self.project_memory(task).await {
+            Some(memory) => input.with_project_memory(memory),
+            None => input,
+        };
         // WHY read here, for every attempt: a resumed or retried attempt
         // follows the file as it is now, not as an earlier attempt saw it.
         let input = match self
@@ -1477,6 +1493,45 @@ impl ApplicationBehaviorFactory {
             .map(|path| path.to_string_lossy().replace('\\', "/"))
             .collect();
         graph.code_map(&targets).await
+    }
+}
+
+impl ApplicationBehaviorFactory {
+    /// What earlier tasks on `task`'s files and their dependents taught,
+    /// rendered for its worker, when a memory is kept, the task may read, and
+    /// anything is relevant.
+    async fn project_memory(&self, task: &Task) -> Option<String> {
+        let memory = self
+            .memory
+            .as_ref()
+            .filter(|_| task.tool_permissions.read)?;
+        let items = match memory.list().await {
+            Ok(items) => items,
+            Err(error) => {
+                // WHY logged: memory is a hint, and must never cost the task.
+                warn!(task = %task.id, %error, "the project memory could not be read for a worker");
+                return None;
+            }
+        };
+        if items.is_empty() {
+            return None;
+        }
+        let mut files: Vec<String> = task
+            .target_paths()
+            .iter()
+            .filter(|path| path.is_relative())
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect();
+        if let Some(graph) = &self.code_graph {
+            for dependent in graph.file_dependents(&files.clone()).await {
+                if !files.contains(&dependent.path) {
+                    files.push(dependent.path);
+                }
+            }
+        }
+        let now = crate::memory::hashes_of(self.repository.as_ref(), files.clone()).await;
+        let relevant = koteli_core::memory::relevant(&items, &files, &now);
+        koteli_core::memory::render(&relevant)
     }
 }
 
@@ -4260,6 +4315,98 @@ sys = { package = "demo-sys", path = "../sys" }
         blind.tool_permissions.read = false;
         assert_eq!(with_graph.code_map(&blind).await, None);
         assert_eq!(without_graph.code_map(&task(&["src/lib.rs"])).await, None);
+    }
+
+    #[tokio::test]
+    async fn workers_are_told_the_memory_of_their_files_and_their_dependents() {
+        use koteli_core::memory::{MemoryFile, MemoryItem, MemoryKind, MemoryStatus, MemoryStore};
+        use koteli_core::repository::content_hash;
+
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("src")).unwrap();
+        let (a, b) = (
+            "pub fn go() {}\n",
+            "use crate::a::go;\npub fn run() { go(); }\n",
+        );
+        std::fs::write(root.path().join("src/a.rs"), a).unwrap();
+        std::fs::write(root.path().join("src/b.rs"), b).unwrap();
+        std::fs::write(root.path().join("src/lib.rs"), "pub mod a;\npub mod b;\n").unwrap();
+        let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
+        repository
+            .write_file(Path::new("src/a.rs"), a.as_bytes())
+            .await
+            .unwrap();
+        repository
+            .write_file(Path::new("src/b.rs"), b.as_bytes())
+            .await
+            .unwrap();
+        let memory = Arc::new(koteli_infrastructure::memory_store::FileMemoryStore::new(
+            root.path().join("memory.jsonl"),
+        ));
+        let item = |path: &str, content: &str, statement: &str| MemoryItem {
+            memory_version: koteli_core::memory::MEMORY_VERSION,
+            id: format!("{statement}-1"),
+            kind: MemoryKind::Failure,
+            status: MemoryStatus::Unverified,
+            statement: statement.into(),
+            provenance: "system".into(),
+            files: vec![MemoryFile {
+                path: path.into(),
+                hash: Some(content_hash(content.as_bytes())),
+            }],
+            task: TaskId::new(),
+            recorded_at: chrono::Utc::now(),
+        };
+        memory
+            .record(vec![
+                item("src/b.rs", b, "Tests failed in the dependent"),
+                item("src/a.rs", "an older a", "TypeCheck failed on a stale a"),
+                item("src/c.rs", "c", "Lint failed elsewhere"),
+            ])
+            .await
+            .unwrap();
+        let graph = CodeGraphService::new(root.path().to_path_buf());
+        graph.refresh().await.unwrap();
+        let with_memory = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(OfflineBackend),
+            repository.clone(),
+            "offline".into(),
+            "mock".into(),
+            None,
+            None,
+            HashMap::new(),
+        )
+        .with_code_graph(graph)
+        .with_memory(memory.clone());
+
+        let block = with_memory
+            .project_memory(&task(&["src/a.rs"]))
+            .await
+            .expect("an item on a dependent is relevant");
+        assert!(
+            block.starts_with(koteli_core::memory::MEMORY_PREAMBLE),
+            "{block}"
+        );
+        assert!(
+            block.contains("Tests failed in the dependent — src/b.rs"),
+            "{block}"
+        );
+        assert!(
+            !block.contains("stale a"),
+            "a stale item is left out: {block}"
+        );
+        assert!(!block.contains("elsewhere"), "{block}");
+
+        let mut blind = task(&["src/a.rs"]);
+        blind.tool_permissions.read = false;
+        assert_eq!(with_memory.project_memory(&blind).await, None);
+        assert_eq!(
+            factory(repository, HashMap::new())
+                .project_memory(&task(&["src/a.rs"]))
+                .await,
+            None,
+            "no memory kept, none told"
+        );
     }
 
     /// The model requests of one code worker for `docs/a.md`, built by a

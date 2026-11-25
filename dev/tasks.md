@@ -28,6 +28,11 @@ None.
 
 ### I-054 Project memory
 
+#### T-250: I-054 S3 — the project memory in a worker's context
+- **Status**: ✅ done | **Priority**: medium | **Area**: core (memory retrieval), agents (worker context), application (factory, bootstrap), infrastructure (check messages)
+- **Desc**: [plan](../.agents/plans/2026-11-26-i054-s3-memory-retrieval.md): `relevant` and `render` in core; `worker_project_memory` after the code map; the factory reads the memory, the graph's dependents, and hashes per attempt; a failed `cargo test` message keeps the harness's `failures:` lines (agreed in the same PR).
+- **Acceptance passed** (2026-11-26): live with a stub copy that logs what workers receive: task 1 (failing test) recorded one failure naming `tests::add_works` and its `left: 4 / right: 5` (before the thread-id fix, four, one per attempt); its workers saw no memory; every attempt of task 2 on the same file received a `Project memory` block with that failure. UNVERIFIED: whether a real model changes its attempt because of it (the stub is scripted). Unit tests for retrieval, bounds, one-line statements, thread ids, the worker message, the factory (dependents, read gate), and the cargo message, each seen failing first.
+
 #### T-249: I-054 S2 — the project memory store, recording, and `memory list`
 - **Status**: ✅ done | **Priority**: medium | **Area**: core (memory), infrastructure (memory store), application (recording, listing), protocol, kotelid, client, cli
 - **Desc**: [plan](../.agents/plans/2026-11-26-i054-s2-memory-store.md): items from finished task records, `memory.jsonl` v1, supersession, `memory.list` and `koteli-cli memory list`; the old `MemoryLayer` trait removed (agreed).
