@@ -39,7 +39,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S1 | A design on the model router page answers capabilities and task needs, spend escalation, re-routing within an attempt, non-Rust factors, and the config and persisted changes; the user decides; docs checks pass. | T-242 | done |
 | S2 | R1: an attempt whose context window fills continues from its checkpoint on the next larger declared window, seen live. | T-243 | done |
 | S3 | C1: profile `capabilities` and task needs route to a profile that has them, seen live. | T-244 | done |
-| S4 | S1: spend-driven escalation, or a stop when the rest cannot pay, seen live. | to create | pending |
+| S4 | S1: spend-driven escalation, or a stop when the rest cannot pay, seen live. | T-245 | done |
 | S5 | N1: non-Rust import references in the complexity score, seen live. | to create | pending |
 
 ## Last closed

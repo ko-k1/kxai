@@ -16,6 +16,10 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **Spend drives escalation**: with a `budget-usd` and prices, a retry after an attempt that cost
+  at least half of what the budget had left moves one more link up the profile's `escalate`
+  chain, and a retry the rest of the budget cannot pay for is refused before any model call as
+  `failed (budget)`, saying what was left and what it would cost (I-053 S4).
 - **Profiles declare what their model can do**: `capabilities = ["vision", "long-context",
   "python", …]` in `agents.toml`; a delegated task that needs one (an image file, a target in a
   declared language, targets too large for half the routed window) runs on the cheapest profile

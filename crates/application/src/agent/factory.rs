@@ -118,6 +118,17 @@ pub enum ApplicationBehaviorCreationError {
     )]
     UnfitRetry { left: u64, cheapest: u64 },
     #[error(
+        "the spend budget has {} left, less than another attempt on {model} would cost \
+         (about {}, from the last attempt's spend), so it was not started",
+        usd(*left_micro_usd),
+        usd(*estimate_micro_usd)
+    )]
+    CannotAffordRetry {
+        left_micro_usd: u64,
+        estimate_micro_usd: u64,
+        model: String,
+    },
+    #[error(
         "{}, with this attempt's planning, spent {} budget: {} of {} at the daemon's prices{}",
         spenders(*holder),
         budget_owner(*holder),
@@ -155,7 +166,8 @@ fn budget_owner(holder: Option<TaskId>) -> &'static str {
 fn creation_error(error: ApplicationBehaviorCreationError) -> BehaviorCreationError {
     match error {
         ApplicationBehaviorCreationError::SpentMoney { .. }
-        | ApplicationBehaviorCreationError::UnfitRetry { .. } => {
+        | ApplicationBehaviorCreationError::UnfitRetry { .. }
+        | ApplicationBehaviorCreationError::CannotAffordRetry { .. } => {
             Box::new(BudgetRefusal(Box::new(error)))
         }
         error => Box::new(error),
@@ -224,6 +236,9 @@ pub struct ApplicationBehaviorFactory {
     /// The larger-window profile each task's continued attempt runs on,
     /// after an attempt filled its context window (I-053 S2).
     context_routes: Arc<std::sync::Mutex<HashMap<TaskId, StoredRoute>>>,
+    /// The rejected attempts, by count, after which each task's retry moved
+    /// one more link up its escalation chain for what it spent (I-053 S4).
+    spend_escalations: Arc<std::sync::Mutex<HashMap<TaskId, BTreeSet<usize>>>>,
 }
 
 impl ApplicationBehaviorFactory {
@@ -301,6 +316,7 @@ impl ApplicationBehaviorFactory {
             disputes: Arc::new(DisputeLedger::new(PLAN_LOG_CAPACITY)),
             staging: None,
             context_routes: Arc::default(),
+            spend_escalations: Arc::default(),
             instructions_root: None,
             asker: None,
             questions_asked: Arc::default(),
@@ -504,7 +520,7 @@ impl ApplicationBehaviorFactory {
             (task.agent_profile.as_deref()?, false)
         };
         let mut chain = vec![start];
-        for _ in 0..task.retry_feedback.len() {
+        for _ in 0..task.retry_feedback.len() + self.spend_escalations_of(task.id) {
             let current = chain[chain.len() - 1];
             let Some(next) = profiles
                 .get(current)
@@ -654,6 +670,8 @@ impl ApplicationBehaviorFactory {
             gateway_call: gateway.call(),
             ..AttemptUsage::default()
         });
+        self.escalate_for_spend(task, snapshot.as_ref(), &holders, planning)
+            .await?;
         let model = self
             .resolve_task_backend(task)
             .await
@@ -1907,6 +1925,132 @@ impl BehaviorFactory for ApplicationBehaviorFactory {
 }
 
 impl ApplicationBehaviorFactory {
+    /// How many extra links `task`'s retries moved up for what they spent.
+    fn spend_escalations_of(&self, task: TaskId) -> usize {
+        self.spend_escalations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&task)
+            .map_or(0, BTreeSet::len)
+    }
+
+    /// Before a retry: when the rejected attempt spent at least half of what
+    /// its budgets had left before it, move one more link up the escalation
+    /// chain; and when what is left cannot pay for another attempt on the
+    /// model that gives (the last attempt's cost at its price), refuse it
+    /// (I-053 S4).
+    ///
+    /// # Errors
+    /// [`ApplicationBehaviorCreationError::CannotAffordRetry`].
+    async fn escalate_for_spend(
+        &self,
+        task: &Task,
+        snapshot: Option<&koteli_core::runtime::RuntimeSnapshot>,
+        holders: &[BudgetHolder],
+        planning: Cost,
+    ) -> Result<(), ApplicationBehaviorCreationError> {
+        if task.retry_feedback.is_empty() {
+            return Ok(());
+        }
+        let Some(last) = snapshot
+            .and_then(|snapshot| snapshot.timing(task.id))
+            .and_then(|timing| {
+                timing
+                    .attempts
+                    .iter()
+                    .rev()
+                    .find_map(|attempt| attempt.usage.clone())
+            })
+        else {
+            return Ok(());
+        };
+        let left = holders
+            .iter()
+            .map(|holder| {
+                let spent = snapshot
+                    .iter()
+                    .flat_map(|snapshot| snapshot.spent_under(holder.task_id))
+                    .fold(planning, |cost, usage| cost.plus(self.prices.cost(&usage)));
+                holder.budget_micro_usd.saturating_sub(spent.micro_usd)
+            })
+            .min()
+            .unwrap_or(u64::MAX);
+        self.escalate_for_spend_with(task, &last, left).await
+    }
+
+    /// [`Self::escalate_for_spend`] for the rejected attempt's usage `last`
+    /// and the least its budgets have `left` (in millionths of a dollar).
+    ///
+    /// # Errors
+    /// [`ApplicationBehaviorCreationError::CannotAffordRetry`].
+    async fn escalate_for_spend_with(
+        &self,
+        task: &Task,
+        last: &AttemptUsage,
+        left: u64,
+    ) -> Result<(), ApplicationBehaviorCreationError> {
+        let last_cost = self.prices.cost(last).micro_usd;
+        if last_cost == 0 {
+            return Ok(());
+        }
+        let before_it = left.saturating_add(last_cost);
+        if last_cost.saturating_mul(2) < before_it {
+            return Ok(());
+        }
+        let last_model = last.model.clone();
+        let newly = self
+            .spend_escalations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(task.id)
+            .or_default()
+            .insert(task.retry_feedback.len());
+        let next_model = self
+            .resolve_task_backend(task)
+            .await
+            .ok()
+            .map(|resolved| resolved.model);
+        if newly {
+            info!(
+                task = %task.id,
+                spent = %usd(last_cost),
+                of = %usd(before_it),
+                from = last_model.as_deref().unwrap_or("unknown"),
+                to = next_model.as_deref().unwrap_or("unknown"),
+                "the rejected attempt spent half of what was left; escalating its retry"
+            );
+        }
+        // WHY the last attempt's own tokens at the next model's price: the
+        // retry continues the same work, so it is the best estimate there is;
+        // its gateway, review, and fallback calls ran on other models.
+        if let Some(model) = next_model.as_deref()
+            && self.prices.models.contains_key(model)
+        {
+            let estimate = self
+                .prices
+                .cost(&AttemptUsage {
+                    model: Some(model.to_owned()),
+                    model_calls: last.model_calls,
+                    estimated_calls: last.estimated_calls,
+                    input_tokens: last.input_tokens,
+                    output_tokens: last.output_tokens,
+                    cached_input_tokens: last.cached_input_tokens,
+                    cache_write_tokens: last.cache_write_tokens,
+                    reasoning_tokens: last.reasoning_tokens,
+                    ..AttemptUsage::default()
+                })
+                .micro_usd;
+            if estimate > left {
+                return Err(ApplicationBehaviorCreationError::CannotAffordRetry {
+                    left_micro_usd: left,
+                    estimate_micro_usd: estimate,
+                    model: model.to_owned(),
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// The capabilities `task` needs, from its files: `vision` for an image,
     /// a target's language when some profile declares that language, and
     /// `long-context` when its targets' estimated tokens exceed half of
@@ -5019,6 +5163,111 @@ fn helper() {}
         assert!(
             budget_cap(&own(100_000), spent(100_000), None).is_err(),
             "spent, unpriced"
+        );
+    }
+
+    /// A retry after an attempt that spent half of what was left moves one
+    /// more link up the escalation chain, or is refused when the rest cannot
+    /// pay for it there (I-053 S4).
+    #[tokio::test]
+    async fn a_spend_heavy_retry_escalates_further_or_stops() {
+        let chain = |big_dollars_per_million: f64| {
+            let mut build = openai_profile("build", "", None);
+            build.escalate = Some("mid".into());
+            let mut mid = openai_profile("mid", "", None);
+            mid.escalate = Some("big".into());
+            let big = openai_profile("big", "", None);
+            let price = |dollars: f64| ModelPrice {
+                input: dollars,
+                output: dollars,
+                cached_input: None,
+                cache_write: None,
+            };
+            ApplicationBehaviorFactory::with_profiles_and_context(
+                Arc::new(OfflineBackend),
+                Arc::new(InMemoryRepository::new()),
+                "offline".into(),
+                "mock".into(),
+                None,
+                Some(32_000),
+                HashMap::from([
+                    ("build".to_owned(), build),
+                    ("mid".to_owned(), mid),
+                    ("big".to_owned(), big),
+                ]),
+            )
+            .with_prices(Arc::new(PriceTable {
+                as_of: None,
+                models: std::collections::BTreeMap::from([
+                    ("mid-model".to_owned(), price(1.0)),
+                    ("big-model".to_owned(), price(big_dollars_per_million)),
+                    ("dear-model".to_owned(), price(100.0)),
+                ]),
+            }))
+        };
+        let mut retry = task(&["docs/a.md"]);
+        retry.agent_profile = Some("build".into());
+        retry.retry_feedback = vec!["the review found a criterion unmet".into()];
+        // 100,000 tokens on mid at $1 a million: $0.10.
+        let last = AttemptUsage {
+            model: Some("mid-model".into()),
+            model_calls: 1,
+            input_tokens: 100_000,
+            // A review on a dear model ($0.50): not part of the estimate.
+            review_tokens: 5_000,
+            review_call: Some(koteli_core::usage::ModelCall {
+                model: "dear-model".into(),
+                input_tokens: 5_000,
+                output_tokens: 0,
+                cached_input_tokens: 0,
+                cache_write_tokens: 0,
+                reasoning_tokens: 0,
+            }),
+            ..AttemptUsage::default()
+        };
+
+        let light = chain(0.5);
+        light
+            .escalate_for_spend_with(&retry, &last, 1_000_000)
+            .await
+            .unwrap();
+        assert_eq!(
+            light.resolve_task_backend(&retry).await.unwrap().model,
+            "mid-model",
+            "$0.10 of $1.10 is light"
+        );
+
+        let heavy = chain(0.5);
+        heavy
+            .escalate_for_spend_with(&retry, &last, 100_000)
+            .await
+            .unwrap();
+        assert_eq!(
+            heavy.resolve_task_backend(&retry).await.unwrap().model,
+            "big-model",
+            "$0.10 of $0.20 is half"
+        );
+
+        let dear = chain(10.0);
+        let refused = dear
+            .escalate_for_spend_with(&retry, &last, 100_000)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                refused,
+                ApplicationBehaviorCreationError::CannotAffordRetry {
+                    left_micro_usd: 100_000,
+                    estimate_micro_usd: 1_000_000,
+                    ..
+                }
+            ),
+            "{refused}"
+        );
+        assert!(
+            creation_error(refused)
+                .downcast_ref::<BudgetRefusal>()
+                .is_some()
         );
     }
 

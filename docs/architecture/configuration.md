@@ -473,6 +473,15 @@ declares, or the profile's own, is dropped with a warning. A `task retry`
 starts a new task from the start of the chain. The daemon logs `task model
 routed` with the profile and the number of rejected attempts.
 
+With a `budget-usd` and `[prices]`, spend moves a retry too (I-053 S4): when
+the rejected attempt cost at least half of what the task's budgets had left
+before it, its retry follows one more link of the chain (the daemon logs
+`the rejected attempt spent half of what was left; escalating its retry`);
+and when what is left cannot pay for another attempt on the model that gives,
+estimated as the rejected attempt's own tokens at that model's price, the
+attempt is refused before any model call as `failed (budget)`, saying what
+was left and what it would cost.
+
 A profile may set `capabilities = ["vision", "long-context", "python", …]`:
 what its model can do beyond plain code (`vision`, `long-context`, or a
 language: `rust`, `python`, `typescript`, `javascript`, `go`, `java`,
