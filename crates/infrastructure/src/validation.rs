@@ -343,11 +343,7 @@ impl CommandValidationPipeline {
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let stdout = String::from_utf8_lossy(&output.stdout);
-            let message = if !stderr.trim().is_empty() {
-                first_lines(&stderr, max_lines)
-            } else {
-                first_lines(&stdout, max_lines)
-            };
+            let message = failure_message(&stderr, &stdout, max_lines);
             ValidationResult::failed(name, hard, message).with_run(run)
         }
     }
@@ -394,11 +390,7 @@ impl CommandValidationPipeline {
         }
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let message = if stderr.trim().is_empty() {
-            first_lines(&stdout, max_lines)
-        } else {
-            first_lines(&stderr, max_lines)
-        };
+        let message = failure_message(&stderr, &stdout, max_lines);
         Ok(ValidationResult::failed(name, hard, message).with_run(run))
     }
 
@@ -1052,6 +1044,33 @@ fn first_lines(text: &str, max: usize) -> String {
     text.lines().take(max).collect::<Vec<_>>().join("\n")
 }
 
+/// A failed command's message: its stderr's first `max` lines, else its
+/// stdout's; when stdout holds a test harness's `failures:` section, that
+/// section's lines (at most `max`) come first.
+///
+/// WHY: `cargo test` prints which test failed and its assertion to stdout
+/// and only `error: test failed, to rerun pass --lib` to stderr, so the
+/// retry's feedback and the project memory lost both.
+fn failure_message(stderr: &str, stdout: &str, max: usize) -> String {
+    let base = if stderr.trim().is_empty() {
+        first_lines(stdout, max)
+    } else {
+        first_lines(stderr, max)
+    };
+    let failures: Vec<&str> = stdout
+        .lines()
+        .skip_while(|line| line.trim() != "failures:")
+        .skip(1)
+        .take_while(|line| line.trim() != "failures:")
+        .filter(|line| !line.trim().is_empty() && !line.starts_with("note: run with"))
+        .take(max)
+        .collect();
+    if failures.is_empty() || stderr.trim().is_empty() {
+        return base;
+    }
+    format!("{}\n{base}", failures.join("\n"))
+}
+
 /// Keep credentials out of checks that run code the agent wrote: a build
 /// script can print any variable it reads into the output the agent sees.
 fn scrub_secrets(command: &mut Command) {
@@ -1441,6 +1460,30 @@ fn write_materialized_file(destination: &Path, content: &[u8]) -> Result<(), Sys
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_cargo_test_failure_keeps_the_failed_test_and_its_assertion() {
+        let stdout = "running 1 test\ntest tests::add_works ... FAILED\n\nfailures:\n\n\
+            ---- tests::add_works stdout ----\n\nthread 'tests::add_works' panicked at \
+            src/lib.rs:6:22:\nassertion `left == right` failed\n  left: 4\n right: 5\n\
+            note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\n\
+            failures:\n    tests::add_works\n\ntest result: FAILED. 0 passed; 1 failed\n";
+        let stderr = "error: test failed, to rerun pass `--lib`\n";
+
+        assert_eq!(
+            super::failure_message(stderr, stdout, 20),
+            "---- tests::add_works stdout ----\nthread 'tests::add_works' panicked at \
+             src/lib.rs:6:22:\nassertion `left == right` failed\n  left: 4\n right: 5\n\
+             error: test failed, to rerun pass `--lib`"
+        );
+        assert_eq!(super::failure_message(stderr, stdout, 2).lines().count(), 3, "bounded");
+        assert_eq!(
+            super::failure_message("error[E0308]: mismatched types\n", "", 20),
+            "error[E0308]: mismatched types",
+            "any other failure is as before"
+        );
+        assert_eq!(super::failure_message("", "lint: 2 problems\n", 20), "lint: 2 problems");
+    }
+
     use koteli_core::message::WaitClock;
     use std::fs;
     use std::path::PathBuf;
