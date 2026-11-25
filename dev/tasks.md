@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-052 Specialist agent roles
+
+#### T-238: I-052 S1 — design specialist roles
+- **Status**: ✅ done | **Priority**: medium | **Area**: orchestration (design)
+- **Desc**: [specialist agent roles (design)](../docs/core/adaptive-orchestration.md#specialist-agent-roles-design): evidence (two authority roles; review is a pipeline stage; nothing writes tests; the gateway is a planner in all but name; ordered steps give a place to run after the implementation; nesting is bounded), options per role, T1/P1/D1 recommended.
+- **Acceptance passed** (2026-11-25): the user accepted all four decisions (Tester as a final plan step, then the gateway as Planner with `before`, then a nested coordinator per crate as Domain Lead) and the Tester on by default; docs checks pass.
+
 ### I-051 Runtime robustness
 
 #### T-237: I-051 S5 — OCI isolation under Podman; repository operations decided
