@@ -14,6 +14,7 @@ use koteli_core::message::Mailbox;
 use koteli_core::re_evaluation::{ReEvaluation, missed_coupling};
 use koteli_core::runtime::{RuntimeError, RuntimeHandle};
 use koteli_core::staging::StagingRegistry;
+use koteli_core::task_policy::{PolicyReason, is_tester_target};
 use koteli_core::validation::ValidationResult;
 use koteli_shared::error::{AgentError, RepoError, SystemError};
 use koteli_shared::id::{AgentId, TaskId};
@@ -126,6 +127,12 @@ pub struct CoordinatorAgent {
     /// With it, each step stages its accepted change and the coordinator
     /// proposes them together as its own change (I-012 S3).
     staging: Option<Arc<StagingRegistry>>,
+    /// Whether its implementer steps are areas, each led by a Domain Lead
+    /// (I-052 S4).
+    areas: bool,
+    /// Whether it is itself a Domain Lead: its children inherit its
+    /// dependencies' staged changes (I-052 S4).
+    leads_area: bool,
 }
 
 /// Stops expecting every step's staged change when the coordinator's run
@@ -178,6 +185,12 @@ impl CoordinatorAgent {
             sub_tasks: sub_tasks.into(),
             steps: plan.steps.clone().into(),
             staging: None,
+            areas: plan
+                .decision
+                .reasons
+                .iter()
+                .any(|reason| matches!(reason, PolicyReason::DomainLeads(_))),
+            leads_area: plan.decision.reasons.contains(&PolicyReason::DomainLead),
         })
     }
 
@@ -278,10 +291,23 @@ impl CoordinatorAgent {
                 "coordinator submitting child task"
             );
             expected.expect(sub_task.id);
-            if waited_on(&steps, step)
-                && let Some(registry) = self.staging.as_deref()
-            {
-                registry.defer(sub_task.id);
+            if let Some(registry) = self.staging.as_deref() {
+                if waited_on(&steps, step) {
+                    registry.defer(sub_task.id);
+                }
+                // WHY before submission: the child's plan is compiled when it
+                // is dispatched, and must know it leads an area.
+                if self.areas
+                    && !steps[step]
+                        .writes
+                        .iter()
+                        .all(|target| is_tester_target(target))
+                {
+                    registry.lead(sub_task.id);
+                }
+                if self.leads_area {
+                    registry.inherit(sub_task.id, self.task.dependencies.clone());
+                }
             }
             match self
                 .runtime

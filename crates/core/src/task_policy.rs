@@ -100,6 +100,11 @@ pub enum PolicyReason {
     OrderedSteps(usize),
     /// The Planner's answer ordered the steps (I-052 S3).
     PlannerOrdered,
+    /// The plan's steps run under this many Domain Leads, one per area
+    /// (I-052 S4).
+    DomainLeads(usize),
+    /// This step of a Domain Lead's plan coordinates its own steps (I-052 S4).
+    DomainLead,
     /// A Tester writes tests for the change after every other step
     /// (I-052 S2).
     TesterStep,
@@ -118,6 +123,8 @@ impl fmt::Display for PolicyReason {
             Self::IntegrationRetry => f.write_str("a retry after its change failed validation"),
             Self::OrderedSteps(count) => write!(f, "{count} ordered steps"),
             Self::PlannerOrdered => f.write_str("the planner ordered the steps"),
+            Self::DomainLeads(count) => write!(f, "{count} domain leads"),
+            Self::DomainLead => f.write_str("a domain lead"),
             Self::TesterStep => f.write_str("a tester step"),
         }
     }
@@ -258,6 +265,25 @@ pub fn decide_with_answer(
         }
         None => rules(task, coupling, true),
     }
+}
+
+/// Decide how a step of a Domain Lead's area runs: it coordinates its own
+/// steps when the analysis covered its targets (never the gateway, so it
+/// cannot split what its parent kept together) and found two or more;
+/// otherwise it runs Single as every step does (I-052 S4).
+pub fn decide_area_step(task: &Task, coupling: &Coupling) -> ModeDecision {
+    if coupling.complete {
+        let decision = rules(task, coupling, true);
+        if decision.runs_as == ExecutionShape::Coordinator {
+            return ModeDecision {
+                mode: ExecutionMode::SmallMultiAgent,
+                runs_as: ExecutionShape::Coordinator,
+                reasons: vec![PolicyReason::DomainLead],
+                unresolved: Vec::new(),
+            };
+        }
+    }
+    single(PolicyReason::ParentPlanStep)
 }
 
 /// `coupling` completed by `answer`, when the policy accepts the answer.

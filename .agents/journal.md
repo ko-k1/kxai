@@ -559,3 +559,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-25 | task | chore: propose I-052 specialist agent roles | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-25 | task | I-052 S2: Tester step built (delegation adds tests/koteli_<id>.rs target, policy runs it last, tester profile, [tester] enabled); live crate check | used: live-check-delegation, plan-change, rules/workers, update-docs, verify-change | helped: - | misled: - | changed: -
 - 2026-11-25 | task | I-052 S3: Planner = gateway on planner profile with before ordering; live md check | used: live-check-delegation, plan-change, update-docs, verify-change | helped: - | misled: - | changed: -
+- 2026-11-25 | task | I-052 S4: Domain Leads (area grouping, area-step coordination, staging inheritance); live two-crate check; I-052 closed | used: live-check-delegation, plan-change, rules/workers, update-docs, verify-change | helped: - | misled: - | changed: -

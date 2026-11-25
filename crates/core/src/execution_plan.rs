@@ -51,6 +51,150 @@ pub fn compile_with_answer(
     answer: Option<&GatewayAnswer>,
 ) -> ExecutionPlan {
     let decision = task_policy::decide_with_answer(task, coupling, answer);
+    let plan = compile_decided(task, coupling, answer, decision);
+    by_area(plan)
+}
+
+/// The plan of `task` as a step of a Domain Lead's area: it coordinates its
+/// own steps when the analysis covered its targets and found two or more,
+/// else it runs Single as any step (I-052 S4).
+pub fn compile_area_step(task: &Task, coupling: &Coupling) -> ExecutionPlan {
+    let decision = task_policy::decide_area_step(task, coupling);
+    compile_decided(task, coupling, None, decision)
+}
+
+/// The fewest implementer steps across two or more areas that make a plan
+/// run each area under a Domain Lead (I-052 S4).
+pub const DOMAIN_LEAD_MIN_STEPS: usize = 4;
+
+/// The area a target belongs to: a Rust target's crate directory, else its
+/// first path component (`""` for a file at the root).
+pub fn area_of(target: &str) -> String {
+    let target = target.replace('\\', "/");
+    if target.ends_with(".rs")
+        && let Some(src) = crate::reference_coupling::rust_crate_src(&target)
+    {
+        return match src.as_str() {
+            "src" => String::new(),
+            other => other.strip_suffix("/src").unwrap_or(other).to_owned(),
+        };
+    }
+    match target.split_once('/') {
+        Some((first, _)) => first.to_owned(),
+        None => String::new(),
+    }
+}
+
+/// `plan` with its implementer steps grouped one per area, each run by a
+/// Domain Lead, when it has at least [`DOMAIN_LEAD_MIN_STEPS`] of them across
+/// two or more areas and their waits never loop between areas; else `plan`
+/// unchanged. A Tester step stays last, on its own (I-052 S4).
+pub fn by_area(mut plan: ExecutionPlan) -> ExecutionPlan {
+    if plan.runs_as() != ExecutionShape::Coordinator {
+        return plan;
+    }
+    let is_tester = |step: &PlanStep| {
+        step.writes
+            .iter()
+            .all(|target| task_policy::is_tester_target(target))
+    };
+    let implementers: Vec<usize> = (0..plan.steps.len())
+        .filter(|&index| !is_tester(&plan.steps[index]))
+        .collect();
+    if implementers.len() < DOMAIN_LEAD_MIN_STEPS {
+        return plan;
+    }
+    // A step's area: its first target's; a step spanning areas keeps the plan flat.
+    let mut step_area: Vec<Option<String>> = vec![None; plan.steps.len()];
+    for &index in &implementers {
+        let areas: std::collections::BTreeSet<String> = plan.steps[index]
+            .writes
+            .iter()
+            .map(|target| area_of(target))
+            .collect();
+        if areas.len() != 1 {
+            return plan;
+        }
+        step_area[index] = areas.into_iter().next();
+    }
+    let mut areas: Vec<String> = implementers
+        .iter()
+        .filter_map(|&index| step_area[index].clone())
+        .collect();
+    areas.sort();
+    areas.dedup();
+    if areas.len() < 2 {
+        return plan;
+    }
+    let area_index = |area: &str| areas.iter().position(|known| known == area);
+    let mut waits: Vec<std::collections::BTreeSet<usize>> = vec![Default::default(); areas.len()];
+    let mut writes: Vec<Vec<String>> = vec![Vec::new(); areas.len()];
+    for &index in &implementers {
+        let Some(own) = step_area[index].as_deref().and_then(area_index) else {
+            return plan;
+        };
+        writes[own].extend(plan.steps[index].writes.iter().cloned());
+        for &earlier in &plan.steps[index].after {
+            if let Some(other) = step_area[earlier].as_deref().and_then(area_index)
+                && other != own
+            {
+                waits[own].insert(other);
+            }
+        }
+    }
+    // Kahn's order over the areas; a loop keeps the plan flat.
+    let mut order = Vec::with_capacity(areas.len());
+    let mut placed = vec![false; areas.len()];
+    while order.len() < areas.len() {
+        let Some(ready) = (0..areas.len())
+            .find(|&area| !placed[area] && waits[area].iter().all(|&wait| placed[wait]))
+        else {
+            return plan;
+        };
+        placed[ready] = true;
+        order.push(ready);
+    }
+    let mut position = vec![0; areas.len()];
+    for (new, &old) in order.iter().enumerate() {
+        position[old] = new;
+    }
+    let mut steps: Vec<PlanStep> = order
+        .iter()
+        .map(|&old| {
+            let mut targets = writes[old].clone();
+            targets.sort();
+            let mut after: Vec<usize> = waits[old].iter().map(|&wait| position[wait]).collect();
+            after.sort_unstable();
+            PlanStep {
+                writes: targets,
+                after,
+            }
+        })
+        .collect();
+    let areas_count = steps.len();
+    for (index, step) in plan.steps.iter().enumerate() {
+        if is_tester(step) {
+            let _ = index;
+            steps.push(PlanStep {
+                writes: step.writes.clone(),
+                after: (0..areas_count).collect(),
+            });
+        }
+    }
+    plan.steps = steps;
+    plan.decision
+        .reasons
+        .push(task_policy::PolicyReason::DomainLeads(areas_count));
+    plan
+}
+
+/// [`compile_with_answer`] for a decision already made.
+fn compile_decided(
+    task: &Task,
+    coupling: &Coupling,
+    answer: Option<&GatewayAnswer>,
+    decision: ModeDecision,
+) -> ExecutionPlan {
     let answered = task_policy::answered_coupling(coupling, answer);
     let used = answered.as_ref().unwrap_or(coupling);
     let all_groups = task_policy::target_groups(task, used);
@@ -286,6 +430,133 @@ mod tests {
         assert_eq!(
             writes(&cycle),
             vec![vec!["src/a.rs", "src/b.rs", "src/c.rs"]]
+        );
+    }
+
+    fn plan_of(steps: &[(&[&str], &[usize])]) -> ExecutionPlan {
+        ExecutionPlan {
+            decision: ModeDecision {
+                mode: task_policy::ExecutionMode::SmallMultiAgent,
+                runs_as: ExecutionShape::Coordinator,
+                reasons: Vec::new(),
+                unresolved: Vec::new(),
+            },
+            steps: steps
+                .iter()
+                .map(|(writes, after)| PlanStep {
+                    writes: writes.iter().map(|target| (*target).to_owned()).collect(),
+                    after: after.to_vec(),
+                })
+                .collect(),
+        }
+    }
+
+    fn shape_of(plan: &ExecutionPlan) -> Vec<(Vec<String>, Vec<usize>)> {
+        plan.steps
+            .iter()
+            .map(|step| (step.writes.clone(), step.after.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn four_steps_across_two_crates_run_under_one_domain_lead_each() {
+        let grouped = by_area(plan_of(&[
+            (&["crates/b/src/use_a.rs"], &[2]),
+            (&["crates/b/src/other.rs"], &[]),
+            (&["crates/a/src/defs.rs"], &[]),
+            (&["crates/a/src/more.rs"], &[]),
+            (&["crates/a/tests/koteli_1.rs"], &[0, 1, 2, 3]),
+        ]));
+        assert_eq!(
+            shape_of(&grouped),
+            vec![
+                (
+                    vec![
+                        "crates/a/src/defs.rs".to_owned(),
+                        "crates/a/src/more.rs".to_owned()
+                    ],
+                    vec![]
+                ),
+                (
+                    vec![
+                        "crates/b/src/other.rs".to_owned(),
+                        "crates/b/src/use_a.rs".to_owned()
+                    ],
+                    vec![0]
+                ),
+                (vec!["crates/a/tests/koteli_1.rs".to_owned()], vec![0, 1]),
+            ]
+        );
+        assert!(
+            grouped
+                .decision
+                .reasons
+                .contains(&task_policy::PolicyReason::DomainLeads(2))
+        );
+
+        for flat in [
+            // Three steps: below the line.
+            plan_of(&[
+                (&["crates/a/src/x.rs"], &[]),
+                (&["crates/b/src/y.rs"], &[]),
+                (&["crates/b/src/z.rs"], &[]),
+            ]),
+            // One area.
+            plan_of(&[
+                (&["src/a.rs"], &[]),
+                (&["src/b.rs"], &[]),
+                (&["src/c.rs"], &[]),
+                (&["src/d.rs"], &[]),
+            ]),
+            // Areas that would wait on each other.
+            plan_of(&[
+                (&["crates/a/src/x.rs"], &[]),
+                (&["crates/b/src/y.rs"], &[0]),
+                (&["crates/a/src/z.rs"], &[1]),
+                (&["crates/b/src/w.rs"], &[]),
+            ]),
+        ] {
+            let before = shape_of(&flat);
+            let after = by_area(flat);
+            assert_eq!(shape_of(&after), before);
+            assert!(after.decision.reasons.is_empty());
+        }
+    }
+
+    #[test]
+    fn an_area_step_coordinates_only_on_a_complete_coupling_with_several_steps() {
+        let separable = compile_area_step(
+            &task(&["crates/a/src/x.rs", "crates/a/src/y.rs"]),
+            &coupled(&[]),
+        );
+        assert_eq!(separable.runs_as(), ExecutionShape::Coordinator);
+        assert_eq!(
+            separable.decision.reasons,
+            vec![task_policy::PolicyReason::DomainLead]
+        );
+        assert_eq!(separable.steps.len(), 2);
+
+        let unknown = compile_area_step(
+            &task(&["crates/a/src/x.rs", "crates/a/src/y.rs"]),
+            &Coupling::unknown(),
+        );
+        assert_eq!(unknown.runs_as(), ExecutionShape::Worker);
+        assert_eq!(
+            unknown.decision.reasons,
+            vec![task_policy::PolicyReason::ParentPlanStep]
+        );
+
+        let cycle = compile_area_step(
+            &task(&["crates/a/src/x.rs", "crates/a/src/y.rs"]),
+            &coupled(&[
+                ("crates/a/src/x.rs", "crates/a/src/y.rs"),
+                ("crates/a/src/y.rs", "crates/a/src/x.rs"),
+            ]),
+        );
+        assert_eq!(
+            cycle.runs_as(),
+            ExecutionShape::Worker,
+            "one group stays one worker"
         );
     }
 
