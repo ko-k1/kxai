@@ -221,7 +221,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         let staged = self
             .staging
             .as_ref()
-            .map(|registry| registry.staged_by(&task.dependencies))
+            .map(|registry| registry.staged_for(task.id, &task.dependencies))
             .unwrap_or_default();
         let base: Arc<dyn Repository> = if staged.is_empty() {
             self.repo.clone()

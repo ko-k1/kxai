@@ -16,6 +16,11 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **Domain Leads for large tasks**: a delegated task whose plan has at least four steps across two
+  or more crates (or top-level directories) runs one Domain Lead per area, a coordinator that
+  plans and runs that area's steps, keeping the order between areas; everything still lands in
+  one commit. The plan says `N domain leads`, and each lead's own plan shows in its sub-task's
+  `task status` (I-052 S4).
 - **A Planner can order the steps the code analysis could not**: the policy's grouping question runs
   on the `planner` profile in `agents.toml` when declared, and its answer may now name pairs of files
   where one must change before the other; the plan then runs those steps in that order (`after`),

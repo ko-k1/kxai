@@ -28,6 +28,11 @@ None.
 
 ### I-052 Specialist agent roles
 
+#### T-241: I-052 S4 — the Domain Lead
+- **Status**: ✅ done | **Priority**: medium | **Area**: core (plan, policy, staging), agents (coordinator), application (factory), infrastructure (workflow), docs
+- **Desc**: the [plan](../.agents/plans/2026-11-25-i052-s4-domain-lead.md): `execution_plan::by_area` turns a plan of four or more implementer steps across two or more areas into one step per area (order between areas kept, loops stay flat, a Tester last; reason `N domain leads`); the root coordinator marks area steps (`StagingRegistry::lead`), whose plan comes from `compile_area_step` (coordinate on a complete coupling with two or more steps, reason `a domain lead`; else Single; never the gateway); a lead registers its dependencies for its children (`inherit`), and staged bases use `staged_for`.
+- **Acceptance passed** (2026-11-25): live with a scratch `kotelid` and the stub on a two-crate workspace (four uncoupled `.rs` targets): root plan `2 steps: [crates/a/src/x.rs, crates/a/src/y.rs] [crates/b/src/w.rs, crates/b/src/z.rs]; because: 4 separable groups, 2 domain leads`; each lead's `task status` plan `2 steps: … ; because: a domain lead`; leaves Single; every coordinator reconciled 2 children; TypeCheck/Lint/Tests passed, `VERIFIED`, one commit of the four files. Unit tests, each seen failing first: area grouping (order kept, three steps, one area, a loop, Tester last), the area-step decision (complete and several, unknown coupling, one cycle), inheritance in the staging registry; the JVM/Ruby grouping test now checks each area's plan. UNVERIFIED: an order between areas live (unit-tested).
+
 #### T-240: I-052 S3 — the Planner
 - **Status**: ✅ done | **Priority**: medium | **Area**: core (gateway answer, plan), application (gateway, factory), docs
 - **Desc**: agreed by the user 2026-11-25. The policy gateway asks on the `planner` profile when declared; its JSON answer may carry `before: [[a, b]]`, parsed as pairs; `execution_plan` reorders an accepted answer's steps by them (Kahn's order, original order among ready steps) when a pair names two different steps and none loops, adding `after` and the reason `the planner ordered the steps`.

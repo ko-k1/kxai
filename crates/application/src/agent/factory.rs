@@ -960,8 +960,8 @@ impl ApplicationBehaviorFactory {
         // steps must read what they changed, which waits in staging until
         // the split task's one commit (I-051 S4b).
         let base: Arc<dyn Repository> = match &self.staging {
-            Some(registry) if !task.dependencies.is_empty() => {
-                let staged = registry.staged_by(&task.dependencies);
+            Some(registry) => {
+                let staged = registry.staged_for(task.id, &task.dependencies);
                 if staged.is_empty() {
                     self.repository.clone()
                 } else {
@@ -1191,6 +1191,18 @@ impl ApplicationBehaviorFactory {
         };
         coupling.edges.extend(references.iter().cloned());
         let pairs = coupled_pairs(&coupling.edges);
+        // WHY never the gateway: a Domain Lead plans its area from the
+        // analysis alone, so it cannot split what its parent kept together
+        // (I-052 S4).
+        if task.parent.is_some()
+            && self
+                .staging
+                .as_ref()
+                .is_some_and(|registry| registry.leads(task.id))
+        {
+            let plan = execution_plan::compile_area_step(task, &coupling);
+            return (plan, GatewayOutcome::NotAsked, references, pairs);
+        }
         let plan = execution_plan::compile(task, &coupling);
         if plan.decision.unresolved.is_empty() {
             return (plan, GatewayOutcome::NotAsked, references, pairs);
@@ -2765,15 +2777,34 @@ sys = { package = "demo-sys", path = "../sys" }
             HashMap::new(),
         );
 
-        let task = task(&files.map(|(path, _)| path));
-        let (plan, _, references) = factory.execution_plan(&task).await;
-
-        let steps: Vec<Vec<&str>> = plan
-            .steps
-            .iter()
-            .map(|step| step.writes.iter().map(String::as_str).collect())
-            .collect();
-        let step_of = |path: &str| steps.iter().position(|step| step.contains(&path));
+        let paths = files.map(|(path, _)| path);
+        let whole = task(&paths);
+        let (plan, _, references) = factory.execution_plan(&whole).await;
+        // WHY per area: the whole task's four steps span `src` and `lib`, so
+        // it runs one Domain Lead per area (I-052 S4); each area's own plan
+        // keeps the grouping this test is about.
+        assert!(
+            plan.decision
+                .reasons
+                .contains(&koteli_core::task_policy::PolicyReason::DomainLeads(2)),
+            "{:?}",
+            plan.decision.reasons
+        );
+        let mut steps: Vec<Vec<String>> = Vec::new();
+        for area in ["src/", "lib/"] {
+            let part: Vec<&str> = paths
+                .iter()
+                .copied()
+                .filter(|path| path.starts_with(area))
+                .collect();
+            let (area_plan, _, _) = factory.execution_plan(&task(&part)).await;
+            steps.extend(area_plan.steps.into_iter().map(|step| step.writes));
+        }
+        let step_of = |path: &str| {
+            steps
+                .iter()
+                .position(|step| step.iter().any(|write| write == path))
+        };
         assert_eq!(
             step_of("src/main/java/com/acme/cli/Main.java"),
             step_of("src/main/kotlin/com/acme/ast/Node.kt"),

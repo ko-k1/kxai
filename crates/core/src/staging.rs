@@ -24,6 +24,11 @@ pub struct StagingRegistry {
     /// Expected tasks whose hard checks run as information: later steps
     /// change the files that use theirs (I-051 S4b).
     deferred: Mutex<std::collections::HashSet<TaskId>>,
+    /// Tasks that lead an area of a split task (I-052 S4).
+    leads: Mutex<std::collections::HashSet<TaskId>>,
+    /// Dependencies a child inherits from the Domain Lead that started it,
+    /// whose staged changes it builds on as well as its own's (I-052 S4).
+    inherited: Mutex<HashMap<TaskId, Vec<TaskId>>>,
 }
 
 impl StagingRegistry {
@@ -82,6 +87,48 @@ impl StagingRegistry {
         self.tasks().get(&child).cloned().flatten()
     }
 
+    /// `child` leads an area of its split task: it plans and coordinates its
+    /// area's steps (I-052 S4).
+    pub fn lead(&self, child: TaskId) {
+        self.leads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(child);
+    }
+
+    /// Whether `task` leads an area.
+    pub fn leads(&self, task: TaskId) -> bool {
+        self.leads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&task)
+    }
+
+    /// `child` also builds on what `dependencies` staged: its Domain Lead's
+    /// own dependencies, in another area (I-052 S4).
+    pub fn inherit(&self, child: TaskId, dependencies: Vec<TaskId>) {
+        if !dependencies.is_empty() {
+            self.inherited
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(child, dependencies);
+        }
+    }
+
+    /// What `task` builds on: the staged changes of its `dependencies` and of
+    /// those it inherits.
+    pub fn staged_for(&self, task: TaskId, dependencies: &[TaskId]) -> Vec<FileChange> {
+        let inherited = self
+            .inherited
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&task)
+            .cloned()
+            .unwrap_or_default();
+        let all: Vec<TaskId> = dependencies.iter().copied().chain(inherited).collect();
+        self.staged_by(&all)
+    }
+
     /// What the tasks in `dependencies` staged, together: the changes a step
     /// that waits for them builds on (I-051 S4b). Empty when none staged.
     pub fn staged_by(&self, dependencies: &[TaskId]) -> Vec<FileChange> {
@@ -108,6 +155,47 @@ mod tests {
     use koteli_shared::event::ChangeType;
 
     use super::*;
+
+    #[test]
+    fn a_child_builds_on_what_its_domain_leads_dependencies_staged() {
+        let registry = StagingRegistry::default();
+        let other_area = TaskId::new();
+        let sibling = TaskId::new();
+        let child = TaskId::new();
+        for (task, path) in [
+            (other_area, "crates/a/src/defs.rs"),
+            (sibling, "crates/b/src/x.rs"),
+        ] {
+            registry.expect(task);
+            registry.stage(
+                task,
+                vec![FileChange {
+                    path: path.into(),
+                    old_hash: None,
+                    new_content: b"staged".to_vec(),
+                    change_type: koteli_shared::event::ChangeType::Modify,
+                }],
+            );
+        }
+
+        let alone: Vec<String> = registry
+            .staged_for(child, &[sibling])
+            .into_iter()
+            .map(|c| c.path)
+            .collect();
+        registry.inherit(child, vec![other_area]);
+        let inherited: Vec<String> = registry
+            .staged_for(child, &[sibling])
+            .into_iter()
+            .map(|c| c.path)
+            .collect();
+
+        assert_eq!(alone, ["crates/b/src/x.rs"]);
+        assert_eq!(inherited, ["crates/b/src/x.rs", "crates/a/src/defs.rs"]);
+        registry.lead(child);
+        assert!(registry.leads(child));
+        assert!(!registry.leads(sibling));
+    }
 
     fn change(path: &str) -> FileChange {
         FileChange {

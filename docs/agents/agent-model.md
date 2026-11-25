@@ -9,12 +9,17 @@ reading_order: 1
 
 # Agent Model
 
-Status: **Partial — general-agent design with a limited Current code-worker
-and coordinator subset** as of 2026-11-13.
+Status: **Partial — general-agent design with a Current subset: code
+workers, coordinators, and since I-052 a Tester step, a Planner, and Domain
+Leads that coordinate one area of a large task** as of 2026-11-25.
 
-> **⚠️ Design document.** The full agent hierarchy (Root Coordinator, Domain
-> Lead), the lifecycle below, and system-driven suspension are **not
-> implemented**. What runs today is described in
+> **⚠️ Design document.** The general agent hierarchy (a permanent Root
+> Coordinator, long-lived Domain Leads with domain context and peer sync) and
+> the lifecycle below are **not implemented**; a Domain Lead today is a
+> coordinator for one area of one task ([specialist
+> roles](../core/adaptive-orchestration.md#specialist-agent-roles-design)),
+> and the runtime suspends tasks, not agents
+> ([suspension](../core/execution-runtime.md#suspension-on-provider-outages)). What runs today is described in
 > [Worker Agent](worker-agent.md): `CodeWorkerAgent` executes file-scoped code
 > tasks through an injected `SamplingBackend`, and `CoordinatorAgent` runs one
 > child per step of a task's plan and reconciles them from runtime snapshots.
