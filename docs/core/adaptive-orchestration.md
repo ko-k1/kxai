@@ -2023,6 +2023,109 @@ one step and all steps run at once ([execution runtime](execution-runtime.md#del
 4. Add the optional `after` field to `TaskPlan` (wire; older clients ignore
    it, older daemons never send it).
 
+## Specialist agent roles (design)
+
+**Accepted by the user 2026-11-25 (I-052 S1), with the four decisions below and the Tester on by default (`[tester] enabled = true` unless turned off); not built yet.**
+Delegated work gets agents with narrower jobs than today's implementer: a
+**Tester** that writes tests for a change before it is judged, a **Planner**
+that decides a split the rules cannot, and a **Domain Lead** that runs one
+area's share of a large task. The system decides when each runs (ADR-0013);
+no model chooses a role.
+
+### Evidence
+
+- **Two roles exist.** `koteli_core::authority::Role` has `Manager` (a
+  coordinator, `spawn:implementer`) and `Implementer` (writes its targets);
+  `AgentRole::DomainLead`, `Reviewer`, and `Planner` are model values with no
+  behavior ([agent model](../agents/agent-model.md)).
+- **Review is a pipeline stage, not an agent.** The independent review
+  (AO7a) runs inside validation (`ReviewingPipeline`) on a `reviewer` profile
+  when one is declared, and judges criteria; it writes nothing.
+- **Nothing writes tests.** A change's `Tests` check runs whatever tests the
+  implementer left; a change with no test for its behavior still passes, and
+  verification cannot tell. Checkable criteria (`test: …`) only run tests
+  that already exist.
+- **A planner exists in all but name.** The LLM policy gateway answers which
+  targets must change together when the code graph's coupling is incomplete
+  (`policy_gateway.rs`); its answer joins targets in no direction, so plans
+  built from it are never ordered (I-051 S4b).
+- **Ordered steps give a place to run after the implementation.** A step can
+  wait for earlier steps, read their staged changes, and land in the split
+  task's one commit (I-051 S4b); the coordinator validates the combined
+  change before it lands.
+- **Nesting is bounded.** A child may itself coordinate (`max_depth` 3,
+  `max_children` 4 per implementer); no plan nests today, because a step of
+  a parent's plan always runs Single.
+
+### Options
+
+| Role | Option | For | Against |
+|---|---|---|---|
+| Tester | **T1. A final plan step** with role `Tester`, waiting for every implementer step, writing only test paths, its tests run by the combined validation | Reuses ordered steps, staging, one commit, and the existing checks; its tests are evidence the same `Tests` check records | Every tested task runs as a coordinator, one more model run |
+| Tester | T2. A validation stage after the checks, like the review, adding test files to the change | No plan change | A stage that writes breaks "validation judges, never writes"; its tests would bypass the implementer's scope and the workflow's checks |
+| Planner | **P1. The gateway becomes the Planner**: a `planner` profile, and its answer may also order groups (`before`) | Small; the decision point already exists and is bounded | Still asked only when the rules cannot decide |
+| Planner | P2. A Planner agent that writes the whole plan | Most capable | A model deciding the plan contradicts ADR-0013 |
+| Domain Lead | **D1. A nested coordinator per area** when a plan's steps span two or more crates (or top-level directories) and at least four steps: the root coordinator gets one step per area, each run by a Domain Lead that plans and coordinates its own area's steps | Uses the existing coordinator and depth limit; areas fail and re-plan apart | More model runs and depth; only worth it on large tasks |
+| Domain Lead | D2. Leave Domain Lead out | Nothing to build | The design row stays open |
+
+### Recommended shape (T1, P1, D1, in that order)
+
+1. **Tester (S2).**
+   - *Trigger:* a delegated task assessed high or elevated risk whose targets
+     are in a Rust crate (a `Cargo.toml` above them) and that runs the
+     `Tests` check, unless `[tester] enabled = false`.
+   - *Plan:* the policy appends one step with role `Tester`, `after` every
+     implementer step; a task that ran Single now runs as a coordinator.
+   - *Grants:* `read:**`; `write:` only `tests/**` of each crate the change
+     touches (a new file `tests/koteli_<task>.rs`, or an existing test file the
+     brief names); no `spawn`.
+   - *Context:* the task's words and criteria, the implementers' staged
+     changes (through the staged base), never their reasoning; its brief asks
+     for tests of the change's behavior and its criteria, which must fail on
+     the code before the change (it may read the old version from the
+     overlay's base).
+   - *Profile:* `tester` in `agents.toml`, else the implementer's.
+   - *Evidence:* its tests run in the combined validation's `Tests` check;
+     the report and `task status` name `tests written by the Tester: …`. A
+     Tester step that fails its own checks (its tests do not compile) is
+     retried like any step; one that writes no test fails, so the task cannot
+     pass as "tested" without tests.
+2. **Planner (S3).** The gateway's question runs on a `planner` profile when
+   declared; its JSON answer gains optional `before: [[a, b]]` pairs (group a
+   changes before group b), accepted only when they form no cycle and every
+   name is a target, so a plan from an incomplete coupling can be ordered.
+3. **Domain Lead (S4).** When a plan has at least four steps across two or
+   more crates, the root plan becomes one step per crate (ordered by the
+   steps' `after` across crates); each runs as a coordinator with role
+   `Manager` over its crate's steps (`ParentPlanStep` no longer forces Single
+   for such a step), within `max_depth`.
+
+### Constraints
+
+- The system picks every role from the task, its risk, and the plan; no
+  model asks for a Tester or a Domain Lead.
+- A Tester never writes outside test paths, and nothing it writes lands
+  unless the whole split task passes.
+- Budgets: each role's step gets a share like any step (tokens by targets,
+  a Tester counted as one target); a Tester adds one model run.
+
+### Unknowns
+
+- Whether a stub-written or real-model Tester's tests catch real defects
+  (no benchmark yet; UNVERIFIED until a real-model run).
+- How many real tasks span enough crates for a Domain Lead to pay off.
+
+### Decisions (accepted 2026-11-25)
+
+1. Build T1, then P1, then D1.
+2. Tester trigger, grants, and evidence as above; `tester`, `planner`
+   profiles and `[tester] enabled` in configuration.
+3. The gateway's answer may carry `before` (a wire change to the gateway's
+   JSON contract only; nothing persisted).
+4. The task record's plan shows the Tester and Domain Lead steps through the
+   existing `steps`/`after` (no new persisted field) and a step role in the
+   plan line.
+
 ## Open questions
 
 - The root of a delegated task's subtree: the session's chat agent for the
