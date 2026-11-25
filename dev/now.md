@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-054
-- **Status**: proposed
+- **Status**: approved (by the user 2026-11-26, "approve")
 - **Outcome**: koteli remembers what it learned about a project across tasks: a durable **project memory** of what the system itself observed (decisions a merged task made, failures and why, unknowns a task could not settle, with the evidence and files each rests on), retrieved by what a new task touches (the same files and their code-graph neighbours, never a model's guess), and given to workers and chat turns as provenance-tagged data; verified knowledge is consolidated, and stale or unverified items keep that status rather than becoming fact ([semantic memory](../docs/semantic/semantic-memory.md), ADR-0010).
 - **Why now**: the user brought semantic memory and world back into pre-release scope on 2026-11-24, and it is the last of the four areas left after I-051, I-052, and I-053; a narrow, deterministic first build makes later Semantic World work concrete.
 - **Source gaps**: Memory (`MemoryStore` trait, Partial; Semantic memory, Design) and the Context Compiler (Partial); owning pages: [semantic memory](../docs/semantic/semantic-memory.md), [context compiler](../docs/semantic/context-compiler.md), [ADR-0010](../docs/adr/0010-semantic-world-direction.md).
@@ -38,7 +38,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A design (semantic memory page or ADR) answers items, writers, storage, retrieval, context projection, and staleness, with persisted changes listed; the user decides; docs checks pass. | to create | pending |
+| S1 | A design (semantic memory page or ADR) answers items, writers, storage, retrieval, context projection, and staleness, with persisted changes listed; the user decides; docs checks pass. | T-248 | done |
 | S2 | The store records items from task outcomes, readable through the CLI, seen live. | to create | pending |
 | S3 | A worker's context carries the items relevant to its targets, seen live changing a second task's behavior. | to create | pending |
 | S4 | Items go stale when their files change, and verified ones are consolidated, seen live. | to create | pending |

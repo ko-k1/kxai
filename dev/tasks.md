@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-054 Project memory
+
+#### T-248: I-054 S1 — design the project memory
+- **Status**: ✅ done | **Priority**: medium | **Area**: semantic memory (design)
+- **Desc**: [project memory (design)](../docs/semantic/semantic-memory.md#project-memory-design): failure, decision, and unknown items recorded by the daemon from task outcomes with per-field provenance; statuses verified, unverified, stale, superseded; `memory.jsonl` per project; retrieval by targets and their code-graph neighbours (8 items, 2 KB); a `Project memory` block for workers; `koteli-cli memory list` over `memory.list`.
+- **Acceptance passed** (2026-11-26): the user accepted all three decisions, workers only, and the CLI and RPC; docs checks pass.
+
 ### Real-model check on Kilo's free models
 
 #### T-247: live check of I-052 and I-053 on Kilo's free gateway, and the fixes it found
