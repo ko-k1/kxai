@@ -519,10 +519,18 @@ pub async fn bootstrap_daemon_runtime(
         .with_spawn_limits(config.spawn_limits)
         .with_pin_registry(&pins);
     let mut resume_candidates = Vec::new();
+    let mut memory: Option<Arc<dyn koteli_core::memory::MemoryStore>> = None;
     if let Some(home) = &config.execution_home {
         let store = FileExecutionStore::for_project(home, &config.project_root);
         resume_candidates = clear_leftover_snapshots(&store).await;
         let tasks = FileTaskRecordStore::for_project(home, &config.project_root);
+        let project_memory: Arc<dyn koteli_core::memory::MemoryStore> = Arc::new(
+            koteli_infrastructure::memory_store::FileMemoryStore::for_project(
+                home,
+                &config.project_root,
+            ),
+        );
+        memory = Some(project_memory.clone());
         let previous = previous_tasks(&tasks, FINISHED_TASKS_KEPT).await;
         restore_plans(&behaviors.plans(), &previous);
         if let Some(checkpoints) = &checkpoints {
@@ -532,7 +540,11 @@ pub async fn bootstrap_daemon_runtime(
         runtime = runtime
             .with_execution_store(Arc::new(store))
             .with_task_store(Arc::new(PlanKeepingStore::new(
-                Arc::new(tasks),
+                Arc::new(crate::memory::MemoryKeepingStore::new(
+                    Arc::new(tasks),
+                    project_memory.clone(),
+                    workspaces.base(),
+                )),
                 behaviors.plans(),
             )))
             .with_usage_log(Arc::new(JsonlUsageLog::for_project(
@@ -624,6 +636,10 @@ pub async fn bootstrap_daemon_runtime(
         chat,
     );
     let application = application.with_event_journal(event_journal.clone());
+    let application = match memory {
+        Some(memory) => application.with_memory(memory),
+        None => application,
+    };
     // WHY only when configured: off, nothing reads the journal and nothing
     // connects anywhere (observability design, "Configuration and cost").
     // The endpoint was validated with the config, so only building the

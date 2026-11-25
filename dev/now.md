@@ -39,7 +39,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | A design (semantic memory page or ADR) answers items, writers, storage, retrieval, context projection, and staleness, with persisted changes listed; the user decides; docs checks pass. | T-248 | done |
-| S2 | The store records items from task outcomes, readable through the CLI, seen live. | to create | pending |
+| S2 | The store records items from task outcomes, readable through the CLI, seen live. | T-249 | done |
 | S3 | A worker's context carries the items relevant to its targets, seen live changing a second task's behavior. | to create | pending |
 | S4 | Items go stale when their files change, and verified ones are consolidated, seen live. | to create | pending |
 

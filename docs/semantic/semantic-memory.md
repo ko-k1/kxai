@@ -9,7 +9,7 @@ reading_order: 16
 
 # Semantic Memory
 
-Status: **Future — design, proposed; supersedes the earlier memory hierarchy design; nothing of it is built** as of 2026-09-24.
+Status: **Partial — the project memory's store, recording, and listing are built (I-054 S2); retrieval into workers, consolidation, and the rest of Semantic Memory are Future** as of 2026-11-26.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -108,7 +108,7 @@ Memory provides durable semantic continuity; the current world and verification 
 
 ## Project memory (design)
 
-**Accepted by the user 2026-11-26 (I-054 S1), with the three decisions below (workers only); not built yet.** The
+**Accepted by the user 2026-11-26 (I-054 S1), with the three decisions below (workers only); items, writers, storage, supersession, and listing built (S2), retrieval and context (S3) not yet.** The
 first built part of Semantic Memory: what the system itself learned about a
 project, kept across tasks, found by what a new task touches, and given to
 its worker as data. It replaces the unimplemented `MemoryStore` trait and its
@@ -191,9 +191,28 @@ superseded layers (Global, Domain, Task, Ephemeral).
 
 ## What exists today
 
-No memory layer is built. The only code is an unimplemented
-`MemoryStore` trait, described with the superseded hierarchy in the
-[memory model](../agents/memory-model.md).
+The project memory records and lists (I-054 S2, 2026-11-26):
+
+- **Items** (`koteli-core::memory`): `items_from` derives a `failure` per
+  distinct failed check across a finished task's attempts (`model:reviewer`
+  provenance for `Review`), a `decision` for a merged task (`verified` only
+  when its checks assess `VERIFIED`, files from its commit), and an `unknown`
+  per unresolved plan item; `supersede` marks earlier items on exactly a new
+  decision's files `superseded`. Running tasks teach nothing.
+- **Recording**: `MemoryKeepingStore` wraps the daemon's task record store;
+  once a terminal record is saved, its items are recorded with each target's
+  hash now. A failed memory write is logged and never fails the task.
+- **Storage**: `~/.koteli/runtime/<project-hash>/memory.jsonl`, one
+  `memory_version: 1` item per line, rewritten through temp file, sync,
+  rename; an item id is recorded once; past 500 items, superseded ones then
+  the oldest go. A line of another version or unreadable is skipped and
+  logged, and kept in the file until the next rewrite.
+- **Listing**: `memory.list` (`file?`) and `koteli-cli memory list [--file
+  <path>]` (`--output json`: one item per line), newest first, each item
+  marked `stale` when a file it rests on no longer has the recorded hash.
+- **Not yet**: workers do not read the memory (S3); a check's message is
+  what the pipeline reported, for cargo tests often only `error: test
+  failed, to rerun pass --lib`.
 
 ## Related documents
 

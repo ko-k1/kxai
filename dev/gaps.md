@@ -59,8 +59,8 @@ and is no longer tracked.
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| `MemoryStore` trait | 🟡 Partial | Trait defined in `crates/core/src/memory/mod.rs` with the old layer names; no implementations. |
-| Semantic memory (blocks, entities, evidence, decisions, failures, unknowns) | ⚪ Design | Not implemented. |
+| Project memory (failures, decisions, unknowns from task outcomes) | 🟡 Partial | I-054 S2: recorded when a task ends, kept in `memory.jsonl`, superseded by a later decision, listed with staleness by `koteli-cli memory list`; workers do not read it yet (S3), nor consolidation (S4). The old `MemoryLayer` trait was removed. |
+| Semantic memory beyond the project memory (blocks, entities, evidence) | ⚪ Design | Not implemented. |
 
 ## Semantic World
 

@@ -184,6 +184,16 @@ pub trait EventSubscription: Send {
     async fn recv(&mut self) -> CliResult<Option<EventRecord>>;
 }
 
+/// Reads the project memory (I-054).
+#[async_trait]
+pub trait MemoryGateway: Send {
+    /// Items newest first; only those resting on `file` when given.
+    async fn list_memory(
+        &mut self,
+        file: Option<&str>,
+    ) -> CliResult<koteli_protocol::MemoryListResult>;
+}
+
 /// Reads the audit trail.
 #[async_trait]
 pub trait AuditGateway: Send {

@@ -18,6 +18,8 @@ pub enum RpcMethod {
     /// Answer the merge approval a task waits on from outside any chat
     /// (ADR-0017).
     ApproveTask,
+    /// List the project memory (I-054).
+    ListMemory,
     /// List active agents.
     ListAgents,
     /// Stop an active agent.
@@ -100,6 +102,7 @@ impl RpcMethod {
             Self::CancelTask => "cancel_task",
             Self::RetryTask => "retry_task",
             Self::ApproveTask => "approve_task",
+            Self::ListMemory => "memory.list",
             Self::ListAgents => "list_agents",
             Self::KillAgent => "kill_agent",
             Self::AgentSteer => "agent.steer",
@@ -176,6 +179,7 @@ impl FromStr for RpcMethod {
             "cancel_task" => Ok(Self::CancelTask),
             "retry_task" => Ok(Self::RetryTask),
             "approve_task" => Ok(Self::ApproveTask),
+            "memory.list" => Ok(Self::ListMemory),
             "list_agents" => Ok(Self::ListAgents),
             "kill_agent" => Ok(Self::KillAgent),
             "agent.steer" => Ok(Self::AgentSteer),
@@ -228,6 +232,7 @@ mod tests {
             RpcMethod::CancelTask,
             RpcMethod::RetryTask,
             RpcMethod::ApproveTask,
+            RpcMethod::ListMemory,
             RpcMethod::ListAgents,
             RpcMethod::KillAgent,
             RpcMethod::AgentSteer,

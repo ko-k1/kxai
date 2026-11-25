@@ -49,6 +49,8 @@ pub struct DaemonApplication {
     /// The OTLP trace exporter, when an endpoint is configured (I-042);
     /// dropped with the application, which stops it.
     trace_export: Option<super::TraceExport>,
+    /// The project memory (I-054); `None` when state is not kept.
+    memory: Option<Arc<dyn koteli_core::memory::MemoryStore>>,
 }
 
 impl DaemonApplication {
@@ -82,7 +84,32 @@ impl DaemonApplication {
             started_at: Instant::now(),
             event_journal: None,
             trace_export: None,
+            memory: None,
         }
+    }
+
+    /// List the project memory kept in `memory`.
+    pub(crate) fn with_memory(mut self, memory: Arc<dyn koteli_core::memory::MemoryStore>) -> Self {
+        self.memory = Some(memory);
+        self
+    }
+
+    /// The project memory, newest first, narrowed to items resting on
+    /// `file` when given; empty when the daemon keeps no state.
+    pub async fn list_memory(
+        &self,
+        file: Option<&str>,
+    ) -> Result<koteli_protocol::MemoryListResult, DaemonApplicationError> {
+        let Some(memory) = &self.memory else {
+            return Ok(koteli_protocol::MemoryListResult::default());
+        };
+        let base = self.workspaces.base();
+        let listed = crate::memory::list_memory(memory.as_ref(), base.as_ref(), file)
+            .await
+            .map_err(|error| DaemonApplicationError::Internal(error.to_string()))?;
+        Ok(koteli_protocol::MemoryListResult {
+            items: listed.into_iter().map(crate::memory::summary).collect(),
+        })
     }
 
     /// Report `journal`'s failed appends ([`Self::journal_failed_appends`]).
