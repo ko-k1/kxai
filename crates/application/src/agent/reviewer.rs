@@ -36,7 +36,13 @@ use super::plan_log::PLAN_LOG_CAPACITY;
 /// How long the reviewer may take before the review is skipped.
 pub const REVIEW_WAIT: Duration = Duration::from_secs(30);
 
-const MAX_ANSWER_TOKENS: u64 = 1024;
+/// The longest answer asked for.
+///
+/// WHY this many: a model that reasons before it answers spends part of it
+/// thinking, and at 1,024 a free reasoning model (Kilo's nemotron) was cut
+/// off before its JSON every time; a cap is a ceiling, and only what the
+/// answer spends counts against the task's budget.
+const MAX_ANSWER_TOKENS: u64 = 8192;
 const FILE_CHARS: usize = 8_000;
 
 const SYSTEM_PROMPT: &str = "You review a code change against its acceptance criteria. You \
@@ -664,6 +670,9 @@ mod tests {
             .unwrap();
 
         let seen = models.model.seen.lock().unwrap();
+        // WHY at least 8192: a reasoning model thinks inside its answer, and
+        // 1,024 cut a free one off before its JSON (seen live on Kilo).
+        assert!(seen.iter().all(|asked| asked.max_tokens >= 8192));
         let question = &seen[1].messages[0].content;
         assert!(
             question.contains(

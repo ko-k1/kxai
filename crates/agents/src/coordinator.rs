@@ -575,6 +575,45 @@ fn order_children(children: &mut [Task], steps: &[PlanStep]) {
     let ids: Vec<TaskId> = children.iter().map(|child| child.id).collect();
     for (index, step) in steps.iter().enumerate() {
         children[index].dependencies = step.after.iter().map(|&earlier| ids[earlier]).collect();
+        if step
+            .writes
+            .iter()
+            .all(|target| koteli_core::task_policy::is_tester_target(target))
+        {
+            // WHY its role first and the task as done: told the task's words
+            // first, a real model set out to make the change itself, spent its
+            // budget on refused writes, and kept going after its tests passed
+            // (seen live on Kilo's free models, 2026-11-25).
+            let tests = step.writes.join(", ");
+            children[index].description = format!(
+                "You are this task's Tester. The earlier steps of this task already made this \
+                 change, and the files you read hold it:\n\n{}\n\nWrite {tests} as new \
+                 integration tests of that change and of the task's acceptance criteria, using \
+                 the crate's public API (`use <crate>::…`). Do not change any other file: the \
+                 change is done, and {tests} is the only file you may write. A test should fail \
+                 on the code before the change and pass on it. Once {tests} is written and \
+                 check_change passes, stop and report the tests you wrote.",
+                children[index].description
+            );
+            continue;
+        }
+        // WHY every step: each child carries the whole task's words, and a
+        // real model set out to change its siblings' files too, spending its
+        // budget on refused writes (seen live on Kilo, 2026-11-25).
+        let others: Vec<&str> = steps
+            .iter()
+            .enumerate()
+            .filter(|(other, _)| *other != index)
+            .flat_map(|(_, other)| other.writes.iter().map(String::as_str))
+            .collect();
+        if !others.is_empty() {
+            children[index].description.push_str(&format!(
+                "\n\nThis step changes only {}; other steps of this task change {}, so leave \
+                 them as they are.",
+                step.writes.join(", "),
+                others.join(", ")
+            ));
+        }
         if !step.after.is_empty() {
             let earlier: Vec<&str> = step
                 .after
@@ -585,19 +624,6 @@ fn order_children(children: &mut [Task], steps: &[PlanStep]) {
                 "\n\nEarlier steps of this task already changed {}; the files you read hold \
                  their changes.",
                 earlier.join(", ")
-            ));
-        }
-        if step
-            .writes
-            .iter()
-            .all(|target| koteli_core::task_policy::is_tester_target(target))
-        {
-            children[index].description.push_str(&format!(
-                "\n\nYou are this task's Tester. Write {} as new integration tests of the \
-                 behavior the earlier steps changed and of the task's acceptance criteria, using \
-                 the crate's public API; change no other file. A test should fail on the code \
-                 before the change and pass on it.",
-                step.writes.join(", ")
             ));
         }
         let later: Vec<&str> = steps
@@ -1241,7 +1267,15 @@ mod tests {
                 vec![PathBuf::from("src/b.rs")],
             ]
         );
-        assert!(submitted[0].description.ends_with("— src/a.rs, src/c.rs"));
+        assert!(submitted[0].description.contains("— src/a.rs, src/c.rs"));
+        assert!(
+            submitted[0].description.contains(
+                "This step changes only src/a.rs, src/c.rs; other steps of this task change \
+                 src/b.rs, so leave them as they are."
+            ),
+            "{}",
+            submitted[0].description
+        );
         assert!(
             submitted[0]
                 .target_paths()
@@ -1323,11 +1357,25 @@ mod tests {
         assert!(
             children[1]
                 .description
-                .contains("You are this task's Tester. Write tests/koteli_01a2b3c4.rs"),
+                .starts_with("You are this task's Tester. The earlier steps of this task already made this change"),
             "{}",
             children[1].description
         );
         assert!(!children[0].description.contains("Tester"));
+        let tester = &children[1].description;
+        assert!(
+            tester.contains("Write tests/koteli_01a2b3c4.rs as new integration tests"),
+            "{tester}"
+        );
+        assert!(
+            tester
+                .contains("Once tests/koteli_01a2b3c4.rs is written and check_change passes, stop"),
+            "{tester}"
+        );
+        assert!(
+            tester.contains(&task.description),
+            "the change it tests: {tester}"
+        );
     }
 
     type ExpectedError = fn(&CoordinatorBuildError) -> bool;

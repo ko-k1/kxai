@@ -23,7 +23,13 @@ pub(super) const GATEWAY_WAIT: Duration = Duration::from_secs(20);
 /// unresolved rather than send the model a question it cannot weigh.
 pub(super) const MAX_TARGETS: usize = 12;
 
-const MAX_ANSWER_TOKENS: u64 = 1024;
+/// The longest answer asked for.
+///
+/// WHY this many: a model that reasons before it answers spends part of it
+/// thinking, and at 1,024 a free reasoning model (Kilo's nemotron) was cut
+/// off before its JSON every time; a cap is a ceiling, and only what the
+/// answer spends counts against the task's budget.
+const MAX_ANSWER_TOKENS: u64 = 8192;
 const EXCERPT_CHARS: usize = 2048;
 
 const SYSTEM_PROMPT: &str = "You decide which files of a coding task must change together. \
@@ -326,6 +332,9 @@ pub(super) mod tests {
                 before: Vec::new(),
             }
         );
+        // WHY at least 8192: a reasoning model thinks inside its answer, and
+        // 1,024 cut a free one off before its JSON (seen live on Kilo).
+        assert!(backend.seen.lock().unwrap()[0].max_tokens >= 8192);
     }
 
     #[tokio::test]
