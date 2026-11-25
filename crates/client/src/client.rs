@@ -249,6 +249,21 @@ impl DaemonClient {
         Ok(result.approved)
     }
 
+    /// The project memory, newest first; only items resting on `file`
+    /// when given (I-054).
+    pub async fn list_memory(
+        &mut self,
+        file: Option<&str>,
+    ) -> Result<koteli_protocol::MemoryListResult, ClientError> {
+        self.call(
+            RpcMethod::ListMemory,
+            koteli_protocol::MemoryListParams {
+                file: file.map(str::to_owned),
+            },
+        )
+        .await
+    }
+
     pub async fn workspace_open(
         &mut self,
         task_id: &TaskId,

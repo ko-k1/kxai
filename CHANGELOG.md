@@ -16,6 +16,12 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **koteli remembers what finished tasks taught (I-054 S2)**: when a task ends, the daemon
+  records its failed checks, its merged change (`verified` only when `VERIFIED`), and what its plan
+  left unresolved into `~/.koteli/runtime/<project-hash>/memory.jsonl` (version 1, newest 500 kept);
+  a later merged change on the same files marks earlier items `superseded`. `koteli-cli memory list
+  [--file <path>]` (new `memory.list` RPC) shows them newest first, each marked `stale` once a file it
+  rests on changed. Workers do not read it yet.
 - **Non-Rust dependents in the complexity score**: files that import a delegated task's Python,
   JavaScript/TypeScript, Go, C/C++, Java/Kotlin, or Ruby target now count as its dependents in
   the task's complexity score, as a Rust target's do (I-053 S5).
@@ -1734,6 +1740,9 @@ Highlights since 0.1.0:
   drives; `Agent` was never constructed. Both are removed in a later release.
 
 ### Removed
+- **The `MemoryLayer` memory trait**: `koteli_core::memory::MemoryLayer` and the old
+  `MemoryStore` (`store`/`retrieve`/`contains`), an unimplemented prototype nothing called, are
+  gone; `MemoryStore` now names the project memory's store (`record`/`list`).
 - **The TUI's `/model` command**: it only printed the project directory, which `/status` already
   shows. Typed in full, `/model` now opens the `/models` pane, and `/project` runs `/status`
   ([slash commands](docs/agents/interaction-model.md)).

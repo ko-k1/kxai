@@ -28,6 +28,11 @@ None.
 
 ### I-054 Project memory
 
+#### T-249: I-054 S2 — the project memory store, recording, and `memory list`
+- **Status**: ✅ done | **Priority**: medium | **Area**: core (memory), infrastructure (memory store), application (recording, listing), protocol, kotelid, client, cli
+- **Desc**: [plan](../.agents/plans/2026-11-26-i054-s2-memory-store.md): items from finished task records, `memory.jsonl` v1, supersession, `memory.list` and `koteli-cli memory list`; the old `MemoryLayer` trait removed (agreed).
+- **Acceptance passed** (2026-11-26): live with the stub on a scratch daemon: a task whose test failed recorded `failure · unverified … Tests failed`; after a hand fix it listed `stale`; a second task on `src/lib.rs` merged and listed `decision · verified`, the failure `superseded, stale`; `--file src/other.rs` listed none; `--output json` one item per line; a restart kept both items once. Unit tests for derivation, store, recording, listing, CLI, and the wire shape, each seen failing first.
+
 #### T-248: I-054 S1 — design the project memory
 - **Status**: ✅ done | **Priority**: medium | **Area**: semantic memory (design)
 - **Desc**: [project memory (design)](../docs/semantic/semantic-memory.md#project-memory-design): failure, decision, and unknown items recorded by the daemon from task outcomes with per-field provenance; statuses verified, unverified, stale, superseded; `memory.jsonl` per project; retrieval by targets and their code-graph neighbours (8 items, 2 KB); a `Project memory` block for workers; `koteli-cli memory list` over `memory.list`.

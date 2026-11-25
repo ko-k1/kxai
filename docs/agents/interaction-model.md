@@ -141,6 +141,7 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `cancel_task` | `task_id` | `cancelled` |
 | `retry_task` | `task_id` | `retried`, `new_task_id` |
 | `approve_task` | `task_id`, `deny?` | `task_id`, `approved`; answers the merge approval a task waits on with no chat turn to ask it ([execution runtime](../core/execution-runtime.md#resuming-at-start)); `NotFound` when none waits |
+| `memory.list` | `file?` | `items`: the [project memory](../semantic/semantic-memory.md#what-exists-today) newest first, each `id`, `kind`, `status`, `stale`, `statement`, `provenance`, `files`, `task_id`, `recorded_at`; empty when the daemon keeps no state |
 | `list_agents` | — | `Vec<AgentId>` |
 | `kill_agent` | `agent_id` | `killed` |
 | `agent.steer` | `agent_id`, `steer` (`{action: ask, text}`, `interrupt`, `take_control`, `release`, `{action: approve, call_id}`, `{action: deny, call_id, reason?}`) | `agent_id`, `task_id`; `NotFound` when the agent is not running ([steering](#steering-a-worker)) |
@@ -233,6 +234,8 @@ System:
                                        # a task's retained events, then live ones, until it ends
   koteli-cli audit [--task <task-id>] [--denied]
                                        # recorded security decisions, oldest first, then exits
+  koteli-cli memory list [--file <path>]
+                                       # what finished tasks taught (project memory), newest first
   koteli-cli dashboard                 # login link for the web dashboard
   koteli-cli pair --name <name> [--expires <n>s|m|h|d]
                                        # a client token for another machine, printed once

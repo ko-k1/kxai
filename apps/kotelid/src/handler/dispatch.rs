@@ -3,8 +3,8 @@
 use koteli_application::daemon::{DaemonApplication, DaemonApplicationError, parse_task_id};
 use koteli_protocol::{
     AgentIdParams, AgentKilledResult, AgentSteerParams, ApproveTaskParams, AuthenticateResult,
-    GraphNodeParams, RequestEnvelope, ResponseEnvelope, RetryTaskParams, RpcMethod,
-    TaskApprovedResult, TaskCancelledResult, TaskIdParams, TaskRetriedResult,
+    GraphNodeParams, MemoryListParams, RequestEnvelope, ResponseEnvelope, RetryTaskParams,
+    RpcMethod, TaskApprovedResult, TaskCancelledResult, TaskIdParams, TaskRetriedResult,
 };
 use koteli_shared::id::{AgentId, TaskId};
 
@@ -45,6 +45,7 @@ pub(super) async fn dispatch(
         Ok(RpcMethod::CancelTask) => cancel_task(request, state).await,
         Ok(RpcMethod::RetryTask) => retry_task(request, state).await,
         Ok(RpcMethod::ApproveTask) => approve_task(request, state),
+        Ok(RpcMethod::ListMemory) => list_memory(request, state).await,
         Ok(RpcMethod::ListAgents) => list_agents(request, state).await,
         Ok(RpcMethod::KillAgent) => kill_agent(request, state).await,
         Ok(RpcMethod::AgentSteer) => steer_agent(request, state).await,
@@ -170,6 +171,23 @@ fn approve_task(request: &RequestEnvelope, state: &DaemonApplication) -> Respons
                 approved,
             },
         ),
+        Err(error) => service_error_response(request.id, error),
+    }
+}
+
+async fn list_memory(request: &RequestEnvelope, state: &DaemonApplication) -> ResponseEnvelope {
+    // WHY: every parameter is optional, so a request without any lists all.
+    let params: MemoryListParams = if request.params.is_null() {
+        MemoryListParams::default()
+    } else {
+        match parse_params_or_reply(request) {
+            Ok(params) => params,
+            Err(reply) => return *reply,
+        }
+    };
+    let file = params.file.map(|file| file.replace('\\', "/"));
+    match state.list_memory(file.as_deref()).await {
+        Ok(result) => serialized_response(request.id, result),
         Err(error) => service_error_response(request.id, error),
     }
 }

@@ -66,6 +66,10 @@ pub enum Command {
     /// Show log for a task
     Log(commands::trace::LogCommand),
 
+    /// Read the project memory: what finished tasks taught koteli
+    #[command(subcommand)]
+    Memory(commands::memory::MemoryCommand),
+
     /// List recorded security decisions (the audit trail)
     Audit(commands::audit::AuditCommand),
 
@@ -107,6 +111,7 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         Some(Command::Dashboard) => commands::dashboard::handle_dashboard(output).await,
         Some(Command::Trace(command)) => commands::trace::handle_trace(command, output).await,
         Some(Command::Log(command)) => commands::trace::handle_log(command, output).await,
+        Some(Command::Memory(command)) => commands::memory::handle_memory(command, output).await,
         Some(Command::Audit(command)) => commands::audit::handle_audit(command, output).await,
         Some(Command::Pair(command)) => commands::clients::handle_pair(command, output).await,
         Some(Command::Clients(command)) => commands::clients::handle_clients(command, output).await,
@@ -179,6 +184,7 @@ mod tests {
                 "dashboard",
                 "trace",
                 "log",
+                "memory",
                 "audit",
                 "pair",
                 "clients",

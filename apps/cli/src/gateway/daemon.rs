@@ -424,6 +424,19 @@ impl EventSubscription for DaemonEventSubscription {
 }
 
 #[async_trait]
+impl super::MemoryGateway for DaemonGateway {
+    async fn list_memory(
+        &mut self,
+        file: Option<&str>,
+    ) -> CliResult<koteli_protocol::MemoryListResult> {
+        self.client
+            .list_memory(file)
+            .await
+            .map_err(map_request_error)
+    }
+}
+
+#[async_trait]
 impl AuditGateway for DaemonGateway {
     async fn security_decisions(&self) -> CliResult<Vec<koteli_shared::event::EventRecord>> {
         // WHY a probe: opened without a cursor, a subscription starts at the

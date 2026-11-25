@@ -13,6 +13,7 @@ Commands:
   dashboard     Print a login link for the daemon's web dashboard
   trace         Show trace for a task
   log           Show log for a task
+  memory        Read the project memory: what finished tasks taught koteli
   audit         List recorded security decisions (the audit trail)
   pair          Issue a client token another machine connects to this daemon with
   clients       List or revoke client tokens

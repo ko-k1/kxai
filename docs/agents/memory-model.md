@@ -14,14 +14,14 @@ built** as of 2026-09-24.
 
 ## What exists
 
-Only an unimplemented `MemoryStore` trait (`crates/core/src/memory/mod.rs`:
-`MemoryLayer::{Global, Domain(String), Task, Ephemeral}` with
-`store`/`retrieve`/`contains` and `MemoryError`). Structural memory — the
+None of this hierarchy: its `MemoryLayer` trait was removed on 2026-11-26,
+when the [project memory](../semantic/semantic-memory.md#project-memory-design)
+reused the `MemoryStore` name for what finished tasks taught. Structural memory — the
 module and symbol graph from deterministic parsing — exists as the
 [syntactic code graph](../adr/0007-syntactic-code-graph.md), and projections of
 it reach task workers as the
 [code map](../adr/0008-graph-projected-worker-context.md). Nothing else is
-remembered across tasks.
+remembered across tasks besides that project memory.
 
 ## Design
 
