@@ -555,6 +555,7 @@ pub async fn bootstrap_daemon_runtime(
             .with_plans(behaviors.plans())
             .with_reviews(behaviors.reviews())
             .with_resumes(behaviors.resumes())
+            .with_tester(config.tester)
     });
     let chat = ChatService::new(
         behaviors.clone(),

@@ -98,6 +98,9 @@ pub enum PolicyReason {
     /// Coupled targets run as this many ordered steps: what they call
     /// changes first, and their callers wait for it (I-051 S4b).
     OrderedSteps(usize),
+    /// A Tester writes tests for the change after every other step
+    /// (I-052 S2).
+    TesterStep,
 }
 
 impl fmt::Display for PolicyReason {
@@ -112,6 +115,7 @@ impl fmt::Display for PolicyReason {
             Self::GatewayGrouped => f.write_str("the LLM gateway grouped the targets"),
             Self::IntegrationRetry => f.write_str("a retry after its change failed validation"),
             Self::OrderedSteps(count) => write!(f, "{count} ordered steps"),
+            Self::TesterStep => f.write_str("a tester step"),
         }
     }
 }
@@ -263,7 +267,60 @@ pub fn orders_by(coupling: &Coupling, answered: bool) -> bool {
 }
 
 fn rules(task: &Task, coupling: &Coupling, may_order: bool) -> ModeDecision {
-    let groups = target_groups(task, coupling);
+    let (groups, testers) = without_testers(target_groups(task, coupling));
+    // WHY a Tester only beside other targets: it tests what they change.
+    let tests_something = !groups.is_empty();
+    let decision = implementer_rules(groups, coupling, may_order, task);
+    if testers.is_empty() || !tests_something {
+        return decision;
+    }
+    with_tester(decision)
+}
+
+/// `decision` with a Tester step after its steps: a coordinator runs it
+/// (I-052 S2).
+fn with_tester(mut decision: ModeDecision) -> ModeDecision {
+    if decision.runs_as == ExecutionShape::Worker {
+        decision.runs_as = ExecutionShape::Coordinator;
+        decision.mode = ExecutionMode::SmallMultiAgent;
+    }
+    decision.reasons.push(PolicyReason::TesterStep);
+    decision
+}
+
+/// Whether `target` is a file a Tester writes: `koteli_*.rs` directly in a
+/// `tests` directory, the name the delegation gives it (I-052 S2).
+pub fn is_tester_target(target: &str) -> bool {
+    let target = separators(target);
+    let (directory, file) = target.rsplit_once('/').unwrap_or(("", &target));
+    (directory == "tests" || directory.ends_with("/tests"))
+        && file.starts_with("koteli_")
+        && file.ends_with(".rs")
+}
+
+/// `groups` without their Tester targets, and those targets in path order.
+pub fn without_testers(groups: Vec<Vec<String>>) -> (Vec<Vec<String>>, Vec<String>) {
+    let mut testers = Vec::new();
+    let groups = groups
+        .into_iter()
+        .filter_map(|group| {
+            let (tests, rest): (Vec<String>, Vec<String>) = group
+                .into_iter()
+                .partition(|target| is_tester_target(target));
+            testers.extend(tests);
+            (!rest.is_empty()).then_some(rest)
+        })
+        .collect();
+    testers.sort();
+    (groups, testers)
+}
+
+fn implementer_rules(
+    groups: Vec<Vec<String>>,
+    coupling: &Coupling,
+    may_order: bool,
+    task: &Task,
+) -> ModeDecision {
     let targets: usize = groups.iter().map(Vec::len).sum();
     if targets < 2 {
         return single(PolicyReason::OneTarget);

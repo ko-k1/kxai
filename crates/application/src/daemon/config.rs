@@ -49,6 +49,14 @@ pub struct ValidationFileConfig {
     pub sandbox: Option<ValidationSandbox>,
 }
 
+/// `[tester]`: the Tester step of delegated tasks (I-052 S2).
+#[derive(Debug, Clone, Copy, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct TesterFileConfig {
+    /// Give elevated and high-risk Rust tasks a Tester step (default true).
+    pub enabled: Option<bool>,
+}
+
 /// `[validation] sandbox`: where a delegated change's cargo checks run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -195,6 +203,8 @@ pub struct DaemonFileConfig {
     pub allow_destructive: Option<bool>,
     /// How delegated changes are validated.
     pub validation: Option<ValidationFileConfig>,
+    /// Whether delegated tasks get a Tester step.
+    pub tester: Option<TesterFileConfig>,
     /// What models cost; without it tasks show tokens only.
     pub prices: Option<PricesFileConfig>,
     /// How long the durable event journal keeps events.
@@ -235,6 +245,7 @@ impl fmt::Debug for DaemonFileConfig {
             .field("command_tool", &self.command_tool)
             .field("orchestration", &self.orchestration)
             .field("validation", &self.validation)
+            .field("tester", &self.tester)
             .field("events", &self.events)
             .field("prices", &self.prices)
             .field("telemetry", &self.telemetry)
@@ -313,6 +324,9 @@ pub struct ResolvedDaemonConfig {
     /// How delegated changes are validated; the warm slot also needs
     /// `execution_home`.
     pub validation: ValidationSettings,
+    /// Whether elevated and high-risk Rust tasks get a Tester step
+    /// (`[tester] enabled`, default true).
+    pub tester: bool,
     /// What models cost; empty when the user priced none.
     pub prices: PriceTable,
     /// Retention of the durable event journal, which also needs
@@ -383,6 +397,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("spawn_limits", &self.spawn_limits)
             .field("execution_home", &self.execution_home)
             .field("validation", &self.validation)
+            .field("tester", &self.tester)
             .field("events", &self.events)
             .field("prices", &self.prices)
             .field("otlp_endpoint", &self.otlp_endpoint)
@@ -676,6 +691,10 @@ pub fn resolve_daemon_config(
         spawn_limits,
         execution_home: None,
         validation,
+        tester: file
+            .tester
+            .and_then(|tester| tester.enabled)
+            .unwrap_or(true),
         prices,
         events,
         otlp_endpoint,
@@ -1141,6 +1160,22 @@ mod tests {
         );
         assert!(resolve_with("[prices.models.m]\ninput = 1.0\noutput = 1.0\nextra = 2").is_err());
         assert!(resolve_with("[prices]\ncurrency = \"EUR\"").is_err());
+    }
+
+    #[test]
+    fn the_tester_is_on_unless_turned_off() {
+        let resolve_with = |section: &str| {
+            let file: DaemonFileConfig = toml::from_str(section).map_err(|_| ())?;
+            resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
+                .map_err(|_| ())
+        };
+        assert!(resolve_with("").unwrap().tester);
+        assert!(resolve_with("[tester]\nenabled = true").unwrap().tester);
+        assert!(!resolve_with("[tester]\nenabled = false").unwrap().tester);
+        assert!(
+            resolve_with("[tester]\nenable = false").is_err(),
+            "a misspelled key is refused"
+        );
     }
 
     #[test]

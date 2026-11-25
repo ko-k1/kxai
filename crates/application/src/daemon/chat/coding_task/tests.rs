@@ -3070,3 +3070,62 @@ async fn a_refusing_collector_costs_spans_never_the_task() {
     assert!(dropped > 0, "the refused spans are counted");
     assert!(!receiver.bodies.lock().unwrap().is_empty(), "it was asked");
 }
+
+/// Which delegated tasks get a Tester's test file (I-052 S2).
+#[test]
+fn an_elevated_or_high_risk_task_in_a_library_crate_gets_a_tester_file() {
+    let root = tempfile::tempdir().unwrap();
+    for (path, contents) in [
+        ("Cargo.toml", "[package]\nname = \"top\"\n"),
+        ("src/lib.rs", ""),
+        ("crates/x/Cargo.toml", "[package]\nname = \"x\"\n"),
+        ("crates/x/src/lib.rs", ""),
+        ("apps/cli/Cargo.toml", "[package]\nname = \"cli\"\n"),
+        ("apps/cli/src/main.rs", ""),
+    ] {
+        let file = root.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, contents).unwrap();
+    }
+    let task = |targets: &[&str]| {
+        crate::daemon::tasks::build_task(crate::daemon::tasks::TaskRequest::new(
+            "work",
+            targets.iter().copied(),
+            "implement",
+        ))
+        .unwrap()
+    };
+    let short = |task: &Task| -> String {
+        task.id
+            .to_string()
+            .trim_start_matches("task-")
+            .chars()
+            .filter(char::is_ascii_hexdigit)
+            .take(8)
+            .collect()
+    };
+
+    let high = task(&["src/auth/session.rs"]);
+    assert_eq!(high.brief.risk.level, RiskLevel::High);
+    assert_eq!(
+        tester_target(root.path(), &high),
+        Some(format!("tests/koteli_{}.rs", short(&high)))
+    );
+    let nested = task(&["crates/x/src/auth/token.rs"]);
+    assert_eq!(
+        tester_target(root.path(), &nested),
+        Some(format!("crates/x/tests/koteli_{}.rs", short(&nested)))
+    );
+
+    let low = task(&["src/lib.rs"]);
+    assert_eq!(low.brief.risk.level, RiskLevel::Low);
+    assert_eq!(tester_target(root.path(), &low), None, "low risk");
+    let binary = task(&["apps/cli/src/auth/login.rs"]);
+    assert_eq!(
+        tester_target(root.path(), &binary),
+        None,
+        "no library to test"
+    );
+    let markdown = task(&["docs/auth/secrets.md"]);
+    assert_eq!(tester_target(root.path(), &markdown), None, "not Rust");
+}

@@ -28,6 +28,11 @@ None.
 
 ### I-052 Specialist agent roles
 
+#### T-239: I-052 S2 — the Tester
+- **Status**: ✅ done | **Priority**: medium | **Area**: core (policy, plan), agents (coordinator brief), application (delegation, factory, config), docs
+- **Desc**: the [plan](../.agents/plans/2026-11-25-i052-s2-tester.md): the delegation adds `<crate>/tests/koteli_<id8>.rs` to an elevated or high-risk task in a library crate (`[tester] enabled`, default on); the policy runs a `tests/koteli_*.rs` target as the last step, `after` every other (reason `a tester step`); its brief makes it the Tester; it runs on the `tester` profile when declared.
+- **Acceptance passed** (2026-11-25): live with a scratch `kotelid`, the stub model, and a crate whose `src/auth.rs` is high risk: the log showed `the task gets a Tester step … test_file="tests/koteli_01a210dd.rs"`; `task status` showed `2 steps: [src/auth.rs] [tests/koteli_01a210dd.rs] after 1; because: one writable target, a tester step`, `TypeCheck`, `Lint`, `Tests` passed, `VERIFIED`, `Merged`; the commit held `src/auth.rs` and the Tester's test, which `cargo test` then ran (1 integration test passed). Unit tests, each seen failing first: the Tester step's place in the plan (alone and after an ordered chain; other `tests/` files unchanged), which tasks get a Tester file (high, nested crate; not low risk, binary-only, or non-Rust), the brief, the tester-step test, the config key. UNVERIFIED: a real model's tests (the stub wrote a fixed one), and the `tester` profile routing live (unit-tested).
+
 #### T-238: I-052 S1 — design specialist roles
 - **Status**: ✅ done | **Priority**: medium | **Area**: orchestration (design)
 - **Desc**: [specialist agent roles (design)](../docs/core/adaptive-orchestration.md#specialist-agent-roles-design): evidence (two authority roles; review is a pipeline stage; nothing writes tests; the gateway is a planner in all but name; ordered steps give a place to run after the implementation; nesting is bounded), options per role, T1/P1/D1 recommended.
