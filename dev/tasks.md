@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-053 Finish the model router
+
+#### T-242: I-053 S1 — design the router's missing parts
+- **Status**: ✅ done | **Priority**: medium | **Area**: model router (design)
+- **Desc**: [finishing the router (design)](../docs/operations/model-router.md#finishing-the-router-design): evidence (three routing inputs; no capabilities; a full window ends the attempt; attempts are measured and resumable; complexity sees Rust only), options and recommendations per gap.
+- **Acceptance passed** (2026-11-25): the user accepted the order R1 (re-route on a full context window), C1 (`capabilities`), S1 (spend-driven escalation), N1 (non-Rust references), the `capabilities` key and vocabulary, and recording every move in `StoredRoute.reason` with no schema change; docs checks pass.
+
 ### I-052 Specialist agent roles
 
 #### T-241: I-052 S4 — the Domain Lead
