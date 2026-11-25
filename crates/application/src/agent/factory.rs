@@ -488,7 +488,11 @@ impl ApplicationBehaviorFactory {
         let profiles = self.profiles();
         let risk = risk_profile(task.brief.risk.level);
         let tier = self.tier(task).map(ModelTier::as_str);
-        let (start, by_risk) = if let Some((name, _)) = profiles.get_key_value(risk) {
+        // WHY first: a Tester's job is its own, whatever the risk that asked
+        // for it (I-052 S2).
+        let (start, by_risk) = if is_tester_step(task) && profiles.contains_key(TESTER_PROFILE) {
+            (TESTER_PROFILE, false)
+        } else if let Some((name, _)) = profiles.get_key_value(risk) {
             (name.as_str(), true)
         } else if let Some((name, _)) = tier.and_then(|tier| profiles.get_key_value(tier)) {
             (name.as_str(), false)
@@ -1850,6 +1854,19 @@ fn coupled_pairs(edges: &[CallEdge]) -> usize {
         .len()
 }
 
+/// The profile a Tester step runs on when `agents.toml` declares it.
+pub const TESTER_PROFILE: &str = "tester";
+
+/// Whether `task` is a Tester step: every file it may write is a Tester's
+/// test file (I-052 S2).
+fn is_tester_step(task: &Task) -> bool {
+    let writable = task.writable_paths();
+    !writable.is_empty()
+        && writable
+            .iter()
+            .all(|path| koteli_core::task_policy::is_tester_target(&path.to_string_lossy()))
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
@@ -2168,6 +2185,16 @@ mod tests {
         ];
 
         assert_eq!(coupled_pairs(&edges), 2);
+    }
+
+    #[test]
+    fn a_tester_step_is_one_that_writes_only_tester_files() {
+        assert!(is_tester_step(&task(&["tests/koteli_01a2b3c4.rs"])));
+        assert!(!is_tester_step(&task(&[
+            "tests/koteli_01a2b3c4.rs",
+            "src/lib.rs"
+        ])));
+        assert!(!is_tester_step(&task(&["tests/parse.rs"])));
     }
 
     #[tokio::test]

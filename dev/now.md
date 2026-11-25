@@ -38,7 +38,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | A design (in the adaptive orchestration page) answers each role's trigger, grants, context, profile, place in plans and verification, and the wire/persisted/config changes; the user decides; docs checks pass. | T-238 | done |
-| S2 | The Tester (T1) runs live on a scratch daemon and its outcome shows in `task status` and the delegation report. | to create | pending |
+| S2 | The Tester (T1) runs live on a scratch daemon and its outcome shows in `task status` and the delegation report. | T-239 | done |
 | S3 | The Planner (P1): the gateway on a `planner` profile orders groups, seen live. | to create | pending |
 | S4 | The Domain Lead (D1): a nested coordinator per crate, seen live. | to create | pending |
 

@@ -53,8 +53,18 @@ pub fn compile_with_answer(
     let decision = task_policy::decide_with_answer(task, coupling, answer);
     let answered = task_policy::answered_coupling(coupling, answer);
     let used = answered.as_ref().unwrap_or(coupling);
-    let groups = task_policy::target_groups(task, used);
-    let steps = match decision.runs_as {
+    let all_groups = task_policy::target_groups(task, used);
+    // WHY apart: a Tester's file joins no group; it runs last, after every
+    // step that changes what it tests (I-052 S2).
+    let tester_step = decision
+        .reasons
+        .contains(&task_policy::PolicyReason::TesterStep);
+    let (groups, testers) = if tester_step {
+        task_policy::without_testers(all_groups)
+    } else {
+        (all_groups, Vec::new())
+    };
+    let mut steps: Vec<PlanStep> = match decision.runs_as {
         ExecutionShape::Worker => vec![PlanStep {
             writes: groups.into_iter().flatten().collect(),
             after: Vec::new(),
@@ -78,6 +88,13 @@ pub fn compile_with_answer(
             })
             .collect(),
     };
+    if !testers.is_empty() {
+        let after = (0..steps.len()).collect();
+        steps.push(PlanStep {
+            writes: testers,
+            after,
+        });
+    }
     ExecutionPlan { decision, steps }
 }
 
@@ -201,6 +218,58 @@ mod tests {
             writes(&cycle),
             vec![vec!["src/a.rs", "src/b.rs", "src/c.rs"]]
         );
+    }
+
+    #[test]
+    fn a_tester_target_becomes_the_last_step_after_every_other() {
+        let steps = |plan: &ExecutionPlan| -> Vec<(Vec<String>, Vec<usize>)> {
+            plan.steps
+                .iter()
+                .map(|step| (step.writes.clone(), step.after.clone()))
+                .collect()
+        };
+        let one = compile(
+            &task(&["src/lib.rs", "tests/koteli_01a2b3c4.rs"]),
+            &Coupling::unknown(),
+        );
+        assert_eq!(one.runs_as(), ExecutionShape::Coordinator);
+        assert_eq!(
+            steps(&one),
+            vec![
+                (vec!["src/lib.rs".to_owned()], vec![]),
+                (vec!["tests/koteli_01a2b3c4.rs".to_owned()], vec![0]),
+            ]
+        );
+        assert!(
+            one.decision
+                .reasons
+                .contains(&crate::task_policy::PolicyReason::TesterStep)
+        );
+
+        let chain = compile(
+            &task(&["src/a.rs", "src/b.rs", "crates/x/tests/koteli_9.rs"]),
+            &coupled(&[("src/a.rs", "src/b.rs")]),
+        );
+        assert_eq!(
+            steps(&chain),
+            vec![
+                (vec!["src/b.rs".to_owned()], vec![]),
+                (vec!["src/a.rs".to_owned()], vec![0]),
+                (vec!["crates/x/tests/koteli_9.rs".to_owned()], vec![0, 1]),
+            ]
+        );
+
+        // A test file the delegation did not name for a Tester is a target
+        // like any other.
+        let plain = compile(&task(&["src/lib.rs", "tests/parse.rs"]), &coupled(&[]));
+        assert!(
+            !plain
+                .decision
+                .reasons
+                .contains(&crate::task_policy::PolicyReason::TesterStep)
+        );
+        assert_eq!(plain.steps.len(), 2);
+        assert!(plain.steps.iter().all(|step| step.after.is_empty()));
     }
 
     #[test]

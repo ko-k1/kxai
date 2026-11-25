@@ -16,6 +16,11 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **A Tester writes tests for risky changes**: an elevated or high-risk delegated task in a Rust
+  library crate gets a last step, the Tester, that writes integration tests of the change into
+  `tests/koteli_<id>.rs` after the implementation; they run in the combined `Tests` check and land
+  in the same commit. It runs on the `tester` profile in `agents.toml` when declared, and
+  `[tester] enabled = false` turns it off (new config key, default on) (I-052 S2).
 - **Ordered plan steps**: targets that call one another no longer always run in one worker; when
   their calls go one way, the file that is called changes first and its callers wait for it, each
   later step reading the earlier steps' change, and the split task still lands in one commit.

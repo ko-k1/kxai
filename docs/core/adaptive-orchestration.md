@@ -785,6 +785,8 @@ What a run works on:
   | A retry after its change failed validation (`retry_feedback` set) | Single | one `CodeWorkerAgent` with every target |
   | At most one writable target | Single | one `CodeWorkerAgent` |
   | All targets form one group that cannot be ordered (a cycle, or coupling not fully known) | Single | one `CodeWorkerAgent` |
+
+  A `tests/koteli_*.rs` target is a Tester's file ([specialist roles](#specialist-agent-roles-design)): it joins no group, and beside any other target the task runs as a coordinator whose last step is the Tester, after every other step (reason `a tester step`).
   | High risk ([AO1](#what-exists-today)) | Full Orchestrated | a worker or `CoordinatorAgent`, plus the independent review (AO7a); specialists wait for AO7 |
   | Otherwise | Small Multi-Agent | `CoordinatorAgent`, one child per step: per group, or per [ordered step](#ordered-plan-steps-design) within a group |
 
@@ -2025,7 +2027,7 @@ one step and all steps run at once ([execution runtime](execution-runtime.md#del
 
 ## Specialist agent roles (design)
 
-**Accepted by the user 2026-11-25 (I-052 S1), with the four decisions below and the Tester on by default (`[tester] enabled = true` unless turned off); not built yet.**
+**Accepted by the user 2026-11-25 (I-052 S1), with the four decisions below and the Tester on by default (`[tester] enabled = true` unless turned off). The Tester is built (I-052 S2), with one change the user agreed to: the delegation adds the Tester's file (`<crate>/tests/koteli_<id8>.rs`) to the task's targets when it creates an elevated or high-risk task in a library crate, and the policy runs any `tests/koteli_*.rs` target as the last step, because every scope a step is held to comes from the task. Seen live on a scratch crate: `[src/auth.rs] [tests/koteli_01a210dd.rs] after 1; because: one writable target, a tester step`, the Tester's integration test run by the combined `Tests` check, `VERIFIED`, one commit. The Planner and the Domain Lead are not built yet.**
 Delegated work gets agents with narrower jobs than today's implementer: a
 **Tester** that writes tests for a change before it is judged, a **Planner**
 that decides a split the rules cannot, and a **Domain Lead** that runs one

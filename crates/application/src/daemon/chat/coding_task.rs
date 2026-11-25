@@ -404,6 +404,41 @@ pub struct CodingTaskPipeline {
     resumes: Resumes,
     /// See [`PROVIDER_COOLDOWNS`].
     provider_cooldowns: Vec<Duration>,
+    /// Whether an elevated or high-risk Rust task gets a Tester step
+    /// (`[tester] enabled`, I-052 S2).
+    tester: bool,
+}
+
+/// The test file a Tester writes for `task`, when it gets one: its risk is
+/// elevated or high and a target is a `.rs` file of a library crate under
+/// `root` (integration tests can only use a library) (I-052 S2).
+pub(super) fn tester_target(root: &Path, task: &Task) -> Option<String> {
+    if task.brief.risk.level < RiskLevel::Elevated {
+        return None;
+    }
+    let short: String = task
+        .id
+        .to_string()
+        .trim_start_matches("task-")
+        .chars()
+        .filter(char::is_ascii_hexdigit)
+        .take(8)
+        .collect();
+    task.writable_paths().iter().find_map(|path| {
+        let target = path.to_string_lossy().replace('\\', "/");
+        if !target.ends_with(".rs") {
+            return None;
+        }
+        let src = koteli_core::reference_coupling::rust_crate_src(&target)?;
+        let crate_dir = match src.as_str() {
+            "src" => String::new(),
+            other => format!("{}/", other.strip_suffix("/src")?),
+        };
+        let library = root.join(&crate_dir).join("src/lib.rs");
+        let manifest = root.join(&crate_dir).join("Cargo.toml");
+        (library.is_file() && manifest.is_file())
+            .then(|| format!("{crate_dir}tests/koteli_{short}.rs"))
+    })
 }
 
 /// The turn a delegation tool is built for.
@@ -445,7 +480,15 @@ impl CodingTaskPipeline {
             reviews: ReviewSpend::default(),
             resumes: Resumes::default(),
             provider_cooldowns: PROVIDER_COOLDOWNS.to_vec(),
+            tester: false,
         }
+    }
+
+    /// Give elevated and high-risk Rust tasks a Tester step when `enabled`
+    /// (`[tester] enabled`, I-052 S2).
+    pub fn with_tester(mut self, enabled: bool) -> Self {
+        self.tester = enabled;
+        self
     }
 
     /// Resume a task a provider outage failed from the checkpoints in
@@ -1212,9 +1255,22 @@ impl RunCodingTask {
                 args.kind.as_str(),
             )
         };
-        let task =
+        let mut task =
             build_task(params).map_err(|error| format!("the coding task was refused: {error}"))?;
         self.refuse_unspecified_high_risk(&task)?;
+        // WHY a target of the task: every scope a step is held to comes from
+        // the task, so the Tester's file must be one of its targets; the
+        // policy then runs it as the last step (I-052 S2).
+        if self.pipeline.tester
+            && let Some(test_file) = tester_target(&self.pipeline.repository_root, &task)
+        {
+            info!(task = %task.id, test_file, "the task gets a Tester step");
+            task.context_refs.push(koteli_shared::task::ContextRef {
+                kind: koteli_shared::task::ContextKind::File,
+                id: test_file,
+                scope: koteli_shared::task::Scope::ReadWrite,
+            });
+        }
         Ok(Task {
             budget: TaskBudget {
                 max_tokens: TASK_MAX_TOKENS,

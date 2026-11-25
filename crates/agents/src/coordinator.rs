@@ -561,6 +561,19 @@ fn order_children(children: &mut [Task], steps: &[PlanStep]) {
                 earlier.join(", ")
             ));
         }
+        if step
+            .writes
+            .iter()
+            .all(|target| koteli_core::task_policy::is_tester_target(target))
+        {
+            children[index].description.push_str(&format!(
+                "\n\nYou are this task's Tester. Write {} as new integration tests of the \
+                 behavior the earlier steps changed and of the task's acceptance criteria, using \
+                 the crate's public API; change no other file. A test should fail on the code \
+                 before the change and pass on it.",
+                step.writes.join(", ")
+            ));
+        }
         let later: Vec<&str> = steps
             .iter()
             .filter(|other| other.after.contains(&index))
@@ -1259,6 +1272,36 @@ mod tests {
             vec![true, false],
             "only the waited-on step defers"
         );
+    }
+
+    #[test]
+    fn the_tester_step_is_told_it_is_the_tester_and_what_it_writes() {
+        let task = multi_file_task();
+        let steps = vec![
+            PlanStep {
+                writes: vec!["src/a.rs".into()],
+                after: Vec::new(),
+            },
+            PlanStep {
+                writes: vec!["tests/koteli_01a2b3c4.rs".into()],
+                after: vec![0],
+            },
+        ];
+        let mut children: Vec<Task> = steps
+            .iter()
+            .map(|step| child_for(&task, step, AgentId::new(), 1_000))
+            .collect();
+
+        order_children(&mut children, &steps);
+
+        assert!(
+            children[1]
+                .description
+                .contains("You are this task's Tester. Write tests/koteli_01a2b3c4.rs"),
+            "{}",
+            children[1].description
+        );
+        assert!(!children[0].description.contains("Tester"));
     }
 
     type ExpectedError = fn(&CoordinatorBuildError) -> bool;
