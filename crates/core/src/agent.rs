@@ -48,6 +48,57 @@ pub struct AgentProfile {
     /// may ask only for one of these (I-043).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reasoning: Vec<ReasoningEffort>,
+    /// What this profile's model can do beyond plain code (I-053 S3): the
+    /// names [`is_capability`] accepts; a task needing one is routed to a
+    /// profile that declares it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+}
+
+/// A model that reads images.
+pub const CAPABILITY_VISION: &str = "vision";
+/// A model whose window holds targets larger than half a usual one.
+pub const CAPABILITY_LONG_CONTEXT: &str = "long-context";
+
+/// File extensions and the language capability each names.
+const LANGUAGES: &[(&[&str], &str)] = &[
+    (&["rs"], "rust"),
+    (&["py"], "python"),
+    (&["ts", "tsx"], "typescript"),
+    (&["js", "jsx", "mjs"], "javascript"),
+    (&["go"], "go"),
+    (&["java"], "java"),
+    (&["kt", "kts"], "kotlin"),
+    (&["rb"], "ruby"),
+    (&["c", "h"], "c"),
+    (&["cpp", "cc", "cxx", "hpp", "hh"], "cpp"),
+    (&["cs"], "csharp"),
+    (&["swift"], "swift"),
+];
+
+/// Image extensions a task needing [`CAPABILITY_VISION`] names.
+const IMAGES: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
+
+/// The language capability `path`'s extension names, if any.
+pub fn language_of(path: &str) -> Option<&'static str> {
+    let extension = path.rsplit_once('.')?.1.to_ascii_lowercase();
+    LANGUAGES
+        .iter()
+        .find(|(extensions, _)| extensions.contains(&extension.as_str()))
+        .map(|(_, language)| *language)
+}
+
+/// Whether `path` is an image a model must see to work on.
+pub fn is_image(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, extension)| IMAGES.contains(&extension.to_ascii_lowercase().as_str()))
+}
+
+/// Whether `name` is a capability a profile may declare.
+pub fn is_capability(name: &str) -> bool {
+    name == CAPABILITY_VISION
+        || name == CAPABILITY_LONG_CONTEXT
+        || LANGUAGES.iter().any(|(_, language)| *language == name)
 }
 
 impl std::fmt::Debug for AgentProfile {
@@ -68,6 +119,7 @@ impl std::fmt::Debug for AgentProfile {
             .field("escalate", &self.escalate)
             .field("budget_usd", &self.budget_usd)
             .field("reasoning", &self.reasoning)
+            .field("capabilities", &self.capabilities)
             .finish()
     }
 }
@@ -290,6 +342,20 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::AgentProfile;
+
+    #[test]
+    fn capabilities_come_from_a_fixed_vocabulary_and_file_names() {
+        use super::{is_capability, is_image, language_of};
+        assert_eq!(language_of("tools/fmt.py"), Some("python"));
+        assert_eq!(language_of("web/App.TSX"), Some("typescript"));
+        assert_eq!(language_of("README.md"), None);
+        assert!(is_image("docs/screen.PNG"));
+        assert!(!is_image("src/lib.rs"));
+        for known in ["vision", "long-context", "rust", "python", "cpp"] {
+            assert!(is_capability(known), "{known}");
+        }
+        assert!(!is_capability("telepathy"));
+    }
     use koteli_shared::task::ToolPermissions;
 
     #[test]
@@ -309,6 +375,7 @@ mod tests {
             escalate: None,
             budget_usd: None,
             reasoning: Vec::new(),
+            capabilities: Vec::new(),
         };
 
         let formatted = format!("{profile:?}");

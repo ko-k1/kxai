@@ -170,6 +170,7 @@ mod tests {
             escalate: None,
             budget_usd: None,
             reasoning: Vec::new(),
+            capabilities: Vec::new(),
         };
         assert_eq!(profile_entry(&profile).reasoning, Some(Vec::new()));
 

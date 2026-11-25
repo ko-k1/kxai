@@ -16,6 +16,10 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **Profiles declare what their model can do**: `capabilities = ["vision", "long-context",
+  "python", …]` in `agents.toml`; a delegated task that needs one (an image file, a target in a
+  declared language, targets too large for half the routed window) runs on the cheapest profile
+  that has them all, shown under `Routed` in `task status` (I-053 S3).
 - **A full context window moves the attempt to a larger one**: a delegated attempt that fills its
   model's context window (koteli's own guard, or a provider's `context_length_exceeded`)
   continues from its last checkpoint on the declared profile with the next larger

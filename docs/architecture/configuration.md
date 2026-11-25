@@ -473,6 +473,19 @@ declares, or the profile's own, is dropped with a warning. A `task retry`
 starts a new task from the start of the chain. The daemon logs `task model
 routed` with the profile and the number of rejected attempts.
 
+A profile may set `capabilities = ["vision", "long-context", "python", …]`:
+what its model can do beyond plain code (`vision`, `long-context`, or a
+language: `rust`, `python`, `typescript`, `javascript`, `go`, `java`,
+`kotlin`, `ruby`, `c`, `cpp`, `csharp`, `swift`; another name is ignored with
+a warning). A delegated task needs `vision` when one of its files is an
+image, a language when one of its targets is in a language some profile
+declares, and `long-context` when its targets' estimated tokens exceed half
+the routed model's window; when the profile it is routed to lacks one, its
+attempt runs on the cheapest declared profile that has them all (by its
+model's dearest token price, unpriced ones last by name), and `task status`
+shows `Routed: <profile>, routed from <profile>: needs …`. No profile with
+them all routes it as before (I-053 S3).
+
 A profile may set `budget-usd = <dollars>`: the most everything the system
 spends on one task of that profile and the sub-tasks under it may cost
 across their attempts (workers' calls, fallback answers, policy-gateway
