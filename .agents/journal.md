@@ -568,3 +568,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-25 | task | Kilo free-model live check of I-052/I-053: 4 checks pass after 3 fixes (Tester brief, step scope, planner/reviewer answer caps) | used: live-check-delegation, verify-change | helped: - | misled: - | changed: -
 - 2026-11-25 | task | I-053 S5: non-Rust dependents in complexity score; live Ruby check; I-053 closed (two rows Partial by agreement) | used: live-check-delegation, update-docs, verify-change | helped: - | misled: - | changed: -
 - 2026-11-26 | task | chore: propose I-054 project memory | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-26 | task | I-054 S1: project memory design accepted | used: rules/docs, update-docs | helped: - | misled: - | changed: -

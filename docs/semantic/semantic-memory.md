@@ -106,6 +106,89 @@ Semantic Memory provides durable continuity while Context Compiler controls what
 
 Memory provides durable semantic continuity; the current world and verification state determine whether remembered information remains applicable.
 
+## Project memory (design)
+
+**Accepted by the user 2026-11-26 (I-054 S1), with the three decisions below (workers only); not built yet.** The
+first built part of Semantic Memory: what the system itself learned about a
+project, kept across tasks, found by what a new task touches, and given to
+its worker as data. It replaces the unimplemented `MemoryStore` trait and its
+superseded layers (Global, Domain, Task, Ephemeral).
+
+### Evidence
+
+- **Task outcomes are recorded, then forgotten.** Each task's record keeps
+  its checks, timing, plan, and committed files with their hashes
+  (`TaskRecord`, newest 200 finished kept), but no later task reads them; a
+  second task on a file repeats the first one's failure.
+- **Some of it is the system's, some is a model's.** Failed checks, the
+  verification state, committed hashes, and unresolved coupling are the
+  system's facts. A review finding's reason and a worker's report are model
+  output, already labelled so in reports.
+- **Workers already take a bounded, provenance-tagged projection.** The code
+  map (`code_graph/projection.rs`) is the Context Compiler's first output:
+  bounded, tagged by source, explicit about what it could not cover.
+- **Relevance has a deterministic basis.** The code graph answers which files
+  depend on a target (two hops, `file_dependents`), and committed hashes
+  answer whether a file moved on since.
+
+### Recommended shape
+
+1. **Items.** A memory item is one of:
+   - `failure`: an attempt's change failed a check (name, the system's
+     message), or a grounded review finding (criterion, quoted line), with
+     the files it concerns;
+   - `decision`: a merged task's change (its description, the files it
+     committed with their hashes, its verification state);
+   - `unknown`: what a task could not settle (unresolved coupling, a criterion
+     the reviewer left unclear, a dispute left to a human).
+   Each keeps its source task, time, files with content hashes, and its
+   provenance per field (`system`, or `model:<role>` for a quoted model
+   sentence, which stays data).
+2. **Status.** `verified` (a decision merged `VERIFIED`), `unverified` (any
+   other decision, every failure and unknown), `stale` (a file it rests on
+   no longer has the recorded hash), `superseded` (a later merged decision on
+   the same files replaced a failure or decision). Nothing becomes
+   `verified` from a model's words.
+3. **Writers.** The daemon records items when a task ends, from its record
+   (checks, verification, committed files, plan) and the review's grounded
+   findings; nothing else writes them.
+4. **Storage.** One JSON Lines file per project,
+   `~/.koteli/runtime/<project-hash>/memory.jsonl`, each line a versioned item
+   (`memory_version: 1`), appended by the daemon's one writer and rewritten
+   (temp file, sync, rename) when it compacts: the newest 500 items kept,
+   superseded ones dropped first.
+5. **Retrieval.** For a task: items whose files meet its targets, their
+   dependents and dependencies (the code graph's two hops), skipping
+   `stale` and `superseded`; ordered failures before unknowns before
+   decisions, newest first; at most 8 items and 2 KB.
+6. **Context.** A `Project memory` message after the code map, as untrusted
+   data, one line per item: `[failure · unverified · 2026-11-25 · task-1a2b]
+   TypeCheck failed on src/auth.rs: expected bool, found Option<bool>`, with
+   model sentences marked as such. A worker with nothing relevant gets none.
+7. **Staleness and consolidation.** At retrieval and in listings, an item
+   whose file hashes moved on reads `stale`; when a task merges, earlier
+   failures and decisions on exactly its files become `superseded`.
+8. **Surface.** `koteli-cli memory list [--file <path>] [--output json]`
+   over a new `memory.list` RPC, so the user sees what workers will be told.
+
+### Changes for the user to decide
+
+- Persisted: the new `memory.jsonl` and its item format (version 1).
+- Wire: the `memory.list` RPC and `koteli-cli memory list` (additive).
+- Whether chat turns read memory too (recommended: workers only first).
+
+### Unknowns
+
+- Whether remembered failures change real models' second attempts (the
+  live check uses a stub; a Kilo run can try it).
+- How large a memory grows on a busy project before 500 items is too few.
+
+### Decisions (accepted 2026-11-26)
+
+1. Items, statuses, writers, and retrieval as above; workers only.
+2. The `memory.jsonl` store, version 1, newest 500 kept.
+3. `memory.list` and `koteli-cli memory list`.
+
 ## What exists today
 
 No memory layer is built. The only code is an unimplemented
