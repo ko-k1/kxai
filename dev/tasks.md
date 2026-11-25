@@ -28,6 +28,11 @@ None.
 
 ### I-053 Finish the model router
 
+#### T-245: I-053 S4 — spend-driven escalation
+- **Status**: ✅ done | **Priority**: medium | **Area**: application (factory), docs
+- **Desc**: before a retry (`retry_feedback` set), `escalate_for_spend` reads the rejected attempt's usage and the least left under the task's budgets; when its cost is at least half of what was left before it, the escalation chain walks one more link (`spend_escalations`), and when the attempt's own tokens priced at the next model exceed what is left, the attempt is refused (`CannotAffordRetry`, a `BudgetRefusal`).
+- **Acceptance passed** (2026-11-25): live with a scratch `kotelid`, profiles `build` (`stub-build`, $100,000 per million tokens, `escalate = "mid"`, `budget-usd = 5`) → `mid` → `top`, a stub reviewer that found the first change unmet: run 1 logged `the rejected attempt spent half of what was left; escalating its retry … spent=$4.5000 of=$5.0000 from="stub-build" to="stub-top"`, attempt 2 `committed` on `stub-top` (skipping `mid`), review `passed`, `VERIFIED`; run 2 with `stub-top` priced out of reach refused attempt 2 as `failed (budget)` with `the spend budget has $0.5000 left, less than another attempt on stub-top would cost …`. The first live run found a bug, fixed with a regression test seen failing first: the estimate repriced the review's call too, overstating the cost ($1.50 for fractions of a cent) and stopping a retry it could afford. Unit test, each branch seen failing first: light spend keeps the chain, heavy spend escalates one more link, an unaffordable estimate refuses as a budget failure.
+
 #### T-244: I-053 S3 — the Specialized tier (capabilities)
 - **Status**: ✅ done | **Priority**: medium | **Area**: core (profile, vocabulary), infrastructure (agents.toml), application (factory routing), docs
 - **Desc**: agreed by the user 2026-11-25. `AgentProfile.capabilities` from `agents.toml` (`vision`, `long-context`, language names; unknown ones ignored with a warning); `task_needs` reads images, declared languages, and target size against half the routed window; `capability_route` moves an attempt whose routed profile lacks a need to the cheapest declared profile with them all (over a cost route, under a context-window move), recorded in `plan.routed`.
