@@ -88,6 +88,17 @@ pub fn compile_with_answer(
             })
             .collect(),
     };
+    // WHY only an accepted answer's order, and only acyclic: the analysis
+    // found no direction here, and a loop would hold every step forever.
+    let mut decision = decision;
+    if let Some(answer) = answer.filter(|_| answered.is_some())
+        && let Some(ordered) = order_by_planner(&steps, &answer.before)
+    {
+        steps = ordered;
+        decision
+            .reasons
+            .push(task_policy::PolicyReason::PlannerOrdered);
+    }
     if !testers.is_empty() {
         let after = (0..steps.len()).collect();
         steps.push(PlanStep {
@@ -96,6 +107,64 @@ pub fn compile_with_answer(
         });
     }
     ExecutionPlan { decision, steps }
+}
+
+/// `steps` reordered so each `before` pair's step comes first, with the
+/// waits it adds; `None` when no pair orders two different steps, or the
+/// pairs form a cycle (I-052 S3).
+fn order_by_planner(steps: &[PlanStep], before: &[(String, String)]) -> Option<Vec<PlanStep>> {
+    let normalized = |target: &str| target.replace('\\', "/");
+    let step_of = |target: &str| {
+        let target = normalized(target);
+        steps
+            .iter()
+            .position(|step| step.writes.iter().any(|write| normalized(write) == target))
+    };
+    let mut waits: Vec<std::collections::BTreeSet<usize>> = steps
+        .iter()
+        .map(|step| step.after.iter().copied().collect())
+        .collect();
+    let mut added = false;
+    for (first, second) in before {
+        if let (Some(first), Some(second)) = (step_of(first), step_of(second))
+            && first != second
+            && waits[second].insert(first)
+        {
+            added = true;
+        }
+    }
+    if !added {
+        return None;
+    }
+    // Kahn's order, by original index among the ready steps.
+    let mut order = Vec::with_capacity(steps.len());
+    let mut placed = vec![false; steps.len()];
+    while order.len() < steps.len() {
+        let ready = (0..steps.len())
+            .find(|&index| !placed[index] && waits[index].iter().all(|&wait| placed[wait]))?;
+        placed[ready] = true;
+        order.push(ready);
+    }
+    let position: Vec<usize> = {
+        let mut position = vec![0; steps.len()];
+        for (new, &old) in order.iter().enumerate() {
+            position[old] = new;
+        }
+        position
+    };
+    Some(
+        order
+            .iter()
+            .map(|&old| {
+                let mut after: Vec<usize> = waits[old].iter().map(|&wait| position[wait]).collect();
+                after.sort_unstable();
+                PlanStep {
+                    writes: steps[old].writes.clone(),
+                    after,
+                }
+            })
+            .collect(),
+    )
 }
 
 /// The fewest tokens a step gets, so a one-file step can still answer.
@@ -217,6 +286,73 @@ mod tests {
         assert_eq!(
             writes(&cycle),
             vec![vec!["src/a.rs", "src/b.rs", "src/c.rs"]]
+        );
+    }
+
+    #[test]
+    fn the_planners_before_pairs_order_the_steps_unless_they_loop() {
+        let shape = |plan: &ExecutionPlan| -> Vec<(Vec<String>, Vec<usize>)> {
+            plan.steps
+                .iter()
+                .map(|step| (step.writes.clone(), step.after.clone()))
+                .collect()
+        };
+        let pairs = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs
+                .iter()
+                .map(|(first, second)| ((*first).to_owned(), (*second).to_owned()))
+                .collect()
+        };
+        let compiled = |before: &[(&str, &str)]| {
+            let mut planner = answer(&[], Uncertainty::Low);
+            planner.before = pairs(before);
+            compile_with_answer(
+                &task(&["docs/a.md", "docs/b.md", "docs/c.md"]),
+                &Coupling::unknown(),
+                Some(&planner),
+            )
+        };
+
+        let ordered = compiled(&[("docs/c.md", "docs/a.md")]);
+        assert_eq!(
+            shape(&ordered),
+            vec![
+                (vec!["docs/b.md".to_owned()], vec![]),
+                (vec!["docs/c.md".to_owned()], vec![]),
+                (vec!["docs/a.md".to_owned()], vec![1]),
+            ]
+        );
+        assert!(
+            ordered
+                .decision
+                .reasons
+                .contains(&task_policy::PolicyReason::PlannerOrdered)
+        );
+
+        for ignored in [
+            compiled(&[("docs/a.md", "docs/b.md"), ("docs/b.md", "docs/a.md")]),
+            compiled(&[("docs/a.md", "docs/x.md")]),
+            compiled(&[]),
+        ] {
+            assert!(ignored.steps.iter().all(|step| step.after.is_empty()));
+            assert!(
+                !ignored
+                    .decision
+                    .reasons
+                    .contains(&task_policy::PolicyReason::PlannerOrdered)
+            );
+        }
+
+        let mut doubted = answer(&[], Uncertainty::High);
+        doubted.before = pairs(&[("docs/c.md", "docs/a.md")]);
+        let unanswered = compile_with_answer(
+            &task(&["docs/a.md", "docs/b.md", "docs/c.md"]),
+            &Coupling::unknown(),
+            Some(&doubted),
+        );
+        assert!(
+            unanswered.steps.iter().all(|step| step.after.is_empty()),
+            "an answer the policy did not accept orders nothing"
         );
     }
 

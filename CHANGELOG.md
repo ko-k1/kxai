@@ -16,6 +16,10 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **A Planner can order the steps the code analysis could not**: the policy's grouping question runs
+  on the `planner` profile in `agents.toml` when declared, and its answer may now name pairs of files
+  where one must change before the other; the plan then runs those steps in that order (`after`),
+  unless the pairs loop (I-052 S3).
 - **A Tester writes tests for risky changes**: an elevated or high-risk delegated task in a Rust
   library crate gets a last step, the Tester, that writes integration tests of the change into
   `tests/koteli_<id>.rs` after the implementation; they run in the combined `Tests` check and land
