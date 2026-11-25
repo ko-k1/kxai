@@ -323,6 +323,7 @@ mod tests {
                                  625000 tokens on fast-model"
                             .into(),
                     }),
+                    after: Vec::new(),
                 }),
                 timing: Some(TaskTiming {
                     queued_ms: Some(350),

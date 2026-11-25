@@ -274,9 +274,15 @@ impl CoordinatorAgent {
                 agent = %self.agent_id,
                 sub_task = %sub_task.id,
                 budget = sub_task.budget.max_tokens,
+                waits_for = sub_task.dependencies.len(),
                 "coordinator submitting child task"
             );
             expected.expect(sub_task.id);
+            if waited_on(&steps, step)
+                && let Some(registry) = self.staging.as_deref()
+            {
+                registry.defer(sub_task.id);
+            }
             match self
                 .runtime
                 .submit_child_task(self.agent_id, sub_task.clone())
@@ -370,8 +376,18 @@ impl CoordinatorAgent {
                             superseded.extend(replaced);
                             steps.push(re_evaluation.joined.clone());
                             budgets.push(share);
-                            let joined =
+                            let mut joined =
                                 child_for(&self.task, &re_evaluation.joined, self.agent_id, share);
+                            // WHY the live steps: the joined step still waits
+                            // for the earlier steps it did not absorb.
+                            joined.dependencies = live
+                                .iter()
+                                .filter(|task_id| {
+                                    re_evaluation.joined.after.contains(&step_of[*task_id])
+                                        && !superseded.contains(*task_id)
+                                })
+                                .copied()
+                                .collect();
                             info!(
                                 agent = %self.agent_id,
                                 task = %self.task.id,
@@ -514,12 +530,57 @@ fn decompose(
     }
     let weights: Vec<usize> = plan.steps.iter().map(|step| step.writes.len()).collect();
     let shares = split_tokens(task.budget.max_tokens, &weights);
-    Ok(plan
+    let mut children: Vec<Task> = plan
         .steps
         .iter()
         .zip(shares)
         .map(|(step, share)| child_for(task, step, owner, share))
-        .collect())
+        .collect();
+    order_children(&mut children, &plan.steps);
+    Ok(children)
+}
+
+/// Make each child wait for the children of the steps its step waits for,
+/// and tell each its place in the chain (I-051 S4b).
+///
+/// INVARIANT: a step waits only for earlier steps, so every dependency is
+/// submitted before the child that names it.
+fn order_children(children: &mut [Task], steps: &[PlanStep]) {
+    let ids: Vec<TaskId> = children.iter().map(|child| child.id).collect();
+    for (index, step) in steps.iter().enumerate() {
+        children[index].dependencies = step.after.iter().map(|&earlier| ids[earlier]).collect();
+        if !step.after.is_empty() {
+            let earlier: Vec<&str> = step
+                .after
+                .iter()
+                .flat_map(|&earlier| steps[earlier].writes.iter().map(String::as_str))
+                .collect();
+            children[index].description.push_str(&format!(
+                "\n\nEarlier steps of this task already changed {}; the files you read hold \
+                 their changes.",
+                earlier.join(", ")
+            ));
+        }
+        let later: Vec<&str> = steps
+            .iter()
+            .filter(|other| other.after.contains(&index))
+            .flat_map(|other| other.writes.iter().map(String::as_str))
+            .collect();
+        if !later.is_empty() {
+            children[index].description.push_str(&format!(
+                "\n\nLater steps of this task change {} to use what you change: do not edit \
+                 them. Your compile and test checks run as information only, so a failure in \
+                 those files is expected; the whole task is checked together before it lands.",
+                later.join(", ")
+            ));
+        }
+    }
+}
+
+/// Whether some step waits for `steps[index]`: its hard checks are then
+/// deferred to the coordinator's combined validation (I-051 S4b).
+pub(crate) fn waited_on(steps: &[PlanStep], index: usize) -> bool {
+    steps.iter().any(|step| step.after.contains(&index))
 }
 
 /// The child task that runs `step` of `task`'s plan with `max_tokens` of
@@ -1104,6 +1165,7 @@ mod tests {
                 .iter()
                 .map(|writes| PlanStep {
                     writes: writes.iter().map(|target| (*target).to_owned()).collect(),
+                    after: Vec::new(),
                 })
                 .collect(),
             ..per_file_plan(task)
@@ -1145,6 +1207,57 @@ mod tests {
             submitted[0]
                 .target_paths()
                 .contains(&PathBuf::from("Cargo.toml"))
+        );
+    }
+
+    #[tokio::test]
+    async fn an_ordered_step_waits_for_its_earlier_steps_which_defer_their_checks() {
+        let runtime = Arc::new(FakeChildRuntime::new(TaskState::Running));
+        let task = multi_file_task();
+        let mut plan = plan_of(&task, &[&["src/b.rs"], &["src/a.rs"]]);
+        plan.steps[1].after = vec![0];
+        let registry = Arc::new(StagingRegistry::default());
+        let agent_id = AgentId::new();
+        let agent = CoordinatorAgent::with_runtime(task, &plan, agent_id, runtime.clone())
+            .unwrap()
+            .with_staging(registry.clone());
+        let mut mailbox = Mailbox::new(agent_id);
+
+        let bus = EventBus::new();
+        let deferred: Vec<bool> = {
+            let execution = agent.execute(&mut mailbox, &bus);
+            tokio::pin!(execution);
+            // The children stay running, so the coordinator is still
+            // waiting on them when the registry is read.
+            let _ = tokio::time::timeout(Duration::from_millis(50), &mut execution).await;
+            let submitted = runtime.submitted.lock().unwrap().clone();
+            submitted
+                .iter()
+                .map(|child| registry.defers(child.id))
+                .collect()
+        };
+
+        let submitted = runtime.submitted.lock().unwrap().clone();
+        assert_eq!(submitted[0].dependencies, Vec::<TaskId>::new());
+        assert_eq!(submitted[1].dependencies, vec![submitted[0].id]);
+        assert!(
+            submitted[0]
+                .description
+                .contains("Later steps of this task change src/a.rs to use what you change"),
+            "{}",
+            submitted[0].description
+        );
+        assert!(
+            submitted[1]
+                .description
+                .contains("Earlier steps of this task already changed src/b.rs"),
+            "{}",
+            submitted[1].description
+        );
+        assert_eq!(
+            deferred,
+            vec![true, false],
+            "only the waited-on step defers"
         );
     }
 

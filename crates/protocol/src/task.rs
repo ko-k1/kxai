@@ -483,6 +483,37 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_line_names_what_each_waiting_step_waits_for() {
+        let plan = TaskPlan {
+            mode: "small-multi-agent".into(),
+            runs_as: "coordinator".into(),
+            steps: vec![vec!["src/defs.rs".into()], vec!["src/user.rs".into()]],
+            after: vec![vec![], vec![0]],
+            reasons: vec!["2 ordered steps".into()],
+            ..Default::default()
+        };
+
+        assert_eq!(
+            plan.line(),
+            "small-multi-agent (coordinator), 2 steps: [src/defs.rs] [src/user.rs] after 1; \
+             because: 2 ordered steps"
+        );
+        let wire = serde_json::to_value(&plan).unwrap();
+        assert_eq!(wire["after"], serde_json::json!([[], [0]]));
+        let unordered = TaskPlan {
+            after: vec![vec![], vec![]],
+            ..plan
+        };
+        assert!(
+            serde_json::to_value(&unordered)
+                .unwrap()
+                .get("after")
+                .is_none(),
+            "left out when no step waits"
+        );
+    }
+
+    #[test]
     fn a_plan_reads_as_one_line_and_is_optional_on_the_wire() {
         let single = TaskPlan {
             mode: "single".into(),
@@ -492,6 +523,7 @@ mod tests {
             unresolved: Vec::new(),
             complexity: None,
             routed: None,
+            after: Vec::new(),
         };
         assert_eq!(
             single.line(),
@@ -516,6 +548,7 @@ mod tests {
                 from: "powerful".into(),
                 reason: "$0.2500 left: 25000 tokens on powerful-model, 200000 on fast-model".into(),
             }),
+            after: Vec::new(),
         };
         assert_eq!(
             split.line(),
@@ -786,6 +819,10 @@ pub struct TaskPlan {
     /// Each step's targets, in order.
     #[serde(default)]
     pub steps: Vec<Vec<String>>,
+    /// For each step, the steps (indices into `steps`) it waits for (I-051
+    /// S4b); absent when no step waits, and from older daemons.
+    #[serde(default, skip_serializing_if = "no_step_waits")]
+    pub after: Vec<Vec<usize>>,
     /// The rules that decided.
     #[serde(default)]
     pub reasons: Vec<String>,
@@ -844,14 +881,35 @@ impl TaskComplexity {
     }
 }
 
+/// Whether no step of a plan waits for another, so `after` is left out.
+pub fn no_step_waits(after: &[Vec<usize>]) -> bool {
+    after.iter().all(Vec::is_empty)
+}
+
 impl TaskPlan {
     /// How every client shows the plan, worded as the delegation report's
-    /// plan line.
+    /// plan line; a step that waits names the steps it waits for, counted
+    /// from 1 (`[src/user.rs] after 1`).
     pub fn line(&self) -> String {
         let steps: Vec<String> = self
             .steps
             .iter()
-            .map(|step| format!("[{}]", step.join(", ")))
+            .enumerate()
+            .map(|(index, step)| {
+                let waits = self.after.get(index).filter(|after| !after.is_empty());
+                match waits {
+                    Some(after) => format!(
+                        "[{}] after {}",
+                        step.join(", "),
+                        after
+                            .iter()
+                            .map(|earlier| (earlier + 1).to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                    None => format!("[{}]", step.join(", ")),
+                }
+            })
             .collect();
         let mut line = format!(
             "{} ({}), {} {}: {}; because: {}",

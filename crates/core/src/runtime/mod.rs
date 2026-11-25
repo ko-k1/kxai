@@ -70,7 +70,7 @@ pub enum RuntimeError {
         expected: AgentId,
         actual: Option<AgentId>,
     },
-    #[error("child task {0} cannot declare dependencies")]
+    #[error("child task {0} may depend only on tasks its parent agent submitted")]
     ChildTaskHasDependencies(TaskId),
     #[error("child task {task_id} is outside its parent's authority: {source}")]
     ChildOutsideAuthority {
@@ -2166,6 +2166,52 @@ mod tests {
             assert!(!snapshot.tasks().contains_key(&task_id));
         }
 
+        stop_runtime(&runtime_api, runtime_handle).await;
+    }
+
+    /// An ordered step waits for an earlier step of its own split task, and
+    /// for nothing else (I-051 S4b).
+    #[tokio::test]
+    async fn a_child_may_depend_on_its_siblings_and_only_on_them() {
+        let event_bus = Arc::new(EventBus::new());
+        let scheduler = Arc::new(RwLock::new(Scheduler::new(4)));
+        let workflow = Arc::new(ScriptedWorkflow::committed());
+        let factory = Arc::new(ManagingFactory::default());
+        let executing = factory.executing.clone();
+        let mut runtime = Runtime::new(event_bus, scheduler, workflow, factory);
+        let runtime_api = runtime.handle();
+        let runtime_handle = tokio::spawn(async move { runtime.run().await });
+        let parent_agent = running_parent(&runtime_api, task(), Some(&executing)).await;
+        let unrelated = task();
+        let unrelated_id = unrelated.id;
+        runtime_api.submit_task(unrelated).await.unwrap();
+
+        let mut first = task();
+        first.owner = Some(parent_agent);
+        let first_id = first.id;
+        runtime_api
+            .submit_child_task(parent_agent, first)
+            .await
+            .unwrap();
+        let mut second = task();
+        second.owner = Some(parent_agent);
+        second.dependencies = vec![first_id];
+        let second_id = second.id;
+        let mut stray = task();
+        stray.owner = Some(parent_agent);
+        stray.dependencies = vec![unrelated_id];
+        let stray_id = stray.id;
+
+        assert_eq!(
+            runtime_api.submit_child_task(parent_agent, second).await,
+            Ok(second_id)
+        );
+        assert_eq!(
+            runtime_api.submit_child_task(parent_agent, stray).await,
+            Err(RuntimeError::ChildTaskHasDependencies(stray_id))
+        );
+        let snapshot = runtime_api.snapshot().await.unwrap();
+        assert_eq!(snapshot.tasks()[&second_id].dependencies, vec![first_id]);
         stop_runtime(&runtime_api, runtime_handle).await;
     }
 

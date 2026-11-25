@@ -843,6 +843,7 @@ impl ApplicationBehaviorFactory {
                 mode: decision.mode.as_str().to_owned(),
                 runs_as: decision.runs_as.as_str().to_owned(),
                 steps: plan.steps.iter().map(|step| step.writes.clone()).collect(),
+                after: plan.steps.iter().map(|step| step.after.clone()).collect(),
                 reasons: decision.reasons.iter().map(ToString::to_string).collect(),
                 unresolved: decision
                     .unresolved
@@ -951,7 +952,25 @@ impl ApplicationBehaviorFactory {
             .events
             .clone()
             .map(koteli_core::audit::DecisionRecorder::new);
-        let prepared = prepare_code_repository(self.repository.clone(), task, &authority, recorder);
+        // WHY a staged base: a step of a split task that waits for earlier
+        // steps must read what they changed, which waits in staging until
+        // the split task's one commit (I-051 S4b).
+        let base: Arc<dyn Repository> = match &self.staging {
+            Some(registry) if !task.dependencies.is_empty() => {
+                let staged = registry.staged_by(&task.dependencies);
+                if staged.is_empty() {
+                    self.repository.clone()
+                } else {
+                    info!(task = %task.id, files = staged.len(), "worker reads the changes its earlier steps staged");
+                    Arc::new(koteli_core::repository::StagedBase::new(
+                        self.repository.clone(),
+                        &staged,
+                    ))
+                }
+            }
+            _ => self.repository.clone(),
+        };
+        let prepared = prepare_code_repository(base, task, &authority, recorder);
         if let Some(checkpoint) = &resume {
             restore_into(&prepared, checkpoint).await?;
             // WHY before the tools: whether `dispute_review` is offered
@@ -2178,16 +2197,36 @@ mod tests {
         )
         .with_code_graph(graph);
 
+        // WHY two ordered steps: lib.rs calls parser.rs, so parser.rs changes
+        // first and lib.rs waits for it (I-051 S4b); a coordinator needs a
+        // runtime, which this factory lacks.
         let coupled = task(&["src/lib.rs", "src/parser.rs"]);
         let (plan, _, _) = factory.execution_plan(&coupled).await;
-        assert_eq!(plan.decision.mode, ExecutionMode::Single);
-        assert_eq!(plan.runs_as(), ExecutionShape::Worker);
-        assert!(
+        assert_eq!(plan.decision.mode, ExecutionMode::SmallMultiAgent);
+        assert_eq!(plan.runs_as(), ExecutionShape::Coordinator);
+        let ordered: Vec<(Vec<&str>, Vec<usize>)> = plan
+            .steps
+            .iter()
+            .map(|step| {
+                (
+                    step.writes.iter().map(String::as_str).collect(),
+                    step.after.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            ordered,
+            vec![
+                (vec!["src/parser.rs"], vec![]),
+                (vec!["src/lib.rs"], vec![0])
+            ]
+        );
+        assert!(matches!(
             factory
                 .create_application_behavior(&coupled, AgentId::new())
-                .await
-                .is_ok()
-        );
+                .await,
+            Err(ApplicationBehaviorCreationError::RuntimeNotInstalled)
+        ));
 
         let mixed = task(&["src/util.rs", "src/parser.rs", "src/lib.rs"]);
         let (plan, _, _) = factory.execution_plan(&mixed).await;
@@ -2200,7 +2239,11 @@ mod tests {
             .collect();
         assert_eq!(
             steps,
-            vec![vec!["src/lib.rs", "src/parser.rs"], vec!["src/util.rs"]]
+            vec![
+                vec!["src/parser.rs"],
+                vec!["src/lib.rs"],
+                vec!["src/util.rs"]
+            ]
         );
         assert!(matches!(
             factory
@@ -2211,10 +2254,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rust_targets_that_use_each_others_types_stay_in_one_step() {
+    async fn rust_targets_that_use_each_others_types_are_ordered_by_what_they_use() {
         // The live failure: a fresh graph sees no calls between these files,
         // so they were split, and a new operator could not compile in any
-        // one of the three workers.
+        // one of the three workers. Since I-051 S4b they run in the order
+        // they use each other, each step building on the last's change.
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("src")).unwrap();
         let files = [
@@ -2258,16 +2302,23 @@ mod tests {
         ]);
         let (plan, _, references) = factory.execution_plan(&task).await;
 
-        let steps: Vec<Vec<&str>> = plan
+        let steps: Vec<(Vec<&str>, Vec<usize>)> = plan
             .steps
             .iter()
-            .map(|step| step.writes.iter().map(String::as_str).collect())
+            .map(|step| {
+                (
+                    step.writes.iter().map(String::as_str).collect(),
+                    step.after.clone(),
+                )
+            })
             .collect();
         assert_eq!(
             steps,
             vec![
-                vec!["src/eval.rs", "src/lexer.rs", "src/parser.rs"],
-                vec!["src/util.rs"],
+                (vec!["src/lexer.rs"], vec![]),
+                (vec!["src/parser.rs"], vec![0]),
+                (vec!["src/eval.rs"], vec![0, 1]),
+                (vec!["src/util.rs"], vec![]),
             ],
             "{references:?}"
         );
@@ -4239,6 +4290,7 @@ fn helper() {}
                     references: Vec::new(),
                     complexity: Some(task_complexity::score(task, &inputs)),
                     routed: None,
+                    after: Vec::new(),
                 },
             );
         };
@@ -4369,6 +4421,7 @@ fn helper() {}
                 references: Vec::new(),
                 complexity: Some(task_complexity::score(&task, &heavy)),
                 routed: None,
+                after: Vec::new(),
             },
         );
         task
@@ -4546,6 +4599,7 @@ fn helper() {}
                 references: Vec::new(),
                 complexity: Some(task_complexity::score(&task, &ComplexityInputs::default())),
                 routed: None,
+                after: Vec::new(),
             },
         );
         task.retry_feedback.push(Default::default());

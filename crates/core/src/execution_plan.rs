@@ -14,7 +14,8 @@ use crate::task_policy::{self, Coupling, ExecutionShape, GatewayAnswer, ModeDeci
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutionPlan {
     pub decision: ModeDecision,
-    /// In path order of each step's first target; steps run in parallel.
+    /// By group, then by layer; a step runs once the steps in its `after`
+    /// merged, and steps that wait for nothing run in parallel.
     pub steps: Vec<PlanStep>,
 }
 
@@ -23,6 +24,9 @@ pub struct ExecutionPlan {
 pub struct PlanStep {
     /// The writable targets this step changes, named as the task names them.
     pub writes: Vec<String>,
+    /// The steps (indices into the plan's steps) this one waits for: they
+    /// change what its targets call (I-051 S4b). Empty for most steps.
+    pub after: Vec<usize>,
 }
 
 impl ExecutionPlan {
@@ -48,14 +52,30 @@ pub fn compile_with_answer(
 ) -> ExecutionPlan {
     let decision = task_policy::decide_with_answer(task, coupling, answer);
     let answered = task_policy::answered_coupling(coupling, answer);
-    let groups = task_policy::target_groups(task, answered.as_ref().unwrap_or(coupling));
+    let used = answered.as_ref().unwrap_or(coupling);
+    let groups = task_policy::target_groups(task, used);
     let steps = match decision.runs_as {
         ExecutionShape::Worker => vec![PlanStep {
             writes: groups.into_iter().flatten().collect(),
+            after: Vec::new(),
         }],
+        // WHY the same condition as the decision: the plan must have the
+        // steps the decision counted.
+        ExecutionShape::Coordinator if task_policy::orders_by(used, answered.is_some()) => {
+            task_policy::ordered_plan(&groups, &used.edges)
+                .into_iter()
+                .map(|step| PlanStep {
+                    writes: step.writes,
+                    after: step.after,
+                })
+                .collect()
+        }
         ExecutionShape::Coordinator => groups
             .into_iter()
-            .map(|writes| PlanStep { writes })
+            .map(|writes| PlanStep {
+                writes,
+                after: Vec::new(),
+            })
             .collect(),
     };
     ExecutionPlan { decision, steps }
@@ -168,22 +188,45 @@ mod tests {
         assert_eq!(writes(&one), vec![vec!["src/lib.rs"]]);
         assert_eq!(one.runs_as(), ExecutionShape::Worker);
 
+        let cycle = compile(
+            &task(&["src/c.rs", "src/b.rs", "src/a.rs"]),
+            &coupled(&[
+                ("src/a.rs", "src/b.rs"),
+                ("src/b.rs", "src/c.rs"),
+                ("src/c.rs", "src/a.rs"),
+            ]),
+        );
+        assert_eq!(cycle.decision.mode, ExecutionMode::Single);
+        assert_eq!(
+            writes(&cycle),
+            vec![vec!["src/a.rs", "src/b.rs", "src/c.rs"]]
+        );
+    }
+
+    #[test]
+    fn a_chain_of_calls_compiles_to_steps_that_wait_for_what_they_call() {
         let chain = compile(
             &task(&["src/c.rs", "src/b.rs", "src/a.rs"]),
             &coupled(&[("src/a.rs", "src/b.rs"), ("src/b.rs", "src/c.rs")]),
         );
-        assert_eq!(chain.decision.mode, ExecutionMode::Single);
+
+        assert_eq!(chain.runs_as(), ExecutionShape::Coordinator);
         assert_eq!(
             writes(&chain),
-            vec![vec!["src/a.rs", "src/b.rs", "src/c.rs"]]
+            vec![vec!["src/c.rs"], vec!["src/b.rs"], vec!["src/a.rs"]]
         );
+        let after: Vec<Vec<usize>> = chain.steps.iter().map(|step| step.after.clone()).collect();
+        assert_eq!(after, vec![vec![], vec![0], vec![0, 1]]);
     }
 
     #[test]
     fn coupled_targets_share_a_step_and_independent_ones_get_their_own() {
         let plan = compile(
             &task(&["src/lib.rs", "src/util.rs", "src/parser.rs"]),
-            &coupled(&[("src/lib.rs", "src/parser.rs")]),
+            &coupled(&[
+                ("src/lib.rs", "src/parser.rs"),
+                ("src/parser.rs", "src/lib.rs"),
+            ]),
         );
 
         assert_eq!(plan.decision.mode, ExecutionMode::SmallMultiAgent);

@@ -32,7 +32,18 @@ impl Runtime {
                     .await;
                 return Err(error);
             }
-            if !task.dependencies.is_empty() {
+            // WHY siblings only: an ordered step waits for the earlier steps
+            // of its own split task (I-051 S4b); waiting for any other task
+            // could hold the parent's yielded slot on work it does not own.
+            let siblings_only = {
+                let tasks = self.tasks.read().await;
+                task.dependencies.iter().all(|dependency| {
+                    tasks
+                        .get(dependency)
+                        .is_some_and(|sibling| sibling.owner == Some(parent_agent))
+                })
+            };
+            if !siblings_only {
                 let error = RuntimeError::ChildTaskHasDependencies(task_id);
                 self.publish_submission_failure(task_id, error.to_string())
                     .await;

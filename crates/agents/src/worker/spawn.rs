@@ -307,6 +307,7 @@ impl Tool for SpawnSubtask {
             &self.task,
             &PlanStep {
                 writes: targets.clone(),
+                after: Vec::new(),
             },
             self.agent,
             tokens,

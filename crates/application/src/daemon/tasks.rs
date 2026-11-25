@@ -828,6 +828,7 @@ fn task_plan(plan: StoredPlan) -> TaskPlan {
         mode: plan.mode,
         runs_as: plan.runs_as,
         steps: plan.steps,
+        after: plan.after,
         reasons: plan.reasons,
         unresolved: plan.unresolved,
         complexity: plan.complexity.map(|complexity| TaskComplexity {
@@ -1310,6 +1311,7 @@ mod tests {
                     &Default::default(),
                 )),
                 routed: None,
+                after: Vec::new(),
             },
         );
 

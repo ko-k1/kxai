@@ -1112,6 +1112,7 @@ mod tests {
                 factors: vec!["files 2 (+0.06)".into()],
             }),
             routed: None,
+            after: Vec::new(),
         };
         let records = FileTaskRecordStore::for_project(home.path(), &config.project_root);
         let mut record = TaskRecord::new(task.clone());

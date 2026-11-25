@@ -291,3 +291,83 @@ impl Repository for InMemoryRepository {
         Ok(changes)
     }
 }
+
+#[cfg(test)]
+mod staged_base_tests {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use koteli_core::repository::{Repository, StagedBase};
+    use koteli_shared::error::RepoError;
+    use koteli_shared::event::{ChangeType, FileChange};
+
+    use super::InMemoryRepository;
+
+    fn change(path: &str, content: &[u8], change_type: ChangeType) -> FileChange {
+        FileChange {
+            path: path.into(),
+            old_hash: None,
+            new_content: content.to_vec(),
+            change_type,
+        }
+    }
+
+    /// A step that waits for others reads their staged files over the
+    /// project, and everything else from it (I-051 S4b).
+    #[tokio::test]
+    async fn a_staged_base_serves_earlier_steps_changes_over_the_project() {
+        let project = Arc::new(InMemoryRepository::new());
+        project
+            .write_file(Path::new("src/defs.rs"), b"old defs")
+            .await
+            .unwrap();
+        project
+            .write_file(Path::new("src/gone.rs"), b"to delete")
+            .await
+            .unwrap();
+        project
+            .write_file(Path::new("src/user.rs"), b"user")
+            .await
+            .unwrap();
+        let base = StagedBase::new(
+            project.clone(),
+            &[
+                change("src/defs.rs", b"new defs", ChangeType::Modify),
+                change("src/added.rs", b"added", ChangeType::Create),
+                change("src/gone.rs", b"", ChangeType::Delete),
+            ],
+        );
+
+        assert_eq!(
+            base.read_file(Path::new("src/defs.rs")).await.unwrap(),
+            b"new defs"
+        );
+        assert_eq!(
+            base.read_file(Path::new("src/added.rs")).await.unwrap(),
+            b"added"
+        );
+        assert_eq!(
+            base.read_file(Path::new("src/user.rs")).await.unwrap(),
+            b"user"
+        );
+        assert!(matches!(
+            base.read_file(Path::new("src/gone.rs")).await,
+            Err(RepoError::FileNotFound(_))
+        ));
+        assert!(!base.exists(Path::new("src/gone.rs")).await.unwrap());
+        assert!(base.exists(Path::new("src/added.rs")).await.unwrap());
+        let listed: Vec<String> = base
+            .glob("src/*.rs")
+            .await
+            .unwrap()
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(listed, ["src/added.rs", "src/defs.rs", "src/user.rs"]);
+        assert_eq!(
+            project.read_file(Path::new("src/defs.rs")).await.unwrap(),
+            b"old defs",
+            "the project is untouched"
+        );
+    }
+}
