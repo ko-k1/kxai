@@ -504,6 +504,77 @@ well the cheaper model does (see [unknowns](#unknowns-1)).
 - Gateway and review calls run on their own profiles and are not routed
   by cost.
 
+## Finishing the router (design)
+
+**Accepted by the user 2026-11-25 (I-053 S1), with the three decisions below; not built yet.** The
+rows of the [model router](../../dev/gaps.md#model-router) list what is
+missing: the `Specialized` tier, routing a task across providers by what it
+needs, escalation driven by spend, re-routing within an attempt, and
+structure factors for non-Rust targets. Every choice below is the system's,
+from declared profiles, prices, and measured signals (ADR-0013).
+
+### Evidence
+
+- **Routing has three inputs today:** the assessed risk (`low-risk`,
+  `elevated-risk`, `high-risk` profiles), the complexity tier (`fast`,
+  `balanced`, `powerful`), and spend (`budget-usd` routes an attempt down to
+  a cheaper declared profile, I-040). A profile's `escalate` moves a retry
+  after a rejected attempt one link up; `fallback` profiles answer a call a
+  provider could not serve.
+- **Nothing describes what a model can do.** Profiles carry provider, model,
+  context window, prices, and prompt; no capability. A task targeting an
+  image or a 400 KB file runs wherever risk and tier send it.
+- **A full context window ends the attempt.** The tool loop refuses a turn
+  whose estimate reaches its window (`LLMError::ContextOverflow`), and a
+  provider's `context_length_exceeded` maps to `InvalidRequest`; either
+  fails the attempt, and its retry runs on the same model.
+- **Attempts are measured and resumable.** Each attempt records its usage
+  and cost (`AttemptUsage`), and a code worker checkpoints after every turn,
+  so an attempt can continue elsewhere (I-051 S2, S3).
+- **Complexity sees Rust only.** The code-graph dependents, coupling, and
+  public-API factors read Rust; other targets score files, kind, and risk
+  factors alone.
+
+### Options and recommendations
+
+| Gap | Recommended | Alternative |
+|---|---|---|
+| Re-routing within an attempt | **R1.** On `ContextOverflow` (and a provider's `context_length_exceeded`, mapped to it), the runtime continues the attempt from its checkpoint on the declared profile with the next larger `context-window` (cheapest among equals), once per attempt; none larger fails as today | R2. Compact the conversation and retry on the same model (loses detail; already done in chats) |
+| Specialized tier | **C1.** Profiles may declare `capabilities = ["vision", "long-context", "<language>"]`; a task's needs come from its targets: an image file needs `vision`, a target language (`.py` → `python`) its name when some profile declares it, and targets whose estimated tokens exceed half the routed model's window need `long-context`. The routed profile is kept when it has the needs, else the cheapest declared profile that has them all; none does → routed as today, with the reason in the plan | C2. A tier picked by the task kind |
+| Routing across providers by task | Covered by C1: the capability match picks a profile, and so its provider; risk, tier, and cost still choose among those that fit | — |
+| Spend-driven escalation | **S1.** Before a retry, when the rejected attempt spent at least half of what the task's budget had left, the retry skips to the `escalate` profile even without a rejection count, and when the rest cannot cover one more attempt at the escalated price (from the rejected attempt's usage), the task stops with that reason instead of starting an attempt that would run out | S2. Escalate mid-attempt at a spend threshold (needs R1's handoff for a different reason; more moves per attempt) |
+| Non-Rust structure | **N1.** The code graph's import references for the languages it indexes (JVM, Ruby, and those its references cover) count as dependents and coupling in the score, as Rust's do | N2. Leave non-Rust scoring as is |
+
+### Order
+
+R1 first (a concrete failure that ends attempts today, built on checkpoints),
+then C1, then S1, then N1; each its own slice, seen live with stub providers
+of different models, windows, prices, and capabilities.
+
+### Changes for the user to decide
+
+- Config: `capabilities` on a profile in `agents.toml` (new key; absent =
+  none).
+- Persisted: why an attempt moved is recorded in the existing
+  `StoredRoute.reason` text of the task record's plan (`context window full
+  on …`, `needs vision`, `spent 62% of the budget left`), so no field is
+  added: `StoredRoute` refuses unknown fields, and a new one would make older
+  daemons skip such records.
+- Wire: none beyond the existing `plan.routed` text.
+
+### Unknowns
+
+- How often real attempts overflow their window (no measurement yet).
+- Whether capability declarations match what users' providers really do.
+
+### Decisions (accepted 2026-11-25)
+
+1. Build R1, C1, S1, N1 in that order.
+2. The `capabilities` profile key and its vocabulary (`vision`,
+   `long-context`, language names).
+3. Record every new move in `StoredRoute.reason` text, with no schema
+   change.
+
 ## Related documents
 
 - [Task system](../core/task-system.md)
