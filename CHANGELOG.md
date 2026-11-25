@@ -1755,6 +1755,14 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **Real models finish Tester and split-task steps**: on Kilo's free models a Tester tried to make
+  the task's change itself and ran out of budget, and a split task's step tried to edit its
+  siblings' files; a Tester's brief now leads with its role, the finished change, its one file,
+  and when to stop, and every step's brief names its own files and the ones other steps change.
+- **The planner's and reviewer's answers fit a reasoning model**: both asked for at most 1,024
+  tokens, which a free reasoning model spent thinking before its JSON (`provider truncated the
+  response`), so the planner's question failed and reviews were skipped; they now ask for up to
+  8,192, counted against the budget only as spent.
 - **A client that joins a running turn is no longer asked what was already settled**: replaying a
   turn from its start (`koteli-cli chat --resume`, a reopened TUI or GUI) used to ask a prompt
   another client had already answered, and the next line typed went to that stale prompt. A

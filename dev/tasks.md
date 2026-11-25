@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### Real-model check on Kilo's free models
+
+#### T-247: live check of I-052 and I-053 on Kilo's free gateway, and the fixes it found
+- **Status**: ✅ done | **Priority**: medium | **Area**: agents (briefs), application (planner and reviewer answers), live check
+- **Desc**: asked for by the user 2026-11-25 ("test using my koteli kilo free model"). A scratch `kotelid` with a scratch home whose profiles use Kilo's free `nvidia/nemotron-3.5-lightning:free` (small) and `nvidia/nemotron-3.5-super-vl:free` (heavy); the key exported from the user's `~/.koteli/.env` into the daemon only, never printed. The user's `bench-kilo-mini` model (`cohere/north-mini-code:free`) no longer exists on Kilo (404).
+- **Acceptance passed** (2026-11-25): Tester: after the brief fix, the real model wrote three correct integration tests for a high-risk `src/auth.rs` change, `VERIFIED`, one commit (before the fix it spent its budget trying to change `src/auth.rs` and kept going after its tests passed). Split steps: after the scope line, a three-file Markdown task merged every step (before, one step spent its budget on its siblings' files). Capabilities: a Python target routed `snake, routed from build: needs python`, correct change, `VERIFIED`. Context re-route: a 3,400-token `low-risk` window filled after three calls and the attempt continued on `build` (32,000) from its checkpoint, `VERIFIED`. Planner: its answer was truncated at 1,024 tokens (fixed to 8,192), then took longer than the gateway's 20 s wait, so no live Planner answer was seen. Reviews were skipped (truncated) before the cap fix. Chat turns twice edited files themselves instead of delegating. Unit tests for each fix, seen failing first.
+
 ### I-053 Finish the model router
 
 #### T-245: I-053 S4 — spend-driven escalation
