@@ -2597,7 +2597,7 @@ mod tests {
             [
                 "Plan: single (worker), 1 step: [src/lib.rs]; because: one writable target",
                 "Complexity: 0.08 fast: files 1 (+0.03), new work 1 (+0.05)",
-                "Routed: fast, down from powerful: $0.25 left",
+                "Routed: fast, routed from powerful: $0.25 left",
             ]
         );
         plan.complexity = None;

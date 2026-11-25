@@ -163,7 +163,7 @@ affords`, then `task model routed` with `routed_down_from`. The plan keeps
 the route, the task's record keeps it across a restart, `get_task` and
 `list_tasks` carry it as `plan.routed` (profile, from, reason), and
 `koteli-cli task status` and the TUI and GUI task details show a `Routed`
-row: `fast, down from powerful: $0.2500 left of $0.2500: 25000 tokens on
+row: `fast, routed from powerful: $0.2500 left of $0.2500: 25000 tokens on
 powerful-model, 625000 tokens on fast-model` (`-` when not routed down).
 
 Limits: lines changed and a public API break are measured only from a
@@ -506,7 +506,7 @@ well the cheaper model does (see [unknowns](#unknowns-1)).
 
 ## Finishing the router (design)
 
-**Accepted by the user 2026-11-25 (I-053 S1), with the three decisions below; not built yet.** The
+**Accepted by the user 2026-11-25 (I-053 S1), with the three decisions below. R1 is built (I-053 S2): an attempt that fails with `ContextOverflow` (the tool loop's guard, or a provider's `context_length_exceeded`, now mapped to it) and left a checkpoint continues at once on the declared profile with the next larger `context-window` (smallest above, by name among equals), once per task; `plan.routed` says `context window full on <model> (<n> tokens); continued on <profile> (<m> tokens)`, and every route line now reads `<profile>, routed from <profile>: …`. Seen live with two stub profiles (8,000 and 200,000 tokens): attempt 1 `retried` on `stub-small`, attempt 2 resumed from its checkpoint and `committed` on `stub-big`, `VERIFIED`. C1, S1, and N1 are not built yet.** The
 rows of the [model router](../../dev/gaps.md#model-router) list what is
 missing: the `Specialized` tier, routing a task across providers by what it
 needs, escalation driven by spend, re-routing within an attempt, and

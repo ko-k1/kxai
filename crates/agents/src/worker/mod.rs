@@ -165,6 +165,9 @@ impl AgentBehavior for CodeWorkerAgent {
             // fault of the attempt; the runtime keeps its checkpoint so a
             // retry resumes it.
             error if error.is_provider_unavailable() => SystemError::LLM(error),
+            // WHY typed: the runtime may continue the attempt from its
+            // checkpoint on a model with a larger window (I-053 S2).
+            error @ LLMError::ContextOverflow { .. } => SystemError::LLM(error),
             error => SystemError::Agent(AgentError::SpawnFailed(format!(
                 "backend think error: {error}"
             ))),

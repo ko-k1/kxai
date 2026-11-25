@@ -86,9 +86,20 @@ pub fn classify_http_error(
     } else {
         body_text.to_string()
     };
-    let machine = serde_json::from_str(body_text)
-        .ok()
-        .and_then(|value| machine_error_classification(&value));
+    let parsed: Option<serde_json::Value> = serde_json::from_str(body_text).ok();
+    // WHY its own error: a full context window is no fault of the request's
+    // shape, and the runtime can continue the attempt on a larger window
+    // (I-053 S2).
+    if parsed.as_ref().is_some_and(is_context_length_exceeded) {
+        return ClassifiedProviderError {
+            error: LLMError::ContextOverflow {
+                tokens: 0,
+                limit: 0,
+            },
+            retryable: false,
+        };
+    }
+    let machine = parsed.as_ref().and_then(machine_error_classification);
     let (kind, retryable) = machine.unwrap_or_else(|| {
         let kind = if status_code == 402 || has_quota_code(body_text) {
             ProviderErrorKind::Quota
@@ -128,6 +139,15 @@ pub fn classify_stream_error(
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned)
         .unwrap_or_else(|| value.to_string());
+    if is_context_length_exceeded(value) {
+        return ClassifiedProviderError {
+            error: LLMError::ContextOverflow {
+                tokens: 0,
+                limit: 0,
+            },
+            retryable: false,
+        };
+    }
     let (kind, retryable) =
         machine_error_classification(value).unwrap_or((ProviderErrorKind::InvalidResponse, false));
     ClassifiedProviderError {
@@ -147,6 +167,18 @@ pub fn classify_llm_error(error: LLMError) -> ClassifiedProviderError {
             | ProviderErrorKind::NotReady
     );
     ClassifiedProviderError { error, retryable }
+}
+
+/// Whether a provider's error body says the request did not fit the model's
+/// context window (`context_length_exceeded`).
+fn is_context_length_exceeded(value: &serde_json::Value) -> bool {
+    let error = value.get("error").unwrap_or(value);
+    ["code", "type"].into_iter().any(|key| {
+        error
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|code| code.eq_ignore_ascii_case("context_length_exceeded"))
+    })
 }
 
 fn machine_error_classification(value: &serde_json::Value) -> Option<(ProviderErrorKind, bool)> {

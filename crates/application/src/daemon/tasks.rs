@@ -1331,7 +1331,7 @@ mod tests {
                 .and_then(|plan| plan.routed.as_ref())
                 .map(TaskRoute::line)
                 .as_deref(),
-            Some("fast, down from powerful: $0.25 left")
+            Some("fast, routed from powerful: $0.25 left")
         );
         assert_eq!(
             plan.as_ref().map(|plan| plan.line()).as_deref(),

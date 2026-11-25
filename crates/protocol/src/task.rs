@@ -586,7 +586,7 @@ mod tests {
         };
         assert_eq!(
             route.line(),
-            "fast, down from powerful: $0.2500 left: 25000 tokens on powerful-model, 200000 on \
+            "fast, routed from powerful: $0.2500 left: 25000 tokens on powerful-model, 200000 on \
              fast-model"
         );
     }
@@ -853,9 +853,12 @@ pub struct TaskRoute {
 }
 
 impl TaskRoute {
-    /// How every client shows the route: `fast, down from powerful: …`.
+    /// How every client shows the route: `fast, routed from powerful: …`.
     pub fn line(&self) -> String {
-        format!("{}, down from {}: {}", self.profile, self.from, self.reason)
+        format!(
+            "{}, routed from {}: {}",
+            self.profile, self.from, self.reason
+        )
     }
 }
 
