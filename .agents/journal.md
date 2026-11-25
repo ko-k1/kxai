@@ -570,3 +570,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-26 | task | chore: propose I-054 project memory | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-26 | task | I-054 S1: project memory design accepted | used: rules/docs, update-docs | helped: - | misled: - | changed: -
 - 2026-11-26 | task | I-054 S2: project memory store, recording, memory list; seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-11-26 | task | I-054 S3: project memory in worker context; cargo test messages name the test; seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -

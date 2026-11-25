@@ -8,6 +8,8 @@
 //!
 //! [semantic memory]: ../../../docs/semantic/semantic-memory.md
 
+use std::collections::HashMap;
+
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use koteli_shared::id::TaskId;
@@ -22,6 +24,15 @@ pub const MEMORY_VERSION: u32 = 1;
 
 /// The most items a project's memory keeps.
 pub const MEMORY_MAX_ITEMS: usize = 500;
+
+/// The most items a worker is shown.
+pub const MEMORY_CONTEXT_ITEMS: usize = 8;
+
+/// The most bytes of item lines a worker is shown.
+pub const MEMORY_CONTEXT_BYTES: usize = 2048;
+
+/// The longest statement an item keeps.
+const STATEMENT_MAX_CHARS: usize = 400;
 
 /// What kind of knowledge an item is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,17 +156,12 @@ pub fn items_from(
         .iter()
         .flat_map(|timing| timing.attempts.iter())
         .flat_map(|attempt| attempt.checks.iter());
-    let mut seen: Vec<(String, String)> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
     for check in attempt_checks.chain(record.checks.iter()) {
         if check.status != ValidationStatus::Failed {
             continue;
         }
         let message = check.message.clone().unwrap_or_default();
-        let key = (check.check_name.clone(), message.clone());
-        if seen.contains(&key) {
-            continue;
-        }
-        seen.push(key);
         let provenance = if check.check_name == "Review" {
             "model:reviewer"
         } else {
@@ -164,8 +170,13 @@ pub fn items_from(
         let statement = if message.is_empty() {
             format!("{} failed", check.check_name)
         } else {
-            format!("{} failed: {message}", check.check_name)
+            format!("{} failed: {}", check.check_name, one_line(&message))
         };
+        // WHY on the statement: attempts that failed alike are one lesson.
+        if seen.contains(&statement) {
+            continue;
+        }
+        seen.push(statement.clone());
         push(
             MemoryKind::Failure,
             MemoryStatus::Unverified,
@@ -212,6 +223,139 @@ pub fn items_from(
         );
     }
     items
+}
+
+/// `text`'s non-empty lines joined by ` | `, cut to [`STATEMENT_MAX_CHARS`].
+///
+/// WHY: an item is shown as one line, and a check's message (a test's
+/// failure, a compiler error) runs over several.
+fn one_line(text: &str) -> String {
+    let joined = text
+        .lines()
+        .map(|line| without_thread_ids(line.trim()))
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" | ");
+    if joined.chars().count() <= STATEMENT_MAX_CHARS {
+        return joined;
+    }
+    let cut: String = joined.chars().take(STATEMENT_MAX_CHARS - 1).collect();
+    format!("{cut}…")
+}
+
+/// `line` without the test harness's thread ids (`thread 'x' (263544)
+/// panicked`): a number in parentheses right after a quoted thread name.
+///
+/// WHY: the id changes with every run, so the same failure in two attempts
+/// would read as two failures and be remembered twice.
+fn without_thread_ids(line: &str) -> String {
+    let Some(start) = line.find("' (") else {
+        return line.to_owned();
+    };
+    let rest = &line[start + 3..];
+    match rest.find(')') {
+        Some(end) if end > 0 && rest[..end].bytes().all(|byte| byte.is_ascii_digit()) => {
+            format!("{}'{}", &line[..start], &rest[end + 1..])
+        }
+        _ => line.to_owned(),
+    }
+}
+
+/// Whether a file `item` rests on no longer holds its recorded hash, by
+/// `now` (each file's hash now; a file `now` does not name is unknown and
+/// does not make the item stale).
+pub fn is_stale(item: &MemoryItem, now: &HashMap<String, Option<String>>) -> bool {
+    item.files
+        .iter()
+        .any(|file| now.get(&file.path).is_some_and(|hash| *hash != file.hash))
+}
+
+/// The items a worker on `files` (its targets and their dependents) should
+/// be told: resting on one of them, neither superseded nor stale by `now`;
+/// failures, then unknowns, then decisions, newest first in each; at most
+/// [`MEMORY_CONTEXT_ITEMS`]. `items` is newest first, as stores list it.
+pub fn relevant<'a>(
+    items: &'a [MemoryItem],
+    files: &[String],
+    now: &HashMap<String, Option<String>>,
+) -> Vec<&'a MemoryItem> {
+    let rank = |kind: MemoryKind| match kind {
+        MemoryKind::Failure => 0,
+        MemoryKind::Unknown => 1,
+        MemoryKind::Decision => 2,
+    };
+    let mut kept: Vec<&MemoryItem> = items
+        .iter()
+        .filter(|item| item.status != MemoryStatus::Superseded)
+        .filter(|item| item.files.iter().any(|file| files.contains(&file.path)))
+        .filter(|item| !is_stale(item, now))
+        .collect();
+    // WHY stable: within a kind the store's newest-first order stands.
+    kept.sort_by_key(|item| rank(item.kind));
+    kept.truncate(MEMORY_CONTEXT_ITEMS);
+    kept
+}
+
+/// What a worker reads before its task's files' memory.
+pub const MEMORY_PREAMBLE: &str = "Project memory: what earlier tasks on these files taught, \
+    recorded by koteli from their checks and outcomes (a statement marked model:<role> quotes a \
+    model). An earlier failure is what to avoid repeating; a decision is a change that merged.";
+
+/// One item as a worker and a listing read it:
+/// `[failure · unverified · 2026-11-26 · task-…] statement — src/a.rs`.
+pub fn item_line(item: &MemoryItem, stale: bool) -> String {
+    let kind = match item.kind {
+        MemoryKind::Failure => "failure",
+        MemoryKind::Decision => "decision",
+        MemoryKind::Unknown => "unknown",
+    };
+    let status = match (item.status, stale) {
+        (MemoryStatus::Verified, false) => "verified",
+        (MemoryStatus::Unverified, false) => "unverified",
+        (MemoryStatus::Superseded, false) => "superseded",
+        (MemoryStatus::Verified, true) => "verified, stale",
+        (MemoryStatus::Unverified, true) => "unverified, stale",
+        (MemoryStatus::Superseded, true) => "superseded, stale",
+    };
+    let mut line = format!(
+        "[{kind} · {status} · {} · {}] {}",
+        item.recorded_at.format("%Y-%m-%d"),
+        item.task,
+        item.statement
+    );
+    if item.provenance != "system" {
+        line.push_str(&format!(" ({})", item.provenance));
+    }
+    let files: Vec<&str> = item.files.iter().map(|file| file.path.as_str()).collect();
+    if !files.is_empty() {
+        line.push_str(&format!(" — {}", files.join(", ")));
+    }
+    line
+}
+
+/// The block a worker is given for `items`, or `None` when there are none:
+/// [`MEMORY_PREAMBLE`] then one line each while they fit
+/// [`MEMORY_CONTEXT_BYTES`] (the first always does, cut if it must).
+pub fn render(items: &[&MemoryItem]) -> Option<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut used = 0;
+    for item in items {
+        let line = item_line(item, false);
+        if lines.is_empty() && line.len() > MEMORY_CONTEXT_BYTES {
+            let cut: String = line.chars().take(MEMORY_CONTEXT_BYTES / 4).collect();
+            lines.push(format!("{cut}…"));
+            break;
+        }
+        if used + line.len() > MEMORY_CONTEXT_BYTES {
+            break;
+        }
+        used += line.len();
+        lines.push(line);
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    Some(format!("{MEMORY_PREAMBLE}\n{}", lines.join("\n")))
 }
 
 /// `existing` with every item a new `decision` in `added` replaces marked

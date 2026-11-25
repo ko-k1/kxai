@@ -92,6 +92,12 @@ concrete adapters stay outside `koteli-agents`.
   `read_file` ([design](#large-targets-and-the-token-budget-design)).
   The code map is at most 16 KiB, counts toward the total, and is replaced by
   a note rather than failing the task when the files already fill it.
+  After it, a worker that may read gets the
+  [project memory](../semantic/semantic-memory.md#what-exists-today) of its
+  files (labelled untrusted data, source `worker_project_memory`, at most
+  8 items and 2 KiB), on every fresh attempt, when the daemon keeps one and
+  anything is relevant; it too is replaced by a note when the files fill the
+  total, and a memory that cannot be read is logged and left out.
   Repository tool reads/writes are limited to 1 MiB, search output to 200
   paths, and grep output to 50 bounded lines from at most 100 files.
 - Under `kotelid` with an on-disk task repository, every code worker (a

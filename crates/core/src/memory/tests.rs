@@ -165,3 +165,179 @@ fn a_later_decision_on_the_same_files_supersedes_earlier_items() {
         "other files are untouched"
     );
 }
+
+fn listed(
+    kind: MemoryKind,
+    status: MemoryStatus,
+    path: &str,
+    hash: &str,
+    minute: i64,
+) -> MemoryItem {
+    MemoryItem {
+        memory_version: MEMORY_VERSION,
+        id: format!("i-{minute}"),
+        kind,
+        status,
+        statement: format!("{kind:?} {minute}"),
+        provenance: "system".into(),
+        files: vec![MemoryFile {
+            path: path.into(),
+            hash: Some(hash.into()),
+        }],
+        task: TaskId::new(),
+        recorded_at: Utc::now() - chrono::Duration::minutes(minute),
+    }
+}
+
+#[test]
+fn a_worker_is_told_live_items_on_its_files_failures_first() {
+    use std::collections::HashMap;
+    // newest first, as a store lists them
+    let items = vec![
+        listed(
+            MemoryKind::Decision,
+            MemoryStatus::Verified,
+            "src/a.rs",
+            "h",
+            1,
+        ),
+        listed(
+            MemoryKind::Failure,
+            MemoryStatus::Unverified,
+            "src/b.rs",
+            "h",
+            2,
+        ),
+        listed(
+            MemoryKind::Failure,
+            MemoryStatus::Superseded,
+            "src/a.rs",
+            "h",
+            3,
+        ),
+        listed(
+            MemoryKind::Failure,
+            MemoryStatus::Unverified,
+            "src/a.rs",
+            "old",
+            4,
+        ),
+        listed(
+            MemoryKind::Unknown,
+            MemoryStatus::Unverified,
+            "src/a.rs",
+            "h",
+            5,
+        ),
+        listed(
+            MemoryKind::Failure,
+            MemoryStatus::Unverified,
+            "src/a.rs",
+            "h",
+            6,
+        ),
+        listed(
+            MemoryKind::Failure,
+            MemoryStatus::Unverified,
+            "src/elsewhere.rs",
+            "h",
+            7,
+        ),
+    ];
+    let now: HashMap<String, Option<String>> = [
+        ("src/a.rs".to_owned(), Some("h".to_owned())),
+        ("src/b.rs".to_owned(), Some("h".to_owned())),
+    ]
+    .into();
+    let files = vec!["src/a.rs".to_owned(), "src/b.rs".to_owned()];
+
+    let kept: Vec<&str> = relevant(&items, &files, &now)
+        .iter()
+        .map(|item| item.id.as_str())
+        .collect();
+
+    assert_eq!(
+        kept,
+        ["i-2", "i-6", "i-5", "i-1"],
+        "superseded, stale, and other files are left out"
+    );
+    assert!(relevant(&items, &["src/none.rs".to_owned()], &now).is_empty());
+}
+
+#[test]
+fn the_block_is_bounded_and_absent_when_nothing_is_relevant() {
+    let many: Vec<MemoryItem> = (0..20)
+        .map(|minute| {
+            listed(
+                MemoryKind::Failure,
+                MemoryStatus::Unverified,
+                "src/a.rs",
+                "h",
+                minute,
+            )
+        })
+        .collect();
+    let now = [("src/a.rs".to_owned(), Some("h".to_owned()))].into();
+    let kept = relevant(&many, &["src/a.rs".to_owned()], &now);
+    assert_eq!(kept.len(), MEMORY_CONTEXT_ITEMS);
+
+    let block = render(&kept).unwrap();
+    assert!(block.starts_with(MEMORY_PREAMBLE));
+    assert_eq!(block.lines().count(), 1 + MEMORY_CONTEXT_ITEMS);
+    assert!(block.contains("[failure · unverified · "), "{block}");
+
+    let mut long = many[0].clone();
+    long.statement = "x".repeat(900);
+    let longs = [long.clone(), long.clone(), long.clone()];
+    let refs: Vec<&MemoryItem> = longs.iter().collect();
+    let block = render(&refs).unwrap();
+    assert!(
+        block.len() - MEMORY_PREAMBLE.len() <= MEMORY_CONTEXT_BYTES + 1,
+        "{}",
+        block.len()
+    );
+    assert_eq!(render(&[]), None);
+}
+
+#[test]
+fn a_multi_line_check_message_becomes_one_bounded_line() {
+    let mut record = TaskRecord::new(task(TaskState::Failed));
+    record.checks = vec![ValidationResult::failed(
+        "Tests",
+        true,
+        format!(
+            "---- t stdout ----\n\n  left: 4\n right: 5\n{}",
+            "y".repeat(600)
+        ),
+    )];
+    let statement = &items_from(&record, hash)[0].statement;
+    assert!(
+        statement.starts_with("Tests failed: ---- t stdout ---- | left: 4 | right: 5 | y"),
+        "{statement}"
+    );
+    assert!(!statement.contains('\n'));
+    assert!(statement.chars().count() <= 400 + "Tests failed: ".len());
+}
+
+#[test]
+fn attempts_that_failed_alike_but_on_other_threads_are_one_failure() {
+    let mut record = TaskRecord::new(task(TaskState::Failed));
+    let failure = |thread: u32| {
+        ValidationResult::failed(
+            "Tests",
+            true,
+            format!(
+                "---- t stdout ----\nthread 't' ({thread}) panicked at src/lib.rs:6:22:\n left: 4"
+            ),
+        )
+    };
+    record.checks = vec![failure(263544), failure(263486)];
+
+    let items = items_from(&record, hash);
+
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(
+        items[0].statement,
+        "Tests failed: ---- t stdout ---- | thread 't' panicked at src/lib.rs:6:22: | left: 4"
+    );
+}

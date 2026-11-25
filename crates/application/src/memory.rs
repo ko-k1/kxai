@@ -115,10 +115,7 @@ pub async fn list_memory(
     Ok(items
         .into_iter()
         .map(|item| {
-            let stale = item
-                .files
-                .iter()
-                .any(|file| now.get(&file.path).is_some_and(|hash| *hash != file.hash));
+            let stale = koteli_core::memory::is_stale(&item, &now);
             ListedItem { item, stale }
         })
         .collect())

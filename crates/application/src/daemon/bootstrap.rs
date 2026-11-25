@@ -487,6 +487,17 @@ pub async fn bootstrap_daemon_runtime(
     let resumes = checkpoints.clone().map_or_else(Resumes::default, |store| {
         Resumes::new(store as Arc<dyn CheckpointStore>, repository.clone())
     });
+    // WHY before the factory: workers read the project memory the runtime's
+    // task record store writes (I-054), one store for both.
+    let memory: Option<Arc<dyn koteli_core::memory::MemoryStore>> =
+        config.execution_home.as_ref().map(|home| {
+            Arc::new(
+                koteli_infrastructure::memory_store::FileMemoryStore::for_project(
+                    home,
+                    &config.project_root,
+                ),
+            ) as Arc<dyn koteli_core::memory::MemoryStore>
+        });
     let behaviors = create_behavior_factory(
         backend,
         repository.clone(),
@@ -500,6 +511,7 @@ pub async fn bootstrap_daemon_runtime(
             events: event_bus.clone(),
             staging: staging.clone(),
             asker: Arc::new(approvals.clone()),
+            memory: memory.clone(),
         },
     );
     // WHY after the factory: the completion gate reads each task's score
@@ -519,18 +531,10 @@ pub async fn bootstrap_daemon_runtime(
         .with_spawn_limits(config.spawn_limits)
         .with_pin_registry(&pins);
     let mut resume_candidates = Vec::new();
-    let mut memory: Option<Arc<dyn koteli_core::memory::MemoryStore>> = None;
     if let Some(home) = &config.execution_home {
         let store = FileExecutionStore::for_project(home, &config.project_root);
         resume_candidates = clear_leftover_snapshots(&store).await;
         let tasks = FileTaskRecordStore::for_project(home, &config.project_root);
-        let project_memory: Arc<dyn koteli_core::memory::MemoryStore> = Arc::new(
-            koteli_infrastructure::memory_store::FileMemoryStore::for_project(
-                home,
-                &config.project_root,
-            ),
-        );
-        memory = Some(project_memory.clone());
         let previous = previous_tasks(&tasks, FINISHED_TASKS_KEPT).await;
         restore_plans(&behaviors.plans(), &previous);
         if let Some(checkpoints) = &checkpoints {
@@ -540,11 +544,14 @@ pub async fn bootstrap_daemon_runtime(
         runtime = runtime
             .with_execution_store(Arc::new(store))
             .with_task_store(Arc::new(PlanKeepingStore::new(
-                Arc::new(crate::memory::MemoryKeepingStore::new(
-                    Arc::new(tasks),
-                    project_memory.clone(),
-                    workspaces.base(),
-                )),
+                match &memory {
+                    Some(memory) => Arc::new(crate::memory::MemoryKeepingStore::new(
+                        Arc::new(tasks),
+                        memory.clone(),
+                        workspaces.base(),
+                    )),
+                    None => Arc::new(tasks),
+                },
                 behaviors.plans(),
             )))
             .with_usage_log(Arc::new(JsonlUsageLog::for_project(
@@ -741,6 +748,8 @@ struct WorkerServices {
     /// Asks the human whose chat delegated a task (`ask_human`, I-041): the
     /// same registry the completion gate asks through.
     asker: Arc<dyn koteli_core::human_question::HumanAsker>,
+    /// The project memory workers are told from (I-054 S3).
+    memory: Option<Arc<dyn koteli_core::memory::MemoryStore>>,
 }
 
 fn create_behavior_factory(
@@ -768,6 +777,9 @@ fn create_behavior_factory(
     .with_asker(workers.asker);
     if let Some(checker) = workers.change_check {
         factory = factory.with_change_check(checker);
+    }
+    if let Some(memory) = workers.memory {
+        factory = factory.with_memory(memory);
     }
     // WHY the task repository, not the project root: workers edit and
     // validate that directory, so its conventions are theirs; in memory

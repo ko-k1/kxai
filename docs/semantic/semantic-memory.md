@@ -9,7 +9,7 @@ reading_order: 16
 
 # Semantic Memory
 
-Status: **Partial — the project memory's store, recording, and listing are built (I-054 S2); retrieval into workers, consolidation, and the rest of Semantic Memory are Future** as of 2026-11-26.
+Status: **Partial — the project memory's store, recording, listing, and retrieval into workers are built (I-054 S2, S3); consolidation and the rest of Semantic Memory are Future** as of 2026-11-26.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -108,7 +108,7 @@ Memory provides durable semantic continuity; the current world and verification 
 
 ## Project memory (design)
 
-**Accepted by the user 2026-11-26 (I-054 S1), with the three decisions below (workers only); items, writers, storage, supersession, and listing built (S2), retrieval and context (S3) not yet.** The
+**Accepted by the user 2026-11-26 (I-054 S1), with the three decisions below (workers only); items, writers, storage, supersession, and listing built (S2), retrieval and context built (S3).** The
 first built part of Semantic Memory: what the system itself learned about a
 project, kept across tasks, found by what a new task touches, and given to
 its worker as data. It replaces the unimplemented `MemoryStore` trait and its
@@ -210,9 +210,19 @@ The project memory records and lists (I-054 S2, 2026-11-26):
 - **Listing**: `memory.list` (`file?`) and `koteli-cli memory list [--file
   <path>]` (`--output json`: one item per line), newest first, each item
   marked `stale` when a file it rests on no longer has the recorded hash.
-- **Not yet**: workers do not read the memory (S3); a check's message is
-  what the pipeline reported, for cargo tests often only `error: test
-  failed, to rerun pass --lib`.
+- **Statements**: a check's message on one line (` | ` between its lines,
+  at most 400 characters, test harness thread ids removed), so attempts
+  that failed alike are one item; a failed `cargo test` names its test and
+  assertion.
+- **Retrieval** (S3): each fresh worker attempt that may read gets, after the
+  code map, the items resting on its targets or on their code-graph
+  dependents (two hops), leaving out superseded and stale ones, failures then
+  unknowns then decisions, newest first, at most 8 items and 2 KiB, as
+  untrusted data (`worker_project_memory`); nothing relevant, no block. The
+  graph gives no dependencies (files the targets use), so those are not
+  searched. Chat turns do not read it.
+- **Not yet**: consolidation (S4); whether a real model avoids a remembered
+  failure is unobserved (the live check used the scripted stub).
 
 ## Related documents
 
