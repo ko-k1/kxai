@@ -6,7 +6,7 @@
 //! structure always get the same decision. What the rules cannot settle is
 //! recorded as unresolved, for the LLM gateway to answer, never guessed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use koteli_shared::task::{RiskLevel, Task};
@@ -95,6 +95,9 @@ pub enum PolicyReason {
     /// A retry after the task's change failed validation: its earlier steps
     /// already merged, so one worker fixes what fails across them.
     IntegrationRetry,
+    /// Coupled targets run as this many ordered steps: what they call
+    /// changes first, and their callers wait for it (I-051 S4b).
+    OrderedSteps(usize),
 }
 
 impl fmt::Display for PolicyReason {
@@ -108,6 +111,7 @@ impl fmt::Display for PolicyReason {
             Self::ParentPlanStep => f.write_str("a step of its parent's plan"),
             Self::GatewayGrouped => f.write_str("the LLM gateway grouped the targets"),
             Self::IntegrationRetry => f.write_str("a retry after its change failed validation"),
+            Self::OrderedSteps(count) => write!(f, "{count} ordered steps"),
         }
     }
 }
@@ -235,11 +239,13 @@ pub fn decide_with_answer(
     }
     match answered_coupling(coupling, answer) {
         Some(answered) => {
-            let mut decision = rules(task, &answered);
+            // WHY unordered: the gateway's groups join targets in no
+            // direction, so its edges say nothing about what calls what.
+            let mut decision = rules(task, &answered, false);
             decision.reasons.push(PolicyReason::GatewayGrouped);
             decision
         }
-        None => rules(task, coupling),
+        None => rules(task, coupling, true),
     }
 }
 
@@ -250,13 +256,27 @@ pub fn answered_coupling(coupling: &Coupling, answer: Option<&GatewayAnswer>) ->
         .map(|answer| answer.complete(coupling))
 }
 
-fn rules(task: &Task, coupling: &Coupling) -> ModeDecision {
+/// Whether a plan may order its steps by `coupling`: only edges the analysis
+/// found, all of them (I-051 S4b).
+pub fn orders_by(coupling: &Coupling, answered: bool) -> bool {
+    coupling.complete && !answered
+}
+
+fn rules(task: &Task, coupling: &Coupling, may_order: bool) -> ModeDecision {
     let groups = target_groups(task, coupling);
     let targets: usize = groups.iter().map(Vec::len).sum();
     if targets < 2 {
         return single(PolicyReason::OneTarget);
     }
-    if groups.len() == 1 {
+    // WHY only on a complete coupling: an order drawn from edges the
+    // analysis may have missed could run a caller before what it calls.
+    let ordered = if may_order && orders_by(coupling, false) {
+        ordered_plan(&groups, &coupling.edges)
+    } else {
+        Vec::new()
+    };
+    let extra_steps = ordered.len().saturating_sub(groups.len());
+    if groups.len() == 1 && extra_steps == 0 {
         return single(PolicyReason::AllTargetsCoupled);
     }
     let unresolved = if coupling.complete {
@@ -271,17 +291,29 @@ fn rules(task: &Task, coupling: &Coupling) -> ModeDecision {
         return ModeDecision {
             mode: ExecutionMode::FullOrchestrated,
             runs_as: ExecutionShape::Coordinator,
-            reasons: vec![
-                PolicyReason::HighRisk,
-                PolicyReason::ModeNotBuilt(ExecutionMode::FullOrchestrated),
-            ],
+            reasons: ordered_reasons(
+                vec![
+                    PolicyReason::HighRisk,
+                    PolicyReason::ModeNotBuilt(ExecutionMode::FullOrchestrated),
+                ],
+                ordered.len(),
+                extra_steps,
+            ),
             unresolved,
         };
     }
     ModeDecision {
         mode: ExecutionMode::SmallMultiAgent,
         runs_as: ExecutionShape::Coordinator,
-        reasons: vec![PolicyReason::SeparableGroups(groups.len())],
+        reasons: ordered_reasons(
+            if groups.len() > 1 {
+                vec![PolicyReason::SeparableGroups(groups.len())]
+            } else {
+                Vec::new()
+            },
+            ordered.len(),
+            extra_steps,
+        ),
         unresolved,
     }
 }
@@ -320,6 +352,173 @@ pub fn target_groups(task: &Task, coupling: &Coupling) -> Vec<Vec<String>> {
             .push(targets[*key].clone());
     }
     groups.into_values().collect()
+}
+
+/// `reasons`, plus the ordered steps when ordering added any.
+fn ordered_reasons(
+    mut reasons: Vec<PolicyReason>,
+    steps: usize,
+    extra_steps: usize,
+) -> Vec<PolicyReason> {
+    if extra_steps > 0 {
+        reasons.push(PolicyReason::OrderedSteps(steps));
+    }
+    reasons
+}
+
+/// One step of an ordered plan: its targets, and the steps (by index in the
+/// plan) it waits for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderedStep {
+    pub writes: Vec<String>,
+    pub after: Vec<usize>,
+}
+
+/// `groups` as ordered steps: each group splits by its call edges, what is
+/// called before its callers (I-051 S4b).
+///
+/// Within a group, targets that call each other in a cycle stay one step;
+/// every other step waits for the steps of earlier layers in its group. A
+/// group with no order is one step, as before. Steps are by group, then by
+/// layer, then by first target in path order, so the same task and coupling
+/// always give the same plan.
+pub fn ordered_plan(groups: &[Vec<String>], edges: &[CallEdge]) -> Vec<OrderedStep> {
+    let mut plan: Vec<OrderedStep> = Vec::new();
+    for group in groups {
+        let offset = plan.len();
+        let layered = layer_group(group, edges);
+        let mut by_layer: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (index, (layer, _)) in layered.iter().enumerate() {
+            by_layer.entry(*layer).or_default().push(offset + index);
+        }
+        for (layer, writes) in layered {
+            let after = by_layer
+                .range(..layer)
+                .flat_map(|(_, steps)| steps.iter().copied())
+                .collect();
+            plan.push(OrderedStep { writes, after });
+        }
+    }
+    plan
+}
+
+/// `group`'s strongly connected parts under `edges` (caller depends on
+/// callee), each with its layer: 0 for one that calls nothing else in the
+/// group, else one more than the deepest part it calls. Sorted by layer,
+/// then by first target.
+fn layer_group(group: &[String], edges: &[CallEdge]) -> Vec<(usize, Vec<String>)> {
+    let names: Vec<String> = group.iter().map(|target| separators(target)).collect();
+    let index = |name: &str| names.iter().position(|known| *known == separators(name));
+    let count = group.len();
+    let mut calls: Vec<Vec<usize>> = vec![Vec::new(); count];
+    for edge in edges {
+        if let (Some(caller), Some(callee)) = (index(&edge.caller), index(&edge.callee))
+            && caller != callee
+            && !calls[caller].contains(&callee)
+        {
+            calls[caller].push(callee);
+        }
+    }
+    let part = strongly_connected(&calls);
+    let parts = part.iter().copied().max().map_or(0, |max| max + 1);
+    let mut part_calls: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); parts];
+    for (caller, callees) in calls.iter().enumerate() {
+        for &callee in callees {
+            if part[caller] != part[callee] {
+                part_calls[part[caller]].insert(part[callee]);
+            }
+        }
+    }
+    // INVARIANT: the parts form a DAG, so this memoized depth ends.
+    fn depth(part: usize, calls: &[BTreeSet<usize>], memo: &mut [Option<usize>]) -> usize {
+        if let Some(known) = memo[part] {
+            return known;
+        }
+        let deepest = calls[part]
+            .iter()
+            .map(|&callee| depth(callee, calls, memo) + 1)
+            .max()
+            .unwrap_or(0);
+        memo[part] = Some(deepest);
+        deepest
+    }
+    let mut memo = vec![None; parts];
+    let mut members: Vec<Vec<String>> = vec![Vec::new(); parts];
+    for (node, target) in group.iter().enumerate() {
+        members[part[node]].push(target.clone());
+    }
+    let mut layered: Vec<(usize, Vec<String>)> = members
+        .into_iter()
+        .enumerate()
+        .map(|(part, mut writes)| {
+            writes.sort();
+            (depth(part, &part_calls, &mut memo), writes)
+        })
+        .collect();
+    layered.sort();
+    layered
+}
+
+/// Each node's strongly connected part (Tarjan), numbered from 0.
+fn strongly_connected(calls: &[Vec<usize>]) -> Vec<usize> {
+    struct Walk<'a> {
+        calls: &'a [Vec<usize>],
+        index: Vec<Option<usize>>,
+        low: Vec<usize>,
+        on_stack: Vec<bool>,
+        stack: Vec<usize>,
+        next: usize,
+        part: Vec<usize>,
+        parts: usize,
+    }
+    impl Walk<'_> {
+        fn visit(&mut self, node: usize) {
+            self.index[node] = Some(self.next);
+            self.low[node] = self.next;
+            self.next += 1;
+            self.stack.push(node);
+            self.on_stack[node] = true;
+            for &callee in &self.calls[node] {
+                match self.index[callee] {
+                    None => {
+                        self.visit(callee);
+                        self.low[node] = self.low[node].min(self.low[callee]);
+                    }
+                    Some(seen) if self.on_stack[callee] => {
+                        self.low[node] = self.low[node].min(seen);
+                    }
+                    Some(_) => {}
+                }
+            }
+            if Some(self.low[node]) == self.index[node] {
+                while let Some(member) = self.stack.pop() {
+                    self.on_stack[member] = false;
+                    self.part[member] = self.parts;
+                    if member == node {
+                        break;
+                    }
+                }
+                self.parts += 1;
+            }
+        }
+    }
+    let count = calls.len();
+    let mut walk = Walk {
+        calls,
+        index: vec![None; count],
+        low: vec![0; count],
+        on_stack: vec![false; count],
+        stack: Vec::new(),
+        next: 0,
+        part: vec![0; count],
+        parts: 0,
+    };
+    for node in 0..count {
+        if walk.index[node].is_none() {
+            walk.visit(node);
+        }
+    }
+    walk.part
 }
 
 fn root(parent: &[usize], mut node: usize) -> usize {
@@ -415,9 +614,15 @@ pub(crate) mod tests {
 
     #[test]
     fn targets_all_coupled_run_single_on_a_worker() {
+        // WHY a cycle: targets that call each other cannot be ordered.
         let decision = decide(
             &task(&["src/a.rs", "src/b.rs", "src/c.rs"]),
-            &coupled(&[("src/a.rs", "src/b.rs"), ("src/c.rs", "src/b.rs")]),
+            &coupled(&[
+                ("src/a.rs", "src/b.rs"),
+                ("src/b.rs", "src/a.rs"),
+                ("src/c.rs", "src/b.rs"),
+                ("src/b.rs", "src/c.rs"),
+            ]),
         );
 
         assert_eq!(decision.mode, ExecutionMode::Single);
@@ -429,7 +634,7 @@ pub(crate) mod tests {
     fn full_coupling_outranks_high_risk() {
         let decision = decide(
             &high_risk(task(&["src/a.rs", "src/b.rs"])),
-            &coupled(&[("src/a.rs", "src/b.rs")]),
+            &coupled(&[("src/a.rs", "src/b.rs"), ("src/b.rs", "src/a.rs")]),
         );
 
         assert_eq!(decision.mode, ExecutionMode::Single);
@@ -459,13 +664,95 @@ pub(crate) mod tests {
     fn separable_groups_run_small_multi_agent_on_the_coordinator() {
         let decision = decide(
             &task(&["src/a.rs", "src/b.rs", "src/c.rs"]),
-            &coupled(&[("src/a.rs", "src/b.rs")]),
+            &coupled(&[("src/a.rs", "src/b.rs"), ("src/b.rs", "src/a.rs")]),
         );
 
         assert_eq!(decision.mode, ExecutionMode::SmallMultiAgent);
         assert_eq!(decision.runs_as, ExecutionShape::Coordinator);
         assert_eq!(decision.reasons, vec![PolicyReason::SeparableGroups(2)]);
         assert!(decision.unresolved.is_empty());
+    }
+
+    #[test]
+    fn coupled_targets_with_a_direction_run_as_ordered_steps() {
+        let chain = decide(
+            &task(&["src/a.rs", "src/b.rs"]),
+            &coupled(&[("src/a.rs", "src/b.rs")]),
+        );
+        assert_eq!(chain.mode, ExecutionMode::SmallMultiAgent);
+        assert_eq!(chain.runs_as, ExecutionShape::Coordinator);
+        assert_eq!(chain.reasons, vec![PolicyReason::OrderedSteps(2)]);
+
+        let mixed = decide(
+            &task(&["src/a.rs", "src/b.rs", "src/c.rs"]),
+            &coupled(&[("src/a.rs", "src/b.rs")]),
+        );
+        assert_eq!(
+            mixed.reasons,
+            vec![
+                PolicyReason::SeparableGroups(2),
+                PolicyReason::OrderedSteps(3)
+            ]
+        );
+
+        let mut unknown = coupled(&[("src/a.rs", "src/b.rs")]);
+        unknown.complete = false;
+        let unordered = decide(&task(&["src/a.rs", "src/b.rs"]), &unknown);
+        assert_eq!(
+            unordered.reasons,
+            vec![PolicyReason::AllTargetsCoupled],
+            "edges the analysis may have missed give no order"
+        );
+    }
+
+    #[test]
+    fn ordered_plan_layers_callees_first_and_keeps_cycles_whole() {
+        let edges = |pairs: &[(&str, &str)]| -> Vec<CallEdge> {
+            pairs
+                .iter()
+                .map(|(caller, callee)| CallEdge {
+                    caller: (*caller).into(),
+                    callee: (*callee).into(),
+                })
+                .collect()
+        };
+        let group = |targets: &[&str]| -> Vec<String> {
+            targets.iter().map(|target| (*target).to_owned()).collect()
+        };
+        let shape = |plan: Vec<OrderedStep>| -> Vec<(Vec<String>, Vec<usize>)> {
+            plan.into_iter()
+                .map(|step| (step.writes, step.after))
+                .collect()
+        };
+
+        // A diamond: d calls b and c, which both call a.
+        let diamond = ordered_plan(
+            &[group(&["a", "b", "c", "d"])],
+            &edges(&[("b", "a"), ("c", "a"), ("d", "b"), ("d", "c")]),
+        );
+        assert_eq!(
+            shape(diamond),
+            vec![
+                (group(&["a"]), vec![]),
+                (group(&["b"]), vec![0]),
+                (group(&["c"]), vec![0]),
+                (group(&["d"]), vec![0, 1, 2]),
+            ]
+        );
+
+        // b and c call each other; a calls them.
+        let cycle = ordered_plan(
+            &[group(&["a", "b", "c"]), group(&["x"])],
+            &edges(&[("b", "c"), ("c", "b"), ("a", "b")]),
+        );
+        assert_eq!(
+            shape(cycle),
+            vec![
+                (group(&["b", "c"]), vec![]),
+                (group(&["a"]), vec![0]),
+                (group(&["x"]), vec![]),
+            ]
+        );
     }
 
     #[test]

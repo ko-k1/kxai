@@ -37,6 +37,8 @@ pub struct PlanRecord {
     pub runs_as: String,
     /// Each step's targets.
     pub steps: Vec<Vec<String>>,
+    /// For each step, the steps it waits for (I-051 S4b).
+    pub after: Vec<Vec<usize>>,
     /// The rules that decided.
     pub reasons: Vec<String>,
     /// What the rules could not decide.
@@ -63,6 +65,7 @@ impl PlanRecord {
             mode: self.mode.clone(),
             runs_as: self.runs_as.clone(),
             steps: self.steps.clone(),
+            after: self.after.clone(),
             reasons: self.reasons.clone(),
             unresolved: self.unresolved.clone(),
             complexity: self.complexity.as_ref().map(|complexity| StoredComplexity {
@@ -245,6 +248,7 @@ mod tests {
             references: Vec::new(),
             complexity: None,
             routed: None,
+            after: Vec::new(),
         }
     }
 

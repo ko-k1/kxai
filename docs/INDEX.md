@@ -62,7 +62,7 @@ Runtime components: tasks, scheduler, events, repository, security, consistency,
 
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
-| [Adaptive Orchestration](core/adaptive-orchestration.md) | Partial | 2026-10-29 | required | 13 | orchestration, execution-mode, policy, permissions, a2a, verification, evidence |
+| [Adaptive Orchestration](core/adaptive-orchestration.md) | Partial | 2026-11-25 | required | 13 | orchestration, execution-mode, policy, permissions, a2a, verification, evidence |
 | [Consistency model](core/consistency-model.md) | Current | 2026-11-20 | required | 5 | consistency, transactions, conflict |
 | [Event system](core/event-system.md) | Current | 2026-11-12 | required | 4 | events, communication, journal, subscriptions, errors |
 | [Execution Runtime](core/execution-runtime.md) | Partial | 2026-11-24 | required | 14 | runtime, lifecycle, persistence, recovery, snapshots |

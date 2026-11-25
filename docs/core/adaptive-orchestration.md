@@ -15,7 +15,7 @@ rule-based risk), AO2's rule-based policy and its LLM gateway, AO3's
 execution plans on today's worker and coordinator, AO4's typed grants
 for files, tools, and spawning and its `approve:unverified-merge` grant,
 AO5's first state deltas to a delegating chat and check evidence, and AO6's
-verification states, completion gate, plan re-evaluation, re-assessment of risk from changed files, and a worker asking its delegating human mid-task, and AO7's independent review of high-risk changes and the implementer's disputes of its findings are built** as of 2026-10-29. [What exists today](#what-exists-today)
+verification states, completion gate, plan re-evaluation, re-assessment of risk from changed files, and a worker asking its delegating human mid-task, AO7's independent review of high-risk changes and the implementer's disputes of its findings, and ordered plan steps are built** as of 2026-11-25. [What exists today](#what-exists-today)
 lists the substrate it builds on, and [`dev/gaps.md`](../../dev/gaps.md#adaptive-orchestration)
 tracks each slice.
 
@@ -784,9 +784,9 @@ What a run works on:
   | A step of its parent's plan (`task.parent` set) | Single | one `CodeWorkerAgent` |
   | A retry after its change failed validation (`retry_feedback` set) | Single | one `CodeWorkerAgent` with every target |
   | At most one writable target | Single | one `CodeWorkerAgent` |
-  | All targets form one group | Single | one `CodeWorkerAgent` |
+  | All targets form one group that cannot be ordered (a cycle, or coupling not fully known) | Single | one `CodeWorkerAgent` |
   | High risk ([AO1](#what-exists-today)) | Full Orchestrated | a worker or `CoordinatorAgent`, plus the independent review (AO7a); specialists wait for AO7 |
-  | Otherwise | Small Multi-Agent | `CoordinatorAgent`, one child per group |
+  | Otherwise | Small Multi-Agent | `CoordinatorAgent`, one child per step: per group, or per [ordered step](#ordered-plan-steps-design) within a group |
 
   The runtime retries a task only when its validated change failed softly,
   so a split task's steps have all merged by then. Its retry runs on one
@@ -1935,7 +1935,7 @@ them). Whether real models ask well is one of the [unknowns](#unknowns-5).
 
 ## Ordered plan steps (design)
 
-**Accepted by the user 2026-11-25 (I-051 S4), with the four decisions below; not built yet.** A
+**Accepted by the user 2026-11-25 (I-051 S4), with the four decisions below; built by I-051 S4b (2026-11-25), with one more decision: a step that later steps wait for runs its hard checks as information (its failures recorded as `skipped`, `deferred to the split task's combined check`), since a definition that changes before its callers cannot compile alone; the coordinator's combined change gets the full validation before its one commit. A child may now depend on its siblings, and only on them.** Seen live on a scratch daemon: `[src/parser.rs] [src/lib.rs] after 1; because: 2 ordered steps`, the second step dispatched once the first staged, its worker reading that change, and one commit of both files. Not measured: whether ordered steps succeed more often than one coupled step (no real-model run yet). A
 split task's steps can wait for each other: a file that defines what other
 targets use changes first, and the files that use it change after, in
 smaller steps, still landing in one commit. Today every coupled group is

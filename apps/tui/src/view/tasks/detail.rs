@@ -284,6 +284,7 @@ mod tests {
                 unresolved: Vec::new(),
                 complexity: None,
                 routed: None,
+                after: Vec::new(),
             }),
             ..Default::default()
         }];
@@ -377,6 +378,7 @@ mod tests {
                     from: "powerful".into(),
                     reason: "$0.25 left".into(),
                 }),
+                after: Vec::new(),
             }),
             ..Default::default()
         }];

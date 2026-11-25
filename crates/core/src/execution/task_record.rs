@@ -63,6 +63,10 @@ pub struct StoredPlan {
     /// Each step's targets, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Vec<String>>,
+    /// For each step, the steps it waits for (I-051 S4b); left out when no
+    /// step waits, so such a record reads in older daemons as before.
+    #[serde(default, skip_serializing_if = "no_step_waits")]
+    pub after: Vec<Vec<usize>>,
     /// The rules that decided.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reasons: Vec<String>,
@@ -220,6 +224,11 @@ pub enum TaskRecordStoreError {
     Io { operation: String, reason: String },
 }
 
+/// Whether no step of a plan waits for another.
+fn no_step_waits(after: &[Vec<usize>]) -> bool {
+    after.iter().all(Vec::is_empty)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use koteli_shared::task::{TaskBudget, TaskState};
@@ -271,6 +280,7 @@ pub(crate) mod tests {
                 factors: vec!["files 2 (+0.06)".into()],
             }),
             routed: None,
+            after: Vec::new(),
         }
     }
 
@@ -285,6 +295,23 @@ pub(crate) mod tests {
         // predates the field.
         let bare = serde_json::to_value(TaskRecord::new(task())).unwrap();
         assert!(bare.get("plan").is_none(), "{bare}");
+    }
+
+    #[test]
+    fn a_record_keeps_its_step_order_and_one_without_writes_no_field() {
+        let mut ordered = plan();
+        ordered.after = vec![vec![], vec![0]];
+        let mut record = TaskRecord::new(task());
+        record.plan = Some(ordered.clone());
+        let decoded = TaskRecord::decode(&record.encode().unwrap()).unwrap();
+        assert_eq!(decoded.plan, Some(ordered));
+
+        // WHY: a plan with no waiting step must stay readable by a daemon
+        // that predates the field.
+        let mut unordered = TaskRecord::new(task());
+        unordered.plan = Some(plan());
+        let bare = serde_json::to_value(&unordered).unwrap();
+        assert!(bare["plan"].get("after").is_none(), "{bare}");
     }
 
     #[test]

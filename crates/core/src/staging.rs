@@ -21,6 +21,9 @@ pub const STAGED_CHECK: &str = "Staged";
 #[derive(Debug, Default)]
 pub struct StagingRegistry {
     tasks: Mutex<HashMap<TaskId, Option<Vec<FileChange>>>>,
+    /// Expected tasks whose hard checks run as information: later steps
+    /// change the files that use theirs (I-051 S4b).
+    deferred: Mutex<std::collections::HashSet<TaskId>>,
 }
 
 impl StagingRegistry {
@@ -51,12 +54,46 @@ impl StagingRegistry {
 
     /// What `child` staged, once; the child is no longer expected after.
     pub fn take(&self, child: TaskId) -> Option<Vec<FileChange>> {
+        self.deferred_set().remove(&child);
         self.tasks().remove(&child).flatten()
     }
 
     /// Stop expecting `child`, dropping anything it staged.
     pub fn forget(&self, child: TaskId) {
         self.tasks().remove(&child);
+        self.deferred_set().remove(&child);
+    }
+
+    /// Run `child`'s hard checks as information: a later step of its split
+    /// task changes the files that use what it changes, and the split task's
+    /// combined change is validated before it lands.
+    pub fn defer(&self, child: TaskId) {
+        self.deferred_set().insert(child);
+    }
+
+    /// Whether `task`'s hard checks run as information.
+    pub fn defers(&self, task: TaskId) -> bool {
+        self.deferred_set().contains(&task)
+    }
+
+    /// What `child` staged, without taking it: the base a step that waits
+    /// for it builds on.
+    pub fn peek(&self, child: TaskId) -> Option<Vec<FileChange>> {
+        self.tasks().get(&child).cloned().flatten()
+    }
+
+    /// What the tasks in `dependencies` staged, together: the changes a step
+    /// that waits for them builds on (I-051 S4b). Empty when none staged.
+    pub fn staged_by(&self, dependencies: &[TaskId]) -> Vec<FileChange> {
+        dependencies
+            .iter()
+            .filter_map(|task| self.peek(*task))
+            .flatten()
+            .collect()
+    }
+
+    fn deferred_set(&self) -> MutexGuard<'_, std::collections::HashSet<TaskId>> {
+        self.deferred.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn tasks(&self) -> MutexGuard<'_, HashMap<TaskId, Option<Vec<FileChange>>>> {

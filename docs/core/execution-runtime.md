@@ -326,7 +326,7 @@ durability, which helps none of them:
 | S3b | A timed-out check resumes in the warm slot and, if it still does not finish, is skipped (soft) or fails as unfinished (hard) instead of re-running the model; idle slots evicted at start | Current |
 | S4 | Workers that may write get `check_change`: the validation's compile check on their edits so far, in the warm slot, five times per attempt ([workflow](workflow.md#worker-change-check)); cargo checks run without credential variables | Current |
 | S5 | Consecutive tool calls declared `Shared` run together, including several delegations in one chat turn; progress routed by call id; tool-call durations ([chat agent](../agents/conversational-agent.md#concurrent-tool-calls)) | Current |
-| S6 | Ordered plan steps, only if S1's numbers show long chains of coupled steps | Future |
+| S6 | Ordered plan steps: coupled targets split by call direction, later steps waiting for and building on earlier staged changes ([design](adaptive-orchestration.md#ordered-plan-steps-design), I-051 S4b) | Current |
 | S7a | Tasks are recorded; after a restart unfinished ones return as failed, interrupted, and can be retried, and the newest 200 finished ones keep their checks and timing; leftover agent snapshots are removed ([task records](#task-records-and-restart)) | Current |
 | S7b | Code workers checkpoint their conversation and edits after each completed turn; retrying an interrupted task resumes from it when its files are unchanged (`--fresh` starts over) ([resuming](#resuming-an-interrupted-worker)) | Current |
 

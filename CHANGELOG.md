@@ -16,6 +16,13 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **Ordered plan steps**: targets that call one another no longer always run in one worker; when
+  their calls go one way, the file that is called changes first and its callers wait for it, each
+  later step reading the earlier steps' change, and the split task still lands in one commit.
+  `task status` shows the order (`[src/lib.rs] after 1`, the new optional `after` in a task's
+  plan); a step that later steps wait for runs its compile and test checks as information, since
+  the combined change is checked before it lands. Targets that call each other in a cycle still
+  change together (I-051 S4b).
 - **`koteli-cli task approve <id> [--deny]`**: answers the merge approval a task waits on with no
   chat turn to ask it (a task resumed after a restart), from any terminal; a task with no
   conversation can now be approved this way instead of being refused at once. New RPC method

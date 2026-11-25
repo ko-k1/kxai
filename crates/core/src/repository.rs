@@ -998,6 +998,107 @@ pub fn enforce_task_scope(
     Ok(())
 }
 
+/// The project as a step of a split task sees it once the steps it waits
+/// for staged their changes: their files read as staged, everything else
+/// from the project (I-051 S4b).
+///
+/// WHY read-only over the base: nothing of a split task reaches the project
+/// until its coordinator's one commit, so this layer never writes; writes,
+/// commits, and snapshots go to the base as they would without it.
+pub struct StagedBase {
+    base: Arc<dyn Repository>,
+    /// Staged contents by path; `None` for a file a step deleted.
+    staged: HashMap<PathBuf, Option<Vec<u8>>>,
+}
+
+impl StagedBase {
+    /// `base` with `changes` laid over it.
+    pub fn new(base: Arc<dyn Repository>, changes: &[FileChange]) -> Self {
+        let staged = changes
+            .iter()
+            .map(|change| {
+                let content =
+                    (change.change_type != ChangeType::Delete).then(|| change.new_content.clone());
+                (PathBuf::from(change.path.replace('\\', "/")), content)
+            })
+            .collect();
+        Self { base, staged }
+    }
+
+    fn staged(&self, path: &Path) -> Option<&Option<Vec<u8>>> {
+        self.staged.get(path).or_else(|| {
+            self.staged
+                .get(&PathBuf::from(path.to_string_lossy().replace('\\', "/")))
+        })
+    }
+}
+
+#[async_trait]
+impl Repository for StagedBase {
+    async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError> {
+        match self.staged(path) {
+            Some(Some(content)) => Ok(content.clone()),
+            Some(None) => Err(RepoError::FileNotFound(path.to_path_buf())),
+            None => self.base.read_file(path).await,
+        }
+    }
+
+    async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
+        self.base.write_file(path, content).await
+    }
+
+    async fn snapshot(&self, scope: &[PathBuf]) -> Result<RepoSnapshot, RepoError> {
+        self.base.snapshot(scope).await
+    }
+
+    async fn empty_snapshot(&self) -> Result<RepoSnapshot, RepoError> {
+        self.base.empty_snapshot().await
+    }
+
+    async fn propose_change(&self, proposal: ChangeProposal) -> Result<(), RepoError> {
+        self.base.propose_change(proposal).await
+    }
+
+    async fn commit(&self, proposal_id: ProposalId) -> Result<CommitId, RepoError> {
+        self.base.commit(proposal_id).await
+    }
+
+    async fn rollback(&self, snapshot: RepoSnapshot) -> Result<(), RepoError> {
+        self.base.rollback(snapshot).await
+    }
+
+    async fn exists(&self, path: &Path) -> Result<bool, RepoError> {
+        match self.staged(path) {
+            Some(content) => Ok(content.is_some()),
+            None => self.base.exists(path).await,
+        }
+    }
+
+    async fn glob(&self, pattern: &str) -> Result<Vec<PathBuf>, RepoError> {
+        let mut found = self.base.glob(pattern).await?;
+        found.retain(|path| !matches!(self.staged(path), Some(None)));
+        let matcher = globset::Glob::new(pattern)
+            .ok()
+            .map(|glob| glob.compile_matcher());
+        for (path, content) in &self.staged {
+            if content.is_some()
+                && !found.contains(path)
+                && matcher
+                    .as_ref()
+                    .is_some_and(|matcher| matcher.is_match(path))
+            {
+                found.push(path.clone());
+            }
+        }
+        found.sort();
+        Ok(found)
+    }
+
+    async fn diff(&self, from: &SnapshotId, to: &SnapshotId) -> Result<Vec<FileChange>, RepoError> {
+        self.base.diff(from, to).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;

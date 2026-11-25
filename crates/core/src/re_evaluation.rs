@@ -87,10 +87,22 @@ impl ReEvaluation {
             .collect();
         writes.sort();
         writes.dedup();
+        // WHY: the joined step keeps waiting for what its parts waited for,
+        // except one another, which it now changes itself.
+        let joined_steps: Vec<usize> = std::iter::once(failed)
+            .chain(named.iter().copied())
+            .collect();
+        let mut after: Vec<usize> = joined_steps
+            .iter()
+            .flat_map(|index| steps[*index].after.iter().copied())
+            .filter(|index| !joined_steps.contains(index))
+            .collect();
+        after.sort_unstable();
+        after.dedup();
         Self {
             failed: failed_targets,
             named: named_targets,
-            joined: PlanStep { writes },
+            joined: PlanStep { writes, after },
         }
     }
 }
@@ -182,6 +194,7 @@ mod tests {
             .iter()
             .map(|group| PlanStep {
                 writes: group.iter().map(|target| (*target).into()).collect(),
+                after: Vec::new(),
             })
             .collect()
     }

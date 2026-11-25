@@ -215,7 +215,23 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         let task = reassessed.as_ref().unwrap_or(task);
         // WHY before validation too: a change made from a file that moved on
         // is retried either way, so it need not hold the build slot first.
-        let stale = Stale::find(self.repo.as_ref(), &reads, workspace.changes())
+        // WHY a staged base: a step that waits for earlier steps of its
+        // split task read their staged changes, so its reads are checked and
+        // its change validated against them, not the bare project (I-051 S4b).
+        let staged = self
+            .staging
+            .as_ref()
+            .map(|registry| registry.staged_by(&task.dependencies))
+            .unwrap_or_default();
+        let base: Arc<dyn Repository> = if staged.is_empty() {
+            self.repo.clone()
+        } else {
+            Arc::new(koteli_core::repository::StagedBase::new(
+                self.repo.clone(),
+                &staged,
+            ))
+        };
+        let stale = Stale::find(base.as_ref(), &reads, workspace.changes())
             .await
             .map_err(SystemError::Repository)?;
         let mut rebased = None;
@@ -225,14 +241,9 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
             // means the change may rest on what is gone, which no text
             // merge can tell; the retry continues from its checkpoint.
             let merged = if stale.reads.is_empty() {
-                rebase(
-                    self.repo.as_ref(),
-                    workspace.changes(),
-                    &bases,
-                    &stale.writes,
-                )
-                .await
-                .map_err(SystemError::Repository)?
+                rebase(base.as_ref(), workspace.changes(), &bases, &stale.writes)
+                    .await
+                    .map_err(SystemError::Repository)?
             } else {
                 None
             };
@@ -252,8 +263,36 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
             workspace = WorkspaceView::try_new(changes).map_err(SystemError::Repository)?;
             rebased = Some(check);
         }
-        let mut report = self.validation.validate(&workspace, task, waits).await?;
-        if !report.hashes_match(&workspace) {
+        // WHY the earlier steps' files too: the change compiles against
+        // them; only its own files are staged or committed below.
+        let validated = if staged.is_empty() {
+            None
+        } else {
+            let mut combined = staged.clone();
+            combined.extend(workspace.changes().iter().cloned());
+            Some(WorkspaceView::try_new(combined).map_err(SystemError::Repository)?)
+        };
+        let validated_view = validated.as_ref().unwrap_or(&workspace);
+        // WHY a widened copy: validation's scope check would call the earlier
+        // steps' files this step's writes; its own writes were held to its
+        // scope above (`enforce_task_scope`), and only they are staged.
+        let widened = (!staged.is_empty()).then(|| {
+            let mut widened = task.clone();
+            for change in &staged {
+                widened.context_refs.push(koteli_shared::task::ContextRef {
+                    kind: koteli_shared::task::ContextKind::File,
+                    id: change.path.clone(),
+                    scope: koteli_shared::task::Scope::ReadWrite,
+                });
+            }
+            widened
+        });
+        let validated_task = widened.as_ref().unwrap_or(task);
+        let mut report = self
+            .validation
+            .validate(validated_view, validated_task, waits)
+            .await?;
+        if !report.hashes_match(validated_view) {
             return Err(SystemError::Internal(
                 "validated workspace hashes do not match the proposed commit bytes".into(),
             ));
@@ -262,6 +301,13 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         // and they ran on the merged bytes.
         if let Some(check) = rebased {
             report.results.insert(0, check);
+        }
+        if self
+            .staging
+            .as_ref()
+            .is_some_and(|registry| registry.defers(task.id))
+        {
+            defer_hard_failures(&mut report.results);
         }
         if !report.accepted() {
             self.report_rejection(task, workspace.changes()).await;
@@ -441,6 +487,22 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
             Err(_) => tracing::warn!(
                 "in-flight commit did not finish within {COMMIT_DRAIN_TIMEOUT:?} of shutdown"
             ),
+        }
+    }
+}
+
+/// Turn each failed hard check into information: the step is waited on by
+/// later steps of its split task that change the files using what it
+/// changed, and the split task's combined change is validated before it
+/// lands (I-051 S4b).
+fn defer_hard_failures(results: &mut [ValidationResult]) {
+    for result in results.iter_mut() {
+        if result.is_failed() && result.is_hard {
+            result.status = koteli_core::validation::ValidationStatus::Skipped;
+            result.message = Some(format!(
+                "deferred to the split task's combined check: {}",
+                result.message.as_deref().unwrap_or("failed")
+            ));
         }
     }
 }
@@ -1096,6 +1158,164 @@ mod tests {
             "{result:?}"
         );
         assert!(rejections.0.lock().unwrap().is_empty());
+    }
+
+    /// Records the paths of each workspace it validated, and, like the
+    /// real pipeline's `Semantic` check, fails a path the task may not write.
+    #[derive(Default)]
+    struct RecordingValidation(std::sync::Mutex<Vec<Vec<String>>>);
+
+    #[async_trait]
+    impl ValidationPipeline for RecordingValidation {
+        async fn validate(
+            &self,
+            workspace: &WorkspaceView,
+            task: &Task,
+            _waits: &WaitClock,
+        ) -> Result<ValidationReport, SystemError> {
+            let mut paths: Vec<String> = workspace
+                .changes()
+                .iter()
+                .map(|change| change.path.clone())
+                .collect();
+            paths.sort();
+            let outside = paths
+                .iter()
+                .find(|path| !task.can_write_path(Path::new(path.as_str())))
+                .cloned();
+            self.0.lock().unwrap().push(paths);
+            let result = match outside {
+                Some(path) => ValidationResult::failed(
+                    "Semantic",
+                    true,
+                    format!("out-of-scope write attempted: {path}"),
+                ),
+                None => ValidationResult::passed("Semantic", true),
+            };
+            Ok(ValidationReport {
+                results: vec![result],
+                validated_hashes: workspace.expected_hashes().clone(),
+            })
+        }
+    }
+
+    /// A step that waits for an earlier step of its split task read that
+    /// step's staged change: its reads hold, and it is validated with that
+    /// change, while only its own change is staged (I-051 S4b).
+    #[tokio::test]
+    async fn a_waiting_step_is_checked_against_the_changes_it_waits_for() {
+        let repo = Arc::new(InMemoryRepository::new());
+        repo.write_file(Path::new("src/defs.rs"), b"old defs")
+            .await
+            .unwrap();
+        repo.write_file(Path::new("src/user.rs"), b"user")
+            .await
+            .unwrap();
+        let staging = Arc::new(koteli_core::staging::StagingRegistry::default());
+        let definer = task();
+        staging.expect(definer.id);
+        assert!(staging.stage(
+            definer.id,
+            vec![FileChange {
+                path: "src/defs.rs".into(),
+                old_hash: Some(content_hash(b"old defs")),
+                new_content: b"new defs".to_vec(),
+                change_type: ChangeType::Modify,
+            }]
+        ));
+        let mut user = task();
+        user.context_refs[0].id = "src/user.rs".into();
+        user.dependencies = vec![definer.id];
+        staging.expect(user.id);
+        let validation = Arc::new(RecordingValidation::default());
+        let driver = TransactionalWorkflowDriver::new(repo.clone(), validation.clone())
+            .with_staging(staging.clone());
+        let proposed = koteli_core::workflow::Proposed {
+            changes: vec![FileChange {
+                path: "src/user.rs".into(),
+                old_hash: Some(content_hash(b"user")),
+                new_content: b"uses new defs".to_vec(),
+                change_type: ChangeType::Modify,
+            }],
+            reads: vec![koteli_core::repository::FileRead {
+                path: "src/defs.rs".into(),
+                hash: content_hash(b"new defs"),
+            }],
+            ..Default::default()
+        };
+
+        let result = driver
+            .complete_task(
+                &user,
+                AgentId::new(),
+                SnapshotId::new(),
+                proposed,
+                "reason".into(),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+
+        assert!(
+            matches!(result, WorkflowResult::Staged { .. }),
+            "{result:?}"
+        );
+        assert_eq!(
+            *validation.0.lock().unwrap(),
+            vec![vec!["src/defs.rs".to_owned(), "src/user.rs".to_owned()]]
+        );
+        let own = staging.take(user.id).expect("its change is staged");
+        assert_eq!(own.len(), 1, "only its own file");
+        assert_eq!(own[0].path, "src/user.rs");
+        assert_eq!(
+            repo.read_file(Path::new("src/defs.rs")).await.unwrap(),
+            b"old defs"
+        );
+    }
+
+    /// A step later steps wait for passes with a failed hard check, kept as
+    /// information; the split task's combined change is checked later.
+    #[tokio::test]
+    async fn a_waited_on_step_stages_with_its_hard_failure_deferred() {
+        for deferred in [true, false] {
+            let (repo, change) = staged_fixture().await;
+            let staging = Arc::new(koteli_core::staging::StagingRegistry::default());
+            let step = task();
+            staging.expect(step.id);
+            if deferred {
+                staging.defer(step.id);
+            }
+            let driver = TransactionalWorkflowDriver::new(repo, Arc::new(FailingValidation))
+                .with_staging(staging);
+
+            let result = driver
+                .complete_task(
+                    &step,
+                    AgentId::new(),
+                    SnapshotId::new(),
+                    vec![change].into(),
+                    "reason".into(),
+                    &WaitClock::default(),
+                )
+                .await
+                .unwrap();
+
+            match (deferred, result) {
+                (true, WorkflowResult::Staged { checks }) => {
+                    let type_check = checks
+                        .iter()
+                        .find(|check| check.check_name == "TypeCheck")
+                        .unwrap();
+                    assert_eq!(type_check.status, ValidationStatus::Skipped);
+                    assert_eq!(
+                        type_check.message.as_deref(),
+                        Some("deferred to the split task's combined check: type error")
+                    );
+                }
+                (false, WorkflowResult::ValidationFailed { .. }) => {}
+                (deferred, result) => panic!("deferred {deferred}: {result:?}"),
+            }
+        }
     }
 
     #[tokio::test]

@@ -2589,6 +2589,7 @@ mod tests {
                 from: "powerful".into(),
                 reason: "$0.25 left".into(),
             }),
+            after: Vec::new(),
         };
 
         assert_eq!(
