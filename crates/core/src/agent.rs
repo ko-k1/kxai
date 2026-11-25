@@ -212,6 +212,14 @@ pub trait BehaviorFactory: Send + Sync {
         self.create_behavior(task, agent_id).await
     }
 
+    /// `task`'s attempt filled its model's context window: move its next,
+    /// continued attempt to a model with a larger one, and say how
+    /// (`context window full on …; continued on …`); `None` when there is
+    /// none, so the task fails as before (I-053 S2).
+    async fn reroute_for_context(&self, _task: &Task) -> Option<String> {
+        None
+    }
+
     /// The files that name one of `paths` (repository-relative), each edge
     /// once: what a commit of `paths` may affect beyond the files it
     /// changed. By default none are known.

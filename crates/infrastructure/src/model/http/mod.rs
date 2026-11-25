@@ -425,6 +425,38 @@ mod tests {
         }
     }
 
+    /// A request too large for the model's window is its own error, which
+    /// the runtime can continue on a larger window (I-053 S2).
+    #[test]
+    fn a_context_length_error_is_a_context_overflow() {
+        for body in [
+            r#"{"error": {"code": "context_length_exceeded", "message": "maximum context length is 8192 tokens"}}"#,
+            r#"{"error": {"type": "context_length_exceeded"}}"#,
+        ] {
+            let classified =
+                classify_http_error("openai", StatusCode::BAD_REQUEST, &HeaderMap::new(), body);
+            assert!(
+                matches!(
+                    classified.error,
+                    koteli_shared::error::LLMError::ContextOverflow { .. }
+                ),
+                "{body}: {:?}",
+                classified.error
+            );
+            assert!(!classified.retryable);
+        }
+        let other = classify_http_error(
+            "openai",
+            StatusCode::BAD_REQUEST,
+            &HeaderMap::new(),
+            r#"{"error": {"code": "invalid_request_error"}}"#,
+        );
+        assert_eq!(
+            other.error.provider_kind(),
+            ProviderErrorKind::InvalidRequest
+        );
+    }
+
     #[test]
     fn classifies_retry_after_rate_limit() {
         let mut headers = HeaderMap::new();

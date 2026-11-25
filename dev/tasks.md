@@ -28,6 +28,11 @@ None.
 
 ### I-053 Finish the model router
 
+#### T-243: I-053 S2 — re-route on a full context window
+- **Status**: ✅ done | **Priority**: medium | **Area**: infrastructure (HTTP errors), agents (worker), core (runtime, agent trait), application (factory), protocol (route line), docs
+- **Desc**: agreed by the user 2026-11-25. A provider's `context_length_exceeded` maps to `LLMError::ContextOverflow`, which the worker keeps typed; on it, with a checkpoint, the runtime asks `BehaviorFactory::reroute_for_context` and queues the task again at once, continuing, once per task; the factory picks the declared profile with the next larger `context-window` and routes the continued attempt there (`plan.routed`). The route line now reads `routed from` (it can go up as well as down).
+- **Acceptance passed** (2026-11-25): live with a scratch `kotelid` and a stub that answered the worker's second call on `stub-small` with HTTP 400 `context_length_exceeded`: the log showed `moving the attempt to a larger context window … from=build to=big window=8000 larger=200000`, `task model routed … profile="big" … model=stub-big`, `code worker resumes an interrupted attempt … turns=1 files=1`; `task status` showed `Routed | big, routed from build: context window full on stub-small (8000 tokens); continued on big (200000 tokens)` (before the wording fix: `down from`), attempt 1 `retried` on `stub-small`, attempt 2 `committed` on `stub-big`, `VERIFIED`. Unit tests, each seen failing first: the HTTP mapping (code and type; another invalid request unchanged), the runtime continuing once (and failing without a larger window or on a second overflow), the next larger window. UNVERIFIED: a real provider's error body.
+
 #### T-242: I-053 S1 — design the router's missing parts
 - **Status**: ✅ done | **Priority**: medium | **Area**: model router (design)
 - **Desc**: [finishing the router (design)](../docs/operations/model-router.md#finishing-the-router-design): evidence (three routing inputs; no capabilities; a full window ends the attempt; attempts are measured and resumable; complexity sees Rust only), options and recommendations per gap.

@@ -16,6 +16,11 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **A full context window moves the attempt to a larger one**: a delegated attempt that fills its
+  model's context window (koteli's own guard, or a provider's `context_length_exceeded`)
+  continues from its last checkpoint on the declared profile with the next larger
+  `context-window`, once per task, instead of failing; `task status` shows the move under
+  `Routed` (I-053 S2).
 - **Domain Leads for large tasks**: a delegated task whose plan has at least four steps across two
   or more crates (or top-level directories) runs one Domain Lead per area, a coordinator that
   plans and runs that area's steps, keeping the order between areas; everything still lands in
@@ -1281,6 +1286,9 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **Route lines read `routed from`**: `task status` and the TUI and GUI task details show a routed
+  attempt as `<profile>, routed from <profile>: <reason>`, since a route may now go up (a larger
+  context window) as well as down (a spend budget) (I-053 S2).
 - **GUI rows and tasks read at a glance**: a waiting conversation now says `awaiting you`
   beside its dot, other rows show when the daemon last changed them, the background tasks table
   keeps the description readable and shows times as `11-24 07:59 UTC` instead of a raw timestamp,

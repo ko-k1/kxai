@@ -491,7 +491,7 @@ mod tests {
         );
         assert!(
             row("Routed").contains(
-                "fast, down from powerful: $0.2500 left of $0.2500: 25000 tokens on \
+                "fast, routed from powerful: $0.2500 left of $0.2500: 25000 tokens on \
                  powerful-model, 625000 tokens on fast-model"
             ),
             "{status}"

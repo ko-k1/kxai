@@ -221,6 +221,9 @@ pub struct ApplicationBehaviorFactory {
     asker: Option<Arc<dyn HumanAsker>>,
     /// Questions each task asked, across its attempts.
     questions_asked: Arc<Mutex<HashMap<TaskId, Arc<AtomicU32>>>>,
+    /// The larger-window profile each task's continued attempt runs on,
+    /// after an attempt filled its context window (I-053 S2).
+    context_routes: Arc<std::sync::Mutex<HashMap<TaskId, StoredRoute>>>,
 }
 
 impl ApplicationBehaviorFactory {
@@ -297,6 +300,7 @@ impl ApplicationBehaviorFactory {
             events: None,
             disputes: Arc::new(DisputeLedger::new(PLAN_LOG_CAPACITY)),
             staging: None,
+            context_routes: Arc::default(),
             instructions_root: None,
             asker: None,
             questions_asked: Arc::default(),
@@ -922,6 +926,9 @@ impl ApplicationBehaviorFactory {
         let routed = self
             .charge_spend_budget(task, &gateway, &mut charged, may_route)
             .await?;
+        // WHY over the cost route: the attempt cannot fit the routed model's
+        // window at all, whatever it would cost (I-053 S2).
+        let routed = self.context_route(task.id).or(routed);
         self.plans.route(task.id, routed.clone());
         let task = &charged;
         // WHY the factory: it is the system policy's composition root, so
@@ -1857,6 +1864,64 @@ impl BehaviorFactory for ApplicationBehaviorFactory {
             None => Vec::new(),
         }
     }
+
+    async fn reroute_for_context(&self, task: &Task) -> Option<String> {
+        let current_route = self.context_route(task.id);
+        let current = self
+            .resolve_attempt_backend(task, current_route.as_ref())
+            .await
+            .ok()?;
+        let window = current.context_window?;
+        let from = current_route
+            .map(|route| route.profile)
+            .or_else(|| self.model_profile(task).map(str::to_owned))
+            .or_else(|| task.agent_profile.clone())
+            .unwrap_or_else(|| "default".to_owned());
+        let (name, larger) = larger_window(self.profiles(), window)?;
+        let reason = format!(
+            "context window full on {} ({window} tokens); continued on {name} ({larger} tokens)",
+            current.model
+        );
+        info!(task = %task.id, from = %from, to = %name, window, larger, "moving the attempt to a larger context window");
+        self.context_routes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                task.id,
+                StoredRoute {
+                    profile: name,
+                    from,
+                    reason: reason.clone(),
+                },
+            );
+        Some(reason)
+    }
+}
+
+impl ApplicationBehaviorFactory {
+    /// The larger-window route a task's continued attempt runs on, if any.
+    fn context_route(&self, task: TaskId) -> Option<StoredRoute> {
+        self.context_routes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&task)
+            .cloned()
+    }
+}
+
+/// The declared profile with the smallest context window above `window`
+/// (by name among equals), and that window (I-053 S2).
+fn larger_window(profiles: &HashMap<String, AgentProfile>, window: u64) -> Option<(String, u64)> {
+    profiles
+        .iter()
+        .filter_map(|(name, profile)| {
+            profile
+                .context_window
+                .filter(|larger| *larger > window)
+                .map(|larger| (larger, name.clone()))
+        })
+        .min()
+        .map(|(larger, name)| (name, larger))
 }
 
 /// Distinct unordered target pairs among `edges`; an edge from a target to
@@ -2207,6 +2272,28 @@ mod tests {
         ];
 
         assert_eq!(coupled_pairs(&edges), 2);
+    }
+
+    #[test]
+    fn the_next_larger_context_window_is_the_smallest_above() {
+        let profile = |window: Option<u64>| openai_profile("p", "", window);
+        let profiles: HashMap<String, AgentProfile> = [
+            ("small".to_owned(), profile(Some(8_000))),
+            ("big".to_owned(), profile(Some(200_000))),
+            ("mid".to_owned(), profile(Some(32_000))),
+            ("unknown".to_owned(), profile(None)),
+        ]
+        .into();
+
+        assert_eq!(
+            larger_window(&profiles, 8_000),
+            Some(("mid".to_owned(), 32_000))
+        );
+        assert_eq!(
+            larger_window(&profiles, 32_000),
+            Some(("big".to_owned(), 200_000))
+        );
+        assert_eq!(larger_window(&profiles, 200_000), None);
     }
 
     #[test]

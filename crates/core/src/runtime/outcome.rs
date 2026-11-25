@@ -690,6 +690,44 @@ impl Runtime {
         matches!(store.load(task_id).await, Ok(Some(_)))
     }
 
+    /// Whether `task_id` left a checkpoint its next attempt can continue.
+    async fn has_checkpoint(&self, task_id: TaskId) -> bool {
+        match &self.checkpoint_store {
+            Some(store) => matches!(store.load(task_id).await, Ok(Some(_))),
+            None => false,
+        }
+    }
+
+    /// Queue `task_id` again at once, its next attempt continuing from its
+    /// checkpoint on the model the factory chose (`note` says which), once
+    /// per task (I-053 S2).
+    async fn continue_elsewhere(
+        &mut self,
+        task_id: TaskId,
+        note: String,
+    ) -> Result<(), SystemError> {
+        self.context_rerouted.insert(task_id);
+        self.end_attempt(task_id, AttemptOutcome::Retried).await;
+        let agents = self.remove_agents_for_task(task_id).await;
+        self.cancel_children_of(&agents).await;
+        self.continuing.insert(task_id);
+        let queued = {
+            let mut tasks = self.tasks.write().await;
+            let task = tasks.get_mut(&task_id).ok_or_else(|| {
+                SystemError::Internal(format!("task {task_id} missing while re-routing"))
+            })?;
+            TaskStateMachine::transition(task, TaskState::Retry).map_err(SystemError::Task)?;
+            TaskStateMachine::transition(task, TaskState::Queued).map_err(SystemError::Task)?;
+            task.clone()
+        };
+        warn!(task = %task_id, %note, "the attempt's context window filled; continuing it on a larger one");
+        let mut scheduler = self.scheduler.write().await;
+        scheduler.retry_task(task_id);
+        scheduler
+            .queue_registered(queued)
+            .map_err(scheduler_system_error)
+    }
+
     /// Suspend `task_id` until its next try: the attempt ends as failed on
     /// the provider (as older daemons record it), the task waits off the
     /// scheduler and off its time budget, and a timer wakes it.
@@ -795,6 +833,22 @@ impl Runtime {
         // WHY here: any other ending, or an outage past the limit, ends the
         // suspension's bookkeeping with the attempt.
         self.suspensions.remove(&task_id);
+        if matches!(
+            &failure,
+            SystemError::LLM(koteli_shared::error::LLMError::ContextOverflow { .. })
+        ) && !self.stopping
+            && !self.context_rerouted.contains(&task_id)
+            && self.has_checkpoint(task_id).await
+        {
+            let task = self.tasks.read().await.get(&task_id).cloned();
+            let note = match task {
+                Some(task) => self.behavior_factory.reroute_for_context(&task).await,
+                None => None,
+            };
+            if let Some(note) = note {
+                return self.continue_elsewhere(task_id, note).await;
+            }
+        }
 
         let should_retry = matches!(
             &failure,

@@ -43,6 +43,7 @@ impl Runtime {
             committing_tasks: HashSet::new(),
             continuing: HashSet::new(),
             suspensions: HashMap::new(),
+            context_rerouted: HashSet::new(),
             suspension_limits: SuspensionLimits::default(),
             suspension_timers: JoinSet::new(),
             agent_tasks: JoinSet::new(),

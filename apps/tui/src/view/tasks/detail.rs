@@ -402,7 +402,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("Routed: fast, down from powerful: $0.25 left"),
+            text.contains("Routed: fast, routed from powerful: $0.25 left"),
             "{text}"
         );
     }

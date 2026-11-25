@@ -447,6 +447,8 @@ pub struct Runtime {
     continuing: HashSet<TaskId>,
     /// Tasks suspended for an unavailable provider (ADR-0017 Decision 4).
     suspensions: HashMap<TaskId, Suspension>,
+    /// Tasks already moved to a larger context window once (I-053 S2).
+    context_rerouted: HashSet<TaskId>,
     /// How often a suspended task tries again, and for how long.
     suspension_limits: SuspensionLimits,
     /// The timers that wake suspended tasks; aborted at shutdown.
@@ -3189,6 +3191,109 @@ mod tests {
             } else {
                 assert_eq!(attempts, 1, "nothing to continue, so no suspension");
             }
+        }
+    }
+
+    /// Fails its first `overflows` attempts with a full context window, then
+    /// completes; offers a larger window when `larger`.
+    struct OverflowFactory {
+        overflows: usize,
+        larger: bool,
+        attempts: StdMutex<Vec<&'static str>>,
+    }
+
+    impl OverflowFactory {
+        fn attempt(
+            &self,
+            how: &'static str,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Box<dyn AgentBehavior> {
+            let mut attempts = self.attempts.lock().unwrap();
+            attempts.push(how);
+            if attempts.len() <= self.overflows {
+                struct Full;
+                #[async_trait]
+                impl AgentBehavior for Full {
+                    async fn execute(
+                        &self,
+                        _mailbox: &mut Mailbox,
+                        _bus: &EventBus,
+                    ) -> Result<AgentOutput, SystemError> {
+                        Err(SystemError::LLM(
+                            koteli_shared::error::LLMError::ContextOverflow {
+                                tokens: 9_000,
+                                limit: 8_000,
+                            },
+                        ))
+                    }
+                }
+                return Box::new(Full);
+            }
+            Box::new(ImmediateBehavior {
+                task_id: task.id,
+                agent_id,
+                reasoning: "done".into(),
+            })
+        }
+    }
+
+    #[async_trait]
+    impl BehaviorFactory for OverflowFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            Ok(self.attempt("create", task, agent_id))
+        }
+        async fn continue_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            Ok(self.attempt("continue", task, agent_id))
+        }
+        async fn reroute_for_context(&self, _task: &Task) -> Option<String> {
+            self.larger
+                .then(|| "continued on big (200000 tokens)".to_owned())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_full_context_window_continues_once_on_a_larger_one() {
+        for (overflows, larger, ends, attempts) in [
+            (1, true, TaskState::Merged, vec!["create", "continue"]),
+            (1, false, TaskState::Failed, vec!["create"]),
+            (2, true, TaskState::Failed, vec!["create", "continue"]),
+        ] {
+            let checkpoints = Arc::new(PresentCheckpoints::default());
+            let factory = Arc::new(OverflowFactory {
+                overflows,
+                larger,
+                attempts: StdMutex::new(Vec::new()),
+            });
+            let mut runtime = Runtime::new(
+                Arc::new(EventBus::new()),
+                Arc::new(RwLock::new(Scheduler::new(2))),
+                Arc::new(ScriptedWorkflow::committed()),
+                factory.clone(),
+            )
+            .with_checkpoint_store(checkpoints.clone());
+            let api = runtime.handle();
+            let handle = tokio::spawn(async move { runtime.run().await });
+            let task = task();
+            checkpoints.0.lock().unwrap().insert(task.id);
+
+            api.submit_task(task.clone()).await.unwrap();
+            wait_for_state(&api, task.id, ends).await;
+            stop_runtime(&api, handle).await;
+
+            assert_eq!(
+                factory.attempts.lock().unwrap().clone(),
+                attempts,
+                "overflows {overflows}, larger {larger}"
+            );
         }
     }
 
