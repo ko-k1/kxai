@@ -928,7 +928,15 @@ impl ApplicationBehaviorFactory {
             .await?;
         // WHY over the cost route: the attempt cannot fit the routed model's
         // window at all, whatever it would cost (I-053 S2).
-        let routed = self.context_route(task.id).or(routed);
+        let routed = match self.context_route(task.id) {
+            Some(route) => Some(route),
+            // WHY over the cost route: a model that cannot do what the task
+            // needs is no saving (I-053 S3).
+            None => self
+                .capability_route(task, routed.as_ref())
+                .await
+                .or(routed),
+        };
         self.plans.route(task.id, routed.clone());
         let task = &charged;
         // WHY the factory: it is the system policy's composition root, so
@@ -1899,6 +1907,102 @@ impl BehaviorFactory for ApplicationBehaviorFactory {
 }
 
 impl ApplicationBehaviorFactory {
+    /// The capabilities `task` needs, from its files: `vision` for an image,
+    /// a target's language when some profile declares that language, and
+    /// `long-context` when its targets' estimated tokens exceed half of
+    /// `window` (I-053 S3).
+    async fn task_needs(&self, task: &Task, window: Option<u64>) -> BTreeSet<String> {
+        use koteli_core::agent::{
+            CAPABILITY_LONG_CONTEXT, CAPABILITY_VISION, is_image, language_of,
+        };
+        let declared: BTreeSet<&str> = self
+            .profiles()
+            .values()
+            .flat_map(|profile| profile.capabilities.iter().map(String::as_str))
+            .collect();
+        let mut needs = BTreeSet::new();
+        let files: Vec<String> = task
+            .context_refs
+            .iter()
+            .filter(|reference| matches!(reference.kind, koteli_shared::task::ContextKind::File))
+            .map(|reference| reference.id.replace('\\', "/"))
+            .collect();
+        if files.iter().any(|path| is_image(path)) {
+            needs.insert(CAPABILITY_VISION.to_owned());
+        }
+        let mut bytes: u64 = 0;
+        for target in task.writable_paths() {
+            let target = target.to_string_lossy().replace('\\', "/");
+            if let Some(language) =
+                language_of(&target).filter(|language| declared.contains(language))
+            {
+                needs.insert(language.to_owned());
+            }
+            if let Ok(content) = self.repository.read_file(Path::new(&target)).await {
+                bytes = bytes.saturating_add(content.len() as u64);
+            }
+        }
+        // WHY a quarter: about four bytes of source make one token.
+        if window.is_some_and(|window| bytes / 4 > window / 2) {
+            needs.insert(CAPABILITY_LONG_CONTEXT.to_owned());
+        }
+        needs
+    }
+
+    /// The route to a profile that has every capability `task` needs, when
+    /// the profile `current` (else its usual one) lacks one: the cheapest
+    /// such declared profile by dearest token price, unpriced ones last by
+    /// name; `None` when nothing is needed, the profile has it all, or no
+    /// profile does (I-053 S3).
+    async fn capability_route(
+        &self,
+        task: &Task,
+        current: Option<&StoredRoute>,
+    ) -> Option<StoredRoute> {
+        let resolved = self.resolve_attempt_backend(task, current).await.ok()?;
+        let needs = self.task_needs(task, resolved.context_window).await;
+        if needs.is_empty() {
+            return None;
+        }
+        let from = current
+            .map(|route| route.profile.clone())
+            .or_else(|| self.model_profile(task).map(str::to_owned))
+            .or_else(|| task.agent_profile.clone())
+            .unwrap_or_else(|| "default".to_owned());
+        let has_all =
+            |profile: &AgentProfile| needs.iter().all(|need| profile.capabilities.contains(need));
+        if self.profiles().get(&from).is_some_and(has_all) {
+            return None;
+        }
+        let listed = needs.iter().cloned().collect::<Vec<_>>().join(", ");
+        let Some((name, profile)) = self
+            .profiles()
+            .iter()
+            .filter(|(_, profile)| has_all(profile))
+            .min_by(|(left_name, left), (right_name, right)| {
+                let price = |profile: &AgentProfile| {
+                    self.prices
+                        .models
+                        .get(&profile.model)
+                        .map_or(f64::INFINITY, dearest)
+                };
+                price(left)
+                    .total_cmp(&price(right))
+                    .then_with(|| left_name.cmp(right_name))
+            })
+        else {
+            warn!(task = %task.id, needs = %listed, "no declared profile has every capability the task needs; routing as before");
+            return None;
+        };
+        let reason = format!("needs {listed}; {name} ({}) has it", profile.model);
+        info!(task = %task.id, from = %from, to = %name, needs = %listed, "routing the attempt to a profile with the capabilities it needs");
+        Some(StoredRoute {
+            profile: name.clone(),
+            from,
+            reason,
+        })
+    }
+
     /// The larger-window route a task's continued attempt runs on, if any.
     fn context_route(&self, task: TaskId) -> Option<StoredRoute> {
         self.context_routes
@@ -4365,6 +4469,7 @@ fn helper() {}
             escalate: None,
             budget_usd: None,
             reasoning: Vec::new(),
+            capabilities: Vec::new(),
         }
     }
 
@@ -4373,6 +4478,75 @@ fn helper() {}
         task.agent_profile = Some(profile.into());
         task.brief.risk = koteli_core::task_risk::assess(&task);
         task
+    }
+
+    /// A task needing what its usual profile lacks is routed to one that
+    /// has it; a task needing nothing, or whose profile has it, is not
+    /// (I-053 S3).
+    #[tokio::test]
+    async fn a_task_is_routed_to_a_profile_with_the_capabilities_it_needs() {
+        let repository = Arc::new(InMemoryRepository::new());
+        repository
+            .write_file(Path::new("tools/fmt.py"), b"print(1)\n")
+            .await
+            .unwrap();
+        repository
+            .write_file(Path::new("src/lib.rs"), b"fn a() {}\n")
+            .await
+            .unwrap();
+        repository
+            .write_file(Path::new("big/huge.rs"), &vec![b'x'; 80_000])
+            .await
+            .unwrap();
+        let with = |name: &str, capabilities: &[&str], window: Option<u64>| {
+            let mut profile = openai_profile(name, "", window);
+            profile.capabilities = capabilities.iter().map(|name| (*name).to_owned()).collect();
+            (name.to_owned(), profile)
+        };
+        let factory = factory(
+            repository,
+            HashMap::from([
+                with("build", &[], Some(32_000)),
+                with("snake", &["python"], Some(32_000)),
+                with("wide", &["long-context"], Some(400_000)),
+            ]),
+        );
+        let task_for = |paths: &[&str]| {
+            let mut task = task(paths);
+            task.agent_profile = Some("build".into());
+            task
+        };
+
+        let python = factory
+            .capability_route(&task_for(&["tools/fmt.py"]), None)
+            .await
+            .unwrap();
+        assert_eq!(python.profile, "snake");
+        assert_eq!(python.from, "build");
+        assert_eq!(python.reason, "needs python; snake (snake-model) has it");
+
+        let huge = factory
+            .capability_route(&task_for(&["big/huge.rs"]), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            huge.profile, "wide",
+            "80 KB is about 20000 tokens, over half of 32000"
+        );
+
+        assert!(
+            factory
+                .capability_route(&task_for(&["src/lib.rs"]), None)
+                .await
+                .is_none(),
+            "rust is declared by no profile, so it is no need"
+        );
+        let mut on_snake = task_for(&["tools/fmt.py"]);
+        on_snake.agent_profile = Some("snake".into());
+        assert!(
+            factory.capability_route(&on_snake, None).await.is_none(),
+            "it has it already"
+        );
     }
 
     #[tokio::test]

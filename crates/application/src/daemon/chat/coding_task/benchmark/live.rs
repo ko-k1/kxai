@@ -862,6 +862,7 @@ mod tests {
             escalate: None,
             budget_usd: None,
             reasoning: Vec::new(),
+            capabilities: Vec::new(),
         }
     }
 

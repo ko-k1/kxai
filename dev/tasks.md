@@ -28,6 +28,11 @@ None.
 
 ### I-053 Finish the model router
 
+#### T-244: I-053 S3 — the Specialized tier (capabilities)
+- **Status**: ✅ done | **Priority**: medium | **Area**: core (profile, vocabulary), infrastructure (agents.toml), application (factory routing), docs
+- **Desc**: agreed by the user 2026-11-25. `AgentProfile.capabilities` from `agents.toml` (`vision`, `long-context`, language names; unknown ones ignored with a warning); `task_needs` reads images, declared languages, and target size against half the routed window; `capability_route` moves an attempt whose routed profile lacks a need to the cheapest declared profile with them all (over a cost route, under a context-window move), recorded in `plan.routed`.
+- **Acceptance passed** (2026-11-25): live with a scratch `kotelid`, a stub profile `snake` (`capabilities = ["python"]`, model `stub-python`) beside `build`: a delegated `tools/fmt.py` logged `routing the attempt to a profile with the capabilities it needs … from=build to=snake needs=python`; `task status` showed `Routed | snake, routed from build: needs python; snake (stub-python) has it`; the stub logged `worker writes ['tools/fmt.py'] on stub-python`; `VERIFIED`, merged. Unit tests, each seen failing first: the routing (python, long-context, an undeclared language, a profile that has it), the loader (normalized, deduplicated, unknown ignored), the vocabulary. One application test failed once right after a sabotage restore and passed in three clean runs (unexplained, noted). UNVERIFIED: `vision` live (no image target in the check).
+
 #### T-243: I-053 S2 — re-route on a full context window
 - **Status**: ✅ done | **Priority**: medium | **Area**: infrastructure (HTTP errors), agents (worker), core (runtime, agent trait), application (factory), protocol (route line), docs
 - **Desc**: agreed by the user 2026-11-25. A provider's `context_length_exceeded` maps to `LLMError::ContextOverflow`, which the worker keeps typed; on it, with a checkpoint, the runtime asks `BehaviorFactory::reroute_for_context` and queues the task again at once, continuing, once per task; the factory picks the declared profile with the next larger `context-window` and routes the continued attempt there (`plan.routed`). The route line now reads `routed from` (it can go up as well as down).

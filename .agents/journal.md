@@ -563,3 +563,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-25 | task | chore: propose I-053 router completion | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-25 | task | I-053 S1: router completion design accepted (R1 C1 S1 N1) | used: rules/docs, update-docs | helped: - | misled: - | changed: -
 - 2026-11-25 | task | I-053 S2: re-route on full context window (HTTP mapping, typed worker error, runtime continue, factory larger window); route line 'routed from'; live check | used: live-check-delegation, plan-change, update-docs, verify-change | helped: - | misled: - | changed: -
+- 2026-11-25 | task | I-053 S3: Specialized tier via profile capabilities (vision, long-context, languages); live python routing | used: live-check-delegation, plan-change, update-docs, verify-change | helped: - | misled: - | changed: -

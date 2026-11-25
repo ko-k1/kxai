@@ -34,6 +34,8 @@ struct RawAgentEntry {
     /// Thinking levels the model accepts, as names; checked by
     /// [`known_reasoning`].
     reasoning: Option<Vec<String>>,
+    /// What the model can do, as names; checked by [`known_capabilities`].
+    capabilities: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -259,6 +261,10 @@ fn load_agent_profiles_in(koteli_dir: &Path) -> HashMap<String, AgentProfile> {
                     .budget_usd
                     .filter(|budget| known_budget(name, *budget)),
                 reasoning: known_reasoning(name, entry.reasoning.as_deref().unwrap_or_default()),
+                capabilities: known_capabilities(
+                    name,
+                    entry.capabilities.as_deref().unwrap_or_default(),
+                ),
             },
         );
     }
@@ -280,6 +286,27 @@ fn load_agent_profiles_in(koteli_dir: &Path) -> HashMap<String, AgentProfile> {
 ///
 /// WHY drop rather than reject the roster: as for `fallback`, one mistyped
 /// level must not take every agent's configuration down with it.
+/// The capabilities of `names` koteli knows; an unknown one is ignored with
+/// a warning, so a typo routes nothing (I-053 S3).
+fn known_capabilities(name: &str, names: &[String]) -> Vec<String> {
+    let mut known = Vec::new();
+    for capability in names {
+        let normalized = capability.trim().to_ascii_lowercase();
+        if koteli_core::agent::is_capability(&normalized) {
+            known.push(normalized);
+        } else {
+            tracing::warn!(
+                profile = name,
+                capability = capability.as_str(),
+                "agent profile capability ignored: use vision, long-context, or a language name"
+            );
+        }
+    }
+    known.sort();
+    known.dedup();
+    known
+}
+
 fn known_reasoning(name: &str, levels: &[String]) -> Vec<ReasoningEffort> {
     let mut known = Vec::new();
     for level in levels {
@@ -772,6 +799,21 @@ fallback = ["backup", "missing", "build", "backup", "spare"]
         let profiles = load_agent_profiles_in(&root.path().join(".koteli"));
         assert_eq!(profiles["build"].fallback, ["backup", "spare"]);
         assert!(profiles["backup"].fallback.is_empty());
+    }
+
+    #[test]
+    fn a_profile_declares_the_capabilities_koteli_knows() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join(".koteli")).unwrap();
+        std::fs::write(
+            root.path().join(".koteli/agents.toml"),
+            "[agent.build]\ncapabilities = [\"Python\", \"vision\", \"telepathy\", \"python\"]\n",
+        )
+        .unwrap();
+
+        let profiles = load_agent_profiles_in(&root.path().join(".koteli"));
+
+        assert_eq!(profiles["build"].capabilities, ["python", "vision"]);
     }
 
     #[test]
