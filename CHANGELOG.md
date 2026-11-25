@@ -16,6 +16,9 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **Non-Rust dependents in the complexity score**: files that import a delegated task's Python,
+  JavaScript/TypeScript, Go, C/C++, Java/Kotlin, or Ruby target now count as its dependents in
+  the task's complexity score, as a Rust target's do (I-053 S5).
 - **Spend drives escalation**: with a `budget-usd` and prices, a retry after an attempt that cost
   at least half of what the budget had left moves one more link up the profile's `escalate`
   chain, and a retry the rest of the budget cannot pay for is refused before any model call as

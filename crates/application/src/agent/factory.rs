@@ -190,6 +190,15 @@ fn unpriced_note(tokens: u64) -> String {
 /// The largest target the reference scan reads; a bigger one is skipped.
 const REFERENCE_SCAN_MAX_BYTES: usize = 256 * 1024;
 
+/// The most files the non-Rust dependents scan reads (I-053 S5).
+const NON_RUST_SCAN_MAX_FILES: usize = 2_000;
+
+/// The non-Rust languages whose imports the reference scanner reads.
+const NON_RUST_EXTENSIONS: &[&str] = &[
+    "py", "js", "jsx", "mjs", "ts", "tsx", "go", "c", "h", "cc", "cpp", "hpp", "java", "kt", "kts",
+    "rb",
+];
+
 /// Application-owned composition of profiles, providers, repositories, and
 /// agent-owned behavior factories.
 pub struct ApplicationBehaviorFactory {
@@ -1155,7 +1164,7 @@ impl ApplicationBehaviorFactory {
             .iter()
             .map(|path| path.to_string_lossy().replace('\\', "/"))
             .collect();
-        let (dependents, public_api, untested) = match &self.code_graph {
+        let (rust_dependents, public_api, untested) = match &self.code_graph {
             Some(graph) => (
                 graph
                     .file_dependents(&targets)
@@ -1163,13 +1172,16 @@ impl ApplicationBehaviorFactory {
                     .into_iter()
                     .map(|edge| edge.path)
                     .filter(|path| !targets.contains(path))
-                    .collect::<BTreeSet<_>>()
-                    .len(),
+                    .collect::<BTreeSet<_>>(),
                 graph.other_package_dependents(&targets).await,
                 graph.untested_targets(&targets).await,
             ),
-            None => (0, 0, 0),
+            None => (BTreeSet::new(), 0, 0),
         };
+        // WHY a scan of their own: the code graph indexes Rust; other
+        // languages' imports are read by the reference scanner (I-053 S5).
+        let other_dependents = self.non_rust_dependents(&targets).await;
+        let dependents = rust_dependents.union(&other_dependents).count();
         // WHY from the plan log: a retry is scored by what its rejected
         // attempt changed; a first attempt has nothing there.
         let retry = self.plans.retry_measure(task.id);
@@ -1925,6 +1937,63 @@ impl BehaviorFactory for ApplicationBehaviorFactory {
 }
 
 impl ApplicationBehaviorFactory {
+    /// The project's files that import one of `targets` that is not Rust,
+    /// found by the reference scanner over the files of those targets'
+    /// languages: at most [`NON_RUST_SCAN_MAX_FILES`] files, each at most
+    /// [`REFERENCE_SCAN_MAX_BYTES`] (I-053 S5).
+    async fn non_rust_dependents(&self, targets: &[String]) -> BTreeSet<String> {
+        let scanned: Vec<&String> = targets
+            .iter()
+            .filter(|target| !target.ends_with(".rs") && !target.ends_with('/'))
+            .filter(|target| {
+                NON_RUST_EXTENSIONS
+                    .iter()
+                    .any(|extension| target.ends_with(&format!(".{extension}")))
+            })
+            .collect();
+        if scanned.is_empty() {
+            return BTreeSet::new();
+        }
+        let extensions: BTreeSet<&str> = scanned
+            .iter()
+            .filter_map(|target| target.rsplit_once('.').map(|(_, extension)| extension))
+            .collect();
+        let mut files = Vec::new();
+        'globs: for extension in extensions {
+            let Ok(paths) = self.repository.glob(&format!("**/*.{extension}")).await else {
+                continue;
+            };
+            for path in paths {
+                if files.len() >= NON_RUST_SCAN_MAX_FILES {
+                    warn!(
+                        files = files.len(),
+                        "the non-Rust dependents scan stopped at its file limit"
+                    );
+                    break 'globs;
+                }
+                let name = path.to_string_lossy().replace('\\', "/");
+                if targets.contains(&name) {
+                    continue;
+                }
+                let Ok(bytes) = self.repository.read_file(&path).await else {
+                    continue;
+                };
+                if bytes.len() > REFERENCE_SCAN_MAX_BYTES {
+                    continue;
+                }
+                if let Ok(text) = String::from_utf8(bytes) {
+                    files.push((name, text));
+                }
+            }
+        }
+        let wanted: Vec<String> = scanned.into_iter().cloned().collect();
+        reference_coupling::references(&files, &wanted)
+            .into_iter()
+            .filter(|edge| wanted.contains(&edge.callee) && !targets.contains(&edge.caller))
+            .map(|edge| edge.caller)
+            .collect()
+    }
+
     /// How many extra links `task`'s retries moved up for what they spent.
     fn spend_escalations_of(&self, task: TaskId) -> usize {
         self.spend_escalations
@@ -4627,6 +4696,75 @@ fn helper() {}
     /// A task needing what its usual profile lacks is routed to one that
     /// has it; a task needing nothing, or whose profile has it, is not
     /// (I-053 S3).
+    /// Files that import a non-Rust target count as its dependents, as a
+    /// Rust target's do through the code graph (I-053 S5).
+    #[tokio::test]
+    async fn files_importing_a_non_rust_target_count_as_its_dependents() {
+        let repository = Arc::new(InMemoryRepository::new());
+        for (path, contents) in [
+            ("lib/shop/price.rb", "class Price; end\n"),
+            (
+                "lib/shop/cart.rb",
+                "require_relative 'price'\nclass Cart; end\n",
+            ),
+            (
+                "lib/shop/order.rb",
+                "require_relative 'price'\nclass Order; end\n",
+            ),
+            ("lib/report.rb", "class Report; end\n"),
+            ("app/util.py", "def helper(): pass\n"),
+            ("app/main.py", "from . import util\n"),
+        ] {
+            repository
+                .write_file(Path::new(path), contents.as_bytes())
+                .await
+                .unwrap();
+        }
+        let factory = factory(repository, HashMap::new());
+
+        let ruby = factory
+            .non_rust_dependents(&["lib/shop/price.rb".to_owned()])
+            .await;
+        assert_eq!(
+            ruby.into_iter().collect::<Vec<_>>(),
+            ["lib/shop/cart.rb", "lib/shop/order.rb"]
+        );
+        let with_a_dependent_target = factory
+            .non_rust_dependents(&[
+                "lib/shop/price.rb".to_owned(),
+                "lib/shop/cart.rb".to_owned(),
+            ])
+            .await;
+        assert_eq!(
+            with_a_dependent_target.into_iter().collect::<Vec<_>>(),
+            ["lib/shop/order.rb"],
+            "a target is never its own task's dependent"
+        );
+        assert!(
+            factory
+                .non_rust_dependents(&["src/lib.rs".to_owned()])
+                .await
+                .is_empty()
+        );
+
+        let plain = factory.complexity(&task(&["lib/report.rb"]), 0).await;
+        let depended = factory.complexity(&task(&["lib/shop/price.rb"]), 0).await;
+        assert!(
+            depended
+                .factors
+                .iter()
+                .any(|factor| factor.to_string().starts_with("dependents 2")),
+            "{:?}",
+            depended.factors
+        );
+        assert!(
+            !plain
+                .factors
+                .iter()
+                .any(|factor| factor.to_string().starts_with("dependents"))
+        );
+    }
+
     #[tokio::test]
     async fn a_task_is_routed_to_a_profile_with_the_capabilities_it_needs() {
         let repository = Arc::new(InMemoryRepository::new());

@@ -28,6 +28,11 @@ None.
 
 ### I-053 Finish the model router
 
+#### T-246: I-053 S5 — non-Rust dependents in the complexity score
+- **Status**: ✅ done | **Priority**: medium | **Area**: application (factory), docs
+- **Desc**: `non_rust_dependents` globs the project's files of the non-Rust targets' languages (at most 2,000, each at most 256 KB), runs the reference scanner (`reference_coupling::references`) for imports of those targets, and counts the importing files not among the targets as dependents, beside the code graph's Rust dependents.
+- **Acceptance passed** (2026-11-25): live with a scratch `kotelid` on a project where `lib/shop/cart.rb` and `lib/shop/order.rb` `require_relative 'price'`: delegating `lib/shop/price.rb` showed `Complexity | 0.10 fast: files 1 (+0.02), dependents 2 (+0.03), new work 1 (+0.05)`, `VERIFIED`, merged. Unit test, seen failing first: Ruby importers counted, a target never its own task's dependent, Rust targets skipped, the factor in the score. UNVERIFIED: the scan's time on a large repository (bounded by the file limit).
+
 #### T-245: I-053 S4 — spend-driven escalation
 - **Status**: ✅ done | **Priority**: medium | **Area**: application (factory), docs
 - **Desc**: before a retry (`retry_feedback` set), `escalate_for_spend` reads the rejected attempt's usage and the least left under the task's budgets; when its cost is at least half of what was left before it, the escalation chain walks one more link (`spend_escalations`), and when the attempt's own tokens priced at the next model exceed what is left, the attempt is refused (`CannotAffordRetry`, a `BudgetRefusal`).
