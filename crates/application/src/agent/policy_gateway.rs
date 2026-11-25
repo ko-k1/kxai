@@ -33,9 +33,12 @@ quotes it. Reply with one JSON object and nothing else: \
 {\"groups\": [[\"<path>\", ...], ...], \"uncertainty\": \"low\" | \"medium\" | \"high\", \
 \"rationale\": \"<one sentence>\", \
 \"recommended_mode\": \"single\" | \"small-multi-agent\" | \"full-orchestrated\", \
-\"missing_information\": [\"<what you would need to be sure>\", ...]}. \
+\"missing_information\": [\"<what you would need to be sure>\", ...], \
+\"before\": [[\"<path changed first>\", \"<path changed after it>\"], ...]}. \
 List only the task's target paths, each in at most one group of two or more; leave a \
-file that can change on its own out of every group. Say \"high\" when you cannot tell.";
+file that can change on its own out of every group. Use \"before\" only when one file's \
+change must exist before another can be made, for example a definition before its first \
+use; leave it empty otherwise. Say \"high\" when you cannot tell.";
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum GatewayError {
@@ -140,6 +143,9 @@ struct WireAnswer {
     recommended_mode: Option<String>,
     #[serde(default)]
     missing_information: Vec<String>,
+    /// Optional: pairs of paths, the first changed before the second.
+    #[serde(default)]
+    before: Vec<[String; 2]>,
 }
 
 fn parse(content: &str) -> Result<GatewayAnswer, GatewayError> {
@@ -177,6 +183,11 @@ fn parse(content: &str) -> Result<GatewayAnswer, GatewayError> {
         rationale: wire.rationale,
         recommended_mode,
         missing_information: wire.missing_information,
+        before: wire
+            .before
+            .into_iter()
+            .map(|[first, second]| (first, second))
+            .collect(),
     })
 }
 
@@ -312,6 +323,7 @@ pub(super) mod tests {
                 rationale: "b quotes a".into(),
                 recommended_mode: Some(ExecutionMode::Single),
                 missing_information: Vec::new(),
+                before: Vec::new(),
             }
         );
     }
@@ -370,6 +382,26 @@ pub(super) mod tests {
             assert_eq!(asked.result.is_ok(), parsed, "{answer}");
             assert_eq!(asked.tokens, 1_234, "{answer}");
         }
+    }
+
+    #[test]
+    fn a_planner_answer_may_order_files_and_a_bad_pair_is_refused() {
+        let answer = parse(
+            "{\"groups\": [], \"uncertainty\": \"low\", \"before\": [[\"src/defs.md\", \"src/use.md\"]]}",
+        )
+        .unwrap();
+        assert_eq!(
+            answer.before,
+            vec![("src/defs.md".to_owned(), "src/use.md".to_owned())]
+        );
+        let without = parse("{\"groups\": [], \"uncertainty\": \"low\"}").unwrap();
+        assert!(without.before.is_empty(), "optional");
+        assert!(matches!(
+            parse(
+                "{\"groups\": [], \"uncertainty\": \"low\", \"before\": [[\"a\", \"b\", \"c\"]]}"
+            ),
+            Err(GatewayError::Malformed(_))
+        ));
     }
 
     #[tokio::test]

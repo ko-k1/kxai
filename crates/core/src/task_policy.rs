@@ -98,6 +98,8 @@ pub enum PolicyReason {
     /// Coupled targets run as this many ordered steps: what they call
     /// changes first, and their callers wait for it (I-051 S4b).
     OrderedSteps(usize),
+    /// The Planner's answer ordered the steps (I-052 S3).
+    PlannerOrdered,
     /// A Tester writes tests for the change after every other step
     /// (I-052 S2).
     TesterStep,
@@ -115,6 +117,7 @@ impl fmt::Display for PolicyReason {
             Self::GatewayGrouped => f.write_str("the LLM gateway grouped the targets"),
             Self::IntegrationRetry => f.write_str("a retry after its change failed validation"),
             Self::OrderedSteps(count) => write!(f, "{count} ordered steps"),
+            Self::PlannerOrdered => f.write_str("the planner ordered the steps"),
             Self::TesterStep => f.write_str("a tester step"),
         }
     }
@@ -176,6 +179,10 @@ pub struct GatewayAnswer {
     /// The mode the model would pick; recorded, never applied.
     pub recommended_mode: Option<ExecutionMode>,
     pub missing_information: Vec<String>,
+    /// Pairs `(a, b)`: the step holding target `a` changes before the step
+    /// holding `b` (the Planner, I-052 S3). Used only when they form no
+    /// cycle between steps.
+    pub before: Vec<(String, String)>,
 }
 
 impl GatewayAnswer {
@@ -831,6 +838,7 @@ pub(crate) mod tests {
             rationale: "they share a heading".into(),
             recommended_mode: None,
             missing_information: Vec::new(),
+            before: Vec::new(),
         }
     }
 

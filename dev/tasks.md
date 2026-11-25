@@ -28,6 +28,11 @@ None.
 
 ### I-052 Specialist agent roles
 
+#### T-240: I-052 S3 — the Planner
+- **Status**: ✅ done | **Priority**: medium | **Area**: core (gateway answer, plan), application (gateway, factory), docs
+- **Desc**: agreed by the user 2026-11-25. The policy gateway asks on the `planner` profile when declared; its JSON answer may carry `before: [[a, b]]`, parsed as pairs; `execution_plan` reorders an accepted answer's steps by them (Kahn's order, original order among ready steps) when a pair names two different steps and none loops, adding `after` and the reason `the planner ordered the steps`.
+- **Acceptance passed** (2026-11-25): live with a scratch `kotelid` and a stub planner (`[agent.planner]` on model `stub-planner`) for three Markdown targets the analysis cannot couple: the stub logged `planner orders docs/c.md before docs/a.md`; `task status` showed `3 steps: [docs/b.md] [docs/c.md] [docs/a.md] after 2; because: 3 separable groups, the LLM gateway grouped the targets, the planner ordered the steps`; `docs/a.md` staged after `docs/c.md`; `VERIFIED`, merged; the usage log and task record show the gateway call on `stub-planner`. Unit tests, each seen failing first: ordering by an accepted answer; a loop, an unknown target, no pairs, or a doubted (high-uncertainty) answer order nothing; parsing `before` and refusing a three-element pair. UNVERIFIED: a real model's `before` answers.
+
 #### T-239: I-052 S2 — the Tester
 - **Status**: ✅ done | **Priority**: medium | **Area**: core (policy, plan), agents (coordinator brief), application (delegation, factory, config), docs
 - **Desc**: the [plan](../.agents/plans/2026-11-25-i052-s2-tester.md): the delegation adds `<crate>/tests/koteli_<id8>.rs` to an elevated or high-risk task in a library crate (`[tester] enabled`, default on); the policy runs a `tests/koteli_*.rs` target as the last step, `after` every other (reason `a tester step`); its brief makes it the Tester; it runs on the `tester` profile when declared.

@@ -1332,7 +1332,14 @@ impl ApplicationBehaviorFactory {
         task: &Task,
         targets: &[String],
     ) -> (Result<GatewayAnswer, String>, GatewaySpent) {
-        let resolved = match self.resolve_task_backend(task).await {
+        // WHY a profile of its own: deciding a split is the Planner's job,
+        // whatever model the task's attempt runs on (I-052 S3).
+        let resolved = if self.profiles().contains_key(PLANNER_PROFILE) {
+            self.resolve_chat_backend(Some(PLANNER_PROFILE)).await
+        } else {
+            self.resolve_task_backend(task).await
+        };
+        let resolved = match resolved {
             Ok(resolved) => resolved,
             Err(error) => return (Err(error.to_string()), GatewaySpent::default()),
         };
@@ -1856,6 +1863,9 @@ fn coupled_pairs(edges: &[CallEdge]) -> usize {
 
 /// The profile a Tester step runs on when `agents.toml` declares it.
 pub const TESTER_PROFILE: &str = "tester";
+
+/// The profile the Planner (the policy gateway) asks on when declared.
+pub const PLANNER_PROFILE: &str = "planner";
 
 /// Whether `task` is a Tester step: every file it may write is a Tester's
 /// test file (I-052 S2).
