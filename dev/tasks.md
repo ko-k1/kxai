@@ -28,6 +28,11 @@ None.
 
 ### I-051 Runtime robustness
 
+#### T-237: I-051 S5 — OCI isolation under Podman; repository operations decided
+- **Status**: ✅ done | **Priority**: medium | **Area**: security (sandbox), docs
+- **Desc**: the user chose to verify Podman live and to record repository operations in a container as not needed (they run no project code; everything that does already runs in the container). The user installed Podman 6.2.0; no code change was needed.
+- **Acceptance passed** (2026-11-25): live with a scratch `kotelid` (`[agent_shell] mode = "oci"`, `[agent_sandbox] runtime = "podman"`, `[validation] sandbox = "oci"`, an image from `rust:1-slim` with clippy): the daemon logged `validation builds in the OCI sandbox`; the chat's `bash` returned `1000`, `Cargo.toml src`, only `lo`, `touch: cannot touch '/probe': Read-only file system`, and `no-dns`; a delegated task ran `TypeCheck` 584 ms, `Lint` 664 ms, `Tests` 956 ms, was `VERIFIED` and committed; Podman's events listed the `koteli-…` containers from the image and `podman ps -a` none left. Found: rootless Podman keeps images per user, so a daemon under another `HOME` refuses the image (documented; the check pointed `XDG_DATA_HOME` at the user's store).
+
 #### T-236: I-051 S4b — build ordered plan steps
 - **Status**: ✅ done | **Priority**: medium | **Area**: core (policy, plan, staging, repository, runtime), agents (coordinator), application (factory), infrastructure (workflow), protocol, docs
 - **Desc**: the [plan](../.agents/plans/2026-11-25-i051-s4b-ordered-steps.md): coupled groups split into layers by call direction (Tarjan SCCs, cycles whole; only on a complete analysis coupling, never the gateway's undirected edges), so an orderable single group now runs as a coordinator; steps carry `after`, become child-task `dependencies` (the runtime now accepts sibling dependencies only), and get notes in their briefs; a waited-on step is deferred (`StagingRegistry::defer`: hard check failures become `skipped`, "deferred to the split task's combined check"); a waiting step's worker and workflow read through `StagedBase` (earlier steps' staged files over the project), validated with its scope widened to them; `after` in `TaskPlan` (wire) and `StoredPlan` (record), shown as `[src/lib.rs] after 1`.

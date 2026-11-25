@@ -13,7 +13,8 @@ Status: **Current — transactional workspace with risk-based confirmation,
 optional OCI shell isolation, and a durable audit trail of security decisions
 ([audit trail](#audit-trail)), and a bound on TCP and HTTP connections
 waiting to authenticate ([daemon throttling](#daemon-throttling))** as of
-2026-11-13. A file tool's path the repository refuses through a link is
+2026-11-13; OCI isolation seen under rootless Podman as well as Docker on
+2026-11-25. A file tool's path the repository refuses through a link is
 recorded too ([design](#recording-a-file-tools-link-refusal-design), I-014 S2).
 With `[validation] sandbox = "oci"` validation's cargo checks and a worker's
 `check_change` run in the container (I-019 S2, S3;
@@ -921,7 +922,19 @@ the agent's `bash` tool only ([process execution](#process-execution)).
   (Podman accepts it), and the shell ran as a root without capabilities that
   could not write into the overlay. The official `rust` image carries no
   clippy, so the daemon refuses it at start; an image built from it with
-  `rustup component add clippy` passes. Podman remains unseen.
+  `rustup component add clippy` passes.
+- **Seen under Podman** (I-051 S5, 2026-11-25, rootless Podman 6.2.0 on
+  Arch Linux ARM, overlay storage, `runtime = "podman"`, an image built from
+  `rust:1-slim` with clippy): the same scratch-daemon check passed with no
+  code change. The chat's `bash` ran as uid 1000 (the overlay's owner,
+  through `--userns=keep-id`), saw only `lo`, a read-only root (`touch
+  /probe` refused), and no DNS; a delegated task's `TypeCheck`, `Lint`
+  (clippy), and `Tests` each ran in a `koteli-…` container from that image,
+  passed, and merged as `VERIFIED`, and Podman's event log shows the
+  containers started and none left behind. Rootless Podman keeps images per
+  user (`$XDG_DATA_HOME/containers`, by default under `$HOME`), so `kotelid`
+  finds only images of the user and environment it runs as; a daemon started
+  with another `HOME` refuses the image at start as unavailable.
 
 ### Options
 
