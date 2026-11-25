@@ -597,6 +597,23 @@ fn order_children(children: &mut [Task], steps: &[PlanStep]) {
             );
             continue;
         }
+        // WHY every step: each child carries the whole task's words, and a
+        // real model set out to change its siblings' files too, spending its
+        // budget on refused writes (seen live on Kilo, 2026-11-25).
+        let others: Vec<&str> = steps
+            .iter()
+            .enumerate()
+            .filter(|(other, _)| *other != index)
+            .flat_map(|(_, other)| other.writes.iter().map(String::as_str))
+            .collect();
+        if !others.is_empty() {
+            children[index].description.push_str(&format!(
+                "\n\nThis step changes only {}; other steps of this task change {}, so leave \
+                 them as they are.",
+                step.writes.join(", "),
+                others.join(", ")
+            ));
+        }
         if !step.after.is_empty() {
             let earlier: Vec<&str> = step
                 .after
@@ -1250,7 +1267,15 @@ mod tests {
                 vec![PathBuf::from("src/b.rs")],
             ]
         );
-        assert!(submitted[0].description.ends_with("— src/a.rs, src/c.rs"));
+        assert!(submitted[0].description.contains("— src/a.rs, src/c.rs"));
+        assert!(
+            submitted[0].description.contains(
+                "This step changes only src/a.rs, src/c.rs; other steps of this task change \
+                 src/b.rs, so leave them as they are."
+            ),
+            "{}",
+            submitted[0].description
+        );
         assert!(
             submitted[0]
                 .target_paths()
