@@ -66,6 +66,10 @@ pub enum Command {
     /// Show log for a task
     Log(commands::trace::LogCommand),
 
+    /// Read the Semantic World: its version and the entities of a file
+    #[command(subcommand)]
+    World(commands::world::WorldCommand),
+
     /// Read the project memory: what finished tasks taught koteli
     #[command(subcommand)]
     Memory(commands::memory::MemoryCommand),
@@ -111,6 +115,7 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         Some(Command::Dashboard) => commands::dashboard::handle_dashboard(output).await,
         Some(Command::Trace(command)) => commands::trace::handle_trace(command, output).await,
         Some(Command::Log(command)) => commands::trace::handle_log(command, output).await,
+        Some(Command::World(command)) => commands::world::handle_world(command, output).await,
         Some(Command::Memory(command)) => commands::memory::handle_memory(command, output).await,
         Some(Command::Audit(command)) => commands::audit::handle_audit(command, output).await,
         Some(Command::Pair(command)) => commands::clients::handle_pair(command, output).await,
@@ -184,6 +189,7 @@ mod tests {
                 "dashboard",
                 "trace",
                 "log",
+                "world",
                 "memory",
                 "audit",
                 "pair",

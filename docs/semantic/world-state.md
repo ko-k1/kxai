@@ -9,8 +9,8 @@ reading_order: 5
 
 # World State
 
-Status: **Partial — design, proposed; only file-level stale impact analysis is
-built ([what exists today](#what-exists-today))** as of 2026-11-20.
+Status: **Partial — design, proposed; file-level stale impact analysis and a
+world version per commit are built ([what exists today](#what-exists-today))** as of 2026-11-26.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -113,7 +113,9 @@ lifecycle state in the [task system](../core/task-system.md), repository
 snapshots and content-addressed storage in the
 [repository model](../core/repository-model.md), and a cursor-ordered
 [event journal](../core/event-system.md) that `kotelid` keeps on disk. The runtime already owns
-every transition; models only propose.
+every transition; models only propose. Since I-055 S2 a single world version
+counts every commit, with the entities each changed
+([Semantic World](semantic-world.md#what-exists-today)).
 
 Impact analysis exists at file level, for one branch: a task's commit marks
 each running task whose worker read a changed file `stale` and tells it to

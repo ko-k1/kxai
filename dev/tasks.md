@@ -28,6 +28,11 @@ None.
 
 ### I-055 Semantic World core
 
+#### T-253: I-055 S2 — world versions and entities
+- **Status**: ✅ done | **Priority**: high | **Area**: core (world, commit hook), infrastructure (world store), application (world service), protocol, kotelid, client, cli
+- **Desc**: [plan](../.agents/plans/2026-11-26-i055-s2-world-versions.md): a `WorldObserver` on every commit; `world.jsonl` and `entities.json` v1; file and Rust-symbol entities with blocks; `world.status`, `world.entity`, `koteli-cli world`.
+- **Acceptance passed** (2026-11-26): live with the stub on a scratch daemon: v0 before any commit; task 1's commit → v1 with `file:src/lib.rs`, `add`, `sub`; a hand edit of `add` listed `add` and the file `changed since`; task 2's commit → v2 changing only the file and `add` (`sub` stayed v1); an id narrowed the view; a missing file exited 2 with the reason; a restart kept v2. Unit tests for ids and blocks, versioning, renames, deletes, the hook (task and chat, not refused), the store, the wire shape, and the CLI, each seen failing first.
+
 #### T-252: I-055 S1 — design the Semantic World core
 - **Status**: ✅ done | **Priority**: high | **Area**: semantic world (design)
 - **Desc**: [Semantic World core (design)](../docs/semantic/semantic-world.md#semantic-world-core-design): a world version per commit; file and Rust-symbol entities with blocks and versions; an evidence store; four causal edge kinds; a commit-time entity check; memory items linked to entities; `world.status`, `world.entity`, `koteli-cli world`.

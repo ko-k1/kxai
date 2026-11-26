@@ -264,6 +264,28 @@ impl DaemonClient {
         .await
     }
 
+    /// The Semantic World's version and newest steps (I-055).
+    pub async fn world_status(
+        &mut self,
+    ) -> Result<koteli_protocol::WorldStatusResult, ClientError> {
+        self.call(RpcMethod::WorldStatus, serde_json::json!({}))
+            .await
+    }
+
+    /// The entities of `target`'s file, an entity id or a path (I-055).
+    pub async fn world_entity(
+        &mut self,
+        target: &str,
+    ) -> Result<koteli_protocol::WorldEntityResult, ClientError> {
+        self.call(
+            RpcMethod::WorldEntity,
+            koteli_protocol::WorldEntityParams {
+                target: target.to_owned(),
+            },
+        )
+        .await
+    }
+
     pub async fn workspace_open(
         &mut self,
         task_id: &TaskId,

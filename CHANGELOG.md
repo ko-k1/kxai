@@ -16,6 +16,12 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **koteli keeps a versioned Semantic World of the project (I-055 S2)**: every commit, a task's or
+  a chat turn's, advances a world version recorded in `~/.koteli/runtime/<project-hash>/world.jsonl`
+  with the entities it changed; every committed file and non-test Rust definition is an entity with
+  a stable id, a block (line span and content hash), and the version of its last change, kept in
+  `entities.json`. `koteli-cli world status` and `koteli-cli world entity <id|path>` (new
+  `world.status` and `world.entity` RPCs) read them.
 - **The project memory supersedes and trims like it should (I-054 S4)**: a merged change now
   supersedes earlier items on any subset of its files (a change over `a.rs` and `b.rs` replaces a
   failure on `a.rs`), a coordinated task's steps no longer each record a decision of their own, and

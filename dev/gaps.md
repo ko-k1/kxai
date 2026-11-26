@@ -69,8 +69,8 @@ Pages: [Semantic architecture overview](../docs/semantic/overview.md), [ADR-0010
 | Component | Status | Reality |
 |-----------|--------|---------|
 | Context Compiler | 🟡 Partial | The worker code map is the first projection: bounded, provenance-tagged, and explicit about what it could not cover. No general compiler. |
-| Semantic World, world state, world versions | ⚪ Design | Authoritative state exists per subsystem (tasks, repository snapshots, event journal) with no single world version. |
-| Semantic blocks and entities | ⚪ Design | Code symbols exist in the code graph; they are not entities. |
+| Semantic World, world state, world versions | 🟡 Partial | I-055 S2: one world version per commit (task or chat) with the entities it changed, in `world.jsonl`; `koteli-cli world status`. Missing: cognitive state, observations of outside edits, world snapshots for reasoning. |
+| Semantic blocks and entities | 🟡 Partial | I-055 S2: file and non-test Rust-symbol entities with stable ids, a code block each (span, hash), versioned in `entities.json`; `koteli-cli world entity`. Missing: rename tracking, other block types, entity state and relations. |
 | Cognitive state and cognitive transactions | ⚪ Design | Byte-level optimistic commit (original-content hashes) is the only precursor. |
 | Evidence graph and verification | ⚪ Design | The validation pipeline is a deterministic judge for code changes; code-graph edges carry provenance. |
 | Causal graph | ⚪ Design | Event records can name a parent event; no typed causal edges. |

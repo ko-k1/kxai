@@ -184,6 +184,16 @@ pub trait EventSubscription: Send {
     async fn recv(&mut self) -> CliResult<Option<EventRecord>>;
 }
 
+/// Reads the Semantic World (I-055).
+#[async_trait]
+pub trait WorldGateway: Send {
+    /// The world's version and newest steps.
+    async fn world_status(&mut self) -> CliResult<koteli_protocol::WorldStatusResult>;
+    /// The entities of `target`'s file: an entity id or a path.
+    async fn world_entity(&mut self, target: &str)
+    -> CliResult<koteli_protocol::WorldEntityResult>;
+}
+
 /// Reads the project memory (I-054).
 #[async_trait]
 pub trait MemoryGateway: Send {

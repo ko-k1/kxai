@@ -23,6 +23,7 @@ pub mod task;
 pub mod task_stats;
 pub mod wording;
 pub mod workspace;
+pub mod world;
 
 pub use agent::*;
 pub use agent_loop::*;
@@ -44,3 +45,4 @@ pub use wording::{
     NOT_CONNECTED, PromptDecision, daemon_advice, daemon_not_reachable, prompt_settled_text,
 };
 pub use workspace::*;
+pub use world::*;

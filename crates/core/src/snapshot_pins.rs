@@ -49,12 +49,22 @@ pub trait CommitListener: Send + Sync {
     async fn chat_committed(&self, session: String, files: Vec<CommittedFile>);
 }
 
+/// Told of every commit through the registry, task or chat, after it lands
+/// (the Semantic World's version, I-055).
+#[async_trait]
+pub trait WorldObserver: Send + Sync {
+    /// `commit` wrote `files`; `session` names the chat turn that made it.
+    async fn committed(&self, commit: CommitId, files: Vec<CommittedFile>, session: Option<String>);
+}
+
 /// Which overlays a commit pins into; shared by [`PinningRepository`] and
 /// the runtime, which registers each task worker's overlay while it runs.
 pub struct PinRegistry {
     overlays: PinnedOverlays,
     /// Told of chat-turn commits; set once by the daemon.
     listener: OnceLock<Arc<dyn CommitListener>>,
+    /// Told of every commit; set once by the daemon.
+    world: OnceLock<Arc<dyn WorldObserver>>,
     next_commit: AtomicU64,
     /// Held across a commit's pinning and writing.
     ///
@@ -68,6 +78,7 @@ impl Default for PinRegistry {
         Self {
             overlays: Arc::new(RwLock::new(HashMap::new())),
             listener: OnceLock::new(),
+            world: OnceLock::new(),
             next_commit: AtomicU64::new(1),
             commits: tokio::sync::Mutex::new(()),
         }
@@ -90,6 +101,12 @@ impl PinRegistry {
     /// was already set.
     pub fn set_listener(&self, listener: Arc<dyn CommitListener>) -> bool {
         self.listener.set(listener).is_ok()
+    }
+
+    /// Tell `observer` of every later commit through this registry. Only
+    /// the first is kept: returns `false` when one was already set.
+    pub fn set_world_observer(&self, observer: Arc<dyn WorldObserver>) -> bool {
+        self.world.set(observer).is_ok()
     }
 
     /// Pin each of `versions` into every registered overlay under a new
@@ -253,20 +270,27 @@ impl Repository for PinningRepository {
         // WHY after the lock: the listener hands the commit to the runtime,
         // whose own commits wait on this lock.
         drop(commits);
-        if result.is_ok()
-            && !changes.is_empty()
-            && let (Some(turn), Some(listener)) = (&self.chat, self.registry.listener.get())
-        {
-            let files = changes
-                .into_iter()
-                .map(|(path, hash)| CommittedFile {
-                    path: self
-                        .project_path(&path)
-                        .to_string_lossy()
-                        .replace('\\', "/"),
-                    hash,
-                })
-                .collect();
+        let Ok(commit_id) = &result else {
+            return result;
+        };
+        if changes.is_empty() {
+            return result;
+        }
+        let files: Vec<CommittedFile> = changes
+            .into_iter()
+            .map(|(path, hash)| CommittedFile {
+                path: self
+                    .project_path(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+                hash,
+            })
+            .collect();
+        if let Some(world) = self.registry.world.get() {
+            let session = self.chat.as_ref().map(|turn| turn.session.clone());
+            world.committed(*commit_id, files.clone(), session).await;
+        }
+        if let (Some(turn), Some(listener)) = (&self.chat, self.registry.listener.get()) {
             listener.chat_committed(turn.session.clone(), files).await;
         }
         result
@@ -698,6 +722,52 @@ mod tests {
             .await
             .unwrap();
         assert!(heard.0.lock().unwrap().is_empty());
+    }
+
+    /// Records each commit it is told of.
+    #[derive(Default)]
+    struct WorldHeard(Mutex<Vec<(Vec<String>, Option<String>)>>);
+
+    #[async_trait]
+    impl super::WorldObserver for WorldHeard {
+        async fn committed(&self, _: CommitId, files: Vec<CommittedFile>, session: Option<String>) {
+            let paths = files.into_iter().map(|file| file.path).collect();
+            self.0.lock().unwrap().push((paths, session));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_world_hears_every_landed_commit_task_or_chat_and_no_refused_one() {
+        let (chat, shared, _overlay, _heard) =
+            chat_turn_beside_worker(&[("src/a.rs", "a1")], "").await;
+        let world = Arc::new(WorldHeard::default());
+        assert!(shared.registry.set_world_observer(world.clone()));
+        assert!(
+            !shared
+                .registry
+                .set_world_observer(Arc::new(WorldHeard::default()))
+        );
+
+        commit(&shared, vec![change("src/a.rs", Some("a1"), Some("a2"))])
+            .await
+            .unwrap();
+        assert!(
+            commit(&chat, vec![change("src/a.rs", Some("stale"), Some("a3"))])
+                .await
+                .is_err()
+        );
+        // WHY a1: the turn commits to its own copy of the project here.
+        commit(&chat, vec![change("src/a.rs", Some("a1"), Some("a3"))])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            world.0.lock().unwrap().clone(),
+            [
+                (vec!["src/a.rs".to_owned()], None),
+                (vec!["src/a.rs".to_owned()], Some("chat-1".to_owned())),
+            ]
+        );
     }
 
     #[tokio::test]

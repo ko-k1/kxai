@@ -9,7 +9,7 @@ reading_order: 4
 
 # Entity Model
 
-Status: **Future — design, proposed; nothing of it is built** as of 2026-09-24.
+Status: **Partial — design, proposed; file and Rust-symbol entities with stable ids and versions are built ([what exists today](#what-exists-today)); state, evidence, and history are Future** as of 2026-11-26.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -182,9 +182,11 @@ Semantic World
 ## What exists today
 
 The [syntactic code graph](../adr/0007-syntactic-code-graph.md) indexes
-code definitions and the calls between them. Those are code symbols, not
-entities: they have no stable identity across renames, and no state,
-evidence, or history.
+code definitions and the calls between them. Since I-055 S2 every committed
+file and non-test Rust definition is an entity with an id stable across body
+and position changes (not renames) and the world version of its last change
+([Semantic World](semantic-world.md#what-exists-today)); entities have no
+state, evidence, or history beyond that yet.
 
 ## Related documents
 
