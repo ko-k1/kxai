@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-056
-- **Status**: proposed
+- **Status**: approved (by the user 2026-11-27, "approve")
 - **Outcome**: koteli keeps parallel work consistent at the level of definitions and routes chat turns deterministically: running tasks hold **semantic locks** on the definitions they change, and the scheduler holds back a task whose definitions a running task holds (two tasks on different functions of one file run together; two on one function wait); each attempt names the world version it read and is **rebased** onto the version it lands on, with the versions shown; a declared **consistency level** (`strong`, `causal`, `eventual`) chooses how a moved file is treated at commit; and a deterministic **interaction router** decides, from what a chat message names, whether the turn answers or delegates, with the reason shown. Each part narrow and single-process, seen live ([consistency model](../docs/core/consistency-model.md), [semantic consistency](../docs/semantic/semantic-consistency.md), [interaction routing](../docs/semantic/interaction-routing.md)).
 - **Why now**: the user took every Design row into alpha scope on 2026-11-26 and listed this area after the Semantic World core, whose entities and world versions it builds on (I-055).
 - **Source gaps**: Consistency Model (semantic locking; MVCC semantics with rebase; consistency levels), Scheduler (semantic conflict detection), Semantic World (interaction routing); owning pages: [consistency model](../docs/core/consistency-model.md), [scheduler](../docs/core/scheduler.md), [semantic consistency](../docs/semantic/semantic-consistency.md), [interaction routing](../docs/semantic/interaction-routing.md).
@@ -39,7 +39,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A design answers locks, scheduler conflicts, rebase versions, consistency levels, and the router, with persisted, config, and wire changes listed; the user decides; docs checks pass. | to create | pending |
+| S1 | A design answers locks, scheduler conflicts, rebase versions, consistency levels, and the router, with persisted, config, and wire changes listed; the user decides; docs checks pass. | T-257 | done |
 | S2 | Tasks on different definitions of one file run together; on one definition, one after the other, seen live. | to create | pending |
 | S3 | An attempt's base and landing world versions, and the rebase between them, shown and recorded, seen live. | to create | pending |
 | S4 | The three consistency levels decide a moved file's commit, seen live. | to create | pending |

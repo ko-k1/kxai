@@ -133,6 +133,47 @@ This makes interruption graph-based rather than stack-based.
 
 The Interaction Layer provides the human-to-runtime boundary, while the Semantic World and scheduler maintain long-lived task continuity.
 
+## Deterministic router design (I-056)
+
+**Accepted by the user 2026-11-27 (I-056 S1), with every decision below; not built yet.**
+
+### Evidence
+
+- A chat turn delegates only when its model calls `run_coding_task`; the
+  same message can be answered in one turn and delegated in the next, and
+  nothing records why.
+- The chat model sometimes edits files itself after being asked to delegate
+  (the Kilo live check, T-247).
+
+### Recommended shape
+
+1. **Parse** the user's message deterministically: project files it names
+   (paths that exist), definitions it names (entity ids by name in the
+   Semantic World), and whether it asks for a change (an edit verb: add,
+   change, fix, implement, refactor, remove, rename, update, write) or a
+   question (`?`, how, what, why, explain, show).
+2. **Route** to one class: `new_task` (a change that names an existing file
+   or definition: targets are the named files and the files of the named
+   definitions), `answer` (a question, or a change naming nothing), or
+   `control` (a message starting with `/`, left to the client as today).
+3. **Advise, by default.** The turn's model receives a `Routing` note before
+   the message (untrusted-data framing, like project instructions): the
+   class, the targets, and the reason (`names src/math.rs and asks to fix
+   add`); the chat client shows the same line. With `[router] mode =
+   "decide"` a `new_task` turn calls `run_coding_task` itself with the
+   message as the description and the routed targets, without a model call;
+   `off` sends no note.
+
+### Changes for the user to decide
+
+- Config: `[router] mode = "advise" | "decide" | "off"` (default `advise`).
+- Wire: the routing line as a turn notice (an existing notice kind).
+
+### Decisions (accepted 2026-11-27)
+
+1. The parse and the three classes above.
+2. `advise` by default, `decide` and `off` by config.
+
 ## What exists today
 
 A chat turn can hand scoped coding work to the task pipeline through

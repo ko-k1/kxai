@@ -685,6 +685,70 @@ real model does with the notice (the stub answers `done`).
 | S2 | A running task that read a file two hops from a changed one gets the notice with the chain, and its attempt records `via`; one three hops away, one whose middle file it read, and the sixth second-hop edge do not; the walk makes two scans for a commit of several files; an old `ReadDependency` without `via` decodes; each test seen failing first; docs, the Impact Analysis row, and `CHANGELOG.md` updated; gate passes |
 | S3 | Through the live delegation check, a delegated task is told about a commit that reaches its read file through a chain, recorded here with the notice and the `task status` line |
 
+## Definition-level consistency design (I-056)
+
+**Accepted by the user 2026-11-27 (I-056 S1), with every decision below; not built yet.**
+Builds on the [Semantic World core](../semantic/semantic-world.md#what-exists-today)
+(entities, world versions, the `entities` commit check).
+
+### Evidence
+
+- **The scheduler serializes by file.** A queued task whose targets overlap
+  a running task's waits (`targets_overlap`), so two tasks on different
+  functions of one file never run together.
+- **What a task will change is unknown at dispatch.** A task names target
+  files and a description; its definitions are known only once it writes.
+- **A wrong guess is caught.** Since I-055 S4 a commit whose touched
+  definition moved on is refused and retried, so finer locks risk a retry,
+  never a lost edit.
+- **Attempts do not say which world they read.** A rebase names files, not
+  world versions.
+- **One policy for moved files.** Every task merges a moved file unless a
+  touched definition changed; nothing declares a stricter or looser policy.
+
+### Recommended shape
+
+1. **Semantic locks.** When a task is queued, the daemon reads its
+   description for identifiers that name definitions in its target `.rs`
+   files (`add`, `Calc::add`, `` `sub` ``); those definitions are its locks
+   on that file. A target with no named definition (or not Rust) is locked
+   whole, as today. Locks live in an in-memory registry
+   (`SemanticLocks`), taken when the task is queued, released when it ends;
+   nothing is persisted (a resumed task is locked again from its
+   description).
+2. **Scheduler conflicts.** Two tasks whose targets overlap conflict unless
+   every overlapping file is locked by definitions on both sides and the
+   sets are disjoint. The waiting task's `TaskBlocked` reason names the
+   held definition (`rust:src/lib.rs::add#function held by task-…`).
+   Ancestors and descendants still never wait on each other.
+3. **Rebase across versions (MVCC).** Each attempt records the world version
+   current when its worker starts (`AttemptTiming.world_version`, optional
+   within record version 1). A commit's `rebased` check and its commit
+   evidence name `read at world vM, landed at vN`; `task status` shows the
+   attempt's versions.
+4. **Consistency levels.** `[consistency] level` in `koteli.toml`:
+   `causal` (default, today's behavior: merge unless a touched definition
+   moved), `strong` (refuse any written file that moved on: the attempt
+   retries on the current file), `eventual` (text merge only, no entity
+   check). An agent profile may set `consistency` to override it for its
+   tasks.
+
+### Changes for the user to decide
+
+- Config: `[consistency] level` and the profile key `consistency`.
+- Persisted: optional `world_version` on an attempt's timing (record
+  version 1; an older daemon ignores it).
+- Behavior: two tasks on one file may run together when their named
+  definitions differ.
+
+### Decisions (accepted 2026-11-27)
+
+1. Locks from definitions named in the description, whole-file otherwise,
+   in memory only.
+2. The scheduler conflict rule above.
+3. `AttemptTiming.world_version` and versions in `rebased` and `task status`.
+4. The three levels, project-wide with a profile override.
+
 ## Related documents
 
 - [Scheduler](scheduler.md)

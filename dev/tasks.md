@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-056 Definition-level consistency and interaction routing
+
+#### T-257: I-056 S1 — design locks, rebase versions, consistency levels, and the router
+- **Status**: ✅ done | **Priority**: high | **Area**: consistency model, interaction routing (design)
+- **Desc**: [definition-level consistency design](../docs/core/consistency-model.md#definition-level-consistency-design-i-056) and [deterministic router design](../docs/semantic/interaction-routing.md#deterministic-router-design-i-056).
+- **Acceptance passed** (2026-11-27): the user accepted every decision: locks from definitions named in the description (whole file otherwise, in memory); the scheduler rule; `AttemptTiming.world_version`; `[consistency] level` with a profile override; the router advising by default (`decide`, `off` by config). Docs checks pass.
+
 ### I-055 Semantic World core
 
 #### T-256: I-055 S5 — project memory linked to definitions; close I-055
