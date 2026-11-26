@@ -28,6 +28,11 @@ None.
 
 ### I-054 Project memory
 
+#### T-251: I-054 S4 — superseding and trimming the project memory; close I-054
+- **Status**: ✅ done | **Priority**: medium | **Area**: core (memory), infrastructure (memory store), application (recording)
+- **Desc**: [plan](../.agents/plans/2026-11-26-i054-s4-memory-consolidation.md): a merged decision supersedes earlier items whose files it covers (a superset too); trimming past 500 drops superseded, then stale, then oldest; a merged sub-task records no decision (found live).
+- **Acceptance passed** (2026-11-26): live with the stub: a failure on `src/lib.rs`, then a task merging `src/lib.rs` and `src/extra.rs` (two coordinated steps) listed one `decision · verified — src/extra.rs, src/lib.rs` and the failure `superseded, stale`; before the sub-task fix, each step also listed a decision of its own. Unit tests for superset supersession, stale-first trimming (store and recording at the limit), and sub-task decisions, each seen failing first.
+
 #### T-250: I-054 S3 — the project memory in a worker's context
 - **Status**: ✅ done | **Priority**: medium | **Area**: core (memory retrieval), agents (worker context), application (factory, bootstrap), infrastructure (check messages)
 - **Desc**: [plan](../.agents/plans/2026-11-26-i054-s3-memory-retrieval.md): `relevant` and `render` in core; `worker_project_memory` after the code map; the factory reads the memory, the graph's dependents, and hashes per attempt; a failed `cargo test` message keeps the harness's `failures:` lines (agreed in the same PR).

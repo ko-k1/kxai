@@ -341,3 +341,62 @@ fn attempts_that_failed_alike_but_on_other_threads_are_one_failure() {
         "Tests failed: ---- t stdout ---- | thread 't' panicked at src/lib.rs:6:22: | left: 4"
     );
 }
+
+#[test]
+fn a_decision_over_more_files_supersedes_an_item_on_some_of_them_only() {
+    let item = |paths: &[&str], minute: i64| {
+        let mut item = listed(
+            MemoryKind::Failure,
+            MemoryStatus::Unverified,
+            "x",
+            "h",
+            minute,
+        );
+        item.files = paths
+            .iter()
+            .map(|path| MemoryFile {
+                path: (*path).into(),
+                hash: None,
+            })
+            .collect();
+        item
+    };
+    let mut decision = item(&["src/a.rs", "src/b.rs"], 0);
+    decision.kind = MemoryKind::Decision;
+    let mut existing = vec![
+        item(&["src/a.rs"], 5),
+        item(&["src/a.rs", "src/c.rs"], 5),
+        item(&[], 5),
+        item(&["src/a.rs"], -5),
+    ];
+
+    supersede(&mut existing, &[decision]);
+
+    let statuses: Vec<MemoryStatus> = existing.iter().map(|item| item.status).collect();
+    assert_eq!(
+        statuses,
+        [
+            MemoryStatus::Superseded,
+            MemoryStatus::Unverified,
+            MemoryStatus::Unverified,
+            MemoryStatus::Unverified
+        ],
+        "only an earlier item whose files the decision covers"
+    );
+}
+
+#[test]
+fn a_merged_sub_task_teaches_no_decision_of_its_own_but_its_failures() {
+    let mut child = task(TaskState::Merged);
+    child.parent = Some(TaskId::new());
+    let mut record = TaskRecord::new(child);
+    record.checks = vec![
+        ValidationResult::passed("Tests", true),
+        ValidationResult::failed("Lint", false, "unused import"),
+    ];
+
+    let items = items_from(&record, hash);
+
+    let kinds: Vec<MemoryKind> = items.iter().map(|item| item.kind).collect();
+    assert_eq!(kinds, [MemoryKind::Failure]);
+}

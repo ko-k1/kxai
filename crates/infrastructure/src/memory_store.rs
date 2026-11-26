@@ -1,11 +1,13 @@
 //! The project memory on disk (I-054 S2): one JSON line per item in
 //! `~/.koteli/runtime/<project-hash>/memory.jsonl`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use koteli_core::memory::{
-    MEMORY_MAX_ITEMS, MEMORY_VERSION, MemoryError, MemoryItem, MemoryStatus, MemoryStore, supersede,
+    MEMORY_MAX_ITEMS, MEMORY_VERSION, MemoryError, MemoryItem, MemoryStatus, MemoryStore, is_stale,
+    supersede,
 };
 use koteli_shared::id::SnapshotId;
 use tokio::sync::Mutex;
@@ -121,13 +123,14 @@ async fn remove_temporary(path: &Path) {
     }
 }
 
-/// `items` cut to [`MEMORY_MAX_ITEMS`]: superseded ones go first, then the
-/// oldest.
-fn compacted(mut items: Vec<MemoryItem>) -> Vec<MemoryItem> {
+/// `items` (oldest first) cut to [`MEMORY_MAX_ITEMS`]: superseded ones go
+/// first, then those stale by `now`, then the oldest.
+fn compacted(mut items: Vec<MemoryItem>, now: &HashMap<String, Option<String>>) -> Vec<MemoryItem> {
     while items.len() > MEMORY_MAX_ITEMS {
         let drop = items
             .iter()
             .position(|item| item.status == MemoryStatus::Superseded)
+            .or_else(|| items.iter().position(|item| is_stale(item, now)))
             .unwrap_or(0);
         items.remove(drop);
     }
@@ -136,7 +139,11 @@ fn compacted(mut items: Vec<MemoryItem>) -> Vec<MemoryItem> {
 
 #[async_trait]
 impl MemoryStore for FileMemoryStore {
-    async fn record(&self, items: Vec<MemoryItem>) -> Result<(), MemoryError> {
+    async fn record(
+        &self,
+        items: Vec<MemoryItem>,
+        now: &HashMap<String, Option<String>>,
+    ) -> Result<(), MemoryError> {
         if items.is_empty() {
             return Ok(());
         }
@@ -153,7 +160,7 @@ impl MemoryStore for FileMemoryStore {
         }
         supersede(&mut all, &items);
         all.extend(items);
-        self.write_all(&compacted(all)).await
+        self.write_all(&compacted(all, now)).await
     }
 
     async fn list(&self) -> Result<Vec<MemoryItem>, MemoryError> {
@@ -199,11 +206,17 @@ mod tests {
         );
 
         store
-            .record(vec![item(MemoryKind::Failure, "src/a.rs", 0)])
+            .record(
+                vec![item(MemoryKind::Failure, "src/a.rs", 0)],
+                &HashMap::new(),
+            )
             .await
             .unwrap();
         store
-            .record(vec![item(MemoryKind::Decision, "src/a.rs", 1)])
+            .record(
+                vec![item(MemoryKind::Decision, "src/a.rs", 1)],
+                &HashMap::new(),
+            )
             .await
             .unwrap();
 
@@ -213,7 +226,10 @@ mod tests {
         assert_eq!(listed[1].status, MemoryStatus::Superseded);
         let reopened = FileMemoryStore::new(store.path().to_path_buf());
         assert_eq!(reopened.list().await.unwrap(), listed, "it is durable");
-        store.record(vec![listed[0].clone()]).await.unwrap();
+        store
+            .record(vec![listed[0].clone()], &HashMap::new())
+            .await
+            .unwrap();
         assert_eq!(
             store.list().await.unwrap().len(),
             2,
@@ -238,20 +254,25 @@ mod tests {
     }
 
     #[test]
-    fn compaction_drops_superseded_items_first_then_the_oldest() {
-        let mut items: Vec<MemoryItem> = (0..MEMORY_MAX_ITEMS as i64 + 2)
+    fn compaction_drops_superseded_items_first_then_stale_ones_then_the_oldest() {
+        let mut items: Vec<MemoryItem> = (0..MEMORY_MAX_ITEMS as i64 + 3)
             .map(|minute| item(MemoryKind::Failure, "src/a.rs", minute))
             .collect();
         items[5].status = MemoryStatus::Superseded;
-        let oldest = items[0].id.clone();
-        let superseded = items[5].id.clone();
+        items[9].files[0].path = "src/moved.rs".into();
+        let (oldest, second, superseded, stale) = (
+            items[0].id.clone(),
+            items[1].id.clone(),
+            items[5].id.clone(),
+            items[9].id.clone(),
+        );
+        let now = [("src/moved.rs".to_owned(), Some("other".to_owned()))].into();
 
-        let kept = compacted(items);
+        let kept = compacted(items, &now);
 
         assert_eq!(kept.len(), MEMORY_MAX_ITEMS);
-        assert!(
-            kept.iter()
-                .all(|item| item.id != superseded && item.id != oldest)
-        );
+        let gone = |id: &str| kept.iter().all(|item| item.id != id);
+        assert!(gone(&superseded) && gone(&stale) && gone(&oldest));
+        assert!(!gone(&second), "only as many as needed");
     }
 }
