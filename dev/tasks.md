@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-055 Semantic World core
+
+#### T-252: I-055 S1 — design the Semantic World core
+- **Status**: ✅ done | **Priority**: high | **Area**: semantic world (design)
+- **Desc**: [Semantic World core (design)](../docs/semantic/semantic-world.md#semantic-world-core-design): a world version per commit; file and Rust-symbol entities with blocks and versions; an evidence store; four causal edge kinds; a commit-time entity check; memory items linked to entities; `world.status`, `world.entity`, `koteli-cli world`.
+- **Acceptance passed** (2026-11-26): the user accepted all four decisions (the commit check refuses and retries; the memory `entities` field and the CLI and RPCs added); docs checks pass.
+
 ### I-054 Project memory
 
 #### T-251: I-054 S4 — superseding and trimming the project memory; close I-054

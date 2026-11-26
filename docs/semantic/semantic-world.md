@@ -185,6 +185,98 @@ Context Compiler
 Cognition
 ```
 
+## Semantic World core (design)
+
+**Accepted by the user 2026-11-26 (I-055 S1), with all four decisions below; not built yet.** The
+first built part of the Semantic World: narrow and single-process, each part
+read by the runtime, workers, or `koteli-cli`. It builds on the syntactic code
+graph (ADR-0007), the repository's commit log, and the
+[project memory](semantic-memory.md#project-memory-design).
+
+### Evidence
+
+- **State is per subsystem.** Tasks (records), files (snapshots and
+  `commits.jsonl`), and events (the journal) each have their own history;
+  nothing numbers the project's state as a whole, so no plan can say which
+  state it reasoned against.
+- **Symbols already have most of an identity.** The code graph's `Symbol` has
+  a file, inline module path, owner, name, kind, and line span; only its
+  position is unstable across edits.
+- **Every commit passes one hook.** The pin registry's `CommitListener` hears
+  each task and chat commit with its changed files, so one writer can advance
+  a version.
+- **Evidence and causes are scattered.** Checks live in task records, review
+  findings in the plan log, supersession in the project memory, retries in
+  `Task.retry_feedback`; an event may name a parent, untyped.
+- **Commit conflicts are byte-level.** A commit compares each written file's
+  original hash, and a moved file is merged (I-036); no check knows whether
+  the *definition* a task relied on changed.
+
+### Recommended shape
+
+1. **World version.** A `u64` that advances by one on every commit (task or
+   chat turn), from the commit listener. Each version is a line in
+   `world.jsonl`: `{world_version, at, commit, task?, files, entities}` (the
+   files and entities it changed); the newest 2,000 kept. The version is the
+   daemon's single writer's; a restart reads the last line.
+2. **Entities.** One per file (`file:<path>`, every language) and one per
+   non-test Rust symbol of the code graph:
+   `rust:<path>::<module path>::<Owner::name>#<kind>`, stable while a body,
+   doc, or position changes, new on a rename or move (rename tracking is
+   Future). Each keeps its **block**: line span and the content hash of those
+   lines, provenance `syntactic index`. An entity's version is the world
+   version at which its block's hash last changed; `entities.json` (rewritten
+   durably) keeps `{id, version, hash}` so versions survive restarts.
+3. **Evidence.** `evidence.jsonl`, one line each: `{id, kind: check | review
+   | commit, outcome: passed | failed | skipped, statement, provenance
+   (system | model:<role>), task, world_version, about: [entity ids]}`,
+   written by the daemon when a task record is saved (its checks and grounded
+   findings) and at each commit; newest 5,000 kept.
+4. **Causal edges.** `causal.jsonl`: `{from, kind, to, at}` over node ids
+   `task:<id>`, `evidence:<id>`, `world:<n>`, `memory:<id>`, with four kinds
+   the runtime writes: `caused_by` (a world version by its task), `verified_by`
+   (a task by its passing evidence), `triggered_by` (a retry by the failing
+   evidence it carries), `supersedes` (a memory item by the decision that
+   replaced it); newest 10,000 kept.
+5. **Cognitive transaction (commit check).** When a task's first attempt
+   starts, the runtime records the world version and the versions of the
+   entities in its targets. At commit, every entity its change touches whose
+   version moved past the recorded one refuses the commit with `entity <id>
+   changed at world v<n> since this task planned at v<m>`, and the attempt
+   retries from the current state like a stale read. Untouched entities in a
+   moved file still merge (I-036 unchanged).
+6. **Memory by entity.** A project memory item gains `entities` (the touched
+   or failing definitions' ids); retrieval also matches a task's target
+   entities, so an item about `add` reaches a task on another file that calls
+   it through the code graph.
+7. **Surfaces.** `world.status` and `world.entity` RPCs; `koteli-cli world
+   status` (version, entity count, latest versions) and `koteli-cli world
+   entity <id | path>` (its version, block, evidence, and causal edges).
+
+### Changes for the user to decide
+
+- Persisted: `world.jsonl`, `entities.json`, `evidence.jsonl`, `causal.jsonl`
+  (each version 1, under `~/.koteli/runtime/<project-hash>/`), and an
+  optional `entities` field on project memory items (an older daemon skips
+  such a line).
+- Wire: `world.status`, `world.entity` (additive); CLI `koteli-cli world`.
+- Behavior: the commit check refuses commits that today merge when the same
+  definition moved on.
+
+### Unknowns
+
+- How often the entity check refuses real models' parallel tasks (the live
+  checks use the stub).
+- The cost of hashing every symbol's block on each commit in a large crate
+  (only the changed files are re-hashed).
+
+### Decisions (accepted 2026-11-26)
+
+1. Versions, entities with blocks, evidence, and causal edges as above.
+2. The four files and the memory field, version 1, with the stated retention.
+3. The commit check (refuse on a touched entity that moved on).
+4. `world.status`, `world.entity`, and `koteli-cli world`.
+
 ## Related documents
 
 - [Semantic architecture overview](overview.md)
