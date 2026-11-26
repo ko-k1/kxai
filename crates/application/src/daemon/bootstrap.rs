@@ -517,15 +517,6 @@ pub async fn bootstrap_daemon_runtime(
     // WHY after the factory: the completion gate reads each task's score
     // from the plan log the factory keeps, and a rejected change is
     // measured into it for the retry's score.
-    let workflow: Arc<dyn WorkflowDriver> = Arc::new(
-        TransactionalWorkflowDriver::new(repository.clone(), validation)
-            .with_gate(Arc::new(approvals.clone()))
-            .with_staging(staging)
-            .with_scores(Arc::new(behaviors.plans()))
-            .with_rejections(Arc::new(behaviors.plans())),
-    );
-    reviewing.install(behaviors.clone(), behaviors.reviews(), behaviors.disputes());
-    let workspaces = WorkspaceService::new(repository).with_audit(event_bus.clone());
     // WHY on the pin registry: every commit, task or chat turn, passes it,
     // so the world version counts them all (I-055).
     let world = config.execution_home.as_ref().map(|home| {
@@ -535,11 +526,24 @@ pub async fn bootstrap_daemon_runtime(
                 &config.project_root,
             ),
         );
-        crate::world::WorldService::new(store.clone(), store, workspaces.base())
+        crate::world::WorldService::new(store.clone(), store, repository.clone())
     });
     if let Some(world) = &world {
         pins.set_world_observer(Arc::new(world.clone()));
     }
+    let mut workflow_driver = TransactionalWorkflowDriver::new(repository.clone(), validation)
+        .with_gate(Arc::new(approvals.clone()))
+        .with_staging(staging)
+        .with_scores(Arc::new(behaviors.plans()))
+        .with_rejections(Arc::new(behaviors.plans()));
+    // WHY: a moved file whose touched definitions also changed is retried,
+    // not merged (I-055 S4); without a world it merges as before.
+    if let Some(world) = &world {
+        workflow_driver = workflow_driver.with_entity_conflicts(Arc::new(world.clone()));
+    }
+    let workflow: Arc<dyn WorkflowDriver> = Arc::new(workflow_driver);
+    reviewing.install(behaviors.clone(), behaviors.reviews(), behaviors.disputes());
+    let workspaces = WorkspaceService::new(repository).with_audit(event_bus.clone());
 
     let mut runtime = Runtime::new(event_bus.clone(), scheduler, workflow, behaviors.clone())
         .with_spawn_limits(config.spawn_limits)

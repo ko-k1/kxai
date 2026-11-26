@@ -243,6 +243,17 @@ impl CausalEdge {
     }
 }
 
+/// Which definitions a change touched that also changed since its task read
+/// the file (I-055 S4, a cognitive transaction as a version check).
+#[async_trait]
+pub trait EntityConflicts: Send + Sync {
+    /// The conflicts of `path`: each entity whose block differs between
+    /// `base` (what the task read) and `ours` (what it wrote), or appeared or
+    /// vanished there, and also between `base` and `current` (what the file
+    /// holds now), described for the task. File entities are not compared.
+    async fn conflicts(&self, path: &str, base: &[u8], ours: &[u8], current: &[u8]) -> Vec<String>;
+}
+
 /// Where evidence and causal edges are kept.
 #[async_trait]
 pub trait EvidenceStore: Send + Sync {

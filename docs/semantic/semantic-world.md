@@ -9,7 +9,7 @@ reading_order: 2
 
 # Semantic World
 
-Status: **Partial — design, proposed; world versions, file and Rust-symbol entities, evidence, and causal edges are built ([what exists today](#what-exists-today), I-055 S2, S3); cognitive transactions and the rest are Future** as of 2026-11-26.
+Status: **Partial — design, proposed; world versions, file and Rust-symbol entities, evidence, causal edges, and a commit check over touched definitions are built ([what exists today](#what-exists-today), I-055 S2 to S4); memory by entity and the rest are Future** as of 2026-11-27.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -187,7 +187,7 @@ Cognition
 
 ## Semantic World core (design)
 
-**Accepted by the user 2026-11-26 (I-055 S1), with all four decisions below; versions, entities, and their surfaces built (S2), evidence and causal edges built (S3).** The
+**Accepted by the user 2026-11-26 (I-055 S1), with all four decisions below; versions, entities, and their surfaces built (S2), evidence and causal edges built (S3), the commit check built (S4) by comparing three versions of each moved file instead of recording versions at task start (agreed 2026-11-27).** The
 first built part of the Semantic World: narrow and single-process, each part
 read by the runtime, workers, or `koteli-cli`. It builds on the syntactic code
 graph (ADR-0007), the repository's commit log, and the
@@ -316,7 +316,16 @@ World versions and entities (I-055 S2, 2026-11-26):
 - **Reading** (S3): `world.entity` adds the evidence about the file's
   entities (newest 20) and the edges touching that evidence or the versions
   that changed them; `koteli-cli world entity` prints both.
-- **Not yet**: the commit check (S4), memory linked to entities (S5).
+- **Commit check** (S4): when a file a change wrote moved on since its task
+  read it, the workflow compares what the task read, what it wrote, and what
+  the file holds now (`EntityConflicts`, implemented by the world service).
+  A non-file entity that differs on both sides (changed, added, or removed)
+  refuses the merge with the soft `entities` check, naming it and the world
+  version of its change (or "changed outside koteli"); the attempt retries
+  on the current file. Other definitions of the file still merge (I-036).
+  Without a world the workflow merges as before. Chat-turn commits are not
+  checked.
+- **Not yet**: memory linked to entities (S5).
 
 ## Related documents
 

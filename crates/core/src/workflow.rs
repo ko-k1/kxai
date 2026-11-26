@@ -22,6 +22,10 @@ pub const WRITES_CHECK: &str = "writes_unchanged";
 /// the files merged.
 pub const REBASED_CHECK: &str = "rebased";
 
+/// The soft check that refuses a change whose touched definitions changed
+/// since the task read them (I-055 S4).
+pub const ENTITIES_CHECK: &str = "entities";
+
 /// The check an attempt fails when it wrote no file and is not a
 /// coordinator's (I-025): a task's result is the change to its targets.
 pub const FILES_WRITTEN_CHECK: &str = "files_written";

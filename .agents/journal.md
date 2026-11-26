@@ -576,3 +576,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-26 | task | I-055 S1: Semantic World core design accepted | used: rules/docs, update-docs | helped: - | misled: - | changed: -
 - 2026-11-26 | task | I-055 S2: world versions and entities, koteli-cli world; seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-26 | task | I-055 S3: evidence store and causal edges; seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-11-27 | task | I-055 S4: commit check over touched definitions; seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -

@@ -16,6 +16,10 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **A change is not merged over a definition that changed under it (I-055 S4)**: when a file a task
+  wrote changed meanwhile, the workflow still merges edits to other definitions, but if a
+  definition the task touched changed too, the attempt fails the soft `entities` check (naming the
+  definition and the world version of its change) and runs again on the current file.
 - **The Semantic World keeps evidence and causes (I-055 S3)**: each finished task's check outcomes,
   review verdicts, and commit are kept as evidence linked to entities (`evidence.jsonl`), and the
   runtime records why things happened (`causal.jsonl`): which task caused a world version, which
