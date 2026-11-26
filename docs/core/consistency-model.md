@@ -687,7 +687,7 @@ real model does with the notice (the stub answers `done`).
 
 ## Definition-level consistency design (I-056)
 
-**Accepted by the user 2026-11-27 (I-056 S1), with every decision below; locks and the scheduler rule built (S2, [scheduler](scheduler.md#overlapping-writes)); rebase versions and levels not yet.**
+**Accepted by the user 2026-11-27 (I-056 S1), with every decision below; locks and the scheduler rule built (S2, [scheduler](scheduler.md#overlapping-writes)); rebase versions built (S3); levels not yet.**
 Builds on the [Semantic World core](../semantic/semantic-world.md#what-exists-today)
 (entities, world versions, the `entities` commit check).
 
@@ -732,6 +732,17 @@ Builds on the [Semantic World core](../semantic/semantic-world.md#what-exists-to
    retries on the current file), `eventual` (text merge only, no entity
    check). An agent profile may set `consistency` to override it for its
    tasks.
+
+### Built: rebase versions (S3)
+
+The runtime records the world version current when each attempt starts
+(`AttemptTiming.world_version`, from the world service's in-memory
+`WorldClock`, loaded from `world.jsonl` at start) and passes it with the
+attempt's proposal. A merge of a moved file names both versions in its
+`rebased` check: `(read at world v1, merged onto v2)` (only the current one
+for an attempt without a version, nothing without a world), and the check
+is kept as evidence. `TaskAttempt.world_version` carries it on the wire, and
+`koteli-cli task status` ends the attempt's line with `read at world v1`.
 
 ### Changes for the user to decide
 

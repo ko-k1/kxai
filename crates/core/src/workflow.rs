@@ -42,6 +42,9 @@ pub struct Proposed {
     /// Whether `changes` are child tasks' work, which may be empty
     /// ([`crate::agent::AgentOutput::coordinated`]).
     pub coordinated: bool,
+    /// The world version the attempt started at (I-056 S3), named by a
+    /// rebase; `None` without a world.
+    pub world_version: Option<u64>,
 }
 
 /// `changes` a worker wrote, from an attempt that read nothing it did not
@@ -53,6 +56,7 @@ impl From<Vec<FileChange>> for Proposed {
             reads: Vec::new(),
             bases: Default::default(),
             coordinated: false,
+            world_version: None,
         }
     }
 }

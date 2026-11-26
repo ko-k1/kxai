@@ -42,6 +42,7 @@ mod tests {
         };
         TaskAttempt {
             outcome: "retried".into(),
+            world_version: None,
             failure: None,
             agent_ms: Some(41_230),
             human_wait_ms: 0,
@@ -417,6 +418,23 @@ mod tests {
         let value = serde_json::to_value(&tree).unwrap();
         assert_eq!(value["tree_cost"]["micro_usd"], 600_000);
         assert_eq!(serde_json::from_value::<TaskTiming>(value).unwrap(), tree);
+    }
+
+    #[test]
+    fn an_attempt_names_the_world_version_it_read() {
+        let mut attempt = retried_attempt();
+        attempt.world_version = Some(3);
+        assert!(
+            attempt.line().ends_with("; read at world v3"),
+            "{}",
+            attempt.line()
+        );
+        assert_eq!(serde_json::to_value(&attempt).unwrap()["world_version"], 3);
+        let older = serde_json::to_value(retried_attempt()).unwrap();
+        assert!(
+            older.get("world_version").is_none(),
+            "absent without a world"
+        );
     }
 
     #[test]
@@ -1016,6 +1034,10 @@ impl TaskCost {
 pub struct TaskAttempt {
     /// `running`, `committed`, `retried`, `failed`, or `cancelled`.
     pub outcome: String,
+    /// The world version the attempt started at (I-056 S3); absent without
+    /// a world and from older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world_version: Option<u64>,
     /// Why a failed attempt failed: `checks`, `deadline`, `budget`,
     /// `agent`, `commit`, `interrupted` (the daemon stopped), `provider` (the
     /// model provider was unavailable for now), or `internal`.
@@ -1417,6 +1439,9 @@ impl TaskAttempt {
                 Some(cost) => format!("{usage}; {}", cost.label()),
                 None => usage,
             });
+        }
+        if let Some(version) = self.world_version {
+            parts.push(format!("read at world v{version}"));
         }
         parts.join("; ")
     }

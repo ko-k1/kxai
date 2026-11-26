@@ -433,6 +433,8 @@ pub struct Runtime {
     checkpoint_store: Option<Arc<dyn CheckpointStore>>,
     /// Where each finished task's usage is appended.
     usage_log: Option<Arc<dyn crate::execution::UsageLog>>,
+    /// The world's version, recorded on each attempt (I-056 S3).
+    world_clock: Option<Arc<dyn crate::world::WorldClock>>,
     /// The task records a previous run left, restored when the runtime
     /// starts.
     previous: Vec<TaskRecord>,
@@ -860,6 +862,8 @@ mod tests {
         results: StdMutex<VecDeque<Result<WorkflowResult, SystemError>>>,
         /// The reads each completed attempt was proposed with.
         reads: StdMutex<Vec<Vec<crate::repository::FileRead>>>,
+        /// The world version each completed attempt was proposed with.
+        world_versions: StdMutex<Vec<Option<u64>>>,
     }
 
     impl ScriptedWorkflow {
@@ -874,6 +878,7 @@ mod tests {
                 risks: StdMutex::new(Vec::new()),
                 results: StdMutex::new(results.into()),
                 reads: StdMutex::new(Vec::new()),
+                world_versions: StdMutex::new(Vec::new()),
             }
         }
     }
@@ -890,6 +895,10 @@ mod tests {
             _waits: &WaitClock,
         ) -> Result<WorkflowResult, SystemError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
+            self.world_versions
+                .lock()
+                .unwrap()
+                .push(proposed.world_version);
             self.reads.lock().unwrap().push(proposed.reads);
             self.task_order.lock().unwrap().push(task.id);
             self.risks.lock().unwrap().push(task.brief.risk.level);
@@ -1515,6 +1524,47 @@ mod tests {
         assert!(attempt.workflow.is_some());
         assert_eq!(attempt.human_wait, Duration::ZERO);
         assert_eq!(attempt.checks, vec![typecheck]);
+        stop_runtime(&api, handle).await;
+    }
+
+    struct FixedClock(u64);
+
+    impl crate::world::WorldClock for FixedClock {
+        fn version(&self) -> u64 {
+            self.0
+        }
+    }
+
+    #[tokio::test]
+    async fn an_attempt_records_the_world_version_it_started_at_and_proposes_with_it() {
+        let workflow = Arc::new(ScriptedWorkflow::with_results(vec![Ok(
+            WorkflowResult::Committed {
+                commit: CommitId::new(),
+                checks: Vec::new(),
+                rebased: Vec::new(),
+            },
+        )]));
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            workflow.clone(),
+            Arc::new(ImmediateFactory),
+        )
+        .with_world_clock(Arc::new(FixedClock(7)));
+        let api = runtime.handle();
+        let task = task();
+        let task_id = task.id;
+        let handle = tokio::spawn(async move { runtime.run().await });
+
+        api.submit_task(task).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Merged).await;
+
+        let snapshot = api.snapshot().await.unwrap();
+        assert_eq!(
+            snapshot.timing(task_id).unwrap().attempts[0].world_version,
+            Some(7)
+        );
+        assert_eq!(*workflow.world_versions.lock().unwrap(), [Some(7)]);
         stop_runtime(&api, handle).await;
     }
 
@@ -4471,6 +4521,7 @@ mod tests {
             stale: Vec::new(),
             questions: Vec::new(),
             chat_stale: Vec::new(),
+            world_version: None,
         };
         let root = task();
         let mut child = task();

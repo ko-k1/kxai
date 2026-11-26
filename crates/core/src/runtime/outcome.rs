@@ -450,6 +450,14 @@ impl Runtime {
                 SystemError::Internal(format!("task {task_id} missing at workflow boundary"))
             })?;
         let remaining = self.remaining_task_time(&task);
+        // WHY the attempt's own: a rebase names the version it read.
+        let world_version = self
+            .task_timing
+            .read()
+            .await
+            .get(&task.id)
+            .and_then(|timing| timing.attempts.last())
+            .and_then(|attempt| attempt.world_version);
         let workflow_driver = self.workflow_driver.clone();
         let outcome_tx = self.outcome_tx.clone();
         self.workflow_tasks.spawn(async move {
@@ -468,6 +476,7 @@ impl Runtime {
                     reads: output.reads,
                     bases: output.bases,
                     coordinated: output.coordinated,
+                    world_version,
                 },
                 output.reasoning,
                 &waits,

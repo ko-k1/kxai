@@ -254,6 +254,12 @@ pub trait EntityConflicts: Send + Sync {
     async fn conflicts(&self, path: &str, base: &[u8], ours: &[u8], current: &[u8]) -> Vec<String>;
 }
 
+/// The world's current version, read cheaply (I-056 S3).
+pub trait WorldClock: Send + Sync {
+    /// The newest world version; 0 before the first commit.
+    fn version(&self) -> u64;
+}
+
 /// Where evidence and causal edges are kept.
 #[async_trait]
 pub trait EvidenceStore: Send + Sync {
