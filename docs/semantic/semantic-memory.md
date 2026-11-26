@@ -9,7 +9,7 @@ reading_order: 16
 
 # Semantic Memory
 
-Status: **Partial — the project memory's store, recording, listing, retrieval into workers, supersession, and trimming are built (I-054); the rest of Semantic Memory is Future** as of 2026-11-26.
+Status: **Partial — the project memory's store, recording, listing, retrieval into workers, supersession, trimming, and links to the definitions items are about are built (I-054, I-055 S5); the rest of Semantic Memory is Future** as of 2026-11-27.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -224,6 +224,14 @@ The project memory records and lists (I-054 S2, 2026-11-26):
   untrusted data (`worker_project_memory`); nothing relevant, no block. The
   graph gives no dependencies (files the targets use), so those are not
   searched. Chat turns do not read it.
+- **Definitions** (I-055 S5): an item may name the definitions it is about
+  (`entities`, optional in version 1): a decision, those its commit changed
+  (its commit evidence); a failure, the definition around each
+  `path.rs:<line>` its message names, in the file as it is when the task ends
+  (the attempt's own lines can be a few off; a line in test code names none).
+  A worker also gets the items about definitions in files its targets depend
+  on (one hop) whose names a target's text holds. `memory list` prints them
+  (`· about add`). Statements drop a compiler's gutter lines.
 - **Not yet**: whether a real model avoids a remembered failure is
   unobserved (the live checks used the scripted stub).
 

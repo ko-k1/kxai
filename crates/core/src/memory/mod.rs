@@ -85,6 +85,14 @@ pub struct MemoryItem {
     pub files: Vec<MemoryFile>,
     pub task: TaskId,
     pub recorded_at: DateTime<Utc>,
+    /// The definitions it is about (`rust:…` entity ids, I-055 S5); absent
+    /// in items recorded before.
+    ///
+    /// WHY optional within version 1 (accepted 2026-11-26, I-055 S1): an
+    /// item without it is written as before; an older daemon skips an item
+    /// with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entities: Vec<String>,
 }
 
 /// Where a project's memory is kept.
@@ -156,6 +164,7 @@ pub fn items_from(
             files,
             task: task.id,
             recorded_at: record.saved_at,
+            entities: Vec::new(),
         });
     };
     let attempt_checks = record
@@ -241,8 +250,10 @@ pub fn items_from(
 pub(crate) fn one_line(text: &str) -> String {
     let joined = text
         .lines()
-        .map(|line| without_thread_ids(line.trim()))
-        .filter(|line| !line.is_empty())
+        .map(|line| without_thread_ids(line.trim().trim_start_matches(['|', ' '])))
+        // WHY: a compiler's gutter lines (`|`, `^^^`) carry no words, only
+        // length.
+        .filter(|line| line.chars().any(char::is_alphanumeric))
         .collect::<Vec<_>>()
         .join(" | ");
     if joined.chars().count() <= STATEMENT_MAX_CHARS {
@@ -280,12 +291,14 @@ pub fn is_stale(item: &MemoryItem, now: &HashMap<String, Option<String>>) -> boo
 }
 
 /// The items a worker on `files` (its targets and their dependents) should
-/// be told: resting on one of them, neither superseded nor stale by `now`;
+/// be told: resting on one of them or about one of `entities` (definitions
+/// its targets use, I-055 S5), neither superseded nor stale by `now`;
 /// failures, then unknowns, then decisions, newest first in each; at most
 /// [`MEMORY_CONTEXT_ITEMS`]. `items` is newest first, as stores list it.
 pub fn relevant<'a>(
     items: &'a [MemoryItem],
     files: &[String],
+    entities: &[String],
     now: &HashMap<String, Option<String>>,
 ) -> Vec<&'a MemoryItem> {
     let rank = |kind: MemoryKind| match kind {
@@ -296,13 +309,43 @@ pub fn relevant<'a>(
     let mut kept: Vec<&MemoryItem> = items
         .iter()
         .filter(|item| item.status != MemoryStatus::Superseded)
-        .filter(|item| item.files.iter().any(|file| files.contains(&file.path)))
+        .filter(|item| {
+            item.files.iter().any(|file| files.contains(&file.path))
+                || item.entities.iter().any(|entity| entities.contains(entity))
+        })
         .filter(|item| !is_stale(item, now))
         .collect();
     // WHY stable: within a kind the store's newest-first order stands.
     kept.sort_by_key(|item| rank(item.kind));
     kept.truncate(MEMORY_CONTEXT_ITEMS);
     kept
+}
+
+/// Each Rust source location `path.rs:<line>` in `text`, in order, once.
+///
+/// WHY: a check's message (a compiler error's `--> src/a.rs:12:5`, a panic's
+/// `at src/a.rs:6:22`) says where the failure is; the definition at that
+/// line is what the failure is about (I-055 S5).
+pub fn source_locations(text: &str) -> Vec<(String, usize)> {
+    let mut found: Vec<(String, usize)> = Vec::new();
+    for word in text.split(|c: char| c.is_whitespace()) {
+        let Some(at) = word.find(".rs:") else {
+            continue;
+        };
+        let path = word[..at + 3].trim_start_matches(['(', '`', '\'', '"']);
+        let line: String = word[at + 4..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        let (Ok(line), false) = (line.parse::<usize>(), path.is_empty()) else {
+            continue;
+        };
+        let location = (path.replace('\\', "/"), line);
+        if !found.contains(&location) {
+            found.push(location);
+        }
+    }
+    found
 }
 
 /// What a worker reads before its task's files' memory.

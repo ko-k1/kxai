@@ -9,7 +9,7 @@ reading_order: 2
 
 # Semantic World
 
-Status: **Partial — design, proposed; world versions, file and Rust-symbol entities, evidence, causal edges, and a commit check over touched definitions are built ([what exists today](#what-exists-today), I-055 S2 to S4); memory by entity and the rest are Future** as of 2026-11-27.
+Status: **Partial — design, proposed; world versions, file and Rust-symbol entities, evidence, causal edges, a commit check over touched definitions, and memory by definition are built ([what exists today](#what-exists-today), I-055); the rest is Future** as of 2026-11-27.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -187,7 +187,7 @@ Cognition
 
 ## Semantic World core (design)
 
-**Accepted by the user 2026-11-26 (I-055 S1), with all four decisions below; versions, entities, and their surfaces built (S2), evidence and causal edges built (S3), the commit check built (S4) by comparing three versions of each moved file instead of recording versions at task start (agreed 2026-11-27).** The
+**Accepted by the user 2026-11-26 (I-055 S1), with all four decisions below; versions, entities, and their surfaces built (S2), evidence and causal edges built (S3), the commit check built (S4) by comparing three versions of each moved file instead of recording versions at task start (agreed 2026-11-27), and memory by definition (S5).** The
 first built part of the Semantic World: narrow and single-process, each part
 read by the runtime, workers, or `koteli-cli`. It builds on the syntactic code
 graph (ADR-0007), the repository's commit log, and the
@@ -325,7 +325,9 @@ World versions and entities (I-055 S2, 2026-11-26):
   on the current file. Other definitions of the file still merge (I-036).
   Without a world the workflow merges as before. Chat-turn commits are not
   checked.
-- **Not yet**: memory linked to entities (S5).
+- **Memory by definition** (S5): project memory items name the
+  definitions they are about, and workers get the items about definitions
+  their targets use ([semantic memory](semantic-memory.md#what-exists-today)).
 
 ## Related documents
 

@@ -27,6 +27,10 @@ pub struct MemoryItemSummary {
     pub task_id: String,
     /// RFC 3339.
     pub recorded_at: String,
+    /// The definitions it is about (`rust:…` ids, I-055 S5); absent from
+    /// older daemons and for items about none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entities: Vec<String>,
 }
 
 /// The result of `memory.list`: items newest first.
@@ -52,6 +56,7 @@ mod tests {
                 files: vec!["src/lib.rs".into()],
                 task_id: "task-1".into(),
                 recorded_at: "2026-11-26T10:00:00+00:00".into(),
+                entities: Vec::new(),
             }],
         };
         assert_eq!(

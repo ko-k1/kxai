@@ -1516,12 +1516,13 @@ impl ApplicationBehaviorFactory {
         if items.is_empty() {
             return None;
         }
-        let mut files: Vec<String> = task
+        let targets: Vec<String> = task
             .target_paths()
             .iter()
             .filter(|path| path.is_relative())
             .map(|path| path.to_string_lossy().replace('\\', "/"))
             .collect();
+        let mut files = targets.clone();
         if let Some(graph) = &self.code_graph {
             for dependent in graph.file_dependents(&files.clone()).await {
                 if !files.contains(&dependent.path) {
@@ -1529,10 +1530,74 @@ impl ApplicationBehaviorFactory {
                 }
             }
         }
-        let now = crate::memory::hashes_of(self.repository.as_ref(), files.clone()).await;
-        let relevant = koteli_core::memory::relevant(&items, &files, &now);
+        let entities = self.used_entities(&targets).await;
+        // WHY every item's files: one found by entity rests on a file
+        // outside `files`, and staleness is judged by each of its files.
+        let hashed: BTreeSet<String> = files
+            .iter()
+            .cloned()
+            .chain(
+                items
+                    .iter()
+                    .flat_map(|item| item.files.iter().map(|file| file.path.clone())),
+            )
+            .collect();
+        let now = crate::memory::hashes_of(self.repository.as_ref(), hashed).await;
+        let relevant = koteli_core::memory::relevant(&items, &files, &entities, &now);
         koteli_core::memory::render(&relevant)
     }
+}
+
+impl ApplicationBehaviorFactory {
+    /// The definitions `targets` use from the files they depend on (one
+    /// hop): those whose name a target's text holds (I-055 S5).
+    ///
+    /// WHY by name in the text: the module graph says which file a target
+    /// depends on, not which of its definitions; a name the target never
+    /// writes is not one it uses.
+    async fn used_entities(&self, targets: &[String]) -> Vec<String> {
+        let Some(graph) = &self.code_graph else {
+            return Vec::new();
+        };
+        let mut texts = Vec::new();
+        for target in targets {
+            if let Ok(content) = self.repository.read_file(Path::new(target)).await {
+                texts.push(String::from_utf8_lossy(&content).into_owned());
+            }
+        }
+        let mut used = Vec::new();
+        for dependency in graph.file_dependencies(targets).await {
+            let Ok(content) = self.repository.read_file(Path::new(&dependency)).await else {
+                continue;
+            };
+            for entity in crate::world::entities_of(&dependency, &content) {
+                let Some(name) = entity_name(&entity.id) else {
+                    continue;
+                };
+                if texts.iter().any(|text| names_word(text, name)) {
+                    used.push(entity.id);
+                }
+            }
+        }
+        used
+    }
+}
+
+/// The definition's own name in a `rust:` entity id (`…::Owner::name#kind`).
+fn entity_name(id: &str) -> Option<&str> {
+    let body = id.strip_prefix("rust:")?;
+    let body = body.split('#').next()?;
+    body.rsplit("::").next()
+}
+
+/// Whether `text` holds `name` as a whole identifier.
+fn names_word(text: &str, name: &str) -> bool {
+    let is_ident = |c: char| c.is_alphanumeric() || c == '_';
+    text.match_indices(name).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + name.len()..].chars().next();
+        !before.is_some_and(is_ident) && !after.is_some_and(is_ident)
+    })
 }
 
 /// Stage a checkpoint's edits in the worker's overlay and hand off again
@@ -4318,6 +4383,89 @@ sys = { package = "demo-sys", path = "../sys" }
     }
 
     #[tokio::test]
+    async fn a_worker_is_told_the_memory_of_a_definition_its_target_uses() {
+        use koteli_core::memory::{MemoryFile, MemoryItem, MemoryKind, MemoryStatus, MemoryStore};
+        use koteli_core::repository::content_hash;
+
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("src")).unwrap();
+        let files = [
+            (
+                "src/lib.rs",
+                "pub mod math;\npub mod app;\npub mod other;\n",
+            ),
+            (
+                "src/math.rs",
+                "pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n\npub fn sub() {}\n",
+            ),
+            (
+                "src/app.rs",
+                "use crate::math::add;\npub fn run() -> i32 {\n    add(1, 2)\n}\n",
+            ),
+            (
+                "src/other.rs",
+                "use crate::math::sub;\npub fn go() {\n    sub()\n}\n",
+            ),
+        ];
+        let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
+        for (path, content) in files {
+            std::fs::write(root.path().join(path), content).unwrap();
+            repository
+                .write_file(Path::new(path), content.as_bytes())
+                .await
+                .unwrap();
+        }
+        let memory = Arc::new(koteli_infrastructure::memory_store::FileMemoryStore::new(
+            root.path().join("memory.jsonl"),
+        ));
+        memory
+            .record(
+                vec![MemoryItem {
+                    memory_version: koteli_core::memory::MEMORY_VERSION,
+                    id: "about-add".into(),
+                    kind: MemoryKind::Failure,
+                    status: MemoryStatus::Unverified,
+                    statement: "TypeCheck failed: --> src/math.rs:2:5 mismatched types".into(),
+                    provenance: "system".into(),
+                    files: vec![MemoryFile {
+                        path: "src/math.rs".into(),
+                        hash: Some(content_hash(files[1].1.as_bytes())),
+                    }],
+                    task: TaskId::new(),
+                    recorded_at: chrono::Utc::now(),
+                    entities: vec!["rust:src/math.rs::add#function".into()],
+                }],
+                &HashMap::new(),
+            )
+            .await
+            .unwrap();
+        let graph = CodeGraphService::new(root.path().to_path_buf());
+        graph.refresh().await.unwrap();
+        let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(OfflineBackend),
+            repository,
+            "offline".into(),
+            "mock".into(),
+            None,
+            None,
+            HashMap::new(),
+        )
+        .with_code_graph(graph)
+        .with_memory(memory);
+
+        let block = factory
+            .project_memory(&task(&["src/app.rs"]))
+            .await
+            .expect("app.rs uses add");
+        assert!(block.contains("mismatched types"), "{block}");
+        assert_eq!(
+            factory.project_memory(&task(&["src/other.rs"])).await,
+            None,
+            "other.rs depends on math.rs but names only sub"
+        );
+    }
+
+    #[tokio::test]
     async fn workers_are_told_the_memory_of_their_files_and_their_dependents() {
         use koteli_core::memory::{MemoryFile, MemoryItem, MemoryKind, MemoryStatus, MemoryStore};
         use koteli_core::repository::content_hash;
@@ -4356,6 +4504,7 @@ sys = { package = "demo-sys", path = "../sys" }
             }],
             task: TaskId::new(),
             recorded_at: chrono::Utc::now(),
+            entities: Vec::new(),
         };
         memory
             .record(

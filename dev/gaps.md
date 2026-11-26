@@ -60,7 +60,7 @@ and is no longer tracked.
 | Component | Status | Reality |
 |-----------|--------|---------|
 | Project memory (failures, decisions, unknowns from task outcomes) | 🟡 Partial | I-054 S2: recorded when a task ends, kept in `memory.jsonl`, superseded by a later decision, listed with staleness by `koteli-cli memory list`, given to each worker for its files and their dependents (S3), superseded by a merged decision covering its files and trimmed stale-first (S4). Not built: searching the targets' dependencies, chat turns reading it. The old `MemoryLayer` trait was removed. |
-| Semantic memory beyond the project memory (blocks, entities, evidence) | ⚪ Design | Not implemented. |
+| Semantic memory beyond the project memory (blocks, entities, evidence) | 🟡 Partial | I-055: memory items name the definitions they are about (S5), entities with blocks (S2), evidence (S3); workers get items about definitions their targets use. Missing: semantic blocks beyond code, entity state and history, retrieval beyond one dependency hop. |
 
 ## Semantic World
 

@@ -94,7 +94,8 @@ concrete adapters stay outside `koteli-agents`.
   a note rather than failing the task when the files already fill it.
   After it, a worker that may read gets the
   [project memory](../semantic/semantic-memory.md#what-exists-today) of its
-  files (labelled untrusted data, source `worker_project_memory`, at most
+  files, their dependents, and the definitions its targets use from the
+  files they depend on (labelled untrusted data, source `worker_project_memory`, at most
   8 items and 2 KiB), on every fresh attempt, when the daemon keeps one and
   anything is relevant; it too is replaced by a note when the files fill the
   total, and a memory that cannot be read is logged and left out.

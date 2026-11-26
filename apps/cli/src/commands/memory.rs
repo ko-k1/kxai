@@ -80,6 +80,17 @@ fn line(item: &MemoryItemSummary) -> String {
     if !item.files.is_empty() {
         line.push_str(&format!(" — {}", item.files.join(", ")));
     }
+    if !item.entities.is_empty() {
+        let names: Vec<&str> = item
+            .entities
+            .iter()
+            .map(|id| {
+                let body = id.split('#').next().unwrap_or(id);
+                body.rsplit("::").next().unwrap_or(body)
+            })
+            .collect();
+        line.push_str(&format!(" · about {}", names.join(", ")));
+    }
     line
 }
 
@@ -112,16 +123,18 @@ mod tests {
             files: vec!["src/lib.rs".into()],
             task_id: "task-01a212e9-82e2-7cd1".into(),
             recorded_at: "2026-11-26T10:00:00+00:00".into(),
+            entities: Vec::new(),
         }
     }
 
     #[tokio::test]
     async fn text_lists_each_item_with_its_status_staleness_and_provenance() {
         let mut gateway = Remembered(
-            vec![
-                item("unverified", true, "system"),
-                item("superseded", false, "model:reviewer"),
-            ],
+            vec![item("unverified", true, "system"), {
+                let mut about = item("superseded", false, "model:reviewer");
+                about.entities = vec!["rust:src/lib.rs::Calc::add#method".into()];
+                about
+            }],
             None,
         );
         let mut out = Vec::new();
@@ -145,7 +158,7 @@ mod tests {
             text,
             "Project memory:\n  [failure · unverified, stale · 2026-11-26 · task-01a212e9-82e2-7cd1] Tests \
              failed: sub(5, 3) was 8 — src/lib.rs\n  [failure · superseded · 2026-11-26 · \
-             task-01a212e9-82e2-7cd1] Tests failed: sub(5, 3) was 8 (model:reviewer) — src/lib.rs\n"
+             task-01a212e9-82e2-7cd1] Tests failed: sub(5, 3) was 8 (model:reviewer) — src/lib.rs · about add\n"
         );
     }
 

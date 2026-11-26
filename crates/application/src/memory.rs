@@ -65,6 +65,57 @@ pub(crate) async fn hashes_of(
     hashes
 }
 
+impl MemoryKeepingStore {
+    /// Name the definitions each of `items` is about (I-055 S5): a
+    /// decision's are those its commit changed; a failure's, the definition
+    /// at each source location its statement names, in the file as it is now.
+    ///
+    /// WHY as it is now: the attempt's own content is not kept, so a line
+    /// can be a few lines off; the definition around it is still the likely
+    /// one, and a line in test code names none.
+    async fn link_entities(&self, record: &TaskRecord, items: &mut [MemoryItem]) {
+        use koteli_core::memory::{MemoryKind, source_locations};
+        for item in items.iter_mut() {
+            match item.kind {
+                MemoryKind::Decision => {
+                    if let Some(world) = &self.world {
+                        match world.committed_entities(record.task.id).await {
+                            Ok(entities) => item.entities = entities,
+                            Err(error) => {
+                                warn!(task = %record.task.id, %error, "a decision's definitions could not be read")
+                            }
+                        }
+                    }
+                }
+                MemoryKind::Failure | MemoryKind::Unknown => {
+                    for (path, line) in source_locations(&item.statement) {
+                        let Ok(content) = self.repository.read_file(Path::new(&path)).await else {
+                            continue;
+                        };
+                        let at = crate::world::entities_of(&path, &content)
+                            .into_iter()
+                            .filter(|entity| {
+                                entity
+                                    .span
+                                    .is_some_and(|(first, last)| first <= line && line <= last)
+                            })
+                            // WHY the narrowest: a method sits inside its
+                            // module's span too.
+                            .min_by_key(|entity| {
+                                entity.span.map_or(usize::MAX, |(first, last)| last - first)
+                            });
+                        if let Some(entity) = at
+                            && !item.entities.contains(&entity.id)
+                        {
+                            item.entities.push(entity.id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[async_trait]
 impl TaskRecordStore for MemoryKeepingStore {
     async fn save(&self, record: &TaskRecord) -> Result<(), TaskRecordStoreError> {
@@ -77,7 +128,8 @@ impl TaskRecordStore for MemoryKeepingStore {
                 .map(|path| path.to_string_lossy().replace('\\', "/"))
                 .collect::<Vec<_>>();
             let mut hashes = hashes_of(self.repository.as_ref(), targets).await;
-            let items = items_from(record, |path| hashes.get(path).cloned().flatten());
+            let mut items = items_from(record, |path| hashes.get(path).cloned().flatten());
+            self.link_entities(record, &mut items).await;
             // WHY only when trimming is due: staleness then decides what goes,
             // and reading every file the memory names costs a read per file.
             if !items.is_empty()
@@ -176,6 +228,7 @@ pub(crate) fn summary(listed: ListedItem) -> koteli_protocol::MemoryItemSummary 
         files: item.files.into_iter().map(|file| file.path).collect(),
         task_id: item.task.to_string(),
         recorded_at: item.recorded_at.to_rfc3339(),
+        entities: item.entities,
     }
 }
 
@@ -330,6 +383,7 @@ mod tests {
                     }],
                     task: TaskId::new(),
                     recorded_at: chrono::Utc::now() - chrono::Duration::minutes(1),
+                    entities: Vec::new(),
                 }
             })
             .collect();
@@ -359,6 +413,74 @@ mod tests {
         assert_eq!(ids.len(), MEMORY_MAX_ITEMS);
         assert!(!ids.contains(&"filler-7".to_owned()), "the stale item went");
         assert!(ids.contains(&"filler-0".to_owned()), "the oldest stayed");
+    }
+
+    #[tokio::test]
+    async fn items_name_the_definitions_they_are_about() {
+        use koteli_core::snapshot_pins::{CommittedFile, WorldObserver};
+        use koteli_infrastructure::world_store::FileWorldStore;
+
+        let fixture = fixture().await;
+        let source = "pub fn add() {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {}\n}\n";
+        fixture
+            .repository
+            .write_file(Path::new("src/lib.rs"), source.as_bytes())
+            .await
+            .unwrap();
+        let store = Arc::new(FileWorldStore::new(fixture._home.path().join("world")));
+        let world =
+            crate::world::WorldService::new(store.clone(), store, fixture.repository.clone());
+        world
+            .committed(
+                koteli_shared::id::CommitId::new(),
+                vec![CommittedFile {
+                    path: "src/lib.rs".into(),
+                    hash: Some(content_hash(source.as_bytes())),
+                }],
+                None,
+            )
+            .await;
+        let keeping = MemoryKeepingStore::new(
+            Arc::new(Records::default()),
+            fixture.memory.clone(),
+            fixture.repository.clone(),
+        )
+        .with_world(world.clone());
+
+        let mut failed = TaskRecord::new(task(TaskState::Failed));
+        failed.checks = vec![ValidationResult::failed(
+            "Tests",
+            true,
+            "error: --> src/lib.rs:2:5 mismatched\nthread 't' panicked at src/lib.rs:8:5:",
+        )];
+        keeping.save(&failed).await.unwrap();
+        let mut merged = TaskRecord::new(task(TaskState::Merged)).with_committed(vec![
+            koteli_core::snapshot_pins::CommittedFile {
+                path: "src/lib.rs".into(),
+                hash: Some(content_hash(source.as_bytes())),
+            },
+        ]);
+        merged.checks = vec![ValidationResult::passed("Tests", true)];
+        world.record_outcome(&merged).await.unwrap();
+        keeping.save(&merged).await.unwrap();
+
+        let items = fixture.memory.list().await.unwrap();
+        let by_kind = |kind: MemoryKind| {
+            items
+                .iter()
+                .find(|item| item.kind == kind)
+                .map(|item| item.entities.clone())
+                .unwrap()
+        };
+        assert_eq!(
+            by_kind(MemoryKind::Failure),
+            ["rust:src/lib.rs::add#function"],
+            "the test's own line names no definition"
+        );
+        assert_eq!(
+            by_kind(MemoryKind::Decision),
+            ["rust:src/lib.rs::add#function"]
+        );
     }
 
     #[tokio::test]

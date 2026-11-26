@@ -186,6 +186,7 @@ fn listed(
         }],
         task: TaskId::new(),
         recorded_at: Utc::now() - chrono::Duration::minutes(minute),
+        entities: Vec::new(),
     }
 }
 
@@ -251,7 +252,7 @@ fn a_worker_is_told_live_items_on_its_files_failures_first() {
     .into();
     let files = vec!["src/a.rs".to_owned(), "src/b.rs".to_owned()];
 
-    let kept: Vec<&str> = relevant(&items, &files, &now)
+    let kept: Vec<&str> = relevant(&items, &files, &[], &now)
         .iter()
         .map(|item| item.id.as_str())
         .collect();
@@ -261,7 +262,7 @@ fn a_worker_is_told_live_items_on_its_files_failures_first() {
         ["i-2", "i-6", "i-5", "i-1"],
         "superseded, stale, and other files are left out"
     );
-    assert!(relevant(&items, &["src/none.rs".to_owned()], &now).is_empty());
+    assert!(relevant(&items, &["src/none.rs".to_owned()], &[], &now).is_empty());
 }
 
 #[test]
@@ -278,7 +279,7 @@ fn the_block_is_bounded_and_absent_when_nothing_is_relevant() {
         })
         .collect();
     let now = [("src/a.rs".to_owned(), Some("h".to_owned()))].into();
-    let kept = relevant(&many, &["src/a.rs".to_owned()], &now);
+    let kept = relevant(&many, &["src/a.rs".to_owned()], &[], &now);
     assert_eq!(kept.len(), MEMORY_CONTEXT_ITEMS);
 
     let block = render(&kept).unwrap();
@@ -399,4 +400,80 @@ fn a_merged_sub_task_teaches_no_decision_of_its_own_but_its_failures() {
 
     let kinds: Vec<MemoryKind> = items.iter().map(|item| item.kind).collect();
     assert_eq!(kinds, [MemoryKind::Failure]);
+}
+
+#[test]
+fn an_item_about_a_definition_a_task_uses_is_told_whatever_its_file() {
+    let mut about_add = listed(
+        MemoryKind::Failure,
+        MemoryStatus::Unverified,
+        "src/math.rs",
+        "h",
+        1,
+    );
+    about_add.entities = vec!["rust:src/math.rs::add#function".into()];
+    let other = listed(
+        MemoryKind::Failure,
+        MemoryStatus::Unverified,
+        "src/math.rs",
+        "h",
+        2,
+    );
+    let items = vec![about_add, other];
+    let now = [("src/math.rs".to_owned(), Some("h".to_owned()))].into();
+
+    let kept = relevant(
+        &items,
+        &["src/app.rs".to_owned()],
+        &["rust:src/math.rs::add#function".to_owned()],
+        &now,
+    );
+
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].id, "i-1");
+}
+
+#[test]
+fn source_locations_are_read_from_compiler_and_panic_lines() {
+    let message = "error[E0308]: mismatched types\n  --> src/math.rs:12:5\nthread 't' panicked at \
+                   crates/x/src/lib.rs:6:22:\nsee docs/a.md:3 and src/a.rs:abc --> src/math.rs:12:9";
+    assert_eq!(
+        source_locations(message),
+        [
+            ("src/math.rs".to_owned(), 12),
+            ("crates/x/src/lib.rs".to_owned(), 6)
+        ]
+    );
+}
+
+#[test]
+fn an_item_recorded_before_entities_existed_still_reads() {
+    let item = listed(
+        MemoryKind::Failure,
+        MemoryStatus::Unverified,
+        "src/a.rs",
+        "h",
+        1,
+    );
+    let line = serde_json::to_string(&item).unwrap();
+    assert!(
+        !line.contains("entities"),
+        "an item without them is written as before"
+    );
+    let read: MemoryItem = serde_json::from_str(&line).unwrap();
+    assert!(read.entities.is_empty());
+}
+
+#[test]
+fn a_compiler_message_s_gutter_lines_are_left_out() {
+    let mut record = TaskRecord::new(task(TaskState::Failed));
+    record.checks = vec![ValidationResult::failed(
+        "TypeCheck",
+        true,
+        "error[E0308]: mismatched types\n --> src/math.rs:2:5\n  |\n2 |     \"x\"\n  |     ^^^ expected `i32`\n  |     ---",
+    )];
+    assert_eq!(
+        items_from(&record, hash)[0].statement,
+        "TypeCheck failed: error[E0308]: mismatched types | --> src/math.rs:2:5 | 2 |     \"x\" | ^^^ expected `i32`"
+    );
 }

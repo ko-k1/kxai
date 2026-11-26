@@ -26,6 +26,25 @@ impl CodeGraphService {
     /// not wait on a parse. A dependent's edge lives in the dependent's own
     /// file, which the commit did not change, so the index as it stands
     /// already holds it.
+    /// The indexed files each of `paths` names (one hop, I-055 S5), sorted,
+    /// without `paths` themselves.
+    pub async fn file_dependencies(&self, paths: &[String]) -> Vec<String> {
+        let index = self.read().await;
+        let (overlay, hidden) = (BTreeMap::new(), HashSet::new());
+        let view = index.view(&overlay, &hidden);
+        let mut found = BTreeSet::new();
+        for path in paths.iter().filter(|path| path.ends_with(".rs")) {
+            for edge in view.file_dependencies(path).unwrap_or_default() {
+                if let koteli_semantic::index::ModuleNode::File(file) = edge.node
+                    && !paths.iter().any(|path| path == file)
+                {
+                    found.insert(file.to_owned());
+                }
+            }
+        }
+        found.into_iter().collect()
+    }
+
     pub async fn file_dependents(&self, paths: &[String]) -> Vec<ReadDependency> {
         let index = self.read().await;
         let (overlay, hidden) = (BTreeMap::new(), HashSet::new());
