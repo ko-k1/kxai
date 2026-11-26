@@ -16,6 +16,10 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **The project memory supersedes and trims like it should (I-054 S4)**: a merged change now
+  supersedes earlier items on any subset of its files (a change over `a.rs` and `b.rs` replaces a
+  failure on `a.rs`), a coordinated task's steps no longer each record a decision of their own, and
+  past 500 items stale ones are dropped before the oldest.
 - **Workers are told what earlier tasks on their files taught (I-054 S3)**: each fresh worker
   attempt that may read gets a `Project memory` block after the code map, holding the remembered
   failures, unknowns, and merged decisions on its targets and their code-graph dependents (live, not

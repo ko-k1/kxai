@@ -67,11 +67,24 @@ impl TaskRecordStore for MemoryKeepingStore {
                 .iter()
                 .map(|path| path.to_string_lossy().replace('\\', "/"))
                 .collect::<Vec<_>>();
-            let hashes = hashes_of(self.repository.as_ref(), targets).await;
+            let mut hashes = hashes_of(self.repository.as_ref(), targets).await;
             let items = items_from(record, |path| hashes.get(path).cloned().flatten());
+            // WHY only when trimming is due: staleness then decides what goes,
+            // and reading every file the memory names costs a read per file.
+            if !items.is_empty()
+                && let Ok(known) = self.memory.list().await
+                && known.len() + items.len() > koteli_core::memory::MEMORY_MAX_ITEMS
+            {
+                let paths = known
+                    .iter()
+                    .flat_map(|item| item.files.iter().map(|file| file.path.clone()))
+                    .filter(|path| !hashes.contains_key(path))
+                    .collect::<std::collections::BTreeSet<_>>();
+                hashes.extend(hashes_of(self.repository.as_ref(), paths).await);
+            }
             // WHY logged, not returned: the task's record is saved; memory
             // is what later tasks learn from, and must not fail this one.
-            if let Err(error) = self.memory.record(items).await {
+            if let Err(error) = self.memory.record(items, &hashes).await {
                 warn!(task = %record.task.id, %error, "the project memory did not record a finished task");
             }
         }
@@ -266,6 +279,68 @@ mod tests {
         assert_eq!(listed[0].item.statement, "Tests failed: sub(5, 3) was 8");
         assert_eq!(listed[0].item.files[0].hash, Some(content_hash(b"v1")));
         assert!(!listed[0].stale);
+    }
+
+    #[tokio::test]
+    async fn at_the_limit_a_stale_item_goes_before_the_oldest() {
+        use koteli_core::memory::{MEMORY_MAX_ITEMS, MEMORY_VERSION, MemoryFile};
+
+        let fixture = fixture().await;
+        fixture
+            .repository
+            .write_file(Path::new("src/old.rs"), b"moved on")
+            .await
+            .unwrap();
+        let fresh = Some(content_hash(b"v1"));
+        let filler: Vec<MemoryItem> = (0..MEMORY_MAX_ITEMS)
+            .map(|index| {
+                let (path, hash) = if index == 7 {
+                    ("src/old.rs", Some("before".to_owned()))
+                } else {
+                    ("src/lib.rs", fresh.clone())
+                };
+                MemoryItem {
+                    memory_version: MEMORY_VERSION,
+                    id: format!("filler-{index}"),
+                    kind: MemoryKind::Unknown,
+                    status: MemoryStatus::Unverified,
+                    statement: "filler".into(),
+                    provenance: "system".into(),
+                    files: vec![MemoryFile {
+                        path: path.into(),
+                        hash,
+                    }],
+                    task: TaskId::new(),
+                    recorded_at: chrono::Utc::now() - chrono::Duration::minutes(1),
+                }
+            })
+            .collect();
+        fixture
+            .memory
+            .record(filler, &HashMap::new())
+            .await
+            .unwrap();
+        let store = MemoryKeepingStore::new(
+            Arc::new(Records::default()),
+            fixture.memory.clone(),
+            fixture.repository.clone(),
+        );
+        let mut failed = TaskRecord::new(task(TaskState::Failed));
+        failed.checks = vec![ValidationResult::failed("Tests", true, "boom")];
+
+        store.save(&failed).await.unwrap();
+
+        let ids: Vec<String> = fixture
+            .memory
+            .list()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        assert_eq!(ids.len(), MEMORY_MAX_ITEMS);
+        assert!(!ids.contains(&"filler-7".to_owned()), "the stale item went");
+        assert!(ids.contains(&"filler-0".to_owned()), "the oldest stayed");
     }
 
     #[tokio::test]

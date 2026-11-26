@@ -4358,11 +4358,14 @@ sys = { package = "demo-sys", path = "../sys" }
             recorded_at: chrono::Utc::now(),
         };
         memory
-            .record(vec![
-                item("src/b.rs", b, "Tests failed in the dependent"),
-                item("src/a.rs", "an older a", "TypeCheck failed on a stale a"),
-                item("src/c.rs", "c", "Lint failed elsewhere"),
-            ])
+            .record(
+                vec![
+                    item("src/b.rs", b, "Tests failed in the dependent"),
+                    item("src/a.rs", "an older a", "TypeCheck failed on a stale a"),
+                    item("src/c.rs", "c", "Lint failed elsewhere"),
+                ],
+                &HashMap::new(),
+            )
             .await
             .unwrap();
         let graph = CodeGraphService::new(root.path().to_path_buf());

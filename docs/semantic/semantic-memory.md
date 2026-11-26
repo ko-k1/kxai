@@ -9,7 +9,7 @@ reading_order: 16
 
 # Semantic Memory
 
-Status: **Partial — the project memory's store, recording, listing, and retrieval into workers are built (I-054 S2, S3); consolidation and the rest of Semantic Memory are Future** as of 2026-11-26.
+Status: **Partial — the project memory's store, recording, listing, retrieval into workers, supersession, and trimming are built (I-054); the rest of Semantic Memory is Future** as of 2026-11-26.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -108,7 +108,7 @@ Memory provides durable semantic continuity; the current world and verification 
 
 ## Project memory (design)
 
-**Accepted by the user 2026-11-26 (I-054 S1), with the three decisions below (workers only); items, writers, storage, supersession, and listing built (S2), retrieval and context built (S3).** The
+**Accepted by the user 2026-11-26 (I-054 S1), with the three decisions below (workers only); items, writers, storage, supersession, and listing built (S2), retrieval and context built (S3), supersession by covering decisions and stale-first trimming built (S4).** The
 first built part of Semantic Memory: what the system itself learned about a
 project, kept across tasks, found by what a new task touches, and given to
 its worker as data. It replaces the unimplemented `MemoryStore` trait and its
@@ -196,16 +196,19 @@ The project memory records and lists (I-054 S2, 2026-11-26):
 - **Items** (`koteli-core::memory`): `items_from` derives a `failure` per
   distinct failed check across a finished task's attempts (`model:reviewer`
   provenance for `Review`), a `decision` for a merged task (`verified` only
-  when its checks assess `VERIFIED`, files from its commit), and an `unknown`
-  per unresolved plan item; `supersede` marks earlier items on exactly a new
-  decision's files `superseded`. Running tasks teach nothing.
+  when its checks assess `VERIFIED`, files from its commit; a sub-task records
+  none, its change landing in its parent's commit), and an `unknown` per
+  unresolved plan item; `supersede` marks `superseded` every earlier item of
+  another task whose files a new decision all covers. Running tasks teach
+  nothing.
 - **Recording**: `MemoryKeepingStore` wraps the daemon's task record store;
   once a terminal record is saved, its items are recorded with each target's
   hash now. A failed memory write is logged and never fails the task.
 - **Storage**: `~/.koteli/runtime/<project-hash>/memory.jsonl`, one
   `memory_version: 1` item per line, rewritten through temp file, sync,
-  rename; an item id is recorded once; past 500 items, superseded ones then
-  the oldest go. A line of another version or unreadable is skipped and
+  rename; an item id is recorded once; past 500 items, superseded ones go
+  first, then stale ones (every remembered file is hashed only when a
+  record would pass the limit), then the oldest. A line of another version or unreadable is skipped and
   logged, and kept in the file until the next rewrite.
 - **Listing**: `memory.list` (`file?`) and `koteli-cli memory list [--file
   <path>]` (`--output json`: one item per line), newest first, each item
@@ -221,8 +224,8 @@ The project memory records and lists (I-054 S2, 2026-11-26):
   untrusted data (`worker_project_memory`); nothing relevant, no block. The
   graph gives no dependencies (files the targets use), so those are not
   searched. Chat turns do not read it.
-- **Not yet**: consolidation (S4); whether a real model avoids a remembered
-  failure is unobserved (the live check used the scripted stub).
+- **Not yet**: whether a real model avoids a remembered failure is
+  unobserved (the live checks used the scripted stub).
 
 ## Related documents
 

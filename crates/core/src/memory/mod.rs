@@ -91,8 +91,14 @@ pub struct MemoryItem {
 #[async_trait]
 pub trait MemoryStore: Send + Sync {
     /// Add `items`, marking earlier items `superseded` when a new
-    /// `decision` covers exactly their files.
-    async fn record(&self, items: Vec<MemoryItem>) -> Result<(), MemoryError>;
+    /// `decision` covers all their files; past [`MEMORY_MAX_ITEMS`], drop
+    /// superseded items, then those stale by `now` (each file's hash now,
+    /// see [`is_stale`]), then the oldest.
+    async fn record(
+        &self,
+        items: Vec<MemoryItem>,
+        now: &HashMap<String, Option<String>>,
+    ) -> Result<(), MemoryError>;
     /// Every item, newest first.
     async fn list(&self) -> Result<Vec<MemoryItem>, MemoryError>;
 }
@@ -111,8 +117,8 @@ pub enum MemoryError {
 /// - a `failure` per distinct failed check across its attempts (a `Review`
 ///   finding carries the reviewer's words, so its provenance is
 ///   `model:reviewer`);
-/// - a `decision` when it merged: its description and the files its commit
-///   wrote, `verified` only when its checks assess `VERIFIED`;
+/// - a `decision` when it merged and is no sub-task: its description and
+///   the files its commit wrote, `verified` only when its checks assess `VERIFIED`;
 /// - an `unknown` per item its plan left unresolved.
 ///
 /// A task still running, or one that ended without checks or a plan, teaches
@@ -185,7 +191,9 @@ pub fn items_from(
             targets.clone(),
         );
     }
-    if task.state == TaskState::Merged {
+    // WHY not a sub-task's: its change lands only in its parent's commit,
+    // which the parent's own decision records.
+    if task.state == TaskState::Merged && task.parent.is_none() {
         let verification = assess(&record.checks);
         let status = if verification.state == VerificationState::Verified {
             MemoryStatus::Verified
@@ -359,23 +367,30 @@ pub fn render(items: &[&MemoryItem]) -> Option<String> {
 }
 
 /// `existing` with every item a new `decision` in `added` replaces marked
-/// `superseded`: same set of file paths, recorded earlier.
+/// `superseded`: another task's, recorded no later, resting only on files
+/// the decision changed.
+///
+/// WHY a subset, not only the same files: a change over `a.rs` and `b.rs`
+/// that merged replaces what an earlier task learned about `a.rs` alone.
 pub fn supersede(existing: &mut [MemoryItem], added: &[MemoryItem]) {
-    fn paths(item: &MemoryItem) -> Vec<String> {
-        let mut paths: Vec<String> = item.files.iter().map(|file| file.path.clone()).collect();
-        paths.sort_unstable();
-        paths
-    }
     for decision in added
         .iter()
         .filter(|item| item.kind == MemoryKind::Decision)
     {
-        let covered = paths(decision);
+        let covered: Vec<&str> = decision
+            .files
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect();
         for item in existing.iter_mut() {
             if item.task != decision.task
                 && item.status != MemoryStatus::Superseded
                 && item.recorded_at <= decision.recorded_at
-                && paths(item) == covered
+                && !item.files.is_empty()
+                && item
+                    .files
+                    .iter()
+                    .all(|file| covered.contains(&file.path.as_str()))
             {
                 item.status = MemoryStatus::Superseded;
             }
