@@ -208,7 +208,7 @@ Pages: [Scheduler](../docs/core/scheduler.md)
 | Basic priority queue | 🟢 Done | Tasks scheduled by priority order. |
 | Dependency-aware scheduling | 🟢 Done | `TaskBlocked` event when deps not met, auto-dispatch when deps complete. |
 | Parallel execution | 🟢 Done | `dispatch_pending` (`crates/core/src/runtime/dispatch.rs`) starts every ready task up to the global limit (`workers`, default 5, or `kotelid --workers`); a task whose targets overlap a running writer's waits, and an orchestration parent yields its slot to its children ([scheduler](../docs/core/scheduler.md)). Checked by I-038 S2: the scheduler's tests (the limit holds a second task until the first yields) and runtime tests with two and three tasks running at once pass. Domain limits and deadline scoring are deferred (release scope). |
-| Semantic conflict detection in scheduler | ⚪ Design | Not implemented — depends on semantic index. |
+| Semantic conflict detection in scheduler | 🟡 Partial | I-056 S2: tasks on one file run together when the definitions their descriptions name there are disjoint, else wait. Missing: dependents of locked definitions, non-Rust definitions, locks the worker discovers. |
 | Domain resource limits | ❌ Not Yet Documented | No domain model exists; the [scheduler](../docs/core/scheduler.md#current-limits) lists the absence, with no design. |
 | Complex priority scoring (deadline urgency, depth, etc.) | ❌ Not Yet Documented | Simple u8 priority only; the [scheduler](../docs/core/scheduler.md#current-limits) lists the absence, with no design. |
 | Deadlock detection | ⚪ Design | Not implemented. |
@@ -220,7 +220,7 @@ Pages: [Consistency model](../docs/core/consistency-model.md)
 | Component | Status | Reality |
 |-----------|--------|---------|
 | File-level snapshot isolation | 🟡 Partial | Workers have private write overlays and original-content hashes. A task worker under `kotelid` reads one version per model turn: a task's or a chat turn's commit first pins the versions it replaces into running task workers' overlays, and each worker drops its pins before its next turn ([stable snapshot reads](../docs/core/consistency-model.md#current-behavior)); a chat turn's commit also sends the stale-read notice (`TaskStaleByChat`, `chat_stale` in `task status`). A daemon chat undo pins and notifies the same way (I-009); outside edits are still read live. A task worker's commit fails a retryable `reads_unchanged` check when a file it read and left unchanged moved on, so stale reads are detected, not prevented, and the retry continues the attempt from its checkpoint when nothing else failed; pins across a whole attempt and rebase are not implemented. The TUI and GUI task details list chat stale reads in each attempt's line, as `koteli-cli task status` does. A chat turn's change is checked against the version of the file the turn last read, so a rewrite from a stale read conflicts instead of erasing a newer edit. |
-| Semantic locking | ⚪ Design | Not implemented — depends on semantic index. |
+| Semantic locking | 🟡 Partial | I-056 S2: in-memory definition locks from a task's description (`DefinitionLocks`), held while it runs. Missing: locks on read definitions, lock upgrades, persisted locks. |
 | MVCC semantics with rebase | ⚪ Design | Snapshots are flat copies; no rebase. |
 | Consistency levels (Strong/Eventual/Causal) | ⚪ Design | Not implemented. |
 

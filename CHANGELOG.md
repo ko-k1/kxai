@@ -16,6 +16,10 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **Tasks on different functions of one file run together (I-056 S2)**: a task locks the
+  definitions its description names in its target `.rs` files (the whole file when it names none),
+  and the scheduler holds a task back only when a running task locks one of the same definitions;
+  before, any two tasks on one file ran one after the other.
 - **Project memory follows definitions, not only files (I-055 S5)**: memory items name the
   definitions they are about (a merged change, those its commit changed; a failure, the definition
   its error points to), and a worker on `app.rs` that calls `add` is told what earlier tasks learned

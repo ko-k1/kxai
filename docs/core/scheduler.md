@@ -70,6 +70,19 @@ targets contain every child's, and its children run while it waits for them.
 Tasks with no writable targets never wait. Time spent waiting is queue time,
 which is not charged to a task's budget.
 
+Under `kotelid` over a project on disk, each task also **locks definitions**
+(I-056 S2): when it is first considered, the daemon reads each writable
+`.rs` target and keeps the non-test definitions whose name or `Owner::name`
+the task's description holds as a whole identifier
+(`DefinitionLocks`, `ProjectDefinitionLocks`); a target naming none, not
+Rust, or unreadable is locked whole. Two tasks on the same file do not wait
+on each other when both lock definitions there and no definition is locked
+by both; a directory target, a whole-file lock, or a shared definition waits
+as above. A wrong guess costs a retry, not an edit: the commit's `entities`
+check refuses a change whose touched definition moved on
+([consistency model](consistency-model.md#definition-level-consistency-design-i-056)).
+Locks are kept in memory with the queue.
+
 ## Dependency and capacity state
 
 - `complete_task` releases a running slot and records dependency completion.
@@ -90,7 +103,8 @@ The current scheduler has:
 - one global concurrency limit;
 - no domain/resource-class limits;
 - no deadlines in priority scoring;
-- no semantic conflict detection (overlap is by path only);
+- semantic conflict detection only by definitions a description names (no
+  dependents, no non-Rust definitions);
 - no distributed leases or durable queue;
 - no preemption beyond explicit cancellation/suspension paths.
 
