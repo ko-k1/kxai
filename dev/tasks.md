@@ -28,6 +28,11 @@ None.
 
 ### I-055 Semantic World core
 
+#### T-254: I-055 S3 — the evidence store and causal edges
+- **Status**: ✅ done | **Priority**: high | **Area**: core (world, memory), infrastructure (world store, memory store), application (world service, record stores), protocol, cli
+- **Desc**: [plan](../.agents/plans/2026-11-26-i055-s3-evidence.md): evidence from finished task records; `caused_by` (matched by files, the user's choice), `verified_by`, `triggered_by`, `supersedes`; `evidence.jsonl` and `causal.jsonl` v1; `world entity` shows them.
+- **Acceptance passed** (2026-11-26): live with the stub: a task whose test always failed, then one whose first attempt failed (a flag the test consumes) and second passed; `koteli-cli world entity src/lib.rs` listed the failed and passed checks per attempt, the commit, `triggered_by` for each retry, `verified_by` for the passing checks, `world:1 caused_by` the merged task; `causal.jsonl` held the merged task's decision `supersedes` the first task's failure. Unit tests for derivation, matching and claiming, supersession pairs, the store, the wire shape, and the CLI, each seen failing first.
+
 #### T-253: I-055 S2 — world versions and entities
 - **Status**: ✅ done | **Priority**: high | **Area**: core (world, commit hook), infrastructure (world store), application (world service), protocol, kotelid, client, cli
 - **Desc**: [plan](../.agents/plans/2026-11-26-i055-s2-world-versions.md): a `WorldObserver` on every commit; `world.jsonl` and `entities.json` v1; file and Rust-symbol entities with blocks; `world.status`, `world.entity`, `koteli-cli world`.

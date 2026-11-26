@@ -7,7 +7,10 @@ use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use koteli_shared::id::TaskId;
 use serde::{Deserialize, Serialize};
+
+use crate::execution::TaskRecord;
 
 /// The version of [`WorldVersion`] and [`EntityTable`] this build writes and
 /// reads.
@@ -150,6 +153,275 @@ pub enum WorldError {
     Read(String),
     #[error("the world could not be written: {0}")]
     Write(String),
+}
+
+/// The most items `evidence.jsonl` keeps.
+pub const EVIDENCE_KEPT: usize = 5000;
+
+/// The most edges `causal.jsonl` keeps.
+pub const CAUSAL_KEPT: usize = 10000;
+
+/// What produced a piece of evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceKind {
+    /// A deterministic check of a change.
+    Check,
+    /// The independent reviewer's verdict.
+    Review,
+    /// A change that landed.
+    Commit,
+}
+
+/// What the evidence says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceOutcome {
+    Passed,
+    Failed,
+    Skipped,
+}
+
+/// One observation the runtime recorded about entities.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Evidence {
+    pub format: u32,
+    /// `<task>-e<n>`.
+    pub id: String,
+    pub kind: EvidenceKind,
+    pub outcome: EvidenceOutcome,
+    /// What was observed, on one line.
+    pub statement: String,
+    /// `system`, or `model:<role>` when the statement carries a model's words.
+    pub provenance: String,
+    pub task: TaskId,
+    /// The attempt (1-based) that produced it; 0 for a commit.
+    pub attempt: usize,
+    /// The world version current when it was recorded.
+    pub world_version: u64,
+    /// The entities it is about.
+    pub about: Vec<String>,
+    pub at: DateTime<Utc>,
+}
+
+/// How one node of the world led to another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CausalKind {
+    /// A world version by the task whose commit made it.
+    CausedBy,
+    /// A task by evidence that it passed.
+    VerifiedBy,
+    /// An attempt by the failing evidence it retried after.
+    TriggeredBy,
+    /// A memory item by the decision that replaced another.
+    Supersedes,
+}
+
+/// `from` `kind` `to`, over node ids `task:<id>`, `attempt:<task>/<n>`,
+/// `evidence:<id>`, `world:<n>`, `memory:<id>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CausalEdge {
+    pub format: u32,
+    pub from: String,
+    pub kind: CausalKind,
+    pub to: String,
+    pub at: DateTime<Utc>,
+}
+
+impl CausalEdge {
+    pub fn new(from: String, kind: CausalKind, to: String, at: DateTime<Utc>) -> Self {
+        Self {
+            format: WORLD_FORMAT_VERSION,
+            from,
+            kind,
+            to,
+            at,
+        }
+    }
+}
+
+/// Where evidence and causal edges are kept.
+#[async_trait]
+pub trait EvidenceStore: Send + Sync {
+    /// Every item, oldest first.
+    async fn evidence(&self) -> Result<Vec<Evidence>, WorldError>;
+    /// Every edge, oldest first.
+    async fn edges(&self) -> Result<Vec<CausalEdge>, WorldError>;
+    /// Add `evidence` (an id already kept is skipped) and `edges` (an edge
+    /// already kept is skipped).
+    async fn record_evidence(
+        &self,
+        evidence: Vec<Evidence>,
+        edges: Vec<CausalEdge>,
+    ) -> Result<(), WorldError>;
+}
+
+/// The world version a merged task's commit made: the newest of `versions`
+/// with no chat session whose files are exactly `committed`, recorded no
+/// later than `saved_at`, and not in `claimed`.
+///
+/// WHY by matching: a task record does not keep its commit id (the user
+/// chose matching over a persisted change, I-055 S3), and commits are
+/// serialized, so the task's own version is the newest one like it.
+pub fn version_of_commit<'a>(
+    versions: &'a [WorldVersion],
+    committed: &[String],
+    saved_at: DateTime<Utc>,
+    claimed: &[u64],
+) -> Option<&'a WorldVersion> {
+    let mut wanted: Vec<&str> = committed.iter().map(String::as_str).collect();
+    wanted.sort_unstable();
+    versions.iter().rev().find(|version| {
+        let mut files: Vec<&str> = version.files.iter().map(String::as_str).collect();
+        files.sort_unstable();
+        version.session.is_none()
+            && version.at <= saved_at
+            && !claimed.contains(&version.world_version)
+            && files == wanted
+    })
+}
+
+/// The evidence and edges a finished task's `record` gives: a check or
+/// review item per distinct outcome across its attempts, about `about`; a
+/// commit item for a merged top-level task, about the entities of `made`
+/// (its world version); and the edges between them. `world_version` is the
+/// version current now.
+pub fn evidence_from(
+    record: &TaskRecord,
+    about: &[String],
+    world_version: u64,
+    made: Option<&WorldVersion>,
+) -> (Vec<Evidence>, Vec<CausalEdge>) {
+    use crate::validation::ValidationStatus;
+    use koteli_shared::task::TaskState;
+    let task = &record.task;
+    if !task.state.is_terminal() {
+        return (Vec::new(), Vec::new());
+    }
+    let at = record.saved_at;
+    let attempts: Vec<&[crate::validation::ValidationResult]> = match &record.timing {
+        Some(timing) if !timing.attempts.is_empty() => timing
+            .attempts
+            .iter()
+            .map(|attempt| attempt.checks.as_slice())
+            .collect(),
+        _ => vec![record.checks.as_slice()],
+    };
+    let mut evidence: Vec<Evidence> = Vec::new();
+    let mut edges = Vec::new();
+    let mut failed_by_attempt: Vec<Vec<String>> = Vec::new();
+    let mut last_passed: Vec<String> = Vec::new();
+    for (index, checks) in attempts.iter().enumerate() {
+        let mut failed = Vec::new();
+        for check in checks.iter() {
+            let outcome = match check.status {
+                ValidationStatus::Passed => EvidenceOutcome::Passed,
+                ValidationStatus::Failed => EvidenceOutcome::Failed,
+                ValidationStatus::Skipped => EvidenceOutcome::Skipped,
+            };
+            let message = check
+                .message
+                .as_deref()
+                .map(crate::memory::one_line)
+                .unwrap_or_default();
+            let statement = if message.is_empty() {
+                check.check_name.clone()
+            } else {
+                format!("{}: {message}", check.check_name)
+            };
+            let review = check.check_name == "Review";
+            let id = match evidence
+                .iter()
+                .find(|item| item.outcome == outcome && item.statement == statement)
+            {
+                Some(known) => known.id.clone(),
+                None => {
+                    let id = format!("{}-e{}", task.id, evidence.len() + 1);
+                    evidence.push(Evidence {
+                        format: WORLD_FORMAT_VERSION,
+                        id: id.clone(),
+                        kind: if review {
+                            EvidenceKind::Review
+                        } else {
+                            EvidenceKind::Check
+                        },
+                        outcome,
+                        statement,
+                        provenance: if review { "model:reviewer" } else { "system" }.into(),
+                        task: task.id,
+                        attempt: index + 1,
+                        world_version,
+                        about: about.to_vec(),
+                        at,
+                    });
+                    id
+                }
+            };
+            if outcome == EvidenceOutcome::Failed {
+                failed.push(id);
+            } else if outcome == EvidenceOutcome::Passed && index + 1 == attempts.len() {
+                last_passed.push(id);
+            }
+        }
+        failed_by_attempt.push(failed);
+    }
+    // WHY only between attempts that both ran: the last attempt's failures
+    // triggered nothing.
+    for (index, failed) in failed_by_attempt
+        .iter()
+        .enumerate()
+        .take(attempts.len().saturating_sub(1))
+    {
+        for id in failed {
+            edges.push(CausalEdge::new(
+                format!("attempt:{}/{}", task.id, index + 2),
+                CausalKind::TriggeredBy,
+                format!("evidence:{id}"),
+                at,
+            ));
+        }
+    }
+    if task.state == TaskState::Merged && task.parent.is_none() {
+        let passing = last_passed;
+        for id in passing {
+            edges.push(CausalEdge::new(
+                format!("task:{}", task.id),
+                CausalKind::VerifiedBy,
+                format!("evidence:{id}"),
+                at,
+            ));
+        }
+        let files: Vec<String> = record
+            .committed
+            .iter()
+            .map(|file| file.path.clone())
+            .collect();
+        evidence.push(Evidence {
+            format: WORLD_FORMAT_VERSION,
+            id: format!("{}-e{}", task.id, evidence.len() + 1),
+            kind: EvidenceKind::Commit,
+            outcome: EvidenceOutcome::Passed,
+            statement: format!("committed {}", files.join(", ")),
+            provenance: "system".into(),
+            task: task.id,
+            attempt: 0,
+            world_version: made.map_or(world_version, |version| version.world_version),
+            about: made.map_or_else(|| about.to_vec(), |version| version.entities.clone()),
+            at,
+        });
+        if let Some(version) = made {
+            edges.push(CausalEdge::new(
+                format!("world:{}", version.world_version),
+                CausalKind::CausedBy,
+                format!("task:{}", task.id),
+                at,
+            ));
+        }
+    }
+    (evidence, edges)
 }
 
 #[cfg(test)]

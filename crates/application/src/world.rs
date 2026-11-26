@@ -7,17 +7,23 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::Utc;
+use koteli_core::execution::{
+    StoredTaskRecords, TaskRecord, TaskRecordStore, TaskRecordStoreError,
+};
 use koteli_core::repository::{Repository, content_hash};
 use koteli_core::snapshot_pins::{CommittedFile, WorldObserver};
 use koteli_core::world::{
-    EntityKind, EntityTable, FoundEntity, WORLD_FORMAT_VERSION, WorldError, WorldStore,
-    WorldVersion, advance,
+    CausalEdge, CausalKind, EntityKind, EntityTable, Evidence, EvidenceStore, FoundEntity,
+    WORLD_FORMAT_VERSION, WorldError, WorldStore, WorldVersion, advance, evidence_from,
+    version_of_commit,
 };
 use koteli_protocol::{
-    WorldEntityResult, WorldEntitySummary, WorldStatusResult, WorldVersionSummary,
+    WorldCausalSummary, WorldEntityResult, WorldEntitySummary, WorldEvidenceSummary,
+    WorldStatusResult, WorldVersionSummary,
 };
 use koteli_semantic::{SymbolKind, extract_rust};
 use koteli_shared::id::CommitId;
+use koteli_shared::id::TaskId;
 use tokio::sync::Mutex;
 use tracing::{info, warn};
 
@@ -26,11 +32,15 @@ use crate::code_graph::PARSE_BUDGET;
 /// How many versions `world.status` shows.
 const STATUS_VERSIONS: usize = 10;
 
+/// How many pieces of evidence `world.entity` shows.
+const ENTITY_EVIDENCE: usize = 20;
+
 /// The world of one project: its store and the repository its files are read
 /// from.
 #[derive(Clone)]
 pub struct WorldService {
     store: Arc<dyn WorldStore>,
+    evidence: Arc<dyn EvidenceStore>,
     repository: Arc<dyn Repository>,
     /// One version at a time.
     ///
@@ -40,9 +50,14 @@ pub struct WorldService {
 }
 
 impl WorldService {
-    pub fn new(store: Arc<dyn WorldStore>, repository: Arc<dyn Repository>) -> Self {
+    pub fn new(
+        store: Arc<dyn WorldStore>,
+        evidence: Arc<dyn EvidenceStore>,
+        repository: Arc<dyn Repository>,
+    ) -> Self {
         Self {
             store,
+            evidence,
             repository,
             advancing: Arc::new(Mutex::new(())),
         }
@@ -130,13 +145,193 @@ impl WorldService {
             .await
             .map_err(|error| WorldError::Read(format!("{path}: {error}")))?;
         let table = self.store.entities().await?;
+        let entities: Vec<WorldEntitySummary> = view(&table, &path, entities_of(&path, &content))
+            .into_iter()
+            .filter(|entity| only.as_ref().is_none_or(|id| &entity.id == id))
+            .collect();
+        let ids: Vec<&str> = entities.iter().map(|entity| entity.id.as_str()).collect();
+        let mut evidence: Vec<Evidence> = self
+            .evidence
+            .evidence()
+            .await?
+            .into_iter()
+            .filter(|item| item.about.iter().any(|about| ids.contains(&about.as_str())))
+            .collect();
+        evidence.reverse();
+        evidence.truncate(ENTITY_EVIDENCE);
+        // WHY these nodes: the edges that explain this file are those of
+        // its evidence and of the versions that changed its entities.
+        let mut nodes: Vec<String> = evidence
+            .iter()
+            .map(|item| format!("evidence:{}", item.id))
+            .collect();
+        for version in self.store.latest(usize::MAX).await? {
+            if version.entities.iter().any(|id| ids.contains(&id.as_str())) {
+                nodes.push(format!("world:{}", version.world_version));
+            }
+        }
+        let causal = self
+            .evidence
+            .edges()
+            .await?
+            .into_iter()
+            .filter(|edge| nodes.contains(&edge.from) || nodes.contains(&edge.to))
+            .map(|edge| WorldCausalSummary {
+                from: edge.from,
+                kind: causal_name(edge.kind).into(),
+                to: edge.to,
+            })
+            .collect();
         Ok(WorldEntityResult {
-            entities: view(&table, &path, entities_of(&path, &content))
-                .into_iter()
-                .filter(|entity| only.as_ref().is_none_or(|id| &entity.id == id))
-                .collect(),
+            entities,
+            evidence: evidence.into_iter().map(evidence_summary).collect(),
+            causal,
             path,
         })
+    }
+
+    /// Record what a finished task's `record` gives the world: its evidence
+    /// and the edges between it, its attempts, and its world version.
+    pub(crate) async fn record_outcome(&self, record: &TaskRecord) -> Result<(), WorldError> {
+        let table = self.store.entities().await?;
+        let mut about = Vec::new();
+        for path in record.task.writable_paths() {
+            let path = path.to_string_lossy().replace('\\', "/");
+            about.push(format!("file:{path}"));
+            about.extend(
+                table
+                    .entities
+                    .iter()
+                    .filter(|(_, entity)| {
+                        entity.path == path && entity.kind == EntityKind::RustSymbol
+                    })
+                    .map(|(id, _)| id.clone()),
+            );
+        }
+        let mut versions = self.store.latest(usize::MAX).await?;
+        versions.reverse();
+        let edges = self.evidence.edges().await?;
+        let claimed: Vec<u64> = edges
+            .iter()
+            .filter(|edge| edge.kind == CausalKind::CausedBy)
+            .filter_map(|edge| edge.from.strip_prefix("world:")?.parse().ok())
+            .collect();
+        let committed: Vec<String> = record
+            .committed
+            .iter()
+            .map(|file| file.path.clone())
+            .collect();
+        let made = (!committed.is_empty())
+            .then(|| version_of_commit(&versions, &committed, record.saved_at, &claimed))
+            .flatten();
+        if record.task.state == koteli_shared::task::TaskState::Merged
+            && record.task.parent.is_none()
+            && made.is_none()
+        {
+            info!(task = %record.task.id, "no world version matched the task's commit; no caused_by edge");
+        }
+        let current = versions.last().map_or(0, |version| version.world_version);
+        let (evidence, edges) = evidence_from(record, &about, current, made);
+        if evidence.is_empty() && edges.is_empty() {
+            return Ok(());
+        }
+        self.evidence.record_evidence(evidence, edges).await
+    }
+
+    /// Record that memory decisions superseded items, `(decision, item)`.
+    pub(crate) async fn record_supersessions(
+        &self,
+        pairs: &[(String, String)],
+    ) -> Result<(), WorldError> {
+        if pairs.is_empty() {
+            return Ok(());
+        }
+        let at = Utc::now();
+        let edges = pairs
+            .iter()
+            .map(|(decision, item)| {
+                CausalEdge::new(
+                    format!("memory:{decision}"),
+                    CausalKind::Supersedes,
+                    format!("memory:{item}"),
+                    at,
+                )
+            })
+            .collect();
+        self.evidence.record_evidence(Vec::new(), edges).await
+    }
+}
+
+/// A task record store that also records each finished task's evidence and
+/// causal edges into the world.
+///
+/// WHY at the record store, as the project memory: every path that ends a
+/// task saves its record there with its checks, timing, and commit.
+pub struct EvidenceKeepingStore {
+    inner: Arc<dyn TaskRecordStore>,
+    world: WorldService,
+}
+
+impl EvidenceKeepingStore {
+    pub fn new(inner: Arc<dyn TaskRecordStore>, world: WorldService) -> Self {
+        Self { inner, world }
+    }
+}
+
+#[async_trait]
+impl TaskRecordStore for EvidenceKeepingStore {
+    async fn save(&self, record: &TaskRecord) -> Result<(), TaskRecordStoreError> {
+        self.inner.save(record).await?;
+        if record.task.state.is_terminal()
+            && let Err(error) = self.world.record_outcome(record).await
+        {
+            // WHY logged: the record is saved; evidence must not fail it.
+            warn!(task = %record.task.id, %error, "the world did not record a finished task's evidence");
+        }
+        Ok(())
+    }
+
+    async fn list(&self) -> Result<StoredTaskRecords, TaskRecordStoreError> {
+        self.inner.list().await
+    }
+
+    async fn remove(&self, task_id: TaskId) -> Result<(), TaskRecordStoreError> {
+        self.inner.remove(task_id).await
+    }
+}
+
+fn causal_name(kind: CausalKind) -> &'static str {
+    match kind {
+        CausalKind::CausedBy => "caused_by",
+        CausalKind::VerifiedBy => "verified_by",
+        CausalKind::TriggeredBy => "triggered_by",
+        CausalKind::Supersedes => "supersedes",
+    }
+}
+
+fn evidence_summary(item: Evidence) -> WorldEvidenceSummary {
+    use koteli_core::world::{EvidenceKind, EvidenceOutcome};
+    WorldEvidenceSummary {
+        id: item.id,
+        kind: match item.kind {
+            EvidenceKind::Check => "check",
+            EvidenceKind::Review => "review",
+            EvidenceKind::Commit => "commit",
+        }
+        .into(),
+        outcome: match item.outcome {
+            EvidenceOutcome::Passed => "passed",
+            EvidenceOutcome::Failed => "failed",
+            EvidenceOutcome::Skipped => "skipped",
+        }
+        .into(),
+        statement: item.statement,
+        provenance: item.provenance,
+        task_id: item.task.to_string(),
+        attempt: item.attempt,
+        world_version: item.world_version,
+        about: item.about,
+        at: item.at.to_rfc3339(),
     }
 }
 

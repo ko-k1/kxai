@@ -72,8 +72,8 @@ Pages: [Semantic architecture overview](../docs/semantic/overview.md), [ADR-0010
 | Semantic World, world state, world versions | 🟡 Partial | I-055 S2: one world version per commit (task or chat) with the entities it changed, in `world.jsonl`; `koteli-cli world status`. Missing: cognitive state, observations of outside edits, world snapshots for reasoning. |
 | Semantic blocks and entities | 🟡 Partial | I-055 S2: file and non-test Rust-symbol entities with stable ids, a code block each (span, hash), versioned in `entities.json`; `koteli-cli world entity`. Missing: rename tracking, other block types, entity state and relations. |
 | Cognitive state and cognitive transactions | ⚪ Design | Byte-level optimistic commit (original-content hashes) is the only precursor. |
-| Evidence graph and verification | ⚪ Design | The validation pipeline is a deterministic judge for code changes; code-graph edges carry provenance. |
-| Causal graph | ⚪ Design | Event records can name a parent event; no typed causal edges. |
+| Evidence graph and verification | 🟡 Partial | I-055 S3: each finished task's check outcomes, review verdicts, and commit kept as evidence linked to entities in `evidence.jsonl`, shown by `koteli-cli world entity`. Missing: claims and required evidence, adversarial verification, evidence from sources other than tasks. |
+| Causal graph | 🟡 Partial | I-055 S3: `caused_by`, `verified_by`, `triggered_by`, `supersedes` edges written by the runtime in `causal.jsonl`. Missing: the other edge kinds, interruption, causal queries; `caused_by` matches a task to its version by files (no commit id on task records). |
 | Interaction routing | ⚪ Design | Chat turns delegate coding tasks by model choice; no deterministic router. |
 
 ## Semantic Analysis

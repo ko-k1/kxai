@@ -51,11 +51,48 @@ pub struct WorldEntitySummary {
     pub changed: bool,
 }
 
+/// One piece of evidence about entities (I-055 S3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldEvidenceSummary {
+    pub id: String,
+    /// `check`, `review`, or `commit`.
+    pub kind: String,
+    /// `passed`, `failed`, or `skipped`.
+    pub outcome: String,
+    pub statement: String,
+    /// `system`, or `model:<role>`.
+    pub provenance: String,
+    pub task_id: String,
+    /// 1-based; 0 for a commit.
+    pub attempt: usize,
+    pub world_version: u64,
+    pub about: Vec<String>,
+    /// RFC 3339.
+    pub at: String,
+}
+
+/// `from` `kind` `to` between world nodes (I-055 S3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldCausalSummary {
+    pub from: String,
+    /// `caused_by`, `verified_by`, `triggered_by`, or `supersedes`.
+    pub kind: String,
+    pub to: String,
+}
+
 /// The result of `world.entity`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorldEntityResult {
     pub path: String,
     pub entities: Vec<WorldEntitySummary>,
+    /// Evidence about these entities, newest first (absent from older
+    /// daemons).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<WorldEvidenceSummary>,
+    /// Edges touching that evidence or the versions that changed these
+    /// entities (absent from older daemons).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub causal: Vec<WorldCausalSummary>,
 }
 
 #[cfg(test)]
@@ -91,12 +128,32 @@ mod tests {
                 version: 1,
                 changed: false,
             }],
+            ..WorldEntityResult::default()
         };
         assert_eq!(
             serde_json::to_value(&entity).unwrap(),
             serde_json::json!({"path": "src/lib.rs", "entities": [{
                 "id": "rust:src/lib.rs::add#function", "kind": "rust_symbol",
                 "span": [1, 3], "version": 1, "changed": false}]})
+        );
+        let older: WorldEntityResult =
+            serde_json::from_value(serde_json::json!({"path": "src/lib.rs", "entities": []}))
+                .unwrap();
+        assert!(
+            older.evidence.is_empty() && older.causal.is_empty(),
+            "an older daemon's reply reads"
+        );
+        let with = WorldEntityResult {
+            causal: vec![WorldCausalSummary {
+                from: "world:2".into(),
+                kind: "caused_by".into(),
+                to: "task:t".into(),
+            }],
+            ..WorldEntityResult::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&with).unwrap()["causal"],
+            serde_json::json!([{"from": "world:2", "kind": "caused_by", "to": "task:t"}])
         );
         let params: WorldEntityParams =
             serde_json::from_value(serde_json::json!({"target": "src/lib.rs"})).unwrap();

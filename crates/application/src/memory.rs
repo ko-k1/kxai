@@ -23,6 +23,8 @@ pub struct MemoryKeepingStore {
     inner: Arc<dyn TaskRecordStore>,
     memory: Arc<dyn MemoryStore>,
     repository: Arc<dyn Repository>,
+    /// Where supersessions are recorded as causal edges (I-055 S3).
+    world: Option<crate::world::WorldService>,
 }
 
 impl MemoryKeepingStore {
@@ -35,7 +37,14 @@ impl MemoryKeepingStore {
             inner,
             memory,
             repository,
+            world: None,
         }
+    }
+
+    /// Record each supersession as a causal edge in `world`.
+    pub fn with_world(mut self, world: crate::world::WorldService) -> Self {
+        self.world = Some(world);
+        self
     }
 }
 
@@ -84,8 +93,17 @@ impl TaskRecordStore for MemoryKeepingStore {
             }
             // WHY logged, not returned: the task's record is saved; memory
             // is what later tasks learn from, and must not fail this one.
-            if let Err(error) = self.memory.record(items, &hashes).await {
-                warn!(task = %record.task.id, %error, "the project memory did not record a finished task");
+            match self.memory.record(items, &hashes).await {
+                Ok(pairs) => {
+                    if let Some(world) = &self.world
+                        && let Err(error) = world.record_supersessions(&pairs).await
+                    {
+                        warn!(task = %record.task.id, %error, "the world did not record memory supersessions");
+                    }
+                }
+                Err(error) => {
+                    warn!(task = %record.task.id, %error, "the project memory did not record a finished task");
+                }
             }
         }
         Ok(())

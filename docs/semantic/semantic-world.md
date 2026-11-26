@@ -9,7 +9,7 @@ reading_order: 2
 
 # Semantic World
 
-Status: **Partial — design, proposed; world versions and file and Rust-symbol entities are built ([what exists today](#what-exists-today), I-055 S2); evidence, causal edges, cognitive transactions, and the rest are Future** as of 2026-11-26.
+Status: **Partial — design, proposed; world versions, file and Rust-symbol entities, evidence, and causal edges are built ([what exists today](#what-exists-today), I-055 S2, S3); cognitive transactions and the rest are Future** as of 2026-11-26.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -187,7 +187,7 @@ Cognition
 
 ## Semantic World core (design)
 
-**Accepted by the user 2026-11-26 (I-055 S1), with all four decisions below; versions, entities, and their surfaces built (S2).** The
+**Accepted by the user 2026-11-26 (I-055 S1), with all four decisions below; versions, entities, and their surfaces built (S2), evidence and causal edges built (S3).** The
 first built part of the Semantic World: narrow and single-process, each part
 read by the runtime, workers, or `koteli-cli`. It builds on the syntactic code
 graph (ADR-0007), the repository's commit log, and the
@@ -300,8 +300,23 @@ World versions and entities (I-055 S2, 2026-11-26):
   <id | path>` (the file's entities now, each with its version, 0 when no
   commit changed it, and `changed` when its block differs from the recorded
   one).
-- **Not yet**: evidence and causal edges (S3), the commit check (S4),
-  memory linked to entities (S5).
+- **Evidence** (S3): when a finished task's record is saved, one item per
+  distinct check outcome across its attempts (`check`, or `review` with
+  `model:reviewer` provenance; `passed`, `failed`, `skipped`; the message on
+  one line), about its targets' file and Rust entities, and a `commit` item
+  for a merged top-level task, about the entities its world version changed;
+  in `evidence.jsonl` (format 1, newest 5,000), each id once.
+- **Causal edges** (S3), in `causal.jsonl` (format 1, newest 10,000):
+  `world:<n> caused_by task:<id>` (the newest unclaimed version without a
+  chat session whose files are exactly the task's committed files, recorded
+  no later than its record: task records keep no commit id; no match, no
+  edge, logged); `task:<id> verified_by evidence:<id>` for each passing check
+  of its last attempt; `attempt:<task>/<n+1> triggered_by evidence:<id>` for
+  each failure of attempt `n`; `memory:<decision> supersedes memory:<item>`.
+- **Reading** (S3): `world.entity` adds the evidence about the file's
+  entities (newest 20) and the edges touching that evidence or the versions
+  that changed them; `koteli-cli world entity` prints both.
+- **Not yet**: the commit check (S4), memory linked to entities (S5).
 
 ## Related documents
 

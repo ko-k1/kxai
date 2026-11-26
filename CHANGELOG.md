@@ -16,6 +16,11 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **The Semantic World keeps evidence and causes (I-055 S3)**: each finished task's check outcomes,
+  review verdicts, and commit are kept as evidence linked to entities (`evidence.jsonl`), and the
+  runtime records why things happened (`causal.jsonl`): which task caused a world version, which
+  checks verified a task, which failure triggered a retry, and which decision superseded a memory
+  item. `koteli-cli world entity` shows both for a file.
 - **koteli keeps a versioned Semantic World of the project (I-055 S2)**: every commit, a task's or
   a chat turn's, advances a world version recorded in `~/.koteli/runtime/<project-hash>/world.jsonl`
   with the entities it changed; every committed file and non-test Rust definition is an entity with

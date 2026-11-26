@@ -6,9 +6,12 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use koteli_core::world::{
-    EntityTable, WORLD_FORMAT_VERSION, WORLD_VERSIONS_KEPT, WorldError, WorldStore, WorldVersion,
+    CAUSAL_KEPT, CausalEdge, EVIDENCE_KEPT, EntityTable, Evidence, EvidenceStore,
+    WORLD_FORMAT_VERSION, WORLD_VERSIONS_KEPT, WorldError, WorldStore, WorldVersion,
 };
 use koteli_shared::id::SnapshotId;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
 use tracing::warn;
 
@@ -18,6 +21,27 @@ use crate::execution_store::project_runtime_dir;
 pub const WORLD_FILE: &str = "world.jsonl";
 /// The entity table's name in a project's runtime directory.
 pub const ENTITIES_FILE: &str = "entities.json";
+/// The evidence store's name in a project's runtime directory.
+pub const EVIDENCE_FILE: &str = "evidence.jsonl";
+/// The causal edges' name in a project's runtime directory.
+pub const CAUSAL_FILE: &str = "causal.jsonl";
+
+/// A JSON Lines record with a format number.
+trait Formatted {
+    fn format(&self) -> u32;
+}
+
+impl Formatted for Evidence {
+    fn format(&self) -> u32 {
+        self.format
+    }
+}
+
+impl Formatted for CausalEdge {
+    fn format(&self) -> u32 {
+        self.format
+    }
+}
 
 /// The world as two files, each rewritten whole and durably.
 ///
@@ -70,6 +94,57 @@ impl FileWorldStore {
             }
         }
         Ok(versions)
+    }
+
+    /// Every readable line of `name`, oldest first; a line of another format
+    /// or unreadable is skipped and logged.
+    async fn lines<T: DeserializeOwned + Formatted>(
+        &self,
+        name: &str,
+    ) -> Result<Vec<T>, WorldError> {
+        let path = self.directory.join(name);
+        let text = match tokio::fs::read_to_string(&path).await {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(WorldError::Read(format!("{}: {error}", path.display()))),
+        };
+        let mut items = Vec::new();
+        for (number, line) in text
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| !line.trim().is_empty())
+        {
+            match serde_json::from_str::<T>(line) {
+                Ok(item) if item.format() == WORLD_FORMAT_VERSION => items.push(item),
+                Ok(item) => warn!(
+                    file = name,
+                    line = number + 1,
+                    format = item.format(),
+                    "a world line of another format was skipped"
+                ),
+                Err(error) => {
+                    warn!(file = name, line = number + 1, %error, "an unreadable world line was skipped")
+                }
+            }
+        }
+        Ok(items)
+    }
+
+    /// Write `items` (oldest first) to `name`, the newest `kept`.
+    async fn write_lines<T: Serialize>(
+        &self,
+        name: &str,
+        items: &[T],
+        kept: usize,
+    ) -> Result<(), WorldError> {
+        let excess = items.len().saturating_sub(kept);
+        let mut bytes = Vec::new();
+        for item in &items[excess..] {
+            serde_json::to_writer(&mut bytes, item)
+                .map_err(|error| WorldError::Write(error.to_string()))?;
+            bytes.push(b'\n');
+        }
+        self.write(name, &bytes).await
     }
 
     async fn write(&self, name: &str, bytes: &[u8]) -> Result<(), WorldError> {
@@ -170,6 +245,51 @@ impl WorldStore for FileWorldStore {
     }
 }
 
+#[async_trait]
+impl EvidenceStore for FileWorldStore {
+    async fn evidence(&self) -> Result<Vec<Evidence>, WorldError> {
+        self.lines(EVIDENCE_FILE).await
+    }
+
+    async fn edges(&self) -> Result<Vec<CausalEdge>, WorldError> {
+        self.lines(CAUSAL_FILE).await
+    }
+
+    async fn record_evidence(
+        &self,
+        evidence: Vec<Evidence>,
+        edges: Vec<CausalEdge>,
+    ) -> Result<(), WorldError> {
+        let _writing = self.writing.lock().await;
+        // WHY skipped when known: a task's record is saved again (a restart,
+        // a re-save), and what it gives must be recorded once.
+        let mut kept: Vec<Evidence> = self.lines(EVIDENCE_FILE).await?;
+        let fresh: Vec<Evidence> = evidence
+            .into_iter()
+            .filter(|item| kept.iter().all(|known| known.id != item.id))
+            .collect();
+        if !fresh.is_empty() {
+            kept.extend(fresh);
+            self.write_lines(EVIDENCE_FILE, &kept, EVIDENCE_KEPT)
+                .await?;
+        }
+        let mut known: Vec<CausalEdge> = self.lines(CAUSAL_FILE).await?;
+        let fresh: Vec<CausalEdge> = edges
+            .into_iter()
+            .filter(|edge| {
+                known
+                    .iter()
+                    .all(|old| (&old.from, old.kind, &old.to) != (&edge.from, edge.kind, &edge.to))
+            })
+            .collect();
+        if !fresh.is_empty() {
+            known.extend(fresh);
+            self.write_lines(CAUSAL_FILE, &known, CAUSAL_KEPT).await?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
@@ -254,5 +374,46 @@ mod tests {
         )
         .unwrap();
         assert!(store.entities().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn evidence_and_edges_round_trip_once_each() {
+        use koteli_core::world::{CausalKind, EvidenceKind, EvidenceOutcome};
+        use koteli_shared::id::TaskId;
+
+        let directory = tempfile::tempdir().unwrap();
+        let store = FileWorldStore::new(directory.path());
+        let item = Evidence {
+            format: WORLD_FORMAT_VERSION,
+            id: "t-e1".into(),
+            kind: EvidenceKind::Check,
+            outcome: EvidenceOutcome::Failed,
+            statement: "Tests: boom".into(),
+            provenance: "system".into(),
+            task: TaskId::new(),
+            attempt: 1,
+            world_version: 1,
+            about: vec!["file:src/lib.rs".into()],
+            at: Utc::now(),
+        };
+        let edge = CausalEdge::new(
+            "task:t".into(),
+            CausalKind::VerifiedBy,
+            "evidence:t-e1".into(),
+            Utc::now(),
+        );
+
+        store
+            .record_evidence(vec![item.clone()], vec![edge.clone()])
+            .await
+            .unwrap();
+        store
+            .record_evidence(vec![item.clone()], vec![edge.clone()])
+            .await
+            .unwrap();
+
+        let reopened = FileWorldStore::new(directory.path());
+        assert_eq!(reopened.evidence().await.unwrap(), [item]);
+        assert_eq!(reopened.edges().await.unwrap(), [edge]);
     }
 }
