@@ -103,6 +103,34 @@ fn text_entity(output: &mut impl Write, entity: &WorldEntityResult) -> CliResult
         )
         .map_err(CliError::internal)?;
     }
+    if !entity.evidence.is_empty() {
+        writeln!(output, "Evidence (newest first):").map_err(CliError::internal)?;
+    }
+    for item in &entity.evidence {
+        let by = if item.provenance == "system" {
+            String::new()
+        } else {
+            format!(" ({})", item.provenance)
+        };
+        let attempt = if item.attempt > 0 {
+            format!(" attempt {}", item.attempt)
+        } else {
+            String::new()
+        };
+        writeln!(
+            output,
+            "  [{} {} · v{} · {}{attempt}] {}{by}",
+            item.kind, item.outcome, item.world_version, item.task_id, item.statement
+        )
+        .map_err(CliError::internal)?;
+    }
+    if !entity.causal.is_empty() {
+        writeln!(output, "Causes:").map_err(CliError::internal)?;
+    }
+    for edge in &entity.causal {
+        writeln!(output, "  {} {} {}", edge.from, edge.kind, edge.to)
+            .map_err(CliError::internal)?;
+    }
     Ok(())
 }
 
@@ -155,6 +183,23 @@ mod tests {
                         changed: true,
                     },
                 ],
+                evidence: vec![koteli_protocol::WorldEvidenceSummary {
+                    id: "t-e1".into(),
+                    kind: "check".into(),
+                    outcome: "failed".into(),
+                    statement: "Tests: add_works".into(),
+                    provenance: "system".into(),
+                    task_id: "task-1".into(),
+                    attempt: 1,
+                    world_version: 1,
+                    about: vec!["file:src/lib.rs".into()],
+                    at: "2026-11-26T10:00:00+00:00".into(),
+                }],
+                causal: vec![koteli_protocol::WorldCausalSummary {
+                    from: "attempt:task-1/2".into(),
+                    kind: "triggered_by".into(),
+                    to: "evidence:t-e1".into(),
+                }],
             })
         }
     }
@@ -183,7 +228,9 @@ mod tests {
         assert_eq!(asked.as_deref(), Some("src/lib.rs"));
         assert_eq!(
             entity,
-            "Entities of src/lib.rs:\n  file:src/lib.rs v2\n  rust:src/lib.rs::add#function v1 lines 1-3, changed since\n"
+            "Entities of src/lib.rs:\n  file:src/lib.rs v2\n  rust:src/lib.rs::add#function v1 lines 1-3, changed since\n\
+             Evidence (newest first):\n  [check failed · v1 · task-1 attempt 1] Tests: add_works\n\
+             Causes:\n  attempt:task-1/2 triggered_by evidence:t-e1\n"
         );
     }
 

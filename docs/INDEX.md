@@ -127,12 +127,12 @@ The Future Semantic World design (ADR-0010); every page labelled Future or Parti
 
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
-| [Causal Graph](semantic/causal-graph.md) | Future | 2026-09-24 | recommended | 13 | semantic-world, causality, provenance, history |
+| [Causal Graph](semantic/causal-graph.md) | Partial | 2026-11-26 | recommended | 13 | semantic-world, causality, provenance, history |
 | [Cognitive State](semantic/cognitive-state.md) | Future | 2026-09-24 | recommended | 6 | semantic-world, cognition, belief, hypothesis |
 | [Cognitive Transaction](semantic/cognitive-transaction.md) | Future | 2026-09-24 | recommended | 11 | semantic-world, transaction, optimistic-concurrency |
 | [Context Compiler](semantic/context-compiler.md) | Partial | 2026-09-24 | recommended | 7 | semantic-world, context, compilation, projection, llm |
 | [Entity Model](semantic/entity-model.md) | Partial | 2026-11-26 | recommended | 4 | semantic-world, entity, identity, relations |
-| [Evidence Graph](semantic/evidence-graph.md) | Future | 2026-09-24 | recommended | 12 | semantic-world, evidence, verification, epistemics |
+| [Evidence Graph](semantic/evidence-graph.md) | Partial | 2026-11-26 | recommended | 12 | semantic-world, evidence, verification, epistemics |
 | [Interaction Routing](semantic/interaction-routing.md) | Future | 2026-09-24 | recommended | 8 | semantic-world, interaction, routing, scope, interruption |
 | [Semantic architecture overview](semantic/overview.md) | Partial | 2026-11-11 | recommended | 1 | semantic-world, architecture, cognition, proposal |
 | [Semantic Agent](semantic/semantic-agent.md) | Future | 2026-09-24 | recommended | 14 | semantic-world, agents, handoff, capabilities |

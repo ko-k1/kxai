@@ -9,7 +9,7 @@ reading_order: 12
 
 # Evidence Graph
 
-Status: **Future — design, proposed; nothing of it is built** as of 2026-09-24.
+Status: **Partial — design, proposed; a persisted evidence store of checks, reviews, and commits linked to entities is built ([what exists today](#what-exists-today), I-055 S3); claims, required evidence, and adversarial verification are Future** as of 2026-11-26.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -92,7 +92,9 @@ Two current mechanisms are evidence in this sense without a graph around
 them: the [validation pipeline](../core/workflow.md) is a deterministic judge
 for code changes (build, lint, tests), and every code-graph edge records how
 it was derived (`qualified`, `self method`, `import`, `by name`, `macro`), so an answer
-says how far to trust it.
+says how far to trust it. Since I-055 S3 each finished task's check outcomes,
+review verdicts, and commit are kept as evidence linked to entities
+([Semantic World](semantic-world.md#what-exists-today)).
 
 ## Related documents
 

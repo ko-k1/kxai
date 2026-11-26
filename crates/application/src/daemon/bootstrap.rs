@@ -529,15 +529,13 @@ pub async fn bootstrap_daemon_runtime(
     // WHY on the pin registry: every commit, task or chat turn, passes it,
     // so the world version counts them all (I-055).
     let world = config.execution_home.as_ref().map(|home| {
-        crate::world::WorldService::new(
-            Arc::new(
-                koteli_infrastructure::world_store::FileWorldStore::for_project(
-                    home,
-                    &config.project_root,
-                ),
+        let store = Arc::new(
+            koteli_infrastructure::world_store::FileWorldStore::for_project(
+                home,
+                &config.project_root,
             ),
-            workspaces.base(),
-        )
+        );
+        crate::world::WorldService::new(store.clone(), store, workspaces.base())
     });
     if let Some(world) = &world {
         pins.set_world_observer(Arc::new(world.clone()));
@@ -560,13 +558,30 @@ pub async fn bootstrap_daemon_runtime(
         runtime = runtime
             .with_execution_store(Arc::new(store))
             .with_task_store(Arc::new(PlanKeepingStore::new(
-                match &memory {
-                    Some(memory) => Arc::new(crate::memory::MemoryKeepingStore::new(
-                        Arc::new(tasks),
-                        memory.clone(),
-                        workspaces.base(),
-                    )),
-                    None => Arc::new(tasks),
+                {
+                    // WHY innermost: evidence is recorded before the memory
+                    // whose supersessions add edges to it (I-055 S3).
+                    let tasks: Arc<dyn koteli_core::execution::TaskRecordStore> = match &world {
+                        Some(world) => Arc::new(crate::world::EvidenceKeepingStore::new(
+                            Arc::new(tasks),
+                            world.clone(),
+                        )),
+                        None => Arc::new(tasks),
+                    };
+                    match &memory {
+                        Some(memory) => {
+                            let keeping = crate::memory::MemoryKeepingStore::new(
+                                tasks,
+                                memory.clone(),
+                                workspaces.base(),
+                            );
+                            Arc::new(match &world {
+                                Some(world) => keeping.with_world(world.clone()),
+                                None => keeping,
+                            })
+                        }
+                        None => tasks,
+                    }
                 },
                 behaviors.plans(),
             )))

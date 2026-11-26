@@ -143,9 +143,9 @@ impl MemoryStore for FileMemoryStore {
         &self,
         items: Vec<MemoryItem>,
         now: &HashMap<String, Option<String>>,
-    ) -> Result<(), MemoryError> {
+    ) -> Result<Vec<(String, String)>, MemoryError> {
         if items.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let _writing = self.writing.lock().await;
         let mut all = self.read_all().await?;
@@ -156,11 +156,12 @@ impl MemoryStore for FileMemoryStore {
             .filter(|item| all.iter().all(|known| known.id != item.id))
             .collect();
         if items.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
-        supersede(&mut all, &items);
+        let pairs = supersede(&mut all, &items);
         all.extend(items);
-        self.write_all(&compacted(all, now)).await
+        self.write_all(&compacted(all, now)).await?;
+        Ok(pairs)
     }
 
     async fn list(&self) -> Result<Vec<MemoryItem>, MemoryError> {
@@ -212,13 +213,16 @@ mod tests {
             )
             .await
             .unwrap();
-        store
-            .record(
-                vec![item(MemoryKind::Decision, "src/a.rs", 1)],
-                &HashMap::new(),
-            )
+        let decision = item(MemoryKind::Decision, "src/a.rs", 1);
+        let pairs = store
+            .record(vec![decision.clone()], &HashMap::new())
             .await
             .unwrap();
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(
+            pairs[0].0, decision.id,
+            "the decision supersedes the failure"
+        );
 
         let listed = store.list().await.unwrap();
         assert_eq!(listed.len(), 2);

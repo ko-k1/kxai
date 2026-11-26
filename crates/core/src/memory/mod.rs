@@ -93,12 +93,13 @@ pub trait MemoryStore: Send + Sync {
     /// Add `items`, marking earlier items `superseded` when a new
     /// `decision` covers all their files; past [`MEMORY_MAX_ITEMS`], drop
     /// superseded items, then those stale by `now` (each file's hash now,
-    /// see [`is_stale`]), then the oldest.
+    /// see [`is_stale`]), then the oldest. Returns each `(decision, item)`
+    /// pair it superseded.
     async fn record(
         &self,
         items: Vec<MemoryItem>,
         now: &HashMap<String, Option<String>>,
-    ) -> Result<(), MemoryError>;
+    ) -> Result<Vec<(String, String)>, MemoryError>;
     /// Every item, newest first.
     async fn list(&self) -> Result<Vec<MemoryItem>, MemoryError>;
 }
@@ -237,7 +238,7 @@ pub fn items_from(
 ///
 /// WHY: an item is shown as one line, and a check's message (a test's
 /// failure, a compiler error) runs over several.
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     let joined = text
         .lines()
         .map(|line| without_thread_ids(line.trim()))
@@ -372,7 +373,8 @@ pub fn render(items: &[&MemoryItem]) -> Option<String> {
 ///
 /// WHY a subset, not only the same files: a change over `a.rs` and `b.rs`
 /// that merged replaces what an earlier task learned about `a.rs` alone.
-pub fn supersede(existing: &mut [MemoryItem], added: &[MemoryItem]) {
+pub fn supersede(existing: &mut [MemoryItem], added: &[MemoryItem]) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
     for decision in added
         .iter()
         .filter(|item| item.kind == MemoryKind::Decision)
@@ -393,9 +395,11 @@ pub fn supersede(existing: &mut [MemoryItem], added: &[MemoryItem]) {
                     .all(|file| covered.contains(&file.path.as_str()))
             {
                 item.status = MemoryStatus::Superseded;
+                pairs.push((decision.id.clone(), item.id.clone()));
             }
         }
     }
+    pairs
 }
 
 #[cfg(test)]

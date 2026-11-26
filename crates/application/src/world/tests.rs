@@ -45,10 +45,8 @@ struct World {
 fn world() -> World {
     let home = tempfile::tempdir().unwrap();
     let repository = Arc::new(InMemoryRepository::new());
-    let service = WorldService::new(
-        Arc::new(FileWorldStore::new(home.path().join("runtime"))),
-        repository.clone(),
-    );
+    let store = Arc::new(FileWorldStore::new(home.path().join("runtime")));
+    let service = WorldService::new(store.clone(), store, repository.clone());
     World {
         _home: home,
         service,
@@ -174,5 +172,130 @@ async fn a_deleted_file_takes_its_entities_out_of_the_world() {
     assert_eq!(
         status.latest[0].entities,
         ["file:src/gone.rs", "rust:src/gone.rs::gone#function"]
+    );
+}
+
+fn merged_record(path: &str, checks: Vec<koteli_core::validation::ValidationResult>) -> TaskRecord {
+    use koteli_shared::task::{ContextKind, ContextRef, Scope, Task, TaskState};
+    let task = Task {
+        id: TaskId::new(),
+        description: "d".into(),
+        kind: "implement".into(),
+        state: TaskState::Merged,
+        priority: 0,
+        dependencies: Vec::new(),
+        owner: None,
+        context_refs: vec![ContextRef {
+            kind: ContextKind::File,
+            id: path.into(),
+            scope: Scope::ReadWrite,
+        }],
+        budget: Default::default(),
+        created_at: Utc::now(),
+        deadline: None,
+        agent_profile: None,
+        tool_permissions: Default::default(),
+        retry_feedback: Vec::new(),
+        brief: Default::default(),
+        session: None,
+        parent: None,
+        resumes: None,
+    };
+    let mut record = TaskRecord::new(task).with_committed(vec![CommittedFile {
+        path: path.into(),
+        hash: Some("h".into()),
+    }]);
+    record.checks = checks;
+    record
+}
+
+#[tokio::test]
+async fn a_merged_task_s_evidence_and_edges_reach_its_file_s_entities() {
+    use koteli_core::validation::ValidationResult;
+    let world = world();
+    commit(&world, "src/lib.rs", "pub fn add() {}\n").await;
+    let record = merged_record("src/lib.rs", vec![ValidationResult::passed("Tests", true)]);
+
+    world.service.record_outcome(&record).await.unwrap();
+    world.service.record_outcome(&record).await.unwrap();
+    world
+        .service
+        .record_supersessions(&[("m-decision".into(), "m-old".into())])
+        .await
+        .unwrap();
+
+    let view = world.service.entity("src/lib.rs").await.unwrap();
+    let evidence: Vec<(&str, &str, &str)> = view
+        .evidence
+        .iter()
+        .map(|item| {
+            (
+                item.kind.as_str(),
+                item.outcome.as_str(),
+                item.statement.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        evidence,
+        [
+            ("commit", "passed", "committed src/lib.rs"),
+            ("check", "passed", "Tests")
+        ],
+        "newest first, once each"
+    );
+    assert!(
+        view.evidence[1]
+            .about
+            .contains(&"rust:src/lib.rs::add#function".to_owned())
+    );
+    let id = record.task.id;
+    let edges: Vec<(String, &str, String)> = view
+        .causal
+        .iter()
+        .map(|edge| (edge.from.clone(), edge.kind.as_str(), edge.to.clone()))
+        .collect();
+    assert_eq!(
+        edges,
+        [
+            (
+                format!("task:{id}"),
+                "verified_by",
+                format!("evidence:{id}-e1")
+            ),
+            ("world:1".to_owned(), "caused_by", format!("task:{id}")),
+        ]
+    );
+    let all = world.service.evidence.edges().await.unwrap();
+    assert!(all.iter().any(|edge| edge.kind == CausalKind::Supersedes
+        && edge.from == "memory:m-decision"
+        && edge.to == "memory:m-old"));
+}
+
+#[tokio::test]
+async fn a_second_task_on_the_same_files_claims_its_own_version() {
+    use koteli_core::validation::ValidationResult;
+    let world = world();
+    // WHY both commits first: task A's record is saved after task B's
+    // commit, so only claiming keeps A off B's version.
+    commit(&world, "src/lib.rs", "pub fn add() {}\n").await;
+    commit(&world, "src/lib.rs", "pub fn add() { 1; }\n").await;
+    let second = merged_record("src/lib.rs", vec![ValidationResult::passed("Tests", true)]);
+    world.service.record_outcome(&second).await.unwrap();
+    let first = merged_record("src/lib.rs", vec![ValidationResult::passed("Tests", true)]);
+    world.service.record_outcome(&first).await.unwrap();
+
+    let edges = world.service.evidence.edges().await.unwrap();
+    let caused: Vec<(String, String)> = edges
+        .into_iter()
+        .filter(|edge| edge.kind == CausalKind::CausedBy)
+        .map(|edge| (edge.from, edge.to))
+        .collect();
+    assert_eq!(
+        caused,
+        [
+            ("world:2".to_owned(), format!("task:{}", second.task.id)),
+            ("world:1".to_owned(), format!("task:{}", first.task.id)),
+        ]
     );
 }
