@@ -1571,33 +1571,18 @@ impl ApplicationBehaviorFactory {
                 continue;
             };
             for entity in crate::world::entities_of(&dependency, &content) {
-                let Some(name) = entity_name(&entity.id) else {
-                    continue;
-                };
-                if texts.iter().any(|text| names_word(text, name)) {
+                let names = crate::world::entity_names(&entity.id);
+                if texts.iter().any(|text| {
+                    names
+                        .iter()
+                        .any(|name| crate::world::names_word(text, name))
+                }) {
                     used.push(entity.id);
                 }
             }
         }
         used
     }
-}
-
-/// The definition's own name in a `rust:` entity id (`…::Owner::name#kind`).
-fn entity_name(id: &str) -> Option<&str> {
-    let body = id.strip_prefix("rust:")?;
-    let body = body.split('#').next()?;
-    body.rsplit("::").next()
-}
-
-/// Whether `text` holds `name` as a whole identifier.
-fn names_word(text: &str, name: &str) -> bool {
-    let is_ident = |c: char| c.is_alphanumeric() || c == '_';
-    text.match_indices(name).any(|(at, _)| {
-        let before = text[..at].chars().next_back();
-        let after = text[at + name.len()..].chars().next();
-        !before.is_some_and(is_ident) && !after.is_some_and(is_ident)
-    })
 }
 
 /// Stage a checkpoint's edits in the worker's overlay and hand off again

@@ -687,7 +687,7 @@ real model does with the notice (the stub answers `done`).
 
 ## Definition-level consistency design (I-056)
 
-**Accepted by the user 2026-11-27 (I-056 S1), with every decision below; not built yet.**
+**Accepted by the user 2026-11-27 (I-056 S1), with every decision below; locks and the scheduler rule built (S2, [scheduler](scheduler.md#overlapping-writes)); rebase versions and levels not yet.**
 Builds on the [Semantic World core](../semantic/semantic-world.md#what-exists-today)
 (entities, world versions, the `entities` commit check).
 

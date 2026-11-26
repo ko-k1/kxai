@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use koteli_shared::id::TaskId;
@@ -55,6 +56,21 @@ impl Ord for ScheduledTask {
     }
 }
 
+/// The definitions a task locks in each of its writable targets, by target
+/// as the task names it; a target absent is locked whole (I-056 S2).
+pub type Locks = BTreeMap<String, BTreeSet<String>>;
+
+/// Which definitions a task will change, asked once per task.
+///
+/// WHY a trait: finding definitions needs the files and a parser, which the
+/// application owns; the scheduler only compares the answers.
+pub trait DefinitionLocks: Send + Sync {
+    /// The definitions `task` locks: for each writable target, the ids of
+    /// the definitions its description names there; a target it names none
+    /// of is left out, so it is locked whole.
+    fn locks(&self, task: &Task) -> Locks;
+}
+
 pub struct Scheduler {
     queue: BinaryHeap<ScheduledTask>,
     queued_tasks: HashSet<TaskId>,
@@ -70,11 +86,16 @@ pub struct Scheduler {
     write_waits: HashMap<TaskId, TaskId>,
     /// Write waits not yet taken by [`Scheduler::take_new_write_waits`].
     new_write_waits: Vec<(TaskId, TaskId)>,
+    /// Finds what each task locks; none locks every target whole.
+    definition_locks: Option<Arc<dyn DefinitionLocks>>,
+    /// Each queued task's locks, found once.
+    queued_locks: HashMap<TaskId, Locks>,
 }
 
 struct RunningWrites {
     targets: Vec<String>,
     parent: Option<TaskId>,
+    locks: Locks,
 }
 
 impl Scheduler {
@@ -90,7 +111,27 @@ impl Scheduler {
             running_writes: HashMap::new(),
             write_waits: HashMap::new(),
             new_write_waits: Vec::new(),
+            definition_locks: None,
+            queued_locks: HashMap::new(),
         }
+    }
+
+    /// Let tasks on one file run together when the definitions they lock,
+    /// as `locks` finds them, are disjoint (I-056 S2).
+    pub fn with_definition_locks(mut self, locks: Arc<dyn DefinitionLocks>) -> Self {
+        self.definition_locks = Some(locks);
+        self
+    }
+
+    /// `task`'s locks, found once and kept while it is queued.
+    fn locks_for(&mut self, task: &Task) -> Locks {
+        let Some(finder) = &self.definition_locks else {
+            return Locks::new();
+        };
+        self.queued_locks
+            .entry(task.id)
+            .or_insert_with(|| finder.locks(task))
+            .clone()
     }
 
     pub fn register_task(&mut self, task: &Task) -> Result<(), SchedulerError> {
@@ -209,7 +250,8 @@ impl Scheduler {
             // WHY wait instead of run: two tasks writing the same file both
             // spend a full attempt and validation, and the repository then
             // refuses the later commit. Waiting costs neither.
-            if let Some(blocker) = self.write_conflict(&st.task) {
+            let locks = self.locks_for(&st.task);
+            if let Some(blocker) = self.write_conflict(&st.task, &locks) {
                 if self.write_waits.insert(st.task.id, blocker) != Some(blocker) {
                     self.new_write_waits.push((st.task.id, blocker));
                 }
@@ -221,11 +263,13 @@ impl Scheduler {
             self.queued_tasks.remove(&id);
             self.write_waits.remove(&id);
             self.running_tasks.insert(id);
+            self.queued_locks.remove(&id);
             self.running_writes.insert(
                 id,
                 RunningWrites {
                     targets: writable_targets(&task),
                     parent: task.parent,
+                    locks,
                 },
             );
             result = Some(task);
@@ -263,6 +307,7 @@ impl Scheduler {
         self.running_tasks.remove(&task_id);
         self.capacity_yielding_tasks.remove(&task_id);
         self.running_writes.remove(&task_id);
+        self.queued_locks.remove(&task_id);
         self.completed_tasks.insert(task_id);
     }
 
@@ -270,12 +315,14 @@ impl Scheduler {
         self.running_tasks.remove(&task_id);
         self.capacity_yielding_tasks.remove(&task_id);
         self.running_writes.remove(&task_id);
+        self.queued_locks.remove(&task_id);
     }
 
     pub fn cancel_task(&mut self, task_id: TaskId) {
         self.running_tasks.remove(&task_id);
         self.capacity_yielding_tasks.remove(&task_id);
         self.running_writes.remove(&task_id);
+        self.queued_locks.remove(&task_id);
         self.write_waits.remove(&task_id);
         self.queue.retain(|scheduled| scheduled.task.id != task_id);
         self.queued_tasks.remove(&task_id);
@@ -285,6 +332,7 @@ impl Scheduler {
         self.running_tasks.remove(&task_id);
         self.capacity_yielding_tasks.remove(&task_id);
         self.running_writes.remove(&task_id);
+        self.queued_locks.remove(&task_id);
     }
 
     /// Queued tasks that started waiting on a running task's writes since
@@ -294,10 +342,16 @@ impl Scheduler {
         std::mem::take(&mut self.new_write_waits)
     }
 
-    /// The running task `task` must wait for, if any: one whose writable
-    /// targets overlap `task`'s and that is neither its ancestor nor its
-    /// descendant. The lowest id wins, so the answer is stable.
-    fn write_conflict(&self, task: &Task) -> Option<TaskId> {
+    /// The running task `task` (locking `locks`) must wait for, if any: one
+    /// whose writable targets overlap `task`'s and that is neither its
+    /// ancestor nor its descendant. The lowest id wins, so the answer is
+    /// stable.
+    ///
+    /// WHY one file locked by definitions on both sides is no overlap when
+    /// they are disjoint: the two changes touch different definitions, and
+    /// if a guess was wrong the commit's entity check retries the later one
+    /// (I-055 S4).
+    fn write_conflict(&self, task: &Task, locks: &Locks) -> Option<TaskId> {
         let targets = writable_targets(task);
         if targets.is_empty() {
             return None;
@@ -306,10 +360,12 @@ impl Scheduler {
             .iter()
             .filter(|(running, writes)| {
                 !self.related(task, **running)
-                    && writes
-                        .targets
-                        .iter()
-                        .any(|held| targets.iter().any(|wanted| targets_overlap(held, wanted)))
+                    && writes.targets.iter().any(|held| {
+                        targets.iter().any(|wanted| {
+                            targets_overlap(held, wanted)
+                                && !disjoint_definitions(held, wanted, &writes.locks, locks)
+                        })
+                    })
             })
             .map(|(running, _)| *running)
             .min_by_key(|running| running.0)
@@ -374,6 +430,23 @@ impl Scheduler {
 
     pub fn queued_tasks(&self) -> Vec<Task> {
         self.queue.iter().map(|st| st.task.clone()).collect()
+    }
+}
+
+/// Whether `held` and `wanted` are one file that both sides lock by
+/// definitions, and no definition is locked by both.
+fn disjoint_definitions(
+    held: &str,
+    wanted: &str,
+    held_locks: &Locks,
+    wanted_locks: &Locks,
+) -> bool {
+    if held != wanted {
+        return false;
+    }
+    match (held_locks.get(held), wanted_locks.get(wanted)) {
+        (Some(held), Some(wanted)) => held.is_disjoint(wanted),
+        _ => false,
     }
 }
 
@@ -455,6 +528,62 @@ mod tests {
 
         scheduler.complete_task(writer.id);
         assert_eq!(scheduler.schedule_next().unwrap().id, overlapping.id);
+    }
+
+    /// Locks the definitions each task's description lists after `locks:`,
+    /// in every target; a task listing none locks nothing.
+    struct DescribedLocks;
+
+    impl DefinitionLocks for DescribedLocks {
+        fn locks(&self, task: &Task) -> Locks {
+            let Some(names) = task.description.split("locks:").nth(1) else {
+                return Locks::new();
+            };
+            let names: BTreeSet<String> = names.split_whitespace().map(str::to_owned).collect();
+            writable_targets(task)
+                .into_iter()
+                .map(|target| (target, names.clone()))
+                .collect()
+        }
+    }
+
+    fn locking(targets: &[&str], names: &str) -> Task {
+        let mut task = writing(targets);
+        task.description = format!("change locks: {names}");
+        task
+    }
+
+    #[test]
+    fn tasks_on_one_file_run_together_only_when_their_definitions_are_disjoint() {
+        let mut scheduler = Scheduler::new(4).with_definition_locks(Arc::new(DescribedLocks));
+        let first = locking(&["src/lib.rs"], "first");
+        let last = locking(&["src/lib.rs"], "last");
+        let last_too = locking(&["src/lib.rs"], "last other");
+        let whole = writing(&["src/lib.rs"]);
+        let directory = locking(&["src/"], "first");
+        for task in [&first, &last, &last_too, &whole, &directory] {
+            scheduler.enqueue(task.clone()).unwrap();
+        }
+
+        let mut started = Vec::new();
+        while let Some(task) = scheduler.schedule_next() {
+            started.push(task.id);
+        }
+
+        assert!(
+            started.contains(&first.id) && started.contains(&last.id),
+            "disjoint run together"
+        );
+        assert!(!started.contains(&last_too.id), "a shared definition waits");
+        assert!(
+            !started.contains(&whole.id),
+            "a task locking the file whole waits"
+        );
+        assert!(!started.contains(&directory.id), "a directory target waits");
+
+        scheduler.complete_task(last.id);
+        scheduler.complete_task(first.id);
+        assert_eq!(scheduler.schedule_next().unwrap().id, last_too.id);
     }
 
     #[test]

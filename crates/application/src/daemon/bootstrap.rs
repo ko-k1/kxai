@@ -269,7 +269,17 @@ pub async fn bootstrap_daemon_runtime(
         .transpose()?;
     let (event_bus, event_journal) = event_bus(config)?;
     let event_bus = Arc::new(event_bus);
-    let scheduler = Arc::new(RwLock::new(Scheduler::new(config.workers)));
+    let mut scheduler = Scheduler::new(config.workers);
+    // WHY only over a project on disk: locks are found in the target files;
+    // in memory mode every target stays locked whole (I-056 S2).
+    if let (super::RepositoryMode::Project, Some(root)) =
+        (config.repository_mode, &config.repo_path)
+    {
+        scheduler = scheduler.with_definition_locks(Arc::new(
+            crate::locks::ProjectDefinitionLocks::new(root.clone()),
+        ));
+    }
+    let scheduler = Arc::new(RwLock::new(scheduler));
 
     let configured_model = config
         .llm_model

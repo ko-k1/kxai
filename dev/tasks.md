@@ -28,6 +28,11 @@ None.
 
 ### I-056 Definition-level consistency and interaction routing
 
+#### T-258: I-056 S2 — semantic locks and the scheduler
+- **Status**: ✅ done | **Priority**: high | **Area**: core (scheduler), application (lock finder, bootstrap)
+- **Desc**: [plan](../.agents/plans/2026-11-27-i056-s2-semantic-locks.md): `DefinitionLocks` asked once per task; disjoint definition locks on one file do not conflict; `ProjectDefinitionLocks` from names in the description.
+- **Acceptance passed** (2026-11-27): live with a stub copy holding every worker write for 15 s: two `ask`s on `src/lib.rs` naming `first` and `last` held at once (starts 0.8 s apart) and both merged; naming `last` twice, the second worker started 0.3 s after the first ended. Unit tests for the scheduler rule (disjoint, shared, whole, directory) and the finder (names, `Owner::method`, test code, outside paths), each seen failing first.
+
 #### T-257: I-056 S1 — design locks, rebase versions, consistency levels, and the router
 - **Status**: ✅ done | **Priority**: high | **Area**: consistency model, interaction routing (design)
 - **Desc**: [definition-level consistency design](../docs/core/consistency-model.md#definition-level-consistency-design-i-056) and [deterministic router design](../docs/semantic/interaction-routing.md#deterministic-router-design-i-056).

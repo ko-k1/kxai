@@ -437,6 +437,39 @@ pub(crate) fn entities_of(path: &str, content: &[u8]) -> Vec<FoundEntity> {
     found
 }
 
+/// The names a `rust:` entity id answers to: its own name and, for an owned
+/// item, `Owner::name`.
+pub(crate) fn entity_names(id: &str) -> Vec<&str> {
+    let Some(body) = id
+        .strip_prefix("rust:")
+        .and_then(|body| body.split('#').next())
+    else {
+        return Vec::new();
+    };
+    let parts: Vec<&str> = body.split("::").collect();
+    let mut names = Vec::new();
+    if let Some(last) = parts.last() {
+        names.push(*last);
+    }
+    if parts.len() >= 3
+        && let Some(at) = body.rfind("::")
+        && let Some(owner_at) = body[..at].rfind("::")
+    {
+        names.push(&body[owner_at + 2..]);
+    }
+    names
+}
+
+/// Whether `text` holds `name` as a whole identifier (`::` inside counts).
+pub(crate) fn names_word(text: &str, name: &str) -> bool {
+    let is_ident = |c: char| c.is_alphanumeric() || c == '_';
+    text.match_indices(name).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + name.len()..].chars().next();
+        !before.is_some_and(is_ident) && !after.is_some_and(is_ident)
+    })
+}
+
 fn kind_name(kind: SymbolKind) -> &'static str {
     match kind {
         SymbolKind::Function => "function",
