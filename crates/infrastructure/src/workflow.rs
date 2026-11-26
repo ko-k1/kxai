@@ -49,6 +49,9 @@ pub struct TransactionalWorkflowDriver {
     /// Sub-tasks whose accepted change goes to their parent, not the
     /// project (I-012).
     staging: Option<Arc<StagingRegistry>>,
+    /// Refuses merging a moved file whose touched definitions also changed
+    /// (I-055 S4); none merges as I-036 does.
+    entity_conflicts: Option<Arc<dyn koteli_core::world::EntityConflicts>>,
 }
 
 impl TransactionalWorkflowDriver {
@@ -63,6 +66,7 @@ impl TransactionalWorkflowDriver {
             scores: None,
             rejections: None,
             staging: None,
+            entity_conflicts: None,
         }
     }
 
@@ -81,6 +85,7 @@ impl TransactionalWorkflowDriver {
             scores: None,
             rejections: None,
             staging: None,
+            entity_conflicts: None,
         }
     }
 
@@ -141,6 +146,16 @@ impl TransactionalWorkflowDriver {
     /// `registry` expects (I-012).
     pub fn with_staging(mut self, registry: Arc<StagingRegistry>) -> Self {
         self.staging = Some(registry);
+        self
+    }
+
+    /// Refuse a moved file's merge when `conflicts` finds a definition the
+    /// change touched that also changed since its task read the file.
+    pub fn with_entity_conflicts(
+        mut self,
+        conflicts: Arc<dyn koteli_core::world::EntityConflicts>,
+    ) -> Self {
+        self.entity_conflicts = Some(conflicts);
         self
     }
 
@@ -241,18 +256,45 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
             // means the change may rest on what is gone, which no text
             // merge can tell; the retry continues from its checkpoint.
             let merged = if stale.reads.is_empty() {
-                rebase(base.as_ref(), workspace.changes(), &bases, &stale.writes)
-                    .await
-                    .map_err(SystemError::Repository)?
+                rebase(
+                    base.as_ref(),
+                    workspace.changes(),
+                    &bases,
+                    &stale.writes,
+                    self.entity_conflicts.as_deref(),
+                )
+                .await
+                .map_err(SystemError::Repository)?
             } else {
-                None
+                Rebased::Unmergeable
             };
-            let Some((changes, check)) = merged else {
-                return Ok(WorkflowResult::ValidationFailed {
-                    results: stale.results(),
-                    is_fatal: false,
-                    raised_risk,
-                });
+            let (changes, check) = match merged {
+                Rebased::Merged(changes, check) => (changes, check),
+                Rebased::Unmergeable => {
+                    return Ok(WorkflowResult::ValidationFailed {
+                        results: stale.results(),
+                        is_fatal: false,
+                        raised_risk,
+                    });
+                }
+                Rebased::Conflicting(conflicts) => {
+                    tracing::info!(task = %task.id, ?conflicts, "commit refused: a touched definition changed meanwhile");
+                    let mut results = stale.results();
+                    results.push(ValidationResult::failed(
+                        koteli_core::workflow::ENTITIES_CHECK,
+                        false,
+                        format!(
+                            "a definition this change touched changed meanwhile, so the \
+                             attempt runs again on the current file: {}",
+                            conflicts.join("; ")
+                        ),
+                    ));
+                    return Ok(WorkflowResult::ValidationFailed {
+                        results,
+                        is_fatal: false,
+                        raised_risk,
+                    });
+                }
             };
             tracing::info!(task = %task.id, files = ?stale.writes, "change merged onto newer versions of its files");
             merged_changes = changes
@@ -547,11 +589,22 @@ impl Stale {
     }
 }
 
+/// What [`rebase`] made of a change whose written files moved on.
+enum Rebased {
+    /// The change merged onto the current files, with the passed check.
+    Merged(Vec<FileChange>, ValidationResult),
+    /// A file cannot be merged as text.
+    Unmergeable,
+    /// A definition the change touched also changed (I-055 S4), described.
+    Conflicting(Vec<String>),
+}
+
 /// `changes` with each `stale` file merged onto what `repo` holds now, and
-/// the passed [`REBASED_CHECK`] naming them; `None` when any of them cannot
-/// be merged: not a modification, no base kept (or not the one its
+/// the passed [`REBASED_CHECK`] naming them; unmergeable when any of them
+/// cannot be merged: not a modification, no base kept (or not the one its
 /// `old_hash` names), gone now, not UTF-8, or edited by both on one region
-/// ([`koteli_core::merge::merge3`]).
+/// ([`koteli_core::merge::merge3`]); conflicting when `entities` finds a
+/// definition both sides changed, even in different lines.
 ///
 /// WHY each merged change is based on the current version: the commit then
 /// refuses it if the file moves again before it lands (I-036 R2).
@@ -560,23 +613,25 @@ async fn rebase(
     changes: &[FileChange],
     bases: &std::collections::BTreeMap<String, Vec<u8>>,
     stale: &[String],
-) -> Result<Option<(Vec<FileChange>, ValidationResult)>, RepoError> {
+    entities: Option<&dyn koteli_core::world::EntityConflicts>,
+) -> Result<Rebased, RepoError> {
     let mut merged = changes.to_vec();
+    let mut conflicts = Vec::new();
     for change in merged
         .iter_mut()
         .filter(|change| stale.contains(&change.path))
     {
         let Some(base) = bases.get(&change.path) else {
-            return Ok(None);
+            return Ok(Rebased::Unmergeable);
         };
         if change.change_type != ChangeType::Modify
             || change.old_hash.as_deref() != Some(content_hash(base).as_str())
         {
-            return Ok(None);
+            return Ok(Rebased::Unmergeable);
         }
         let theirs = match repo.read_file(std::path::Path::new(&change.path)).await {
             Ok(theirs) => theirs,
-            Err(RepoError::FileNotFound(_)) => return Ok(None),
+            Err(RepoError::FileNotFound(_)) => return Ok(Rebased::Unmergeable),
             Err(error) => return Err(error),
         };
         let (Ok(base), Ok(ours), Ok(current)) = (
@@ -584,13 +639,34 @@ async fn rebase(
             std::str::from_utf8(&change.new_content),
             std::str::from_utf8(&theirs),
         ) else {
-            return Ok(None);
+            return Ok(Rebased::Unmergeable);
         };
+        // WHY before the text merge: two edits to one definition in
+        // different lines merge as text but may not as meaning; the retry
+        // makes its change on the definition as it is now.
+        if let Some(entities) = entities {
+            conflicts.extend(
+                entities
+                    .conflicts(
+                        &change.path,
+                        base.as_bytes(),
+                        ours.as_bytes(),
+                        current.as_bytes(),
+                    )
+                    .await,
+            );
+            if !conflicts.is_empty() {
+                continue;
+            }
+        }
         let Some(text) = koteli_core::merge::merge3(base, ours, current) else {
-            return Ok(None);
+            return Ok(Rebased::Unmergeable);
         };
         change.old_hash = Some(content_hash(&theirs));
         change.new_content = text.into_bytes();
+    }
+    if !conflicts.is_empty() {
+        return Ok(Rebased::Conflicting(conflicts));
     }
     let check = ValidationResult {
         check_name: REBASED_CHECK.into(),
@@ -603,7 +679,7 @@ async fn rebase(
         )),
         run: None,
     };
-    Ok(Some((merged, check)))
+    Ok(Rebased::Merged(merged, check))
 }
 
 /// The paths of `changes` whose file in `repo` no longer holds the version
@@ -2402,6 +2478,81 @@ mod tests {
             repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
             MERGED,
             "both edits land"
+        );
+    }
+
+    /// Answers every question with the conflicts it was given, and counts.
+    struct FixedConflicts(Vec<String>, std::sync::atomic::AtomicUsize);
+
+    #[async_trait::async_trait]
+    impl koteli_core::world::EntityConflicts for FixedConflicts {
+        async fn conflicts(
+            &self,
+            path: &str,
+            base: &[u8],
+            ours: &[u8],
+            current: &[u8],
+        ) -> Vec<String> {
+            assert_eq!(
+                (path, base, ours, current),
+                ("src/lib.rs", BASE, OURS, THEIRS)
+            );
+            self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.0.clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_moved_file_whose_touched_definition_changed_is_refused_not_merged() {
+        let (repo, validation, driver) = merge_fixture(THEIRS, None).await;
+        let check = Arc::new(FixedConflicts(
+            vec![
+                "rust:src/lib.rs::a#function changed at world v3 since this task read src/lib.rs"
+                    .into(),
+            ],
+            Default::default(),
+        ));
+        let driver = driver.with_entity_conflicts(check.clone());
+
+        let result = propose(&driver, changing(OURS, Some(BASE))).await;
+
+        assert_eq!(
+            failed_names(&result),
+            [super::WRITES_CHECK, koteli_core::workflow::ENTITIES_CHECK]
+        );
+        let (failed, is_fatal) = failed(&result);
+        assert!(!is_fatal, "the runtime retries it");
+        assert!(
+            failed[1]
+                .1
+                .as_deref()
+                .unwrap()
+                .contains("a#function changed at world v3")
+        );
+        assert_eq!(check.1.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(validation.runs.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            THEIRS,
+            "nothing landed"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_moved_file_whose_other_definitions_changed_still_merges() {
+        let (repo, _validation, driver) = merge_fixture(THEIRS, None).await;
+        let driver =
+            driver.with_entity_conflicts(Arc::new(FixedConflicts(Vec::new(), Default::default())));
+
+        let result = propose(&driver, changing(OURS, Some(BASE))).await;
+
+        assert!(
+            matches!(result, WorkflowResult::Committed { .. }),
+            "{result:?}"
+        );
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            MERGED
         );
     }
 

@@ -299,3 +299,75 @@ async fn a_second_task_on_the_same_files_claims_its_own_version() {
         ]
     );
 }
+
+mod conflicts {
+    use koteli_core::world::EntityConflicts;
+
+    use super::*;
+
+    const BASE: &str = "pub fn first() {}\n\npub fn second() {}\n";
+
+    async fn conflicts(world: &World, ours: &str, current: &str) -> Vec<String> {
+        world
+            .service
+            .conflicts(
+                "src/lib.rs",
+                BASE.as_bytes(),
+                ours.as_bytes(),
+                current.as_bytes(),
+            )
+            .await
+    }
+
+    #[tokio::test]
+    async fn the_same_definition_changed_on_both_sides_conflicts_with_its_version() {
+        let world = world();
+        let now = "pub fn first() {}\n\npub fn second() { 2; }\n";
+        commit(&world, "src/lib.rs", now).await;
+
+        let found = conflicts(&world, "pub fn first() {}\n\npub fn second() { 1; }\n", now).await;
+
+        assert_eq!(
+            found,
+            [
+                "rust:src/lib.rs::second#function changed at world v1 since this task read src/lib.rs"
+            ]
+        );
+        let outside = conflicts(
+            &world,
+            "pub fn first() {}\n\npub fn second() { 1; }\n",
+            "pub fn first() {}\n\npub fn second() { 3; }\n",
+        )
+        .await;
+        assert_eq!(
+            outside,
+            [
+                "rust:src/lib.rs::second#function changed outside koteli since this task read src/lib.rs"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn different_definitions_do_not_conflict_but_an_added_one_that_also_came_does() {
+        let world = world();
+        let none = conflicts(
+            &world,
+            "pub fn first() { 1; }\n\npub fn second() {}\n",
+            "pub fn first() {}\n\npub fn second() { 2; }\n",
+        )
+        .await;
+        assert!(none.is_empty(), "{none:?}");
+
+        let added = conflicts(
+            &world,
+            "pub fn first() {}\n\npub fn second() {}\n\npub fn third() { 1; }\n",
+            "pub fn first() {}\n\npub fn second() {}\n\npub fn third() { 2; }\n",
+        )
+        .await;
+        assert_eq!(added.len(), 1, "{added:?}");
+        assert!(added[0].starts_with("rust:src/lib.rs::third#function"));
+
+        let docs = world.service.conflicts("docs/a.md", b"a", b"b", b"c").await;
+        assert!(docs.is_empty(), "files themselves are not compared");
+    }
+}

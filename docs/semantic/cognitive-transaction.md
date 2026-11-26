@@ -9,7 +9,7 @@ reading_order: 11
 
 # Cognitive Transaction
 
-Status: **Future — design, proposed; nothing of it is built** as of 2026-09-24.
+Status: **Partial — design, proposed; a commit-time check over the definitions a change touched is built ([what exists today](#what-exists-today), I-055 S4); preconditions on evidence, assumptions, and capabilities are Future** as of 2026-11-27.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -96,8 +96,12 @@ Cognitive transactions are the consistency boundary between probabilistic reason
 
 The closest current mechanism is the task [workflow](../core/workflow.md):
 a worker reasons against its private overlay, and its proposal is validated
-and committed only if the files it read are unchanged. It checks file hashes,
-not world versions, assumptions, or evidence.
+and committed only if the files it read are unchanged. Since I-055 S4, when a
+file it wrote moved on, the workflow merges it only if no definition the
+change touched also changed since the task read it; otherwise the attempt
+runs again on the current file (the `entities` check,
+[Semantic World](semantic-world.md#what-exists-today)). It checks
+definitions, not assumptions or evidence.
 
 ## Related documents
 

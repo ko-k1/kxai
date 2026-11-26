@@ -438,6 +438,51 @@ fn kind_name(kind: SymbolKind) -> &'static str {
     }
 }
 
+/// Each non-file entity of `found` by id, with its block's hash.
+fn blocks(found: Vec<FoundEntity>) -> std::collections::BTreeMap<String, String> {
+    found
+        .into_iter()
+        .filter(|entity| entity.kind != EntityKind::File)
+        .map(|entity| (entity.id, entity.hash))
+        .collect()
+}
+
+#[async_trait]
+impl koteli_core::world::EntityConflicts for WorldService {
+    async fn conflicts(&self, path: &str, base: &[u8], ours: &[u8], current: &[u8]) -> Vec<String> {
+        let (base, ours, current) = (
+            blocks(entities_of(path, base)),
+            blocks(entities_of(path, ours)),
+            blocks(entities_of(path, current)),
+        );
+        let ids: std::collections::BTreeSet<&String> = base
+            .keys()
+            .chain(ours.keys())
+            .chain(current.keys())
+            .collect();
+        let conflicting: Vec<&String> = ids
+            .into_iter()
+            .filter(|id| base.get(*id) != ours.get(*id) && base.get(*id) != current.get(*id))
+            .collect();
+        if conflicting.is_empty() {
+            return Vec::new();
+        }
+        // WHY the version: it says when the definition changed, so the
+        // retry's reader can find that change in `koteli-cli world status`.
+        let table = self.store.entities().await.unwrap_or_default();
+        conflicting
+            .into_iter()
+            .map(|id| match table.entities.get(id) {
+                Some(record) if Some(&record.hash) == current.get(id) => format!(
+                    "{id} changed at world v{} since this task read {path}",
+                    record.version
+                ),
+                _ => format!("{id} changed outside koteli since this task read {path}"),
+            })
+            .collect()
+    }
+}
+
 #[async_trait]
 impl WorldObserver for WorldService {
     async fn committed(

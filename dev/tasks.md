@@ -28,6 +28,11 @@ None.
 
 ### I-055 Semantic World core
 
+#### T-255: I-055 S4 — the commit check over touched definitions
+- **Status**: ✅ done | **Priority**: high | **Area**: core (world, workflow), infrastructure (workflow), application (world service, bootstrap)
+- **Desc**: [plan](../.agents/plans/2026-11-27-i055-s4-commit-check.md): `EntityConflicts` over the three versions of a moved file; the soft `entities` check refuses the merge; agreed instead of recording versions at task start.
+- **Acceptance passed** (2026-11-27): live with a stub copy that held the worker's write while I edited the project: an edit to `first` while the task touched `last` → one attempt, committed with `rebased`, both edits landed; an edit to `last` → attempt 1 `retried` with `writes_unchanged` and `entities` ("rust:src/lib.rs::last#function changed outside koteli since this task read src/lib.rs"), attempt 2 committed on the current file (the hand edit kept), the refusal kept as evidence with `triggered_by`. Unit tests for the world's conflict detection and the workflow's refusal and merge, each seen failing first.
+
 #### T-254: I-055 S3 — the evidence store and causal edges
 - **Status**: ✅ done | **Priority**: high | **Area**: core (world, memory), infrastructure (world store, memory store), application (world service, record stores), protocol, cli
 - **Desc**: [plan](../.agents/plans/2026-11-26-i055-s3-evidence.md): evidence from finished task records; `caused_by` (matched by files, the user's choice), `verified_by`, `triggered_by`, `supersedes`; `evidence.jsonl` and `causal.jsonl` v1; `world entity` shows them.
