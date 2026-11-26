@@ -9,7 +9,7 @@ reading_order: 3
 
 # Semantic Block
 
-Status: **Future — design, proposed; nothing of it is built** as of 2026-09-24.
+Status: **Partial — design, proposed; code blocks of Rust definitions (span, content hash, syntactic provenance) are built ([what exists today](#what-exists-today)); the other block types, relations, and lifecycle are Future** as of 2026-11-26.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -210,6 +210,13 @@ A block may become stale because:
 Semantic Blocks are the durable semantic atoms from which the Semantic World is constructed.
 
 Lifecycle management preserves semantic continuity without treating old information as current truth.
+
+## What exists today
+
+Each Rust-definition entity carries one `code` block: its line span and the
+content hash of those lines, from the syntactic index, versioned by the world
+(I-055 S2, [Semantic World](semantic-world.md#what-exists-today)). No other
+block type, relation, or lifecycle state is built.
 
 ## Related documents
 

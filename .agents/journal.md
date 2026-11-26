@@ -574,3 +574,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-26 | task | I-054 S4: superset supersession, stale-first trimming, no sub-task decisions; close I-054 | used: live-check-delegation, verify-change | helped: - | misled: - | changed: -
 - 2026-11-26 | task | alpha scope: all Design/NYD rows in; propose I-055 Semantic World core | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-26 | task | I-055 S1: Semantic World core design accepted | used: rules/docs, update-docs | helped: - | misled: - | changed: -
+- 2026-11-26 | task | I-055 S2: world versions and entities, koteli-cli world; seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -

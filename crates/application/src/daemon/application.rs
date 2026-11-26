@@ -51,6 +51,8 @@ pub struct DaemonApplication {
     trace_export: Option<super::TraceExport>,
     /// The project memory (I-054); `None` when state is not kept.
     memory: Option<Arc<dyn koteli_core::memory::MemoryStore>>,
+    /// The Semantic World (I-055); `None` when state is not kept.
+    world: Option<crate::world::WorldService>,
 }
 
 impl DaemonApplication {
@@ -85,6 +87,7 @@ impl DaemonApplication {
             event_journal: None,
             trace_export: None,
             memory: None,
+            world: None,
         }
     }
 
@@ -92,6 +95,43 @@ impl DaemonApplication {
     pub(crate) fn with_memory(mut self, memory: Arc<dyn koteli_core::memory::MemoryStore>) -> Self {
         self.memory = Some(memory);
         self
+    }
+
+    /// Read the world kept by `world`.
+    pub(crate) fn with_world(mut self, world: crate::world::WorldService) -> Self {
+        self.world = Some(world);
+        self
+    }
+
+    /// The world's version and newest steps; version 0 and nothing when the
+    /// daemon keeps no state.
+    pub async fn world_status(
+        &self,
+    ) -> Result<koteli_protocol::WorldStatusResult, DaemonApplicationError> {
+        let Some(world) = &self.world else {
+            return Ok(koteli_protocol::WorldStatusResult::default());
+        };
+        world
+            .status()
+            .await
+            .map_err(|error| DaemonApplicationError::Internal(error.to_string()))
+    }
+
+    /// The entities of `target`'s file (an entity id or a path); `NotFound`
+    /// when the file cannot be read or no world is kept.
+    pub async fn world_entity(
+        &self,
+        target: &str,
+    ) -> Result<koteli_protocol::WorldEntityResult, DaemonApplicationError> {
+        let Some(world) = &self.world else {
+            return Err(DaemonApplicationError::NotFound(
+                "this daemon keeps no world (no state directory)".into(),
+            ));
+        };
+        world
+            .entity(target)
+            .await
+            .map_err(|error| DaemonApplicationError::NotFound(error.to_string()))
     }
 
     /// The project memory, newest first, narrowed to items resting on

@@ -20,6 +20,10 @@ pub enum RpcMethod {
     ApproveTask,
     /// List the project memory (I-054).
     ListMemory,
+    /// Read the Semantic World's version and latest steps (I-055).
+    WorldStatus,
+    /// Read one file's entities and their versions (I-055).
+    WorldEntity,
     /// List active agents.
     ListAgents,
     /// Stop an active agent.
@@ -103,6 +107,8 @@ impl RpcMethod {
             Self::RetryTask => "retry_task",
             Self::ApproveTask => "approve_task",
             Self::ListMemory => "memory.list",
+            Self::WorldStatus => "world.status",
+            Self::WorldEntity => "world.entity",
             Self::ListAgents => "list_agents",
             Self::KillAgent => "kill_agent",
             Self::AgentSteer => "agent.steer",
@@ -180,6 +186,8 @@ impl FromStr for RpcMethod {
             "retry_task" => Ok(Self::RetryTask),
             "approve_task" => Ok(Self::ApproveTask),
             "memory.list" => Ok(Self::ListMemory),
+            "world.status" => Ok(Self::WorldStatus),
+            "world.entity" => Ok(Self::WorldEntity),
             "list_agents" => Ok(Self::ListAgents),
             "kill_agent" => Ok(Self::KillAgent),
             "agent.steer" => Ok(Self::AgentSteer),
@@ -233,6 +241,8 @@ mod tests {
             RpcMethod::RetryTask,
             RpcMethod::ApproveTask,
             RpcMethod::ListMemory,
+            RpcMethod::WorldStatus,
+            RpcMethod::WorldEntity,
             RpcMethod::ListAgents,
             RpcMethod::KillAgent,
             RpcMethod::AgentSteer,

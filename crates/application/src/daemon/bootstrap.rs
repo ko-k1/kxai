@@ -526,6 +526,22 @@ pub async fn bootstrap_daemon_runtime(
     );
     reviewing.install(behaviors.clone(), behaviors.reviews(), behaviors.disputes());
     let workspaces = WorkspaceService::new(repository).with_audit(event_bus.clone());
+    // WHY on the pin registry: every commit, task or chat turn, passes it,
+    // so the world version counts them all (I-055).
+    let world = config.execution_home.as_ref().map(|home| {
+        crate::world::WorldService::new(
+            Arc::new(
+                koteli_infrastructure::world_store::FileWorldStore::for_project(
+                    home,
+                    &config.project_root,
+                ),
+            ),
+            workspaces.base(),
+        )
+    });
+    if let Some(world) = &world {
+        pins.set_world_observer(Arc::new(world.clone()));
+    }
 
     let mut runtime = Runtime::new(event_bus.clone(), scheduler, workflow, behaviors.clone())
         .with_spawn_limits(config.spawn_limits)
@@ -645,6 +661,10 @@ pub async fn bootstrap_daemon_runtime(
     let application = application.with_event_journal(event_journal.clone());
     let application = match memory {
         Some(memory) => application.with_memory(memory),
+        None => application,
+    };
+    let application = match world {
+        Some(world) => application.with_world(world),
         None => application,
     };
     // WHY only when configured: off, nothing reads the journal and nothing

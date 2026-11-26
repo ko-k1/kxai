@@ -1,0 +1,197 @@
+//! `koteli-cli world`: the Semantic World (I-055).
+
+use std::io::Write;
+
+use clap::Subcommand;
+use koteli_protocol::{WorldEntityResult, WorldStatusResult};
+
+use crate::error::{CliError, CliResult};
+use crate::gateway::{DaemonGateway, WorldGateway};
+use crate::output::format::OutputFormat;
+
+#[derive(Subcommand)]
+pub enum WorldCommand {
+    /// The world's version, how many entities it tracks, and its newest steps
+    Status,
+    /// The entities of a file and their versions
+    Entity {
+        /// An entity id (`file:…`, `rust:…`) or a project-relative path
+        target: String,
+    },
+}
+
+pub async fn handle_world(command: WorldCommand, output: OutputFormat) -> CliResult<()> {
+    let mut gateway = DaemonGateway::connect_current_dir().await?;
+    let mut stdout = std::io::stdout().lock();
+    run(&mut gateway, command, output, &mut stdout).await
+}
+
+async fn run(
+    gateway: &mut impl WorldGateway,
+    command: WorldCommand,
+    format: OutputFormat,
+    output: &mut impl Write,
+) -> CliResult<()> {
+    match command {
+        WorldCommand::Status => {
+            let status = gateway.world_status().await?;
+            match format {
+                OutputFormat::Json => json(output, &status),
+                OutputFormat::Text => text_status(output, &status),
+            }
+        }
+        WorldCommand::Entity { target } => {
+            let entity = gateway.world_entity(&target).await?;
+            match format {
+                OutputFormat::Json => json(output, &entity),
+                OutputFormat::Text => text_entity(output, &entity),
+            }
+        }
+    }
+}
+
+fn json(output: &mut impl Write, value: &impl serde::Serialize) -> CliResult<()> {
+    serde_json::to_writer(&mut *output, value).map_err(CliError::internal)?;
+    writeln!(output).map_err(CliError::internal)
+}
+
+fn text_status(output: &mut impl Write, status: &WorldStatusResult) -> CliResult<()> {
+    writeln!(
+        output,
+        "World v{}: {} entities tracked",
+        status.world_version, status.entities_tracked
+    )
+    .map_err(CliError::internal)?;
+    for version in &status.latest {
+        let by = version
+            .session
+            .as_deref()
+            .map(|session| format!(" (chat {session})"))
+            .unwrap_or_default();
+        writeln!(
+            output,
+            "  v{} {}{by}: {} — {} changed",
+            version.world_version,
+            version.at.get(..19).unwrap_or(&version.at),
+            version.files.join(", "),
+            version.entities.len()
+        )
+        .map_err(CliError::internal)?;
+    }
+    Ok(())
+}
+
+fn text_entity(output: &mut impl Write, entity: &WorldEntityResult) -> CliResult<()> {
+    writeln!(output, "Entities of {}:", entity.path).map_err(CliError::internal)?;
+    if entity.entities.is_empty() {
+        writeln!(output, "  (none)").map_err(CliError::internal)?;
+    }
+    for summary in &entity.entities {
+        let span = summary
+            .span
+            .map(|[first, last]| format!(" lines {first}-{last}"))
+            .unwrap_or_default();
+        let changed = if summary.changed {
+            ", changed since"
+        } else {
+            ""
+        };
+        writeln!(
+            output,
+            "  {} v{}{span}{changed}",
+            summary.id, summary.version
+        )
+        .map_err(CliError::internal)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use async_trait::async_trait;
+    use koteli_protocol::{WorldEntitySummary, WorldVersionSummary};
+
+    use super::*;
+
+    struct Fixed(Option<String>);
+
+    #[async_trait]
+    impl WorldGateway for Fixed {
+        async fn world_status(&mut self) -> CliResult<WorldStatusResult> {
+            Ok(WorldStatusResult {
+                world_version: 2,
+                entities_tracked: 3,
+                latest: vec![WorldVersionSummary {
+                    world_version: 2,
+                    at: "2026-11-26T10:00:00.123+00:00".into(),
+                    commit: "c".into(),
+                    session: Some("chat-1".into()),
+                    files: vec!["src/lib.rs".into()],
+                    entities: vec![
+                        "file:src/lib.rs".into(),
+                        "rust:src/lib.rs::add#function".into(),
+                    ],
+                }],
+            })
+        }
+
+        async fn world_entity(&mut self, target: &str) -> CliResult<WorldEntityResult> {
+            self.0 = Some(target.to_owned());
+            Ok(WorldEntityResult {
+                path: "src/lib.rs".into(),
+                entities: vec![
+                    WorldEntitySummary {
+                        id: "file:src/lib.rs".into(),
+                        kind: "file".into(),
+                        span: None,
+                        version: 2,
+                        changed: false,
+                    },
+                    WorldEntitySummary {
+                        id: "rust:src/lib.rs::add#function".into(),
+                        kind: "rust_symbol".into(),
+                        span: Some([1, 3]),
+                        version: 1,
+                        changed: true,
+                    },
+                ],
+            })
+        }
+    }
+
+    async fn printed(command: WorldCommand, format: OutputFormat) -> (String, Option<String>) {
+        let mut gateway = Fixed(None);
+        let mut out = Vec::new();
+        run(&mut gateway, command, format, &mut out).await.unwrap();
+        (String::from_utf8(out).unwrap(), gateway.0)
+    }
+
+    #[tokio::test]
+    async fn status_and_entity_read_as_text() {
+        let (status, _) = printed(WorldCommand::Status, OutputFormat::Text).await;
+        assert_eq!(
+            status,
+            "World v2: 3 entities tracked\n  v2 2026-11-26T10:00:00 (chat chat-1): src/lib.rs — 2 changed\n"
+        );
+        let (entity, asked) = printed(
+            WorldCommand::Entity {
+                target: "src/lib.rs".into(),
+            },
+            OutputFormat::Text,
+        )
+        .await;
+        assert_eq!(asked.as_deref(), Some("src/lib.rs"));
+        assert_eq!(
+            entity,
+            "Entities of src/lib.rs:\n  file:src/lib.rs v2\n  rust:src/lib.rs::add#function v1 lines 1-3, changed since\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn json_is_the_daemon_result_on_one_line() {
+        let (status, _) = printed(WorldCommand::Status, OutputFormat::Json).await;
+        let parsed: WorldStatusResult = serde_json::from_str(status.trim()).unwrap();
+        assert_eq!(parsed.world_version, 2);
+        assert_eq!(status.lines().count(), 1);
+    }
+}

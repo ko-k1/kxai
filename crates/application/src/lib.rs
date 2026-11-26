@@ -14,5 +14,6 @@ pub mod protocol_conversion;
 #[cfg(test)]
 mod test_support;
 pub mod workspace;
+pub mod world;
 
 pub use agent::ApplicationBehaviorFactory;

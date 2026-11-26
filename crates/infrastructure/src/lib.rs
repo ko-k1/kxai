@@ -15,6 +15,7 @@ pub mod undo_journal;
 pub mod usage_log;
 pub mod validation;
 pub mod workflow;
+pub mod world_store;
 
 #[cfg(test)]
 pub(crate) mod test_support;

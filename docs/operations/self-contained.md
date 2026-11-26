@@ -93,6 +93,7 @@ to the stored remote that `--daemon <name>` names
   `checkpoints/`
   ([resuming a worker](../core/execution-runtime.md#resuming-an-interrupted-worker)),
   `memory.jsonl` ([project memory](../semantic/semantic-memory.md#what-exists-today)),
+  `world.jsonl` and `entities.json` ([Semantic World](../semantic/semantic-world.md#what-exists-today)),
   `store/` (blobs, trees, snapshots, and the commit log;
   [repository model](../core/repository-model.md#filesystemrepository)),
   `web-cache/` ([web tools](../core/web-tools.md#cache)),

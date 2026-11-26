@@ -9,7 +9,7 @@ reading_order: 2
 
 # Semantic World
 
-Status: **Future — design, proposed; nothing of it is built** as of 2026-09-24.
+Status: **Partial — design, proposed; world versions and file and Rust-symbol entities are built ([what exists today](#what-exists-today), I-055 S2); evidence, causal edges, cognitive transactions, and the rest are Future** as of 2026-11-26.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -187,7 +187,7 @@ Cognition
 
 ## Semantic World core (design)
 
-**Accepted by the user 2026-11-26 (I-055 S1), with all four decisions below; not built yet.** The
+**Accepted by the user 2026-11-26 (I-055 S1), with all four decisions below; versions, entities, and their surfaces built (S2).** The
 first built part of the Semantic World: narrow and single-process, each part
 read by the runtime, workers, or `koteli-cli`. It builds on the syntactic code
 graph (ADR-0007), the repository's commit log, and the
@@ -276,6 +276,32 @@ graph (ADR-0007), the repository's commit log, and the
 2. The four files and the memory field, version 1, with the stated retention.
 3. The commit check (refuse on a touched entity that moved on).
 4. `world.status`, `world.entity`, and `koteli-cli world`.
+
+## What exists today
+
+World versions and entities (I-055 S2, 2026-11-26):
+
+- **Versions**: every commit through the pin registry, a task's or a chat
+  turn's, advances the world by one (`WorldObserver`), recorded in
+  `~/.koteli/runtime/<project-hash>/world.jsonl` (format 1, newest 2,000)
+  with its commit, chat session, files, and the entities that appeared,
+  changed, or vanished. A failure to record is logged; the commit stands.
+  Version 0 is the world before koteli's first commit; edits made outside
+  koteli do not advance it.
+- **Entities**: `file:<path>` for every committed file, and
+  `rust:<path>::<module path>::<Owner::name>#<kind>` for each non-test Rust
+  definition of a committed `.rs` file (a second definition with the same
+  id, such as two `impl`s' `fmt`, takes `~2`), each with its block (line span,
+  hash of those lines). `entities.json` (format 1) keeps each id's hash and
+  the world version at which its block last changed; a rename drops the old
+  id and adds a new one, a moved but unchanged block keeps its version.
+- **Reading**: `world.status` / `koteli-cli world status` (version, entities
+  tracked, newest 10 versions) and `world.entity` / `koteli-cli world entity
+  <id | path>` (the file's entities now, each with its version, 0 when no
+  commit changed it, and `changed` when its block differs from the recorded
+  one).
+- **Not yet**: evidence and causal edges (S3), the commit check (S4),
+  memory linked to entities (S5).
 
 ## Related documents
 

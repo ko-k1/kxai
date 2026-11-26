@@ -1,0 +1,178 @@
+use std::collections::BTreeMap;
+
+use koteli_infrastructure::repository::InMemoryRepository;
+use koteli_infrastructure::world_store::FileWorldStore;
+
+use super::*;
+
+const SOURCE: &str = "pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n\npub struct Point;\n\nimpl std::fmt::Display for Point {\n    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { Ok(()) }\n}\n\nimpl std::fmt::Debug for Point {\n    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { Ok(()) }\n}\n\nmod inner {\n    pub fn deep() {}\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn add_works() {}\n}\n";
+
+#[test]
+fn a_rust_file_has_its_file_entity_and_one_per_non_test_definition() {
+    let found: BTreeMap<String, Option<(usize, usize)>> =
+        entities_of("src/lib.rs", SOURCE.as_bytes())
+            .into_iter()
+            .map(|entity| (entity.id, entity.span))
+            .collect();
+
+    assert_eq!(
+        found.keys().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "file:src/lib.rs",
+            "rust:src/lib.rs::Point#struct",
+            "rust:src/lib.rs::Point::fmt#method",
+            "rust:src/lib.rs::Point::fmt#method~2",
+            "rust:src/lib.rs::add#function",
+            "rust:src/lib.rs::inner#module",
+            "rust:src/lib.rs::inner::deep#function",
+        ],
+        "test code is left out"
+    );
+    assert_eq!(found["rust:src/lib.rs::add#function"], Some((1, 3)));
+    assert_eq!(
+        entities_of("docs/a.md", b"# a").len(),
+        1,
+        "other languages: the file only"
+    );
+}
+
+struct World {
+    _home: tempfile::TempDir,
+    service: WorldService,
+    repository: Arc<InMemoryRepository>,
+}
+
+fn world() -> World {
+    let home = tempfile::tempdir().unwrap();
+    let repository = Arc::new(InMemoryRepository::new());
+    let service = WorldService::new(
+        Arc::new(FileWorldStore::new(home.path().join("runtime"))),
+        repository.clone(),
+    );
+    World {
+        _home: home,
+        service,
+        repository,
+    }
+}
+
+async fn commit(world: &World, path: &str, content: &str) -> u64 {
+    world
+        .repository
+        .write_file(Path::new(path), content.as_bytes())
+        .await
+        .unwrap();
+    world
+        .service
+        .advance(
+            CommitId::new(),
+            vec![CommittedFile {
+                path: path.into(),
+                hash: Some(content_hash(content.as_bytes())),
+            }],
+            None,
+        )
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn each_commit_advances_the_world_and_only_changed_blocks_take_its_version() {
+    let world = world();
+    let before = world.service.status().await.unwrap();
+    assert_eq!((before.world_version, before.entities_tracked), (0, 0));
+
+    assert_eq!(
+        commit(&world, "src/lib.rs", "pub fn add() {}\npub fn sub() {}\n").await,
+        1
+    );
+    assert_eq!(
+        commit(
+            &world,
+            "src/lib.rs",
+            "pub fn add() { 1; }\npub fn sub() {}\n"
+        )
+        .await,
+        2
+    );
+
+    let status = world.service.status().await.unwrap();
+    assert_eq!(status.world_version, 2);
+    assert_eq!(status.entities_tracked, 3);
+    assert_eq!(
+        status.latest[0].entities,
+        ["file:src/lib.rs", "rust:src/lib.rs::add#function"]
+    );
+    let entities = world.service.entity("src/lib.rs").await.unwrap().entities;
+    let versions: Vec<(String, u64, bool)> = entities
+        .into_iter()
+        .map(|entity| (entity.id, entity.version, entity.changed))
+        .collect();
+    assert_eq!(
+        versions,
+        [
+            ("file:src/lib.rs".to_owned(), 2, false),
+            ("rust:src/lib.rs::add#function".to_owned(), 2, false),
+            ("rust:src/lib.rs::sub#function".to_owned(), 1, false),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_edit_not_committed_through_koteli_reads_changed_and_an_id_narrows_the_view() {
+    let world = world();
+    commit(&world, "src/lib.rs", "pub fn add() {}\n").await;
+    world
+        .repository
+        .write_file(
+            Path::new("src/lib.rs"),
+            b"pub fn add() { 2; }\npub fn new_one() {}\n",
+        )
+        .await
+        .unwrap();
+
+    let view = world
+        .service
+        .entity("rust:src/lib.rs::add#function")
+        .await
+        .unwrap();
+    assert_eq!(view.path, "src/lib.rs");
+    assert_eq!(view.entities.len(), 1);
+    assert!(view.entities[0].changed);
+    let all = world.service.entity("src/lib.rs").await.unwrap().entities;
+    let new_one = all
+        .iter()
+        .find(|entity| entity.id.ends_with("new_one#function"))
+        .unwrap();
+    assert_eq!(
+        (new_one.version, new_one.changed),
+        (0, true),
+        "new in a tracked file"
+    );
+    assert!(world.service.entity("src/missing.rs").await.is_err());
+}
+
+#[tokio::test]
+async fn a_deleted_file_takes_its_entities_out_of_the_world() {
+    let world = world();
+    commit(&world, "src/gone.rs", "pub fn gone() {}\n").await;
+    world
+        .service
+        .advance(
+            CommitId::new(),
+            vec![CommittedFile {
+                path: "src/gone.rs".into(),
+                hash: None,
+            }],
+            None,
+        )
+        .await
+        .unwrap();
+
+    let status = world.service.status().await.unwrap();
+    assert_eq!(status.entities_tracked, 0);
+    assert_eq!(
+        status.latest[0].entities,
+        ["file:src/gone.rs", "rust:src/gone.rs::gone#function"]
+    );
+}

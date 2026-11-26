@@ -40,7 +40,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | A design answers versions, entities and blocks, evidence, causal edges, the commit check, and memory links, with persisted and wire changes listed; the user decides; docs checks pass. | T-252 | done |
-| S2 | World versions and entities readable through the CLI, seen live advancing on a commit. | to create | pending |
+| S2 | World versions and entities readable through the CLI, seen live advancing on a commit. | T-253 | done |
 | S3 | Evidence and causal edges recorded by the runtime and readable, seen live. | to create | pending |
 | S4 | A commit planned against a stale world version over touched entities is refused, a fresh one passes, seen live. | to create | pending |
 | S5 | Memory items linked to entities and evidence reach workers by entity, seen live. | to create | pending |

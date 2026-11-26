@@ -131,18 +131,18 @@ The Future Semantic World design (ADR-0010); every page labelled Future or Parti
 | [Cognitive State](semantic/cognitive-state.md) | Future | 2026-09-24 | recommended | 6 | semantic-world, cognition, belief, hypothesis |
 | [Cognitive Transaction](semantic/cognitive-transaction.md) | Future | 2026-09-24 | recommended | 11 | semantic-world, transaction, optimistic-concurrency |
 | [Context Compiler](semantic/context-compiler.md) | Partial | 2026-09-24 | recommended | 7 | semantic-world, context, compilation, projection, llm |
-| [Entity Model](semantic/entity-model.md) | Future | 2026-09-24 | recommended | 4 | semantic-world, entity, identity, relations |
+| [Entity Model](semantic/entity-model.md) | Partial | 2026-11-26 | recommended | 4 | semantic-world, entity, identity, relations |
 | [Evidence Graph](semantic/evidence-graph.md) | Future | 2026-09-24 | recommended | 12 | semantic-world, evidence, verification, epistemics |
 | [Interaction Routing](semantic/interaction-routing.md) | Future | 2026-09-24 | recommended | 8 | semantic-world, interaction, routing, scope, interruption |
 | [Semantic architecture overview](semantic/overview.md) | Partial | 2026-11-11 | recommended | 1 | semantic-world, architecture, cognition, proposal |
 | [Semantic Agent](semantic/semantic-agent.md) | Future | 2026-09-24 | recommended | 14 | semantic-world, agents, handoff, capabilities |
-| [Semantic Block](semantic/semantic-block.md) | Future | 2026-09-24 | recommended | 3 | semantic-world, semantic-block, provenance, lifecycle |
+| [Semantic Block](semantic/semantic-block.md) | Partial | 2026-11-26 | recommended | 3 | semantic-world, semantic-block, provenance, lifecycle |
 | [Semantic Consistency](semantic/semantic-consistency.md) | Future | 2026-09-24 | recommended | 10 | semantic-world, consistency, versioning, conflict |
 | [Semantic Memory](semantic/semantic-memory.md) | Partial | 2026-11-26 | recommended | 16 | semantic-world, memory, retrieval, provenance |
-| [Semantic World](semantic/semantic-world.md) | Future | 2026-09-24 | recommended | 2 | semantic-world, world-model, entities, state, knowledge |
+| [Semantic World](semantic/semantic-world.md) | Partial | 2026-11-26 | recommended | 2 | semantic-world, world-model, entities, state, knowledge |
 | [State Model](semantic/state-model.md) | Future | 2026-09-24 | recommended | 9 | semantic-world, state, layers |
 | [Verification Model](semantic/verification-model.md) | Future | 2026-09-24 | recommended | 15 | semantic-world, verification, evidence |
-| [World State](semantic/world-state.md) | Partial | 2026-11-20 | recommended | 5 | semantic-world, world-state, versioning, authority |
+| [World State](semantic/world-state.md) | Partial | 2026-11-26 | recommended | 5 | semantic-world, world-state, versioning, authority |
 
 ### adr/
 

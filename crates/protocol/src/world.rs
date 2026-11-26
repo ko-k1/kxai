@@ -1,0 +1,105 @@
+//! The Semantic World as clients read it (I-055 S2).
+
+use serde::{Deserialize, Serialize};
+
+/// One step of the world.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldVersionSummary {
+    pub world_version: u64,
+    /// RFC 3339.
+    pub at: String,
+    pub commit: String,
+    /// The chat session whose turn committed, when one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    pub files: Vec<String>,
+    /// The entities that appeared, changed, or vanished.
+    pub entities: Vec<String>,
+}
+
+/// The result of `world.status`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldStatusResult {
+    /// 0 before the first commit.
+    pub world_version: u64,
+    pub entities_tracked: usize,
+    /// The newest versions, newest first.
+    pub latest: Vec<WorldVersionSummary>,
+}
+
+/// Parameters of `world.entity`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldEntityParams {
+    /// An entity id (`file:…`, `rust:…`) or a project-relative path.
+    pub target: String,
+}
+
+/// One entity as found in its file now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldEntitySummary {
+    pub id: String,
+    /// `file` or `rust_symbol`.
+    pub kind: String,
+    /// 1-based first and last line; absent for a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span: Option<[usize; 2]>,
+    /// The world version at which its block last changed; 0 when no commit
+    /// since the world began changed it.
+    pub version: u64,
+    /// Its block differs from the one the world recorded: an edit not yet
+    /// committed through koteli.
+    pub changed: bool,
+}
+
+/// The result of `world.entity`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldEntityResult {
+    pub path: String,
+    pub entities: Vec<WorldEntitySummary>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wire_shape_is_pinned() {
+        let status = WorldStatusResult {
+            world_version: 2,
+            entities_tracked: 3,
+            latest: vec![WorldVersionSummary {
+                world_version: 2,
+                at: "2026-11-26T10:00:00+00:00".into(),
+                commit: "c2".into(),
+                session: None,
+                files: vec!["src/lib.rs".into()],
+                entities: vec!["file:src/lib.rs".into()],
+            }],
+        };
+        assert_eq!(
+            serde_json::to_value(&status).unwrap(),
+            serde_json::json!({"world_version": 2, "entities_tracked": 3, "latest": [{
+                "world_version": 2, "at": "2026-11-26T10:00:00+00:00", "commit": "c2",
+                "files": ["src/lib.rs"], "entities": ["file:src/lib.rs"]}]})
+        );
+        let entity = WorldEntityResult {
+            path: "src/lib.rs".into(),
+            entities: vec![WorldEntitySummary {
+                id: "rust:src/lib.rs::add#function".into(),
+                kind: "rust_symbol".into(),
+                span: Some([1, 3]),
+                version: 1,
+                changed: false,
+            }],
+        };
+        assert_eq!(
+            serde_json::to_value(&entity).unwrap(),
+            serde_json::json!({"path": "src/lib.rs", "entities": [{
+                "id": "rust:src/lib.rs::add#function", "kind": "rust_symbol",
+                "span": [1, 3], "version": 1, "changed": false}]})
+        );
+        let params: WorldEntityParams =
+            serde_json::from_value(serde_json::json!({"target": "src/lib.rs"})).unwrap();
+        assert_eq!(params.target, "src/lib.rs");
+    }
+}

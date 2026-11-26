@@ -5,6 +5,7 @@ use koteli_protocol::{
     AgentIdParams, AgentKilledResult, AgentSteerParams, ApproveTaskParams, AuthenticateResult,
     GraphNodeParams, MemoryListParams, RequestEnvelope, ResponseEnvelope, RetryTaskParams,
     RpcMethod, TaskApprovedResult, TaskCancelledResult, TaskIdParams, TaskRetriedResult,
+    WorldEntityParams,
 };
 use koteli_shared::id::{AgentId, TaskId};
 
@@ -46,6 +47,11 @@ pub(super) async fn dispatch(
         Ok(RpcMethod::RetryTask) => retry_task(request, state).await,
         Ok(RpcMethod::ApproveTask) => approve_task(request, state),
         Ok(RpcMethod::ListMemory) => list_memory(request, state).await,
+        Ok(RpcMethod::WorldStatus) => match state.world_status().await {
+            Ok(result) => serialized_response(request.id, result),
+            Err(error) => service_error_response(request.id, error),
+        },
+        Ok(RpcMethod::WorldEntity) => world_entity(request, state).await,
         Ok(RpcMethod::ListAgents) => list_agents(request, state).await,
         Ok(RpcMethod::KillAgent) => kill_agent(request, state).await,
         Ok(RpcMethod::AgentSteer) => steer_agent(request, state).await,
@@ -171,6 +177,17 @@ fn approve_task(request: &RequestEnvelope, state: &DaemonApplication) -> Respons
                 approved,
             },
         ),
+        Err(error) => service_error_response(request.id, error),
+    }
+}
+
+async fn world_entity(request: &RequestEnvelope, state: &DaemonApplication) -> ResponseEnvelope {
+    let params: WorldEntityParams = match parse_params_or_reply(request) {
+        Ok(params) => params,
+        Err(reply) => return *reply,
+    };
+    match state.world_entity(&params.target).await {
+        Ok(result) => serialized_response(request.id, result),
         Err(error) => service_error_response(request.id, error),
     }
 }
