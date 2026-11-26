@@ -194,6 +194,7 @@ mod tests {
             }],
             task,
             recorded_at: Utc::now() + chrono::Duration::minutes(minutes),
+            entities: Vec::new(),
         }
     }
 

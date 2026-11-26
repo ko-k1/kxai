@@ -28,6 +28,11 @@ None.
 
 ### I-055 Semantic World core
 
+#### T-256: I-055 S5 — project memory linked to definitions; close I-055
+- **Status**: ✅ done | **Priority**: high | **Area**: core (memory), application (memory linking, factory retrieval, code graph), protocol, cli
+- **Desc**: [plan](../.agents/plans/2026-11-27-i055-s5-memory-entities.md): `MemoryItem.entities`; decisions from commit evidence, failures from `path.rs:<line>` locations; retrieval of items about definitions a target uses from a one-hop dependency; `memory list` shows them; compiler gutter lines dropped from statements (found live).
+- **Acceptance passed** (2026-11-27): live with the stub: a task on `src/math.rs` failing with `mismatched types --> src/math.rs:2:5` recorded failures `· about add`; the worker of a task on `src/app.rs` (which calls `add`) received them in its `Project memory`; a task on `src/other.rs` (which uses only `sub`) received none. Unit tests for location parsing, linking, retrieval by definition, old items without the field, the wire shape, the CLI, and gutter lines, each seen failing first.
+
 #### T-255: I-055 S4 — the commit check over touched definitions
 - **Status**: ✅ done | **Priority**: high | **Area**: core (world, workflow), infrastructure (workflow), application (world service, bootstrap)
 - **Desc**: [plan](../.agents/plans/2026-11-27-i055-s4-commit-check.md): `EntityConflicts` over the three versions of a moved file; the soft `entities` check refuses the merge; agreed instead of recording versions at task start.

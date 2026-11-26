@@ -16,6 +16,11 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **Project memory follows definitions, not only files (I-055 S5)**: memory items name the
+  definitions they are about (a merged change, those its commit changed; a failure, the definition
+  its error points to), and a worker on `app.rs` that calls `add` is told what earlier tasks learned
+  about `add` in `math.rs`. `koteli-cli memory list` shows them (`· about add`); statements drop a
+  compiler's gutter lines.
 - **A change is not merged over a definition that changed under it (I-055 S4)**: when a file a task
   wrote changed meanwhile, the workflow still merges edits to other definitions, but if a
   definition the task touched changed too, the attempt fails the soft `entities` check (naming the

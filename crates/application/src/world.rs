@@ -238,6 +238,20 @@ impl WorldService {
         self.evidence.record_evidence(evidence, edges).await
     }
 
+    /// The definitions `task`'s commit changed, from its commit evidence.
+    pub(crate) async fn committed_entities(&self, task: TaskId) -> Result<Vec<String>, WorldError> {
+        use koteli_core::world::EvidenceKind;
+        Ok(self
+            .evidence
+            .evidence()
+            .await?
+            .into_iter()
+            .filter(|item| item.task == task && item.kind == EvidenceKind::Commit)
+            .flat_map(|item| item.about)
+            .filter(|id| id.starts_with("rust:"))
+            .collect())
+    }
+
     /// Record that memory decisions superseded items, `(decision, item)`.
     pub(crate) async fn record_supersessions(
         &self,
