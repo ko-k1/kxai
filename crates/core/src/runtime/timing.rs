@@ -59,6 +59,14 @@ pub struct AttemptTiming {
     /// as no question.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub questions: Vec<AskedQuestion>,
+    /// The world version current when the attempt started (I-056 S3);
+    /// `None` without a world and in records older than it.
+    ///
+    /// WHY optional within record version 1 (accepted 2026-11-27, I-056 S1):
+    /// an older daemon ignores it and a newer one reads its absence as
+    /// unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world_version: Option<u64>,
 }
 
 /// How an attempt ended.
@@ -137,6 +145,7 @@ impl TaskTiming {
                     stale: Vec::new(),
                     questions: Vec::new(),
                     chat_stale: Vec::new(),
+                    world_version: None,
                 })
                 .into_iter()
                 .collect(),
@@ -158,7 +167,7 @@ impl TaskTiming {
 
     /// Start an attempt; the first one also records how long the task
     /// waited to be dispatched.
-    pub(super) fn begin_attempt(&mut self, queued: Duration) {
+    pub(super) fn begin_attempt(&mut self, queued: Duration, world_version: Option<u64>) {
         if self.attempts.is_empty() {
             self.queued = Some(queued);
         }
@@ -173,6 +182,7 @@ impl TaskTiming {
             stale: Vec::new(),
             questions: Vec::new(),
             chat_stale: Vec::new(),
+            world_version,
         });
     }
 
@@ -224,9 +234,9 @@ mod tests {
     #[test]
     fn the_first_attempt_records_the_queue_wait_and_later_ones_keep_it() {
         let mut timing = TaskTiming::default();
-        timing.begin_attempt(Duration::from_millis(40));
+        timing.begin_attempt(Duration::from_millis(40), Some(3));
         timing.end(AttemptOutcome::Retried);
-        timing.begin_attempt(Duration::from_millis(900));
+        timing.begin_attempt(Duration::from_millis(900), None);
 
         assert_eq!(timing.queued, Some(Duration::from_millis(40)));
         assert_eq!(timing.attempts.len(), 2);
@@ -237,7 +247,7 @@ mod tests {
     #[test]
     fn an_attempt_stored_before_usage_still_reads() {
         let mut timing = TaskTiming::default();
-        timing.begin_attempt(Duration::ZERO);
+        timing.begin_attempt(Duration::ZERO, None);
         let mut value = serde_json::to_value(&timing).unwrap();
         assert!(
             value["attempts"][0].get("usage").is_none(),
@@ -256,7 +266,7 @@ mod tests {
     #[test]
     fn an_ended_attempt_keeps_its_outcome() {
         let mut timing = TaskTiming::default();
-        timing.begin_attempt(Duration::ZERO);
+        timing.begin_attempt(Duration::ZERO, None);
         timing.end(AttemptOutcome::Cancelled);
         timing.end(AttemptOutcome::Failed(FailureKind::Agent));
 

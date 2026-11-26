@@ -134,6 +134,7 @@ mod evidence {
                     usage: None,
                     stale: Vec::new(),
                     chat_stale: Vec::new(),
+                    world_version: None,
                     questions: Vec::new(),
                 })
                 .collect(),

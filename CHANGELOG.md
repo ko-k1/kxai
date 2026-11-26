@@ -16,6 +16,10 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **An attempt says which world it read and what a rebase crossed (I-056 S3)**: each attempt
+  records the world version current when it started (shown at the end of its `koteli-cli task
+  status` line as `read at world v1`), and a merge of a file that moved on names both versions
+  (`rebased: … (read at world v1, merged onto v2)`).
 - **Tasks on different functions of one file run together (I-056 S2)**: a task locks the
   definitions its description names in its target `.rs` files (the whole file when it names none),
   and the scheduler holds a task back only when a running task locks one of the same definitions;

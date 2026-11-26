@@ -371,3 +371,19 @@ mod conflicts {
         assert!(docs.is_empty(), "files themselves are not compared");
     }
 }
+
+#[tokio::test]
+async fn the_clock_follows_commits_and_is_loaded_again_after_a_restart() {
+    use koteli_core::world::WorldClock;
+    let world = world();
+    assert_eq!(world.service.version(), 0);
+    commit(&world, "src/lib.rs", "pub fn a() {}\n").await;
+    commit(&world, "src/lib.rs", "pub fn a() { 1; }\n").await;
+    assert_eq!(world.service.version(), 2);
+
+    let store = Arc::new(FileWorldStore::new(world._home.path().join("runtime")));
+    let restarted = WorldService::new(store.clone(), store, world.repository.clone());
+    assert_eq!(restarted.version(), 0, "before it is loaded");
+    assert_eq!(restarted.load_version().await.unwrap(), 2);
+    assert_eq!(restarted.version(), 2);
+}

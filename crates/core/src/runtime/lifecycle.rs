@@ -35,6 +35,7 @@ impl Runtime {
             task_store: None,
             checkpoint_store: None,
             usage_log: None,
+            world_clock: None,
             previous: Vec::new(),
             stopping: false,
             snapshot_writer: None,
@@ -87,6 +88,12 @@ impl Runtime {
 
     /// Append each finished task's usage to `log`, for measuring cost per
     /// task over more tasks than the task records keep.
+    /// Record `clock`'s world version on each attempt as it starts.
+    pub fn with_world_clock(mut self, clock: Arc<dyn crate::world::WorldClock>) -> Self {
+        self.world_clock = Some(clock);
+        self
+    }
+
     pub fn with_usage_log(mut self, log: Arc<dyn crate::execution::UsageLog>) -> Self {
         self.usage_log = Some(log);
         self

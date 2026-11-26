@@ -47,6 +47,8 @@ pub struct WorldService {
     /// WHY its own lock, not the commit lock: deriving entities reads and
     /// parses files, which must not hold up the next commit.
     advancing: Arc<Mutex<()>>,
+    /// The newest version, read without the store (I-056 S3).
+    current: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl WorldService {
@@ -60,7 +62,20 @@ impl WorldService {
             evidence,
             repository,
             advancing: Arc::new(Mutex::new(())),
+            current: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
+    }
+
+    /// Read the newest version from the store, once at start.
+    pub async fn load_version(&self) -> Result<u64, WorldError> {
+        let version = self
+            .store
+            .last()
+            .await?
+            .map_or(0, |last| last.world_version);
+        self.current
+            .store(version, std::sync::atomic::Ordering::SeqCst);
+        Ok(version)
     }
 
     /// Advance the world by one version for `commit`, which wrote `files`.
@@ -111,6 +126,8 @@ impl WorldService {
             "the world advanced"
         );
         self.store.record(version, &table).await?;
+        self.current
+            .store(next, std::sync::atomic::Ordering::SeqCst);
         Ok(next)
     }
 
@@ -527,6 +544,12 @@ impl koteli_core::world::EntityConflicts for WorldService {
                 _ => format!("{id} changed outside koteli since this task read {path}"),
             })
             .collect()
+    }
+}
+
+impl koteli_core::world::WorldClock for WorldService {
+    fn version(&self) -> u64 {
+        self.current.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 

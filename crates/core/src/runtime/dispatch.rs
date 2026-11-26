@@ -45,7 +45,10 @@ impl Runtime {
             .await
             .entry(task_id)
             .or_default()
-            .begin_attempt(queued);
+            .begin_attempt(
+                queued,
+                self.world_clock.as_ref().map(|clock| clock.version()),
+            );
 
         let mut mailbox = Mailbox::new(agent_id);
         self.running_agents.write().await.insert(agent_id, task_id);

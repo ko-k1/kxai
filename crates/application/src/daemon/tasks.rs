@@ -716,6 +716,7 @@ fn task_attempt(attempt: &AttemptTiming, prices: &PriceTable) -> WireAttempt {
     };
     WireAttempt {
         outcome: outcome.into(),
+        world_version: attempt.world_version,
         failure: failure.map(str::to_owned),
         agent_ms: attempt.agent.map(millis),
         human_wait_ms: millis(attempt.human_wait),
@@ -1004,6 +1005,7 @@ mod tests {
             stale: Vec::new(),
             questions: Vec::new(),
             chat_stale: Vec::new(),
+            world_version: None,
         };
         let reading = |state, last: &str| {
             let mut task = build_task(TaskRequest::new("work", ["src/a.rs"], "implement")).unwrap();
@@ -1409,6 +1411,7 @@ mod tests {
             stale: Vec::new(),
             questions: Vec::new(),
             chat_stale: Vec::new(),
+            world_version: None,
         };
         let timing = TaskTiming {
             queued: None,
@@ -1479,6 +1482,7 @@ mod tests {
                 stale: Vec::new(),
                 questions: Vec::new(),
                 chat_stale: Vec::new(),
+                world_version: None,
             }],
         };
         let reading = |parent: Option<TaskId>, timing: Option<TaskTiming>| TaskReading {
@@ -1567,6 +1571,7 @@ mod tests {
                         paths: vec!["src/c.rs".into()],
                         affected: Vec::new(),
                     }],
+                    world_version: Some(4),
                 },
                 AttemptTiming {
                     agent: Some(Duration::from_secs(2)),
@@ -1600,6 +1605,7 @@ mod tests {
                     stale: Vec::new(),
                     questions: Vec::new(),
                     chat_stale: Vec::new(),
+                    world_version: None,
                 },
             ],
         };

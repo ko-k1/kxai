@@ -52,6 +52,8 @@ pub struct TransactionalWorkflowDriver {
     /// Refuses merging a moved file whose touched definitions also changed
     /// (I-055 S4); none merges as I-036 does.
     entity_conflicts: Option<Arc<dyn koteli_core::world::EntityConflicts>>,
+    /// The world's version, named by a rebase (I-056 S3).
+    world_clock: Option<Arc<dyn koteli_core::world::WorldClock>>,
 }
 
 impl TransactionalWorkflowDriver {
@@ -67,6 +69,7 @@ impl TransactionalWorkflowDriver {
             rejections: None,
             staging: None,
             entity_conflicts: None,
+            world_clock: None,
         }
     }
 
@@ -86,6 +89,7 @@ impl TransactionalWorkflowDriver {
             rejections: None,
             staging: None,
             entity_conflicts: None,
+            world_clock: None,
         }
     }
 
@@ -146,6 +150,12 @@ impl TransactionalWorkflowDriver {
     /// `registry` expects (I-012).
     pub fn with_staging(mut self, registry: Arc<StagingRegistry>) -> Self {
         self.staging = Some(registry);
+        self
+    }
+
+    /// Name the world versions a rebase crossed, from `clock`.
+    pub fn with_world_clock(mut self, clock: Arc<dyn koteli_core::world::WorldClock>) -> Self {
+        self.world_clock = Some(clock);
         self
     }
 
@@ -212,6 +222,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
             reads,
             bases,
             coordinated,
+            world_version,
         } = proposed;
         // WHY first, before any read or build: a worker that wrote nothing
         // described its change instead of making it (I-025), and a fresh
@@ -262,6 +273,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
                     &bases,
                     &stale.writes,
                     self.entity_conflicts.as_deref(),
+                    &crossed_versions(world_version, self.world_clock.as_deref()),
                 )
                 .await
                 .map_err(SystemError::Repository)?
@@ -589,6 +601,20 @@ impl Stale {
     }
 }
 
+/// The versions a rebase crossed, for its check: ` (read at world vM,
+/// merged onto vK)`; only the current one when the attempt's is unknown;
+/// nothing without a world (I-056 S3).
+fn crossed_versions(
+    read: Option<u64>,
+    clock: Option<&dyn koteli_core::world::WorldClock>,
+) -> String {
+    match (read, clock.map(|clock| clock.version())) {
+        (Some(read), Some(now)) => format!(" (read at world v{read}, merged onto v{now})"),
+        (None, Some(now)) => format!(" (merged onto world v{now})"),
+        _ => String::new(),
+    }
+}
+
 /// What [`rebase`] made of a change whose written files moved on.
 enum Rebased {
     /// The change merged onto the current files, with the passed check.
@@ -614,6 +640,7 @@ async fn rebase(
     bases: &std::collections::BTreeMap<String, Vec<u8>>,
     stale: &[String],
     entities: Option<&dyn koteli_core::world::EntityConflicts>,
+    versions: &str,
 ) -> Result<Rebased, RepoError> {
     let mut merged = changes.to_vec();
     let mut conflicts = Vec::new();
@@ -673,8 +700,8 @@ async fn rebase(
         status: ValidationStatus::Passed,
         is_hard: false,
         message: Some(format!(
-            "merged onto the newer versions made meanwhile by someone else: {}; every check \
-             that follows ran on the merged files",
+            "merged onto the newer versions made meanwhile by someone else: {}{versions}; every \
+             check that follows ran on the merged files",
             named_paths(stale)
         )),
         run: None,
@@ -2128,6 +2155,7 @@ mod tests {
 
     fn reading(paths: &[(&str, &[u8])]) -> super::Proposed {
         super::Proposed {
+            world_version: None,
             changes: modify_lib(b"before", b"after"),
             reads: paths
                 .iter()
@@ -2535,6 +2563,51 @@ mod tests {
             repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
             THEIRS,
             "nothing landed"
+        );
+    }
+
+    struct FixedClock(u64);
+
+    impl koteli_core::world::WorldClock for FixedClock {
+        fn version(&self) -> u64 {
+            self.0
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rebase_names_the_world_version_read_and_the_one_merged_onto() {
+        for (read, expected) in [
+            (Some(3), " (read at world v3, merged onto v5)"),
+            (None, " (merged onto world v5)"),
+        ] {
+            let (_repo, _validation, driver) = merge_fixture(THEIRS, None).await;
+            let driver = driver.with_world_clock(Arc::new(FixedClock(5)));
+            let mut proposed = changing(OURS, Some(BASE));
+            proposed.world_version = read;
+
+            let result = propose(&driver, proposed).await;
+
+            let WorkflowResult::Committed { checks, .. } = &result else {
+                panic!("{result:?}");
+            };
+            let message = checks
+                .iter()
+                .find(|check| check.check_name == super::REBASED_CHECK)
+                .and_then(|check| check.message.clone())
+                .unwrap();
+            assert!(message.contains(expected), "{message}");
+        }
+        let (_repo, _validation, driver) = merge_fixture(THEIRS, None).await;
+        let result = propose(&driver, changing(OURS, Some(BASE))).await;
+        let WorkflowResult::Committed { checks, .. } = &result else {
+            panic!("{result:?}");
+        };
+        assert!(
+            !checks.iter().any(|check| check
+                .message
+                .as_deref()
+                .is_some_and(|m| m.contains("world v"))),
+            "no world, no versions"
         );
     }
 

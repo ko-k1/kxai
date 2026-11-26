@@ -516,6 +516,7 @@ pub(crate) mod tests {
                     paths: vec!["src/lib.rs".into()],
                     affected: Vec::new(),
                 }],
+                world_version: None,
             }],
         };
         let record = TaskRecord::finished(task, checks.clone(), Some(timing.clone()));

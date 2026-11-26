@@ -41,7 +41,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | A design answers locks, scheduler conflicts, rebase versions, consistency levels, and the router, with persisted, config, and wire changes listed; the user decides; docs checks pass. | T-257 | done |
 | S2 | Tasks on different definitions of one file run together; on one definition, one after the other, seen live. | T-258 | done |
-| S3 | An attempt's base and landing world versions, and the rebase between them, shown and recorded, seen live. | to create | pending |
+| S3 | An attempt's base and landing world versions, and the rebase between them, shown and recorded, seen live. | T-259 | done |
 | S4 | The three consistency levels decide a moved file's commit, seen live. | to create | pending |
 | S5 | A deterministic router decides a chat turn's delegation with its reason, seen live. | to create | pending |
 

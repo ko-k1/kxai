@@ -539,6 +539,11 @@ pub async fn bootstrap_daemon_runtime(
         crate::world::WorldService::new(store.clone(), store, repository.clone())
     });
     if let Some(world) = &world {
+        // WHY logged: without its version each attempt records 0 until the
+        // first commit, which is wrong but harmless.
+        if let Err(error) = world.load_version().await {
+            warn!(%error, "the world's version could not be read at start");
+        }
         pins.set_world_observer(Arc::new(world.clone()));
     }
     let mut workflow_driver = TransactionalWorkflowDriver::new(repository.clone(), validation)
@@ -549,7 +554,9 @@ pub async fn bootstrap_daemon_runtime(
     // WHY: a moved file whose touched definitions also changed is retried,
     // not merged (I-055 S4); without a world it merges as before.
     if let Some(world) = &world {
-        workflow_driver = workflow_driver.with_entity_conflicts(Arc::new(world.clone()));
+        workflow_driver = workflow_driver
+            .with_entity_conflicts(Arc::new(world.clone()))
+            .with_world_clock(Arc::new(world.clone()));
     }
     let workflow: Arc<dyn WorkflowDriver> = Arc::new(workflow_driver);
     reviewing.install(behaviors.clone(), behaviors.reviews(), behaviors.disputes());
@@ -558,6 +565,9 @@ pub async fn bootstrap_daemon_runtime(
     let mut runtime = Runtime::new(event_bus.clone(), scheduler, workflow, behaviors.clone())
         .with_spawn_limits(config.spawn_limits)
         .with_pin_registry(&pins);
+    if let Some(world) = &world {
+        runtime = runtime.with_world_clock(Arc::new(world.clone()));
+    }
     let mut resume_candidates = Vec::new();
     if let Some(home) = &config.execution_home {
         let store = FileExecutionStore::for_project(home, &config.project_root);

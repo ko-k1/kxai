@@ -28,6 +28,11 @@ None.
 
 ### I-056 Definition-level consistency and interaction routing
 
+#### T-259: I-056 S3 — rebase across world versions
+- **Status**: ✅ done | **Priority**: high | **Area**: core (world clock, runtime timing, workflow proposal), infrastructure (workflow), application (world service, bootstrap, task conversion), protocol, cli
+- **Desc**: [plan](../.agents/plans/2026-11-27-i056-s3-rebase-versions.md): `WorldClock`; `AttemptTiming.world_version` (optional, record version 1); `Proposed.world_version`; the `rebased` check names both versions; `TaskAttempt.world_version` and the `task status` line.
+- **Acceptance passed** (2026-11-27): live with the stub: a task on `src/other.rs` made v1; a task on `src/lib.rs` (changing `last`) was held while another task on `src/other.rs` made v2 and `first` was edited by hand; the held task merged with `rebased … (read at world v1, merged onto v2)`, its attempt line ended `read at world v1`, and the evidence recorded it at v3. Unit tests for the runtime's recording, the clock (commits, restart), the rebase message (with, without a version, without a world), and the wire line, each seen failing first.
+
 #### T-258: I-056 S2 — semantic locks and the scheduler
 - **Status**: ✅ done | **Priority**: high | **Area**: core (scheduler), application (lock finder, bootstrap)
 - **Desc**: [plan](../.agents/plans/2026-11-27-i056-s2-semantic-locks.md): `DefinitionLocks` asked once per task; disjoint definition locks on one file do not conflict; `ProjectDefinitionLocks` from names in the description.
