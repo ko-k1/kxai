@@ -389,7 +389,23 @@ runtime robustness (resuming from execution snapshots, ordered plan steps,
 the runtime suspending agents, repository operations in a container, and
 Podman). Their rows below no longer list them as deferred.
 
-**Whole rows deferred** past the official release:
+**Taken back into alpha scope by the user on 2026-11-26** ("still so many
+design and not documented feature left. these have to partial implementation
+for alpha release. it must needed behavior for this harness runtime"): every
+Design and Not Yet Documented row gets at least a partial, single-process
+build seen live. The user chose all four areas: Scheduler + domains (domain
+resource limits, complex priority scoring, deadlock detection); Semantic
+World core (world versions, blocks and entities, evidence, causal graph,
+cognitive transactions, memory beyond the project memory); Consistency +
+interaction routing (semantic locking, scheduler conflict detection, MVCC
+rebase, consistency levels, deterministic interaction routing); Security +
+distributed (signed capability grants, Firecracker sandbox, the MCP /
+Distributed Protocol rows, durable input messages, deduplication, mailboxes).
+The table below records the 2026-11-19 deferrals this replaces; a row leaves
+it as its Initiative builds it.
+
+**Whole rows deferred** past the official release (2026-11-19; replaced on
+2026-11-26 as above):
 
 | Row | Section | Why |
 |-----|---------|-----|

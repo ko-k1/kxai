@@ -572,3 +572,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-26 | task | I-054 S2: project memory store, recording, memory list; seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-26 | task | I-054 S3: project memory in worker context; cargo test messages name the test; seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-26 | task | I-054 S4: superset supersession, stale-first trimming, no sub-task decisions; close I-054 | used: live-check-delegation, verify-change | helped: - | misled: - | changed: -
+- 2026-11-26 | task | alpha scope: all Design/NYD rows in; propose I-055 Semantic World core | used: select-work | helped: - | misled: - | changed: -
