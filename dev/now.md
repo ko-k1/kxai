@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-059
-- **Status**: proposed
+- **Status**: approved (by the user 2026-11-27, "approve")
 - **Outcome**: koteli daemons can work as **peers** and its runtime keeps what it is sent: two daemons (on one machine or across the I-047 remote link) **pair as peers** and one can ask another to run a coding task on the other's project and read its outcome, each request carrying the asking node's identity (I-058) and verified by public-key signature; the event journal becomes a **log store** a peer can read from a cursor, so a peer's work is visible to the node that asked for it; a worker's context gains a **log-driven** block of the recent events about its files (commits, refusals, failures) beside the project memory; and **inputs are durable**: a client's request carries an idempotency key the daemon deduplicates across reconnects and restarts, agents' mailboxes survive a restart, and a long tool call can be dispatched asynchronously and its result picked up on the next turn. Each part narrow, seen live ([MCP architecture](../docs/mcp/architecture.md), [execution runtime](../docs/core/execution-runtime.md), ADR-0014).
 - **Why now**: the user took every Design row into alpha scope on 2026-11-26; this is the last area (the distributed half of Security + distributed), after I-058's node identity.
 - **Source gaps**: MCP / Distributed Protocol (A2A peer connections; Log Store (distributed); Log-driven context assembly), Durable Execution Runtime (input messages, deduplication, async tool dispatch, mailboxes, distributed runtime); owning pages: [MCP architecture](../docs/mcp/architecture.md), [execution runtime](../docs/core/execution-runtime.md), [ADR-0014](../docs/adr/0014-durable-execution-runtime.md).
@@ -38,7 +38,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A design answers pairing, what a peer may ask, cross-node signatures, the log store, log-driven context, and durable inputs, with dependency, persisted, config, and wire changes listed; the user decides; docs checks pass. | to create | pending |
+| S1 | A design answers pairing, what a peer may ask, cross-node signatures, the log store, log-driven context, and durable inputs, with dependency, persisted, config, and wire changes listed; the user decides; docs checks pass. | T-269 | done |
 | S2 | One daemon delegates a task to a paired peer and shows its outcome; an unpaired or forged request is refused, seen live. | to create | pending |
 | S3 | A peer reads the other's events from a cursor; a worker's context carries recent events about its files, seen live. | to create | pending |
 | S4 | A resent request runs once across a reconnect and a restart; a steering message survives a restart, seen live. | to create | pending |

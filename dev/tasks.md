@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-059 Peer daemons, a log store, and durable inputs
+
+#### T-269: I-059 S1 — design peers, the log store, log-driven context, and durable inputs
+- **Status**: ✅ done | **Priority**: high | **Area**: MCP / distributed (design)
+- **Desc**: [design](../docs/mcp/architecture.md#peers-log-store-and-durable-inputs-design-i-059): pairing through I-047 tokens and `peers.json`; Ed25519 signatures (`ed25519-dalek`), replay-protected; `peer.run_task`, `peer.task`, `peer.events`; a `Recent events` worker block; idempotency keys, persisted mailboxes, async `check_change`.
+- **Acceptance passed** (2026-11-27): the user accepted every decision, including the new `ed25519-dalek` dependency; docs checks pass.
+
 ### I-058 Node identity, signed capability grants, and a Firecracker sandbox
 
 #### T-268: I-058 S3 — the Firecracker sandbox for checks; close I-058
