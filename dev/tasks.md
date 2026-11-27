@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-061 The Semantic World sees every change
+
+#### T-279: I-061 S1 — design observing outside edits, chat-turn checks, and commit ids
+- **Status**: ✅ done | **Priority**: high | **Area**: docs (Semantic World)
+- **Desc**: the [design](../docs/semantic/semantic-world.md#every-change-in-the-world-design-i-061): outside edits observed at start and before each fresh attempt, recorded as a `world.jsonl` version with commit `outside`; a chat turn's conflicting `.rs` write refused as a tool error; attribution (task, chat session, outside) instead of chat evidence; an optional `TaskRecord.commit` for exact `caused_by`.
+- **Acceptance passed** (2026-11-27): the user accepted every recommendation. Evidence recorded: only pin-registry commits advance the world; chat commits get no check or evidence; task records keep no commit id; the records refuse unknown fields.
+
 ### I-060 A Context Compiler for worker context
 
 #### T-278: I-060 S4 — the reviewer's context through the Context Compiler
