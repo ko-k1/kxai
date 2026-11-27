@@ -49,6 +49,15 @@ pub struct ValidationFileConfig {
     pub sandbox: Option<ValidationSandbox>,
 }
 
+/// `[consistency]`: how a delegated change's moved files are treated at
+/// commit (I-056 S4).
+#[derive(Debug, Clone, Copy, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ConsistencyFileConfig {
+    /// `strong`, `causal` (default), or `eventual`.
+    pub level: Option<koteli_core::workflow::ConsistencyLevel>,
+}
+
 /// `[tester]`: the Tester step of delegated tasks (I-052 S2).
 #[derive(Debug, Clone, Copy, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -205,6 +214,8 @@ pub struct DaemonFileConfig {
     pub validation: Option<ValidationFileConfig>,
     /// Whether delegated tasks get a Tester step.
     pub tester: Option<TesterFileConfig>,
+    /// How moved files are treated at commit.
+    pub consistency: Option<ConsistencyFileConfig>,
     /// What models cost; without it tasks show tokens only.
     pub prices: Option<PricesFileConfig>,
     /// How long the durable event journal keeps events.
@@ -246,6 +257,7 @@ impl fmt::Debug for DaemonFileConfig {
             .field("orchestration", &self.orchestration)
             .field("validation", &self.validation)
             .field("tester", &self.tester)
+            .field("consistency", &self.consistency)
             .field("events", &self.events)
             .field("prices", &self.prices)
             .field("telemetry", &self.telemetry)
@@ -327,6 +339,9 @@ pub struct ResolvedDaemonConfig {
     /// Whether elevated and high-risk Rust tasks get a Tester step
     /// (`[tester] enabled`, default true).
     pub tester: bool,
+    /// How a delegated change's moved files are treated at commit
+    /// (`[consistency] level`, default `causal`, I-056 S4).
+    pub consistency: koteli_core::workflow::ConsistencyLevel,
     /// What models cost; empty when the user priced none.
     pub prices: PriceTable,
     /// Retention of the durable event journal, which also needs
@@ -398,6 +413,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("execution_home", &self.execution_home)
             .field("validation", &self.validation)
             .field("tester", &self.tester)
+            .field("consistency", &self.consistency)
             .field("events", &self.events)
             .field("prices", &self.prices)
             .field("otlp_endpoint", &self.otlp_endpoint)
@@ -695,6 +711,10 @@ pub fn resolve_daemon_config(
             .tester
             .and_then(|tester| tester.enabled)
             .unwrap_or(true),
+        consistency: file
+            .consistency
+            .and_then(|consistency| consistency.level)
+            .unwrap_or_default(),
         prices,
         events,
         otlp_endpoint,
@@ -1160,6 +1180,34 @@ mod tests {
         );
         assert!(resolve_with("[prices.models.m]\ninput = 1.0\noutput = 1.0\nextra = 2").is_err());
         assert!(resolve_with("[prices]\ncurrency = \"EUR\"").is_err());
+    }
+
+    #[test]
+    fn the_consistency_level_is_causal_unless_set_and_a_bad_one_is_refused() {
+        use koteli_core::workflow::ConsistencyLevel;
+        let resolve_with = |section: &str| {
+            let file: DaemonFileConfig = toml::from_str(section).map_err(|_| ())?;
+            resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
+                .map_err(|_| ())
+        };
+        assert_eq!(
+            resolve_with("").unwrap().consistency,
+            ConsistencyLevel::Causal
+        );
+        for (value, level) in [
+            ("strong", ConsistencyLevel::Strong),
+            ("causal", ConsistencyLevel::Causal),
+            ("eventual", ConsistencyLevel::Eventual),
+        ] {
+            assert_eq!(
+                resolve_with(&format!("[consistency]\nlevel = \"{value}\""))
+                    .unwrap()
+                    .consistency,
+                level
+            );
+        }
+        assert!(resolve_with("[consistency]\nlevel = \"loose\"").is_err());
+        assert!(resolve_with("[consistency]\nlvl = \"strong\"").is_err());
     }
 
     #[test]

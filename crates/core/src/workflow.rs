@@ -26,6 +26,31 @@ pub const REBASED_CHECK: &str = "rebased";
 /// since the task read them (I-055 S4).
 pub const ENTITIES_CHECK: &str = "entities";
 
+/// How a change whose written file moved on since its task read it is
+/// treated at commit (I-056 S4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConsistencyLevel {
+    /// Never merged: the attempt runs again on the current file.
+    Strong,
+    /// Merged unless a definition it touched also changed (I-055 S4).
+    #[default]
+    Causal,
+    /// Merged as text, without the definition check.
+    Eventual,
+}
+
+impl ConsistencyLevel {
+    /// The name config and messages use.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Strong => "strong",
+            Self::Causal => "causal",
+            Self::Eventual => "eventual",
+        }
+    }
+}
+
 /// The check an attempt fails when it wrote no file and is not a
 /// coordinator's (I-025): a task's result is the change to its targets.
 pub const FILES_WRITTEN_CHECK: &str = "files_written";

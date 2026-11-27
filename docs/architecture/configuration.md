@@ -208,6 +208,13 @@ auto_compact_threshold = 80
 # [tester]
 # enabled = true              # default; false turns the Tester off
 
+# How a delegated change whose written file moved on is committed (I-056 S4):
+# "causal" merges it unless a definition it touched also changed; "strong"
+# never merges it (the attempt runs again on the current file); "eventual"
+# merges it as text alone. An agent profile's `consistency` overrides it.
+# [consistency]
+# level = "causal"            # default; or "strong", "eventual"
+
 # [validation]
 # cache = true                # keep a warm build directory per project
 # cold_timeout_secs = 900     # limit per check for that directory's first build
@@ -242,7 +249,7 @@ port, http_port, workers, repository_mode, repo_path,
 llm_provider, llm_api_key, llm_model, llm_base_url,
 llm_temperature, context_window, auto_compact, auto_compact_threshold, default_agent,
 sandbox, agent_shell, agent_sandbox, image, command_tool, orchestration,
-allow_destructive, validation, tester, events, prices, telemetry, conversations, remote
+allow_destructive, validation, tester, consistency, events, prices, telemetry, conversations, remote
 ```
 
 `[image]` accepts `provider` (`openai_compat` or `mock`, required),
@@ -481,6 +488,12 @@ and when what is left cannot pay for another attempt on the model that gives,
 estimated as the rejected attempt's own tokens at that model's price, the
 attempt is refused before any model call as `failed (budget)`, saying what
 was left and what it would cost.
+
+A profile may set `consistency = "strong" | "causal" | "eventual"`: the
+level its tasks are committed at, over the project's `[consistency] level`
+(another value is ignored with a warning naming the profile, which then uses
+the project's;
+[consistency model](../core/consistency-model.md#definition-level-consistency-design-i-056)).
 
 A profile may set `capabilities = ["vision", "long-context", "python", …]`:
 what its model can do beyond plain code (`vision`, `long-context`, or a

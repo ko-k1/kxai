@@ -54,6 +54,9 @@ pub struct TransactionalWorkflowDriver {
     entity_conflicts: Option<Arc<dyn koteli_core::world::EntityConflicts>>,
     /// The world's version, named by a rebase (I-056 S3).
     world_clock: Option<Arc<dyn koteli_core::world::WorldClock>>,
+    /// The project's consistency level and each profile's own (I-056 S4).
+    consistency: koteli_core::workflow::ConsistencyLevel,
+    profile_consistency: std::collections::HashMap<String, koteli_core::workflow::ConsistencyLevel>,
 }
 
 impl TransactionalWorkflowDriver {
@@ -70,6 +73,8 @@ impl TransactionalWorkflowDriver {
             staging: None,
             entity_conflicts: None,
             world_clock: None,
+            consistency: Default::default(),
+            profile_consistency: Default::default(),
         }
     }
 
@@ -90,6 +95,8 @@ impl TransactionalWorkflowDriver {
             staging: None,
             entity_conflicts: None,
             world_clock: None,
+            consistency: Default::default(),
+            profile_consistency: Default::default(),
         }
     }
 
@@ -151,6 +158,27 @@ impl TransactionalWorkflowDriver {
     pub fn with_staging(mut self, registry: Arc<StagingRegistry>) -> Self {
         self.staging = Some(registry);
         self
+    }
+
+    /// Treat moved files at `level`, or at a profile's own level for the
+    /// tasks it runs (I-056 S4).
+    pub fn with_consistency(
+        mut self,
+        level: koteli_core::workflow::ConsistencyLevel,
+        profiles: std::collections::HashMap<String, koteli_core::workflow::ConsistencyLevel>,
+    ) -> Self {
+        self.consistency = level;
+        self.profile_consistency = profiles;
+        self
+    }
+
+    /// The level `task` commits at: its profile's, else the project's.
+    fn level_of(&self, task: &Task) -> koteli_core::workflow::ConsistencyLevel {
+        task.agent_profile
+            .as_ref()
+            .and_then(|profile| self.profile_consistency.get(profile))
+            .copied()
+            .unwrap_or(self.consistency)
     }
 
     /// Name the world versions a rebase crossed, from `clock`.
@@ -266,14 +294,28 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
             // WHY only when every read still holds: a read that moved on
             // means the change may rest on what is gone, which no text
             // merge can tell; the retry continues from its checkpoint.
-            let merged = if stale.reads.is_empty() {
+            use koteli_core::workflow::ConsistencyLevel;
+            let level = self.level_of(task);
+            // WHY `strong` never merges: it promises a change lands only on
+            // the very files its task read (I-056 S4).
+            let merged = if stale.reads.is_empty() && level != ConsistencyLevel::Strong {
+                let note = match level {
+                    ConsistencyLevel::Causal => String::new(),
+                    other => format!(" at consistency {}", other.as_str()),
+                };
                 rebase(
                     base.as_ref(),
                     workspace.changes(),
                     &bases,
                     &stale.writes,
-                    self.entity_conflicts.as_deref(),
-                    &crossed_versions(world_version, self.world_clock.as_deref()),
+                    // WHY `eventual` skips it: it merges as text alone.
+                    self.entity_conflicts
+                        .as_deref()
+                        .filter(|_| level == ConsistencyLevel::Causal),
+                    &format!(
+                        "{}{note}",
+                        crossed_versions(world_version, self.world_clock.as_deref())
+                    ),
                 )
                 .await
                 .map_err(SystemError::Repository)?
@@ -283,8 +325,20 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
             let (changes, check) = match merged {
                 Rebased::Merged(changes, check) => (changes, check),
                 Rebased::Unmergeable => {
+                    let mut results = stale.results();
+                    if level == ConsistencyLevel::Strong {
+                        for result in results
+                            .iter_mut()
+                            .filter(|result| result.check_name == WRITES_CHECK)
+                        {
+                            let message = result.message.take().unwrap_or_default();
+                            result.message = Some(format!(
+                                "{message} At consistency strong a moved file is never merged."
+                            ));
+                        }
+                    }
                     return Ok(WorkflowResult::ValidationFailed {
-                        results: stale.results(),
+                        results,
                         is_fatal: false,
                         raised_risk,
                     });
@@ -2608,6 +2662,97 @@ mod tests {
                 .as_deref()
                 .is_some_and(|m| m.contains("world v"))),
             "no world, no versions"
+        );
+    }
+
+    fn conflicting() -> Arc<FixedConflicts> {
+        Arc::new(FixedConflicts(
+            vec!["rust:src/lib.rs::a#function changed".into()],
+            Default::default(),
+        ))
+    }
+
+    #[tokio::test]
+    async fn at_consistency_strong_a_moved_file_is_never_merged() {
+        use koteli_core::workflow::ConsistencyLevel;
+        let (repo, validation, driver) = merge_fixture(THEIRS, None).await;
+        let driver = driver.with_consistency(ConsistencyLevel::Strong, Default::default());
+
+        let result = propose(&driver, changing(OURS, Some(BASE))).await;
+
+        assert_eq!(failed_names(&result), [super::WRITES_CHECK]);
+        let (failed, _) = failed(&result);
+        assert!(
+            failed[0]
+                .1
+                .as_deref()
+                .unwrap()
+                .contains("At consistency strong"),
+            "{failed:?}"
+        );
+        assert_eq!(validation.runs.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            THEIRS
+        );
+    }
+
+    #[tokio::test]
+    async fn at_consistency_eventual_a_conflicting_definition_still_merges_as_text() {
+        use koteli_core::workflow::ConsistencyLevel;
+        let (repo, _validation, driver) = merge_fixture(THEIRS, None).await;
+        let check = conflicting();
+        let driver = driver
+            .with_entity_conflicts(check.clone())
+            .with_consistency(ConsistencyLevel::Eventual, Default::default());
+
+        let result = propose(&driver, changing(OURS, Some(BASE))).await;
+
+        let WorkflowResult::Committed { checks, .. } = &result else {
+            panic!("{result:?}");
+        };
+        assert_eq!(
+            check.1.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "not asked"
+        );
+        assert!(checks.iter().any(|c| {
+            c.message
+                .as_deref()
+                .is_some_and(|m| m.contains("at consistency eventual"))
+        }));
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            MERGED
+        );
+    }
+
+    #[tokio::test]
+    async fn a_profile_s_level_beats_the_project_s() {
+        use koteli_core::workflow::ConsistencyLevel;
+        let (_repo, _validation, driver) = merge_fixture(THEIRS, None).await;
+        let driver = driver.with_consistency(
+            ConsistencyLevel::Strong,
+            [("loose".to_owned(), ConsistencyLevel::Eventual)].into(),
+        );
+        let mut loose = task();
+        loose.agent_profile = Some("loose".into());
+
+        let result = driver
+            .complete_task(
+                &loose,
+                AgentId::new(),
+                SnapshotId::new(),
+                changing(OURS, Some(BASE)),
+                "reason".into(),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+
+        assert!(
+            matches!(result, WorkflowResult::Committed { .. }),
+            "{result:?}"
         );
     }
 

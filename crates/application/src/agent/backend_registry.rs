@@ -887,6 +887,7 @@ mod tests {
 
     fn profile(provider: &str, model: &str) -> AgentProfile {
         AgentProfile {
+            consistency: None,
             name: "test".into(),
             description: String::new(),
             provider: provider.into(),

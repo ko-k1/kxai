@@ -53,6 +53,10 @@ pub struct AgentProfile {
     /// profile that declares it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<String>,
+    /// How its tasks' moved files are treated at commit, over the project's
+    /// `[consistency] level` (I-056 S4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consistency: Option<crate::workflow::ConsistencyLevel>,
 }
 
 /// A model that reads images.
@@ -376,6 +380,7 @@ mod tests {
             budget_usd: None,
             reasoning: Vec::new(),
             capabilities: Vec::new(),
+            consistency: None,
         };
 
         let formatted = format!("{profile:?}");

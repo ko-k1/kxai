@@ -156,6 +156,7 @@ mod tests {
         use koteli_shared::reasoning::ReasoningEffort;
 
         let mut profile = koteli_core::agent::AgentProfile {
+            consistency: None,
             name: "fast".into(),
             description: "fast".into(),
             provider: "openai".into(),

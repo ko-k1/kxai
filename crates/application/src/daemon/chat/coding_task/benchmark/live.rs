@@ -847,6 +847,7 @@ mod tests {
 
     fn profile(provider: &str, api_key: &str) -> AgentProfile {
         AgentProfile {
+            consistency: None,
             name: "build".into(),
             description: "build agent".into(),
             provider: provider.into(),

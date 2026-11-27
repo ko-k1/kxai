@@ -73,6 +73,7 @@ mod tests {
 
     fn profile() -> AgentProfile {
         AgentProfile {
+            consistency: None,
             name: "build".into(),
             description: String::new(),
             provider: "mock".into(),

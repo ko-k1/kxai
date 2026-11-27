@@ -448,6 +448,12 @@ pub async fn bootstrap_daemon_runtime(
     for profile in profiles.values_mut() {
         profile.context_window = profile.context_window.or(config.context_window);
     }
+    // WHY taken now: the profiles move into the behavior factory, and the
+    // workflow commits each task at its profile's level (I-056 S4).
+    let profile_consistency: HashMap<String, koteli_core::workflow::ConsistencyLevel> = profiles
+        .iter()
+        .filter_map(|(name, profile)| Some((name.clone(), profile.consistency?)))
+        .collect();
     if !profiles.is_empty() {
         info!("loaded {} agent profiles", profiles.len());
     }
@@ -546,7 +552,12 @@ pub async fn bootstrap_daemon_runtime(
         }
         pins.set_world_observer(Arc::new(world.clone()));
     }
+    info!(
+        level = config.consistency.as_str(),
+        "moved files are committed at this consistency level"
+    );
     let mut workflow_driver = TransactionalWorkflowDriver::new(repository.clone(), validation)
+        .with_consistency(config.consistency, profile_consistency)
         .with_gate(Arc::new(approvals.clone()))
         .with_staging(staging)
         .with_scores(Arc::new(behaviors.plans()))

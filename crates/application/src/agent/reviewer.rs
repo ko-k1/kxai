@@ -532,6 +532,7 @@ mod tests {
             .iter()
             .map(|(name, provider)| {
                 let profile = koteli_core::agent::AgentProfile {
+                    consistency: None,
                     name: (*name).into(),
                     description: String::new(),
                     provider: (*provider).into(),

@@ -4952,6 +4952,7 @@ fn helper() {}
 
     fn openai_profile(name: &str, prompt: &str, context_window: Option<u64>) -> AgentProfile {
         AgentProfile {
+            consistency: None,
             name: name.into(),
             description: String::new(),
             provider: "openai".into(),

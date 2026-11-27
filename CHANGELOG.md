@@ -16,6 +16,10 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **Consistency levels choose how a moved file is committed (I-056 S4)**: `[consistency] level`
+  in `koteli.toml` is `causal` (the default and the behavior so far), `strong` (a written file that
+  moved on is never merged; the attempt runs again on the current file), or `eventual` (merged as
+  text, without the definition check); an agent profile's `consistency` overrides it for its tasks.
 - **An attempt says which world it read and what a rebase crossed (I-056 S3)**: each attempt
   records the world version current when it started (shown at the end of its `koteli-cli task
   status` line as `read at world v1`), and a merge of a file that moved on names both versions
