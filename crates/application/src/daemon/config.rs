@@ -58,6 +58,16 @@ pub struct ConsistencyFileConfig {
     pub level: Option<koteli_core::workflow::ConsistencyLevel>,
 }
 
+/// `[scheduler]`: how many tasks of one domain run at once (I-057 S2).
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct SchedulerFileConfig {
+    /// The limit of every domain (default 0: none).
+    pub domain_limit: Option<usize>,
+    /// The limit of named domains (`"crates/core" = 1`), over the default.
+    pub domains: Option<std::collections::HashMap<String, usize>>,
+}
+
 /// `[router]`: how chat turns are routed (I-056 S5).
 #[derive(Debug, Clone, Copy, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -226,6 +236,8 @@ pub struct DaemonFileConfig {
     pub consistency: Option<ConsistencyFileConfig>,
     /// How chat turns are routed.
     pub router: Option<RouterFileConfig>,
+    /// How many tasks of one domain run at once.
+    pub scheduler: Option<SchedulerFileConfig>,
     /// What models cost; without it tasks show tokens only.
     pub prices: Option<PricesFileConfig>,
     /// How long the durable event journal keeps events.
@@ -269,6 +281,7 @@ impl fmt::Debug for DaemonFileConfig {
             .field("tester", &self.tester)
             .field("consistency", &self.consistency)
             .field("router", &self.router)
+            .field("scheduler", &self.scheduler)
             .field("events", &self.events)
             .field("prices", &self.prices)
             .field("telemetry", &self.telemetry)
@@ -356,6 +369,8 @@ pub struct ResolvedDaemonConfig {
     /// How chat turns are routed (`[router] mode`, default `advise`, I-056
     /// S5).
     pub router: crate::router::RouterMode,
+    /// How many tasks of one domain run at once (`[scheduler]`, I-057 S2).
+    pub domain_limits: koteli_core::scheduler::DomainLimits,
     /// What models cost; empty when the user priced none.
     pub prices: PriceTable,
     /// Retention of the durable event journal, which also needs
@@ -429,6 +444,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("tester", &self.tester)
             .field("consistency", &self.consistency)
             .field("router", &self.router)
+            .field("domain_limits", &self.domain_limits)
             .field("events", &self.events)
             .field("prices", &self.prices)
             .field("otlp_endpoint", &self.otlp_endpoint)
@@ -734,6 +750,13 @@ pub fn resolve_daemon_config(
             .router
             .and_then(|router| router.mode)
             .unwrap_or_default(),
+        domain_limits: {
+            let scheduler = file.scheduler.clone().unwrap_or_default();
+            koteli_core::scheduler::DomainLimits {
+                default: scheduler.domain_limit.unwrap_or(0),
+                by_domain: scheduler.domains.unwrap_or_default(),
+            }
+        },
         prices,
         events,
         otlp_endpoint,
@@ -1247,6 +1270,24 @@ mod tests {
             RouterMode::Off
         );
         assert!(resolve_with("[router]\nmode = \"maybe\"").is_err());
+    }
+
+    #[test]
+    fn domain_limits_are_read_from_the_scheduler_section() {
+        let resolve_with = |section: &str| {
+            let file: DaemonFileConfig = toml::from_str(section).map_err(|_| ())?;
+            resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
+                .map_err(|_| ())
+        };
+        assert_eq!(resolve_with("").unwrap().domain_limits, Default::default());
+        let limits = resolve_with(
+            "[scheduler]\ndomain_limit = 2\n[scheduler.domains]\n\"crates/core\" = 1\n",
+        )
+        .unwrap()
+        .domain_limits;
+        assert_eq!(limits.default, 2);
+        assert_eq!(limits.by_domain["crates/core"], 1);
+        assert!(resolve_with("[scheduler]\nlimit = 2").is_err());
     }
 
     #[test]

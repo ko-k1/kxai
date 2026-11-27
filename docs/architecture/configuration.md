@@ -222,6 +222,13 @@ auto_compact_threshold = 80
 # [router]
 # mode = "advise"             # default; or "decide", "off"
 
+# How many tasks of one domain run at once (I-057 S2): a domain is the area
+# of a task's first target (a crate's directory, or "root"). 0 is no limit.
+# [scheduler]
+# domain_limit = 0            # default for every domain
+# [scheduler.domains]
+# "crates/core" = 1
+
 # [validation]
 # cache = true                # keep a warm build directory per project
 # cold_timeout_secs = 900     # limit per check for that directory's first build
@@ -256,7 +263,7 @@ port, http_port, workers, repository_mode, repo_path,
 llm_provider, llm_api_key, llm_model, llm_base_url,
 llm_temperature, context_window, auto_compact, auto_compact_threshold, default_agent,
 sandbox, agent_shell, agent_sandbox, image, command_tool, orchestration,
-allow_destructive, validation, tester, consistency, router, events, prices, telemetry, conversations, remote
+allow_destructive, validation, tester, consistency, router, scheduler, events, prices, telemetry, conversations, remote
 ```
 
 `[image]` accepts `provider` (`openai_compat` or `mock`, required),

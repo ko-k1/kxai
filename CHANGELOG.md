@@ -16,6 +16,10 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **Domain limits keep one part of the project from taking every slot (I-057 S2)**: a task's
+  domain is the area of its first target (a crate's directory, or `root`); `[scheduler]
+  domain_limit` and `[scheduler.domains] "<area>" = N` cap how many tasks of a domain run at once,
+  and a task of a full domain waits.
 - **A deterministic router classes each chat turn (I-056 S5)**: from the project files and
   definitions a message names and whether it asks for a change or a question, a turn is routed
   `new_task` (with targets), `answer`, or `control`; the turn's model is told the route and why, and

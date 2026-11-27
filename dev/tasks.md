@@ -28,6 +28,11 @@ None.
 
 ### I-057 Scheduler domains, priority scoring, and deadlock detection
 
+#### T-263: I-057 S2 — domains and their limits
+- **Status**: ✅ done | **Priority**: high | **Area**: core (scheduler), application (config, bootstrap)
+- **Desc**: [plan](../.agents/plans/2026-11-27-i057-s2-domain-limits.md): `domain_of`, `DomainLimits`, the domain wait beside write waits, `[scheduler] domain_limit` and `[scheduler.domains]`.
+- **Acceptance passed** (2026-11-27): live with a stub copy holding every worker 15 s and `[scheduler.domains] "root" = 1`: tasks on `src/a.rs`, `src/b.rs` (both `root`), and `docs/a.md` started 1 s apart; `docs/a.md` held beside `src/a.rs`, `src/b.rs` started 1.1 s after `src/a.rs` ended; the daemon logged `the task waits: its domain is full … domain=root limit=1`. Unit tests for the cap, the default and a named cap, the family and yielding exemptions, and the config, each seen failing first.
+
 #### T-262: I-057 S1 — design domains, limits, the priority score, and the deadlock guard
 - **Status**: ✅ done | **Priority**: high | **Area**: scheduler (design)
 - **Desc**: [design](../docs/core/scheduler.md#domains-scoring-and-deadlock-design-i-057): domains from `area_of`; `[scheduler] domain_limit` and `[scheduler.domains]`; a score of priority, waiting, depth, dependents, risk, and deadline parts; a wait-for graph whose cycle guard is unit-tested only (no cycle can form among scheduled tasks), with `koteli-cli task waits`. Documents the two Not Yet Documented rows (now Design).
