@@ -54,6 +54,17 @@ then N bytes of UTF-8 JSON decoded as `RequestEnvelope`/`ResponseEnvelope`.
 { "id": 1, "result": { "id": "task-0193...", "state": "Running", ... }, "protocol_version": 1 }
 ```
 
+A request may carry an `idempotency_key` (1 to 128 characters of
+`A-Z a-z 0-9 . _ : -`; another is refused as `InvalidRequest`). For
+`chat.agent.start`, `conversation.send`, and `peer.run_task`, a repeat of a
+key from the same credential (client token label, or the per-start token;
+for `peer.run_task`, the verified sending node) gets the first request's
+response without running again: a repeat while the first runs waits for
+it; a success is kept 24 hours, the newest 2,000, in
+`~/.koteli/runtime/<project>/idempotency.jsonl` (0600), so a repeat after a
+restart is answered too; a failure is not kept. Other methods ignore the
+key. (I-059 S4a)
+
 Errors carry `error` instead of `result` plus an optional stable
 `error_code`, preserved by the typed client for presentation adapters. The
 client is single-flight per request connection: response ID must equal the
@@ -144,7 +155,7 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `memory.list` | `file?` | `items`: the [project memory](../semantic/semantic-memory.md#what-exists-today) newest first, each `id`, `kind`, `status`, `stale`, `statement`, `provenance`, `files`, `task_id`, `recorded_at`; empty when the daemon keeps no state |
 | `task.waits` | — | `waits`: each queued task's `task_id`, `waits_on`, and `kind` (`write`, `domain`, `dependency`), sorted ([scheduler](../core/scheduler.md#waits-and-the-deadlock-guard)) |
 | `grant.verify` | `token` | `valid`, `reason?`, `node`, `agent`, `task`, `grants`, `expires_at` of a `KOTELI_GRANT` token ([signed grants](../core/security-model.md#signed-grants)) |
-| `peer.delegate` | `peer`, `body` (`description`, `targets`, `criteria?`) | `task_id?`, `succeeded`, `report`, `node`: asks the paired peer to run a coding task ([peers](../mcp/architecture.md#what-exists-today)) |
+| `peer.delegate` | `peer`, `body` (`description`, `targets`, `criteria?`), `idempotency_key?` (fresh when absent; resent once with it when the connection drops) | `task_id?`, `succeeded`, `report`, `node`: asks the paired peer to run a coding task ([peers](../mcp/architecture.md#what-exists-today)) |
 | `peer.run_task` | `request` (a signed `PeerRequest`) | the same; taken only on a TCP connection authenticated with a `peer-` client token |
 | `peer.task_of` | `peer`, `task_id` | the peer's `TaskSummary` of a task this node asked it for |
 | `peer.events_of` | `peer`, `cursor` | `records`, `next_cursor`: the peer's journal about this node's tasks |
@@ -221,7 +232,7 @@ Task Management (tasks come from agents; `task create` was removed):
   koteli-cli task waits                # who each queued task waits on, and why
   koteli-cli grant check <token|->     # is a KOTELI_GRANT valid, what it grants, why not (exit 5)
   koteli-cli pair --name <n> --peer    # a token for a peer daemon, with this node's id and key
-  koteli-cli peer add|list|run         # pair with peers; ask one to run a task (`run <peer> --target … -- <description>`)
+  koteli-cli peer add|list|run         # pair with peers; ask one to run a task (`run <peer> --target … [--idempotency-key k] -- <description>`)
   koteli-cli peer task|events <peer>   # read a task it ran for this node, or its events from `--cursor`
   koteli-cli task cost | koteli-cli task stats
 

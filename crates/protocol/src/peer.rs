@@ -56,6 +56,10 @@ pub struct PeerReadParams {
 pub struct PeerDelegateParams {
     pub peer: String,
     pub body: PeerTaskBody,
+    /// The idempotency key the peer is asked with; a fresh one when absent
+    /// (I-059 S4a).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
 }
 
 #[cfg(test)]
@@ -71,6 +75,7 @@ mod tests {
                 targets: vec!["src/lib.rs".into()],
                 criteria: Vec::new(),
             },
+            idempotency_key: None,
         };
         assert_eq!(
             serde_json::to_value(&params).unwrap(),

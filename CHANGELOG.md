@@ -16,6 +16,11 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **Idempotency keys: a resent request runs once (I-059 S4a)**: a request envelope may carry an
+  `idempotency_key`; a repeat of `chat.agent.start`, `conversation.send`, or `peer.run_task` with the
+  same key and credential gets the first answer without running again, also after a daemon restart
+  (kept 24 hours in `runtime/<project>/idempotency.jsonl`). `koteli-cli peer run --idempotency-key`
+  sets one; `peer run` resends once with its key when the peer's connection drops.
 - **Reading a peer's work, and recent events in worker context (I-059 S3)**: `koteli-cli peer task
   <peer> <task-id>` and `koteli-cli peer events <peer> [--cursor N]` read a task a paired peer ran for
   this daemon and its journal records, by signed requests limited to the asker's tasks. Each worker now

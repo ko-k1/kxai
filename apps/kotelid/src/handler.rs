@@ -281,6 +281,12 @@ async fn serve_request(
     credential: &Credential,
     authenticator: &Authenticator,
 ) -> bool {
+    // WHY before routing: a repeat of a keyed request is answered with the
+    // first one's response and never runs again (I-059 S4a).
+    let ticket = match idempotent_begin(request, state, credential).await {
+        Ok(ticket) => ticket,
+        Err(response) => return send_response(writer, &response).await.is_ok(),
+    };
     let response = match request.method.parse::<RpcMethod>() {
         Ok(RpcMethod::Subscribe) => {
             let (response, prepared) = match subscriptions.prepare(request, state.events()).await {
@@ -323,7 +329,51 @@ async fn serve_request(
         Ok(_) => dispatch::dispatch(request, state, client).await,
         Err(_) => method_not_found_response(request),
     };
+    if let Some(ticket) = ticket {
+        // WHY only a success is kept: a failed request may run again.
+        ticket.finish(response.result.clone().filter(|_| response.error.is_none()));
+    }
     send_response(writer, &response).await.is_ok()
+}
+
+/// The methods whose repeats an idempotency key answers here;
+/// `peer.run_task` answers its own, once the request is verified.
+const IDEMPOTENT_METHODS: [RpcMethod; 2] = [RpcMethod::ChatAgentStart, RpcMethod::ConversationSend];
+
+/// For a keyed request to an idempotent method: the ticket to run it, or the
+/// response to send instead (the kept answer, or an invalid key's refusal).
+async fn idempotent_begin(
+    request: &RequestEnvelope,
+    state: &DaemonApplication,
+    credential: &Credential,
+) -> Result<Option<koteli_application::idempotency::Ticket>, Box<ResponseEnvelope>> {
+    let Some(key) = request.idempotency_key.as_deref() else {
+        return Ok(None);
+    };
+    let Ok(method) = request.method.parse::<RpcMethod>() else {
+        return Ok(None);
+    };
+    if !IDEMPOTENT_METHODS.contains(&method) {
+        return Ok(None);
+    }
+    if !koteli_protocol::valid_idempotency_key(key) {
+        return Err(Box::new(ResponseEnvelope::coded_err(
+            request.id,
+            ProtocolErrorCode::InvalidRequest,
+            "invalid idempotency_key: 1 to 128 characters of A-Z a-z 0-9 . _ : -".to_owned(),
+        )));
+    }
+    let scope = match credential {
+        Credential::Client(identity) => identity.label.as_str(),
+        Credential::Daemon => "daemon",
+    };
+    match state.idempotency().begin(scope, method.as_str(), key).await {
+        koteli_application::idempotency::Begin::Answered(result) => {
+            info!(%method, scope, "a keyed request was answered from its first run");
+            Err(Box::new(ResponseEnvelope::ok(request.id, result)))
+        }
+        koteli_application::idempotency::Begin::Run(ticket) => Ok(Some(ticket)),
+    }
 }
 
 /// Completes when a client-token connection's token was revoked or expired;
@@ -378,14 +428,12 @@ async fn peer_request(
         }
     };
     let answer = match method {
-        RpcMethod::PeerRunTask => {
-            state
-                .peer_run_task(label, params.request)
-                .await
-                .and_then(|result| {
-                    serde_json::to_value(result).map_err(|error| internal(error.to_string()))
-                })
-        }
+        RpcMethod::PeerRunTask => state
+            .peer_run_task(label, params.request, request.idempotency_key.as_deref())
+            .await
+            .and_then(|result| {
+                serde_json::to_value(result).map_err(|error| internal(error.to_string()))
+            }),
         RpcMethod::PeerTask => {
             state
                 .peer_read_task(label, params.request)
@@ -520,6 +568,83 @@ mod tests {
     /// A slot in a set of its own, which nothing else can fill.
     fn slot() -> WaitingSlot {
         WaitingConnections::new(ListenerKind::Tcp, 1).admit()
+    }
+
+    #[tokio::test]
+    async fn a_keyed_conversation_send_runs_once_and_a_bad_key_is_refused() {
+        let (project, _runtime, application) = test_support::daemon().await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+        let server_application = application.clone();
+        let _server = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(handle_connection(
+                    stream,
+                    server_application.clone(),
+                    test_support::authenticator(),
+                    shutdown_rx.clone(),
+                    slot(),
+                ));
+            }
+        });
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        test_support::authenticate(&mut stream).await;
+        let mut next_id = 10;
+        let mut ask = async |method: RpcMethod, params: serde_json::Value, key: Option<&str>| {
+            next_id += 1;
+            let mut request = RequestEnvelope::new(next_id, method.to_string(), params);
+            request.idempotency_key = key.map(str::to_owned);
+            frame::send_frame(&mut stream, &request).await.unwrap();
+            let answer: ResponseEnvelope =
+                serde_json::from_value(frame::recv_frame(&mut stream).await.unwrap().unwrap())
+                    .unwrap();
+            answer
+        };
+        let created = ask(RpcMethod::ConversationCreate, serde_json::Value::Null, None).await;
+        let id = created.result.unwrap()["conversation_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let send = serde_json::json!({
+            "conversation_id": id,
+            "root": project.path(),
+            "messages": [{"role": "user", "content": "once"}],
+        });
+
+        let first = ask(RpcMethod::ConversationSend, send.clone(), Some("send-1")).await;
+        let session = first.result.clone().expect("the first send runs")["session_id"].clone();
+        let (output, _deltas) = tokio::sync::mpsc::channel(1024);
+        application
+            .chat()
+            .attach_session(session.as_str().unwrap(), 0, output)
+            .await
+            .unwrap();
+        let repeat = ask(RpcMethod::ConversationSend, send.clone(), Some("send-1")).await;
+        let bad = ask(RpcMethod::ConversationSend, send, Some("not a key")).await;
+        let page = ask(
+            RpcMethod::ConversationGet,
+            serde_json::json!({"conversation_id": id}),
+            None,
+        )
+        .await;
+
+        assert_eq!(
+            repeat.result.unwrap()["session_id"],
+            session,
+            "the repeat gets the first answer"
+        );
+        assert_eq!(
+            page.result.unwrap()["summary"]["message_count"].as_u64(),
+            Some(2),
+            "one turn ran: the user's message and the reply"
+        );
+        assert_eq!(
+            bad.error_code,
+            Some(ProtocolErrorCode::InvalidRequest),
+            "{:?}",
+            bad.error
+        );
     }
 
     #[tokio::test]

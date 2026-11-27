@@ -8,6 +8,7 @@ mod code_graph;
 pub mod compaction;
 pub mod daemon;
 pub mod grants;
+pub mod idempotency;
 pub mod locks;
 pub mod memory;
 pub mod peers;

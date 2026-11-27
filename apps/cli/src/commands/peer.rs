@@ -43,6 +43,10 @@ pub enum PeerCommand {
         /// An acceptance criterion (repeat for more)
         #[arg(long = "criterion")]
         criteria: Vec<String>,
+        /// A key that makes a resend of this run answered with the first
+        /// run's report instead of running again (1 to 128 of A-Z a-z 0-9 . _ : -)
+        #[arg(long)]
+        idempotency_key: Option<String>,
         /// What the task should do
         #[arg(last = true, required = true)]
         description: Vec<String>,
@@ -130,6 +134,7 @@ pub async fn handle_peer(command: PeerCommand, output: OutputFormat) -> CliResul
             name,
             targets,
             criteria,
+            idempotency_key,
             description,
         } => {
             use crate::gateway::PeerGateway;
@@ -142,6 +147,7 @@ pub async fn handle_peer(command: PeerCommand, output: OutputFormat) -> CliResul
                         targets,
                         criteria,
                     },
+                    idempotency_key,
                 })
                 .await?;
             match output {

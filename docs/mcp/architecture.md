@@ -278,7 +278,7 @@ New files: `crates/shared/src/{conversation,node,log_entry}.rs` (M1/M4/M5);
 
 ## Peers, log store, and durable inputs (design, I-059)
 
-**Accepted by the user 2026-11-27 (I-059 S1), with every decision below; pairing, signatures, and `peer.run_task` (S2), and the log store and log-driven context (S3) built ([what exists today](#what-exists-today)); durable inputs not yet.**
+**Accepted by the user 2026-11-27 (I-059 S1), with every decision below; pairing, signatures, and `peer.run_task` (S2), the log store and log-driven context (S3), and idempotency keys (S4a) built ([what exists today](#what-exists-today)); persisted mailboxes and `check_change` without waiting not yet.**
 
 ### Evidence
 
@@ -405,6 +405,14 @@ failure, plus refused or allowed security decisions and conflicts naming a
 target; newest first, at most 10 lines and 1.5 KiB, none when nothing
 concerns its files; dropped with a note when the files already fill the
 context.
+
+Idempotency keys (I-059 S4a): `peer.delegate` sends `peer.run_task` with
+an idempotency key (fresh, or `peer run --idempotency-key`) and, when the
+connection drops before an answer, signs the request again and resends it
+once with the same key. B verifies every request first and then answers a
+key it already answered for that node with the kept report, also after a
+restart, without running the task again; the envelope field and the other
+methods it covers are in the [interaction model](../agents/interaction-model.md).
 
 Peers connect over loopback TCP; the TLS listener is not used for peers
 yet. No rank-based routing, no MCP transport.

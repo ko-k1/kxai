@@ -34,6 +34,20 @@ pub struct RequestEnvelope {
     pub params: serde_json::Value,
     #[serde(default = "legacy_protocol_version")]
     pub protocol_version: u16,
+    /// A key that makes a repeat of this request answered with the first
+    /// one's response instead of running again (I-059 S4a); only some
+    /// methods honour it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
+}
+
+/// Whether `key` may be an idempotency key: 1 to 128 characters of
+/// `A-Z a-z 0-9 . _ : -`.
+pub fn valid_idempotency_key(key: &str) -> bool {
+    (1..=128).contains(&key.len())
+        && key.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | ':' | '-')
+        })
 }
 
 impl RequestEnvelope {
@@ -44,7 +58,14 @@ impl RequestEnvelope {
             method: method.into(),
             params,
             protocol_version: CURRENT_PROTOCOL_VERSION,
+            idempotency_key: None,
         }
+    }
+
+    /// This request with the idempotency key `key`.
+    pub fn with_idempotency_key(mut self, key: impl Into<String>) -> Self {
+        self.idempotency_key = Some(key.into());
+        self
     }
 
     /// Return whether this build can decode the declared envelope version.
@@ -125,6 +146,29 @@ impl ResponseEnvelope {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_idempotency_key_round_trips_and_an_envelope_without_one_reads() {
+        let keyed = RequestEnvelope::new(1, "peer.run_task", serde_json::json!({}))
+            .with_idempotency_key("k-1");
+        let text = serde_json::to_string(&keyed).unwrap();
+        assert!(text.contains("\"idempotency_key\":\"k-1\""), "{text}");
+        assert_eq!(
+            serde_json::from_str::<RequestEnvelope>(&text).unwrap(),
+            keyed
+        );
+        let plain =
+            serde_json::to_string(&RequestEnvelope::new(1, "m", serde_json::json!({}))).unwrap();
+        assert!(!plain.contains("idempotency_key"), "{plain}");
+        let old: RequestEnvelope =
+            serde_json::from_str(r#"{"id":1,"method":"m","params":{},"protocol_version":1}"#)
+                .unwrap();
+        assert_eq!(old.idempotency_key, None);
+        assert!(valid_idempotency_key("run:2026-11-27.a_b-1"));
+        for bad in ["", "has space", "slash/", &"x".repeat(129)] {
+            assert!(!valid_idempotency_key(bad), "{bad:?}");
+        }
+    }
 
     #[derive(Deserialize)]
     struct LegacyRequest {
