@@ -41,14 +41,23 @@ submission.
 
 ## Selection
 
-Before each selection, queued priorities are recomputed from:
+Before each selection, queued tasks are re-scored from what the system knows
+(I-057 S3, `ScoreParts`):
 
 ```text
-(255 - task.priority) * 1000 + min(age_hours, 999)
+(255 - priority) * 1000          explicit priority, still dominant
++ min(minutes queued, 600)       waiting
++ 50 per ancestor                depth: steps finish before their parents move on
++ 100 per dependent              tasks waiting on this one
++ 75 elevated / 150 high risk    what is at stake (brief.risk)
++ 500 within 10 min / 200 within 1 h of a deadline
 ```
 
-Lower numeric task priorities therefore run first, while age gradually reduces
-starvation. Creation time breaks equal-score ties in favor of older tasks.
+The highest score runs first; ties go to the older task. Agents create every
+task with priority 100 (ADR-0012), so in practice the other parts order the
+queue. A queued task's `koteli-cli task status` shows a `Score` row with the
+total and its non-zero parts (`155150: priority 155000, risk 150`; the wire
+summary's optional `score`).
 
 `schedule_next` scans the heap for a queued task whose dependencies are all in
 the completed set and whose writable targets overlap no running task's.
@@ -115,7 +124,7 @@ The current scheduler has:
 - one process-local queue;
 - one global concurrency limit;
 - domain limits by count of running tasks only (no cost or token classes);
-- no deadlines in priority scoring;
+- a fixed-weight score (no learned or user-set weights);
 - semantic conflict detection only by definitions a description names (no
   dependents, no non-Rust definitions);
 - no distributed leases or durable queue;
@@ -125,7 +134,7 @@ Those are **Future** product capabilities, not implied by the current API.
 
 ## Domains, scoring, and deadlock design (I-057)
 
-**Accepted by the user 2026-11-27 (I-057 S1), with every decision below; domains and their limits built (S2, [below](#domain-limits)); the score and the guard not yet.**
+**Accepted by the user 2026-11-27 (I-057 S1), with every decision below; domains and their limits built (S2, [below](#domain-limits)); the score built (S3, [selection](#selection)); the guard not yet.**
 Documents the two Not Yet Documented rows (domain resource limits, complex
 priority scoring) and designs deadlock detection.
 

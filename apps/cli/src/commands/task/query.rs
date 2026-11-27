@@ -93,6 +93,7 @@ pub(super) async fn task_status(
         .as_ref()
         .and_then(|plan| plan.routed.as_ref())
         .map_or_else(|| "-".into(), |route| route.line());
+    let score = summary.score.as_ref().map(koteli_protocol::TaskScore::line);
     let mut rows = vec![
         vec!["Task ID".into(), summary.id],
         vec!["Description".into(), summary.description],
@@ -112,6 +113,10 @@ pub(super) async fn task_status(
         vec!["Complexity".into(), complexity],
         vec!["Routed".into(), routed],
     ];
+    // WHY only while queued: a running task's order is settled.
+    if let Some(score) = score {
+        rows.insert(4, vec!["Score".into(), score]);
+    }
     rows.extend(
         summary
             .checks
@@ -283,6 +288,7 @@ mod tests {
     fn fake_gateway(task_id: TaskId) -> FakeTaskGateway {
         FakeTaskGateway {
             tasks: vec![TaskSummary {
+                score: None,
                 id: task_id.to_string(),
                 description: "Refactor CLI".into(),
                 kind: "refactor".into(),

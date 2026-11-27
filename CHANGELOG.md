@@ -1352,7 +1352,11 @@ Highlights since 0.1.0:
   login link for the daemon's web dashboard, text or JSON. `daemon.json`
   gains the daemon's `http_port` for it.
 
-### Changed
+### Changed- **The queue runs by a score, not arrival (I-057 S3)**: queued tasks are ordered by their
+  priority plus how long they waited, how deep they sit in their family, how many tasks depend on
+  them, their risk, and a near deadline, so a high-risk or blocking task no longer waits behind
+  earlier plain ones; a queued task's `koteli-cli task status` shows its `Score` and its parts.
+
 - **Route lines read `routed from`**: `task status` and the TUI and GUI task details show a routed
   attempt as `<profile>, routed from <profile>: <reason>`, since a route may now go up (a larger
   context window) as well as down (a spend budget) (I-053 S2).

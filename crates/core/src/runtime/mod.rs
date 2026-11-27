@@ -93,6 +93,8 @@ pub struct RuntimeSnapshot {
     timing: HashMap<TaskId, TaskTiming>,
     /// What each task's running attempt has spent so far.
     live_usage: HashMap<TaskId, AttemptUsage>,
+    /// Each queued task's score, part by part (I-057 S3).
+    scores: HashMap<TaskId, crate::scheduler::ScoreParts>,
 }
 
 impl RuntimeSnapshot {
@@ -135,6 +137,16 @@ impl RuntimeSnapshot {
     /// or for a task this runtime never ran.
     pub fn timing(&self, task_id: TaskId) -> Option<&TaskTiming> {
         self.timing.get(&task_id)
+    }
+
+    /// Every queued task's score.
+    pub fn scores(&self) -> &HashMap<TaskId, crate::scheduler::ScoreParts> {
+        &self.scores
+    }
+
+    /// `task_id`'s score while it is queued.
+    pub fn score(&self, task_id: TaskId) -> Option<crate::scheduler::ScoreParts> {
+        self.scores.get(&task_id).copied()
     }
 
     /// The checks the system ran on `task_id`'s latest validated attempt;
@@ -4602,6 +4614,7 @@ mod tests {
             committed: HashMap::new(),
             timing,
             live_usage,
+            scores: HashMap::new(),
         };
 
         let spent = |task_id| {
