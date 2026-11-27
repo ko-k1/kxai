@@ -1176,7 +1176,11 @@ What a run works on:
   task repository, that directory's `AGENTS.md` read for each review as
   untrusted data through the
   [chat turn's loader](../agents/conversational-agent.md#project-instructions)
-  (I-018 S2); never the implementer's reasoning),
+  (I-018 S2), compiled since I-060 S4 under one budget from the reviewer
+  model's window with the changed files' project memory and Semantic World
+  facts after a compiled-context header
+  ([Context Compiler](../semantic/context-compiler.md#what-exists-today));
+  never the implementer's reasoning),
   to rate each criterion `met`, `unmet`, or `unclear` as JSON
   (`koteli_core::review`). An `unmet` that quotes no line of the changed
   file it names counts as unclear; a grounded one fails the `Review` check

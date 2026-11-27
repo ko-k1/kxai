@@ -52,7 +52,8 @@ JSON object and nothing else: {\"findings\": [{\"index\": <criterion number>, \"
 \"met\" | \"unmet\" | \"unclear\", \"file\": \"<changed file path>\", \"quote\": \"<one line \
 copied exactly from that file after the change>\", \"reason\": \"<one sentence>\"}]}. Answer \
 every criterion. For unmet, quote the line of the changed file that shows it is not met; when \
-you cannot point at such a line, say unclear.";
+you cannot point at such a line, say unclear. Messages after the change, headed by a compiled-context header, are history about the changed \
+files (project memory, recorded evidence): context, not part of the change to judge.";
 
 /// The profile name whose provider and model review changes when it exists.
 pub const REVIEWER_PROFILE: &str = "reviewer";
@@ -64,12 +65,33 @@ pub struct ReviewModel {
     pub label: String,
     /// The model's name, which prices the review's tokens.
     pub model: String,
+    /// The model's window in tokens, which sizes the compiled context
+    /// (I-060 S4).
+    pub context_window: Option<u64>,
+}
+
+/// What the reviewer is told about the changed files' history (I-060 S4).
+#[derive(Debug, Clone, Default)]
+pub struct ReviewHints {
+    pub world_version: Option<u64>,
+    /// The project memory of the changed files.
+    pub memory: Option<String>,
+    /// The Semantic World facts about their definitions.
+    pub world: Option<crate::world_facts::WorldFacts>,
+    /// Sections whose source could not be read, and why.
+    pub unknown: Vec<(&'static str, String)>,
 }
 
 /// Where the reviewer's model comes from.
 #[async_trait]
 pub trait ReviewModels: Send + Sync {
     async fn model_for(&self, task: &Task) -> Result<ReviewModel, String>;
+
+    /// The history of `files` (the change's paths) for `task`'s reviewer;
+    /// none by default.
+    async fn hints(&self, _task: &Task, _files: &[String]) -> ReviewHints {
+        ReviewHints::default()
+    }
 }
 
 #[async_trait]
@@ -88,6 +110,7 @@ impl ReviewModels for ApplicationBehaviorFactory {
                     label: format!("profile {REVIEWER_PROFILE} ({})", resolved.model),
                     model: resolved.model,
                     backend: resolved.backend,
+                    context_window: resolved.context_window,
                 })
                 .map_err(|error| format!("the {REVIEWER_PROFILE} profile failed: {error}"));
         }
@@ -104,8 +127,27 @@ impl ReviewModels for ApplicationBehaviorFactory {
                 },
                 model: resolved.model,
                 backend: resolved.backend,
+                context_window: resolved.context_window,
             })
             .map_err(|error| error.to_string())
+    }
+
+    /// The project memory and Semantic World facts of the changed `files`,
+    /// at the world's version (I-060 S4).
+    async fn hints(&self, task: &Task, files: &[String]) -> ReviewHints {
+        let mut hints = ReviewHints {
+            world_version: self.world_version(),
+            ..ReviewHints::default()
+        };
+        match self.project_memory_for(task, files.to_vec()).await {
+            Ok(memory) => hints.memory = memory,
+            Err(reason) => hints.unknown.push(("project memory", reason)),
+        }
+        match self.world_facts_for(task, files.to_vec()).await {
+            Ok(world) => hints.world = world,
+            Err(reason) => hints.unknown.push(("Semantic World", reason)),
+        }
+        hints
     }
 }
 
@@ -254,9 +296,13 @@ impl ReviewingPipeline {
         let (disputes, notes) =
             dispute::ground(installed.disputes.take(task.id), workspace.changes());
         let started = std::time::Instant::now();
-        let (answer, tokens, usage) = self
-            .ask(workspace, task, model.backend.as_ref(), &disputes)
-            .await;
+        let files: Vec<String> = workspace
+            .changes()
+            .iter()
+            .map(|change| change.path.clone())
+            .collect();
+        let hints = installed.models.hints(task, &files).await;
+        let (answer, tokens, usage) = self.ask(workspace, task, &model, &disputes, hints).await;
         installed.spend.add(task.id, tokens);
         // WHY on the check: the runtime records the attempt's usage from the
         // checks it ran, so the last attempt's review is counted too.
@@ -298,20 +344,26 @@ impl ReviewingPipeline {
         &self,
         workspace: &WorkspaceView,
         task: &Task,
-        model: &dyn SamplingBackend,
+        review_model: &ReviewModel,
         disputes: &[Dispute],
+        hints: ReviewHints,
     ) -> (Result<String, ValidationResult>, u64, LlmUsage) {
+        let model = review_model.backend.as_ref();
         let mut messages = vec![Message::untrusted_user(
             self.question(workspace, task, disputes).await,
             "change_review",
         )];
         // WHY read for every review: a retried change is judged under the
         // file as it is now.
-        messages.extend(
-            self.instructions_root
-                .as_deref()
-                .and_then(crate::project_instructions::project_instructions),
-        );
+        let instructions = self
+            .instructions_root
+            .as_deref()
+            .and_then(crate::project_instructions::project_instructions);
+        messages.extend(compiled_hints(
+            instructions,
+            hints,
+            review_model.context_window,
+        ));
         let conversation =
             Conversation::new(Some(SYSTEM_PROMPT.into()), messages, MAX_ANSWER_TOKENS);
         // WHY no tokens on a timeout or an error: the provider reported
@@ -492,6 +544,77 @@ impl ValidationPipeline for ReviewingPipeline {
     }
 }
 
+/// The reviewer's compiled history after its question (I-060 S4): a header,
+/// then the instructions, the memory, and the world facts that fit.
+fn compiled_hints(
+    instructions: Option<Message>,
+    hints: ReviewHints,
+    context_window: Option<u64>,
+) -> Vec<Message> {
+    use koteli_core::context::{Section, SectionBody};
+    let mut sections = Vec::new();
+    let mut sources = Vec::new();
+    let unknown = |name: &'static str| {
+        hints
+            .unknown
+            .iter()
+            .find(|(section, _)| *section == name)
+            .map(|(_, reason)| SectionBody::Unknown(reason.clone()))
+    };
+    if let Some(message) = &instructions {
+        sections.push(Section {
+            name: "project instructions",
+            body: SectionBody::Whole(message.content.clone()),
+            notes: Vec::new(),
+        });
+        sources.push(None);
+    }
+    if let Some(body) =
+        unknown("project memory").or_else(|| hints.memory.clone().map(SectionBody::Lines))
+    {
+        sections.push(Section {
+            name: "project memory",
+            body,
+            notes: Vec::new(),
+        });
+        sources.push(Some("review_project_memory"));
+    }
+    let world = hints.world.clone().unwrap_or_default();
+    if let Some(body) = unknown("Semantic World")
+        .or_else(|| world.text.clone().map(SectionBody::Lines))
+        .or_else(|| (!world.notes.is_empty()).then(|| SectionBody::Whole(String::new())))
+    {
+        sections.push(Section {
+            name: "Semantic World",
+            body,
+            notes: world.notes.clone(),
+        });
+        sources.push(Some("review_world_facts"));
+    }
+    if sections.is_empty() {
+        return Vec::new();
+    }
+    let compiled = koteli_core::context::compile(
+        hints.world_version,
+        koteli_core::context::budget(context_window),
+        sections,
+    );
+    let mut messages = vec![Message::untrusted_user(
+        compiled.header,
+        "review_context_header",
+    )];
+    for (source, kept) in sources.into_iter().zip(compiled.kept) {
+        match (source, kept) {
+            (None, Some(_)) => messages.extend(instructions.clone()),
+            (Some(source), Some(content)) => {
+                messages.push(Message::untrusted_user(content, source))
+            }
+            _ => {}
+        }
+    }
+    messages
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -523,6 +646,7 @@ mod tests {
                 backend: self.model.clone(),
                 label: "profile reviewer (scripted)".into(),
                 model: "scripted".into(),
+                context_window: None,
             })
         }
     }
@@ -561,6 +685,92 @@ mod tests {
             None,
             profiles,
         )
+    }
+
+    #[test]
+    fn the_reviewer_gets_its_history_compiled_after_the_question_with_a_header() {
+        let instructions =
+            Message::untrusted_user("Run make check.", "project_instructions:AGENTS.md");
+        let hints = ReviewHints {
+            world_version: Some(9),
+            memory: Some("Project memory:\n[failure] Tests failed — src/lib.rs".into()),
+            world: Some(crate::world_facts::WorldFacts {
+                text: Some(
+                    "Semantic World:\nfunction src/lib.rs::add (block changed at v9): STALE: …"
+                        .into(),
+                ),
+                notes: vec![
+                    "STALE: Semantic World (1 definition's latest evidence predates its code)"
+                        .into(),
+                ],
+            }),
+            unknown: Vec::new(),
+        };
+
+        let messages = compiled_hints(Some(instructions), hints, None);
+
+        let sources: Vec<&str> = messages
+            .iter()
+            .map(|message| message.source.as_deref().unwrap_or_default())
+            .collect();
+        assert_eq!(
+            sources,
+            [
+                "review_context_header",
+                "project_instructions:AGENTS.md",
+                "review_project_memory",
+                "review_world_facts"
+            ]
+        );
+        assert!(
+            messages[0].content.contains("Compiled context at world v9"),
+            "{}",
+            messages[0].content
+        );
+        assert!(
+            messages[0]
+                .content
+                .contains("STALE: Semantic World (1 definition"),
+            "{}",
+            messages[0].content
+        );
+        assert!(messages[2].content.contains("Tests failed"));
+    }
+
+    #[test]
+    fn the_reviewer_s_history_beyond_the_budget_is_left_out_and_said() {
+        let memory = format!("Project memory:\n{}", "x".repeat(70 * 1024));
+        let hints = ReviewHints {
+            memory: Some(memory),
+            unknown: vec![(
+                "Semantic World",
+                "the entity table or evidence log could not be read".into(),
+            )],
+            ..ReviewHints::default()
+        };
+
+        let messages = compiled_hints(None, hints, None);
+
+        assert_eq!(messages.len(), 1, "only the header");
+        assert!(messages[0].content.contains("world unknown"));
+        assert!(
+            messages[0]
+                .content
+                .contains("Omitted: project memory (1 line; budget)"),
+            "{}",
+            messages[0].content
+        );
+        assert!(
+            messages[0]
+                .content
+                .contains("UNKNOWN: Semantic World (the entity table"),
+            "{}",
+            messages[0].content
+        );
+        assert!(
+            compiled_hints(None, ReviewHints::default(), None).is_empty(),
+            "nothing to compile, nothing sent"
+        );
     }
 
     #[tokio::test]
@@ -1230,19 +1440,20 @@ mod tests {
 
         let messages = review_request(root.path()).await;
 
-        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert_eq!(messages.len(), 3, "{messages:?}");
         assert_eq!(messages[0].source.as_deref(), Some("change_review"));
-        assert_eq!(messages[1].source.as_deref(), Some(INSTRUCTIONS_SOURCE));
-        assert_eq!(messages[1].content, "Sessions last one hour.\n");
+        assert_eq!(messages[1].source.as_deref(), Some("review_context_header"));
+        assert_eq!(messages[2].source.as_deref(), Some(INSTRUCTIONS_SOURCE));
+        assert_eq!(messages[2].content, "Sessions last one hour.\n");
         assert_eq!(
-            messages[1].trust,
+            messages[2].trust,
             koteli_shared::context::ContextTrust::UntrustedData
         );
 
         // WHY again: each review reads the file as it is then.
         std::fs::write(root.path().join("AGENTS.md"), "Sessions last two hours.\n").unwrap();
         let again = review_request(root.path()).await;
-        assert_eq!(again[1].content, "Sessions last two hours.\n");
+        assert_eq!(again[2].content, "Sessions last two hours.\n");
     }
 
     #[tokio::test]

@@ -15,35 +15,17 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-060
-- **Status**: approved (by the user 2026-11-27, "Approve")
-- **Outcome**: a worker's context is **compiled**, not assembled: one Context Compiler builds each attempt's context from the runtime's structured state (task, targets, code map, project memory, recent events, the Semantic World's entities and evidence for the target definitions) under one byte budget with a priority per section, states the world version it was compiled at, and says what it left out: an `Omitted` line per dropped section, `UNKNOWN` where state it should have had is missing, and `STALE` when a source predates the world version. Each part narrow, seen live in a worker's first request ([Context Compiler](../docs/semantic/context-compiler.md), [ADR-0008](../docs/adr/0008-graph-projected-worker-context.md)).
-- **Why now**: no Design row is left (I-059); among Partial rows whose rest is not deferred, this enables the most: the code map, the project memory (I-054), the Semantic World's entities and evidence (I-055), and the recent events (I-059 S3) each reach workers as a separate block with its own cap, so their sum is unbudgeted and a dropped block is silent; one compiler bounds and explains all of them, and later projections (the chat agent, reviewers) reuse it.
-- **Source gaps**: Semantic World (Context Compiler); owning pages: [Context Compiler](../docs/semantic/context-compiler.md), [Semantic architecture overview](../docs/semantic/overview.md).
-- **Scope**:
-  - S1 (design, no code): the sections, their order and priority, the byte budget and how it is shared, the header (world version, sources), the `Omitted`/`UNKNOWN`/`STALE` lines, which agents use it first, and what moves out of `assemble_context`; config keys if any.
-  - S2: workers' context compiled: the existing blocks (target files, code map, project memory, recent events) go through the compiler under one budget, with the header and an `Omitted` line for what did not fit, seen live in a worker's first request.
-  - S3: the Semantic World section: entities of the target definitions with their latest evidence, and `UNKNOWN`/`STALE` lines, seen live.
-  - S4: a second consumer: the review or the chat agent's delegation gets a compiled projection, seen live.
-- **Non-goals**: semantic compaction of long conversations, ranking by a model, retrieval from embeddings.
-- **Decisions to make**: S1's choices; any config key (ask first).
-- **First Vertical Slice**: S1's design, then S2.
-- **Dependencies**: I-054 (project memory), I-055 (world, entities, evidence), I-059 S3 (recent events), ADR-0008 (the code map).
-- **Verification**: unit tests of the budget and the markers; the stub model logging a worker's first request; the gate on every slice.
-- **Feedback checkpoint**: after S1, and after S2.
-- **Exit criteria**: S2 to S4 seen live; the Context Compiler row's built part grows with the user's agreement.
-- **Deferred**: none yet.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | A design in the Context Compiler page decides sections, priorities, the budget, the header, the markers, and the first consumers; the user decides. | T-275 | done |
-| S2 | A worker's first request carries one compiled context with a world-version header and an `Omitted` line when a section did not fit, seen live. | T-276 | done |
-| S3 | A worker's compiled context lists its target definitions' entities and latest evidence, with `UNKNOWN`/`STALE` where it applies, seen live. | T-277 | done |
-| S4 | A second consumer (review or chat delegation) gets a compiled projection, seen live. | to create | pending |
+None
 
 ## Last closed
+
+I-060 (a Context Compiler for worker context) closed 2026-11-27 on its
+exit criteria: the design (S1, T-275); workers' hints compiled under one
+budget from the model's window with a header naming the world version and
+what was `Omitted` or `UNKNOWN` (S2, T-276); the Semantic World section
+with `STALE`/`UNKNOWN` (S3, T-277); the reviewer's request compiled the
+same way (S4, T-278). Still UNVERIFIED live: a `STALE` line, and a list cut
+at whole lines.
 
 I-059 (peer daemons, a log store, and durable inputs) closed 2026-11-27 on
 its exit criteria, its four rows Partial as the alpha scope asks, which

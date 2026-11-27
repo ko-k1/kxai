@@ -9,7 +9,7 @@ reading_order: 7
 
 # Context Compiler
 
-Status: **Partial — the worker code map is the first compiled projection; a first general compiler compiles each worker's hints, the Semantic World facts among them, under one budget with a header ([I-060](#the-first-compiled-projection-design-i-060) S2, S3); the reviewer is not built yet** as of 2026-11-27.
+Status: **Partial — the worker code map is the first compiled projection; a first general compiler compiles each worker's and reviewer's hints, the Semantic World facts among them, under one budget with a header ([I-060](#the-first-compiled-projection-design-i-060)); the chat agent and semantic compaction are Future** as of 2026-11-27.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -122,7 +122,7 @@ The Context Compiler is the boundary between persistent cognition infrastructure
 
 ## The first compiled projection (design, I-060)
 
-**Accepted by the user 2026-11-27 (I-060 S1), with every recommendation below (the budget from the window, the order, the header and markers, the reviewer as the second consumer). Built for workers, with the Semantic World section (S2, S3, [what exists today](#what-exists-today)); the reviewer (S4) not yet.**
+**Accepted by the user 2026-11-27 (I-060 S1), with every recommendation below (the budget from the window, the order, the header and markers, the reviewer as the second consumer). Built for workers, with the Semantic World section, and for the reviewer (S2–S4, [what exists today](#what-exists-today)).**
 
 ### Evidence
 
@@ -224,6 +224,14 @@ and 6 (the reviewer as the second consumer), accepted 2026-11-27.
   world does not track yet puts `UNKNOWN: Semantic World (<path> is not
   tracked yet)` in the header, and an unreadable entity table or evidence
   log `UNKNOWN: Semantic World (… could not be read)`.
+- The reviewer's request (I-060 S4): after its question (the task,
+  criteria, disputes, and each changed file), the independent reviewer gets
+  a header (`review_context_header`) and, under a budget from the reviewer
+  model's `context_window` (the same rule), the project instructions, the
+  project memory of the changed files (`review_project_memory`), and the
+  Semantic World facts about their definitions (`review_world_facts`),
+  with the same `Omitted`/`UNKNOWN`/`STALE` lines; its prompt says these
+  are history, not part of the change to judge.
 - The [worker code map](../adr/0008-graph-projected-worker-context.md)
   compiles a bounded projection of the code around a task's files from the
   code graph: callers and callees within a fixed distance, each relation

@@ -28,6 +28,11 @@ None.
 
 ### I-060 A Context Compiler for worker context
 
+#### T-278: I-060 S4 — the reviewer's context through the Context Compiler
+- **Status**: ✅ done | **Priority**: high | **Area**: application (reviewer, factory)
+- **Desc**: [plan](../.agents/plans/2026-11-27-i060-s4-review-context.md): `ReviewModel.context_window`; `ReviewModels::hints` (the factory: memory and world facts of the changed files, the world version); `compiled_hints` after the question: header, instructions, memory, world facts; one prompt sentence.
+- **Acceptance passed** (2026-11-27): live with a scratch daemon and the stub on `src/auth/session.rs` with a criterion: the first review got `Compiled context at world v17 … (Semantic World)` and `UNKNOWN: Semantic World (src/auth/session.rs is not tracked yet)`; after a merged run, the next review got the header at v18, the project memory with run 1's decision, and `const src/auth/session.rs::TTL (block changed at v18): commit passed — …`, in that order after the question. Unit tests seen failing first: order and sources, a section past the budget and `UNKNOWN`, nothing sent when nothing to compile, the AGENTS.md test updated for the header.
+
 #### T-277: I-060 S3 — the Semantic World section of compiled worker context
 - **Status**: ✅ done | **Priority**: high | **Area**: core (section notes), agents (worker context), application (world facts, factory, bootstrap, world service)
 - **Desc**: [plan](../.agents/plans/2026-11-27-i060-s3-world-facts.md): `world_facts` selects the target files' definitions (named first, then newest; 40) with their latest evidence, `STALE` when it predates the block, `UNKNOWN` when none or untracked; sections carry header notes; the factory reads the world service's entities and evidence; the header names its sections.

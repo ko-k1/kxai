@@ -428,6 +428,11 @@ impl ApplicationBehaviorFactory {
         self
     }
 
+    /// The world's version now, when a world is kept.
+    pub(crate) fn world_version(&self) -> Option<u64> {
+        self.world_clock.as_ref().map(|clock| clock.version())
+    }
+
     /// The world workers' compiled context states the version of and
     /// lists the target definitions' evidence from (I-060 S2, S3).
     pub fn with_world(mut self, world: crate::world::WorldService) -> Self {
@@ -1573,6 +1578,16 @@ impl ApplicationBehaviorFactory {
     /// rendered for its worker, when a memory is kept, the task may read, and
     /// anything is relevant.
     async fn project_memory(&self, task: &Task) -> Result<Option<String>, String> {
+        self.project_memory_for(task, relative_targets(task)).await
+    }
+
+    /// [`Self::project_memory`] about `targets` (`/`-separated paths), as
+    /// the reviewer is told about the changed files (I-060 S4).
+    pub(crate) async fn project_memory_for(
+        &self,
+        task: &Task,
+        targets: Vec<String>,
+    ) -> Result<Option<String>, String> {
         let Some(memory) = self.memory.as_ref().filter(|_| task.tool_permissions.read) else {
             return Ok(None);
         };
@@ -1588,12 +1603,6 @@ impl ApplicationBehaviorFactory {
         if items.is_empty() {
             return Ok(None);
         }
-        let targets: Vec<String> = task
-            .target_paths()
-            .iter()
-            .filter(|path| path.is_relative())
-            .map(|path| path.to_string_lossy().replace('\\', "/"))
-            .collect();
         let mut files = targets.clone();
         if let Some(graph) = &self.code_graph {
             for dependent in graph.file_dependents(&files.clone()).await {
@@ -1627,6 +1636,15 @@ impl ApplicationBehaviorFactory {
         &self,
         task: &Task,
     ) -> Result<Option<crate::world_facts::WorldFacts>, String> {
+        self.world_facts_for(task, relative_targets(task)).await
+    }
+
+    /// [`Self::world_facts`] about `targets` (I-060 S4).
+    pub(crate) async fn world_facts_for(
+        &self,
+        task: &Task,
+        targets: Vec<String>,
+    ) -> Result<Option<crate::world_facts::WorldFacts>, String> {
         let Some(world) = self.world.as_ref().filter(|_| task.tool_permissions.read) else {
             return Ok(None);
         };
@@ -1636,12 +1654,6 @@ impl ApplicationBehaviorFactory {
             warn!(task = %task.id, %error, "the Semantic World could not be read for a worker");
             "the entity table or evidence log could not be read".to_owned()
         })?;
-        let targets: Vec<String> = task
-            .target_paths()
-            .iter()
-            .filter(|path| path.is_relative())
-            .map(|path| path.to_string_lossy().replace('\\', "/"))
-            .collect();
         Ok(Some(crate::world_facts::world_facts(
             &table,
             &evidence,
@@ -2522,6 +2534,16 @@ fn is_tester_step(task: &Task) -> bool {
         && writable
             .iter()
             .all(|path| koteli_core::task_policy::is_tester_target(&path.to_string_lossy()))
+}
+
+/// `task`'s relative targets as `/`-separated paths, as the code graph,
+/// memory, and world key files.
+fn relative_targets(task: &Task) -> Vec<String> {
+    task.target_paths()
+        .iter()
+        .filter(|path| path.is_relative())
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .collect()
 }
 
 #[cfg(test)]
