@@ -16,6 +16,11 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **A deterministic router classes each chat turn (I-056 S5)**: from the project files and
+  definitions a message names and whether it asks for a change or a question, a turn is routed
+  `new_task` (with targets), `answer`, or `control`; the turn's model is told the route and why, and
+  the conversation shows it. `[router] mode = "decide"` also withholds writing and shell tools from a
+  `new_task` turn, so it delegates instead of editing; `"off"` routes nothing.
 - **Consistency levels choose how a moved file is committed (I-056 S4)**: `[consistency] level`
   in `koteli.toml` is `causal` (the default and the behavior so far), `strong` (a written file that
   moved on is never merged; the attempt runs again on the current file), or `eventual` (merged as

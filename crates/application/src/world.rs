@@ -255,6 +255,24 @@ impl WorldService {
         self.evidence.record_evidence(evidence, edges).await
     }
 
+    /// The files defining each tracked Rust definition, by its own name and
+    /// `Owner::name` (I-056 S5: the router finds named definitions here).
+    pub async fn definition_files(&self) -> std::collections::HashMap<String, Vec<String>> {
+        let mut files: std::collections::HashMap<String, Vec<String>> = Default::default();
+        let Ok(table) = self.store.entities().await else {
+            return files;
+        };
+        for (id, record) in &table.entities {
+            for name in entity_names(id) {
+                let paths = files.entry(name.to_owned()).or_default();
+                if !paths.contains(&record.path) {
+                    paths.push(record.path.clone());
+                }
+            }
+        }
+        files
+    }
+
     /// The definitions `task`'s commit changed, from its commit evidence.
     pub(crate) async fn committed_entities(&self, task: TaskId) -> Result<Vec<String>, WorldError> {
         use koteli_core::world::EvidenceKind;

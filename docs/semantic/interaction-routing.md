@@ -9,7 +9,7 @@ reading_order: 8
 
 # Interaction Routing
 
-Status: **Future — design, proposed; nothing of it is built** as of 2026-09-24.
+Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises or constrains it is built ([what exists today](#what-exists-today), I-056 S5); task injection, scopes, and interruption are Future** as of 2026-11-27.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -135,7 +135,7 @@ The Interaction Layer provides the human-to-runtime boundary, while the Semantic
 
 ## Deterministic router design (I-056)
 
-**Accepted by the user 2026-11-27 (I-056 S1), with every decision below; not built yet.**
+**Accepted by the user 2026-11-27 (I-056 S1), with every decision below; built (S5), with `decide` withholding the turn's writing tools instead of delegating without a model call (agreed 2026-11-27).**
 
 ### Evidence
 
@@ -178,8 +178,21 @@ The Interaction Layer provides the human-to-runtime boundary, while the Semantic
 
 A chat turn can hand scoped coding work to the task pipeline through
 `run_coding_task` ([ADR-0006](../adr/0006-chat-delegates-coding-tasks.md)).
-The model decides when to do so; there is no deterministic router, no
-interaction class, and no task injection into a running task. The client
+The model still makes the call, but since I-056 S5 a deterministic router
+(`koteli-application::router`) reads each fresh turn's last user message:
+the project files it names (through the path policy), the Rust definitions
+it names (from the Semantic World's entities), a change word, or a question
+(a trailing `?` or a leading how/what/why/explain/show/where/which). It
+classes the turn `new_task` (a change naming files or definitions; targets
+are those files), `answer`, or `control` (`/…`), with a reason. Under
+`[router] mode = "advise"` (the default) a `Routing: …` note goes ahead of the
+conversation on the turn's model calls (untrusted data, source `router`,
+after the project instructions, never stored), and once a `new_task` turn
+ends the conversation gets a notice with the same line (an `answer` or
+`control` turn gets none, so turns do not crowd it); under `"decide"` a `new_task`
+turn also gets no writing or shell tools of its own, so it can read and
+delegate but not edit; `"off"` routes nothing. A retry is not routed. There
+is no task injection into a running task. The client
 surfaces (CLI, TUI, TCP, HTTP) are described by the separate
 [interaction model](../agents/interaction-model.md).
 

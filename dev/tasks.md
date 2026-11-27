@@ -28,6 +28,11 @@ None.
 
 ### I-056 Definition-level consistency and interaction routing
 
+#### T-261: I-056 S5 — the deterministic interaction router; close I-056
+- **Status**: ✅ done | **Priority**: high | **Area**: application (router, chat turn, config, bootstrap, world)
+- **Desc**: [plan](../.agents/plans/2026-11-27-i056-s5-router.md): `router::route`; a `Routing:` guidance note after the project instructions; a notice after the turn; `[router] mode`; `decide` withholds writing and shell tools from a `new_task` turn (the user's choice over a daemon-made delegation).
+- **Acceptance passed** (2026-11-27): live with a stub copy logging chat requests: "what does src/math.rs do?" → `Routing: answer (asks a question)`; "Fix add so it saturates. TARGETS: src/math.rs" → `Routing: new_task with targets src/math.rs (names add, src/math.rs and asks to fix)`; "fix the build" → `answer` (names nothing); the notice stored in the conversation; under `decide` the `new_task` turn had `read_file` and `run_coding_task` but no `write_file` and delegated (merged), while a question kept `write_file`. Unit tests for routing, guidance order (a reversed order found by the test), decide's permissions, and config, each seen failing first.
+
 #### T-260: I-056 S4 — consistency levels at commit
 - **Status**: ✅ done | **Priority**: high | **Area**: core (workflow, agent profile), infrastructure (workflow, agent profiles), application (config, bootstrap)
 - **Desc**: [plan](../.agents/plans/2026-11-27-i056-s4-consistency-levels.md): `ConsistencyLevel`; `[consistency] level`; profile `consistency` (an unknown value ignored with a warning, not a failed load: a parse failure would drop every profile); the workflow's merge path per level.

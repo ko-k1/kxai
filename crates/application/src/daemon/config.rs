@@ -58,6 +58,14 @@ pub struct ConsistencyFileConfig {
     pub level: Option<koteli_core::workflow::ConsistencyLevel>,
 }
 
+/// `[router]`: how chat turns are routed (I-056 S5).
+#[derive(Debug, Clone, Copy, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct RouterFileConfig {
+    /// `advise` (default), `decide`, or `off`.
+    pub mode: Option<crate::router::RouterMode>,
+}
+
 /// `[tester]`: the Tester step of delegated tasks (I-052 S2).
 #[derive(Debug, Clone, Copy, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -216,6 +224,8 @@ pub struct DaemonFileConfig {
     pub tester: Option<TesterFileConfig>,
     /// How moved files are treated at commit.
     pub consistency: Option<ConsistencyFileConfig>,
+    /// How chat turns are routed.
+    pub router: Option<RouterFileConfig>,
     /// What models cost; without it tasks show tokens only.
     pub prices: Option<PricesFileConfig>,
     /// How long the durable event journal keeps events.
@@ -258,6 +268,7 @@ impl fmt::Debug for DaemonFileConfig {
             .field("validation", &self.validation)
             .field("tester", &self.tester)
             .field("consistency", &self.consistency)
+            .field("router", &self.router)
             .field("events", &self.events)
             .field("prices", &self.prices)
             .field("telemetry", &self.telemetry)
@@ -342,6 +353,9 @@ pub struct ResolvedDaemonConfig {
     /// How a delegated change's moved files are treated at commit
     /// (`[consistency] level`, default `causal`, I-056 S4).
     pub consistency: koteli_core::workflow::ConsistencyLevel,
+    /// How chat turns are routed (`[router] mode`, default `advise`, I-056
+    /// S5).
+    pub router: crate::router::RouterMode,
     /// What models cost; empty when the user priced none.
     pub prices: PriceTable,
     /// Retention of the durable event journal, which also needs
@@ -414,6 +428,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("validation", &self.validation)
             .field("tester", &self.tester)
             .field("consistency", &self.consistency)
+            .field("router", &self.router)
             .field("events", &self.events)
             .field("prices", &self.prices)
             .field("otlp_endpoint", &self.otlp_endpoint)
@@ -714,6 +729,10 @@ pub fn resolve_daemon_config(
         consistency: file
             .consistency
             .and_then(|consistency| consistency.level)
+            .unwrap_or_default(),
+        router: file
+            .router
+            .and_then(|router| router.mode)
             .unwrap_or_default(),
         prices,
         events,
@@ -1208,6 +1227,26 @@ mod tests {
         }
         assert!(resolve_with("[consistency]\nlevel = \"loose\"").is_err());
         assert!(resolve_with("[consistency]\nlvl = \"strong\"").is_err());
+    }
+
+    #[test]
+    fn the_router_advises_unless_set_and_a_bad_mode_is_refused() {
+        use crate::router::RouterMode;
+        let resolve_with = |section: &str| {
+            let file: DaemonFileConfig = toml::from_str(section).map_err(|_| ())?;
+            resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
+                .map_err(|_| ())
+        };
+        assert_eq!(resolve_with("").unwrap().router, RouterMode::Advise);
+        assert_eq!(
+            resolve_with("[router]\nmode = \"decide\"").unwrap().router,
+            RouterMode::Decide
+        );
+        assert_eq!(
+            resolve_with("[router]\nmode = \"off\"").unwrap().router,
+            RouterMode::Off
+        );
+        assert!(resolve_with("[router]\nmode = \"maybe\"").is_err());
     }
 
     #[test]

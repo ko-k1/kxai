@@ -662,7 +662,8 @@ pub async fn bootstrap_daemon_runtime(
         code_graph,
         events.clone(),
     )
-    .with_unattended(unattended);
+    .with_unattended(unattended)
+    .with_router(config.router, world.clone());
     // WHY after the chat service: a gate no turn waits on is announced in
     // its conversation, which the chat service stores (ADR-0017).
     approvals.install_notices(chat.notice_board());

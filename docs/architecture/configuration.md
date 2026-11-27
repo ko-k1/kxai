@@ -215,6 +215,13 @@ auto_compact_threshold = 80
 # [consistency]
 # level = "causal"            # default; or "strong", "eventual"
 
+# How chat turns are routed (I-056 S5): "advise" tells the turn's model the
+# route (new_task with targets, answer, control) and why; "decide" also
+# withholds writing and shell tools from a new_task turn, which can then only
+# delegate; "off" routes nothing.
+# [router]
+# mode = "advise"             # default; or "decide", "off"
+
 # [validation]
 # cache = true                # keep a warm build directory per project
 # cold_timeout_secs = 900     # limit per check for that directory's first build
@@ -249,7 +256,7 @@ port, http_port, workers, repository_mode, repo_path,
 llm_provider, llm_api_key, llm_model, llm_base_url,
 llm_temperature, context_window, auto_compact, auto_compact_threshold, default_agent,
 sandbox, agent_shell, agent_sandbox, image, command_tool, orchestration,
-allow_destructive, validation, tester, consistency, events, prices, telemetry, conversations, remote
+allow_destructive, validation, tester, consistency, router, events, prices, telemetry, conversations, remote
 ```
 
 `[image]` accepts `provider` (`openai_compat` or `mock`, required),
