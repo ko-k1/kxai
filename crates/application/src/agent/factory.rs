@@ -1177,6 +1177,10 @@ impl ApplicationBehaviorFactory {
             Some(guidance) => input.with_project_instructions(guidance),
             None => input,
         };
+        let input = match &change_check {
+            Some(tool) => input.with_background_checks(tool.background()),
+            None => input,
+        };
         Ok(Box::new(Authorized {
             inner: Box::new(self.code_behaviors.create(input).await?),
             authority,

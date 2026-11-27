@@ -117,8 +117,8 @@ nothing falls back to the host
 A worker that may write gets the `check_change` tool when the project has a
 warm slot and cargo (so only under `kotelid`). With `[validation] sandbox =
 "oci"` it fetches the dependencies on the host and builds in the container,
-as validation does; a runtime failure there answers "no verdict". It takes no arguments: it
-builds the worker's overlay as it stands (`cargo check --quiet
+as validation does; a runtime failure there answers "no verdict". By default
+it takes no arguments and the worker waits: it builds the worker's overlay as it stands (`cargo check --quiet
 --message-format=short`) in the same slot validations use, and returns up to
 40 diagnostic lines, so a compile error costs another turn instead of the
 task. `UTF-8`, `SourcePolicy`, and `Semantic` run first, and a change they
@@ -132,6 +132,17 @@ implements it and reports through `checks_changes()` whether it can answer.
 Each attempt records how many checks its agent ran and how many passed or
 found compile errors; `koteli-cli task status` shows them on the attempt's
 row.
+
+Without waiting (I-059 S4c): `check_change {"wait": false}` builds the edits
+made so far in the background and answers at once ("Check started…"); the
+worker keeps working, and the result joins its next model turn after the
+build ends, as a message beginning `check_change result, started without
+waiting:` with the text a waiting call returns. One such check runs at a
+time (another is answered "has not reported yet" and builds nothing); it
+counts toward the five and in the attempt's record. A worker that answers
+while its check still builds waits for it: a failed or refused check sends
+the result back for one more turn, a passed one lets the answer stand. The
+check belongs to the attempt and is cancelled when the attempt ends.
 
 ## Current checks
 

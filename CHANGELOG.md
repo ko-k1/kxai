@@ -16,6 +16,9 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **`check_change` without waiting (I-059 S4c)**: a worker may call `check_change {"wait": false}`
+  to keep working while its edits build; the result joins its next turn, and a worker that finishes
+  while the check still builds waits for it and gets one more turn when it failed.
 - **Steering asks survive a restart (I-059 S4b)**: `koteli-cli agent steer <id> ask "…"` is kept next
   to the task's checkpoint before it is sent, and a worker resumed after a daemon restart or crash gets
   every ask its checkpoint did not hold yet, before its next turn; asks it already took are not

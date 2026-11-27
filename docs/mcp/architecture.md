@@ -278,7 +278,7 @@ New files: `crates/shared/src/{conversation,node,log_entry}.rs` (M1/M4/M5);
 
 ## Peers, log store, and durable inputs (design, I-059)
 
-**Accepted by the user 2026-11-27 (I-059 S1), with every decision below; pairing, signatures, and `peer.run_task` (S2), the log store and log-driven context (S3), and idempotency keys (S4a) built ([what exists today](#what-exists-today)); persisted mailboxes and `check_change` without waiting not yet.**
+**Accepted by the user 2026-11-27 (I-059 S1), with every decision below; pairing, signatures, and `peer.run_task` (S2), the log store and log-driven context (S3), idempotency keys (S4a), steering asks kept across a restart (S4b), and `check_change` without waiting (S4c) built ([what exists today](#what-exists-today)).**
 
 ### Evidence
 
@@ -413,6 +413,11 @@ once with the same key. B verifies every request first and then answers a
 key it already answered for that node with the kept report, also after a
 restart, without running the task again; the envelope field and the other
 methods it covers are in the [interaction model](../agents/interaction-model.md).
+
+Durable inputs also cover steering: a worker resumed after a restart gets
+the asks it had not taken ([execution runtime](../core/execution-runtime.md#resuming-an-interrupted-worker),
+S4b), and `check_change {"wait": false}` runs while the worker continues
+([workflow](../core/workflow.md#worker-change-check), S4c).
 
 Peers connect over loopback TCP; the TLS listener is not used for peers
 yet. No rank-based routing, no MCP transport.

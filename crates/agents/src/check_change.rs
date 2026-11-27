@@ -30,7 +30,95 @@ pub struct CheckChange {
     workspace: Arc<WorkspaceRepository>,
     task: Task,
     calls: AtomicUsize,
-    used: std::sync::Mutex<ChangeCheckUse>,
+    used: Arc<std::sync::Mutex<ChangeCheckUse>>,
+    background: Arc<BackgroundChecks>,
+}
+
+/// What a check that ran without waiting found (I-059 S4c).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinishedCheck {
+    /// The message for the worker's next turn.
+    pub text: String,
+    /// Whether it found something to fix (a failed or refused check).
+    pub failed: bool,
+}
+
+/// The attempt's `check_change` running in the background, at most one.
+///
+/// INVARIANT: owned by the attempt: dropping it cancels a check still
+/// running, and its result is read once, by the worker's next turn or by
+/// its final answer.
+#[derive(Debug, Default)]
+pub struct BackgroundChecks {
+    running: std::sync::Mutex<Option<tokio::task::JoinHandle<FinishedCheck>>>,
+}
+
+impl BackgroundChecks {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<tokio::task::JoinHandle<FinishedCheck>>> {
+        self.running
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Whether a check started without waiting has not been read yet.
+    pub fn pending(&self) -> bool {
+        self.lock().is_some()
+    }
+
+    /// The finished check's result, without waiting for a running one.
+    pub async fn take_finished(&self) -> Option<FinishedCheck> {
+        let handle = {
+            let mut running = self.lock();
+            if !running
+                .as_ref()
+                .is_some_and(tokio::task::JoinHandle::is_finished)
+            {
+                return None;
+            }
+            running.take()?
+        };
+        Some(joined(handle.await))
+    }
+
+    /// The check's result, waiting for it if it still runs.
+    pub async fn wait(&self) -> Option<FinishedCheck> {
+        let handle = self.lock().take()?;
+        Some(joined(handle.await))
+    }
+}
+
+impl Drop for BackgroundChecks {
+    fn drop(&mut self) {
+        if let Some(handle) = self.lock().take() {
+            handle.abort();
+        }
+    }
+}
+
+fn joined(result: Result<FinishedCheck, tokio::task::JoinError>) -> FinishedCheck {
+    result.unwrap_or_else(|error| {
+        tracing::warn!(%error, "a background check_change stopped before it answered");
+        FinishedCheck {
+            text: format!(
+                "check_change result, started without waiting: the check stopped: {error}"
+            ),
+            failed: false,
+        }
+    })
+}
+
+fn count(used: &std::sync::Mutex<ChangeCheckUse>, result: &ValidationResult) {
+    let mut used = used
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    used.calls += 1;
+    match result.status {
+        ValidationStatus::Passed => used.passed += 1,
+        // WHY only with a run: a refusal built nothing, so it found no
+        // compile error.
+        ValidationStatus::Failed if result.run.is_some() => used.failed += 1,
+        _ => {}
+    }
 }
 
 impl CheckChange {
@@ -45,8 +133,14 @@ impl CheckChange {
             workspace,
             task,
             calls: AtomicUsize::new(0),
-            used: std::sync::Mutex::new(ChangeCheckUse::default()),
+            used: Arc::new(std::sync::Mutex::new(ChangeCheckUse::default())),
+            background: Arc::new(BackgroundChecks::default()),
         }
+    }
+
+    /// The checks this tool starts without waiting, for the worker to read.
+    pub fn background(&self) -> Arc<BackgroundChecks> {
+        self.background.clone()
     }
 
     /// How this attempt used the tool so far.
@@ -55,21 +149,6 @@ impl CheckChange {
             .used
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    fn count(&self, result: &ValidationResult) {
-        let mut used = self
-            .used
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        used.calls += 1;
-        match result.status {
-            ValidationStatus::Passed => used.passed += 1,
-            // WHY only with a run: a refusal built nothing, so it found no
-            // compile error.
-            ValidationStatus::Failed if result.run.is_some() => used.failed += 1,
-            _ => {}
-        }
     }
 }
 
@@ -83,14 +162,32 @@ impl Tool for CheckChange {
                  return the first errors. Use it after a non-trivial edit, before you finish: \
                  a compile error found after you finish fails the task. Takes no arguments; \
                  at most {MAX_CHECKS_PER_ATTEMPT} calls. Lint and tests still run after you \
-                 finish."
+                 finish. Pass {{\"wait\": false}} to keep working while it builds: its result \
+                 arrives before a later turn."
             ),
-            input_schema: json!({ "type": "object", "properties": {} }),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "wait": {
+                        "type": "boolean",
+                        "description": "false: start the check on the edits so far and continue; its result arrives before a later turn (default true)"
+                    }
+                }
+            }),
             is_destructive: false,
         }
     }
 
-    async fn call(&self, _args: Value) -> ToolResult {
+    async fn call(&self, args: Value) -> ToolResult {
+        let wait = args.get("wait").and_then(Value::as_bool).unwrap_or(true);
+        // WHY before the count: a refused second start used no build slot.
+        if !wait && self.background.pending() {
+            return ToolResult::Text(
+                "A check you started without waiting has not reported yet; its result arrives \
+                 before a later turn."
+                    .into(),
+            );
+        }
         let changes = match self.workspace.pending_changes() {
             Ok(changes) => changes,
             Err(error) => return ToolResult::Error(format!("check_change error: {error}")),
@@ -108,9 +205,35 @@ impl Tool for CheckChange {
             Ok(workspace) => workspace,
             Err(error) => return ToolResult::Error(format!("check_change error: {error}")),
         };
+        if !wait {
+            let (checker, task, used) =
+                (self.checker.clone(), self.task.clone(), self.used.clone());
+            let handle = tokio::spawn(async move {
+                let (text, failed) = match checker.check_change(&workspace, &task).await {
+                    Ok(result) => {
+                        count(&used, &result);
+                        (
+                            render(&result),
+                            matches!(result.status, ValidationStatus::Failed),
+                        )
+                    }
+                    Err(error) => (format!("check_change error: {error}"), false),
+                };
+                FinishedCheck {
+                    text: format!("check_change result, started without waiting: {text}"),
+                    failed,
+                }
+            });
+            *self.background.lock() = Some(handle);
+            return ToolResult::Text(
+                "Check started on the edits so far; its result arrives before a later turn. \
+                 Keep working."
+                    .into(),
+            );
+        }
         match self.checker.check_change(&workspace, &self.task).await {
             Ok(result) => {
-                self.count(&result);
+                count(&self.used, &result);
                 ToolResult::Text(render(&result))
             }
             Err(error) => ToolResult::Error(format!("check_change error: {error}")),
@@ -230,6 +353,115 @@ mod tests {
             ToolResult::Text(text) => text,
             ToolResult::Error(error) => panic!("tool error: {error}"),
         }
+    }
+
+    /// Answers `result` once released, and says when its run was dropped.
+    struct Gated {
+        result: ValidationResult,
+        release: tokio::sync::Notify,
+        dropped: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    struct SetOnDrop(Arc<std::sync::atomic::AtomicBool>);
+
+    impl Drop for SetOnDrop {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[async_trait]
+    impl ChangeCheck for Gated {
+        async fn check_change(
+            &self,
+            _workspace: &WorkspaceView,
+            _task: &Task,
+        ) -> Result<ValidationResult, SystemError> {
+            let _guard = SetOnDrop(self.dropped.clone());
+            self.release.notified().await;
+            Ok(self.result.clone())
+        }
+    }
+
+    async fn gated() -> (CheckChange, Arc<Gated>) {
+        let base = Arc::new(TestRepository::new());
+        base.write_file(Path::new("src/lib.rs"), b"old")
+            .await
+            .unwrap();
+        let workspace = Arc::new(WorkspaceRepository::new(base));
+        workspace
+            .write_file(Path::new("src/lib.rs"), b"new")
+            .await
+            .unwrap();
+        let checker = Arc::new(Gated {
+            result: ValidationResult::failed("TypeCheck", true, "src/lib.rs:1:1: error: boom")
+                .with_run(CheckRun {
+                    duration_ms: 10,
+                    timed_out: false,
+                    model_tokens: None,
+                    model_call: None,
+                }),
+            release: tokio::sync::Notify::new(),
+            dropped: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        });
+        let tool = CheckChange::new(checker.clone(), workspace, task());
+        (tool, checker)
+    }
+
+    #[tokio::test]
+    async fn a_check_started_without_waiting_answers_at_once_and_reports_later() {
+        let (tool, checker) = gated().await;
+        let background = tool.background();
+
+        let started = text(tool.call(json!({ "wait": false })).await);
+        let again = text(tool.call(json!({ "wait": false })).await);
+
+        assert!(started.starts_with("Check started"), "{started}");
+        assert!(again.contains("has not reported yet"), "{again}");
+        assert_eq!(background.take_finished().await, None, "still building");
+        checker.release.notify_one();
+        let mut finished = None;
+        for _ in 0..200 {
+            finished = background.take_finished().await;
+            if finished.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let finished = finished.expect("the check's result, read without waiting");
+        assert!(finished.failed);
+        assert!(
+            finished
+                .text
+                .starts_with("check_change result, started without waiting: cargo check failed"),
+            "{}",
+            finished.text
+        );
+        assert!(finished.text.contains("error: boom"));
+        assert_eq!(background.wait().await, None, "read once");
+        assert_eq!(
+            tool.used().calls,
+            1,
+            "the refused second start built nothing"
+        );
+        assert_eq!(tool.used().failed, 1);
+    }
+
+    #[tokio::test]
+    async fn a_background_check_ends_with_its_attempt() {
+        let (tool, checker) = gated().await;
+        let _ = text(tool.call(json!({ "wait": false })).await);
+        tokio::task::yield_now().await;
+
+        drop(tool);
+
+        for _ in 0..100 {
+            if checker.dropped.load(Ordering::SeqCst) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        panic!("the check kept running after its attempt ended");
     }
 
     #[tokio::test]
