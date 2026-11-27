@@ -68,7 +68,7 @@ Pages: [Semantic architecture overview](../docs/semantic/overview.md), [ADR-0010
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| Context Compiler | 🟡 Partial | The worker code map is the first projection: bounded, provenance-tagged, and explicit about what it could not cover. No general compiler. |
+| Context Compiler | 🟡 Partial | The worker code map is the first projection: bounded, provenance-tagged, and explicit about what it could not cover. A first general compiler for worker and reviewer context is designed and accepted (I-060 S1: one budget from the model's window, a priority order, a header with `Omitted`/`UNKNOWN`/`STALE`); not built. |
 | Semantic World, world state, world versions | 🟡 Partial | I-055 S2: one world version per commit (task or chat) with the entities it changed, in `world.jsonl`; `koteli-cli world status`. Missing: cognitive state, observations of outside edits, world snapshots for reasoning. |
 | Semantic blocks and entities | 🟡 Partial | I-055 S2: file and non-test Rust-symbol entities with stable ids, a code block each (span, hash), versioned in `entities.json`; `koteli-cli world entity`. Missing: rename tracking, other block types, entity state and relations. |
 | Cognitive state and cognitive transactions | 🟡 Partial | I-055 S4: a commit whose moved file's touched definitions also changed is refused (`entities`) and retried on the current file. Missing: cognitive state (assumptions, beliefs), preconditions on evidence and capabilities, chat-turn commits. |

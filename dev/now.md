@@ -38,7 +38,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A design in the Context Compiler page decides sections, priorities, the budget, the header, the markers, and the first consumers; the user decides. | to create | pending |
+| S1 | A design in the Context Compiler page decides sections, priorities, the budget, the header, the markers, and the first consumers; the user decides. | T-275 | done |
 | S2 | A worker's first request carries one compiled context with a world-version header and an `Omitted` line when a section did not fit, seen live. | to create | pending |
 | S3 | A worker's compiled context lists its target definitions' entities and latest evidence, with `UNKNOWN`/`STALE` where it applies, seen live. | to create | pending |
 | S4 | A second consumer (review or chat delegation) gets a compiled projection, seen live. | to create | pending |
