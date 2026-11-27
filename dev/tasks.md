@@ -28,6 +28,11 @@ None.
 
 ### I-057 Scheduler domains, priority scoring, and deadlock detection
 
+#### T-265: I-057 S4 — the wait-for graph and deadlock guard; close I-057
+- **Status**: ✅ done | **Priority**: high | **Area**: core (scheduler, runtime), application (task service), protocol, kotelid, client, cli
+- **Desc**: [plan](../.agents/plans/2026-11-27-i057-s4-deadlock-guard.md): `Wait`/`WaitKind`, `waits()`, `guard_against_deadlock` (also on a full scheduler, found by the runtime test), `take_deadlocks` failed through the invariant path; `task.waits` and `koteli-cli task waits`.
+- **Acceptance passed** (2026-11-27): live with a held worker and `[scheduler.domains] "root" = 1`: idle → `No task waits.`; while `src/a.rs` was held, a second `src/a.rs` task `waits on … (write)` and a `src/b.rs` task `(domain)`; afterwards `No task waits.` Unit tests for each wait kind, an injected cycle broken once at its youngest, a long chain, the runtime failing it with `deadlock: a waits on b waits on a`, the wire shape, and the CLI, each seen failing first. UNVERIFIED live: the cycle-breaking.
+
 #### T-264: I-057 S3 — the priority score
 - **Status**: ✅ done | **Priority**: high | **Area**: core (scheduler, runtime snapshot), application (task summaries), protocol, cli
 - **Desc**: [plan](../.agents/plans/2026-11-27-i057-s3-priority-score.md): `ScoreParts` replace the priority-and-hours formula; the snapshot carries queued scores; `TaskSummary.score` and the `Score` row.

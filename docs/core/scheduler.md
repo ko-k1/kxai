@@ -105,6 +105,20 @@ and the daemon logs `the task waits: its domain is full` once with the
 domain and its limit. A task yielding its capacity to its children, and the
 task's own ancestors and descendants, do not count.
 
+## Waits and the deadlock guard
+
+Each scheduling pass records why each queued task waits (I-057 S4):
+`write` (an overlapping target or a shared definition lock), `domain` (its
+domain is full), or `dependency` (one per unmet dependency).
+`koteli-cli task waits` (`task.waits`) lists them, `task-b waits on task-a
+(domain)`, or `No task waits.` After each pass, including one with no free
+slot, the scheduler looks for a cycle in those waits; one found names its
+youngest task (ids are time-ordered), which the runtime fails through its
+invariant-failure path with `deadlock: a waits on b waits on a`, cancelling
+its dependents, each task reported once. No cycle can form among scheduled
+tasks (only running tasks hold locks, and a running task never waits here),
+so the guard is proven by unit tests with an injected cycle, not live.
+
 ## Dependency and capacity state
 
 - `complete_task` releases a running slot and records dependency completion.
@@ -134,7 +148,7 @@ Those are **Future** product capabilities, not implied by the current API.
 
 ## Domains, scoring, and deadlock design (I-057)
 
-**Accepted by the user 2026-11-27 (I-057 S1), with every decision below; domains and their limits built (S2, [below](#domain-limits)); the score built (S3, [selection](#selection)); the guard not yet.**
+**Accepted by the user 2026-11-27 (I-057 S1), with every decision below; domains and their limits built (S2, [below](#domain-limits)); the score built (S3, [selection](#selection)); the wait-for graph and its guard built (S4, [below](#waits-and-the-deadlock-guard)).**
 Documents the two Not Yet Documented rows (domain resource limits, complex
 priority scoring) and designs deadlock detection.
 

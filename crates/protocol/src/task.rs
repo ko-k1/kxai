@@ -421,6 +421,21 @@ mod tests {
     }
 
     #[test]
+    fn waits_keep_their_wire_shape() {
+        let result = TaskWaitsResult {
+            waits: vec![TaskWait {
+                task_id: "task-b".into(),
+                waits_on: "task-a".into(),
+                kind: "write".into(),
+            }],
+        };
+        assert_eq!(
+            serde_json::to_value(&result).unwrap(),
+            serde_json::json!({"waits": [{"task_id": "task-b", "waits_on": "task-a", "kind": "write"}]})
+        );
+    }
+
+    #[test]
     fn a_queued_task_s_score_reads_as_its_parts() {
         let score = TaskScore {
             total: 155_062,
@@ -1396,6 +1411,21 @@ impl TaskTiming {
         }
         rows
     }
+}
+
+/// One wait of a queued task (I-057 S4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskWait {
+    pub task_id: String,
+    pub waits_on: String,
+    /// `write`, `domain`, or `dependency`.
+    pub kind: String,
+}
+
+/// The result of `task.waits`: every queued task's waits, sorted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskWaitsResult {
+    pub waits: Vec<TaskWait>,
 }
 
 /// What orders a queued task (I-057 S3).

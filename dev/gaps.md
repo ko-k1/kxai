@@ -211,7 +211,7 @@ Pages: [Scheduler](../docs/core/scheduler.md)
 | Semantic conflict detection in scheduler | 🟡 Partial | I-056 S2: tasks on one file run together when the definitions their descriptions name there are disjoint, else wait. Missing: dependents of locked definitions, non-Rust definitions, locks the worker discovers. |
 | Domain resource limits | 🟡 Partial | I-057 S2: a task's domain is its first target's area; `[scheduler] domain_limit` and `[scheduler.domains]` cap running tasks per domain, a full domain's task waits. Missing: limits on cost or tokens, a domain model beyond areas. |
 | Complex priority scoring (deadline urgency, depth, etc.) | 🟡 Partial | I-057 S3: the queue runs by a score of priority, waiting, depth, dependents, risk, and deadline parts, shown in `task status`. Missing: tunable or learned weights, cost-aware scoring. |
-| Deadlock detection | ⚪ Design | Not implemented. |
+| Deadlock detection | 🟡 Partial | I-057 S4: a wait-for graph (write, domain, dependency waits) shown by `koteli-cli task waits`, and a guard that fails a cycle's youngest task; proven by unit tests only, since no cycle can form among scheduled tasks. Missing: waits outside the scheduler (staging, human approvals). |
 
 ## Consistency Model
 

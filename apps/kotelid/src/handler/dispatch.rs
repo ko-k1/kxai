@@ -47,6 +47,10 @@ pub(super) async fn dispatch(
         Ok(RpcMethod::RetryTask) => retry_task(request, state).await,
         Ok(RpcMethod::ApproveTask) => approve_task(request, state),
         Ok(RpcMethod::ListMemory) => list_memory(request, state).await,
+        Ok(RpcMethod::TaskWaits) => match state.tasks().waits().await {
+            Ok(result) => serialized_response(request.id, result),
+            Err(error) => service_error_response(request.id, error),
+        },
         Ok(RpcMethod::WorldStatus) => match state.world_status().await {
             Ok(result) => serialized_response(request.id, result),
             Err(error) => service_error_response(request.id, error),

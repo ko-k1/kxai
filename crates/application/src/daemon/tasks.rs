@@ -79,6 +79,12 @@ pub trait RuntimeTaskApi: Send + Sync {
     /// Each task with the checks the runtime recorded for its last attempt
     /// and where its time went, from one snapshot; without a runtime that
     /// records them, none.
+    /// Who each queued task waits on (I-057 S4); none without a runtime
+    /// that schedules.
+    async fn waits(&self) -> Result<Vec<koteli_core::scheduler::Wait>, RuntimeError> {
+        Ok(Vec::new())
+    }
+
     /// Every queued task's score, part by part (I-057 S3); none without a
     /// runtime that scores.
     async fn scores(
@@ -127,6 +133,10 @@ impl RuntimeTaskApi for RuntimeHandle {
     ) -> Result<std::collections::HashMap<TaskId, koteli_core::scheduler::ScoreParts>, RuntimeError>
     {
         Ok(RuntimeHandle::snapshot(self).await?.scores().clone())
+    }
+
+    async fn waits(&self) -> Result<Vec<koteli_core::scheduler::Wait>, RuntimeError> {
+        Ok(RuntimeHandle::snapshot(self).await?.waits().to_vec())
     }
 
     async fn readings(&self) -> Result<Vec<TaskReading>, RuntimeError> {
@@ -309,6 +319,25 @@ impl TaskService {
             verification_detail: stopped_early(reading),
             ..task_summary(&reading.task, &reading.checks)
         }
+    }
+
+    /// Who each queued task waits on now, and why (I-057 S4).
+    pub async fn waits(&self) -> Result<koteli_protocol::TaskWaitsResult, DaemonApplicationError> {
+        let waits = self
+            .runtime
+            .waits()
+            .await
+            .map_err(|error| map_runtime_error("list waits", error))?;
+        Ok(koteli_protocol::TaskWaitsResult {
+            waits: waits
+                .into_iter()
+                .map(|wait| koteli_protocol::TaskWait {
+                    task_id: wait.task.to_string(),
+                    waits_on: wait.waits_on.to_string(),
+                    kind: wait.kind.as_str().into(),
+                })
+                .collect(),
+        })
     }
 
     pub async fn list_tasks(&self) -> Result<Vec<TaskSummary>, DaemonApplicationError> {

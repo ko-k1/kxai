@@ -184,6 +184,12 @@ pub trait EventSubscription: Send {
     async fn recv(&mut self) -> CliResult<Option<EventRecord>>;
 }
 
+/// Reads the scheduler's waits (I-057 S4).
+#[async_trait]
+pub trait WaitsGateway: Send {
+    async fn task_waits(&mut self) -> CliResult<koteli_protocol::TaskWaitsResult>;
+}
+
 /// Reads the Semantic World (I-055).
 #[async_trait]
 pub trait WorldGateway: Send {
