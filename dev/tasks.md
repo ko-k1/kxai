@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-057 Scheduler domains, priority scoring, and deadlock detection
+
+#### T-262: I-057 S1 — design domains, limits, the priority score, and the deadlock guard
+- **Status**: ✅ done | **Priority**: high | **Area**: scheduler (design)
+- **Desc**: [design](../docs/core/scheduler.md#domains-scoring-and-deadlock-design-i-057): domains from `area_of`; `[scheduler] domain_limit` and `[scheduler.domains]`; a score of priority, waiting, depth, dependents, risk, and deadline parts; a wait-for graph whose cycle guard is unit-tested only (no cycle can form among scheduled tasks), with `koteli-cli task waits`. Documents the two Not Yet Documented rows (now Design).
+- **Acceptance passed** (2026-11-27): the user accepted every decision; docs checks pass.
+
 ### I-056 Definition-level consistency and interaction routing
 
 #### T-261: I-056 S5 — the deterministic interaction router; close I-056

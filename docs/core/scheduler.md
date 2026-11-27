@@ -110,7 +110,69 @@ The current scheduler has:
 
 Those are **Future** product capabilities, not implied by the current API.
 
-## Verification
+## Domains, scoring, and deadlock design (I-057)
+
+**Accepted by the user 2026-11-27 (I-057 S1), with every decision below; not built yet.**
+Documents the two Not Yet Documented rows (domain resource limits, complex
+priority scoring) and designs deadlock detection.
+
+### Evidence
+
+- **Every agent-made task scores alike.** Agents create every task
+  (ADR-0012) with priority 100 and no deadline, so the score
+  `(255 - priority) * 1000 + min(age_hours, 999)` orders the queue by age in
+  whole hours, which is arrival order within an hour.
+- **Areas already exist.** `execution_plan::area_of` gives a target's area
+  (its crate directory, or its first path segment), which the Domain Lead
+  groups steps by (I-052 S4).
+- **One global limit.** `workers` caps all running tasks; nothing keeps one
+  part of the project from taking every slot.
+- **No cycle can form today.** Only running tasks hold write or definition
+  locks; a running task never waits in the scheduler; dependency cycles are
+  refused at registration; a task never waits on its own ancestors or
+  descendants. A wait-for cycle among scheduled tasks is therefore
+  unreachable, and a detector can only be a guard.
+
+### Recommended shape
+
+1. **Domains.** A task's domain is the area of its first writable target
+   (`area_of`; the project root's area is `root`); a task with no writable
+   target has none and is never limited. Children inherit nothing: each
+   step's own targets give its domain.
+2. **Domain limits.** `[scheduler] domain_limit = N` caps every domain
+   (default 0: none), and `[scheduler.domains] "<area>" = N` caps one. A
+   queued task whose domain is full waits like a write wait (logged once,
+   `TaskBlocked` naming a running task of that domain), and is reconsidered
+   when one of them ends.
+3. **Priority score.** `score = (255 - priority) * 1000` (so an explicit
+   priority still dominates) plus, from what the system knows: waiting
+   (1 per minute queued, at most 600), depth (50 per ancestor, so steps
+   finish before their parents' next steps), dependents (100 per task that
+   depends on it), risk (75 elevated, 150 high), and deadline (500 within 10
+   minutes, 200 within an hour). Each part is kept with the task; `task
+   status` shows a queued task's score with its parts
+   (`score 155712: priority 155000, waited 12, depth 50, risk 150, …`).
+4. **Wait-for graph and deadlock guard.** The scheduler keeps who waits on
+   whom (write and definition waits, domain waits, unmet dependencies). A
+   check on each scheduling pass looks for a cycle; one found is broken by
+   failing its youngest task with `deadlock: <task> waits on <task> waits
+   on …`. `koteli-cli task waits` lists the current waits (and any cycle),
+   so a stuck queue says why.
+
+### Changes for the user to decide
+
+- Config: `[scheduler] domain_limit`, `[scheduler.domains]`.
+- Wire: optional `score` (total and parts) and `waiting_on` on a queued
+  task's summary; a `task.waits` RPC and `koteli-cli task waits`.
+- Behavior: queue order changes from arrival to score.
+
+### Decisions (accepted 2026-11-27)
+
+1. Domains from `area_of`, limits per domain and by default.
+2. The score's parts and weights above, shown in `task status`.
+3. The wait-for graph with a guard that breaks a cycle (proven by unit test,
+   since no cycle can be made live), and `koteli-cli task waits`.
+
 
 Tests cover invalid registration, cancellation, dependency readiness,
 concurrency, capacity yielding, age recomputation, generated acyclic graphs,
