@@ -542,6 +542,26 @@ pub async fn bootstrap_daemon_runtime(
     let resumes = checkpoints.clone().map_or_else(Resumes::default, |store| {
         Resumes::new(store as Arc<dyn CheckpointStore>, repository.clone())
     });
+    // WHY before the factory: compiled worker context states the world's
+    // version (I-060 S2). WHY on the pin registry: every commit, task or chat turn, passes it,
+    // so the world version counts them all (I-055).
+    let world = config.execution_home.as_ref().map(|home| {
+        let store = Arc::new(
+            koteli_infrastructure::world_store::FileWorldStore::for_project(
+                home,
+                &config.project_root,
+            ),
+        );
+        crate::world::WorldService::new(store.clone(), store, repository.clone())
+    });
+    if let Some(world) = &world {
+        // WHY logged: without its version each attempt records 0 until the
+        // first commit, which is wrong but harmless.
+        if let Err(error) = world.load_version().await {
+            warn!(%error, "the world's version could not be read at start");
+        }
+        pins.set_world_observer(Arc::new(world.clone()));
+    }
     // WHY before the factory: workers read the project memory the runtime's
     // task record store writes (I-054), one store for both.
     let memory: Option<Arc<dyn koteli_core::memory::MemoryStore>> =
@@ -568,30 +588,14 @@ pub async fn bootstrap_daemon_runtime(
             asker: Arc::new(approvals.clone()),
             memory: memory.clone(),
             node: (node.clone(), grants.clone()),
+            world_clock: world
+                .as_ref()
+                .map(|world| Arc::new(world.clone()) as Arc<dyn koteli_core::world::WorldClock>),
         },
     );
     // WHY after the factory: the completion gate reads each task's score
     // from the plan log the factory keeps, and a rejected change is
     // measured into it for the retry's score.
-    // WHY on the pin registry: every commit, task or chat turn, passes it,
-    // so the world version counts them all (I-055).
-    let world = config.execution_home.as_ref().map(|home| {
-        let store = Arc::new(
-            koteli_infrastructure::world_store::FileWorldStore::for_project(
-                home,
-                &config.project_root,
-            ),
-        );
-        crate::world::WorldService::new(store.clone(), store, repository.clone())
-    });
-    if let Some(world) = &world {
-        // WHY logged: without its version each attempt records 0 until the
-        // first commit, which is wrong but harmless.
-        if let Err(error) = world.load_version().await {
-            warn!(%error, "the world's version could not be read at start");
-        }
-        pins.set_world_observer(Arc::new(world.clone()));
-    }
     info!(
         level = config.consistency.as_str(),
         "moved files are committed at this consistency level"
@@ -883,6 +887,8 @@ struct WorkerServices {
     asker: Arc<dyn koteli_core::human_question::HumanAsker>,
     /// The project memory workers are told from (I-054 S3).
     memory: Option<Arc<dyn koteli_core::memory::MemoryStore>>,
+    /// The world whose version compiled worker context states (I-060 S2).
+    world_clock: Option<Arc<dyn koteli_core::world::WorldClock>>,
     /// This node and where workers' signed grants are kept (I-058 S2).
     node: (
         koteli_infrastructure::node_identity::NodeIdentity,
@@ -918,6 +924,9 @@ fn create_behavior_factory(
     }
     if let Some(memory) = workers.memory {
         factory = factory.with_memory(memory);
+    }
+    if let Some(clock) = workers.world_clock {
+        factory = factory.with_world_clock(clock);
     }
     factory = factory.with_node(workers.node.0, workers.node.1);
     // WHY the task repository, not the project root: workers edit and

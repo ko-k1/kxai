@@ -28,6 +28,11 @@ None.
 
 ### I-060 A Context Compiler for worker context
 
+#### T-276: I-060 S2 — workers' hints through the Context Compiler
+- **Status**: ✅ done | **Priority**: high | **Area**: core (context compiler), agents (worker context), application (factory, bootstrap)
+- **Desc**: [plan](../.agents/plans/2026-11-27-i060-s2-compiled-context.md): `koteli_core::context::{budget, compile}`; `assemble_context` compiles instructions, code map, memory, and recent events after the files, with a `worker_context_header`; the factory passes the world version (the world service now built before it) and unreadable memory or journal as `UNKNOWN`.
+- **Acceptance passed** (2026-11-27): live with a scratch daemon and the stub: a worker's first request began its hints with `Compiled context at world v12: 2814 of 65536 bytes …` (`world status`: v12); with `--context-window 20000` and a 24 KB `AGENTS.md`, `… 2027 of 20000 bytes …` and `Omitted: project instructions (budget)`, the file's text absent, the task merged. Unit tests seen failing first: budget rule and floor, order, whole-or-nothing, cut at whole lines with counts, `UNKNOWN`, the header, the worker message order. UNVERIFIED live: an `UNKNOWN` line (no store failed), a list cut at lines.
+
 #### T-275: I-060 S1 — design the first compiled projection
 - **Status**: ✅ done | **Priority**: high | **Area**: docs (Context Compiler)
 - **Desc**: the [design](../docs/semantic/context-compiler.md#the-first-compiled-projection-design-i-060): a pure `koteli_core::context` compiler; one budget for optional sections (25 % of `context_window` at 4 bytes a token, else 64 KiB, at least 16 KiB); order: instructions, code map, memory, world facts, recent events; a header with the world version and `Omitted`/`UNKNOWN`/`STALE` lines; the reviewer as the second consumer; no config, persisted, or wire change.

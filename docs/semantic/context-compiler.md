@@ -9,7 +9,7 @@ reading_order: 7
 
 # Context Compiler
 
-Status: **Partial — the worker code map is the first compiled projection; a first general compiler is designed and accepted ([I-060](#the-first-compiled-projection-design-i-060)), not built** as of 2026-11-27.
+Status: **Partial — the worker code map is the first compiled projection; a first general compiler compiles each worker's hints under one budget with a header ([I-060](#the-first-compiled-projection-design-i-060) S2); the Semantic World facts and the reviewer are not built yet** as of 2026-11-27.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -122,7 +122,7 @@ The Context Compiler is the boundary between persistent cognition infrastructure
 
 ## The first compiled projection (design, I-060)
 
-**Accepted by the user 2026-11-27 (I-060 S1), with every recommendation below (the budget from the window, the order, the header and markers, the reviewer as the second consumer). Not built yet.**
+**Accepted by the user 2026-11-27 (I-060 S1), with every recommendation below (the budget from the window, the order, the header and markers, the reviewer as the second consumer). Built for workers (S2, [what exists today](#what-exists-today)); the Semantic World section (S3) and the reviewer (S4) not yet.**
 
 ### Evidence
 
@@ -195,6 +195,20 @@ and 6 (the reviewer as the second consumer), accepted 2026-11-27.
 
 ## What exists today
 
+- Compiled worker hints (I-060 S2): `koteli_core::context::compile` fills
+  a fresh worker attempt's optional sections, in order project
+  instructions, code map, project memory, recent events, under one budget
+  (25 % of the profile's `context_window` at 4 bytes a token, else 64 KiB,
+  at least 16 KiB): a whole section or, for memory and recent events, the
+  whole lines that fit. A header message (untrusted data, source
+  `worker_context_header`) comes before them: `Compiled context at world
+  v<N>: <used> of <budget> bytes for hints …` (`world unknown` without a
+  world), then `Omitted: <section> (budget)` or `(<k> of <n> lines;
+  budget)`, and `UNKNOWN: project memory (the store could not be read)` or
+  `UNKNOWN: recent events (the journal could not be read)`. The task, retry
+  feedback, target files, and `Cargo.toml` are sent as before and keep the
+  4 MiB failure; a resumed attempt keeps its restored conversation. `STALE`
+  waits for a source that records its world version (S3).
 - The [worker code map](../adr/0008-graph-projected-worker-context.md)
   compiles a bounded projection of the code around a task's files from the
   code graph: callers and callees within a fixed distance, each relation

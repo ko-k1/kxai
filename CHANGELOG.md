@@ -1382,6 +1382,12 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **A worker's hints are compiled under one budget (I-060 S2)**: project instructions, the code map, the
+  project memory, and recent events now share one byte budget taken from the model's `context_window`
+  (25 %, else 64 KiB, at least 16 KiB), filled in that order, and the worker's context starts them with a
+  header naming the world version and what was left out (`Omitted: …`) or could not be read (`UNKNOWN:
+  …`). They no longer count toward the 4 MiB bound of the target files, and a hint that does not fit is
+  named in the header instead of replaced by a note.
 - **The queue runs by a score, not arrival (I-057 S3)**: queued tasks are ordered by their
   priority plus how long they waited, how deep they sit in their family, how many tasks depend on
   them, their risk, and a near deadline, so a high-risk or blocking task no longer waits behind

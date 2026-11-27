@@ -90,15 +90,21 @@ concrete adapters stay outside `koteli-agents`.
   A file above 32 KiB is shown as an outline of its definitions with line
   numbers, or its first 200 lines, and the worker reads the rest with
   `read_file` ([design](#large-targets-and-the-token-budget-design)).
-  The code map is at most 16 KiB, counts toward the total, and is replaced by
-  a note rather than failing the task when the files already fill it.
-  After it, a worker that may read gets the
+  The hints after the files are compiled
+  ([Context Compiler](../semantic/context-compiler.md#what-exists-today),
+  I-060 S2): project instructions, the code map (at most 16 KiB), the
+  project memory, and recent events share one byte budget, filled in that
+  order, and a compiled-context header (source `worker_context_header`)
+  states the world version and names what was left out or unreadable; they
+  no longer count toward the 4 MiB, which bounds the files alone.
+  A worker that may read gets the
   [project memory](../semantic/semantic-memory.md#what-exists-today) of its
   files, their dependents, and the definitions its targets use from the
   files they depend on (labelled untrusted data, source `worker_project_memory`, at most
   8 items and 2 KiB), on every fresh attempt, when the daemon keeps one and
-  anything is relevant; it too is replaced by a note when the files fill the
-  total, and a memory that cannot be read is logged and left out.
+  anything is relevant; it is cut at whole items when the budget runs out,
+  and a memory that cannot be read is logged and named `UNKNOWN` in the
+  header.
   Repository tool reads/writes are limited to 1 MiB, search output to 200
   paths, and grep output to 50 bounded lines from at most 100 files.
 - Under `kotelid` with an on-disk task repository, every code worker (a
@@ -110,8 +116,8 @@ concrete adapters stay outside `koteli-agents`.
   instruction on every model call but is not part of the worker's
   conversation, so a checkpoint never saves it and a resumed or retried
   attempt gets the file as it is when that attempt is built. On a fresh
-  attempt it counts toward the 4 MiB total after the files and before the
-  code map, and is replaced by a note when the files already fill it. It
+  attempt it is the first hint compiled under the budget, and is left out
+  (named in the header) when it does not fit. It
   grants nothing: the task's capabilities stay as they were. The independent
   reviewer receives the same file after the change it reviews
   ([AO7a](../core/adaptive-orchestration.md#what-exists-today), I-018 S2).

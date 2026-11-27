@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use koteli_core::chat::LlmRequestContext;
+use koteli_core::context::{Section, SectionBody};
 use koteli_core::dispute::DisputeLedger;
 use koteli_core::execution::{CheckpointStore, WorkerCheckpoint};
 use koteli_core::handoff::HandoffLedger;
@@ -62,6 +63,8 @@ pub struct CodeWorkerInput {
     code_map: Option<String>,
     project_memory: Option<String>,
     recent_events: Option<String>,
+    world_version: Option<u64>,
+    unknown_sections: Vec<(&'static str, String)>,
     guidance: Option<ChatMessage>,
     meter: Option<Arc<TokenMeter>>,
     checkpoints: Option<Checkpointing>,
@@ -102,6 +105,8 @@ impl CodeWorkerInput {
             code_map: None,
             project_memory: None,
             recent_events: None,
+            world_version: None,
+            unknown_sections: Vec::new(),
             guidance: None,
             meter: None,
             checkpoints: None,
@@ -206,6 +211,20 @@ impl CodeWorkerInput {
     /// date, never as instructions.
     pub fn with_project_memory(mut self, memory: String) -> Self {
         self.project_memory = Some(memory);
+        self
+    }
+
+    /// The world version the context is compiled at (I-060 S2).
+    pub fn with_world_version(mut self, version: u64) -> Self {
+        self.world_version = Some(version);
+        self
+    }
+
+    /// Says the context's section `name` (as "project memory") could not be
+    /// read, for `reason`: the compiled context's header tells the worker
+    /// (`UNKNOWN`) instead of leaving it out silently (I-060 S2).
+    pub fn with_unknown_section(mut self, name: &'static str, reason: String) -> Self {
+        self.unknown_sections.push((name, reason));
         self
     }
 
@@ -359,6 +378,11 @@ impl WorkerContext {
                     input.project_memory.as_deref(),
                     input.recent_events.as_deref(),
                     input.guidance,
+                    Hints {
+                        world_version: input.world_version,
+                        budget: koteli_core::context::budget(input.model.context_window),
+                        unknown: &input.unknown_sections,
+                    },
                 )
                 .await?;
                 (assembled.messages, assembled.guidance, None)
@@ -455,6 +479,7 @@ async fn assemble_context(
     project_memory: Option<&str>,
     recent_events: Option<&str>,
     guidance: Option<ChatMessage>,
+    hints: Hints<'_>,
 ) -> Result<AssembledContext, CodeWorkerBuildError> {
     let mut messages = vec![ChatMessage::user_instruction(
         task_instruction(task),
@@ -545,68 +570,81 @@ async fn assemble_context(
         ));
     }
 
-    // WHY after the files and before the code map: the files are the task's
-    // own input and fail it when they do not fit; the guidance is the
-    // project's conventions, worth more than the map, and like the map it
-    // must never cost the task.
-    let guidance = guidance.map(|guidance| {
-        if total_context_bytes.saturating_add(guidance.content.len()) > MAX_CONTEXT_TOTAL_BYTES {
-            let source = guidance.source.unwrap_or_default();
-            ChatMessage::untrusted_user(
-                "project instructions omitted: the task's files already fill the worker's \
-                 context limit",
-                source,
-            )
-        } else {
-            total_context_bytes += guidance.content.len();
+    // WHY compiled after the files: the files are the task's own input and
+    // fail it when they do not fit; the hints share one budget in the
+    // order the design decided, and what did not fit is said in the
+    // header rather than left out silently (I-060 S2).
+    let readable = task.tool_permissions.read;
+    let unknown = |name: &'static str| {
+        hints
+            .unknown
+            .iter()
+            .find(|(section, _)| *section == name)
+            .map(|(_, reason)| SectionBody::Unknown(reason.clone()))
+    };
+    let lines = |name: &'static str, text: Option<&str>| {
+        unknown(name).or_else(|| {
+            text.filter(|_| readable)
+                .map(|text| SectionBody::Lines(text.to_owned()))
+        })
+    };
+    let candidates = [
+        (
+            GUIDANCE_SECTION,
             guidance
+                .as_ref()
+                .map(|guidance| SectionBody::Whole(guidance.content.clone())),
+        ),
+        (
+            CODE_MAP_SECTION,
+            unknown(CODE_MAP_SECTION).or_else(|| {
+                code_map
+                    .filter(|_| readable)
+                    .map(|map| SectionBody::Whole(map.to_owned()))
+            }),
+        ),
+        (MEMORY_SECTION, lines(MEMORY_SECTION, project_memory)),
+        (EVENTS_SECTION, lines(EVENTS_SECTION, recent_events)),
+    ];
+    let (names, sections): (Vec<&'static str>, Vec<Section>) = candidates
+        .into_iter()
+        .filter_map(|(name, body)| body.map(|body| (name, Section { name, body })))
+        .unzip();
+    let compiled = koteli_core::context::compile(hints.world_version, hints.budget, sections);
+    messages.push(ChatMessage::untrusted_user(
+        compiled.header,
+        "worker_context_header",
+    ));
+    let mut guidance = guidance;
+    for (name, kept) in names.into_iter().zip(compiled.kept) {
+        match (name, kept) {
+            (GUIDANCE_SECTION, None) => guidance = None,
+            (GUIDANCE_SECTION, Some(_)) => {}
+            (_, None) => {}
+            (name, Some(content)) => {
+                let source = match name {
+                    CODE_MAP_SECTION => "worker_code_map",
+                    MEMORY_SECTION => "worker_project_memory",
+                    _ => "worker_recent_events",
+                };
+                messages.push(ChatMessage::untrusted_user(content, source));
+            }
         }
-    });
-
-    if let Some(code_map) = code_map.filter(|_| task.tool_permissions.read) {
-        // WHY omitted rather than failed: the map is a hint derived from files
-        // the worker can read itself, so it must never cost the task.
-        let content = if total_context_bytes.saturating_add(code_map.len())
-            > MAX_CONTEXT_TOTAL_BYTES
-        {
-            "code map omitted: the task's files already fill the worker's context limit".to_owned()
-        } else {
-            total_context_bytes += code_map.len();
-            code_map.to_owned()
-        };
-        messages.push(ChatMessage::untrusted_user(content, "worker_code_map"));
-    }
-
-    if let Some(memory) = project_memory.filter(|_| task.tool_permissions.read) {
-        // WHY omitted rather than failed, as the code map: it is a hint from
-        // earlier tasks, and must never cost this one.
-        let content = if total_context_bytes.saturating_add(memory.len()) > MAX_CONTEXT_TOTAL_BYTES
-        {
-            "project memory omitted: the task's files already fill the worker's context limit"
-                .to_owned()
-        } else {
-            memory.to_owned()
-        };
-        messages.push(ChatMessage::untrusted_user(
-            content,
-            "worker_project_memory",
-        ));
-    }
-
-    if let Some(events) = recent_events.filter(|_| task.tool_permissions.read) {
-        // WHY omitted rather than failed, as the memory: a hint from the
-        // journal, which must never cost the task.
-        let content = if total_context_bytes.saturating_add(events.len()) > MAX_CONTEXT_TOTAL_BYTES
-        {
-            "recent events omitted: the task's files already fill the worker's context limit"
-                .to_owned()
-        } else {
-            events.to_owned()
-        };
-        messages.push(ChatMessage::untrusted_user(content, "worker_recent_events"));
     }
 
     Ok(AssembledContext { messages, guidance })
+}
+
+const GUIDANCE_SECTION: &str = "project instructions";
+const CODE_MAP_SECTION: &str = "code map";
+const MEMORY_SECTION: &str = "project memory";
+const EVENTS_SECTION: &str = "recent events";
+
+/// What the context's optional sections are compiled with (I-060 S2).
+struct Hints<'a> {
+    world_version: Option<u64>,
+    budget: usize,
+    unknown: &'a [(&'static str, String)],
 }
 
 fn is_directory_scope(id: &str) -> bool {

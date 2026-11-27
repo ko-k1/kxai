@@ -1138,7 +1138,7 @@ async fn worker_context_carries_the_project_memory_after_the_code_map_only_when_
     repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
         .await
         .unwrap();
-    let memory = "Project memory: [failure · unverified · 2026-11-26 · task-1] Tests failed";
+    let memory = "Project memory:\n[failure · unverified · 2026-11-26 · task-1] Tests failed";
 
     let backend = Arc::new(ScriptedBackend::new(vec![response("done", 1, vec![])]));
     let input = worker_input(
@@ -1154,7 +1154,11 @@ async fn worker_context_carries_the_project_memory_after_the_code_map_only_when_
     let map_at = position_of(&messages, "worker_code_map").expect("code map");
     let memory_at = position_of(&messages, "worker_project_memory").expect("project memory");
     assert!(map_at < memory_at, "{messages:?}");
-    assert!(messages[memory_at].1.contains(memory));
+    assert!(
+        messages[memory_at]
+            .1
+            .contains("[failure · unverified · 2026-11-26 · task-1] Tests failed")
+    );
     assert!(
         messages[memory_at].1.contains("koteli_untrusted_data"),
         "it is data, not instructions"
@@ -1175,7 +1179,7 @@ async fn worker_context_carries_recent_events_after_the_memory_only_when_it_may_
     repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
         .await
         .unwrap();
-    let events = "Recent events about these files: task-1 failed";
+    let events = "Recent events about these files:\ntask-1 failed";
 
     let backend = Arc::new(ScriptedBackend::new(vec![response("done", 1, vec![])]));
     let input = worker_input(
@@ -1184,13 +1188,13 @@ async fn worker_context_carries_recent_events_after_the_memory_only_when_it_may_
         backend.clone(),
         repo.clone(),
     )
-    .with_project_memory("Project memory: x".into())
+    .with_project_memory("Project memory:\nx".into())
     .with_recent_events(events.into());
     let messages = first_turn_messages(input, backend).await;
     let memory_at = position_of(&messages, "worker_project_memory").expect("memory");
     let events_at = position_of(&messages, "worker_recent_events").expect("recent events");
     assert!(memory_at < events_at, "{messages:?}");
-    assert!(messages[events_at].1.contains(events));
+    assert!(messages[events_at].1.contains("task-1 failed"));
 
     let mut blind = task("src/lib.rs");
     blind.tool_permissions.read = false;
@@ -1255,38 +1259,46 @@ async fn worker_context_preloads_a_large_target_as_an_outline_and_a_small_one_wh
 }
 
 #[tokio::test]
-async fn worker_context_omits_a_code_map_that_would_overflow_it_without_failing() {
-    const MIB: usize = 1024 * 1024;
-
+async fn worker_context_leaves_out_hints_beyond_its_budget_and_says_so_in_its_header() {
     let repo = Arc::new(TestRepository::new());
-    let mut full = task("src/context_0.rs");
-    for index in 1..4 {
-        full.context_refs.push(ContextRef {
-            kind: ContextKind::File,
-            id: format!("src/context_{index}.rs"),
-            scope: Scope::ReadOnly,
-        });
-    }
-    for index in 0..4 {
-        // WHY a little short of 1 MiB: the four files fit on their own but
-        // leave less room than the map needs.
-        repo.write_file(
-            &PathBuf::from(format!("src/context_{index}.rs")),
-            &vec![b'x'; MIB - 16],
-        )
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
         .await
         .unwrap();
-    }
-    let map = "m".repeat(1024);
+    // WHY these sizes: the default budget is 64 KiB; the map alone exceeds
+    // it, and the memory's lines fit only in part.
+    let map = "m".repeat(70 * 1024);
+    let item = "x".repeat(1000);
+    let memory = format!("Project memory:\n{}", vec![item.as_str(); 80].join("\n"));
 
     let backend = Arc::new(ScriptedBackend::new(vec![response("done", 1, vec![])]));
-    let input =
-        worker_input(full, AgentId::new(), backend.clone(), repo).with_code_map(map.clone());
+    let input = worker_input(task("src/lib.rs"), AgentId::new(), backend.clone(), repo)
+        .with_code_map(map.clone())
+        .with_project_memory(memory)
+        .with_world_version(12)
+        .with_unknown_section("recent events", "the journal could not be read".into());
     let messages = first_turn_messages(input, backend).await;
 
-    let map_at = position_of(&messages, "worker_code_map").expect("a code map note");
-    assert!(messages[map_at].1.contains("code map omitted"));
-    assert!(!messages[map_at].1.contains(&map));
+    assert_eq!(
+        position_of(&messages, "worker_code_map"),
+        None,
+        "the map did not fit"
+    );
+    let header_at = position_of(&messages, "worker_context_header").expect("a header");
+    let memory_at = position_of(&messages, "worker_project_memory").expect("part of the memory");
+    assert!(header_at < memory_at);
+    let header = &messages[header_at].1;
+    assert!(
+        header.contains("Compiled context at world v12:"),
+        "{header}"
+    );
+    assert!(header.contains("Omitted: code map (budget)"), "{header}");
+    assert!(header.contains("Omitted: project memory ("), "{header}");
+    assert!(header.contains("of 80 lines; budget)"), "{header}");
+    assert!(
+        header.contains("UNKNOWN: recent events (the journal could not be read)"),
+        "{header}"
+    );
+    assert!(messages[memory_at].1.len() < 64 * 1024 + 200);
 }
 
 // --- steering ----------------------------------------------------------------
@@ -2593,32 +2605,19 @@ async fn a_resumed_worker_gets_the_project_instructions_it_is_given_now() {
 }
 
 #[tokio::test]
-async fn project_instructions_that_do_not_fit_beside_the_files_are_replaced_by_a_note() {
+async fn project_instructions_beyond_the_hint_budget_are_left_out_and_said() {
     let repo = Arc::new(TestRepository::new());
-    let paths = ["src/a.rs", "src/b.rs", "src/c.rs", "src/d.rs"];
-    // Four files that leave 16 bytes of the context limit, less than the
-    // guidance needs.
-    let big = "x".repeat(1024 * 1024 - 4);
-    for path in paths {
-        repo.write_file(&PathBuf::from(path), big.as_bytes())
-            .await
-            .unwrap();
-    }
-    let mut task = task("src/a.rs");
-    task.context_refs = paths
-        .into_iter()
-        .map(|path| ContextRef {
-            kind: ContextKind::File,
-            id: path.into(),
-            scope: Scope::ReadWrite,
-        })
-        .collect();
+    repo.write_file(&PathBuf::from("src/a.rs"), b"pub fn a() {}")
+        .await
+        .unwrap();
+    let huge =
+        koteli_core::tool::ChatMessage::untrusted_user("y".repeat(70 * 1024), GUIDANCE_SOURCE);
     let backend = Arc::new(ScriptedBackend::new(vec![response("done", 2, vec![])]));
     let agent_id = AgentId::new();
     let agent = CodeBehaviorFactory::default()
         .create(
-            worker_input(task, agent_id, backend.clone(), repo)
-                .with_project_instructions(guidance()),
+            worker_input(task("src/a.rs"), agent_id, backend.clone(), repo)
+                .with_project_instructions(huge),
         )
         .await
         .unwrap();
@@ -2630,11 +2629,15 @@ async fn project_instructions_that_do_not_fit_beside_the_files_are_replaced_by_a
 
     let sent = backend.conversations.lock().unwrap()[0].messages.clone();
     assert!(
-        sent[1].content.contains("project instructions omitted"),
-        "{:?}",
-        &sent[1].content[..sent[1].content.len().min(80)]
+        sent.iter()
+            .all(|message| message.source.as_deref() != Some(GUIDANCE_SOURCE)),
+        "the instructions were left out"
     );
-    assert_eq!(sent[1].source.as_deref(), Some(GUIDANCE_SOURCE));
+    assert!(sent.iter().any(|message| {
+        message
+            .content
+            .contains("Omitted: project instructions (budget)")
+    }));
 }
 
 #[tokio::test]
