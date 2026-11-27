@@ -224,6 +224,11 @@ auto_compact_threshold = 80
 
 # How many tasks of one domain run at once (I-057 S2): a domain is the area
 # of a task's first target (a crate's directory, or "root"). 0 is no limit.
+# This daemon's rank in a node hierarchy (I-058 S2); its id and signing key
+# are kept in ~/.koteli/node.json and node.key.
+# [node]
+# rank = 0                    # default: the root
+
 # [scheduler]
 # domain_limit = 0            # default for every domain
 # [scheduler.domains]
@@ -263,7 +268,7 @@ port, http_port, workers, repository_mode, repo_path,
 llm_provider, llm_api_key, llm_model, llm_base_url,
 llm_temperature, context_window, auto_compact, auto_compact_threshold, default_agent,
 sandbox, agent_shell, agent_sandbox, image, command_tool, orchestration,
-allow_destructive, validation, tester, consistency, router, scheduler, events, prices, telemetry, conversations, remote
+allow_destructive, validation, tester, consistency, router, scheduler, node, events, prices, telemetry, conversations, remote
 ```
 
 `[image]` accepts `provider` (`openai_compat` or `mock`, required),

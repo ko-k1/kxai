@@ -591,3 +591,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-27 | task | I-057 S4: wait-for graph, task waits, deadlock guard; close I-057 | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-27 | task | chore: propose I-058 signed grants, node identity, Firecracker | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-27 | task | I-058 S1: node identity, signed grants, Firecracker design accepted | used: rules/docs, update-docs | helped: - | misled: - | changed: -
+- 2026-11-27 | task | I-058 S2: node identity and signed grants; seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -

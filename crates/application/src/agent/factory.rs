@@ -209,6 +209,11 @@ pub struct ApplicationBehaviorFactory {
     runtime: OnceLock<RuntimeHandle>,
     /// The code graph of `repository`'s files, when they are on disk.
     code_graph: Option<CodeGraphService>,
+    /// This node and where each worker's signed grant is kept (I-058 S2).
+    node: Option<(
+        koteli_infrastructure::node_identity::NodeIdentity,
+        crate::grants::GrantRegistry,
+    )>,
     /// The project memory workers are told from (I-054 S3).
     memory: Option<Arc<dyn koteli_core::memory::MemoryStore>>,
     /// Compiles a worker's edits on demand, when the project has a warm
@@ -317,6 +322,7 @@ impl ApplicationBehaviorFactory {
             code_behaviors: CodeBehaviorFactory::default(),
             runtime: OnceLock::new(),
             code_graph: None,
+            node: None,
             memory: None,
             change_check: None,
             resumes: Resumes::default(),
@@ -360,6 +366,17 @@ impl ApplicationBehaviorFactory {
     /// graph has never seen, and a map of other files would mislead it.
     pub fn with_code_graph(mut self, code_graph: CodeGraphService) -> Self {
         self.code_graph = Some(code_graph);
+        self
+    }
+
+    /// Sign each code worker's grants as `node` and keep them in `grants`
+    /// (I-058 S2).
+    pub fn with_node(
+        mut self,
+        node: koteli_infrastructure::node_identity::NodeIdentity,
+        grants: crate::grants::GrantRegistry,
+    ) -> Self {
+        self.node = Some((node, grants));
         self
     }
 
@@ -1026,7 +1043,19 @@ impl ApplicationBehaviorFactory {
             }
             _ => self.repository.clone(),
         };
-        let prepared = prepare_code_repository(base, task, &authority, recorder);
+        // WHY signed here: this is where the worker's authority becomes its
+        // repository's limits, and the grant must say exactly those (I-058).
+        let signed = self.node.as_ref().map(|(node, grants)| {
+            let grant = koteli_core::authority::SignedGrant::issue(
+                &authority,
+                &node.node_id,
+                node.key(),
+                chrono::Utc::now(),
+            );
+            grants.record(task.id, grant.token());
+            (grant, node.clone())
+        });
+        let prepared = prepare_code_repository(base, task, &authority, recorder, signed);
         if let Some(checkpoint) = &resume {
             restore_into(&prepared, checkpoint).await?;
             // WHY before the tools: whether `dispute_review` is offered
@@ -4662,7 +4691,7 @@ sys = { package = "demo-sys", path = "../sys" }
         let task = task(&["src/lib.rs"]);
 
         let prepared =
-            prepare_code_repository(repository.clone(), &task, &authority_of(&task), None);
+            prepare_code_repository(repository.clone(), &task, &authority_of(&task), None, None);
         // WHY staged, not on disk: a worker's edits stay in its private
         // overlay until the task merges, and its queries must still see them.
         prepared
@@ -4687,8 +4716,13 @@ fn helper() {}
 
         let mut blind = task.clone();
         blind.tool_permissions.read = false;
-        let blind_prepared =
-            prepare_code_repository(repository.clone(), &blind, &authority_of(&blind), None);
+        let blind_prepared = prepare_code_repository(
+            repository.clone(),
+            &blind,
+            &authority_of(&blind),
+            None,
+            None,
+        );
         let names = |tools: Vec<Arc<dyn koteli_core::tool::Tool>>| {
             tools.iter().map(|tool| tool.def().name).collect::<Vec<_>>()
         };
@@ -4771,7 +4805,7 @@ fn helper() {}
         let plain = factory(repository.clone(), HashMap::new());
         let offered = |factory: &ApplicationBehaviorFactory, task: &Task| {
             let prepared =
-                prepare_code_repository(repository.clone(), task, &authority_of(task), None);
+                prepare_code_repository(repository.clone(), task, &authority_of(task), None, None);
             factory
                 .change_check_tool(task, &prepared)
                 .is_some_and(|tool| {

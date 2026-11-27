@@ -2156,7 +2156,13 @@ Highlights since 0.1.0:
   configuration now reads, instead of the app-data variables it no longer
   does.
 
-### Security
+### Security- **Each worker's grants are signed by the daemon's node and checked before every write (I-058
+  S2)**: the daemon keeps a node identity (`~/.koteli/node.json`, and `node.key`, mode 0600) and
+  signs the capability grants it compiles for each worker; an edited, foreign, expired, or
+  misplaced grant allows nothing. The task's host-run checks get the grant as `KOTELI_GRANT`
+  (redacted from their output), `koteli-cli grant check <token>` says whether one is valid and
+  why not, and `koteli-cli status` shows the node.
+
 - **Daemon clients authenticate** (`apps/kotelid/src/auth.rs`,
   `crates/client/src/client.rs`): each daemon start writes a 256-bit token
   to `~/.koteli/auth/<tcp-port>.token`, readable by the daemon's user only

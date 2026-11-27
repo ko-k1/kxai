@@ -28,6 +28,7 @@ toml.workspace = true
 tempfile = "3"
 which = "7"
 uuid.workspace = true
+getrandom.workspace = true
 base64 = "0.22"
 portable-pty = "0.9"
 

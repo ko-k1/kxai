@@ -38,6 +38,12 @@ pub(crate) fn render_status(status: DaemonStatusResult, include_provider: bool) 
         vec!["Total Events".into(), status.total_events.to_string()],
         vec!["Uptime".into(), render_uptime(status.uptime_secs)],
     ];
+    if let Some(node) = &status.node_id {
+        rows.push(vec![
+            "Node".into(),
+            format!("{node} (rank {})", status.node_rank.unwrap_or(0)),
+        ]);
+    }
 
     if include_provider && let Some(provider) = status.provider_status {
         rows.push(vec!["LLM Provider".into(), provider.provider]);

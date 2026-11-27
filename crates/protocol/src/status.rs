@@ -149,6 +149,12 @@ pub type DaemonInfo = DaemonEndpoint;
 pub struct DaemonStatusResult {
     #[serde(default)]
     pub total_tasks: usize,
+    /// This daemon's node id and rank (I-058 S2); absent from older
+    /// daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_rank: Option<u32>,
     pub running_tasks: usize,
     pub queued_tasks: usize,
     pub total_events: usize,

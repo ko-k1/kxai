@@ -100,6 +100,8 @@ pub struct CommandValidationPipeline {
     container: Option<OciSandboxRunner>,
     /// Reads Rust items for `pub:` criteria; without one they are unchecked.
     public_items: Option<Arc<dyn PublicItems>>,
+    /// Each task's signed grant token; none hands none to commands.
+    grants: Option<Arc<dyn koteli_core::authority::GrantTokens>>,
 }
 
 /// A persistent checkout and build directory that validations take turns
@@ -129,6 +131,21 @@ struct BuildSite<'a> {
     /// The warm slot's directory and dependency home, which a container
     /// build needs; `None` outside a slot.
     slot: Option<(&'a Path, &'a Path)>,
+    /// The task's signed grant, handed to its commands as `KOTELI_GRANT`
+    /// and never shown in their output (I-058 S2).
+    grant: Option<String>,
+}
+
+/// The name a task's commands find their signed grant under.
+pub const GRANT_ENV: &str = "KOTELI_GRANT";
+
+/// `text` with `secret` replaced, so a token never reaches a check's
+/// message, the retry's feedback, or evidence.
+fn redact(text: String, secret: Option<&str>) -> String {
+    match secret.filter(|secret| !secret.is_empty()) {
+        Some(secret) => text.replace(secret, "[REDACTED]"),
+        None => text,
+    }
 }
 
 /// How many more times a timed-out check runs in a warm slot. Each run
@@ -163,7 +180,22 @@ impl CommandValidationPipeline {
             slot: None,
             container: None,
             public_items: None,
+            grants: None,
         }
+    }
+
+    /// Hand each task's commands its signed grant from `grants` (I-058 S2).
+    pub fn with_grant_tokens(
+        mut self,
+        grants: Arc<dyn koteli_core::authority::GrantTokens>,
+    ) -> Self {
+        self.grants = Some(grants);
+        self
+    }
+
+    /// `task`'s grant token, when grants are handed out.
+    fn grant_of(&self, task: &Task) -> Option<String> {
+        self.grants.as_ref()?.token_for(task.id)
     }
 
     /// Decide `pub:` acceptance criteria with `reader`.
@@ -324,6 +356,11 @@ impl CommandValidationPipeline {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         scrub_secrets(&mut command);
+        // WHY after the scrub: the grant is the one credential the task's
+        // own commands are meant to hold.
+        if let Some(grant) = &site.grant {
+            command.env(GRANT_ENV, grant);
+        }
         let started = std::time::Instant::now();
         let output = match run_bounded_output(command, site.timeout, MAX_PROCESS_STREAM_BYTES).await
         {
@@ -343,7 +380,10 @@ impl CommandValidationPipeline {
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let stdout = String::from_utf8_lossy(&output.stdout);
-            let message = failure_message(&stderr, &stdout, max_lines);
+            let message = redact(
+                failure_message(&stderr, &stdout, max_lines),
+                site.grant.as_deref(),
+            );
             ValidationResult::failed(name, hard, message).with_run(run)
         }
     }
@@ -726,6 +766,7 @@ impl ValidationPipeline for CommandValidationPipeline {
                 timeout: self.config.timeout,
                 resumable: false,
                 slot: None,
+                grant: self.grant_of(task),
             },
             Some(slot) => {
                 let guard = {
@@ -746,6 +787,7 @@ impl ValidationPipeline for CommandValidationPipeline {
                     timeout,
                     resumable: true,
                     slot: Some((&slot.root, &slot.cargo_home)),
+                    grant: self.grant_of(task),
                 }
             }
         };
@@ -916,6 +958,7 @@ impl ChangeCheck for CommandValidationPipeline {
             timeout: self.config.timeout,
             resumable: false,
             slot: Some((&slot.root, &slot.cargo_home)),
+            grant: self.grant_of(task),
         };
         const ARGS: &[&str] = &["check", "--quiet", "--message-format=short"];
         let result = match &self.container {
@@ -1460,6 +1503,43 @@ fn write_materialized_file(destination: &Path, content: &[u8]) -> Result<(), Sys
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_task_s_commands_hold_its_grant_and_never_show_it() {
+        let root = tempfile::tempdir().unwrap();
+        let pipeline = super::CommandValidationPipeline::new(
+            root.path().to_path_buf(),
+            super::ValidationConfig::default(),
+        );
+        let token = "abc123token";
+        let site = super::BuildSite {
+            root: root.path(),
+            target: root.path().join("target"),
+            timeout: std::time::Duration::from_secs(10),
+            resumable: false,
+            slot: None,
+            grant: Some(token.into()),
+        };
+        let seen = root.path().join("seen");
+        let script = format!(
+            "printf %s \"$KOTELI_GRANT\" > {}; echo \"grant $KOTELI_GRANT\" >&2; exit 1",
+            seen.display()
+        );
+
+        let result = pipeline
+            .run_command(&site, "Tests", "sh", &["-c", &script], true, 20)
+            .await;
+
+        assert_eq!(
+            std::fs::read_to_string(&seen).unwrap(),
+            token,
+            "the command holds it"
+        );
+        let message = result.message.unwrap();
+        assert!(!message.contains(token), "{message}");
+        assert!(message.contains("grant [REDACTED]"), "{message}");
+    }
+
     #[test]
     fn a_cargo_test_failure_keeps_the_failed_test_and_its_assertion() {
         let stdout = "running 1 test\ntest tests::add_works ... FAILED\n\nfailures:\n\n\

@@ -264,6 +264,21 @@ impl DaemonClient {
         .await
     }
 
+    /// Whether `token` is a grant the daemon's node issued and honors
+    /// (I-058 S2).
+    pub async fn verify_grant(
+        &mut self,
+        token: &str,
+    ) -> Result<koteli_protocol::GrantVerifyResult, ClientError> {
+        self.call(
+            RpcMethod::GrantVerify,
+            koteli_protocol::GrantVerifyParams {
+                token: token.to_owned(),
+            },
+        )
+        .await
+    }
+
     /// Who each queued task waits on, and why (I-057 S4).
     pub async fn task_waits(&mut self) -> Result<koteli_protocol::TaskWaitsResult, ClientError> {
         self.call(RpcMethod::TaskWaits, serde_json::json!({})).await

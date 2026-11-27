@@ -184,6 +184,12 @@ pub trait EventSubscription: Send {
     async fn recv(&mut self) -> CliResult<Option<EventRecord>>;
 }
 
+/// Checks signed grants (I-058 S2).
+#[async_trait]
+pub trait GrantGateway: Send {
+    async fn verify_grant(&mut self, token: &str) -> CliResult<koteli_protocol::GrantVerifyResult>;
+}
+
 /// Reads the scheduler's waits (I-057 S4).
 #[async_trait]
 pub trait WaitsGateway: Send {

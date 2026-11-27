@@ -58,6 +58,14 @@ pub struct ConsistencyFileConfig {
     pub level: Option<koteli_core::workflow::ConsistencyLevel>,
 }
 
+/// `[node]`: this daemon's place in a node hierarchy (I-058 S2).
+#[derive(Debug, Clone, Copy, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct NodeFileConfig {
+    /// 0 (default) is the root.
+    pub rank: Option<u32>,
+}
+
 /// `[scheduler]`: how many tasks of one domain run at once (I-057 S2).
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -238,6 +246,8 @@ pub struct DaemonFileConfig {
     pub router: Option<RouterFileConfig>,
     /// How many tasks of one domain run at once.
     pub scheduler: Option<SchedulerFileConfig>,
+    /// This daemon's rank.
+    pub node: Option<NodeFileConfig>,
     /// What models cost; without it tasks show tokens only.
     pub prices: Option<PricesFileConfig>,
     /// How long the durable event journal keeps events.
@@ -282,6 +292,7 @@ impl fmt::Debug for DaemonFileConfig {
             .field("consistency", &self.consistency)
             .field("router", &self.router)
             .field("scheduler", &self.scheduler)
+            .field("node", &self.node)
             .field("events", &self.events)
             .field("prices", &self.prices)
             .field("telemetry", &self.telemetry)
@@ -371,6 +382,8 @@ pub struct ResolvedDaemonConfig {
     pub router: crate::router::RouterMode,
     /// How many tasks of one domain run at once (`[scheduler]`, I-057 S2).
     pub domain_limits: koteli_core::scheduler::DomainLimits,
+    /// This daemon's rank (`[node] rank`, default 0, I-058 S2).
+    pub node_rank: u32,
     /// What models cost; empty when the user priced none.
     pub prices: PriceTable,
     /// Retention of the durable event journal, which also needs
@@ -445,6 +458,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("consistency", &self.consistency)
             .field("router", &self.router)
             .field("domain_limits", &self.domain_limits)
+            .field("node_rank", &self.node_rank)
             .field("events", &self.events)
             .field("prices", &self.prices)
             .field("otlp_endpoint", &self.otlp_endpoint)
@@ -750,6 +764,7 @@ pub fn resolve_daemon_config(
             .router
             .and_then(|router| router.mode)
             .unwrap_or_default(),
+        node_rank: file.node.and_then(|node| node.rank).unwrap_or(0),
         domain_limits: {
             let scheduler = file.scheduler.clone().unwrap_or_default();
             koteli_core::scheduler::DomainLimits {

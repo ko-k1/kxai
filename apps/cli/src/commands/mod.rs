@@ -6,6 +6,7 @@ pub mod clients;
 pub mod config;
 pub mod conversation;
 pub mod dashboard;
+pub mod grant;
 pub(crate) mod ids;
 pub mod init;
 pub mod memory;

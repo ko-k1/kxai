@@ -1223,9 +1223,27 @@ Observable acceptance per build slice:
    "Remote daemon clients", that extends ADR-0009 without superseding it.
    Accepted: [ADR-0016](../adr/0016-remote-daemon-clients.md).
 
+## Signed grants
+
+Each worker's capability grants (I-019's `read:`, `write:`, `execute`,
+`network`, `spawn:`) are issued as a `SignedGrant` when its repository is
+prepared: node, agent, task, the grants by name, issue and expiry times (the
+task's deadline, else 24 hours), and a keyed BLAKE3 MAC under the node's key
+([node identity](../mcp/architecture.md#what-exists-today), I-058 S2). The
+worker's `CapabilityEnforcer` verifies it before each write, delete, and run
+it allows: an edited, foreign, expired, or misplaced grant is a write denial
+whose reason (`signed grant refused: mac does not match`) is recorded for the
+audit trail. The task's validation and `check_change` commands run on the
+host get it as `KOTELI_GRANT` (hex of its JSON), and the token is replaced
+with `[REDACTED]` in their output; commands in the OCI sandbox do not get it
+yet. `koteli-cli grant check <token>` (`grant.verify`) says whether a token is
+valid, what it grants, and why not (`mac does not match`, `issued by node-…`,
+`expired at …`, `not a grant token: …`), exiting 5 when it is not;
+`koteli-cli status` shows the node id and rank.
+
 ## Node identity, signed grants, and Firecracker (design, I-058)
 
-**Accepted by the user 2026-11-27 (I-058 S1), with every decision below; not built yet.**
+**Accepted by the user 2026-11-27 (I-058 S1), with every decision below; node identity and signed grants built (S2, [below](#signed-grants)); Firecracker not yet.**
 
 ### Evidence
 

@@ -22,6 +22,8 @@ pub enum RpcMethod {
     ListMemory,
     /// List who each queued task waits on (I-057 S4).
     TaskWaits,
+    /// Check a signed capability grant (I-058 S2).
+    GrantVerify,
     /// Read the Semantic World's version and latest steps (I-055).
     WorldStatus,
     /// Read one file's entities and their versions (I-055).
@@ -110,6 +112,7 @@ impl RpcMethod {
             Self::ApproveTask => "approve_task",
             Self::ListMemory => "memory.list",
             Self::TaskWaits => "task.waits",
+            Self::GrantVerify => "grant.verify",
             Self::WorldStatus => "world.status",
             Self::WorldEntity => "world.entity",
             Self::ListAgents => "list_agents",
@@ -190,6 +193,7 @@ impl FromStr for RpcMethod {
             "approve_task" => Ok(Self::ApproveTask),
             "memory.list" => Ok(Self::ListMemory),
             "task.waits" => Ok(Self::TaskWaits),
+            "grant.verify" => Ok(Self::GrantVerify),
             "world.status" => Ok(Self::WorldStatus),
             "world.entity" => Ok(Self::WorldEntity),
             "list_agents" => Ok(Self::ListAgents),
@@ -246,6 +250,7 @@ mod tests {
             RpcMethod::ApproveTask,
             RpcMethod::ListMemory,
             RpcMethod::TaskWaits,
+            RpcMethod::GrantVerify,
             RpcMethod::WorldStatus,
             RpcMethod::WorldEntity,
             RpcMethod::ListAgents,

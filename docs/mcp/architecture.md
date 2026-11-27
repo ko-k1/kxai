@@ -9,9 +9,11 @@ reading_order: 5
 
 # MCP Architecture
 
-Status: **Future — design; no MCP server, client, node hierarchy, or durable log
-store is implemented** as of 2026-07-26. Unless a section explicitly says
-Current, the architecture below is a proposal.
+Status: **Partial — design; a node identity (id and rank) and node-signed
+capability grants are built ([what exists today](#what-exists-today), I-058
+S2); no MCP server, client, node hierarchy, or durable log store** as of
+2026-11-27. Unless a section explicitly says Current, the architecture below
+is a proposal.
 
 > **⚠️ Aspirational design document.** The distributed cluster model with Node hierarchy,
 > signed capability grants, A2A peer connections, Log Store, and log-driven context assembly
@@ -272,6 +274,18 @@ New files: `crates/shared/src/{conversation,node,log_entry}.rs` (M1/M4/M5);
   Store audit trail.
 
 ---
+
+## What exists today
+
+Each `kotelid` has a node identity (I-058 S2): `~/.koteli/node.json`
+(`format`, `node_id`, `rank` from `[node] rank`, `created_at`) and
+`~/.koteli/node.key` (32 random bytes, mode 0600, never logged or sent);
+a damaged or half identity stops the daemon at start, and deleting both
+gives it a new one, voiding its earlier grants. The capability grants it
+compiles for each worker are signed with that key (`SignedGrant`, keyed
+BLAKE3: one node signs and checks its own;
+[security model](../core/security-model.md#signed-grants)). There is no
+second node, no rank-based routing, and no MCP transport.
 
 ## Related documents
 

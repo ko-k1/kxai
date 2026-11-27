@@ -119,7 +119,7 @@ MCP tools, resources, sampling, server architecture
 
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
-| [MCP Architecture](mcp/architecture.md) | Future | 2026-07-26 | required | 5 | mcp, protocol, communication, tools, resources, sampling, agents, distributed |
+| [MCP Architecture](mcp/architecture.md) | Partial | 2026-11-27 | required | 5 | mcp, protocol, communication, tools, resources, sampling, agents, distributed |
 
 ### semantic/
 
