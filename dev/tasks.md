@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-058 Node identity, signed capability grants, and a Firecracker sandbox
+
+#### T-266: I-058 S1 — design node identity, signed grants, and the Firecracker sandbox
+- **Status**: ✅ done | **Priority**: high | **Area**: security model (design)
+- **Desc**: [design](../docs/core/security-model.md#node-identity-signed-grants-and-firecracker-design-i-058): `node.json` and `node.key`, `[node] rank`; `SignedGrant` with keyed BLAKE3 (no new dependency; ed25519 when peers verify, I-059); checked by the enforcer, carried as `KOTELI_GRANT`, `koteli-cli grant check` over `grant.verify`; `[validation] sandbox = "firecracker"` refused without the binary and KVM.
+- **Acceptance passed** (2026-11-27): the user accepted every decision; docs checks pass.
+
 ### I-057 Scheduler domains, priority scoring, and deadlock detection
 
 #### T-265: I-057 S4 — the wait-for graph and deadlock guard; close I-057

@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-058
-- **Status**: proposed
+- **Status**: approved (by the user 2026-11-27, "approve")
 - **Outcome**: koteli's authority is **signed and checkable across processes**, and its strongest sandbox is real: each daemon has a **node identity** (an id and a rank, with a key it keeps under `~/.koteli/`); the capability grants it compiles for an agent (I-019's typed grants) are **signed** by that node and checked before a tool or a sub-process acts on them, so a grant edited, copied to another task, or expired is refused with a reason; and a **Firecracker** sandbox runs a delegated change's checks in a microVM when the host has Firecracker and KVM, refused with the reason otherwise (OCI stays the default). Each part narrow and seen live ([security model](../docs/core/security-model.md), [MCP architecture](../docs/mcp/architecture.md)).
 - **Why now**: the user took every Design row into alpha scope on 2026-11-26; Security + distributed is the last area, split here into security and identity (I-058) and the distributed runtime (I-059, next).
 - **Source gaps**: Security Model (Sandbox (Firecracker microVM); Signed capability grants), MCP / Distributed Protocol (MCP Node hierarchy (NodeId/Rank); Signed Capability/CapabilityGrant); owning pages: [security model](../docs/core/security-model.md), [MCP architecture](../docs/mcp/architecture.md).
@@ -37,7 +37,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A design answers node identity, signed grants and where they are checked, and the Firecracker sandbox, with dependency, persisted, config, and wire changes listed; the user decides; docs checks pass. | to create | pending |
+| S1 | A design answers node identity, signed grants and where they are checked, and the Firecracker sandbox, with dependency, persisted, config, and wire changes listed; the user decides; docs checks pass. | T-266 | done |
 | S2 | A node signs each agent's grants; a valid grant acts, a tampered, foreign, or expired one is refused with the reason, seen live. | to create | pending |
 | S3 | A delegated change's checks run in a Firecracker microVM where the host allows it, or are refused with the reason, seen live. | to create | pending |
 
