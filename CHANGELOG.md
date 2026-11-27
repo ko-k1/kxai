@@ -16,6 +16,10 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **Steering asks survive a restart (I-059 S4b)**: `koteli-cli agent steer <id> ask "…"` is kept next
+  to the task's checkpoint before it is sent, and a worker resumed after a daemon restart or crash gets
+  every ask its checkpoint did not hold yet, before its next turn; asks it already took are not
+  repeated. Checkpoints gain an optional `asks_taken` field.
 - **Idempotency keys: a resent request runs once (I-059 S4a)**: a request envelope may carry an
   `idempotency_key`; a repeat of `chat.agent.start`, `conversation.send`, or `peer.run_task` with the
   same key and credential gets the first answer without running again, also after a daemon restart

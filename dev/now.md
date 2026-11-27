@@ -42,7 +42,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S2 | One daemon delegates a task to a paired peer and shows its outcome; an unpaired or forged request is refused, seen live. | T-270 | done |
 | S3 | A peer reads the other's events from a cursor; a worker's context carries recent events about its files, seen live. | T-271 | done |
 | S4a | A resent request runs once across a reconnect and a restart, seen live. | T-272 | done |
-| S4b | A steering message sent before a restart reaches the resumed worker, seen live. | to create | pending |
+| S4b | A steering message sent before a restart reaches the resumed worker, seen live. | T-273 | done |
 | S4c | A worker runs `check_change` without waiting and gets its result on a later turn, seen live. | to create | pending |
 
 ## Last closed

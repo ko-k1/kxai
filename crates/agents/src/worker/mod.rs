@@ -140,8 +140,12 @@ impl AgentBehavior for CodeWorkerAgent {
             .map(|message| message.content.clone())
             .collect();
         observer.publish_task_prompt(&prompts).await;
-        if self.context.resumed.is_some() {
+        if let Some(resumed) = &self.context.resumed {
             observer.save_checkpoint(&conversation, 0).await;
+            // WHY after the save: the asks are in this task's kept asks, not
+            // yet in its conversation, so a crash before the next turn gives
+            // them to the next resume again.
+            observer.deliver_asks(&resumed.asks).await;
         }
 
         info!(agent = %agent_id, task = %task.id, "code worker thinking");

@@ -1143,13 +1143,15 @@ impl ApplicationBehaviorFactory {
             );
         }
         if let Some(checkpoint) = resume {
+            let asks = self.untaken_asks(&checkpoint, task.id).await;
             if after_stale_reads {
                 info!(task = %task.id, turns = checkpoint.turns, files = checkpoint.files.len(), "continuing an attempt whose reads went stale");
                 input = input.with_resume_after_stale_reads(checkpoint);
             } else {
-                info!(task = %task.id, turns = checkpoint.turns, files = checkpoint.files.len(), "resuming an interrupted worker");
+                info!(task = %task.id, turns = checkpoint.turns, files = checkpoint.files.len(), asks = asks.len(), "resuming an interrupted worker");
                 input = input.with_resume(checkpoint);
             }
+            input = input.with_resumed_asks(asks);
         }
         let input = match self.code_map(task).await {
             Some(code_map) => input.with_code_map(code_map),
@@ -1582,6 +1584,25 @@ impl ApplicationBehaviorFactory {
 }
 
 impl ApplicationBehaviorFactory {
+    /// The store worker checkpoints and kept asks go to, when there is one.
+    pub(crate) fn checkpoint_store(
+        &self,
+    ) -> Option<Arc<dyn koteli_core::execution::CheckpointStore>> {
+        self.resumes.store()
+    }
+
+    /// The asks `checkpoint`'s attempt had not taken (I-059 S4b).
+    async fn untaken_asks(
+        &self,
+        checkpoint: &koteli_core::execution::WorkerCheckpoint,
+        task: TaskId,
+    ) -> Vec<String> {
+        match self.resumes.store() {
+            Some(store) => super::resumes::asks_for_attempt(store.as_ref(), checkpoint, task).await,
+            None => Vec::new(),
+        }
+    }
+
     /// What the journal recently recorded about `task`'s targets (I-059 S3),
     /// when events are kept and the task may read.
     async fn recent_events(&self, task: &Task) -> Option<String> {
@@ -4879,6 +4900,7 @@ fn helper() {}
         store
             .save(&WorkerCheckpoint {
                 checkpoint_version: CHECKPOINT_VERSION,
+                asks_taken: 0,
                 task_id: original,
                 saved_at: Utc::now(),
                 turns: 2,
@@ -4948,6 +4970,7 @@ fn helper() {}
             store
                 .save(&WorkerCheckpoint {
                     checkpoint_version: CHECKPOINT_VERSION,
+                    asks_taken: 0,
                     task_id: stale.id,
                     saved_at: Utc::now(),
                     turns: 3,

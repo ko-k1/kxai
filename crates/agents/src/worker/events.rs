@@ -420,6 +420,13 @@ impl ToolLoopObserver for WorkerLoopObserver {
 }
 
 impl WorkerLoopObserver {
+    /// Asks kept from before a restart, for the resumed worker's next turn.
+    pub(super) async fn deliver_asks(&mut self, asks: &[String]) {
+        for ask in asks {
+            self.steering.ask(ask.clone()).await;
+        }
+    }
+
     /// Save where the worker stands as its task's checkpoint, `tokens` being
     /// what this attempt's loop spent so far.
     ///
@@ -456,6 +463,7 @@ impl WorkerLoopObserver {
                 .disputes
                 .as_ref()
                 .and_then(|ledger| ledger.snapshot(self.task_id)),
+            asks_taken: self.steering.asks_taken(),
         };
         if let Err(error) = checkpoints.store.save(&checkpoint).await {
             warn!(task = %self.task_id, %error, "worker checkpoint not saved");

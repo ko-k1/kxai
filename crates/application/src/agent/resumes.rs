@@ -103,6 +103,9 @@ impl Resumes {
             turns: checkpoint.turns,
             files: checkpoint.files.len(),
         };
+        // WHY now: the original's checkpoint, and its kept asks with it, are
+        // removed once the retry is submitted, before its worker is built.
+        untaken_asks(inner.store.as_ref(), &checkpoint, retry).await;
         inner
             .pending
             .lock()
@@ -187,6 +190,57 @@ async fn changed_since(
     None
 }
 
+/// The asks sent to `checkpoint`'s attempt that it had not taken into its
+/// conversation (I-059 S4b), kept again under `task` so that a resume of
+/// this attempt still has them. Unreadable asks are logged and skipped:
+/// the resumed worker must still start.
+pub(crate) async fn untaken_asks(
+    store: &dyn CheckpointStore,
+    checkpoint: &WorkerCheckpoint,
+    task: TaskId,
+) -> Vec<String> {
+    let asks: Vec<String> = match store.asks(checkpoint.task_id).await {
+        Ok(asks) => asks
+            .into_iter()
+            .skip(checkpoint.asks_taken as usize)
+            .collect(),
+        Err(error) => {
+            tracing::warn!(task = %task, %error, "the interrupted attempt's asks could not be read; the resumed worker starts without them");
+            return Vec::new();
+        }
+    };
+    if task != checkpoint.task_id {
+        for ask in &asks {
+            if let Err(error) = store.append_ask(task, ask).await {
+                tracing::warn!(task = %task, %error, "an ask was not kept for the resumed attempt; another restart would lose it");
+            }
+        }
+    }
+    asks
+}
+
+/// The asks an attempt of `task` resumed from `checkpoint` gets: its own
+/// untaken ones when it continues its own checkpoint, else all the retry's,
+/// which [`Resumes::prepare`] copied there.
+pub(crate) async fn asks_for_attempt(
+    store: &dyn CheckpointStore,
+    checkpoint: &WorkerCheckpoint,
+    task: TaskId,
+) -> Vec<String> {
+    let taken = if checkpoint.task_id == task {
+        checkpoint.asks_taken as usize
+    } else {
+        0
+    };
+    match store.asks(task).await {
+        Ok(asks) => asks.into_iter().skip(taken).collect(),
+        Err(error) => {
+            tracing::warn!(task = %task, %error, "the kept asks could not be read; the resumed worker starts without them");
+            Vec::new()
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use chrono::Utc;
@@ -195,6 +249,92 @@ pub(crate) mod tests {
     use koteli_infrastructure::repository::InMemoryRepository;
 
     use super::*;
+
+    #[tokio::test]
+    async fn a_prepared_retry_keeps_the_asks_once_the_original_s_checkpoint_is_gone() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let store = Arc::new(
+            koteli_infrastructure::checkpoint_store::FileCheckpointStore::new(
+                directory.path().join("checkpoints"),
+            ),
+        );
+        let resumes = Resumes::new(store.clone(), Arc::new(InMemoryRepository::new()));
+        let (original, retry) = (TaskId::new(), TaskId::new());
+        let checkpoint = WorkerCheckpoint {
+            checkpoint_version: CHECKPOINT_VERSION,
+            asks_taken: 0,
+            task_id: original,
+            saved_at: Utc::now(),
+            turns: 1,
+            tokens_spent: 0,
+            messages: Vec::new(),
+            files: Vec::new(),
+            handed_off: Vec::new(),
+            disputes: None,
+        };
+        store.save(&checkpoint).await.unwrap();
+        store
+            .append_ask(original, "use saturating_add")
+            .await
+            .unwrap();
+
+        let plan = resumes.prepare(original, retry, false).await;
+        resumes.submitted(original).await;
+
+        assert!(matches!(plan, ResumePlan::Resume { .. }), "{plan:?}");
+        assert!(
+            store.asks(original).await.unwrap().is_empty(),
+            "the original's asks went with it"
+        );
+        let taken = resumes.take(retry).unwrap();
+        assert_eq!(
+            asks_for_attempt(store.as_ref(), &taken, retry).await,
+            ["use saturating_add"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_resume_gets_the_asks_after_those_taken_and_keeps_them_for_the_next() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let store = koteli_infrastructure::checkpoint_store::FileCheckpointStore::new(
+            directory.path().join("checkpoints"),
+        );
+        let (original, retry) = (TaskId::new(), TaskId::new());
+        for ask in ["taken", "read after the checkpoint", "never read"] {
+            store.append_ask(original, ask).await.unwrap();
+        }
+        let mut checkpoint = WorkerCheckpoint {
+            checkpoint_version: CHECKPOINT_VERSION,
+            asks_taken: 0,
+            task_id: original,
+            saved_at: Utc::now(),
+            turns: 1,
+            tokens_spent: 0,
+            messages: Vec::new(),
+            files: Vec::new(),
+            handed_off: Vec::new(),
+            disputes: None,
+        };
+        checkpoint.asks_taken = 1;
+
+        let asks = untaken_asks(&store, &checkpoint, retry).await;
+        // What submitting the retry does to the original's files.
+        store.remove(original).await.unwrap();
+
+        assert_eq!(asks, ["read after the checkpoint", "never read"]);
+        assert_eq!(
+            asks_for_attempt(&store, &checkpoint, retry).await,
+            asks,
+            "the retry's worker gets them after the original is gone"
+        );
+        store.append_ask(original, "own").await.unwrap();
+        checkpoint.asks_taken = 0;
+        assert_eq!(
+            asks_for_attempt(&store, &checkpoint, original).await,
+            ["own"],
+            "a continuation of its own checkpoint reads its own"
+        );
+    }
 
     #[derive(Default)]
     pub(crate) struct MemoryStore(pub(crate) Mutex<HashMap<TaskId, WorkerCheckpoint>>);
@@ -236,6 +376,7 @@ pub(crate) mod tests {
         store
             .save(&WorkerCheckpoint {
                 checkpoint_version: CHECKPOINT_VERSION,
+                asks_taken: 0,
                 task_id: original,
                 saved_at: Utc::now(),
                 turns: 4,

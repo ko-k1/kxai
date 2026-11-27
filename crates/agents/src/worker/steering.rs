@@ -53,6 +53,11 @@ pub(super) struct Steering {
     mode: AgentControlMode,
     /// Human messages for the next model turn.
     pending: Vec<String>,
+    /// Asks among `pending`, not yet in the conversation.
+    asks_pending: u32,
+    /// Asks moved into the conversation, recorded with each checkpoint so a
+    /// resumed worker is not given them twice (I-059 S4b).
+    asks_taken: u32,
     /// Tool decisions that arrived before their call reached the gate.
     early_decisions: Vec<(String, bool, Option<String>)>,
     /// Set when a shutdown arrives where it cannot end the loop at once.
@@ -76,6 +81,8 @@ impl Steering {
             clock,
             mode: AgentControlMode::Running,
             pending: Vec::new(),
+            asks_pending: 0,
+            asks_taken: 0,
             early_decisions: Vec::new(),
             cancelled: false,
             wait_limit: HUMAN_WAIT_LIMIT,
@@ -202,8 +209,7 @@ impl Steering {
         info!(agent = %self.agent_id, task = %self.task_id, ?steer, "steering received");
         Ok(match steer {
             AgentSteer::Ask { text } => {
-                self.publish_message(AgentMessageRole::Human, &text).await;
-                self.pending.push(text);
+                self.ask(text).await;
                 Applied::Asked
             }
             AgentSteer::Interrupt => {
@@ -348,7 +354,23 @@ impl Steering {
 
     /// Human messages to add before the model turn about to run.
     pub(super) fn take_pending(&mut self) -> Vec<String> {
+        self.asks_taken = self
+            .asks_taken
+            .saturating_add(std::mem::take(&mut self.asks_pending));
         std::mem::take(&mut self.pending)
+    }
+
+    /// A human's `text`, for the next model turn: sent to the running worker,
+    /// or kept from before a restart for a resumed one.
+    pub(super) async fn ask(&mut self, text: String) {
+        self.publish_message(AgentMessageRole::Human, &text).await;
+        self.pending.push(text);
+        self.asks_pending = self.asks_pending.saturating_add(1);
+    }
+
+    /// The asks the conversation holds so far.
+    pub(super) fn asks_taken(&self) -> u32 {
+        self.asks_taken
     }
 
     /// Before a tool call: pauses on a due interrupt, and under control waits

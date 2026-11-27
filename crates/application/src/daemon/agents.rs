@@ -6,7 +6,7 @@ use koteli_shared::id::AgentId;
 use koteli_shared::message::{AgentSteer, Message};
 use std::collections::HashMap;
 use std::sync::Arc;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::ApplicationBehaviorFactory;
 
@@ -86,6 +86,15 @@ impl AgentService {
                 DaemonApplicationError::NotFound(format!("agent {agent_id} is not running"))
             })?;
         info!("daemon application steering agent {agent_id} (task {task_id})");
+        // WHY kept before it is sent, and only an ask: a worker resumed after
+        // a restart must still get the human's words (I-059 S4b); the other
+        // actions steer the live worker and mean nothing after one.
+        if let AgentSteer::Ask { text } = &steer
+            && let Some(store) = self.behaviors.checkpoint_store()
+            && let Err(error) = store.append_ask(task_id, text).await
+        {
+            warn!(agent = %agent_id, task = %task_id, %error, "an ask was not kept; it reaches the running worker but not one resumed after a restart");
+        }
         self.runtime
             .send_to_agent(agent_id, Message::Steer(steer))
             .await
