@@ -593,3 +593,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-27 | task | I-058 S1: node identity, signed grants, Firecracker design accepted | used: rules/docs, update-docs | helped: - | misled: - | changed: -
 - 2026-11-27 | task | I-058 S2: node identity and signed grants; seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-27 | task | I-058 S3: Firecracker sandbox runner and refusal; close I-058 | used: plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-11-27 | task | chore: propose I-059 distributed runtime | used: select-work | helped: - | misled: - | changed: -
