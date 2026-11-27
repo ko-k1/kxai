@@ -17,7 +17,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 - **ID**: I-061
 - **Status**: approved (by the user 2026-11-27, "Approve")
-- **Outcome**: the Semantic World sees **every** change to the project, not only task commits: an edit made outside koteli (the user's editor, a `git pull`) is **observed** and advances the world with the definitions it changed, so evidence about the old code reads `STALE` to workers and reviewers; a **chat turn's commit** gets the same entity check a task's does and leaves evidence of its own; and each task record keeps its **commit id**, so the causal edge from a world version to the task that made it is exact rather than matched by files. Each part narrow, seen live ([Semantic World](../docs/semantic/semantic-world.md), [evidence and causal graph](../docs/semantic/semantic-world.md#what-exists-today)).
+- **Outcome**: the Semantic World sees **every** change to the project, not only task commits: an edit made outside koteli (the user's editor, a `git pull`) is **observed** and advances the world with the definitions it changed, so evidence about the old code reads `STALE` to workers and reviewers; a **chat turn's commit** gets the same entity check a task's does, and the world names who last changed each block; and each task record keeps its **commit id**, so the causal edge from a world version to the task that made it is exact rather than matched by files. Each part narrow, seen live ([Semantic World](../docs/semantic/semantic-world.md), [evidence and causal graph](../docs/semantic/semantic-world.md#what-exists-today)).
 - **Why now**: I-060 made the world's facts reach workers and reviewers, so a world that misses changes now misleads them: an outside edit leaves evidence about code that no longer exists unmarked, and `STALE` cannot fire. Among the remaining Partial rows this one fixes four at once (Semantic World versions: observations of outside edits; Cognitive transactions: chat-turn commits; Evidence graph: evidence from sources other than tasks; Causal graph: no commit id on task records), and every later world feature builds on it.
 - **Source gaps**: Semantic World (Semantic World, world state, world versions; Cognitive state and cognitive transactions; Evidence graph and verification; Causal graph); owning page: [Semantic World](../docs/semantic/semantic-world.md).
 - **Scope**:
@@ -38,9 +38,9 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A design decides when outside edits are observed, what observations and chat-turn commits record, the chat-turn check's outcome, and the commit id; the user decides. | to create | pending |
+| S1 | A design decides when outside edits are observed, what observations and chat-turn commits record, the chat-turn check's outcome, and the commit id; the user decides. | T-279 | done |
 | S2 | A file edited outside koteli advances the world, and a worker's Semantic World section marks older evidence `STALE`, seen live. | to create | pending |
-| S3 | A chat turn's commit gets the entity check's verdict and leaves evidence, seen live. | to create | pending |
+| S3 | A chat turn's write of a definition another task changed is refused, and the Semantic World names who last changed each block (task, chat session, or outside koteli), seen live. | to create | pending |
 | S4 | `world entity` shows a `caused_by` edge from the task's own commit id, seen live. | to create | pending |
 
 ## Last closed

@@ -9,7 +9,7 @@ reading_order: 2
 
 # Semantic World
 
-Status: **Partial — design, proposed; world versions, file and Rust-symbol entities, evidence, causal edges, a commit check over touched definitions, and memory by definition are built ([what exists today](#what-exists-today), I-055); the rest is Future** as of 2026-11-27.
+Status: **Partial — design, proposed; [every change in the world](#every-change-in-the-world-design-i-061) designed and accepted (I-061); world versions, file and Rust-symbol entities, evidence, causal edges, a commit check over touched definitions, and memory by definition are built ([what exists today](#what-exists-today), I-055); the rest is Future** as of 2026-11-27.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -276,6 +276,72 @@ graph (ADR-0007), the repository's commit log, and the
 2. The four files and the memory field, version 1, with the stated retention.
 3. The commit check (refuse on a touched entity that moved on).
 4. `world.status`, `world.entity`, and `koteli-cli world`.
+
+## Every change in the world (design, I-061)
+
+**Accepted by the user 2026-11-27 (I-061 S1), with every recommendation below (observe at start and before attempts; refuse a conflicting chat write; attribution and the commit id, no chat evidence). Not built yet.**
+
+### Evidence
+
+- Only commits through the pin registry advance the world
+  (`WorldObserver::committed`), a task's or a chat turn's; an edit made
+  outside koteli (an editor, a `git pull`) does not, so `entities.json`
+  keeps the old block's version and evidence about the old code is never
+  `STALE` (I-060 S3 could not show one live). The only trace today is
+  `world entity` printing `changed` for a block that differs.
+- A chat turn's commit advances the world with its session, but gets no
+  entity check (S4 of I-055 checks task commits only) and no evidence:
+  `Evidence.task` is a required task id, and a chat turn has none.
+- A task record keeps the files its commit changed (`committed`) but not the
+  commit id, so `caused_by` matches a world version to a task by its files.
+- `WorldVersion`, `Evidence`, and `TaskRecord` refuse unknown fields; a new
+  required field or enum variant would make an older daemon fail to read
+  them.
+
+### Decisions
+
+1. **When outside edits are observed.** At daemon start, for every file
+   `entities.json` tracks, and before each fresh attempt's context is
+   compiled, for its target files: a file whose current entities differ
+   from the recorded ones (a changed block hash, an entity added or gone)
+   advances the world by one version. *Alternatives*: a file watcher
+   (continuous, platform-specific, and a non-goal); only at start (misses
+   edits made while the daemon runs); only before attempts (misses files no
+   task targets until a reviewer or `world entity` reads them).
+2. **What an observed version records.** An ordinary `WorldVersion` whose
+   `commit` is `outside` and whose `session` is absent, with the files and
+   entities that changed: no new field, so `world.jsonl` stays format 1 and
+   an older daemon reads it. The changed entities take the new version, so
+   evidence recorded before it reads `STALE`. `world status` lists it as
+   `v<n> … outside koteli`. No evidence item: the version itself is the
+   observation. *Alternative*: an `observed` evidence kind (a new enum
+   variant, which an older daemon could not read).
+3. **Chat-turn commits: check.** A chat turn's write of a `.rs` file runs
+   the same entity comparison as a task's commit (what the turn last read,
+   what it writes, what the file holds now); a definition changed on both
+   sides refuses that write as a tool error naming the definition and the
+   world version (or task) that changed it, so the model reads the file
+   again. *Alternatives*: warn and write anyway (silently loses the other
+   change), or refuse the whole turn (too coarse).
+4. **Chat-turn commits: attribution, not new evidence.** The world version
+   already records the chat session; the Semantic World section and `world
+   entity` name who last changed a block: `(block changed at v12 by chat
+   <session>)`, `(… by task-…)`, `(… outside koteli)`. No chat evidence item:
+   `Evidence.task` stays required, `evidence.jsonl` unchanged.
+   *Alternative*: evidence with an optional session and an optional task
+   (format 2 of `evidence.jsonl`, a migration).
+5. **The commit id.** `TaskRecord` gains an optional `commit` (the id of the
+   commit that merged the task), absent and not written when there is none,
+   as `plan` and `committed` were added within version 1; `caused_by` uses it
+   when present and falls back to matching files for older records.
+
+### Decided
+
+- Decision 1 (when), 3 (refuse a chat write), and 4 (attribution instead of
+  chat evidence), accepted 2026-11-27.
+- Persisted (accepted): `TaskRecord.commit`, optional within record version 1 (an
+  older daemon refuses only a record that has one, as with `plan`); `outside`
+  as a `world.jsonl` commit value. No other format change.
 
 ## What exists today
 
