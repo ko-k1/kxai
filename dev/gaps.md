@@ -183,7 +183,7 @@ The owner's request is quoted in the ADR.
 | Ordered plan steps (S6) | 🟢 Done | Since I-051 S4b, coupled targets split into steps by call direction (cycles kept whole); a step waits for the steps it calls into, builds on their staged changes, and defers its hard checks to the split task's combined validation when later steps wait for it; the plan shows `after` ([design](../docs/core/adaptive-orchestration.md#ordered-plan-steps-design)). |
 | Tasks survive a restart (S7a) | 🟢 Done | `kotelid` records each task under `~/.koteli/runtime/<project-hash>/tasks/`; the next start lists unfinished ones as failed, interrupted (`task retry` runs them again), and the newest 200 finished ones with their checks, timing, and plan (I-021). The event journal is kept separately. |
 | Resume an interrupted worker (S7b) | 🟢 Done | Code workers under `kotelid` checkpoint after each completed turn; `task retry` resumes an interrupted one when its edited files are unchanged, else starts over and says why. Coordinators re-plan; a model or tool call in flight at the stop runs again. Agents are still in-memory futures between turns (no execution slices). |
-| Input messages, deduplication, async tool dispatch, mailboxes, distributed runtime | 🟡 Partial | I-059 S4a: deduplication: a request with an `idempotency_key` (`chat.agent.start`, `conversation.send`, `peer.run_task`) runs once; repeats get the first answer, kept 24 h in `idempotency.jsonl` across restarts. I-059 S4b: mailboxes: steering asks are kept with the task's checkpoint and reach the worker a retry resumes after a restart, none lost or repeated. Missing: `check_change` without waiting (S4c), other steering actions across a restart, a distributed runtime. |
+| Input messages, deduplication, async tool dispatch, mailboxes, distributed runtime | 🟡 Partial | I-059 S4a: deduplication: a request with an `idempotency_key` (`chat.agent.start`, `conversation.send`, `peer.run_task`) runs once; repeats get the first answer, kept 24 h in `idempotency.jsonl` across restarts. I-059 S4b: mailboxes: steering asks are kept with the task's checkpoint and reach the worker a retry resumes after a restart, none lost or repeated. I-059 S4c: async tool dispatch: `check_change {"wait": false}` builds in the background, its result joins a later turn, and an answer waits for a running check. Missing: other tools without waiting, other steering actions across a restart, a distributed runtime. |
 
 ## Workflow Pipeline
 
@@ -409,7 +409,6 @@ it as its Initiative builds it.
 
 | Row | Section | Why |
 |-----|---------|-----|
-| Input messages, deduplication, async tool dispatch, mailboxes, distributed runtime | [Durable Execution Runtime](#durable-execution-runtime) | The pre-release is a single-process runtime. |
 | Semantic conflict detection in scheduler | [Scheduler](#scheduler) | Depends on the semantic index. |
 | Semantic locking | [Consistency Model](#consistency-model) | Depends on the semantic index. |
 | MVCC semantics with rebase | [Consistency Model](#consistency-model) | A change whose written file moved on is merged at commit ([Workflow Pipeline](#workflow-pipeline), I-036); full MVCC waits on world versions. |

@@ -70,6 +70,7 @@ pub struct WorkerLoopObserver {
     budget_warning: Option<u64>,
     /// That warning, waiting for the next model turn.
     budget_told: Option<String>,
+    background_checks: Option<Arc<crate::check_change::BackgroundChecks>>,
 }
 
 /// The share of an attempt's token budget, in percent, past which the
@@ -113,12 +114,21 @@ impl WorkerLoopObserver {
             push_back: None,
             budget_warning: None,
             budget_told: None,
+            background_checks: None,
         }
     }
 
     /// Tell the model once when the attempt has spent
     /// [`BUDGET_WARNING_PERCENT`] of `budget` tokens; no warning for a
     /// budget of zero.
+    pub(super) fn with_background_checks(
+        mut self,
+        checks: Option<Arc<crate::check_change::BackgroundChecks>>,
+    ) -> Self {
+        self.background_checks = checks;
+        self
+    }
+
     pub(super) fn with_budget_warning(mut self, budget: u64) -> Self {
         self.budget_warning = (budget > 0).then_some(budget);
         self
@@ -395,6 +405,12 @@ impl ToolLoopObserver for WorkerLoopObserver {
     async fn take_user_messages(&mut self) -> Vec<String> {
         let mut messages = self.steering.take_pending();
         messages.extend(self.budget_told.take());
+        if let Some(checks) = &self.background_checks
+            && let Some(finished) = checks.take_finished().await
+        {
+            info!(agent = %self.agent_id, task = %self.task_id, failed = finished.failed, "a background check_change reported");
+            messages.push(finished.text);
+        }
         messages
     }
 
@@ -405,6 +421,16 @@ impl ToolLoopObserver for WorkerLoopObserver {
         let follow_up = self.steering.after_answer().await?;
         if !follow_up.is_empty() {
             return Ok(follow_up);
+        }
+        // WHY waited for: an answer given while its own check still builds
+        // must not end the attempt on a compile error the check would show.
+        if let Some(checks) = &self.background_checks
+            && let Some(finished) = checks.wait().await
+        {
+            info!(agent = %self.agent_id, task = %self.task_id, failed = finished.failed, "the worker answered while its background check ran");
+            if finished.failed {
+                return Ok(vec![finished.text]);
+            }
         }
         // WHY in the attempt, before the workflow refuses the empty change:
         // a model that described its change has the context it read and

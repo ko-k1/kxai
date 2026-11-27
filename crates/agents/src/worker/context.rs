@@ -72,6 +72,7 @@ pub struct CodeWorkerInput {
     after_stale_reads: bool,
     pinned_reads: Option<Arc<WorkspaceRepository>>,
     staged_writes: Option<Arc<StagedWrites>>,
+    background_checks: Option<Arc<crate::check_change::BackgroundChecks>>,
 }
 
 /// Where a worker saves its checkpoint after each completed turn.
@@ -109,12 +110,24 @@ impl CodeWorkerInput {
             after_stale_reads: false,
             pinned_reads: None,
             staged_writes: None,
+            background_checks: None,
         }
     }
 
     /// Take the sub-task changes `writes` receives into the worker's change
     /// list after each `spawn_subtask` call, so they land with its commit
     /// and are saved with its checkpoint (I-012).
+    /// The attempt's `check_change` started without waiting (I-059 S4c):
+    /// the worker reads a finished one before its next turn, and waits for a
+    /// running one when it answers.
+    pub fn with_background_checks(
+        mut self,
+        checks: Arc<crate::check_change::BackgroundChecks>,
+    ) -> Self {
+        self.background_checks = Some(checks);
+        self
+    }
+
     pub fn with_staged_writes(mut self, writes: Arc<StagedWrites>) -> Self {
         self.staged_writes = Some(writes);
         self
@@ -285,6 +298,8 @@ pub struct WorkerContext {
     pub(super) pinned_reads: Option<Arc<WorkspaceRepository>>,
     /// Sub-task changes staged for the worker's change list.
     pub(super) staged_writes: Option<Arc<StagedWrites>>,
+    /// The attempt's checks started without waiting (I-059 S4c).
+    pub(super) background_checks: Option<Arc<crate::check_change::BackgroundChecks>>,
 }
 
 /// The parts of a checkpoint a resumed worker carries on with.
@@ -376,6 +391,7 @@ impl WorkerContext {
             resumed,
             pinned_reads: input.pinned_reads,
             staged_writes: input.staged_writes,
+            background_checks: input.background_checks,
         })
     }
 }

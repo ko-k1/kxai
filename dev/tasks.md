@@ -28,6 +28,11 @@ None.
 
 ### I-059 Peer daemons, a log store, and durable inputs
 
+#### T-274: I-059 S4c — `check_change` without waiting
+- **Status**: ✅ done | **Priority**: high | **Area**: agents (check_change, worker observer), application (factory)
+- **Desc**: [plan](../.agents/plans/2026-11-27-i059-s4c-async-check.md): `check_change {"wait": false}`; `BackgroundChecks` (one at a time, owned and aborted with the attempt); the result joins the next turn; an answer waits for a running check and a failure gets one more turn.
+- **Acceptance passed** (2026-11-27): live on the scratch Rust project with the stub: the worker wrote an unclosed delimiter and started `check_change {"wait": false}` → "Check started …"; it answered at once; the worker waited ("answered while its background check ran … failed=true") and its next request carried `check_change result, started without waiting: cargo check failed … unclosed delimiter`; validation then failed the unfixed change. Found live: nothing (the stub needed a fix). Unit tests seen failing first: immediate answer, a second start refused, the result read without waiting and once, counted, cancelled with the attempt, a worker answering during a failing check gets one more turn. UNVERIFIED live: the task's `change_checks` count (unit-tested); a result joining a turn before an answer (only the answer path ran live).
+
 #### T-273: I-059 S4b — steering asks that survive a restart
 - **Status**: ✅ done | **Priority**: high | **Area**: core (checkpoint field, store methods), infrastructure (checkpoint store), agents (worker counter, resumed asks), application (steer, resumes, factory)
 - **Desc**: [plan](../.agents/plans/2026-11-27-i059-s4b-steering.md): asks kept in `checkpoints/<task>.asks.jsonl` before they are sent; `WorkerCheckpoint.asks_taken`; `Resumes::prepare` copies the untaken asks to the retry before the original's checkpoint goes; the resumed worker gets them before its next turn.

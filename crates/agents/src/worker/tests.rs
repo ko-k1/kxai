@@ -1808,6 +1808,97 @@ async fn each_completed_turn_saves_a_checkpoint_of_the_conversation_and_edits() 
     );
 }
 
+/// Fails every check after a short build.
+struct SlowFailingCheck;
+
+#[async_trait::async_trait]
+impl koteli_core::validation::ChangeCheck for SlowFailingCheck {
+    async fn check_change(
+        &self,
+        _workspace: &koteli_core::validation::WorkspaceView,
+        _task: &Task,
+    ) -> Result<koteli_core::validation::ValidationResult, koteli_shared::error::SystemError> {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        Ok(koteli_core::validation::ValidationResult::failed(
+            "TypeCheck",
+            true,
+            "src/lib.rs:1:1: error: boom",
+        )
+        .with_run(koteli_core::validation::CheckRun {
+            duration_ms: 50,
+            timed_out: false,
+            model_tokens: None,
+            model_call: None,
+        }))
+    }
+}
+
+#[tokio::test]
+async fn a_worker_that_answers_while_its_background_check_fails_gets_one_more_turn_with_the_errors()
+{
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    let task = task("src/lib.rs");
+    let overlay = Arc::new(WorkspaceRepository::new(repo));
+    let repository: Arc<dyn Repository> = overlay.clone();
+    let check = Arc::new(crate::CheckChange::new(
+        Arc::new(SlowFailingCheck),
+        overlay,
+        task.clone(),
+    ));
+    let mut tools = code_repository_tools(repository.clone(), true, task.writable_paths());
+    tools.push(check.clone());
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response(
+            "",
+            5,
+            vec![
+                tool_call(
+                    "write_file",
+                    json!({"path": "src/lib.rs", "content": "pub fn new() {}"}),
+                ),
+                tool_call("check_change", json!({"wait": false})),
+            ],
+        ),
+        response("done", 3, vec![]),
+        response("fixed", 3, vec![]),
+    ]));
+    let agent_id = AgentId::new();
+    let model = CodeModelContext::new(
+        backend.clone(),
+        "test-model".into(),
+        build_code_system_prompt(&task.target_paths()),
+        None,
+    );
+    let agent = CodeBehaviorFactory::default()
+        .create(
+            CodeWorkerInput::new(task, agent_id, repository, tools, model)
+                .with_background_checks(check.background()),
+        )
+        .await
+        .unwrap();
+
+    agent
+        .execute(&mut Mailbox::new(agent_id), &EventBus::new())
+        .await
+        .unwrap();
+
+    let conversations = backend.conversations.lock().unwrap();
+    assert_eq!(
+        conversations.len(),
+        3,
+        "the answer given while the check built got one more turn"
+    );
+    let last = &conversations[2].messages.last().unwrap().content;
+    assert!(
+        last.contains("started without waiting: cargo check failed"),
+        "{last}"
+    );
+    assert_eq!(check.used().failed, 1);
+}
+
 #[tokio::test]
 async fn a_checkpoint_counts_the_asks_its_conversation_holds_not_the_system_s_notices() {
     let repo = Arc::new(TestRepository::new());
