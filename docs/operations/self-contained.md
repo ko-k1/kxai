@@ -120,7 +120,9 @@ to the stored remote that `--daemon <name>` names
   started with `--daemonize`.
 - `~/.koteli/node.json`, `~/.koteli/node.key`, and `~/.koteli/node.ed25519`
   are the daemon's node identity and its MAC and signing keys (0600), created
-  at first start; `~/.koteli/peers.json` (0600) holds paired peers
+  at first start; `~/.koteli/peers.json` (0600) holds paired peers, and
+  `runtime/<project>/idempotency.jsonl` (0600) the kept answers to keyed
+  requests
   ([node identity](../mcp/architecture.md#what-exists-today)).
 - `~/.koteli/remotes.json` holds the remote daemons a client connects to with
   `--daemon`, with their client tokens, readable by the user only.

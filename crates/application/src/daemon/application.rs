@@ -57,6 +57,9 @@ pub struct DaemonApplication {
     node: Option<koteli_infrastructure::node_identity::NodeIdentity>,
     /// Its peer links (I-059 S2); `None` without a home to keep them in.
     peers: Option<crate::peers::PeerService>,
+    /// Requests that carry an idempotency key (I-059 S4a); in memory only
+    /// without a home.
+    idempotency: crate::idempotency::Idempotency,
 }
 
 impl DaemonApplication {
@@ -94,6 +97,7 @@ impl DaemonApplication {
             world: None,
             node: None,
             peers: None,
+            idempotency: crate::idempotency::Idempotency::default(),
         }
     }
 
@@ -113,6 +117,16 @@ impl DaemonApplication {
     }
 
     /// Answer peer requests and ask peers through `peers`.
+    pub(crate) fn with_idempotency(mut self, idempotency: crate::idempotency::Idempotency) -> Self {
+        self.idempotency = idempotency;
+        self
+    }
+
+    /// The keyed requests this daemon ran (I-059 S4a).
+    pub fn idempotency(&self) -> &crate::idempotency::Idempotency {
+        &self.idempotency
+    }
+
     pub(crate) fn with_peers(mut self, peers: crate::peers::PeerService) -> Self {
         self.peers = Some(peers);
         self
@@ -132,8 +146,39 @@ impl DaemonApplication {
         &self,
         token_label: Option<&str>,
         request: serde_json::Value,
+        idempotency_key: Option<&str>,
     ) -> Result<koteli_protocol::PeerTaskResult, DaemonApplicationError> {
-        self.peer_service()?.run_task(token_label, request).await
+        let peers = self.peer_service()?;
+        // WHY verified before the kept answer is looked up: a repeat must
+        // prove the same peer sent it, as the first did (I-059 S4a).
+        let request = peers.verify(token_label, request)?;
+        let Some(key) = idempotency_key else {
+            return peers.run_verified(request).await;
+        };
+        if !koteli_protocol::valid_idempotency_key(key) {
+            return Err(DaemonApplicationError::InvalidInput(
+                "invalid idempotency_key: 1 to 128 characters of A-Z a-z 0-9 . _ : -".into(),
+            ));
+        }
+        let scope = format!("peer:{}", request.from_node);
+        let method = koteli_protocol::RpcMethod::PeerRunTask.as_str();
+        match self.idempotency.begin(&scope, method, key).await {
+            crate::idempotency::Begin::Answered(result) => {
+                tracing::info!(peer = %request.from_node, "a resent peer task was answered from its first run");
+                serde_json::from_value(result)
+                    .map_err(|error| DaemonApplicationError::Internal(error.to_string()))
+            }
+            crate::idempotency::Begin::Run(ticket) => {
+                let answer = peers.run_verified(request).await;
+                ticket.finish(
+                    answer
+                        .as_ref()
+                        .ok()
+                        .and_then(|answer| serde_json::to_value(answer).ok()),
+                );
+                answer
+            }
+        }
     }
 
     /// The ids of `from`'s tasks (session `peer:<from>`) and their sub-tasks.

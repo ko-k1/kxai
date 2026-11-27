@@ -771,6 +771,14 @@ pub async fn bootstrap_daemon_runtime(
         )),
         None => application,
     };
+    let application = match &config.execution_home {
+        Some(home) => application.with_idempotency(crate::idempotency::Idempotency::with_store(
+            koteli_infrastructure::idempotency_store::IdempotencyStore::in_dir(
+                &project_runtime_dir(home, &config.project_root),
+            ),
+        )),
+        None => application,
+    };
     let application = application.with_node(node);
     // WHY only when configured: off, nothing reads the journal and nothing
     // connects anywhere (observability design, "Configuration and cost").

@@ -28,6 +28,11 @@ None.
 
 ### I-059 Peer daemons, a log store, and durable inputs
 
+#### T-272: I-059 S4a — idempotency keys
+- **Status**: ✅ done | **Priority**: high | **Area**: protocol (envelope), infrastructure (idempotency store), application (coordinator, peer path), kotelid (handler), client, cli
+- **Desc**: [plan](../.agents/plans/2026-11-27-i059-s4a-idempotency.md): `RequestEnvelope.idempotency_key`; `idempotency.jsonl` (24 h, 2,000, 0600, compacted at start); repeats wait for or get the first answer; `peer.run_task` verifies before its kept answer; `peer.delegate` keys and resends once on a dropped connection; `peer run --idempotency-key`.
+- **Acceptance passed** (2026-11-27): live with two scratch daemons: `peer run b --idempotency-key live-k1 …` twice → one task on B and the identical report; B restarted, a third time → the same report from the kept answer, still one task; `live-k2` → a second task; `"bad key"` → exit 2; `idempotency.jsonl` mode 600. Unit and wire tests seen failing first: envelope round trip and old envelopes, key validation, store reload/expiry/bound/torn line, concurrent repeats once, failures and dropped tickets not kept, a restart, a keyed `conversation.send` over a real connection. UNVERIFIED: the resend after a dropped connection (no test or live run drops it).
+
 #### T-271: I-059 S3 — reading a peer's work, and log-driven worker context
 - **Status**: ✅ done | **Priority**: high | **Area**: application (peer reads, recent events, factory), agents (worker context), protocol, kotelid, client, cli
 - **Desc**: [plan](../.agents/plans/2026-11-27-i059-s3-log-store.md): `peer.task`/`peer.events` (signed, the asker's tasks and their steps only) relayed by `peer.task_of`/`peer.events_of`; `peer task|events`; the `Recent events` worker block from the newest 2,000 journal records; a peer's error category kept on the asking side.

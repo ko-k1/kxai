@@ -91,6 +91,14 @@ impl PeerService {
         request: serde_json::Value,
     ) -> Result<PeerTaskResult, DaemonApplicationError> {
         let request = self.verify(token_label, request)?;
+        self.run_verified(request).await
+    }
+
+    /// Run the task a verified `request` asks for.
+    pub async fn run_verified(
+        &self,
+        request: PeerRequest,
+    ) -> Result<PeerTaskResult, DaemonApplicationError> {
         let body: PeerTaskBody = serde_json::from_value(request.body.clone()).map_err(|error| {
             DaemonApplicationError::InvalidInput(format!("not a task request: {error}"))
         })?;
@@ -184,44 +192,39 @@ impl PeerService {
         &self,
         params: PeerDelegateParams,
     ) -> Result<PeerTaskResult, DaemonApplicationError> {
-        let file = self
-            .store
-            .load()
-            .map_err(DaemonApplicationError::Internal)?;
-        let peer = file
-            .peers
-            .into_iter()
-            .find(|peer| peer.name == params.peer)
-            .ok_or_else(|| {
-                DaemonApplicationError::NotFound(format!("no peer named {}", params.peer))
-            })?;
-        let (host, port) = peer
-            .address
-            .rsplit_once(':')
-            .and_then(|(host, port)| Some((host.to_owned(), port.parse::<u16>().ok()?)))
-            .ok_or_else(|| {
-                DaemonApplicationError::InvalidInput(format!("{}: not host:port", peer.address))
-            })?;
+        let key = match params.idempotency_key {
+            Some(key) if koteli_protocol::valid_idempotency_key(&key) => key,
+            Some(key) => {
+                return Err(DaemonApplicationError::InvalidInput(format!(
+                    "{key:?} is not an idempotency key: 1 to 128 characters of A-Z a-z 0-9 . _ : -"
+                )));
+            }
+            None => format!("delegate-{}", uuid::Uuid::now_v7()),
+        };
         let body = serde_json::to_value(&params.body)
             .map_err(|error| DaemonApplicationError::Internal(error.to_string()))?;
-        let request = PeerRequest::sign(&self.node, &peer.node_id, body, chrono::Utc::now());
-        let mut endpoint = koteli_protocol::DaemonEndpoint::new(host, port);
-        endpoint.auth_token = Some(koteli_protocol::ClientToken::new(peer.token.clone()));
-        let mut client = koteli_client::DaemonClient::connect_endpoint(endpoint)
-            .await
-            .map_err(|error| {
-                DaemonApplicationError::NotFound(format!(
-                    "peer {} is unreachable: {error}",
-                    peer.name
-                ))
-            })?;
-        let request = serde_json::to_value(&request)
-            .map_err(|error| DaemonApplicationError::Internal(error.to_string()))?;
-        info!(peer = %peer.name, "asking a peer to run a task");
-        let answer = client
-            .peer_run_task(request)
-            .await
-            .map_err(|error| peer_error(&peer.name, error))?;
+        let mut resent = false;
+        let (peer, answer) = loop {
+            let (peer, mut client) = self.connect(&params.peer).await?;
+            // WHY signed again on a resend: the first nonce was seen; the
+            // key, not the signature, makes the resend run once.
+            let request =
+                PeerRequest::sign(&self.node, &peer.node_id, body.clone(), chrono::Utc::now());
+            let request = serde_json::to_value(&request)
+                .map_err(|error| DaemonApplicationError::Internal(error.to_string()))?;
+            info!(peer = %peer.name, %key, resent, "asking a peer to run a task");
+            match client.peer_run_task_keyed(request, &key).await {
+                Ok(answer) => break (peer, answer),
+                Err(
+                    koteli_client::ClientError::Io(_)
+                    | koteli_client::ClientError::ConnectionClosed,
+                ) if !resent => {
+                    warn!(peer = %peer.name, %key, "the peer's connection dropped before it answered; resending once with the same key");
+                    resent = true;
+                }
+                Err(error) => return Err(peer_error(&peer.name, error)),
+            }
+        };
         // WHY checked: the answer must come from the node we paired with.
         if answer.node != peer.node_id {
             return Err(DaemonApplicationError::PermissionDenied(format!(

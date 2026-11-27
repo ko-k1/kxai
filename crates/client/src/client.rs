@@ -277,6 +277,24 @@ impl DaemonClient {
         .await
     }
 
+    /// [`Self::peer_run_task`] with the idempotency key `key`: a resend
+    /// with the same key runs the task once (I-059 S4a).
+    pub async fn peer_run_task_keyed(
+        &mut self,
+        request: serde_json::Value,
+        key: &str,
+    ) -> Result<koteli_protocol::PeerTaskResult, ClientError> {
+        let method = RpcMethod::PeerRunTask;
+        let request = RequestEnvelope::new(
+            self.next_id(),
+            method.to_string(),
+            serde_json::to_value(koteli_protocol::PeerRunTaskParams { request })?,
+        )
+        .with_idempotency_key(key);
+        let response = connection::request(&mut self.stream, &request).await?;
+        connection::response_result(response, method)
+    }
+
     /// Send a signed peer `request` as `method` and its raw answer (I-059 S3).
     pub async fn peer_call(
         &mut self,
