@@ -222,6 +222,15 @@ which takes a `~/.koteli` profile and refuses without one), on 2026-11-20:
 | Mistral, `ministral-3b-2512` | `400`, `reasoning_effort is not enabled for this model`: the field is known, and this model is one a profile must not declare `reasoning` for |
 | Anthropic, Gemini | not run: no profile for them (UNVERIFIED) |
 
+## Routing
+
+Each fresh daemon turn is first classed by the deterministic
+[interaction router](../semantic/interaction-routing.md#what-exists-today)
+(`[router] mode`): its `Routing:` note follows the project instructions on
+the turn's model calls and is never stored, and the conversation gets the
+same line as a notice when a `new_task` turn ends; under `decide` a `new_task` turn
+has no writing or shell tools of its own.
+
 ## Project instructions
 
 A daemon turn receives the `AGENTS.md` at the daemon's project root, the file

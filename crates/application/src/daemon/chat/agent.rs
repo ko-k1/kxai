@@ -109,6 +109,7 @@ impl PreparedAgentTurn {
     ///
     /// `guidance`, the project's instructions, goes ahead of the conversation
     /// on every model call of the turn, when there are any.
+    #[cfg(test)]
     pub(super) fn new(
         backend: Arc<dyn koteli_core::model::SamplingBackend>,
         tools: koteli_core::tool::AgentToolRuntime,
@@ -117,14 +118,36 @@ impl PreparedAgentTurn {
         input: AgentTurnInput,
         guidance: Option<ChatMessage>,
     ) -> Self {
-        let backend: Arc<dyn koteli_core::chat::ChatBackend> =
+        Self::new_guided(
+            backend,
+            tools,
+            config,
+            history,
+            input,
+            guidance.into_iter().collect(),
+        )
+    }
+
+    /// [`Self::new`] with several guidance messages, in order: the project's
+    /// instructions, then the router's note (I-056 S5).
+    pub(super) fn new_guided(
+        backend: Arc<dyn koteli_core::model::SamplingBackend>,
+        tools: koteli_core::tool::AgentToolRuntime,
+        config: ChatConfig,
+        history: TurnHistory,
+        input: AgentTurnInput,
+        guidance: Vec<ChatMessage>,
+    ) -> Self {
+        let mut backend: Arc<dyn koteli_core::chat::ChatBackend> =
             Arc::new(SamplingChatBackend(backend));
-        let backend: Arc<dyn koteli_core::chat::ChatBackend> = match guidance {
-            Some(guidance) => Arc::new(super::instructions::GuidedChatBackend::new(
-                backend, guidance,
-            )),
-            None => backend,
-        };
+        // WHY in order: each guided backend puts its message ahead of what it
+        // is given and hands that inward, so the innermost one wrapped (the
+        // first) ends up first.
+        for message in guidance {
+            backend = Arc::new(super::instructions::GuidedChatBackend::new(
+                backend, message,
+            ));
+        }
         Self::with_chat_backend(backend, tools, config, history, input)
     }
 
@@ -1042,6 +1065,69 @@ mod tests {
             kept,
             ["earlier", "ok", "hello", "done"],
             "the guidance is never stored"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_routing_note_follows_the_instructions_and_is_never_stored() {
+        let root = tempfile::tempdir().unwrap();
+        let session = session();
+        let pending: PendingConfirmations = Arc::new(Mutex::new(HashMap::new()));
+        let model = Arc::new(RecordingModel(std::sync::Mutex::new(Vec::new())));
+        let tools = per_agent_runtime_with_shell(
+            &root.path().to_string_lossy(),
+            ToolPermissions::default(),
+            koteli_infrastructure::process::AgentShellMode::Disabled,
+            None,
+            ChatWorkspaceStore::WorkingTreeOnly,
+            None,
+            None,
+        )
+        .unwrap();
+        let prepared = PreparedAgentTurn::new_guided(
+            model.clone(),
+            tools,
+            ChatConfig::default(),
+            TurnHistory {
+                messages: Vec::new(),
+                conversation_id: "conversation-1".into(),
+                previous_manifest: None,
+            },
+            AgentTurnInput::Fresh(vec![ChatMessage::user("fix add in src/math.rs")]),
+            vec![
+                ChatMessage::untrusted_user(
+                    "Run make check.",
+                    crate::project_instructions::INSTRUCTIONS_SOURCE,
+                ),
+                ChatMessage::untrusted_user(
+                    "Routing: new_task with targets src/math.rs (names src/math.rs and asks to fix)",
+                    "router",
+                ),
+            ],
+        );
+
+        run_turn(prepared, session.clone(), pending, CONFIRMATION_TIMEOUT).await;
+
+        let requests = model.0.lock().unwrap().clone();
+        assert!(
+            requests[0][0].contains("Run make check."),
+            "{:?}",
+            requests[0]
+        );
+        assert!(requests[0][1].contains("Routing: new_task") && requests[0][1].contains("router"));
+        assert_eq!(requests[0][2], "fix add in src/math.rs");
+        let events = published(&session).await;
+        let stored = events
+            .iter()
+            .find_map(|event| match event {
+                ChatAgentEvent::Transcript { messages, .. } => Some(messages.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert!(
+            stored
+                .iter()
+                .all(|message| !message.content.contains("Routing:"))
         );
     }
 

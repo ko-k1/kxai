@@ -105,6 +105,26 @@ fn effective_system_prompt<'a>(
 /// stays off there: it is the one capability a per-call confirmation cannot
 /// bound, so it has to be granted by name. Writes are still gated per call
 /// unless the caller asked for `allow_destructive`.
+/// The tools a turn's own workspace gets: under `decide`, a `new_task` turn
+/// loses writing and the shell, keeping reading and delegation (I-056 S5).
+fn routed_permissions(
+    mode: crate::router::RouterMode,
+    route: Option<&crate::router::Route>,
+    permissions: ToolPermissions,
+) -> ToolPermissions {
+    use crate::router::{RouteClass, RouterMode};
+    match route {
+        Some(route) if mode == RouterMode::Decide && route.class == RouteClass::NewTask => {
+            ToolPermissions {
+                write: false,
+                bash: false,
+                ..permissions
+            }
+        }
+        _ => permissions,
+    }
+}
+
 fn turn_permissions(profile_grant: Option<ToolPermissions>) -> ToolPermissions {
     profile_grant.unwrap_or(ToolPermissions {
         read: true,
@@ -234,6 +254,10 @@ pub struct ChatService {
     conversations: conversations::ConversationStore,
     /// What a prompt does while no client can answer it (ADR-0015).
     unattended: Unattended,
+    /// How turns are routed (I-056 S5), and the world whose definitions
+    /// messages may name.
+    router: crate::router::RouterMode,
+    router_world: Option<crate::world::WorldService>,
 }
 
 /// Where a starting turn's conversation comes from.
@@ -299,7 +323,49 @@ impl ChatService {
             pins: None,
             conversations,
             unattended: Unattended::default(),
+            router: crate::router::RouterMode::default(),
+            router_world: None,
         }
+    }
+
+    /// Route each turn by `mode`, finding named definitions in `world`.
+    pub fn with_router(
+        mut self,
+        mode: crate::router::RouterMode,
+        world: Option<crate::world::WorldService>,
+    ) -> Self {
+        self.router = mode;
+        self.router_world = world;
+        self
+    }
+
+    /// The route of `params`' last user message, unless routing is off.
+    async fn route_turn(&self, params: &ChatAgentStartParams) -> Option<crate::router::Route> {
+        if self.router == crate::router::RouterMode::Off || params.retry.is_some() {
+            return None;
+        }
+        let message = params
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.role == koteli_protocol::ChatRole::User)?;
+        let resolver = koteli_infrastructure::project_path::ProjectPathResolver::new(
+            &self.workspace.project_root,
+        )
+        .ok()?;
+        let definitions = match &self.router_world {
+            Some(world) => world.definition_files().await,
+            None => Default::default(),
+        };
+        // WHY the path policy: a path a message names is the user's text and
+        // must not reach outside the project.
+        let route = crate::router::route(
+            &message.content,
+            |path| resolver.resolve_file(path).is_ok_and(|file| file.is_file()),
+            |name| definitions.get(name).cloned().unwrap_or_default(),
+        );
+        tracing::info!(conversation = %params.conversation_id, route = %route.line(), "the turn was routed");
+        Some(route)
     }
 
     /// Run turns' prompts by `unattended`'s settings, and publish each
@@ -581,6 +647,11 @@ impl ChatService {
             validate_retry(params.history.len(), retry).map_err(invalid)?;
         }
         let permissions = turn_permissions(resolved.permissions);
+        let route = self.route_turn(&params).await;
+        // WHY withheld only from the turn's own workspace: under `decide` a
+        // change naming project files is delegated, so the turn may read and
+        // delegate but not edit them itself (I-056 S5).
+        let workspace_permissions = routed_permissions(self.router, route.as_ref(), permissions);
         // The daemon caches fetched pages itself rather than per client, in
         // the directory it keeps for this project.
         let web_cache_dir = self
@@ -604,7 +675,7 @@ impl ChatService {
             .map_err(|error| invalid(error.to_string()))?;
         let workspace = turn_workspace(
             &root.to_string_lossy(),
-            permissions,
+            workspace_permissions,
             self.workspace.shell_mode,
             self.workspace.sandbox.as_ref(),
             TurnBase {
@@ -624,7 +695,7 @@ impl ChatService {
         )
         .map_err(|error| invalid(error.to_string()))?;
         // Reading the code graph is reading the project, so `read` grants it.
-        let workspace = if permissions.read {
+        let workspace = if workspace_permissions.read {
             code_graph::turn_tools(&self.code_graph, &root, workspace.overlay().clone())
                 .into_iter()
                 .fold(workspace, TurnWorkspace::with_tool)
@@ -634,12 +705,12 @@ impl ChatService {
         // WHY the turn's own backend: the profile that answers the turn is
         // the one asked about the image, so a vision model needs no new key.
         let image_tool = image::turn_tool(
-            permissions,
+            workspace_permissions,
             workspace.overlay().clone(),
             resolved.backend.clone(),
         );
         let create_tool = image::create_turn_tool(
-            permissions,
+            workspace_permissions,
             workspace.overlay().clone(),
             self.workspace.image_generation.as_ref(),
         );
@@ -705,13 +776,19 @@ impl ChatService {
             ),
         };
         let model = resolved.model.clone();
-        let mut prepared = agent::PreparedAgentTurn::new(
+        let routing = route
+            .as_ref()
+            .map(|route| koteli_core::tool::ChatMessage::untrusted_user(route.line(), "router"));
+        let mut prepared = agent::PreparedAgentTurn::new_guided(
             resolved.backend,
             tools,
             config,
             history,
             input,
-            instructions::project_instructions(&self.workspace.project_root),
+            instructions::project_instructions(&self.workspace.project_root)
+                .into_iter()
+                .chain(routing)
+                .collect(),
         )
         .with_delegated_work(delegated)
         .with_progress_sink(progress)
@@ -808,8 +885,25 @@ impl ChatService {
             attached: agent::CONFIRMATION_TIMEOUT,
             unattended: self.unattended.settings().unattended_wait,
         };
+        // WHY only a task's route: an answer's route says nothing the reply
+        // does not, and a notice per turn would crowd the conversation.
+        let notice = route
+            .filter(|route| route.class == crate::router::RouteClass::NewTask)
+            .map(|route| {
+                (
+                    self.notice_board(),
+                    params.conversation_id.clone(),
+                    route.line(),
+                )
+            });
         let handle = tokio::spawn(async move {
-            agent::run_turn(prepared, session_for_task, pending, timings).await
+            let ended = agent::run_turn(prepared, session_for_task, pending, timings).await;
+            // WHY after the turn: the notice follows the turn it routed in
+            // the conversation, where the user reads why it went as it did.
+            if let Some((board, conversation, line)) = notice {
+                board.post(&conversation, line).await;
+            }
+            ended
         });
         session.store_task(handle).await;
 
@@ -1167,6 +1261,34 @@ fn session_error_to_failure(error: ChatSessionError) -> koteli_protocol::ChatFai
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn under_decide_a_new_task_turn_loses_writing_and_the_shell_only() {
+        use crate::router::{Route, RouteClass, RouterMode};
+        let all = ToolPermissions {
+            read: true,
+            write: true,
+            bash: true,
+            web: true,
+        };
+        let route = |class| Route {
+            class,
+            targets: Vec::new(),
+            reason: String::new(),
+        };
+        let decided =
+            routed_permissions(RouterMode::Decide, Some(&route(RouteClass::NewTask)), all);
+        assert!(!decided.write && !decided.bash && decided.read && decided.web);
+        assert_eq!(
+            routed_permissions(RouterMode::Decide, Some(&route(RouteClass::Answer)), all),
+            all
+        );
+        assert_eq!(
+            routed_permissions(RouterMode::Advise, Some(&route(RouteClass::NewTask)), all),
+            all
+        );
+        assert_eq!(routed_permissions(RouterMode::Decide, None, all), all);
+    }
 
     #[tokio::test]
     async fn continuation_blocked_refuses_interrupted_conversation() {

@@ -74,7 +74,7 @@ Pages: [Semantic architecture overview](../docs/semantic/overview.md), [ADR-0010
 | Cognitive state and cognitive transactions | 🟡 Partial | I-055 S4: a commit whose moved file's touched definitions also changed is refused (`entities`) and retried on the current file. Missing: cognitive state (assumptions, beliefs), preconditions on evidence and capabilities, chat-turn commits. |
 | Evidence graph and verification | 🟡 Partial | I-055 S3: each finished task's check outcomes, review verdicts, and commit kept as evidence linked to entities in `evidence.jsonl`, shown by `koteli-cli world entity`. Missing: claims and required evidence, adversarial verification, evidence from sources other than tasks. |
 | Causal graph | 🟡 Partial | I-055 S3: `caused_by`, `verified_by`, `triggered_by`, `supersedes` edges written by the runtime in `causal.jsonl`. Missing: the other edge kinds, interruption, causal queries; `caused_by` matches a task to its version by files (no commit id on task records). |
-| Interaction routing | ⚪ Design | Chat turns delegate coding tasks by model choice; no deterministic router. |
+| Interaction routing | 🟡 Partial | I-056 S5: a deterministic router classes each chat turn (`new_task` with targets, `answer`, `control`) from the files and definitions it names, advises the model (`[router] mode`), and under `decide` withholds the turn's writing tools. Missing: task injection, scopes, interruption, delegating without a model call. |
 
 ## Semantic Analysis
 

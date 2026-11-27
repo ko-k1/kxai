@@ -12,6 +12,7 @@ pub mod memory;
 pub mod project_context;
 mod project_instructions;
 pub mod protocol_conversion;
+pub mod router;
 #[cfg(test)]
 mod test_support;
 pub mod workspace;
