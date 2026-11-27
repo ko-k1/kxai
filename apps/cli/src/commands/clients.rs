@@ -19,6 +19,11 @@ pub struct PairCommand {
     /// How long the token lasts: a number with s, m, h, or d (default 30d, at most 365d)
     #[arg(long, value_parser = parse_duration)]
     pub expires: Option<u64>,
+
+    /// Issue it for a peer daemon (I-059): labelled `peer-<name>`, printed
+    /// with this node's id and public key for `koteli-cli peer add`
+    #[arg(long)]
+    pub peer: bool,
 }
 
 #[derive(Args)]
@@ -41,13 +46,32 @@ pub enum ClientsSubcommand {
 
 pub async fn handle_pair(command: PairCommand, output: OutputFormat) -> CliResult<()> {
     let mut gateway = DaemonGateway::connect_current_dir().await?;
+    let label = if command.peer {
+        format!("peer-{}", command.name)
+    } else {
+        command.name
+    };
     let issued = gateway
         .issue_client_token(ClientTokenIssueParams {
-            label: command.name,
+            label,
             expires_in_secs: command.expires,
         })
         .await?;
-    print_issued(&issued, output, &mut std::io::stdout().lock())
+    let mut stdout = std::io::stdout().lock();
+    print_issued(&issued, output, &mut stdout)?;
+    if command.peer && output == OutputFormat::Text {
+        use crate::gateway::StatusGateway;
+        let status = gateway.status().await?;
+        writeln!(
+            stdout,
+            "On the asking daemon's machine, run:\n  koteli-cli peer add <name> <this host:port> {} {} {}",
+            issued.token,
+            status.node_id.unwrap_or_default(),
+            status.node_public_key.unwrap_or_default()
+        )
+        .map_err(CliError::internal)?;
+    }
+    Ok(())
 }
 
 pub async fn handle_clients(command: ClientsCommand, output: OutputFormat) -> CliResult<()> {

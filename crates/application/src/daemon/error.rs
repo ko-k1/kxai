@@ -8,6 +8,9 @@ pub enum DaemonApplicationError {
     NotFound(String),
     #[error("{0}")]
     Internal(String),
+    /// The caller may not do this (a refused peer request, I-059 S2).
+    #[error("{0}")]
+    PermissionDenied(String),
 }
 
 impl DaemonApplicationError {
@@ -20,14 +23,16 @@ impl DaemonApplicationError {
             Self::InvalidInput(_) => koteli_protocol::ProtocolErrorCode::InvalidRequest,
             Self::NotFound(_) => koteli_protocol::ProtocolErrorCode::NotFound,
             Self::Internal(_) => koteli_protocol::ProtocolErrorCode::Internal,
+            Self::PermissionDenied(_) => koteli_protocol::ProtocolErrorCode::PermissionDenied,
         }
     }
 
     pub fn message(&self) -> &str {
         match self {
-            Self::InvalidInput(message) | Self::NotFound(message) | Self::Internal(message) => {
-                message
-            }
+            Self::InvalidInput(message)
+            | Self::NotFound(message)
+            | Self::Internal(message)
+            | Self::PermissionDenied(message) => message,
         }
     }
 }

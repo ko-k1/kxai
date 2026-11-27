@@ -28,6 +28,11 @@ None.
 
 ### I-059 Peer daemons, a log store, and durable inputs
 
+#### T-270: I-059 S2 — paired peers delegating a task
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (node keys, peers), application (peer service, pipeline entry, errors), protocol, kotelid, client, cli; new dependency `ed25519-dalek` (accepted)
+- **Desc**: [plan](../.agents/plans/2026-11-27-i059-s2-peers.md): `node.ed25519`; `PeerRequest` signing and checks; `peers.json` with trust-on-first-use binding; `peer.run_task` (TCP handler, token label) through `CodingTaskPipeline::run_for_peer`; `peer.delegate`; `pair --peer`, `peer add|list|run`; a `PermissionDenied` error category. Labels are `peer-<name>` (labels allow no `:`).
+- **Acceptance passed** (2026-11-27): live with two scratch daemons (B with the stub model): `pair --name a --peer` on B; `peer add` on A (`peers.json` 600, `peer list` without the token); `peer run b --target src/lib.rs -- Touch it from a peer.` → B merged the task VERIFIED under session `peer:node-…` and A printed B's report naming it; B bound A's key to `peer-a`. Refused live, each named on both sides: a non-peer token, a request addressed to another node, and A's new key after its identity was rotated. Unit tests for keys, signing and each refusal (forged body, replay, age), binding, the store, the wire, and the CLI, each seen failing first. Also freed 13 GB by removing `target/debug/incremental` when the disk filled.
+
 #### T-269: I-059 S1 — design peers, the log store, log-driven context, and durable inputs
 - **Status**: ✅ done | **Priority**: high | **Area**: MCP / distributed (design)
 - **Desc**: [design](../docs/mcp/architecture.md#peers-log-store-and-durable-inputs-design-i-059): pairing through I-047 tokens and `peers.json`; Ed25519 signatures (`ed25519-dalek`), replay-protected; `peer.run_task`, `peer.task`, `peer.events`; a `Recent events` worker block; idempotency keys, persisted mailboxes, async `check_change`.

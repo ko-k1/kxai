@@ -10,6 +10,7 @@ pub mod daemon;
 pub mod grants;
 pub mod locks;
 pub mod memory;
+pub mod peers;
 pub mod project_context;
 mod project_instructions;
 pub mod protocol_conversion;

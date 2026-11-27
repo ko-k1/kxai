@@ -144,6 +144,8 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `memory.list` | `file?` | `items`: the [project memory](../semantic/semantic-memory.md#what-exists-today) newest first, each `id`, `kind`, `status`, `stale`, `statement`, `provenance`, `files`, `task_id`, `recorded_at`; empty when the daemon keeps no state |
 | `task.waits` | — | `waits`: each queued task's `task_id`, `waits_on`, and `kind` (`write`, `domain`, `dependency`), sorted ([scheduler](../core/scheduler.md#waits-and-the-deadlock-guard)) |
 | `grant.verify` | `token` | `valid`, `reason?`, `node`, `agent`, `task`, `grants`, `expires_at` of a `KOTELI_GRANT` token ([signed grants](../core/security-model.md#signed-grants)) |
+| `peer.delegate` | `peer`, `body` (`description`, `targets`, `criteria?`) | `task_id?`, `succeeded`, `report`, `node`: asks the paired peer to run a coding task ([peers](../mcp/architecture.md#what-exists-today)) |
+| `peer.run_task` | `request` (a signed `PeerRequest`) | the same; taken only on a TCP connection authenticated with a `peer-` client token |
 | `world.status` | — | `world_version`, `entities_tracked`, `latest` (newest 10 versions: `world_version`, `at`, `commit`, `session?`, `files`, `entities`) of the [Semantic World](../semantic/semantic-world.md#what-exists-today); version 0 and empty without state |
 | `world.entity` | `target` (entity id or path) | `path`, `entities` (`id`, `kind`, `span?`, `version`, `changed`), `evidence?` (newest 20 about them: `id`, `kind`, `outcome`, `statement`, `provenance`, `task_id`, `attempt`, `world_version`, `about`, `at`), `causal?` (`from`, `kind`, `to`); `NotFound` when the file cannot be read or no world is kept |
 | `list_agents` | — | `Vec<AgentId>` |
@@ -215,6 +217,8 @@ Task Management (tasks come from agents; `task create` was removed):
   koteli-cli task approve <task-id> [--deny]  # a merge waiting with no chat turn to ask
   koteli-cli task waits                # who each queued task waits on, and why
   koteli-cli grant check <token|->     # is a KOTELI_GRANT valid, what it grants, why not (exit 5)
+  koteli-cli pair --name <n> --peer    # a token for a peer daemon, with this node's id and key
+  koteli-cli peer add|list|run         # pair with peers; ask one to run a task (`run <peer> --target … -- <description>`)
   koteli-cli task cost | koteli-cli task stats
 
 Agent Management:

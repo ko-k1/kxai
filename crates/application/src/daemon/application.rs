@@ -55,6 +55,8 @@ pub struct DaemonApplication {
     world: Option<crate::world::WorldService>,
     /// This daemon's node identity (I-058 S2).
     node: Option<koteli_infrastructure::node_identity::NodeIdentity>,
+    /// Its peer links (I-059 S2); `None` without a home to keep them in.
+    peers: Option<crate::peers::PeerService>,
 }
 
 impl DaemonApplication {
@@ -91,6 +93,7 @@ impl DaemonApplication {
             memory: None,
             world: None,
             node: None,
+            peers: None,
         }
     }
 
@@ -107,6 +110,38 @@ impl DaemonApplication {
     ) -> Self {
         self.node = Some(node);
         self
+    }
+
+    /// Answer peer requests and ask peers through `peers`.
+    pub(crate) fn with_peers(mut self, peers: crate::peers::PeerService) -> Self {
+        self.peers = Some(peers);
+        self
+    }
+
+    fn peer_service(&self) -> Result<&crate::peers::PeerService, DaemonApplicationError> {
+        self.peers.as_ref().ok_or_else(|| {
+            DaemonApplicationError::NotFound(
+                "this daemon keeps no peers (no state directory)".into(),
+            )
+        })
+    }
+
+    /// Run the task a peer signed `request` for, on a connection whose client
+    /// token is labelled `token_label` (I-059 S2).
+    pub async fn peer_run_task(
+        &self,
+        token_label: Option<&str>,
+        request: serde_json::Value,
+    ) -> Result<koteli_protocol::PeerTaskResult, DaemonApplicationError> {
+        self.peer_service()?.run_task(token_label, request).await
+    }
+
+    /// Ask a paired peer to run a task (I-059 S2).
+    pub async fn peer_delegate(
+        &self,
+        params: koteli_protocol::PeerDelegateParams,
+    ) -> Result<koteli_protocol::PeerTaskResult, DaemonApplicationError> {
+        self.peer_service()?.delegate(params).await
     }
 
     /// Whether `token` is a grant this node issued and still honors.
@@ -268,6 +303,7 @@ impl DaemonApplication {
         Ok(DaemonStatusResult {
             node_id: self.node.as_ref().map(|node| node.node_id.clone()),
             node_rank: self.node.as_ref().map(|node| node.rank),
+            node_public_key: self.node.as_ref().map(|node| node.public_key_hex()),
             total_tasks,
             running_tasks: runtime.running_count(),
             queued_tasks: runtime.queued_count(),

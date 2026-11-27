@@ -11,6 +11,7 @@ koteli-core = { path = "../core" }
 koteli-protocol = { path = "../protocol" }
 koteli-graph = { path = "../graph" }
 koteli-infrastructure = { path = "../infrastructure" }
+koteli-client = { path = "../client" }
 globset = "0.4"
 koteli-agents = { path = "../agents" }
 koteli-semantic = { path = "../semantic" }

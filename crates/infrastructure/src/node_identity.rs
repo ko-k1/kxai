@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 pub const NODE_FORMAT: u32 = 1;
 const NODE_FILE: &str = "node.json";
 const KEY_FILE: &str = "node.key";
+const SIGNING_FILE: &str = "node.ed25519";
 
 /// Who this daemon is, and the key it signs with.
 #[derive(Clone)]
@@ -18,6 +19,8 @@ pub struct NodeIdentity {
     pub node_id: String,
     pub rank: u32,
     key: [u8; 32],
+    /// Signs this node's requests to its peers (I-059 S2).
+    signing: ed25519_dalek::SigningKey,
 }
 
 impl std::fmt::Debug for NodeIdentity {
@@ -27,6 +30,7 @@ impl std::fmt::Debug for NodeIdentity {
             .field("node_id", &self.node_id)
             .field("rank", &self.rank)
             .field("key", &"[REDACTED]")
+            .field("public_key", &self.public_key_hex())
             .finish()
     }
 }
@@ -43,9 +47,56 @@ impl NodeIdentity {
             node_id: format!("node-{}", uuid::Uuid::now_v7()),
             rank,
             key: random_key()?,
+            signing: ed25519_dalek::SigningKey::from_bytes(&random_key()?),
         })
     }
+
+    /// The public half of this node's signing key, as hex.
+    pub fn public_key_hex(&self) -> String {
+        hex(self.signing.verifying_key().as_bytes())
+    }
+
+    /// `message` signed by this node, as hex.
+    pub fn sign(&self, message: &[u8]) -> String {
+        use ed25519_dalek::Signer;
+        hex(&self.signing.sign(message).to_bytes())
+    }
 }
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim();
+    if !text.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(text.get(at..at + 2)?, 16).ok())
+        .collect()
+}
+
+/// Whether `signature` (hex) is `public_key`'s (hex) signature of `message`.
+pub fn verify_signature(public_key: &str, message: &[u8], signature: &str) -> bool {
+    let (Some(key), Some(signature)) = (unhex(public_key), unhex(signature)) else {
+        return false;
+    };
+    let (Ok(key), Ok(signature)) = (
+        <[u8; 32]>::try_from(key.as_slice()),
+        <[u8; 64]>::try_from(signature.as_slice()),
+    ) else {
+        return false;
+    };
+    let Ok(key) = ed25519_dalek::VerifyingKey::from_bytes(&key) else {
+        return false;
+    };
+    key.verify_strict(message, &ed25519_dalek::Signature::from_bytes(&signature))
+        .is_ok()
+}
+
+impl NodeIdentity {}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,6 +105,10 @@ struct NodeFile {
     node_id: String,
     rank: u32,
     created_at: DateTime<Utc>,
+    /// The public half of `node.ed25519`, as hex (I-059 S2); absent in
+    /// identities from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    public_key: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -103,8 +158,25 @@ pub fn load_or_create(koteli_home: &Path, rank: u32) -> Result<NodeIdentity, Nod
                 .as_slice()
                 .try_into()
                 .map_err(|_| unreadable(&key_path, format!("{} bytes, not 32", bytes.len())))?;
-            if file.rank != rank {
+            let signing_path = koteli_home.join(SIGNING_FILE);
+            // WHY created when absent: an identity from before peers lacks
+            // only this key, and its grants stay valid.
+            let signing = if signing_path.exists() {
+                let bytes = std::fs::read(&signing_path)
+                    .map_err(|error| unreadable(&signing_path, error.to_string()))?;
+                let secret: [u8; 32] = bytes.as_slice().try_into().map_err(|_| {
+                    unreadable(&signing_path, format!("{} bytes, not 32", bytes.len()))
+                })?;
+                ed25519_dalek::SigningKey::from_bytes(&secret)
+            } else {
+                let secret = random_key()?;
+                write_durable(&signing_path, &secret, true)?;
+                ed25519_dalek::SigningKey::from_bytes(&secret)
+            };
+            let public_key = hex(signing.verifying_key().as_bytes());
+            if file.rank != rank || file.public_key.as_deref() != Some(public_key.as_str()) {
                 file.rank = rank;
+                file.public_key = Some(public_key);
                 write_durable(
                     &node_path,
                     &serde_json::to_vec_pretty(&file).unwrap_or_default(),
@@ -115,6 +187,7 @@ pub fn load_or_create(koteli_home: &Path, rank: u32) -> Result<NodeIdentity, Nod
                 node_id: file.node_id,
                 rank,
                 key,
+                signing,
             })
         }
         (false, false) => {
@@ -126,11 +199,17 @@ pub fn load_or_create(koteli_home: &Path, rank: u32) -> Result<NodeIdentity, Nod
             // WHY the key first: a node file without its key is refused at
             // the next start, while a key without a node file is not read.
             write_durable(&key_path, identity.key(), true)?;
+            write_durable(
+                &koteli_home.join(SIGNING_FILE),
+                identity.signing.as_bytes(),
+                true,
+            )?;
             let file = NodeFile {
                 format: NODE_FORMAT,
                 node_id: identity.node_id.clone(),
                 rank,
                 created_at: Utc::now(),
+                public_key: Some(identity.public_key_hex()),
             };
             write_durable(
                 &node_path,
@@ -221,5 +300,46 @@ mod tests {
                 .to_string()
                 .contains("missing beside node.json")
         );
+    }
+
+    #[test]
+    fn a_node_signs_and_its_public_key_verifies_only_its_own_signature() {
+        let home = tempfile::tempdir().unwrap();
+        let node = load_or_create(home.path(), 0).unwrap();
+        let again = load_or_create(home.path(), 0).unwrap();
+        assert_eq!(node.public_key_hex(), again.public_key_hex(), "kept");
+        let text = std::fs::read_to_string(home.path().join(NODE_FILE)).unwrap();
+        assert!(
+            text.contains(&node.public_key_hex()),
+            "published in node.json"
+        );
+
+        let signature = node.sign(b"run task");
+        assert!(verify_signature(
+            &node.public_key_hex(),
+            b"run task",
+            &signature
+        ));
+        assert!(
+            !verify_signature(&node.public_key_hex(), b"run tasks", &signature),
+            "changed"
+        );
+        let other = NodeIdentity::ephemeral(0).unwrap();
+        assert!(
+            !verify_signature(&other.public_key_hex(), b"run task", &signature),
+            "another key"
+        );
+        assert!(!verify_signature("zz", b"run task", &signature));
+    }
+
+    #[test]
+    fn an_identity_from_before_peers_gains_its_signing_key() {
+        let home = tempfile::tempdir().unwrap();
+        let first = load_or_create(home.path(), 0).unwrap();
+        std::fs::remove_file(home.path().join(SIGNING_FILE)).unwrap();
+        let upgraded = load_or_create(home.path(), 0).unwrap();
+        assert_eq!(upgraded.node_id, first.node_id);
+        assert_eq!(upgraded.key(), first.key(), "its grants stay valid");
+        assert!(home.path().join(SIGNING_FILE).exists());
     }
 }

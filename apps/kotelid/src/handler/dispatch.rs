@@ -47,6 +47,22 @@ pub(super) async fn dispatch(
         Ok(RpcMethod::RetryTask) => retry_task(request, state).await,
         Ok(RpcMethod::ApproveTask) => approve_task(request, state),
         Ok(RpcMethod::ListMemory) => list_memory(request, state).await,
+        // WHY refused here: a peer request needs the connection's token,
+        // which the TCP handler checks; nothing else may run one.
+        Ok(RpcMethod::PeerRunTask) => ResponseEnvelope::coded_err(
+            request.id,
+            koteli_protocol::ProtocolErrorCode::PermissionDenied,
+            "peer requests are taken only on a TCP connection authenticated with a peer token",
+        ),
+        Ok(RpcMethod::PeerDelegate) => {
+            match parse_params_or_reply::<koteli_protocol::PeerDelegateParams>(request) {
+                Ok(params) => match state.peer_delegate(params).await {
+                    Ok(result) => serialized_response(request.id, result),
+                    Err(error) => service_error_response(request.id, error),
+                },
+                Err(reply) => *reply,
+            }
+        }
         Ok(RpcMethod::GrantVerify) => {
             match parse_params_or_reply::<koteli_protocol::GrantVerifyParams>(request) {
                 Ok(params) => match state.verify_grant(&params.token) {

@@ -285,7 +285,7 @@ Pages: [MCP architecture](../docs/mcp/architecture.md)
 |-----------|--------|---------|
 | MCP Node hierarchy (NodeId/Rank) | 🟡 Partial | I-058 S2: each daemon has a node id and `[node] rank` in `~/.koteli/node.json`, shown by `koteli-cli status`. Missing: a hierarchy of nodes, rank-based routing. |
 | Signed Capability/CapabilityGrant | 🟡 Partial | I-058 S2: `SignedGrant` (node, agent, task, grants, expiry, MAC), verified by its node; see Security Model. Missing: grants verified by another node. |
-| A2A peer connections | ⚪ Design | Not implemented. |
+| A2A peer connections | 🟡 Partial | I-059 S2: two daemons pair (`pair --peer`, `peer add`); one asks the other to run a coding task (`peer run`), Ed25519-signed and replay-protected, the key bound to the token on first use; the peer runs it through its own pipeline and answers the report. Missing: peers over the TLS listener, reading a peer's task and events (S3), more than two nodes. |
 | Log Store (distributed) | ⚪ Design | Not implemented. |
 | Log-driven context assembly | ⚪ Design | Not implemented. |
 

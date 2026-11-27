@@ -264,6 +264,27 @@ impl DaemonClient {
         .await
     }
 
+    /// Run the coding task a peer signed `request` for (I-059 S2); answers
+    /// when the task ends.
+    pub async fn peer_run_task(
+        &mut self,
+        request: serde_json::Value,
+    ) -> Result<koteli_protocol::PeerTaskResult, ClientError> {
+        self.call(
+            RpcMethod::PeerRunTask,
+            koteli_protocol::PeerRunTaskParams { request },
+        )
+        .await
+    }
+
+    /// Ask the paired peer named in `params` to run its task (I-059 S2).
+    pub async fn peer_delegate(
+        &mut self,
+        params: koteli_protocol::PeerDelegateParams,
+    ) -> Result<koteli_protocol::PeerTaskResult, ClientError> {
+        self.call(RpcMethod::PeerDelegate, params).await
+    }
+
     /// Whether `token` is a grant the daemon's node issued and honors
     /// (I-058 S2).
     pub async fn verify_grant(

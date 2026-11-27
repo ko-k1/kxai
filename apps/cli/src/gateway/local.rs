@@ -183,5 +183,6 @@ fn map_application_error(error: DaemonApplicationError) -> CliError {
         DaemonApplicationError::InvalidInput(message)
         | DaemonApplicationError::NotFound(message) => CliError::InvalidInput(message),
         DaemonApplicationError::Internal(message) => CliError::internal(anyhow::anyhow!(message)),
+        DaemonApplicationError::PermissionDenied(message) => CliError::OperationFailed(message),
     }
 }

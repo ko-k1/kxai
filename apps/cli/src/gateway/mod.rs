@@ -184,6 +184,15 @@ pub trait EventSubscription: Send {
     async fn recv(&mut self) -> CliResult<Option<EventRecord>>;
 }
 
+/// Asks paired peers (I-059 S2).
+#[async_trait]
+pub trait PeerGateway: Send {
+    async fn peer_delegate(
+        &mut self,
+        params: koteli_protocol::PeerDelegateParams,
+    ) -> CliResult<koteli_protocol::PeerTaskResult>;
+}
+
 /// Checks signed grants (I-058 S2).
 #[async_trait]
 pub trait GrantGateway: Send {
