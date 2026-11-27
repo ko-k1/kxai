@@ -66,6 +66,10 @@ pub enum Command {
     /// Show log for a task
     Log(commands::trace::LogCommand),
 
+    /// Pair with peer daemons and ask them to run tasks
+    #[command(subcommand)]
+    Peer(commands::peer::PeerCommand),
+
     /// Check a signed capability grant (KOTELI_GRANT)
     #[command(subcommand)]
     Grant(commands::grant::GrantCommand),
@@ -119,6 +123,7 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         Some(Command::Dashboard) => commands::dashboard::handle_dashboard(output).await,
         Some(Command::Trace(command)) => commands::trace::handle_trace(command, output).await,
         Some(Command::Log(command)) => commands::trace::handle_log(command, output).await,
+        Some(Command::Peer(command)) => commands::peer::handle_peer(command, output).await,
         Some(Command::Grant(command)) => commands::grant::handle_grant(command, output).await,
         Some(Command::World(command)) => commands::world::handle_world(command, output).await,
         Some(Command::Memory(command)) => commands::memory::handle_memory(command, output).await,
@@ -194,6 +199,7 @@ mod tests {
                 "dashboard",
                 "trace",
                 "log",
+                "peer",
                 "grant",
                 "world",
                 "memory",

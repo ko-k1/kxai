@@ -424,6 +424,19 @@ impl EventSubscription for DaemonEventSubscription {
 }
 
 #[async_trait]
+impl super::PeerGateway for DaemonGateway {
+    async fn peer_delegate(
+        &mut self,
+        params: koteli_protocol::PeerDelegateParams,
+    ) -> CliResult<koteli_protocol::PeerTaskResult> {
+        self.client
+            .peer_delegate(params)
+            .await
+            .map_err(map_request_error)
+    }
+}
+
+#[async_trait]
 impl super::GrantGateway for DaemonGateway {
     async fn verify_grant(&mut self, token: &str) -> CliResult<koteli_protocol::GrantVerifyResult> {
         self.client

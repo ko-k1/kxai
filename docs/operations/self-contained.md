@@ -118,8 +118,9 @@ to the stored remote that `--daemon <name>` names
   ([configuration](../architecture/configuration.md#kotelitoml)); all are
   readable by the user only. `~/.koteli/kotelid.log` is the log of a daemon
   started with `--daemonize`.
-- `~/.koteli/node.json` and `~/.koteli/node.key` are the daemon's node identity
-  and signing key (0600), created at first start
+- `~/.koteli/node.json`, `~/.koteli/node.key`, and `~/.koteli/node.ed25519`
+  are the daemon's node identity and its MAC and signing keys (0600), created
+  at first start; `~/.koteli/peers.json` (0600) holds paired peers
   ([node identity](../mcp/architecture.md#what-exists-today)).
 - `~/.koteli/remotes.json` holds the remote daemons a client connects to with
   `--daemon`, with their client tokens, readable by the user only.

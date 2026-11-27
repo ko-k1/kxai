@@ -39,7 +39,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | A design answers pairing, what a peer may ask, cross-node signatures, the log store, log-driven context, and durable inputs, with dependency, persisted, config, and wire changes listed; the user decides; docs checks pass. | T-269 | done |
-| S2 | One daemon delegates a task to a paired peer and shows its outcome; an unpaired or forged request is refused, seen live. | to create | pending |
+| S2 | One daemon delegates a task to a paired peer and shows its outcome; an unpaired or forged request is refused, seen live. | T-270 | done |
 | S3 | A peer reads the other's events from a cursor; a worker's context carries recent events about its files, seen live. | to create | pending |
 | S4 | A resent request runs once across a reconnect and a restart; a steering message survives a restart, seen live. | to create | pending |
 

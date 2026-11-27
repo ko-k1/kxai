@@ -10,6 +10,7 @@ pub mod grant;
 pub(crate) mod ids;
 pub mod init;
 pub mod memory;
+pub mod peer;
 pub mod remote;
 pub mod start;
 pub mod status;

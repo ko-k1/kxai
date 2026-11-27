@@ -16,6 +16,13 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **Peer daemons: one koteli asks another to run a coding task (I-059 S2)**: `koteli-cli pair
+  --name a --peer` on daemon B prints the line to run on daemon A, `koteli-cli peer add`, and `koteli-cli
+  peer run b --target <path> -- <description>` on A has B run the task through its own pipeline (plan,
+  checks, review, approvals) and prints B's report. Each request is signed with the asking node's new
+  Ed25519 key (`~/.koteli/node.ed25519`, via `ed25519-dalek`), bound to its token on first use, and
+  refused when it comes on a non-peer token, is addressed to another node, is signed by another key or
+  wrongly, is stale, or is replayed.
 - **`koteli-cli task waits` says why the queue is stuck (I-057 S4)**: it lists who each queued
   task waits on and why (`write`, `domain`, `dependency`; new `task.waits` RPC), and the scheduler
   breaks any wait cycle by failing its youngest task with the cycle named (a guard: none can form

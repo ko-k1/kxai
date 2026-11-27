@@ -555,6 +555,33 @@ impl CodingTaskPipeline {
         }))
     }
 
+    /// Run `args` (as `run_coding_task` takes them) for a paired peer, whose
+    /// requests belong to `session` (`peer:<node>`), as if this daemon's own
+    /// chat agent delegated it: the same plan, checks, review, and
+    /// approvals (I-059 S2). The delegation report, or why it failed.
+    ///
+    /// WHY a delegation and not a submitted task: only agents create tasks
+    /// (ADR-0012), and a peer is the asking node's agent.
+    pub(crate) async fn run_for_peer(
+        &self,
+        overlay: Arc<WorkspaceRepository>,
+        session: String,
+        args: &Value,
+    ) -> Result<String, String> {
+        let tool = RunCodingTask {
+            pipeline: self.clone(),
+            root: self.repository_root.clone(),
+            prefix: String::new(),
+            profile: None,
+            overlay,
+            delegated: DelegatedWork::default(),
+            progress: ProgressSink::default(),
+            session,
+            started: AtomicUsize::new(0),
+        };
+        tool.delegate_with(args, &ProgressSink::default()).await
+    }
+
     /// Wait for `task_id` to end, cancelling it if the deadline passes first.
     ///
     /// The task's state deltas stream into the turn while it waits (see

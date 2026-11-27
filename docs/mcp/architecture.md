@@ -277,7 +277,7 @@ New files: `crates/shared/src/{conversation,node,log_entry}.rs` (M1/M4/M5);
 
 ## Peers, log store, and durable inputs (design, I-059)
 
-**Accepted by the user 2026-11-27 (I-059 S1), with every decision below (`ed25519-dalek` added when S2 builds it); not built yet.**
+**Accepted by the user 2026-11-27 (I-059 S1), with every decision below; pairing, signatures, and `peer.run_task` built (S2, [what exists today](#what-exists-today)); the log store, log-driven context, and durable inputs not yet.**
 
 ### Evidence
 
@@ -364,8 +364,30 @@ a damaged or half identity stops the daemon at start, and deleting both
 gives it a new one, voiding its earlier grants. The capability grants it
 compiles for each worker are signed with that key (`SignedGrant`, keyed
 BLAKE3: one node signs and checks its own;
-[security model](../core/security-model.md#signed-grants)). There is no
-second node, no rank-based routing, and no MCP transport.
+[security model](../core/security-model.md#signed-grants)).
+
+Peers (I-059 S2): each node also keeps an Ed25519 key
+(`~/.koteli/node.ed25519`, 0600; created at start, also for an identity from
+before it) and publishes its public half in `node.json` and
+`daemon.status`. On node B, `koteli-cli pair --name a --peer` issues an
+I-047 client token labelled `peer-a` and prints the `koteli-cli peer add`
+line (token, B's node id and public key) to run on A, which keeps it in
+A's `~/.koteli/peers.json` (format 1, 0600; `peer list` never shows tokens).
+`koteli-cli peer run b --target <path>… [--criterion <c>…] -- <description>`
+asks A's daemon (`peer.delegate`), which signs a `PeerRequest` (from, from
+key, to, nonce, issued at, body) with its Ed25519 key and calls
+`peer.run_task` on B over B's TCP port with the token. B's TCP handler
+refuses it (`PermissionDenied`, the reason named and logged) when the token
+is not a `peer-` one, it is addressed to another node, a key other than the
+one bound to the token signed it (the first key to use a token is bound to
+it, kept in B's `peers.json` `inbound`), the signature does not match, it
+is more than 5 minutes old or 1 minute ahead, or its nonce was seen in the
+last 10 minutes. Otherwise B runs the body through its coding-task pipeline
+as a delegation of session `peer:<A's node>` (the same plan, checks,
+review, and approvals) and answers its delegation report when the task
+ends; A checks the answer came from the node it paired with and prints it.
+Peers connect over loopback TCP; the TLS listener is not used for peers
+yet. No rank-based routing, no MCP transport.
 
 ## Related documents
 

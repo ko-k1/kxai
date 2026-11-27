@@ -311,6 +311,38 @@ async fn serve_request(
             authenticator.clients(),
             authenticator.remote_listener(),
         ),
+        // WHY here: whether the caller is a peer is its client token's label,
+        // which only this handler knows (I-059 S2).
+        Ok(RpcMethod::PeerRunTask) => {
+            let label = match credential {
+                Credential::Client(identity) => Some(identity.label.as_str()),
+                Credential::Daemon => None,
+            };
+            match serde_json::from_value::<koteli_protocol::PeerRunTaskParams>(
+                request.params.clone(),
+            ) {
+                Ok(params) => match state.peer_run_task(label, params.request).await {
+                    Ok(result) => match serde_json::to_value(result) {
+                        Ok(value) => ResponseEnvelope::ok(request.id, value),
+                        Err(error) => ResponseEnvelope::coded_err(
+                            request.id,
+                            ProtocolErrorCode::Internal,
+                            error.to_string(),
+                        ),
+                    },
+                    Err(error) => ResponseEnvelope::coded_err(
+                        request.id,
+                        error.protocol_code(),
+                        error.message(),
+                    ),
+                },
+                Err(error) => ResponseEnvelope::coded_err(
+                    request.id,
+                    ProtocolErrorCode::InvalidRequest,
+                    format!("invalid `peer.run_task` parameters: {error}"),
+                ),
+            }
+        }
         Ok(_) => dispatch::dispatch(request, state, client).await,
         Err(_) => method_not_found_response(request),
     };

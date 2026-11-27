@@ -682,6 +682,10 @@ pub async fn bootstrap_daemon_runtime(
             .with_resumes(behaviors.resumes())
             .with_tester(config.tester)
     });
+    // WHY a clone taken here: the chat service takes the pipeline, and a
+    // peer's request runs through the same one (I-059 S2).
+    let coding_tasks_for_peers = coding_tasks.clone();
+    let peer_base = workspaces.base();
     let chat = ChatService::new(
         behaviors.clone(),
         AgentWorkspaceSettings {
@@ -756,6 +760,15 @@ pub async fn bootstrap_daemon_runtime(
     };
     let application = match world {
         Some(world) => application.with_world(world),
+        None => application,
+    };
+    let application = match &config.execution_home {
+        Some(home) => application.with_peers(crate::peers::PeerService::new(
+            node.clone(),
+            home.clone(),
+            coding_tasks_for_peers,
+            peer_base,
+        )),
         None => application,
     };
     let application = application.with_node(node);

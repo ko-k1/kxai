@@ -6,6 +6,7 @@ pub mod memory_store;
 pub mod model;
 pub mod node_identity;
 pub mod otlp;
+pub mod peers;
 pub mod process;
 pub mod project_path;
 pub mod repository;

@@ -684,6 +684,7 @@ impl ApiError {
             DaemonApplicationError::InvalidInput(_) => StatusCode::BAD_REQUEST,
             DaemonApplicationError::NotFound(_) => StatusCode::NOT_FOUND,
             DaemonApplicationError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            DaemonApplicationError::PermissionDenied(_) => StatusCode::FORBIDDEN,
         };
         Self::new(status, error.protocol_code(), error.message().to_owned())
     }

@@ -29,6 +29,7 @@ tempfile = "3"
 which = "7"
 uuid.workspace = true
 getrandom.workspace = true
+ed25519-dalek.workspace = true
 base64 = "0.22"
 portable-pty = "0.9"
 

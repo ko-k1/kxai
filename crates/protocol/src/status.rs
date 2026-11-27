@@ -155,6 +155,9 @@ pub struct DaemonStatusResult {
     pub node_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_rank: Option<u32>,
+    /// The public key peers verify this node's requests with (I-059 S2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_public_key: Option<String>,
     pub running_tasks: usize,
     pub queued_tasks: usize,
     pub total_events: usize,

@@ -24,6 +24,10 @@ pub enum RpcMethod {
     TaskWaits,
     /// Check a signed capability grant (I-058 S2).
     GrantVerify,
+    /// Run a coding task a paired peer signed for (I-059 S2).
+    PeerRunTask,
+    /// Ask a paired peer to run a coding task (I-059 S2).
+    PeerDelegate,
     /// Read the Semantic World's version and latest steps (I-055).
     WorldStatus,
     /// Read one file's entities and their versions (I-055).
@@ -113,6 +117,8 @@ impl RpcMethod {
             Self::ListMemory => "memory.list",
             Self::TaskWaits => "task.waits",
             Self::GrantVerify => "grant.verify",
+            Self::PeerRunTask => "peer.run_task",
+            Self::PeerDelegate => "peer.delegate",
             Self::WorldStatus => "world.status",
             Self::WorldEntity => "world.entity",
             Self::ListAgents => "list_agents",
@@ -194,6 +200,8 @@ impl FromStr for RpcMethod {
             "memory.list" => Ok(Self::ListMemory),
             "task.waits" => Ok(Self::TaskWaits),
             "grant.verify" => Ok(Self::GrantVerify),
+            "peer.run_task" => Ok(Self::PeerRunTask),
+            "peer.delegate" => Ok(Self::PeerDelegate),
             "world.status" => Ok(Self::WorldStatus),
             "world.entity" => Ok(Self::WorldEntity),
             "list_agents" => Ok(Self::ListAgents),
@@ -251,6 +259,8 @@ mod tests {
             RpcMethod::ListMemory,
             RpcMethod::TaskWaits,
             RpcMethod::GrantVerify,
+            RpcMethod::PeerRunTask,
+            RpcMethod::PeerDelegate,
             RpcMethod::WorldStatus,
             RpcMethod::WorldEntity,
             RpcMethod::ListAgents,
