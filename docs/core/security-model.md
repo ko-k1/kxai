@@ -1223,6 +1223,78 @@ Observable acceptance per build slice:
    "Remote daemon clients", that extends ADR-0009 without superseding it.
    Accepted: [ADR-0016](../adr/0016-remote-daemon-clients.md).
 
+## Node identity, signed grants, and Firecracker (design, I-058)
+
+**Accepted by the user 2026-11-27 (I-058 S1), with every decision below; not built yet.**
+
+### Evidence
+
+- **Grants are compiled, not carried.** `Authority::compile` gives each
+  agent typed grants (`read:`, `write:`, `execute`, `network`,
+  `spawn:implementer`, I-019) and `CapabilityEnforcer` checks them inside the
+  daemon; nothing a worker's sub-processes (its shell commands, the
+  validation pipeline) hold says what they may do or who allowed it.
+- **One daemon, one trust domain.** Today the daemon that compiles a grant is
+  the only one that checks it; a peer daemon (I-059) will need to check
+  another's.
+- **A keyed hash is already here.** `blake3` (a workspace dependency) has a
+  keyed mode, a MAC; public-key signatures (ed25519) would be a new
+  dependency.
+- **OCI is the sandbox.** `[validation] sandbox = "oci"` runs checks in a
+  container (I-049); there is no microVM path. This host has no `/dev/kvm`
+  and no `firecracker`.
+
+### Recommended shape
+
+1. **Node identity.** At first start the daemon writes
+   `~/.koteli/node.json` (`{format: 1, node_id, rank, created_at}`; `rank`
+   from `[node] rank`, default 0, the root of a future hierarchy) and
+   `~/.koteli/node.key` (32 random bytes, mode 0600, never logged or sent).
+   Deleting both rotates the identity; grants issued before are then
+   refused. `koteli-cli status` shows the node id and rank.
+2. **Signed grants.** A `SignedGrant { format: 1, node, agent, task, grants,
+   issued_at, expires_at, mac }` is issued with each worker's authority,
+   expiring with the task's deadline or after 24 hours; `mac` is the keyed
+   BLAKE3 of the canonical JSON of the rest, under the node key.
+3. **Where checked.** The worker's `CapabilityEnforcer` holds the signed
+   grant and verifies it (node, MAC, expiry, agent, task) before each
+   write it allows; a worker's shell commands and validation runs get it as
+   `KOTELI_GRANT` (base64 JSON), and `grant.verify` / `koteli-cli grant check
+   [token]` answers whether a token is valid and what it grants, naming why
+   one is not (`mac does not match`, `issued for task-…`, `expired at …`,
+   `issued by node-…`).
+4. **Firecracker.** `[validation] sandbox = "firecracker"` with
+   `[firecracker] kernel` and `rootfs` (an image that holds the toolchain):
+   the daemon checks for the `firecracker` binary and `/dev/kvm` at start
+   and refuses the setting with the missing one named; when present, each
+   check boots a microVM with the kernel, the rootfs, and a second drive
+   holding the change's files, runs the check from the guest's init, and
+   reads its exit status and output from the serial log.
+
+### Changes for the user to decide
+
+- Persisted: `node.json`, `node.key` (secret, 0600).
+- Dependency: none (keyed BLAKE3); ed25519 when peers must verify another
+  node's grants (I-059).
+- Config: `[node] rank`, `[validation] sandbox = "firecracker"`,
+  `[firecracker] kernel`, `rootfs`.
+- Wire: `grant.verify`, `koteli-cli grant check`; node id and rank in
+  `daemon.status`.
+- Environment: `KOTELI_GRANT` in workers' sub-processes (a credential: it is
+  scrubbed from logs and from check output like other secrets).
+
+### Unknowns
+
+- A microVM run cannot be seen on this host (no KVM); S3's live check is the
+  refusal, with a scripted `firecracker` stand-in for the runner.
+
+### Decisions (accepted 2026-11-27)
+
+1. Node identity in `node.json` and `node.key`, `[node] rank`.
+2. Signed grants with keyed BLAKE3, checked by the enforcer and carried to
+   sub-processes as `KOTELI_GRANT`, with `koteli-cli grant check`.
+3. The Firecracker runner as above, its live check the refusal here.
+
 ## Related documents
 
 - [ADR-0016: Remote Daemon Clients](../adr/0016-remote-daemon-clients.md)
