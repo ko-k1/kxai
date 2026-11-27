@@ -53,6 +53,8 @@ pub struct DaemonApplication {
     memory: Option<Arc<dyn koteli_core::memory::MemoryStore>>,
     /// The Semantic World (I-055); `None` when state is not kept.
     world: Option<crate::world::WorldService>,
+    /// This daemon's node identity (I-058 S2).
+    node: Option<koteli_infrastructure::node_identity::NodeIdentity>,
 }
 
 impl DaemonApplication {
@@ -88,6 +90,7 @@ impl DaemonApplication {
             trace_export: None,
             memory: None,
             world: None,
+            node: None,
         }
     }
 
@@ -95,6 +98,26 @@ impl DaemonApplication {
     pub(crate) fn with_memory(mut self, memory: Arc<dyn koteli_core::memory::MemoryStore>) -> Self {
         self.memory = Some(memory);
         self
+    }
+
+    /// Report `node` in status and check grant tokens against it.
+    pub(crate) fn with_node(
+        mut self,
+        node: koteli_infrastructure::node_identity::NodeIdentity,
+    ) -> Self {
+        self.node = Some(node);
+        self
+    }
+
+    /// Whether `token` is a grant this node issued and still honors.
+    pub fn verify_grant(
+        &self,
+        token: &str,
+    ) -> Result<koteli_protocol::GrantVerifyResult, DaemonApplicationError> {
+        let node = self.node.as_ref().ok_or_else(|| {
+            DaemonApplicationError::NotFound("this daemon has no node identity".into())
+        })?;
+        Ok(crate::grants::verify_token(token, node))
     }
 
     /// Read the world kept by `world`.
@@ -243,6 +266,8 @@ impl DaemonApplication {
         let total_tasks = runtime.tasks().len();
         let total_events = self.events.next_cursor().await;
         Ok(DaemonStatusResult {
+            node_id: self.node.as_ref().map(|node| node.node_id.clone()),
+            node_rank: self.node.as_ref().map(|node| node.rank),
             total_tasks,
             running_tasks: runtime.running_count(),
             queued_tasks: runtime.queued_count(),

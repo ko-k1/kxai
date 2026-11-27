@@ -7,6 +7,7 @@ pub mod chat_undo;
 mod code_graph;
 pub mod compaction;
 pub mod daemon;
+pub mod grants;
 pub mod locks;
 pub mod memory;
 pub mod project_context;

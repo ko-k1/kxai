@@ -25,6 +25,15 @@ pub struct CapabilityEnforcer {
     authorized_proposals: Mutex<HashSet<ProposalId>>,
     /// Where denials are recorded for the audit trail; none records nothing.
     recorder: Option<DecisionRecorder>,
+    /// The agent's signed grant, verified before each change (I-058 S2).
+    signed: Option<SignedCheck>,
+}
+
+/// A signed grant and what it is checked against.
+struct SignedCheck {
+    grant: koteli_core::authority::SignedGrant,
+    node: crate::node_identity::NodeIdentity,
+    task: koteli_shared::id::TaskId,
 }
 
 impl CapabilityEnforcer {
@@ -39,7 +48,20 @@ impl CapabilityEnforcer {
             capabilities,
             authorized_proposals: Mutex::new(HashSet::new()),
             recorder: None,
+            signed: None,
         }
+    }
+
+    /// Verify `grant`, issued by `node` for `task`, before each change this
+    /// enforcer allows.
+    pub fn with_signed_grant(
+        mut self,
+        grant: koteli_core::authority::SignedGrant,
+        node: crate::node_identity::NodeIdentity,
+        task: koteli_shared::id::TaskId,
+    ) -> Self {
+        self.signed = Some(SignedCheck { grant, node, task });
+        self
     }
 
     /// Record each denial through `recorder`.
@@ -71,9 +93,28 @@ impl CapabilityEnforcer {
     }
 
     async fn check_capability(&self, path: &Path, action: Action) -> Result<(), RepoError> {
-        if self.is_allowed(path, action) {
+        // WHY before the grants themselves: a grant edited, expired, or meant
+        // for another task allows nothing, whatever it names.
+        let refusal = match (&self.signed, action) {
+            (Some(signed), Action::Write | Action::Delete | Action::Execute) => signed
+                .grant
+                .verify_for(
+                    &signed.node.node_id,
+                    signed.node.key(),
+                    chrono::Utc::now(),
+                    self.agent_id,
+                    signed.task,
+                )
+                .err(),
+            _ => None,
+        };
+        if refusal.is_none() && self.is_allowed(path, action) {
             return Ok(());
         }
+        let reason = match &refusal {
+            Some(refusal) => format!("signed grant refused: {refusal}"),
+            None => "outside the agent's capability grants".to_owned(),
+        };
         let path_str = path.to_string_lossy();
         let recorded = match action {
             Action::Read => DecisionAction::Read,
@@ -81,8 +122,7 @@ impl CapabilityEnforcer {
             Action::Delete => DecisionAction::Delete,
             Action::Execute => DecisionAction::Run,
         };
-        self.record_denial(&path_str, recorded, "outside the agent's capability grants")
-            .await;
+        self.record_denial(&path_str, recorded, &reason).await;
         let denied = Capability {
             resource: koteli_shared::capability::ResourcePattern("*".into()),
             actions: vec![action],
@@ -91,6 +131,7 @@ impl CapabilityEnforcer {
             agent = %self.agent_id,
             path = %path_str,
             action = ?action,
+            %reason,
             "capability denied"
         );
         Err(RepoError::WriteDenied {
@@ -211,6 +252,63 @@ mod tests {
 
     use super::*;
     use crate::repository::InMemoryRepository;
+
+    fn signed_enforcer(
+        inner: Arc<InMemoryRepository>,
+        tamper: impl FnOnce(&mut koteli_core::authority::SignedGrant),
+        task_for_check: Option<TaskId>,
+    ) -> CapabilityEnforcer {
+        use koteli_core::authority::{Authority, Grant, Role, SignedGrant};
+        let agent = AgentId::new();
+        let task = TaskId::new();
+        let node = crate::node_identity::NodeIdentity::ephemeral(0).unwrap();
+        let authority = Authority {
+            agent,
+            task,
+            role: Role::Implementer,
+            grants: vec![Grant::Write(ResourcePattern("src/**".into()))],
+            expires_at: None,
+        };
+        let mut grant =
+            SignedGrant::issue(&authority, &node.node_id, node.key(), chrono::Utc::now());
+        tamper(&mut grant);
+        CapabilityEnforcer::new(
+            inner,
+            agent,
+            vec![Capability {
+                resource: ResourcePattern("src/**".into()),
+                actions: vec![Action::Read, Action::Write],
+            }],
+        )
+        .with_signed_grant(grant, node, task_for_check.unwrap_or(task))
+    }
+
+    #[tokio::test]
+    async fn a_write_needs_a_valid_signed_grant_for_its_task() {
+        let path = PathBuf::from("src/lib.rs");
+        let valid = signed_enforcer(Arc::new(InMemoryRepository::new()), |_| {}, None);
+        assert!(valid.write_file(&path, b"ok").await.is_ok());
+
+        let widened = signed_enforcer(
+            Arc::new(InMemoryRepository::new()),
+            |grant| grant.grants.push("write:**".into()),
+            None,
+        );
+        assert!(matches!(
+            widened.write_file(&path, b"x").await,
+            Err(RepoError::WriteDenied { .. })
+        ));
+
+        let elsewhere = signed_enforcer(
+            Arc::new(InMemoryRepository::new()),
+            |_| {},
+            Some(TaskId::new()),
+        );
+        assert!(
+            elsewhere.write_file(&path, b"x").await.is_err(),
+            "issued for another task"
+        );
+    }
 
     #[tokio::test]
     async fn allows_read_with_matching_capability() {

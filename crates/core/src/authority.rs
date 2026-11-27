@@ -283,10 +283,242 @@ fn resource_pattern(id: &str) -> ResourcePattern {
     }
 }
 
+/// The token of the grant issued for each task's worker (I-058 S2), handed
+/// to the task's sub-processes as `KOTELI_GRANT`.
+pub trait GrantTokens: Send + Sync {
+    /// The token of `task`'s latest grant, if one was issued.
+    fn token_for(&self, task: TaskId) -> Option<String>;
+}
+
+/// The version of [`SignedGrant`] this build issues and reads.
+pub const GRANT_FORMAT: u32 = 1;
+
+/// How long a grant lasts when its task has no deadline.
+pub const GRANT_LIFETIME_HOURS: i64 = 24;
+
+/// An agent's grants, signed by the node that compiled them (I-058 S2).
+///
+/// WHY signed: a grant leaves the daemon with a worker's sub-processes
+/// (`KOTELI_GRANT`); the MAC lets the node tell its own unchanged grant from
+/// one edited, copied to another task, or kept past its expiry.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignedGrant {
+    pub format: u32,
+    pub node: String,
+    pub agent: String,
+    pub task: String,
+    /// Each grant by its name (`read:src/**`, `write:src/a.rs`, `execute`).
+    pub grants: Vec<String>,
+    pub issued_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    /// The keyed BLAKE3 of the rest, as hex.
+    pub mac: String,
+}
+
+/// Why a [`SignedGrant`] is not honored.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum GrantRefusal {
+    #[error("mac does not match")]
+    BadMac,
+    #[error("issued by {0}")]
+    OtherNode(String),
+    #[error("expired at {0}")]
+    Expired(DateTime<Utc>),
+    #[error("issued for {0}")]
+    OtherTask(String),
+    #[error("issued for agent {0}")]
+    OtherAgent(String),
+    #[error("format {0} is not one this build reads")]
+    Format(u32),
+}
+
+impl SignedGrant {
+    /// `authority`'s grants signed by `node` with `key` at `now`, lasting
+    /// until its deadline or [`GRANT_LIFETIME_HOURS`].
+    pub fn issue(authority: &Authority, node: &str, key: &[u8; 32], now: DateTime<Utc>) -> Self {
+        let mut grant = Self {
+            format: GRANT_FORMAT,
+            node: node.to_owned(),
+            agent: authority.agent.to_string(),
+            task: authority.task.to_string(),
+            grants: authority.grants.iter().map(ToString::to_string).collect(),
+            issued_at: now,
+            expires_at: authority
+                .expires_at
+                .unwrap_or(now + chrono::Duration::hours(GRANT_LIFETIME_HOURS)),
+            mac: String::new(),
+        };
+        grant.mac = grant.compute_mac(key);
+        grant
+    }
+
+    /// The MAC over every field but `mac`, in a fixed order.
+    fn compute_mac(&self, key: &[u8; 32]) -> String {
+        let signed = serde_json::json!([
+            self.format,
+            self.node,
+            self.agent,
+            self.task,
+            self.grants,
+            self.issued_at.to_rfc3339(),
+            self.expires_at.to_rfc3339(),
+        ]);
+        blake3::keyed_hash(key, signed.to_string().as_bytes())
+            .to_hex()
+            .to_string()
+    }
+
+    /// Whether `node` (holding `key`) issued this grant unchanged and it
+    /// has not expired at `now`.
+    pub fn verify(
+        &self,
+        node: &str,
+        key: &[u8; 32],
+        now: DateTime<Utc>,
+    ) -> Result<(), GrantRefusal> {
+        if self.format != GRANT_FORMAT {
+            return Err(GrantRefusal::Format(self.format));
+        }
+        if self.node != node {
+            return Err(GrantRefusal::OtherNode(self.node.clone()));
+        }
+        // WHY compared in constant time: a timing difference must not tell
+        // a forger how much of a MAC was right.
+        let expected = self.compute_mac(key);
+        let matches = expected.len() == self.mac.len()
+            && expected
+                .bytes()
+                .zip(self.mac.bytes())
+                .fold(0u8, |diff, (a, b)| diff | (a ^ b))
+                == 0;
+        if !matches {
+            return Err(GrantRefusal::BadMac);
+        }
+        if now > self.expires_at {
+            return Err(GrantRefusal::Expired(self.expires_at));
+        }
+        Ok(())
+    }
+
+    /// [`Self::verify`], and that it was issued to `agent` for `task`.
+    pub fn verify_for(
+        &self,
+        node: &str,
+        key: &[u8; 32],
+        now: DateTime<Utc>,
+        agent: AgentId,
+        task: TaskId,
+    ) -> Result<(), GrantRefusal> {
+        self.verify(node, key, now)?;
+        if self.task != task.to_string() {
+            return Err(GrantRefusal::OtherTask(self.task.clone()));
+        }
+        if self.agent != agent.to_string() {
+            return Err(GrantRefusal::OtherAgent(self.agent.clone()));
+        }
+        Ok(())
+    }
+
+    /// This grant as `KOTELI_GRANT` carries it: hex of its JSON.
+    ///
+    /// WHY hex: it needs no encoding crate here and survives any shell.
+    pub fn token(&self) -> String {
+        // INVARIANT: a struct of strings and timestamps always serializes.
+        let json = serde_json::to_vec(self).unwrap_or_default();
+        json.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    /// A grant from `token`, or why it is not one.
+    pub fn from_token(token: &str) -> Result<Self, String> {
+        let token = token.trim();
+        if !token.len().is_multiple_of(2) || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err("not a grant token: not hex".into());
+        }
+        let bytes: Vec<u8> = (0..token.len())
+            .step_by(2)
+            .filter_map(|at| u8::from_str_radix(&token[at..at + 2], 16).ok())
+            .collect();
+        serde_json::from_slice(&bytes).map_err(|error| format!("not a grant: {error}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::Duration;
     use koteli_shared::task::ToolPermissions;
+
+    mod signed {
+        use super::super::*;
+
+        fn authority() -> Authority {
+            Authority {
+                agent: AgentId::new(),
+                task: TaskId::new(),
+                role: Role::Implementer,
+                grants: vec![
+                    Grant::Write(ResourcePattern("src/a.rs".into())),
+                    Grant::Execute,
+                ],
+                expires_at: None,
+            }
+        }
+
+        const KEY: [u8; 32] = [7; 32];
+
+        #[test]
+        fn a_grant_verifies_unchanged_and_round_trips_as_a_token() {
+            let now = Utc::now();
+            let authority = authority();
+            let grant = SignedGrant::issue(&authority, "node-1", &KEY, now);
+            assert_eq!(grant.grants, ["write:src/a.rs", "execute"]);
+            assert_eq!(
+                grant.expires_at,
+                now + chrono::Duration::hours(GRANT_LIFETIME_HOURS)
+            );
+            assert_eq!(
+                grant.verify_for("node-1", &KEY, now, authority.agent, authority.task),
+                Ok(())
+            );
+            let back = SignedGrant::from_token(&grant.token()).unwrap();
+            assert_eq!(back, grant);
+            assert!(SignedGrant::from_token("zz").is_err());
+        }
+
+        #[test]
+        fn a_changed_foreign_expired_or_misplaced_grant_is_refused_with_why() {
+            let now = Utc::now();
+            let authority = authority();
+            let grant = SignedGrant::issue(&authority, "node-1", &KEY, now);
+
+            let mut widened = grant.clone();
+            widened.grants.push("write:src/**".into());
+            assert_eq!(
+                widened.verify("node-1", &KEY, now),
+                Err(GrantRefusal::BadMac)
+            );
+            assert_eq!(
+                grant.verify("node-1", &[8; 32], now),
+                Err(GrantRefusal::BadMac),
+                "another key"
+            );
+            assert_eq!(
+                grant.verify("node-2", &KEY, now),
+                Err(GrantRefusal::OtherNode("node-1".into()))
+            );
+            let later = now + chrono::Duration::hours(GRANT_LIFETIME_HOURS + 1);
+            assert_eq!(
+                grant.verify("node-1", &KEY, later),
+                Err(GrantRefusal::Expired(grant.expires_at))
+            );
+            let other = TaskId::new();
+            assert_eq!(
+                grant.verify_for("node-1", &KEY, now, authority.agent, other),
+                Err(GrantRefusal::OtherTask(authority.task.to_string()))
+            );
+            assert_eq!(GrantRefusal::BadMac.to_string(), "mac does not match");
+        }
+    }
 
     use super::*;
     use crate::execution_plan::compile;

@@ -149,6 +149,8 @@ pub enum DaemonRuntimeShutdownError {
 pub enum DaemonBootstrapError {
     #[error("failed to initialize repository: {0}")]
     Repository(#[from] RepoError),
+    #[error("this daemon's node identity cannot be used: {0}")]
+    Node(String),
     #[error("failed to load agent access policy: {0}")]
     AgentIgnore(String),
     #[error("failed to activate agent shell sandbox: {0}")]
@@ -362,6 +364,15 @@ pub async fn bootstrap_daemon_runtime(
     let pins = PinRegistry::new();
     let repository: Arc<dyn Repository> =
         Arc::new(PinningRepository::new(repository, pins.clone()));
+    // WHY at start: a damaged identity must stop the daemon before it signs
+    // anything, not void its grants one by one (I-058 S2).
+    let node = match &config.execution_home {
+        Some(home) => koteli_infrastructure::node_identity::load_or_create(home, config.node_rank),
+        None => koteli_infrastructure::node_identity::NodeIdentity::ephemeral(config.node_rank),
+    }
+    .map_err(|error| DaemonBootstrapError::Node(error.to_string()))?;
+    info!(node = %node.node_id, rank = node.rank, "node identity");
+    let grants = crate::grants::GrantRegistry::default();
     let mut change_check: Option<Arc<dyn ChangeCheck>> = None;
     let validation: Arc<dyn ValidationPipeline> = match config.repository_mode {
         super::RepositoryMode::Project => {
@@ -391,6 +402,7 @@ pub async fn bootstrap_daemon_runtime(
                 info!(slot = %slot.display(), "validation builds in a warm slot");
                 pipeline = pipeline.with_warm_slot(slot);
             }
+            pipeline = pipeline.with_grant_tokens(Arc::new(grants.clone()));
             if config.validation.sandbox == super::ValidationSandbox::Oci {
                 // WHY at start: a runtime, image, or toolchain that cannot
                 // build would otherwise fail every delegated task; the
@@ -529,6 +541,7 @@ pub async fn bootstrap_daemon_runtime(
             staging: staging.clone(),
             asker: Arc::new(approvals.clone()),
             memory: memory.clone(),
+            node: (node.clone(), grants.clone()),
         },
     );
     // WHY after the factory: the completion gate reads each task's score
@@ -719,6 +732,7 @@ pub async fn bootstrap_daemon_runtime(
         Some(world) => application.with_world(world),
         None => application,
     };
+    let application = application.with_node(node);
     // WHY only when configured: off, nothing reads the journal and nothing
     // connects anywhere (observability design, "Configuration and cost").
     // The endpoint was validated with the config, so only building the
@@ -822,6 +836,11 @@ struct WorkerServices {
     asker: Arc<dyn koteli_core::human_question::HumanAsker>,
     /// The project memory workers are told from (I-054 S3).
     memory: Option<Arc<dyn koteli_core::memory::MemoryStore>>,
+    /// This node and where workers' signed grants are kept (I-058 S2).
+    node: (
+        koteli_infrastructure::node_identity::NodeIdentity,
+        crate::grants::GrantRegistry,
+    ),
 }
 
 fn create_behavior_factory(
@@ -853,6 +872,7 @@ fn create_behavior_factory(
     if let Some(memory) = workers.memory {
         factory = factory.with_memory(memory);
     }
+    factory = factory.with_node(workers.node.0, workers.node.1);
     // WHY the task repository, not the project root: workers edit and
     // validate that directory, so its conventions are theirs; in memory
     // mode no directory holds their files.

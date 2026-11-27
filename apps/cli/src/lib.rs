@@ -66,6 +66,10 @@ pub enum Command {
     /// Show log for a task
     Log(commands::trace::LogCommand),
 
+    /// Check a signed capability grant (KOTELI_GRANT)
+    #[command(subcommand)]
+    Grant(commands::grant::GrantCommand),
+
     /// Read the Semantic World: its version and the entities of a file
     #[command(subcommand)]
     World(commands::world::WorldCommand),
@@ -115,6 +119,7 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         Some(Command::Dashboard) => commands::dashboard::handle_dashboard(output).await,
         Some(Command::Trace(command)) => commands::trace::handle_trace(command, output).await,
         Some(Command::Log(command)) => commands::trace::handle_log(command, output).await,
+        Some(Command::Grant(command)) => commands::grant::handle_grant(command, output).await,
         Some(Command::World(command)) => commands::world::handle_world(command, output).await,
         Some(Command::Memory(command)) => commands::memory::handle_memory(command, output).await,
         Some(Command::Audit(command)) => commands::audit::handle_audit(command, output).await,
@@ -189,6 +194,7 @@ mod tests {
                 "dashboard",
                 "trace",
                 "log",
+                "grant",
                 "world",
                 "memory",
                 "audit",

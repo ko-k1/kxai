@@ -273,7 +273,7 @@ Pages: [Security model](../docs/core/security-model.md)
 | Sandbox (container) | 🟢 Done | OCI isolation covers `bash` (`[agent_shell].mode = "oci"`) and, with `[validation] sandbox = "oci"`, validation's cargo checks and `check_change` (I-019 S2, S3). Seen working under rootful Docker (I-023 S1) and rootless Podman 6.2 (I-051 S5). Repository operations stay on the host by decision (no project code runs in them). |
 | Sandbox (Firecracker microVM) | ⚪ Design | Not implemented. |
 | Capability-based agent permissions | 🟢 Done | `CapabilityEnforcer` wraps worker overlays, denies empty grants by default, and checks proposal actions according to task file scopes. |
-| Signed capability grants | ⚪ Design | Not implemented. |
+| Signed capability grants | 🟡 Partial | I-058 S2: each worker's grants are signed by the node (keyed BLAKE3) and verified before each write; `KOTELI_GRANT` reaches host-run checks, redacted from output; `koteli-cli grant check`. Missing: public-key signatures for other nodes, grants in the OCI sandbox, revocation before expiry. |
 | Remote sessions (per-client tokens, remote listener) | 🟢 Done | A user's clients on another machine connect to their daemon ([ADR-0016](../docs/adr/0016-remote-daemon-clients.md)): `koteli-cli pair` issues a named, expiring client token kept as a hash, `koteli-cli clients` lists and revokes them and a revoked or expired token's connections close (I-047 S2); `koteli-cli remote add` stores a daemon and `--daemon` / `KOTELI_DAEMON` on `koteli-cli`, `koteli`, and `koteli-gui` connects to it, through a loopback forward (S3) or the opt-in `[remote]` TLS 1.3 listener with a pinned certificate fingerprint, client tokens only, at most `max_clients` distinct tokens (S4); clients name the token on another client's message and answer (S5). Seen live from a client in its own network namespace over TLS and `ssh -L`, answering a waiting prompt and refused after revocation (S6; [remote daemons](../docs/agents/interaction-model.md#remote-daemons)). Not built: the dashboard over the remote path and multi-user identities (non-goals). |
 | Audit trail (security events) | 🟡 Partial | Denials and human-mediated allows are journaled as `SecurityDecision` events and listed by `koteli-cli audit` ([audit trail](../docs/core/security-model.md#audit-trail)), including a daemon chat turn's shell or command tool refused by policy (`shell_policy`, I-008 S1), a command tool value it refuses (`command_value`, I-008 S2), and an agent-supplied path a file tool or `bash` workdir refuses (`project_path`, I-008 S3). Missing: retention longer than the journal's, a per-task cap on repeated denials, tamper evidence, and authenticated approver identity. A daemon chat turn's file-tool path refused through a link is recorded (I-014 S2), and so are the file-tool refusals in a `workspace.*` workspace a daemon client opens (I-020 S1). |
 
@@ -283,8 +283,8 @@ Pages: [MCP architecture](../docs/mcp/architecture.md)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| MCP Node hierarchy (NodeId/Rank) | ⚪ Design | Not implemented. |
-| Signed Capability/CapabilityGrant | ⚪ Design | Not implemented. |
+| MCP Node hierarchy (NodeId/Rank) | 🟡 Partial | I-058 S2: each daemon has a node id and `[node] rank` in `~/.koteli/node.json`, shown by `koteli-cli status`. Missing: a hierarchy of nodes, rank-based routing. |
+| Signed Capability/CapabilityGrant | 🟡 Partial | I-058 S2: `SignedGrant` (node, agent, task, grants, expiry, MAC), verified by its node; see Security Model. Missing: grants verified by another node. |
 | A2A peer connections | ⚪ Design | Not implemented. |
 | Log Store (distributed) | ⚪ Design | Not implemented. |
 | Log-driven context assembly | ⚪ Design | Not implemented. |

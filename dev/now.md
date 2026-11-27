@@ -38,7 +38,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | A design answers node identity, signed grants and where they are checked, and the Firecracker sandbox, with dependency, persisted, config, and wire changes listed; the user decides; docs checks pass. | T-266 | done |
-| S2 | A node signs each agent's grants; a valid grant acts, a tampered, foreign, or expired one is refused with the reason, seen live. | to create | pending |
+| S2 | A node signs each agent's grants; a valid grant acts, a tampered, foreign, or expired one is refused with the reason, seen live. | T-267 | done |
 | S3 | A delegated change's checks run in a Firecracker microVM where the host allows it, or are refused with the reason, seen live. | to create | pending |
 
 Next (alpha scope, 2026-11-26) after I-058: I-059, the distributed runtime: A2A peer connections, a log store, log-driven context assembly, and durable input messages, deduplication, async tool dispatch, and mailboxes.

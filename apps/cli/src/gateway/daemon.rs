@@ -424,6 +424,16 @@ impl EventSubscription for DaemonEventSubscription {
 }
 
 #[async_trait]
+impl super::GrantGateway for DaemonGateway {
+    async fn verify_grant(&mut self, token: &str) -> CliResult<koteli_protocol::GrantVerifyResult> {
+        self.client
+            .verify_grant(token)
+            .await
+            .map_err(map_request_error)
+    }
+}
+
+#[async_trait]
 impl super::WaitsGateway for DaemonGateway {
     async fn task_waits(&mut self) -> CliResult<koteli_protocol::TaskWaitsResult> {
         self.client.task_waits().await.map_err(map_request_error)

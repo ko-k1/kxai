@@ -47,6 +47,15 @@ pub(super) async fn dispatch(
         Ok(RpcMethod::RetryTask) => retry_task(request, state).await,
         Ok(RpcMethod::ApproveTask) => approve_task(request, state),
         Ok(RpcMethod::ListMemory) => list_memory(request, state).await,
+        Ok(RpcMethod::GrantVerify) => {
+            match parse_params_or_reply::<koteli_protocol::GrantVerifyParams>(request) {
+                Ok(params) => match state.verify_grant(&params.token) {
+                    Ok(result) => serialized_response(request.id, result),
+                    Err(error) => service_error_response(request.id, error),
+                },
+                Err(reply) => *reply,
+            }
+        }
         Ok(RpcMethod::TaskWaits) => match state.tasks().waits().await {
             Ok(result) => serialized_response(request.id, result),
             Err(error) => service_error_response(request.id, error),

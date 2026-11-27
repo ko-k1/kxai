@@ -29,6 +29,10 @@ pub(crate) fn prepare_code_repository(
     task: &Task,
     authority: &Authority,
     recorder: Option<DecisionRecorder>,
+    signed: Option<(
+        koteli_core::authority::SignedGrant,
+        koteli_infrastructure::node_identity::NodeIdentity,
+    )>,
 ) -> PreparedCodeRepository {
     let permissions = task.tool_permissions;
     let workspace = Arc::new(WorkspaceRepository::new(base));
@@ -40,6 +44,9 @@ pub(crate) fn prepare_code_repository(
     );
     if let Some(recorder) = &recorder {
         enforcer = enforcer.with_recorder(recorder.clone());
+    }
+    if let Some((grant, node)) = signed {
+        enforcer = enforcer.with_signed_grant(grant, node, task.id);
     }
     let mut repository: Arc<dyn Repository> = Arc::new(enforcer);
     let handoff = authority
@@ -133,6 +140,7 @@ mod tests {
             &task,
             &Authority::compile(&task, &plan, AgentId::new()),
             None,
+            None,
         );
 
         assert!(
@@ -161,6 +169,7 @@ mod tests {
             Arc::new(InMemoryRepository::new()),
             &task,
             &Authority::compile(&task, &plan, AgentId::new()),
+            None,
             None,
         );
         let ledger = prepared.handoff.expect("a directory worker may spawn");

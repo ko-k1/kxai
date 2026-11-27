@@ -28,6 +28,11 @@ None.
 
 ### I-058 Node identity, signed capability grants, and a Firecracker sandbox
 
+#### T-267: I-058 S2 — node identity and signed grants
+- **Status**: ✅ done | **Priority**: high | **Area**: core (authority), infrastructure (node identity, enforcer, validation), application (grants, factory, bootstrap, config, status), protocol, kotelid, client, cli
+- **Desc**: [plan](../.agents/plans/2026-11-27-i058-s2-signed-grants.md): `node.json`/`node.key`; `SignedGrant` (hex token: no encoding crate in core; `getrandom` added to infrastructure from the workspace); enforcer verification; `KOTELI_GRANT` to host-run checks with redaction; `grant.verify`, `koteli-cli grant check`, node in status.
+- **Acceptance passed** (2026-11-27): live with the stub: `status` showed `Node | node-… (rank 0)`; `node.key` 600; a project test captured `KOTELI_GRANT` during the task's checks; `grant check` → `Valid grant … grants read:**, write:src/lib.rs, network`; the same token with `write:**` added → `Not valid: mac does not match`, exit 5; `hello` → `not a grant token: not hex`; the token absent from `task status` and the daemon log; a restart kept the node and the grant still verified. Unit tests for identity, signing and each refusal, the enforcer, the env and redaction, the registry, the wire, and the CLI, each seen failing first.
+
 #### T-266: I-058 S1 — design node identity, signed grants, and the Firecracker sandbox
 - **Status**: ✅ done | **Priority**: high | **Area**: security model (design)
 - **Desc**: [design](../docs/core/security-model.md#node-identity-signed-grants-and-firecracker-design-i-058): `node.json` and `node.key`, `[node] rank`; `SignedGrant` with keyed BLAKE3 (no new dependency; ed25519 when peers verify, I-059); checked by the enforcer, carried as `KOTELI_GRANT`, `koteli-cli grant check` over `grant.verify`; `[validation] sandbox = "firecracker"` refused without the binary and KVM.
