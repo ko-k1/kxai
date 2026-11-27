@@ -61,6 +61,7 @@ pub struct CodeWorkerInput {
     model: CodeModelContext,
     code_map: Option<String>,
     project_memory: Option<String>,
+    recent_events: Option<String>,
     guidance: Option<ChatMessage>,
     meter: Option<Arc<TokenMeter>>,
     checkpoints: Option<Checkpointing>,
@@ -98,6 +99,7 @@ impl CodeWorkerInput {
             model,
             code_map: None,
             project_memory: None,
+            recent_events: None,
             guidance: None,
             meter: None,
             checkpoints: None,
@@ -181,6 +183,13 @@ impl CodeWorkerInput {
     /// date, never as instructions.
     pub fn with_project_memory(mut self, memory: String) -> Self {
         self.project_memory = Some(memory);
+        self
+    }
+
+    /// Adds what the event journal recently recorded about the task's
+    /// files (I-059 S3), after the project memory, as untrusted data.
+    pub fn with_recent_events(mut self, events: String) -> Self {
+        self.recent_events = Some(events);
         self
     }
 
@@ -320,6 +329,7 @@ impl WorkerContext {
                     input.repository.as_ref(),
                     input.code_map.as_deref(),
                     input.project_memory.as_deref(),
+                    input.recent_events.as_deref(),
                     input.guidance,
                 )
                 .await?;
@@ -414,6 +424,7 @@ async fn assemble_context(
     repo: &dyn Repository,
     code_map: Option<&str>,
     project_memory: Option<&str>,
+    recent_events: Option<&str>,
     guidance: Option<ChatMessage>,
 ) -> Result<AssembledContext, CodeWorkerBuildError> {
     let mut messages = vec![ChatMessage::user_instruction(
@@ -551,6 +562,19 @@ async fn assemble_context(
             content,
             "worker_project_memory",
         ));
+    }
+
+    if let Some(events) = recent_events.filter(|_| task.tool_permissions.read) {
+        // WHY omitted rather than failed, as the memory: a hint from the
+        // journal, which must never cost the task.
+        let content = if total_context_bytes.saturating_add(events.len()) > MAX_CONTEXT_TOTAL_BYTES
+        {
+            "recent events omitted: the task's files already fill the worker's context limit"
+                .to_owned()
+        } else {
+            events.to_owned()
+        };
+        messages.push(ChatMessage::untrusted_user(content, "worker_recent_events"));
     }
 
     Ok(AssembledContext { messages, guidance })

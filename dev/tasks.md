@@ -28,6 +28,11 @@ None.
 
 ### I-059 Peer daemons, a log store, and durable inputs
 
+#### T-271: I-059 S3 — reading a peer's work, and log-driven worker context
+- **Status**: ✅ done | **Priority**: high | **Area**: application (peer reads, recent events, factory), agents (worker context), protocol, kotelid, client, cli
+- **Desc**: [plan](../.agents/plans/2026-11-27-i059-s3-log-store.md): `peer.task`/`peer.events` (signed, the asker's tasks and their steps only) relayed by `peer.task_of`/`peer.events_of`; `peer task|events`; the `Recent events` worker block from the newest 2,000 journal records; a peer's error category kept on the asking side.
+- **Acceptance passed** (2026-11-27): live with two scratch daemons: after `peer run`, `peer task b <id>` → `Merged` (exit 0), `peer events b` → the task's 21 records and `next cursor`; B's own chat task → "no task … of this peer" (exit 2). A third task on `src/lib.rs` showed its worker a `Recent events` block naming the earlier tasks' writes and completions. Found live and fixed: the pipeline records no `ChangeProposed`, so writes are read from `write_file`/`edit_file` tool calls; one read of 500 records missed the task, so reads page until 200 match. Unit tests seen failing first: selection and bounds, the worker message order and read gate, asked tasks and their steps, error categories, CLI text.
+
 #### T-270: I-059 S2 — paired peers delegating a task
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (node keys, peers), application (peer service, pipeline entry, errors), protocol, kotelid, client, cli; new dependency `ed25519-dalek` (accepted)
 - **Desc**: [plan](../.agents/plans/2026-11-27-i059-s2-peers.md): `node.ed25519`; `PeerRequest` signing and checks; `peers.json` with trust-on-first-use binding; `peer.run_task` (TCP handler, token label) through `CodingTaskPipeline::run_for_peer`; `peer.delegate`; `pair --peer`, `peer add|list|run`; a `PermissionDenied` error category. Labels are `peer-<name>` (labels allow no `:`).

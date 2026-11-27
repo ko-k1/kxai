@@ -28,6 +28,14 @@ pub enum RpcMethod {
     PeerRunTask,
     /// Ask a paired peer to run a coding task (I-059 S2).
     PeerDelegate,
+    /// Read a task a peer asked for, by a signed request (I-059 S3).
+    PeerTask,
+    /// Read the journal about a peer's tasks, by a signed request (I-059 S3).
+    PeerEvents,
+    /// Read a task this node asked a paired peer for (I-059 S3).
+    PeerTaskOf,
+    /// Read the journal a paired peer keeps about this node's tasks (I-059 S3).
+    PeerEventsOf,
     /// Read the Semantic World's version and latest steps (I-055).
     WorldStatus,
     /// Read one file's entities and their versions (I-055).
@@ -119,6 +127,10 @@ impl RpcMethod {
             Self::GrantVerify => "grant.verify",
             Self::PeerRunTask => "peer.run_task",
             Self::PeerDelegate => "peer.delegate",
+            Self::PeerTask => "peer.task",
+            Self::PeerEvents => "peer.events",
+            Self::PeerTaskOf => "peer.task_of",
+            Self::PeerEventsOf => "peer.events_of",
             Self::WorldStatus => "world.status",
             Self::WorldEntity => "world.entity",
             Self::ListAgents => "list_agents",
@@ -202,6 +214,10 @@ impl FromStr for RpcMethod {
             "grant.verify" => Ok(Self::GrantVerify),
             "peer.run_task" => Ok(Self::PeerRunTask),
             "peer.delegate" => Ok(Self::PeerDelegate),
+            "peer.task" => Ok(Self::PeerTask),
+            "peer.events" => Ok(Self::PeerEvents),
+            "peer.task_of" => Ok(Self::PeerTaskOf),
+            "peer.events_of" => Ok(Self::PeerEventsOf),
             "world.status" => Ok(Self::WorldStatus),
             "world.entity" => Ok(Self::WorldEntity),
             "list_agents" => Ok(Self::ListAgents),
@@ -261,6 +277,10 @@ mod tests {
             RpcMethod::GrantVerify,
             RpcMethod::PeerRunTask,
             RpcMethod::PeerDelegate,
+            RpcMethod::PeerTask,
+            RpcMethod::PeerEvents,
+            RpcMethod::PeerTaskOf,
+            RpcMethod::PeerEventsOf,
             RpcMethod::WorldStatus,
             RpcMethod::WorldEntity,
             RpcMethod::ListAgents,

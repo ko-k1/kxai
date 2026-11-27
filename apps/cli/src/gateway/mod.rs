@@ -191,6 +191,14 @@ pub trait PeerGateway: Send {
         &mut self,
         params: koteli_protocol::PeerDelegateParams,
     ) -> CliResult<koteli_protocol::PeerTaskResult>;
+    async fn peer_task_of(
+        &mut self,
+        params: koteli_protocol::PeerReadParams,
+    ) -> CliResult<koteli_protocol::TaskSummary>;
+    async fn peer_events_of(
+        &mut self,
+        params: koteli_protocol::PeerReadParams,
+    ) -> CliResult<koteli_protocol::PeerEventsResult>;
 }
 
 /// Checks signed grants (I-058 S2).

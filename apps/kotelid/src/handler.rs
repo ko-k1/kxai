@@ -313,35 +313,12 @@ async fn serve_request(
         ),
         // WHY here: whether the caller is a peer is its client token's label,
         // which only this handler knows (I-059 S2).
-        Ok(RpcMethod::PeerRunTask) => {
+        Ok(method @ (RpcMethod::PeerRunTask | RpcMethod::PeerTask | RpcMethod::PeerEvents)) => {
             let label = match credential {
                 Credential::Client(identity) => Some(identity.label.as_str()),
                 Credential::Daemon => None,
             };
-            match serde_json::from_value::<koteli_protocol::PeerRunTaskParams>(
-                request.params.clone(),
-            ) {
-                Ok(params) => match state.peer_run_task(label, params.request).await {
-                    Ok(result) => match serde_json::to_value(result) {
-                        Ok(value) => ResponseEnvelope::ok(request.id, value),
-                        Err(error) => ResponseEnvelope::coded_err(
-                            request.id,
-                            ProtocolErrorCode::Internal,
-                            error.to_string(),
-                        ),
-                    },
-                    Err(error) => ResponseEnvelope::coded_err(
-                        request.id,
-                        error.protocol_code(),
-                        error.message(),
-                    ),
-                },
-                Err(error) => ResponseEnvelope::coded_err(
-                    request.id,
-                    ProtocolErrorCode::InvalidRequest,
-                    format!("invalid `peer.run_task` parameters: {error}"),
-                ),
-            }
+            peer_request(method, request, state, label).await
         }
         Ok(_) => dispatch::dispatch(request, state, client).await,
         Err(_) => method_not_found_response(request),
@@ -378,6 +355,62 @@ async fn access_lost(
             return;
         }
     }
+}
+
+/// Answer a peer's signed `method` request on a connection whose client
+/// token is labelled `label` (I-059).
+async fn peer_request(
+    method: RpcMethod,
+    request: &RequestEnvelope,
+    state: &DaemonApplication,
+    label: Option<&str>,
+) -> ResponseEnvelope {
+    let params = match serde_json::from_value::<koteli_protocol::PeerRunTaskParams>(
+        request.params.clone(),
+    ) {
+        Ok(params) => params,
+        Err(error) => {
+            return ResponseEnvelope::coded_err(
+                request.id,
+                ProtocolErrorCode::InvalidRequest,
+                format!("invalid `{method}` parameters: {error}"),
+            );
+        }
+    };
+    let answer = match method {
+        RpcMethod::PeerRunTask => {
+            state
+                .peer_run_task(label, params.request)
+                .await
+                .and_then(|result| {
+                    serde_json::to_value(result).map_err(|error| internal(error.to_string()))
+                })
+        }
+        RpcMethod::PeerTask => {
+            state
+                .peer_read_task(label, params.request)
+                .await
+                .and_then(|result| {
+                    serde_json::to_value(result).map_err(|error| internal(error.to_string()))
+                })
+        }
+        _ => state
+            .peer_read_events(label, params.request)
+            .await
+            .and_then(|result| {
+                serde_json::to_value(result).map_err(|error| internal(error.to_string()))
+            }),
+    };
+    match answer {
+        Ok(value) => ResponseEnvelope::ok(request.id, value),
+        Err(error) => {
+            ResponseEnvelope::coded_err(request.id, error.protocol_code(), error.message())
+        }
+    }
+}
+
+fn internal(message: String) -> koteli_application::daemon::DaemonApplicationError {
+    koteli_application::daemon::DaemonApplicationError::Internal(message)
 }
 
 /// Check a connection's first request: it must be `authenticate` carrying

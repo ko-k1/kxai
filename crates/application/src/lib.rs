@@ -14,6 +14,7 @@ pub mod peers;
 pub mod project_context;
 mod project_instructions;
 pub mod protocol_conversion;
+pub mod recent_events;
 pub mod router;
 #[cfg(test)]
 mod test_support;

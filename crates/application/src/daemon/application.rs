@@ -136,6 +136,108 @@ impl DaemonApplication {
         self.peer_service()?.run_task(token_label, request).await
     }
 
+    /// The ids of `from`'s tasks (session `peer:<from>`) and their sub-tasks.
+    async fn peer_tasks(
+        &self,
+        from: &str,
+    ) -> Result<std::collections::HashSet<String>, DaemonApplicationError> {
+        Ok(crate::peers::asked_tasks(
+            &self.tasks.list_tasks().await?,
+            from,
+        ))
+    }
+
+    /// The task a peer's signed `request` names, when the peer asked for it
+    /// (I-059 S3).
+    pub async fn peer_read_task(
+        &self,
+        token_label: Option<&str>,
+        request: serde_json::Value,
+    ) -> Result<koteli_protocol::TaskSummary, DaemonApplicationError> {
+        let request = self.peer_service()?.verify(token_label, request)?;
+        let task_id = request
+            .body
+            .get("task_id")
+            .and_then(|id| id.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        // WHY NotFound, not PermissionDenied, for another's task: a peer
+        // must not learn which task ids exist here.
+        if !self
+            .peer_tasks(&request.from_node)
+            .await?
+            .contains(&task_id)
+        {
+            return Err(DaemonApplicationError::NotFound(format!(
+                "no task {task_id} of this peer"
+            )));
+        }
+        self.tasks.get_task(super::parse_task_id(&task_id)?).await
+    }
+
+    /// The journal records about a peer's tasks from its request's cursor
+    /// (I-059 S3).
+    pub async fn peer_read_events(
+        &self,
+        token_label: Option<&str>,
+        request: serde_json::Value,
+    ) -> Result<koteli_protocol::PeerEventsResult, DaemonApplicationError> {
+        // WHY pages until enough match or the journal ends: the asker's
+        // records are a few among everything else this node did.
+        const PAGE: usize = 500;
+        const MATCHES: usize = 200;
+        let request = self.peer_service()?.verify(token_label, request)?;
+        let mut cursor = request
+            .body
+            .get("cursor")
+            .and_then(|cursor| cursor.as_u64())
+            .unwrap_or(0);
+        let ours = self.peer_tasks(&request.from_node).await?;
+        let mut records = Vec::new();
+        loop {
+            let (page, next) = self
+                .events
+                .records_from(cursor, PAGE)
+                .await
+                .map_err(|error| DaemonApplicationError::Internal(error.to_string()))?;
+            let read = page.len();
+            let base = next - read as u64;
+            for (index, record) in page.into_iter().enumerate() {
+                if record
+                    .event
+                    .task_id()
+                    .is_some_and(|task| ours.contains(&task.to_string()))
+                {
+                    records.push(record);
+                    if records.len() == MATCHES {
+                        return Ok(koteli_protocol::PeerEventsResult {
+                            records,
+                            next_cursor: base + index as u64 + 1,
+                        });
+                    }
+                }
+            }
+            cursor = next;
+            if read < PAGE {
+                return Ok(koteli_protocol::PeerEventsResult {
+                    records,
+                    next_cursor: next,
+                });
+            }
+        }
+    }
+
+    /// Read from a paired peer: its task `params.task_id`, or its journal
+    /// about this node's tasks from `params.cursor` (I-059 S3).
+    pub async fn peer_read_of(
+        &self,
+        method: koteli_protocol::RpcMethod,
+        params: koteli_protocol::PeerReadParams,
+    ) -> Result<serde_json::Value, DaemonApplicationError> {
+        let body = serde_json::json!({"task_id": params.task_id, "cursor": params.cursor});
+        self.peer_service()?.ask(&params.peer, method, body).await
+    }
+
     /// Ask a paired peer to run a task (I-059 S2).
     pub async fn peer_delegate(
         &self,

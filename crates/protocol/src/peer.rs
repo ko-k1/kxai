@@ -32,6 +32,25 @@ pub struct PeerTaskResult {
     pub node: String,
 }
 
+/// What `peer.events` returns: the journal records about the asker's tasks
+/// from a cursor (I-059 S3).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PeerEventsResult {
+    pub records: Vec<koteli_shared::event::EventRecord>,
+    pub next_cursor: u64,
+}
+
+/// Parameters of `peer.task_of` and `peer.events_of`: read from the paired
+/// peer `peer` (I-059 S3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerReadParams {
+    pub peer: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub cursor: u64,
+}
+
 /// Parameters of `peer.delegate`: ask the paired peer `peer` to run `body`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeerDelegateParams {

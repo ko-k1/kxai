@@ -102,6 +102,30 @@ impl EventService {
         self.event_bus.publish(event, None, None, None).await
     }
 
+    /// Up to `limit` retained records from `cursor`, and the cursor after
+    /// the last one returned (I-059 S3).
+    pub async fn records_from(
+        &self,
+        cursor: u64,
+        limit: usize,
+    ) -> Result<(Vec<koteli_shared::event::EventRecord>, u64), EventServiceError> {
+        let replay = self
+            .event_bus
+            .replay(koteli_core::event::EventCursor::new(cursor))
+            .await
+            .map_err(|error| EventServiceError::Internal(error.to_string()))?;
+        let total = replay.records.len();
+        let taken: Vec<_> = replay.records.into_iter().take(limit).collect();
+        // WHY from the oldest retained: records before it were pruned, so a
+        // cursor older than it starts there.
+        let next = if taken.len() == total {
+            replay.next_cursor.value()
+        } else {
+            cursor.max(self.event_bus.oldest_cursor().await.value()) + taken.len() as u64
+        };
+        Ok((taken, next))
+    }
+
     pub async fn next_cursor(&self) -> u64 {
         self.event_bus.next_cursor().await.value()
     }

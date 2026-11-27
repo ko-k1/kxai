@@ -1170,6 +1170,38 @@ async fn worker_context_carries_the_project_memory_after_the_code_map_only_when_
 }
 
 #[tokio::test]
+async fn worker_context_carries_recent_events_after_the_memory_only_when_it_may_read() {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    let events = "Recent events about these files: task-1 failed";
+
+    let backend = Arc::new(ScriptedBackend::new(vec![response("done", 1, vec![])]));
+    let input = worker_input(
+        task("src/lib.rs"),
+        AgentId::new(),
+        backend.clone(),
+        repo.clone(),
+    )
+    .with_project_memory("Project memory: x".into())
+    .with_recent_events(events.into());
+    let messages = first_turn_messages(input, backend).await;
+    let memory_at = position_of(&messages, "worker_project_memory").expect("memory");
+    let events_at = position_of(&messages, "worker_recent_events").expect("recent events");
+    assert!(memory_at < events_at, "{messages:?}");
+    assert!(messages[events_at].1.contains(events));
+
+    let mut blind = task("src/lib.rs");
+    blind.tool_permissions.read = false;
+    let backend = Arc::new(ScriptedBackend::new(vec![response("done", 1, vec![])]));
+    let input = worker_input(blind, AgentId::new(), backend.clone(), repo)
+        .with_recent_events(events.into());
+    let messages = first_turn_messages(input, backend).await;
+    assert_eq!(position_of(&messages, "worker_recent_events"), None);
+}
+
+#[tokio::test]
 async fn worker_context_preloads_a_large_target_as_an_outline_and_a_small_one_whole() {
     let big: String = (0..400)
         .map(|index| {

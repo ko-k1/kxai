@@ -434,6 +434,26 @@ impl super::PeerGateway for DaemonGateway {
             .await
             .map_err(map_request_error)
     }
+
+    async fn peer_task_of(
+        &mut self,
+        params: koteli_protocol::PeerReadParams,
+    ) -> CliResult<koteli_protocol::TaskSummary> {
+        self.client
+            .peer_task_of(params)
+            .await
+            .map_err(map_request_error)
+    }
+
+    async fn peer_events_of(
+        &mut self,
+        params: koteli_protocol::PeerReadParams,
+    ) -> CliResult<koteli_protocol::PeerEventsResult> {
+        self.client
+            .peer_events_of(params)
+            .await
+            .map_err(map_request_error)
+    }
 }
 
 #[async_trait]

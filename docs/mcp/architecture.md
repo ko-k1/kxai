@@ -9,9 +9,10 @@ reading_order: 5
 
 # MCP Architecture
 
-Status: **Partial — design; a node identity (id and rank) and node-signed
-capability grants are built ([what exists today](#what-exists-today), I-058
-S2); no MCP server, client, node hierarchy, or durable log store** as of
+Status: **Partial — design; a node identity (id and rank), node-signed
+capability grants (I-058 S2), paired peers that run and read each other's
+tasks, and log-driven worker context (I-059 S2–S3) are built ([what exists
+today](#what-exists-today)); no MCP server, client, or node hierarchy** as of
 2026-11-27. Unless a section explicitly says Current, the architecture below
 is a proposal.
 
@@ -277,7 +278,7 @@ New files: `crates/shared/src/{conversation,node,log_entry}.rs` (M1/M4/M5);
 
 ## Peers, log store, and durable inputs (design, I-059)
 
-**Accepted by the user 2026-11-27 (I-059 S1), with every decision below; pairing, signatures, and `peer.run_task` built (S2, [what exists today](#what-exists-today)); the log store, log-driven context, and durable inputs not yet.**
+**Accepted by the user 2026-11-27 (I-059 S1), with every decision below; pairing, signatures, and `peer.run_task` (S2), and the log store and log-driven context (S3) built ([what exists today](#what-exists-today)); durable inputs not yet.**
 
 ### Evidence
 
@@ -386,6 +387,25 @@ last 10 minutes. Otherwise B runs the body through its coding-task pipeline
 as a delegation of session `peer:<A's node>` (the same plan, checks,
 review, and approvals) and answers its delegation report when the task
 ends; A checks the answer came from the node it paired with and prints it.
+A then reads what it asked for, by the same signed requests and checks:
+`koteli-cli peer task b <task-id>` (`peer.task_of` → B's `peer.task`) shows
+the task's state, and `koteli-cli peer events b [--cursor N]`
+(`peer.events_of` → `peer.events`) lists B's journal records about A's tasks
+and their sub-tasks from the cursor (up to 200, read 500 at a time; the
+next cursor printed last). Another session's task is answered as not found,
+so a peer learns no other task ids; B's refusal reaches A in its category
+(not found, permission, input). (I-059 S3)
+
+Log-driven context (I-059 S3): a worker attempt that may read gets, after
+the project memory, a `Recent events` block (untrusted data, source
+`worker_recent_events`) built from the newest 2,000 journal records: for
+each task that wrote one of its target files (a `write_file`/`edit_file`
+call, or a proposed change), that write and the task's completion or
+failure, plus refused or allowed security decisions and conflicts naming a
+target; newest first, at most 10 lines and 1.5 KiB, none when nothing
+concerns its files; dropped with a note when the files already fill the
+context.
+
 Peers connect over loopback TCP; the TLS listener is not used for peers
 yet. No rank-based routing, no MCP transport.
 
