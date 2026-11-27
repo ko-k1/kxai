@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-057
-- **Status**: proposed
+- **Status**: approved (by the user 2026-11-27)
 - **Outcome**: koteli's scheduler knows **domains** and uses more than a fixed priority: each task belongs to a domain (by default the area its targets lie in, the same areas the Domain Lead groups by, I-052 S4) and a domain may cap how many of its tasks run at once (a **domain resource limit**); queued tasks are ordered by a **priority score** from inputs the system has (how long a task has waited, how deep it is in its family, whether others wait on it, its risk, its deadline when one is set) instead of the constant 100 every agent-made task carries; and the scheduler **detects deadlock**: a cycle of tasks waiting on each other's definition locks (I-056) is found and broken by failing the youngest with the cycle named. Each part narrow and single-process, seen live ([scheduler](../docs/core/scheduler.md)).
 - **Why now**: the user took every Design and Not Yet Documented row into alpha scope on 2026-11-26; this area follows I-056, whose definition locks make waits that can cycle.
 - **Source gaps**: Scheduler (domain resource limits, Not Yet Documented; complex priority scoring, Not Yet Documented; deadlock detection, Design); owning page: [scheduler](../docs/core/scheduler.md).
@@ -38,7 +38,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A design answers domains, limits, the score, and deadlock (wait-for edges, breaking a cycle), with config and wire changes listed; the user decides; docs checks pass. | to create | pending |
+| S1 | A design answers domains, limits, the score, and deadlock (wait-for edges, breaking a cycle), with config and wire changes listed; the user decides; docs checks pass. | T-262 | done |
 | S2 | A capped domain's tasks run one after the other while another domain's run beside them, seen live. | to create | pending |
 | S3 | Queued tasks run in score order, the score's parts shown, seen live. | to create | pending |
 | S4 | A wait cycle is detected, named, and broken, seen live. | to create | pending |

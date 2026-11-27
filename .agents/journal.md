@@ -585,3 +585,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-27 | task | I-056 S4: consistency levels at commit; seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-27 | task | I-056 S5: deterministic interaction router; close I-056; seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-27 | task | chore: propose I-057 scheduler domains, scoring, deadlock | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-27 | task | I-057 S1: scheduler domains, score, deadlock guard design accepted | used: rules/docs, update-docs | helped: - | misled: - | changed: -

@@ -209,8 +209,8 @@ Pages: [Scheduler](../docs/core/scheduler.md)
 | Dependency-aware scheduling | 🟢 Done | `TaskBlocked` event when deps not met, auto-dispatch when deps complete. |
 | Parallel execution | 🟢 Done | `dispatch_pending` (`crates/core/src/runtime/dispatch.rs`) starts every ready task up to the global limit (`workers`, default 5, or `kotelid --workers`); a task whose targets overlap a running writer's waits, and an orchestration parent yields its slot to its children ([scheduler](../docs/core/scheduler.md)). Checked by I-038 S2: the scheduler's tests (the limit holds a second task until the first yields) and runtime tests with two and three tasks running at once pass. Domain limits and deadline scoring are deferred (release scope). |
 | Semantic conflict detection in scheduler | 🟡 Partial | I-056 S2: tasks on one file run together when the definitions their descriptions name there are disjoint, else wait. Missing: dependents of locked definitions, non-Rust definitions, locks the worker discovers. |
-| Domain resource limits | ❌ Not Yet Documented | No domain model exists; the [scheduler](../docs/core/scheduler.md#current-limits) lists the absence, with no design. |
-| Complex priority scoring (deadline urgency, depth, etc.) | ❌ Not Yet Documented | Simple u8 priority only; the [scheduler](../docs/core/scheduler.md#current-limits) lists the absence, with no design. |
+| Domain resource limits | ⚪ Design | Designed in the [scheduler](../docs/core/scheduler.md#domains-scoring-and-deadlock-design-i-057) (I-057 S1): domains from `area_of`, `[scheduler] domain_limit` and `[scheduler.domains]`; not built. |
+| Complex priority scoring (deadline urgency, depth, etc.) | ⚪ Design | Designed in the [scheduler](../docs/core/scheduler.md#domains-scoring-and-deadlock-design-i-057) (I-057 S1): priority, waiting, depth, dependents, risk, and deadline parts, shown in `task status`; not built. |
 | Deadlock detection | ⚪ Design | Not implemented. |
 
 ## Consistency Model
