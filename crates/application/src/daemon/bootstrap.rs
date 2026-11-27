@@ -155,7 +155,7 @@ pub enum DaemonBootstrapError {
     AgentIgnore(String),
     #[error("failed to activate agent shell sandbox: {0}")]
     AgentSandbox(String),
-    #[error("failed to set up container validation: {0}")]
+    #[error("failed to set up sandboxed validation: {0}")]
     ValidationSandbox(String),
     #[error("failed to install the runtime: {0}")]
     RuntimeInstall(#[from] RuntimeInstallError),
@@ -403,6 +403,32 @@ pub async fn bootstrap_daemon_runtime(
                 pipeline = pipeline.with_warm_slot(slot);
             }
             pipeline = pipeline.with_grant_tokens(Arc::new(grants.clone()));
+            if config.validation.sandbox == super::ValidationSandbox::Firecracker {
+                // WHY at start and never a fallback: the user chose to keep
+                // a change's code off the host (I-058 S3).
+                let settings = config.firecracker.clone().unwrap_or(
+                    koteli_infrastructure::process::firecracker::FirecrackerSettings {
+                        binary: std::path::PathBuf::from("firecracker"),
+                        kernel: std::path::PathBuf::new(),
+                        rootfs: std::path::PathBuf::new(),
+                        vcpus: 2,
+                        memory_mib: 2048,
+                    },
+                );
+                let runner =
+                    koteli_infrastructure::process::firecracker::FirecrackerRunner::detect(
+                        settings,
+                        Path::new("/dev/kvm"),
+                    )
+                    .map_err(|missing| {
+                        DaemonBootstrapError::ValidationSandbox(format!(
+                            "[validation] sandbox = \"firecracker\" cannot run here: {}",
+                            missing.join("; ")
+                        ))
+                    })?;
+                info!("validation checks run in Firecracker microVMs");
+                pipeline = pipeline.with_firecracker(runner);
+            }
             if config.validation.sandbox == super::ValidationSandbox::Oci {
                 // WHY at start: a runtime, image, or toolchain that cannot
                 // build would otherwise fail every delegated task; the

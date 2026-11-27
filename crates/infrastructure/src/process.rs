@@ -1,3 +1,4 @@
+pub mod firecracker;
 mod oci;
 #[cfg(unix)]
 mod pty;

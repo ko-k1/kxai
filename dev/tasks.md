@@ -28,6 +28,11 @@ None.
 
 ### I-058 Node identity, signed capability grants, and a Firecracker sandbox
 
+#### T-268: I-058 S3 — the Firecracker sandbox for checks; close I-058
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (firecracker runner, validation), application (config, bootstrap)
+- **Desc**: [plan](../.agents/plans/2026-11-27-i058-s3-firecracker.md): `missing`, `FirecrackerRunner` (tar image by hand, config with the hex command, the serial contract), the pipeline's microVM route for checks and captured output, `[validation] sandbox = "firecracker"`, `[firecracker]`, the start-up refusal; the sandbox error now reads "sandboxed validation". Also repaired two `CHANGELOG.md` headings an earlier edit had run into their first entry.
+- **Acceptance passed** (2026-11-27): live on this host (no KVM, no `firecracker`): the daemon exited 1 with `[validation] sandbox = "firecracker" cannot run here: the firecracker binary (firecracker) was not found; /dev/kvm is absent or not readable and writable (KVM); the rootfs … does not exist`. Unit tests with a scripted stand-in for detection, a passing and a failing check, a boot without an exit code, the tar image, the pipeline's route (nothing run on the host), and the config, each seen failing first. UNVERIFIED: a real microVM run.
+
 #### T-267: I-058 S2 — node identity and signed grants
 - **Status**: ✅ done | **Priority**: high | **Area**: core (authority), infrastructure (node identity, enforcer, validation), application (grants, factory, bootstrap, config, status), protocol, kotelid, client, cli
 - **Desc**: [plan](../.agents/plans/2026-11-27-i058-s2-signed-grants.md): `node.json`/`node.key`; `SignedGrant` (hex token: no encoding crate in core; `getrandom` added to infrastructure from the workspace); enforcer verification; `KOTELI_GRANT` to host-run checks with redaction; `grant.verify`, `koteli-cli grant check`, node in status.

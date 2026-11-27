@@ -102,6 +102,8 @@ pub struct CommandValidationPipeline {
     public_items: Option<Arc<dyn PublicItems>>,
     /// Each task's signed grant token; none hands none to commands.
     grants: Option<Arc<dyn koteli_core::authority::GrantTokens>>,
+    /// Run cargo checks in a Firecracker microVM instead (I-058 S3).
+    firecracker: Option<crate::process::firecracker::FirecrackerRunner>,
 }
 
 /// A persistent checkout and build directory that validations take turns
@@ -181,6 +183,7 @@ impl CommandValidationPipeline {
             container: None,
             public_items: None,
             grants: None,
+            firecracker: None,
         }
     }
 
@@ -207,6 +210,59 @@ impl CommandValidationPipeline {
     /// Run the cargo checks in `runner`'s sandbox: dependencies are fetched
     /// on the host into the slot, and every build runs offline in the
     /// container. Needs a warm slot; without one each cargo check fails.
+    /// Run each cargo check in a fresh Firecracker microVM (I-058 S3).
+    pub fn with_firecracker(
+        mut self,
+        runner: crate::process::firecracker::FirecrackerRunner,
+    ) -> Self {
+        self.firecracker = Some(runner);
+        self
+    }
+
+    /// `program args` in a microVM at `site`, as a check's result.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_in_microvm(
+        &self,
+        runner: &crate::process::firecracker::FirecrackerRunner,
+        site: &BuildSite<'_>,
+        name: &str,
+        program: &str,
+        args: &[&str],
+        hard: bool,
+        max_lines: usize,
+    ) -> ValidationResult {
+        let command: Vec<String> = std::iter::once(program.to_owned())
+            .chain(args.iter().map(|arg| (*arg).to_owned()))
+            .collect();
+        let env: Vec<(String, String)> = site
+            .grant
+            .iter()
+            .map(|grant| (GRANT_ENV.to_owned(), grant.clone()))
+            .collect();
+        let started = std::time::Instant::now();
+        match runner.run(site.root, &command, &env, site.timeout).await {
+            Ok(output) if output.exit_code == 0 => ValidationResult::passed(name, hard)
+                .with_run(CheckRun::new(started.elapsed(), false)),
+            Ok(output) => ValidationResult::failed(
+                name,
+                hard,
+                redact(
+                    first_lines(&output.output, max_lines),
+                    site.grant.as_deref(),
+                ),
+            )
+            .with_run(CheckRun::new(started.elapsed(), false)),
+            // WHY hard whatever the check: the change was never checked,
+            // as when a container cannot start.
+            Err(reason) => ValidationResult::failed(
+                name,
+                true,
+                format!("the microVM could not run the check: {reason}"),
+            )
+            .with_run(CheckRun::new(started.elapsed(), false)),
+        }
+    }
+
     pub fn with_container(mut self, runner: OciSandboxRunner) -> Self {
         self.container = Some(runner);
         self
@@ -335,6 +391,11 @@ impl CommandValidationPipeline {
         hard: bool,
         max_lines: usize,
     ) -> ValidationResult {
+        if let Some(runner) = &self.firecracker {
+            return self
+                .run_in_microvm(runner, site, name, program, args, hard, max_lines)
+                .await;
+        }
         if let Some(runner) = &self.container {
             return match self
                 .run_in_container(runner, site, name, program, args, hard, max_lines)
@@ -547,6 +608,19 @@ impl CommandValidationPipeline {
     /// when one is configured; `Err` with the reason when it did not exit
     /// successfully within the site's limit.
     async fn capture_stdout(&self, site: &BuildSite<'_>, args: &[&str]) -> Result<String, String> {
+        // WHY never on the host under a microVM: the user chose to keep the
+        // change's code off it (I-058 S3).
+        if let Some(runner) = &self.firecracker {
+            let command: Vec<String> = std::iter::once("cargo".to_owned())
+                .chain(args.iter().map(|arg| (*arg).to_owned()))
+                .collect();
+            let output = runner.run(site.root, &command, &[], site.timeout).await?;
+            return if output.exit_code == 0 {
+                Ok(output.output)
+            } else {
+                Err(first_lines(&output.output, REPORT_LINES))
+            };
+        }
         let (succeeded, stdout, stderr) = if let Some(runner) = &self.container {
             let build = Self::container_build(site).map_err(|failure| failure.reason)?;
             let command: Vec<String> = std::iter::once("cargo".to_owned())
@@ -1503,6 +1577,66 @@ fn write_materialized_file(destination: &Path, content: &[u8]) -> Result<(), Sys
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn under_a_microvm_a_check_runs_in_the_guest_not_on_the_host() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("firecracker");
+        std::fs::write(
+            &binary,
+            "#!/bin/sh\necho KOTELI_OUTPUT_BEGIN\necho 'test add_works failed in the guest'\necho KOTELI_OUTPUT_END\necho KOTELI_EXIT=101\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for file in ["vmlinux", "rootfs.ext4", "kvm"] {
+            std::fs::write(dir.path().join(file), b"").unwrap();
+        }
+        let runner = crate::process::firecracker::FirecrackerRunner::detect(
+            crate::process::firecracker::FirecrackerSettings {
+                binary,
+                kernel: dir.path().join("vmlinux"),
+                rootfs: dir.path().join("rootfs.ext4"),
+                vcpus: 1,
+                memory_mib: 256,
+            },
+            &dir.path().join("kvm"),
+        )
+        .unwrap();
+        let pipeline = super::CommandValidationPipeline::new(
+            dir.path().to_path_buf(),
+            super::ValidationConfig::default(),
+        )
+        .with_firecracker(runner);
+        let host_marker = dir.path().join("ran-on-host");
+        let site = super::BuildSite {
+            root: dir.path(),
+            target: dir.path().join("target"),
+            timeout: std::time::Duration::from_secs(10),
+            resumable: false,
+            slot: None,
+            grant: None,
+        };
+
+        let result = pipeline
+            .run_command(
+                &site,
+                "Tests",
+                "touch",
+                &[host_marker.to_str().unwrap()],
+                false,
+                20,
+            )
+            .await;
+
+        assert!(!host_marker.exists(), "nothing ran on the host");
+        assert!(result.is_failed());
+        assert_eq!(
+            result.message.as_deref(),
+            Some("test add_works failed in the guest")
+        );
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn a_task_s_commands_hold_its_grant_and_never_show_it() {
