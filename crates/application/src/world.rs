@@ -131,6 +131,23 @@ impl WorldService {
         Ok(next)
     }
 
+    /// Every tracked entity and every evidence item, for the Semantic World
+    /// section of a worker's context (I-060 S3).
+    pub async fn entities_and_evidence(
+        &self,
+    ) -> Result<
+        (
+            koteli_core::world::EntityTable,
+            Vec<koteli_core::world::Evidence>,
+        ),
+        WorldError,
+    > {
+        Ok((
+            self.store.entities().await?,
+            self.evidence.evidence().await?,
+        ))
+    }
+
     /// The world's version, how many entities it tracks, and its newest
     /// steps.
     pub async fn status(&self) -> Result<WorldStatusResult, WorldError> {

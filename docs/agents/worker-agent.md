@@ -92,9 +92,9 @@ concrete adapters stay outside `koteli-agents`.
   `read_file` ([design](#large-targets-and-the-token-budget-design)).
   The hints after the files are compiled
   ([Context Compiler](../semantic/context-compiler.md#what-exists-today),
-  I-060 S2): project instructions, the code map (at most 16 KiB), the
-  project memory, and recent events share one byte budget, filled in that
-  order, and a compiled-context header (source `worker_context_header`)
+  I-060 S2, S3): project instructions, the code map (at most 16 KiB), the
+  project memory, the Semantic World facts about the target definitions,
+  and recent events share one byte budget, filled in that order, and a compiled-context header (source `worker_context_header`)
   states the world version and names what was left out or unreadable; they
   no longer count toward the 4 MiB, which bounds the files alone.
   A worker that may read gets the

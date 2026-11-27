@@ -239,6 +239,8 @@ pub struct ApplicationBehaviorFactory {
     events: Option<Arc<EventBus>>,
     /// The world's version, which compiled worker context states (I-060 S2).
     world_clock: Option<Arc<dyn koteli_core::world::WorldClock>>,
+    /// The world whose entities and evidence workers are told (I-060 S3).
+    world: Option<crate::world::WorldService>,
     /// Where an implementer's sub-tasks stage their change for it instead
     /// of committing (I-012); the workflow driver must stage through the
     /// same registry. None: sub-tasks commit on their own.
@@ -334,6 +336,7 @@ impl ApplicationBehaviorFactory {
             prices: Arc::default(),
             events: None,
             world_clock: None,
+            world: None,
             disputes: Arc::new(DisputeLedger::new(PLAN_LOG_CAPACITY)),
             staging: None,
             context_routes: Arc::default(),
@@ -422,6 +425,14 @@ impl ApplicationBehaviorFactory {
     /// The world whose version compiled worker context states (I-060 S2).
     pub fn with_world_clock(mut self, clock: Arc<dyn koteli_core::world::WorldClock>) -> Self {
         self.world_clock = Some(clock);
+        self
+    }
+
+    /// The world workers' compiled context states the version of and
+    /// lists the target definitions' evidence from (I-060 S2, S3).
+    pub fn with_world(mut self, world: crate::world::WorldService) -> Self {
+        self.world_clock = Some(Arc::new(world.clone()));
+        self.world = Some(world);
         self
     }
 
@@ -1184,6 +1195,11 @@ impl ApplicationBehaviorFactory {
             Some(clock) => input.with_world_version(clock.version()),
             None => input,
         };
+        let input = match self.world_facts(task).await {
+            Ok(Some(facts)) => input.with_world_facts(facts.text, facts.notes),
+            Ok(None) => input,
+            Err(reason) => input.with_unknown_section("Semantic World", reason),
+        };
         // WHY read here, for every attempt: a resumed or retried attempt
         // follows the file as it is now, not as an earlier attempt saw it.
         let input = match self
@@ -1605,6 +1621,35 @@ impl ApplicationBehaviorFactory {
 }
 
 impl ApplicationBehaviorFactory {
+    /// The Semantic World section for `task`'s worker (I-060 S3), when a
+    /// world is kept and the task may read.
+    async fn world_facts(
+        &self,
+        task: &Task,
+    ) -> Result<Option<crate::world_facts::WorldFacts>, String> {
+        let Some(world) = self.world.as_ref().filter(|_| task.tool_permissions.read) else {
+            return Ok(None);
+        };
+        let (table, evidence) = world.entities_and_evidence().await.map_err(|error| {
+            // WHY told, not failed: the world is a hint, and must never cost
+            // the task.
+            warn!(task = %task.id, %error, "the Semantic World could not be read for a worker");
+            "the entity table or evidence log could not be read".to_owned()
+        })?;
+        let targets: Vec<String> = task
+            .target_paths()
+            .iter()
+            .filter(|path| path.is_relative())
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect();
+        Ok(Some(crate::world_facts::world_facts(
+            &table,
+            &evidence,
+            &targets,
+            &task.description,
+        )))
+    }
+
     /// The store worker checkpoints and kept asks go to, when there is one.
     pub(crate) fn checkpoint_store(
         &self,

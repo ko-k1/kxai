@@ -16,6 +16,10 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **Workers see the Semantic World's facts about their definitions (I-060 S3)**: a worker's compiled context
+  lists each Rust definition in its target files with the world version its code last changed at and its
+  latest check, review, or commit evidence, marked `STALE` when that evidence predates the code and
+  `UNKNOWN` when there is none or the file is not tracked yet; the header names the sections it holds.
 - **`check_change` without waiting (I-059 S4c)**: a worker may call `check_change {"wait": false}`
   to keep working while its edits build; the result joins its next turn, and a worker that finishes
   while the check still builds waits for it and gets one more turn when it failed.

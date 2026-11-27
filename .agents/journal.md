@@ -603,3 +603,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-27 | task | proposed and approved I-060 Context Compiler | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-27 | task | I-060 S1: Context Compiler design accepted | used: plan-change, update-docs | helped: - | misled: - | changed: -
 - 2026-11-27 | task | I-060 S2: worker hints compiled under one budget with a header; seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-11-27 | task | I-060 S3: Semantic World section in compiled worker context; seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
