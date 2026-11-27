@@ -119,6 +119,12 @@ impl CheckpointStore for FileCheckpointStore {
     }
 
     async fn remove(&self, task_id: TaskId) -> Result<(), CheckpointStoreError> {
+        let asks = self.asks_path(task_id);
+        match tokio::fs::remove_file(&asks).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(io("removing kept asks", &asks, error)),
+        }
         let path = self.path(task_id);
         match tokio::fs::remove_file(&path).await {
             Ok(()) => sync_dir(&self.root)
@@ -127,6 +133,60 @@ impl CheckpointStore for FileCheckpointStore {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(io("removing a checkpoint", &path, error)),
         }
+    }
+
+    async fn append_ask(&self, task_id: TaskId, text: &str) -> Result<(), CheckpointStoreError> {
+        use tokio::io::AsyncWriteExt;
+        let path = self.asks_path(task_id);
+        tokio::fs::create_dir_all(&self.root)
+            .await
+            .map_err(|error| io("creating the store directory", &self.root, error))?;
+        let mut line = serde_json::to_vec(text)
+            .map_err(|error| io("encoding an ask", &path, std::io::Error::other(error)))?;
+        line.push(b'\n');
+        let mut options = tokio::fs::OpenOptions::new();
+        options.append(true).create(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options
+            .open(&path)
+            .await
+            .map_err(|error| io("opening kept asks", &path, error))?;
+        file.write_all(&line)
+            .await
+            .map_err(|error| io("keeping an ask", &path, error))?;
+        // INVARIANT: synced before the ask reaches the mailbox, so an ask a
+        // worker may have seen is never one a restart forgets.
+        file.sync_data()
+            .await
+            .map_err(|error| io("syncing kept asks", &path, error))
+    }
+
+    async fn asks(&self, task_id: TaskId) -> Result<Vec<String>, CheckpointStoreError> {
+        let path = self.asks_path(task_id);
+        let text = match tokio::fs::read_to_string(&path).await {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(io("reading kept asks", &path, error)),
+        };
+        let mut asks = Vec::new();
+        for line in text.lines().filter(|line| !line.trim().is_empty()) {
+            match serde_json::from_str::<String>(line) {
+                Ok(ask) => asks.push(ask),
+                // WHY skipped, not failed: only a crash mid-append tears a
+                // line, and it is the last; the asks before it still count.
+                Err(error) => {
+                    tracing::warn!(path = %path.display(), %error, "a kept ask was unreadable and is dropped")
+                }
+            }
+        }
+        Ok(asks)
+    }
+}
+
+impl FileCheckpointStore {
+    fn asks_path(&self, task_id: TaskId) -> PathBuf {
+        self.root.join(format!("{task_id}.asks.jsonl"))
     }
 }
 
@@ -161,6 +221,8 @@ fn io(operation: &str, path: &Path, error: std::io::Error) -> CheckpointStoreErr
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
     use chrono::Utc;
     use koteli_core::execution::{CHECKPOINT_VERSION, CheckpointFile};
     use koteli_core::model::Message;
@@ -170,6 +232,7 @@ mod tests {
     fn checkpoint(task_id: TaskId) -> WorkerCheckpoint {
         WorkerCheckpoint {
             checkpoint_version: CHECKPOINT_VERSION,
+            asks_taken: 0,
             task_id,
             saved_at: Utc::now(),
             turns: 2,
@@ -183,6 +246,44 @@ mod tests {
             handed_off: Vec::new(),
             disputes: None,
         }
+    }
+
+    #[tokio::test]
+    async fn asks_are_kept_in_order_survive_a_torn_line_and_go_with_the_checkpoint() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let store = FileCheckpointStore::new(directory.path().join("checkpoints"));
+        let task_id = TaskId::new();
+        store.save(&checkpoint(task_id)).await.unwrap();
+        store.append_ask(task_id, "first").await.unwrap();
+        store.append_ask(task_id, "second\nline").await.unwrap();
+        let path = store.asks_path(task_id);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"\"torn")
+            .unwrap();
+
+        assert_eq!(
+            store.asks(task_id).await.unwrap(),
+            ["first", "second\nline"]
+        );
+        assert_eq!(
+            store.task_ids().await.unwrap(),
+            [task_id],
+            "the asks file is no checkpoint"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        store.remove(task_id).await.unwrap();
+        assert!(store.asks(task_id).await.unwrap().is_empty());
+        assert!(!path.exists());
     }
 
     #[tokio::test]

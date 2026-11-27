@@ -1348,6 +1348,7 @@ mod tests {
             checkpoints
                 .save(&WorkerCheckpoint {
                     checkpoint_version: CHECKPOINT_VERSION,
+                    asks_taken: 0,
                     task_id: task.id,
                     saved_at: chrono::Utc::now(),
                     turns: 1,

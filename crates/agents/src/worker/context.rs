@@ -66,6 +66,7 @@ pub struct CodeWorkerInput {
     meter: Option<Arc<TokenMeter>>,
     checkpoints: Option<Checkpointing>,
     resume: Option<WorkerCheckpoint>,
+    resumed_asks: Vec<String>,
     /// Whether `resume` continues an attempt whose reads went stale, not an
     /// interrupted one.
     after_stale_reads: bool,
@@ -104,6 +105,7 @@ impl CodeWorkerInput {
             meter: None,
             checkpoints: None,
             resume: None,
+            resumed_asks: Vec::new(),
             after_stale_reads: false,
             pinned_reads: None,
             staged_writes: None,
@@ -149,6 +151,14 @@ impl CodeWorkerInput {
     /// INVARIANT: the caller already staged the checkpoint's files in the
     /// repository the worker reads, and charged its spent tokens to the
     /// task's budget.
+    /// Asks a human sent the interrupted attempt that its checkpoint does
+    /// not hold (I-059 S4b): the resumed worker gets them before its next
+    /// turn, as the human messages they were. Only with a resume.
+    pub fn with_resumed_asks(mut self, asks: Vec<String>) -> Self {
+        self.resumed_asks = asks;
+        self
+    }
+
     pub fn with_resume(mut self, checkpoint: WorkerCheckpoint) -> Self {
         self.resume = Some(checkpoint);
         self
@@ -282,6 +292,8 @@ pub(super) struct Resumed {
     pub(super) changes: Vec<koteli_shared::event::FileChange>,
     pub(super) turns: u32,
     pub(super) tokens_spent: u64,
+    /// Asks the checkpoint does not hold yet.
+    pub(super) asks: Vec<String>,
 }
 
 impl WorkerContext {
@@ -317,6 +329,7 @@ impl WorkerContext {
                         .collect(),
                     turns: checkpoint.turns,
                     tokens_spent: checkpoint.tokens_spent,
+                    asks: input.resumed_asks,
                 };
                 // WHY not budgeted again: the restored conversation already
                 // holds the files, and the guidance is capped far below the

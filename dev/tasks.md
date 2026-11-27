@@ -28,6 +28,11 @@ None.
 
 ### I-059 Peer daemons, a log store, and durable inputs
 
+#### T-273: I-059 S4b — steering asks that survive a restart
+- **Status**: ✅ done | **Priority**: high | **Area**: core (checkpoint field, store methods), infrastructure (checkpoint store), agents (worker counter, resumed asks), application (steer, resumes, factory)
+- **Desc**: [plan](../.agents/plans/2026-11-27-i059-s4b-steering.md): asks kept in `checkpoints/<task>.asks.jsonl` before they are sent; `WorkerCheckpoint.asks_taken`; `Resumes::prepare` copies the untaken asks to the retry before the original's checkpoint goes; the resumed worker gets them before its next turn.
+- **Acceptance passed** (2026-11-27): live with a scratch daemon B and the stub holding the final turn: a peer task's worker steered with `ask "ASKMARK: use saturating_add…"`, B killed with SIGKILL → `<task>.asks.jsonl` (600) held the ask, the checkpoint `turns 1, asks_taken 0`; B restarted → it resumed the task itself (`asks=1`), the stub saw the ask in the resumed worker's request, the retry merged VERIFIED, and the files were removed. Found live and fixed: `prepare` handed over and removed the original's checkpoint, and its asks with it, before the factory read them, so the asks are copied to the retry in `prepare`. Unit tests seen failing first: store append/read/torn line/removal/0600, the worker counts only asks, a resumed worker's first turn and timeline carry the asks, untaken asks after `asks_taken`, a prepared retry keeps them after the original is gone.
+
 #### T-272: I-059 S4a — idempotency keys
 - **Status**: ✅ done | **Priority**: high | **Area**: protocol (envelope), infrastructure (idempotency store), application (coordinator, peer path), kotelid (handler), client, cli
 - **Desc**: [plan](../.agents/plans/2026-11-27-i059-s4a-idempotency.md): `RequestEnvelope.idempotency_key`; `idempotency.jsonl` (24 h, 2,000, 0600, compacted at start); repeats wait for or get the first answer; `peer.run_task` verifies before its kept answer; `peer.delegate` keys and resends once on a dropped connection; `peer run --idempotency-key`.

@@ -41,6 +41,15 @@ pub struct WorkerCheckpoint {
     /// and never a criterion twice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disputes: Option<TaskDisputeState>,
+    /// How many of the task's kept asks (steering `ask`s, I-059 S4b) the
+    /// worker had taken into `messages`; a resumed worker gets the rest.
+    /// Absent, and not written, when 0, so older builds still read it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub asks_taken: u32,
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 /// One staged file of a checkpoint.
@@ -136,8 +145,21 @@ pub trait CheckpointStore: Send + Sync {
     /// The tasks that have a checkpoint file, readable or not.
     async fn task_ids(&self) -> Result<Vec<TaskId>, CheckpointStoreError>;
 
-    /// Forget the task's checkpoint; removing a missing one is not an error.
+    /// Forget the task's checkpoint and its kept asks; removing a missing
+    /// one is not an error.
     async fn remove(&self, task_id: TaskId) -> Result<(), CheckpointStoreError>;
+
+    /// Keep `text`, a steering ask sent to the task's worker, so a worker
+    /// resumed after a restart still gets it (I-059 S4b). A store that keeps
+    /// no asks does nothing.
+    async fn append_ask(&self, _task_id: TaskId, _text: &str) -> Result<(), CheckpointStoreError> {
+        Ok(())
+    }
+
+    /// The task's kept asks, oldest first.
+    async fn asks(&self, _task_id: TaskId) -> Result<Vec<String>, CheckpointStoreError> {
+        Ok(Vec::new())
+    }
 }
 
 /// Why a checkpoint operation failed.
@@ -161,6 +183,7 @@ mod tests {
     fn checkpoint() -> WorkerCheckpoint {
         WorkerCheckpoint {
             checkpoint_version: CHECKPOINT_VERSION,
+            asks_taken: 0,
             task_id: TaskId::new(),
             saved_at: Utc::now(),
             turns: 3,

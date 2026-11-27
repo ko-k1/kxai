@@ -155,6 +155,20 @@ call in flight at the stop is not in it and runs again; worker tools write
 only to the in-memory overlay, so nothing outside ran twice, except that a
 child a `spawn_subtask` started in that turn was interrupted too.
 
+Steering asks survive a restart (I-059 S4b): `agent steer <id> ask` first
+appends the text to `checkpoints/task-<uuid>.asks.jsonl` (0600, synced),
+then puts it in the mailbox; the other steering actions act on the live
+worker only and are not kept. The worker counts the asks it moved into its
+conversation, and each checkpoint records the count (`asks_taken`, written
+only when not 0, so an older build still reads the checkpoint). A retry
+that resumes the checkpoint copies the asks after that count into its own
+task's file before the original's checkpoint is removed, and its worker
+gets them before its next model turn, as the human messages they were
+(its timeline shows them); a continuation after stale reads gets its own
+untaken asks. An ask already in a checkpointed turn is not given twice; one
+read after the last checkpoint, or never read, is. The file goes with the
+checkpoint.
+
 The runtime removes a task's checkpoint when the task ends, unless a daemon
 stop interrupted it (`TaskError::Interrupted`, or shutdown's own
 cancellations) or the model provider was unavailable for now

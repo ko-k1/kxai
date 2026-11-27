@@ -3123,6 +3123,7 @@ mod tests {
             Ok(self.0.lock().unwrap().contains(&task_id).then(|| {
                 crate::execution::WorkerCheckpoint {
                     checkpoint_version: crate::execution::CHECKPOINT_VERSION,
+                    asks_taken: 0,
                     task_id,
                     saved_at: Utc::now(),
                     turns: 1,

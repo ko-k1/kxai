@@ -598,3 +598,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-27 | task | I-059 S2: paired peers delegating a task; seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-27 | task | I-059 S3: peer task/events reads and Recent events worker block; seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-27 | task | I-059 S4a: idempotency keys; split S4 into S4a/b/c; seen live | used: plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-11-27 | task | I-059 S4b: steering asks survive a restart; seen live after SIGKILL | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -

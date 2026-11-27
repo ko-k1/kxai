@@ -1809,6 +1809,122 @@ async fn each_completed_turn_saves_a_checkpoint_of_the_conversation_and_edits() 
 }
 
 #[tokio::test]
+async fn a_checkpoint_counts_the_asks_its_conversation_holds_not_the_system_s_notices() {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response(
+            "",
+            5,
+            vec![tool_call(
+                "write_file",
+                json!({"path": "src/lib.rs", "content": "pub fn new() {}"}),
+            )],
+        ),
+        response("done", 3, vec![]),
+    ]));
+    let store = Arc::new(MemoryCheckpoints::default());
+    let task = task("src/lib.rs");
+    let task_id = task.id;
+    let agent_id = AgentId::new();
+    let agent = CodeBehaviorFactory::default()
+        .create(
+            worker_input(task, agent_id, backend.clone(), repo).with_checkpoints(
+                store.clone(),
+                None,
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+    let mut mailbox = Mailbox::new(agent_id);
+    for message in [
+        steer(AgentSteer::Ask {
+            text: "first ask".into(),
+        }),
+        steer(AgentSteer::Ask {
+            text: "second ask".into(),
+        }),
+        steer(AgentSteer::Interrupt),
+        steer(AgentSteer::Release),
+    ] {
+        mailbox.send(message).await.unwrap();
+    }
+
+    agent.execute(&mut mailbox, &EventBus::new()).await.unwrap();
+
+    let checkpoint = store.0.lock().unwrap()[&task_id].clone();
+    assert_eq!(
+        checkpoint.asks_taken, 2,
+        "two asks entered the conversation; the other steers are no asks"
+    );
+    assert!(
+        checkpoint
+            .messages
+            .iter()
+            .any(|message| message.content.contains("second ask"))
+    );
+}
+
+#[tokio::test]
+async fn a_resumed_worker_gets_the_asks_its_checkpoint_did_not_hold_before_its_next_turn() {
+    use koteli_core::execution::{CHECKPOINT_VERSION, WorkerCheckpoint};
+    use koteli_core::tool::ChatMessage;
+
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    let task = task("src/lib.rs");
+    let checkpoint = WorkerCheckpoint {
+        checkpoint_version: CHECKPOINT_VERSION,
+        asks_taken: 0,
+        task_id: TaskId::new(),
+        saved_at: Utc::now(),
+        turns: 1,
+        tokens_spent: 5,
+        messages: vec![ChatMessage::user("the earlier prompt")],
+        files: Vec::new(),
+        handed_off: Vec::new(),
+        disputes: None,
+    };
+    let store = Arc::new(MemoryCheckpoints::default());
+    let backend = Arc::new(ScriptedBackend::new(vec![response("done", 2, vec![])]));
+    let agent_id = AgentId::new();
+    let bus = EventBus::new();
+    let agent = CodeBehaviorFactory::default()
+        .create(
+            worker_input(task, agent_id, backend.clone(), repo)
+                .with_checkpoints(store.clone(), None, None)
+                .with_resume(checkpoint)
+                .with_resumed_asks(vec!["use saturating_add".into()]),
+        )
+        .await
+        .unwrap();
+
+    agent
+        .execute(&mut Mailbox::new(agent_id), &bus)
+        .await
+        .unwrap();
+
+    let sent = backend.conversations.lock().unwrap()[0].messages.clone();
+    assert!(
+        sent.iter()
+            .any(|message| message.content.contains("use saturating_add")),
+        "{sent:?}"
+    );
+    let mut shown = false;
+    for record in bus.replay(EventCursor::START).await.unwrap().records {
+        if let Event::AgentNodeMessage { content, .. } = &record.event {
+            shown |= content.contains("use saturating_add");
+        }
+    }
+    assert!(shown, "the worker's timeline shows the ask");
+}
+
+#[tokio::test]
 async fn a_resumed_worker_continues_the_conversation_and_keeps_the_restored_edit() {
     use koteli_core::execution::{CHECKPOINT_VERSION, CheckpointFile, WorkerCheckpoint};
     use koteli_core::repository::content_hash;
@@ -1821,6 +1937,7 @@ async fn a_resumed_worker_continues_the_conversation_and_keeps_the_restored_edit
     let task = task("src/lib.rs");
     let checkpoint = WorkerCheckpoint {
         checkpoint_version: CHECKPOINT_VERSION,
+        asks_taken: 0,
         task_id: TaskId::new(),
         saved_at: Utc::now(),
         turns: 1,
@@ -1895,6 +2012,7 @@ async fn a_worker_continuing_after_stale_reads_is_told_what_to_read_again() {
     ];
     let checkpoint = WorkerCheckpoint {
         checkpoint_version: CHECKPOINT_VERSION,
+        asks_taken: 0,
         task_id: task.id,
         saved_at: Utc::now(),
         turns: 2,
@@ -2123,6 +2241,7 @@ async fn a_resumed_worker_that_fails_at_once_keeps_its_checkpoint() {
     let task_id = task.id;
     let resumed = WorkerCheckpoint {
         checkpoint_version: CHECKPOINT_VERSION,
+        asks_taken: 0,
         task_id: TaskId::new(),
         saved_at: Utc::now(),
         turns: 2,
@@ -2347,6 +2466,7 @@ async fn a_resumed_worker_gets_the_project_instructions_it_is_given_now() {
     let task = task("src/lib.rs");
     let checkpoint = WorkerCheckpoint {
         checkpoint_version: CHECKPOINT_VERSION,
+        asks_taken: 0,
         task_id: task.id,
         saved_at: Utc::now(),
         turns: 1,

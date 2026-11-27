@@ -90,7 +90,7 @@ to the stored remote that `--daemon <name>` names
   [endpoint discovery](../agents/interaction-model.md#endpoint-discovery)),
   `tasks/`
   ([task records](../core/execution-runtime.md#task-records-and-restart)),
-  `checkpoints/`
+  `checkpoints/` (with each task's kept steering asks)
   ([resuming a worker](../core/execution-runtime.md#resuming-an-interrupted-worker)),
   `memory.jsonl` ([project memory](../semantic/semantic-memory.md#what-exists-today)),
   `world.jsonl`, `entities.json`, `evidence.jsonl`, and `causal.jsonl`
