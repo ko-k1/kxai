@@ -277,6 +277,32 @@ impl DaemonClient {
         .await
     }
 
+    /// Send a signed peer `request` as `method` and its raw answer (I-059 S3).
+    pub async fn peer_call(
+        &mut self,
+        method: RpcMethod,
+        request: serde_json::Value,
+    ) -> Result<serde_json::Value, ClientError> {
+        self.call(method, koteli_protocol::PeerRunTaskParams { request })
+            .await
+    }
+
+    /// Read the task this daemon asked `params.peer` for (I-059 S3).
+    pub async fn peer_task_of(
+        &mut self,
+        params: koteli_protocol::PeerReadParams,
+    ) -> Result<koteli_protocol::TaskSummary, ClientError> {
+        self.call(RpcMethod::PeerTaskOf, params).await
+    }
+
+    /// Read the journal `params.peer` keeps about this daemon's tasks (I-059 S3).
+    pub async fn peer_events_of(
+        &mut self,
+        params: koteli_protocol::PeerReadParams,
+    ) -> Result<koteli_protocol::PeerEventsResult, ClientError> {
+        self.call(RpcMethod::PeerEventsOf, params).await
+    }
+
     /// Ask the paired peer named in `params` to run its task (I-059 S2).
     pub async fn peer_delegate(
         &mut self,

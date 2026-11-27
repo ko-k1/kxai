@@ -25,6 +25,15 @@ pub enum PeerCommand {
     },
     /// The paired peers (never their tokens)
     List,
+    /// A task this daemon asked the peer for: its state and checks
+    Task { name: String, task_id: String },
+    /// The peer's journal about the tasks this daemon asked it for
+    Events {
+        name: String,
+        /// Read from this cursor (default: the start)
+        #[arg(long, default_value_t = 0)]
+        cursor: u64,
+    },
     /// Ask a paired peer to run a coding task on its project, and print its report
     Run {
         name: String,
@@ -74,6 +83,49 @@ pub async fn handle_peer(command: PeerCommand, output: OutputFormat) -> CliResul
             let file = store()?.load().map_err(CliError::InvalidInput)?;
             write!(stdout, "{}", list_text(&file.peers)).map_err(CliError::internal)
         }
+        PeerCommand::Task { name, task_id } => {
+            use crate::gateway::PeerGateway;
+            let mut gateway = DaemonGateway::connect_current_dir().await?;
+            let summary = gateway
+                .peer_task_of(koteli_protocol::PeerReadParams {
+                    peer: name,
+                    task_id: Some(task_id),
+                    cursor: 0,
+                })
+                .await?;
+            match output {
+                OutputFormat::Json => {
+                    serde_json::to_writer(&mut stdout, &summary).map_err(CliError::internal)?;
+                    writeln!(stdout).map_err(CliError::internal)
+                }
+                OutputFormat::Text => writeln!(
+                    stdout,
+                    "{} {}: {}",
+                    summary.id, summary.state, summary.description
+                )
+                .map_err(CliError::internal),
+            }
+        }
+        PeerCommand::Events { name, cursor } => {
+            use crate::gateway::PeerGateway;
+            let mut gateway = DaemonGateway::connect_current_dir().await?;
+            let events = gateway
+                .peer_events_of(koteli_protocol::PeerReadParams {
+                    peer: name,
+                    task_id: None,
+                    cursor,
+                })
+                .await?;
+            match output {
+                OutputFormat::Json => {
+                    serde_json::to_writer(&mut stdout, &events).map_err(CliError::internal)?;
+                    writeln!(stdout).map_err(CliError::internal)
+                }
+                OutputFormat::Text => {
+                    write!(stdout, "{}", events_text(&events)).map_err(CliError::internal)
+                }
+            }
+        }
         PeerCommand::Run {
             name,
             targets,
@@ -122,6 +174,35 @@ fn list_text(peers: &[Peer]) -> String {
         .collect()
 }
 
+fn events_text(events: &koteli_protocol::PeerEventsResult) -> String {
+    let mut text: String = events
+        .records
+        .iter()
+        .map(|record| {
+            // WHY the serde tag: it names the event without its payload
+            // (a change's bytes, an error's text).
+            let name = match serde_json::to_value(&record.event) {
+                Ok(serde_json::Value::Object(map)) => {
+                    map.keys().next().cloned().unwrap_or_default()
+                }
+                Ok(serde_json::Value::String(name)) => name,
+                _ => "event".into(),
+            };
+            let task = record
+                .event
+                .task_id()
+                .map(|task| format!(" {task}"))
+                .unwrap_or_default();
+            format!(
+                "[{}] {name}{task}\n",
+                record.timestamp.format("%Y-%m-%d %H:%M:%S")
+            )
+        })
+        .collect();
+    text.push_str(&format!("next cursor: {}\n", events.next_cursor));
+    text
+}
+
 fn run_text(result: &PeerTaskResult) -> String {
     format!(
         "Peer {} ran {}:\n{}\n",
@@ -155,5 +236,23 @@ mod tests {
             node: "node-b".into(),
         };
         assert_eq!(run_text(&result), "Peer node-b ran task-1:\nmerged\n");
+        let task = koteli_shared::id::TaskId::new();
+        let events = koteli_protocol::PeerEventsResult {
+            records: vec![koteli_shared::event::EventRecord {
+                id: koteli_shared::id::EventId::new(),
+                timestamp: chrono::DateTime::parse_from_rfc3339("2026-11-27T10:00:00Z")
+                    .unwrap()
+                    .into(),
+                agent_id: None,
+                event: koteli_shared::event::Event::TaskStarted(task),
+                reasoning: None,
+                parent_id: None,
+            }],
+            next_cursor: 7,
+        };
+        assert_eq!(
+            events_text(&events),
+            format!("[2026-11-27 10:00:00] TaskStarted {task}\nnext cursor: 7\n")
+        );
     }
 }

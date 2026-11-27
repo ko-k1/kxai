@@ -42,13 +42,14 @@ impl PeerService {
         }
     }
 
-    /// Run the task `request` asks for, from the connection whose client
-    /// token is labelled `token_label`.
-    pub async fn run_task(
+    /// `request` (a signed [`PeerRequest`]) from the connection whose client
+    /// token is labelled `token_label`, once every check passed; binds the
+    /// sender's key to the token on first use.
+    pub fn verify(
         &self,
         token_label: Option<&str>,
         request: serde_json::Value,
-    ) -> Result<PeerTaskResult, DaemonApplicationError> {
+    ) -> Result<PeerRequest, DaemonApplicationError> {
         let denied = |refusal: PeerRefusal| {
             warn!(%refusal, "a peer request was refused");
             DaemonApplicationError::PermissionDenied(format!("peer request refused: {refusal}"))
@@ -79,6 +80,17 @@ impl PeerService {
                 .map_err(DaemonApplicationError::Internal)?;
             info!(peer = %request.from_node, label, "a peer's key was bound to its token");
         }
+        Ok(request)
+    }
+
+    /// Run the task `request` asks for, from the connection whose client
+    /// token is labelled `token_label`.
+    pub async fn run_task(
+        &self,
+        token_label: Option<&str>,
+        request: serde_json::Value,
+    ) -> Result<PeerTaskResult, DaemonApplicationError> {
+        let request = self.verify(token_label, request)?;
         let body: PeerTaskBody = serde_json::from_value(request.body.clone()).map_err(|error| {
             DaemonApplicationError::InvalidInput(format!("not a task request: {error}"))
         })?;
@@ -107,6 +119,64 @@ impl PeerService {
             report,
             node: self.node.node_id.clone(),
         })
+    }
+
+    /// Send `body`, signed, to the paired peer `name` as `method`, and its
+    /// answer.
+    pub async fn ask(
+        &self,
+        name: &str,
+        method: koteli_protocol::RpcMethod,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, DaemonApplicationError> {
+        let (peer, mut client) = self.connect(name).await?;
+        let request = PeerRequest::sign(&self.node, &peer.node_id, body, chrono::Utc::now());
+        let request = serde_json::to_value(&request)
+            .map_err(|error| DaemonApplicationError::Internal(error.to_string()))?;
+        client
+            .peer_call(method, request)
+            .await
+            .map_err(|error| peer_error(name, error))
+    }
+
+    /// The paired peer `name` and a connection to it with its token.
+    async fn connect(
+        &self,
+        name: &str,
+    ) -> Result<
+        (
+            koteli_infrastructure::peers::Peer,
+            koteli_client::DaemonClient,
+        ),
+        DaemonApplicationError,
+    > {
+        let file = self
+            .store
+            .load()
+            .map_err(DaemonApplicationError::Internal)?;
+        let peer = file
+            .peers
+            .into_iter()
+            .find(|peer| peer.name == name)
+            .ok_or_else(|| DaemonApplicationError::NotFound(format!("no peer named {name}")))?;
+        let (host, port) = peer
+            .address
+            .rsplit_once(':')
+            .and_then(|(host, port)| Some((host.to_owned(), port.parse::<u16>().ok()?)))
+            .ok_or_else(|| {
+                DaemonApplicationError::InvalidInput(format!("{}: not host:port", peer.address))
+            })?;
+        let mut endpoint = koteli_protocol::DaemonEndpoint::new(host, port);
+        endpoint.auth_token = Some(koteli_protocol::ClientToken::new(peer.token.clone()));
+        let client = koteli_client::DaemonClient::connect_endpoint(endpoint)
+            .await
+            .map_err(|error| {
+                DaemonApplicationError::NotFound(format!(
+                    "peer {} is unreachable: {error}",
+                    peer.name
+                ))
+            })?;
+        Ok((peer, client))
     }
 
     /// Ask the paired peer `params.peer` to run `params.body`.
@@ -148,9 +218,10 @@ impl PeerService {
         let request = serde_json::to_value(&request)
             .map_err(|error| DaemonApplicationError::Internal(error.to_string()))?;
         info!(peer = %peer.name, "asking a peer to run a task");
-        let answer = client.peer_run_task(request).await.map_err(|error| {
-            DaemonApplicationError::Internal(format!("peer {}: {error}", peer.name))
-        })?;
+        let answer = client
+            .peer_run_task(request)
+            .await
+            .map_err(|error| peer_error(&peer.name, error))?;
         // WHY checked: the answer must come from the node we paired with.
         if answer.node != peer.node_id {
             return Err(DaemonApplicationError::PermissionDenied(format!(
@@ -159,6 +230,60 @@ impl PeerService {
             )));
         }
         Ok(answer)
+    }
+}
+
+/// The peer `name`'s answer `error`, in the category the peer gave it.
+///
+/// WHY kept: the asker's exit and message must say whether the peer refused
+/// (permission), has no such thing (not found), or was given bad input,
+/// rather than a bare internal failure.
+fn peer_error(name: &str, error: koteli_client::ClientError) -> DaemonApplicationError {
+    use koteli_protocol::ProtocolErrorCode;
+    let message = format!("peer {name}: {error}");
+    match &error {
+        koteli_client::ClientError::Daemon {
+            code: Some(code), ..
+        } => match code {
+            ProtocolErrorCode::PermissionDenied => {
+                DaemonApplicationError::PermissionDenied(message)
+            }
+            ProtocolErrorCode::NotFound => DaemonApplicationError::NotFound(message),
+            ProtocolErrorCode::InvalidRequest => DaemonApplicationError::InvalidInput(message),
+            _ => DaemonApplicationError::Internal(message),
+        },
+        _ => DaemonApplicationError::Internal(message),
+    }
+}
+
+/// The ids of the tasks the peer node `from` asked for (session
+/// `peer:<from>`) and every sub-task under them, among `tasks`.
+pub(crate) fn asked_tasks(
+    tasks: &[koteli_protocol::TaskSummary],
+    from: &str,
+) -> std::collections::HashSet<String> {
+    let session = format!("peer:{from}");
+    let mut ours: std::collections::HashSet<String> = tasks
+        .iter()
+        .filter(|task| task.session.as_deref() == Some(session.as_str()))
+        .map(|task| task.id.clone())
+        .collect();
+    // WHY repeated: a split task's steps have its id as their parent, and
+    // their own steps theirs.
+    loop {
+        let before = ours.len();
+        for task in tasks {
+            if task
+                .parent_id
+                .as_ref()
+                .is_some_and(|parent| ours.contains(parent))
+            {
+                ours.insert(task.id.clone());
+            }
+        }
+        if ours.len() == before {
+            return ours;
+        }
     }
 }
 
@@ -176,6 +301,59 @@ fn first_task_id(report: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_peer_reads_its_own_tasks_and_their_steps_only() {
+        let summary = |id: &str, session: Option<&str>, parent: Option<&str>| {
+            let mut task: koteli_protocol::TaskSummary =
+                serde_json::from_value(serde_json::json!({
+                    "id": id, "description": "d", "kind": "implement", "state": "Merged",
+                    "created_at": "2026-11-27T00:00:00Z"
+                }))
+                .unwrap();
+            task.session = session.map(str::to_owned);
+            task.parent_id = parent.map(str::to_owned);
+            task
+        };
+        let tasks = vec![
+            summary("t1", Some("peer:node-a"), None),
+            summary("t1-step", None, Some("t1")),
+            summary("t1-step-step", None, Some("t1-step")),
+            summary("t2", Some("peer:node-x"), None),
+            summary("t3", Some("chat-1"), None),
+        ];
+
+        let ours = asked_tasks(&tasks, "node-a");
+
+        let mut ours: Vec<&str> = ours.iter().map(String::as_str).collect();
+        ours.sort_unstable();
+        assert_eq!(ours, ["t1", "t1-step", "t1-step-step"]);
+    }
+
+    #[test]
+    fn a_peer_s_refusal_keeps_its_category() {
+        let daemon = |code| koteli_client::ClientError::Daemon {
+            code: Some(code),
+            message: "m".into(),
+        };
+        use koteli_protocol::ProtocolErrorCode as Code;
+        assert!(matches!(
+            peer_error("b", daemon(Code::PermissionDenied)),
+            DaemonApplicationError::PermissionDenied(message) if message.starts_with("peer b: ")
+        ));
+        assert!(matches!(
+            peer_error("b", daemon(Code::NotFound)),
+            DaemonApplicationError::NotFound(_)
+        ));
+        assert!(matches!(
+            peer_error("b", daemon(Code::InvalidRequest)),
+            DaemonApplicationError::InvalidInput(_)
+        ));
+        assert!(matches!(
+            peer_error("b", daemon(Code::Internal)),
+            DaemonApplicationError::Internal(_)
+        ));
+    }
 
     #[test]
     fn a_report_s_first_task_id_is_found() {

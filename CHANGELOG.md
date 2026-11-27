@@ -16,6 +16,12 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **Reading a peer's work, and recent events in worker context (I-059 S3)**: `koteli-cli peer task
+  <peer> <task-id>` and `koteli-cli peer events <peer> [--cursor N]` read a task a paired peer ran for
+  this daemon and its journal records, by signed requests limited to the asker's tasks. Each worker now
+  starts with a `Recent events` block about its files: what other tasks wrote to them and how they
+  ended, refused writes, and conflicts (at most 10 lines). A refusal from a peer now keeps its
+  category on the asking side instead of an internal error.
 - **Peer daemons: one koteli asks another to run a coding task (I-059 S2)**: `koteli-cli pair
   --name a --peer` on daemon B prints the line to run on daemon A, `koteli-cli peer add`, and `koteli-cli
   peer run b --target <path> -- <description>` on A has B run the task through its own pipeline (plan,

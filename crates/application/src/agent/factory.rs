@@ -1161,6 +1161,10 @@ impl ApplicationBehaviorFactory {
             Some(memory) => input.with_project_memory(memory),
             None => input,
         };
+        let input = match self.recent_events(task).await {
+            Some(events) => input.with_recent_events(events),
+            None => input,
+        };
         // WHY read here, for every attempt: a resumed or retried attempt
         // follows the file as it is now, not as an earlier attempt saw it.
         let input = match self
@@ -1578,6 +1582,35 @@ impl ApplicationBehaviorFactory {
 }
 
 impl ApplicationBehaviorFactory {
+    /// What the journal recently recorded about `task`'s targets (I-059 S3),
+    /// when events are kept and the task may read.
+    async fn recent_events(&self, task: &Task) -> Option<String> {
+        let events = self
+            .events
+            .as_ref()
+            .filter(|_| task.tool_permissions.read)?;
+        let files: Vec<String> = task
+            .target_paths()
+            .iter()
+            .filter(|path| path.is_relative())
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect();
+        let next = events.next_cursor().await.value();
+        let start = next.saturating_sub(crate::recent_events::RECENT_EVENT_WINDOW);
+        let replay = match events
+            .replay(koteli_core::event::EventCursor::new(start))
+            .await
+        {
+            Ok(replay) => replay,
+            Err(error) => {
+                // WHY logged: the journal is a hint here, never a cost.
+                warn!(task = %task.id, %error, "recent events could not be read for a worker");
+                return None;
+            }
+        };
+        crate::recent_events::recent_events(&replay.records, &files)
+    }
+
     /// The definitions `targets` use from the files they depend on (one
     /// hop): those whose name a target's text holds (I-055 S5).
     ///

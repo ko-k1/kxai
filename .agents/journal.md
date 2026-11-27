@@ -596,3 +596,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-27 | task | chore: propose I-059 distributed runtime | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-27 | task | I-059 S1: peers, log store, durable inputs design accepted | used: rules/docs, update-docs | helped: - | misled: - | changed: -
 - 2026-11-27 | task | I-059 S2: paired peers delegating a task; seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-11-27 | task | I-059 S3: peer task/events reads and Recent events worker block; seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -

@@ -49,15 +49,31 @@ pub(super) async fn dispatch(
         Ok(RpcMethod::ListMemory) => list_memory(request, state).await,
         // WHY refused here: a peer request needs the connection's token,
         // which the TCP handler checks; nothing else may run one.
-        Ok(RpcMethod::PeerRunTask) => ResponseEnvelope::coded_err(
-            request.id,
-            koteli_protocol::ProtocolErrorCode::PermissionDenied,
-            "peer requests are taken only on a TCP connection authenticated with a peer token",
-        ),
+        Ok(RpcMethod::PeerRunTask | RpcMethod::PeerTask | RpcMethod::PeerEvents) => {
+            ResponseEnvelope::coded_err(
+                request.id,
+                koteli_protocol::ProtocolErrorCode::PermissionDenied,
+                "peer requests are taken only on a TCP connection authenticated with a peer token",
+            )
+        }
         Ok(RpcMethod::PeerDelegate) => {
             match parse_params_or_reply::<koteli_protocol::PeerDelegateParams>(request) {
                 Ok(params) => match state.peer_delegate(params).await {
                     Ok(result) => serialized_response(request.id, result),
+                    Err(error) => service_error_response(request.id, error),
+                },
+                Err(reply) => *reply,
+            }
+        }
+        Ok(method @ (RpcMethod::PeerTaskOf | RpcMethod::PeerEventsOf)) => {
+            let ask = if method == RpcMethod::PeerTaskOf {
+                RpcMethod::PeerTask
+            } else {
+                RpcMethod::PeerEvents
+            };
+            match parse_params_or_reply::<koteli_protocol::PeerReadParams>(request) {
+                Ok(params) => match state.peer_read_of(ask, params).await {
+                    Ok(result) => ResponseEnvelope::ok(request.id, result),
                     Err(error) => service_error_response(request.id, error),
                 },
                 Err(reply) => *reply,
