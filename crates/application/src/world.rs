@@ -35,6 +35,10 @@ const STATUS_VERSIONS: usize = 10;
 /// How many pieces of evidence `world.entity` shows.
 const ENTITY_EVIDENCE: usize = 20;
 
+/// The `commit` of a world version that observed an edit made outside
+/// koteli (I-061 S2).
+pub const OUTSIDE_COMMIT: &str = "outside";
+
 /// The world of one project: its store and the repository its files are read
 /// from.
 #[derive(Clone)]
@@ -129,6 +133,80 @@ impl WorldService {
         self.current
             .store(next, std::sync::atomic::Ordering::SeqCst);
         Ok(next)
+    }
+
+    /// Observe `paths` (`/`-separated) as they are now (I-061 S2): when any
+    /// tracked one's entities differ from the recorded ones (a block changed,
+    /// appeared, or vanished, the file gone), the world advances by one
+    /// version with commit [`OUTSIDE_COMMIT`] and those files and entities.
+    /// Untracked paths are left alone. The version, or `None` when nothing
+    /// changed.
+    ///
+    /// WHY: an edit outside koteli (an editor, a `git pull`) passes no
+    /// commit of koteli's, so without this evidence about the old code
+    /// never reads `STALE`.
+    pub async fn observe(&self, paths: &[String]) -> Result<Option<u64>, WorldError> {
+        let _advancing = self.advancing.lock().await;
+        let mut table = self.store.entities().await?;
+        let next = self
+            .store
+            .last()
+            .await?
+            .map_or(1, |last| last.world_version + 1);
+        let mut changed = Vec::new();
+        let mut files = Vec::new();
+        for path in paths {
+            if !table.entities.values().any(|entity| &entity.path == path) {
+                continue;
+            }
+            let found = match self.repository.read_file(Path::new(path)).await {
+                Ok(content) => entities_of(path, &content),
+                Err(koteli_shared::error::RepoError::FileNotFound(_)) => Vec::new(),
+                Err(error) => {
+                    warn!(path = %path, %error, "a tracked file could not be read to observe it");
+                    continue;
+                }
+            };
+            let moved = advance(&mut table, path, found, next);
+            if !moved.is_empty() {
+                changed.extend(moved);
+                files.push(path.clone());
+            }
+        }
+        if changed.is_empty() {
+            return Ok(None);
+        }
+        changed.sort();
+        changed.dedup();
+        let version = WorldVersion {
+            format: WORLD_FORMAT_VERSION,
+            world_version: next,
+            at: Utc::now(),
+            commit: OUTSIDE_COMMIT.into(),
+            session: None,
+            files,
+            entities: changed,
+        };
+        info!(world_version = next, files = ?version.files, entities = version.entities.len(), "the world observed an edit made outside koteli");
+        self.store.record(version, &table).await?;
+        self.current
+            .store(next, std::sync::atomic::Ordering::SeqCst);
+        Ok(Some(next))
+    }
+
+    /// [`Self::observe`] every file the world tracks, as at daemon start.
+    pub async fn observe_all(&self) -> Result<Option<u64>, WorldError> {
+        let mut paths: Vec<String> = self
+            .store
+            .entities()
+            .await?
+            .entities
+            .into_values()
+            .map(|entity| entity.path)
+            .collect();
+        paths.sort();
+        paths.dedup();
+        self.observe(&paths).await
     }
 
     /// Every tracked entity and every evidence item, for the Semantic World

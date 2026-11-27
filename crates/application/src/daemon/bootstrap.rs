@@ -560,6 +560,11 @@ pub async fn bootstrap_daemon_runtime(
         if let Err(error) = world.load_version().await {
             warn!(%error, "the world's version could not be read at start");
         }
+        // WHY at start: edits made while no daemon ran are seen before any
+        // worker or reviewer is told the world's facts (I-061 S2).
+        if let Err(error) = world.observe_all().await {
+            warn!(%error, "edits made outside koteli could not be observed at start");
+        }
         pins.set_world_observer(Arc::new(world.clone()));
     }
     // WHY before the factory: workers read the project memory the runtime's

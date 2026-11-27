@@ -387,3 +387,95 @@ async fn the_clock_follows_commits_and_is_loaded_again_after_a_restart() {
     assert_eq!(restarted.load_version().await.unwrap(), 2);
     assert_eq!(restarted.version(), 2);
 }
+
+#[tokio::test]
+async fn an_edit_made_outside_koteli_advances_the_world_with_only_what_it_changed() {
+    let world = world();
+    commit(&world, "src/lib.rs", "pub fn add() {}\npub fn sub() {}\n").await;
+    let tracked_at = commit(&world, "src/other.rs", "pub fn mul() {}\n").await;
+    // By hand: `add` changes, `sub` stays, `div` appears; `notes.md` was
+    // never committed.
+    for (path, content) in [
+        (
+            "src/lib.rs",
+            "pub fn add() { let _ = 1; }\npub fn sub() {}\npub fn div() {}\n",
+        ),
+        ("notes.md", "# notes\n"),
+    ] {
+        world
+            .repository
+            .write_file(Path::new(path), content.as_bytes())
+            .await
+            .unwrap();
+    }
+
+    let observed = world
+        .service
+        .observe(&[
+            "src/lib.rs".into(),
+            "src/other.rs".into(),
+            "notes.md".into(),
+        ])
+        .await
+        .unwrap();
+
+    assert_eq!(observed, Some(tracked_at + 1));
+    let last = world.service.store.last().await.unwrap().unwrap();
+    assert_eq!(last.commit, OUTSIDE_COMMIT);
+    assert_eq!(last.session, None);
+    assert_eq!(last.files, ["src/lib.rs"]);
+    assert!(
+        last.entities.iter().any(|id| id.contains("::add#")),
+        "{:?}",
+        last.entities
+    );
+    assert!(
+        last.entities.iter().any(|id| id.contains("::div#")),
+        "{:?}",
+        last.entities
+    );
+    assert!(
+        !last.entities.iter().any(|id| id.contains("::sub#")),
+        "{:?}",
+        last.entities
+    );
+    let table = world.service.store.entities().await.unwrap();
+    assert!(
+        table
+            .entities
+            .values()
+            .all(|entity| entity.path != "notes.md"),
+        "untracked stays untracked"
+    );
+    assert_eq!(
+        world.service.observe_all().await.unwrap(),
+        None,
+        "nothing changed since"
+    );
+}
+
+#[tokio::test]
+async fn a_tracked_file_deleted_outside_koteli_takes_its_entities_with_it() {
+    let home = tempfile::tempdir().unwrap();
+    let store = Arc::new(FileWorldStore::new(home.path().join("runtime")));
+    let repository = Arc::new(InMemoryRepository::new());
+    let first = World {
+        _home: home,
+        service: WorldService::new(store.clone(), store.clone(), repository.clone()),
+        repository,
+    };
+    commit(&first, "src/lib.rs", "pub fn add() {}\n").await;
+    // The same world over a project where the file is gone.
+    let gone = WorldService::new(store.clone(), store, Arc::new(InMemoryRepository::new()));
+
+    let observed = gone.observe_all().await.unwrap();
+
+    assert!(observed.is_some());
+    let table = gone.store.entities().await.unwrap();
+    assert!(
+        table
+            .entities
+            .values()
+            .all(|entity| entity.path != "src/lib.rs")
+    );
+}
