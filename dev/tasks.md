@@ -28,6 +28,11 @@ None.
 
 ### I-056 Definition-level consistency and interaction routing
 
+#### T-260: I-056 S4 — consistency levels at commit
+- **Status**: ✅ done | **Priority**: high | **Area**: core (workflow, agent profile), infrastructure (workflow, agent profiles), application (config, bootstrap)
+- **Desc**: [plan](../.agents/plans/2026-11-27-i056-s4-consistency-levels.md): `ConsistencyLevel`; `[consistency] level`; profile `consistency` (an unknown value ignored with a warning, not a failed load: a parse failure would drop every profile); the workflow's merge path per level.
+- **Acceptance passed** (2026-11-27): live with the held-worker race: `strong`, an edit to `first` while `last`'s task was held → attempt 1 `retried` (`writes_unchanged`, "At consistency strong a moved file is never merged."), attempt 2 committed; `eventual`, an edit inside `last` → merged on attempt 1 (`rebased … at consistency eventual`); `causal`, the same edit → `entities` refusal, then committed. Unit tests for the config, the profile key, and each level in the workflow (and the override), each seen failing first.
+
 #### T-259: I-056 S3 — rebase across world versions
 - **Status**: ✅ done | **Priority**: high | **Area**: core (world clock, runtime timing, workflow proposal), infrastructure (workflow), application (world service, bootstrap, task conversion), protocol, cli
 - **Desc**: [plan](../.agents/plans/2026-11-27-i056-s3-rebase-versions.md): `WorldClock`; `AttemptTiming.world_version` (optional, record version 1); `Proposed.world_version`; the `rebased` check names both versions; `TaskAttempt.world_version` and the `task status` line.

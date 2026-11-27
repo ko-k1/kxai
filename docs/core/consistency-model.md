@@ -687,7 +687,7 @@ real model does with the notice (the stub answers `done`).
 
 ## Definition-level consistency design (I-056)
 
-**Accepted by the user 2026-11-27 (I-056 S1), with every decision below; locks and the scheduler rule built (S2, [scheduler](scheduler.md#overlapping-writes)); rebase versions built (S3); levels not yet.**
+**Accepted by the user 2026-11-27 (I-056 S1), with every decision below; locks and the scheduler rule built (S2, [scheduler](scheduler.md#overlapping-writes)); rebase versions built (S3); consistency levels built (S4).**
 Builds on the [Semantic World core](../semantic/semantic-world.md#what-exists-today)
 (entities, world versions, the `entities` commit check).
 
@@ -743,6 +743,19 @@ attempt's proposal. A merge of a moved file names both versions in its
 for an attempt without a version, nothing without a world), and the check
 is kept as evidence. `TaskAttempt.world_version` carries it on the wire, and
 `koteli-cli task status` ends the attempt's line with `read at world v1`.
+
+### Built: consistency levels (S4)
+
+`[consistency] level` in `koteli.toml` (`causal` by default) and an agent
+profile's `consistency` (its tasks', over the project's; an unknown value is
+ignored with a warning rather than failing the profiles' load, a change from
+the plan agreed in review) decide a moved written file at commit:
+`causal` merges it unless a touched definition moved (`entities`, I-055 S4);
+`strong` never merges it, failing `writes_unchanged` with "At consistency
+strong a moved file is never merged." so the attempt runs on the current
+file; `eventual` merges it as text without the definition check, its
+`rebased` check ending "at consistency eventual". The daemon logs its level
+at start.
 
 ### Changes for the user to decide
 

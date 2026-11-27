@@ -36,6 +36,9 @@ struct RawAgentEntry {
     reasoning: Option<Vec<String>>,
     /// What the model can do, as names; checked by [`known_capabilities`].
     capabilities: Option<Vec<String>>,
+    /// How its tasks' moved files are treated at commit (I-056 S4), as a
+    /// name; checked by [`known_consistency`].
+    consistency: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -265,6 +268,7 @@ fn load_agent_profiles_in(koteli_dir: &Path) -> HashMap<String, AgentProfile> {
                     name,
                     entry.capabilities.as_deref().unwrap_or_default(),
                 ),
+                consistency: known_consistency(name, entry.consistency.as_deref()),
             },
         );
     }
@@ -288,6 +292,33 @@ fn load_agent_profiles_in(koteli_dir: &Path) -> HashMap<String, AgentProfile> {
 /// level must not take every agent's configuration down with it.
 /// The capabilities of `names` koteli knows; an unknown one is ignored with
 /// a warning, so a typo routes nothing (I-053 S3).
+/// The level `value` names, or `None` with a warning naming the profile.
+///
+/// WHY ignored, not a failed load: a parse failure drops every profile of
+/// the file, while an ignored level leaves only this one on the project's.
+fn known_consistency(
+    name: &str,
+    value: Option<&str>,
+) -> Option<koteli_core::workflow::ConsistencyLevel> {
+    use koteli_core::workflow::ConsistencyLevel;
+    let value = value?;
+    let level = [
+        ConsistencyLevel::Strong,
+        ConsistencyLevel::Causal,
+        ConsistencyLevel::Eventual,
+    ]
+    .into_iter()
+    .find(|level| level.as_str() == value.trim().to_ascii_lowercase());
+    if level.is_none() {
+        tracing::warn!(
+            profile = name,
+            value,
+            "agent profile consistency is not strong, causal, or eventual; the project's level applies"
+        );
+    }
+    level
+}
+
 fn known_capabilities(name: &str, names: &[String]) -> Vec<String> {
     let mut known = Vec::new();
     for capability in names {
@@ -799,6 +830,30 @@ fallback = ["backup", "missing", "build", "backup", "spare"]
         let profiles = load_agent_profiles_in(&root.path().join(".koteli"));
         assert_eq!(profiles["build"].fallback, ["backup", "spare"]);
         assert!(profiles["backup"].fallback.is_empty());
+    }
+
+    #[test]
+    fn a_profile_may_set_its_consistency_and_an_unknown_one_is_ignored() {
+        use koteli_core::workflow::ConsistencyLevel;
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join(".koteli")).unwrap();
+        std::fs::write(
+            root.path().join(".koteli/agents.toml"),
+            "[agent.build]\nconsistency = \"Strong\"\n[agent.loose]\nconsistency = \"sloppy\"\n[agent.plain]\n",
+        )
+        .unwrap();
+
+        let profiles = load_agent_profiles_in(&root.path().join(".koteli"));
+
+        assert_eq!(
+            profiles["build"].consistency,
+            Some(ConsistencyLevel::Strong)
+        );
+        assert_eq!(
+            profiles["loose"].consistency, None,
+            "ignored, the profile kept"
+        );
+        assert_eq!(profiles["plain"].consistency, None);
     }
 
     #[test]
