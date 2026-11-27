@@ -71,6 +71,35 @@ pub trait DefinitionLocks: Send + Sync {
     fn locks(&self, task: &Task) -> Locks;
 }
 
+/// Why a queued task waits (I-057 S4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum WaitKind {
+    /// An overlapping target or a shared definition lock.
+    Write,
+    /// Its domain runs its limit.
+    Domain,
+    /// A dependency has not completed.
+    Dependency,
+}
+
+impl WaitKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Write => "write",
+            Self::Domain => "domain",
+            Self::Dependency => "dependency",
+        }
+    }
+}
+
+/// One edge of the wait-for graph: `task` waits on `waits_on`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wait {
+    pub task: TaskId,
+    pub waits_on: TaskId,
+    pub kind: WaitKind,
+}
+
 /// What a queued task's score is made of (I-057 S3).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ScoreParts {
@@ -147,6 +176,13 @@ pub struct Scheduler {
     write_waits: HashMap<TaskId, TaskId>,
     /// Write waits not yet taken by [`Scheduler::take_new_write_waits`].
     new_write_waits: Vec<(TaskId, TaskId)>,
+    /// Whether each of `write_waits` is a write or a domain wait.
+    wait_kinds: HashMap<TaskId, WaitKind>,
+    /// Cycles found and not yet taken by [`Scheduler::take_deadlocks`]:
+    /// the task to fail and the cycle it closes.
+    deadlocks: Vec<(TaskId, Vec<TaskId>)>,
+    /// Tasks already reported in a cycle, so each is failed once.
+    deadlocked: HashSet<TaskId>,
     /// Finds what each task locks; none locks every target whole.
     definition_locks: Option<Arc<dyn DefinitionLocks>>,
     /// Each queued task's locks, found once.
@@ -176,6 +212,9 @@ impl Scheduler {
             running_writes: HashMap::new(),
             write_waits: HashMap::new(),
             new_write_waits: Vec::new(),
+            wait_kinds: HashMap::new(),
+            deadlocks: Vec::new(),
+            deadlocked: HashSet::new(),
             definition_locks: None,
             queued_locks: HashMap::new(),
             domain_limits: DomainLimits::default(),
@@ -389,6 +428,9 @@ impl Scheduler {
             .len()
             .saturating_sub(self.capacity_yielding_tasks.len());
         if capacity_consumers >= self.max_concurrent {
+            // WHY guarded here too: a full scheduler is where a cycle would
+            // leave its tasks waiting for ever.
+            self.guard_against_deadlock();
             return None;
         }
 
@@ -411,6 +453,12 @@ impl Scheduler {
                 .then(|| self.domain_conflict(&st.task))
                 .flatten();
             if let Some(blocker) = write_blocker.or(domain_blocker) {
+                let kind = if write_blocker.is_some() {
+                    WaitKind::Write
+                } else {
+                    WaitKind::Domain
+                };
+                self.wait_kinds.insert(st.task.id, kind);
                 if self.write_waits.insert(st.task.id, blocker) != Some(blocker) {
                     self.new_write_waits.push((st.task.id, blocker));
                     if domain_blocker.is_some() {
@@ -431,6 +479,7 @@ impl Scheduler {
             let task = st.task;
             self.queued_tasks.remove(&id);
             self.write_waits.remove(&id);
+            self.wait_kinds.remove(&id);
             self.running_tasks.insert(id);
             self.queued_locks.remove(&id);
             self.running_writes.insert(
@@ -448,8 +497,86 @@ impl Scheduler {
         for st in temp {
             self.queue.push(st);
         }
+        self.guard_against_deadlock();
 
         result
+    }
+
+    /// Who each queued task waits on now, and why, sorted.
+    pub fn waits(&self) -> Vec<Wait> {
+        let mut waits: Vec<Wait> = self
+            .write_waits
+            .iter()
+            .filter(|(task, _)| self.queued_tasks.contains(task))
+            .map(|(task, waits_on)| Wait {
+                task: *task,
+                waits_on: *waits_on,
+                kind: self
+                    .wait_kinds
+                    .get(task)
+                    .copied()
+                    .unwrap_or(WaitKind::Write),
+            })
+            .collect();
+        for scheduled in &self.queue {
+            for dependency in self.dag.dependencies_of(scheduled.task.id) {
+                if !self.completed_tasks.contains(&dependency) {
+                    waits.push(Wait {
+                        task: scheduled.task.id,
+                        waits_on: dependency,
+                        kind: WaitKind::Dependency,
+                    });
+                }
+            }
+        }
+        waits.sort_by_key(|wait| (wait.task.0, wait.waits_on.0, wait.kind));
+        waits.dedup();
+        waits
+    }
+
+    /// Cycles found since the last call: the youngest task of each, to be
+    /// failed, and the cycle (I-057 S4).
+    pub fn take_deadlocks(&mut self) -> Vec<(TaskId, Vec<TaskId>)> {
+        std::mem::take(&mut self.deadlocks)
+    }
+
+    /// Look for a cycle in the wait-for graph and name its youngest task.
+    ///
+    /// WHY a guard: only running tasks hold locks and a running task never
+    /// waits here, so no cycle should form; one that does would stall its
+    /// tasks for ever, so it is broken where it costs least, at the task
+    /// that started waiting last (ids are time-ordered).
+    fn guard_against_deadlock(&mut self) {
+        let waits = self.waits();
+        let mut on: HashMap<TaskId, Vec<TaskId>> = HashMap::new();
+        for wait in &waits {
+            on.entry(wait.task).or_default().push(wait.waits_on);
+        }
+        let mut starts: Vec<TaskId> = on.keys().copied().collect();
+        starts.sort_by_key(|id| id.0);
+        for start in starts {
+            if self.deadlocked.contains(&start) {
+                continue;
+            }
+            if let Some(cycle) = cycle_from(start, &on) {
+                if cycle.iter().any(|task| self.deadlocked.contains(task)) {
+                    continue;
+                }
+                let youngest = *cycle
+                    .iter()
+                    .max_by_key(|id| id.0)
+                    .expect("a cycle has tasks");
+                self.deadlocked.extend(cycle.iter().copied());
+                self.deadlocks.push((youngest, cycle));
+            }
+        }
+    }
+
+    /// Test only: make `task` wait on `waits_on`, as no scheduling can.
+    #[cfg(test)]
+    pub(crate) fn inject_wait(&mut self, task: TaskId, waits_on: TaskId) {
+        self.write_waits.insert(task, waits_on);
+        self.wait_kinds.insert(task, WaitKind::Write);
     }
 
     fn refresh_priorities(&mut self) {
@@ -601,6 +728,28 @@ impl Scheduler {
     pub fn queued_tasks(&self) -> Vec<Task> {
         self.queue.iter().map(|st| st.task.clone()).collect()
     }
+}
+
+/// The cycle through `start` in `on` (each task's waits), in order from
+/// `start`, if following its waits returns to it.
+///
+/// INVARIANT: bounded by the graph's size, so a long chain ends.
+fn cycle_from(start: TaskId, on: &HashMap<TaskId, Vec<TaskId>>) -> Option<Vec<TaskId>> {
+    let mut stack: Vec<(TaskId, Vec<TaskId>)> = vec![(start, vec![start])];
+    let mut seen: HashSet<TaskId> = HashSet::new();
+    while let Some((at, path)) = stack.pop() {
+        for next in on.get(&at).into_iter().flatten() {
+            if *next == start {
+                return Some(path);
+            }
+            if path.len() <= on.len() && seen.insert(*next) {
+                let mut longer = path.clone();
+                longer.push(*next);
+                stack.push((*next, longer));
+            }
+        }
+    }
+    None
 }
 
 /// Whether `held` and `wanted` are one file that both sides lock by
@@ -930,6 +1079,100 @@ mod tests {
             first.id,
             "then arrival order"
         );
+    }
+
+    #[test]
+    fn the_waits_say_who_waits_on_whom_and_why() {
+        let mut scheduler = capped(0, &[("docs", 1)]);
+        let writer = writing(&["src/a.rs"]);
+        let docs = writing(&["docs/a.md"]);
+        scheduler.enqueue(writer.clone()).unwrap();
+        scheduler.enqueue(docs.clone()).unwrap();
+        while scheduler.schedule_next().is_some() {}
+        let overlapping = writing(&["src/a.rs"]);
+        let more_docs = writing(&["docs/b.md"]);
+        let mut later = queued_task();
+        later.dependencies = vec![overlapping.id];
+        for task in [&overlapping, &more_docs] {
+            scheduler.enqueue(task.clone()).unwrap();
+        }
+        scheduler.enqueue(later.clone()).unwrap();
+        assert!(scheduler.schedule_next().is_none());
+
+        let waits: Vec<(TaskId, TaskId, WaitKind)> = scheduler
+            .waits()
+            .into_iter()
+            .map(|wait| (wait.task, wait.waits_on, wait.kind))
+            .collect();
+        assert!(
+            waits.contains(&(overlapping.id, writer.id, WaitKind::Write)),
+            "{waits:?}"
+        );
+        assert!(
+            waits.contains(&(more_docs.id, docs.id, WaitKind::Domain)),
+            "{waits:?}"
+        );
+        assert!(
+            waits.contains(&(later.id, overlapping.id, WaitKind::Dependency)),
+            "{waits:?}"
+        );
+
+        scheduler.complete_task(writer.id);
+        assert_eq!(scheduler.schedule_next().unwrap().id, overlapping.id);
+        assert!(
+            scheduler
+                .waits()
+                .iter()
+                .all(|wait| wait.task != overlapping.id),
+            "running: no wait"
+        );
+        assert!(
+            scheduler.take_deadlocks().is_empty(),
+            "no cycle, no deadlock"
+        );
+    }
+
+    #[test]
+    fn a_wait_cycle_is_found_once_and_broken_at_its_youngest_task() {
+        let mut scheduler = Scheduler::new(4);
+        let older = writing(&["src/a.rs"]);
+        let middle = writing(&["src/b.rs"]);
+        let youngest = writing(&["src/c.rs"]);
+        let blocker = writing(&["src/a.rs"]);
+        scheduler.enqueue(blocker.clone()).unwrap();
+        assert!(scheduler.schedule_next().is_some());
+        for task in [&older, &middle, &youngest] {
+            scheduler.enqueue(task.clone()).unwrap();
+        }
+        // WHY injected: no scheduling makes a cycle (only running tasks
+        // hold locks); the guard is for one that would.
+        scheduler.inject_wait(older.id, middle.id);
+        scheduler.inject_wait(middle.id, youngest.id);
+        scheduler.inject_wait(youngest.id, older.id);
+
+        scheduler.guard_against_deadlock();
+        scheduler.guard_against_deadlock();
+
+        let deadlocks = scheduler.take_deadlocks();
+        assert_eq!(deadlocks.len(), 1, "found once: {deadlocks:?}");
+        let (failed, cycle) = &deadlocks[0];
+        assert_eq!(*failed, youngest.id, "the youngest is failed");
+        assert_eq!(cycle.len(), 3);
+        assert!(
+            [older.id, middle.id, youngest.id]
+                .iter()
+                .all(|id| cycle.contains(id))
+        );
+    }
+
+    #[test]
+    fn a_long_chain_is_no_cycle() {
+        let chain: Vec<Task> = (0..50).map(|_| writing(&[])).collect();
+        let mut on: HashMap<TaskId, Vec<TaskId>> = HashMap::new();
+        for pair in chain.windows(2) {
+            on.entry(pair[0].id).or_default().push(pair[1].id);
+        }
+        assert_eq!(cycle_from(chain[0].id, &on), None);
     }
 
     #[test]

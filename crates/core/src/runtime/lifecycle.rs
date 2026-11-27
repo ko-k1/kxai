@@ -251,6 +251,7 @@ impl Runtime {
             timing,
             live_usage,
             scores: scheduler.queued_scores(),
+            waits: scheduler.waits(),
         }
     }
 

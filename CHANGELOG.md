@@ -16,6 +16,10 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **`koteli-cli task waits` says why the queue is stuck (I-057 S4)**: it lists who each queued
+  task waits on and why (`write`, `domain`, `dependency`; new `task.waits` RPC), and the scheduler
+  breaks any wait cycle by failing its youngest task with the cycle named (a guard: none can form
+  today).
 - **Domain limits keep one part of the project from taking every slot (I-057 S2)**: a task's
   domain is the area of its first target (a crate's directory, or `root`); `[scheduler]
   domain_limit` and `[scheduler.domains] "<area>" = N` cap how many tasks of a domain run at once,

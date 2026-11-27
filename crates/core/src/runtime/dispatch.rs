@@ -14,6 +14,17 @@ impl Runtime {
                     self.publish_event(Event::TaskBlocked(waiting, vec![writer]), None, None)
                         .await;
                 }
+                // WHY failed, not left: a cycle never clears by itself, and
+                // every task in it would wait for ever (I-057 S4).
+                let deadlocks = self.scheduler.write().await.take_deadlocks();
+                for (task_id, cycle) in deadlocks {
+                    let mut chain: Vec<String> = cycle.iter().map(ToString::to_string).collect();
+                    chain.push(cycle[0].to_string());
+                    let reason = format!("deadlock: {}", chain.join(" waits on "));
+                    error!(task = %task_id, %reason, "breaking a wait cycle");
+                    self.handle_invariant_failure(task_id, SystemError::Internal(reason))
+                        .await;
+                }
                 return;
             };
             let task_id = task.id;

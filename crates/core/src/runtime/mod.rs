@@ -95,6 +95,8 @@ pub struct RuntimeSnapshot {
     live_usage: HashMap<TaskId, AttemptUsage>,
     /// Each queued task's score, part by part (I-057 S3).
     scores: HashMap<TaskId, crate::scheduler::ScoreParts>,
+    /// Who each queued task waits on, and why (I-057 S4).
+    waits: Vec<crate::scheduler::Wait>,
 }
 
 impl RuntimeSnapshot {
@@ -137,6 +139,11 @@ impl RuntimeSnapshot {
     /// or for a task this runtime never ran.
     pub fn timing(&self, task_id: TaskId) -> Option<&TaskTiming> {
         self.timing.get(&task_id)
+    }
+
+    /// Who each queued task waits on, and why.
+    pub fn waits(&self) -> &[crate::scheduler::Wait] {
+        &self.waits
     }
 
     /// Every queued task's score.
@@ -1536,6 +1543,58 @@ mod tests {
         assert!(attempt.workflow.is_some());
         assert_eq!(attempt.human_wait, Duration::ZERO);
         assert_eq!(attempt.checks, vec![typecheck]);
+        stop_runtime(&api, handle).await;
+    }
+
+    #[tokio::test]
+    async fn a_wait_cycle_fails_its_youngest_task_with_the_cycle_named() {
+        let scheduler = Arc::new(RwLock::new(Scheduler::new(0)));
+        let event_bus = Arc::new(EventBus::new());
+        let mut events = event_bus.subscribe(crate::event::EventFilter::All);
+        let mut runtime = Runtime::new(
+            event_bus,
+            scheduler.clone(),
+            Arc::new(ScriptedWorkflow::with_results(Vec::new())),
+            Arc::new(ImmediateFactory),
+        );
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let (older, younger) = (task(), task());
+        let (older_id, younger_id) = (older.id, younger.id);
+        api.submit_task(older).await.unwrap();
+        api.submit_task(younger).await.unwrap();
+        {
+            let mut scheduler = scheduler.write().await;
+            scheduler.inject_wait(older_id, younger_id);
+            scheduler.inject_wait(younger_id, older_id);
+        }
+
+        // WHY a third task: submitting one runs a scheduling pass.
+        api.submit_task(task()).await.unwrap();
+        wait_for_state(&api, younger_id, TaskState::Cancelled).await;
+        let reason = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Ok(Event::TaskFailed(id, SystemError::Internal(reason))) =
+                    events.recv().await
+                    && id == younger_id
+                {
+                    return reason;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            reason,
+            format!("deadlock: {older_id} waits on {younger_id} waits on {older_id}"),
+        );
+
+        let snapshot = api.snapshot().await.unwrap();
+        assert_eq!(
+            snapshot.task(older_id).unwrap().state,
+            TaskState::Queued,
+            "the older one waits on"
+        );
         stop_runtime(&api, handle).await;
     }
 
@@ -4615,6 +4674,7 @@ mod tests {
             timing,
             live_usage,
             scores: HashMap::new(),
+            waits: Vec::new(),
         };
 
         let spent = |task_id| {

@@ -198,8 +198,64 @@ pub(super) async fn retry_task(
     }
 }
 
+/// Who each queued task waits on, one line each (I-057 S4).
+pub async fn task_waits(
+    gateway: &mut impl crate::gateway::WaitsGateway,
+    output: OutputFormat,
+) -> CliResult<String> {
+    let result = gateway.task_waits().await?;
+    if output == OutputFormat::Json {
+        return serde_json::to_string(&result)
+            .map(|json| format!("{json}\n"))
+            .map_err(crate::error::CliError::internal);
+    }
+    if result.waits.is_empty() {
+        return Ok("No task waits.\n".into());
+    }
+    Ok(result
+        .waits
+        .iter()
+        .map(|wait| {
+            format!(
+                "{} waits on {} ({})\n",
+                wait.task_id, wait.waits_on, wait.kind
+            )
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
+    struct Waiting(Vec<koteli_protocol::TaskWait>);
+
+    #[async_trait::async_trait]
+    impl crate::gateway::WaitsGateway for Waiting {
+        async fn task_waits(&mut self) -> CliResult<koteli_protocol::TaskWaitsResult> {
+            Ok(koteli_protocol::TaskWaitsResult {
+                waits: self.0.clone(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn waits_read_one_per_line_or_say_none() {
+        let mut gateway = Waiting(vec![koteli_protocol::TaskWait {
+            task_id: "task-b".into(),
+            waits_on: "task-a".into(),
+            kind: "domain".into(),
+        }]);
+        assert_eq!(
+            task_waits(&mut gateway, OutputFormat::Text).await.unwrap(),
+            "task-b waits on task-a (domain)\n"
+        );
+        assert_eq!(
+            task_waits(&mut Waiting(Vec::new()), OutputFormat::Text)
+                .await
+                .unwrap(),
+            "No task waits.\n"
+        );
+    }
+
     use async_trait::async_trait;
     use koteli_protocol::{
         TaskAttempt, TaskCheck, TaskCheckRun, TaskComplexity, TaskPlan, TaskRoute, TaskTiming,

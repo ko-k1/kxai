@@ -264,6 +264,11 @@ impl DaemonClient {
         .await
     }
 
+    /// Who each queued task waits on, and why (I-057 S4).
+    pub async fn task_waits(&mut self) -> Result<koteli_protocol::TaskWaitsResult, ClientError> {
+        self.call(RpcMethod::TaskWaits, serde_json::json!({})).await
+    }
+
     /// The Semantic World's version and newest steps (I-055).
     pub async fn world_status(
         &mut self,

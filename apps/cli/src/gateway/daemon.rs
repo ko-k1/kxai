@@ -424,6 +424,13 @@ impl EventSubscription for DaemonEventSubscription {
 }
 
 #[async_trait]
+impl super::WaitsGateway for DaemonGateway {
+    async fn task_waits(&mut self) -> CliResult<koteli_protocol::TaskWaitsResult> {
+        self.client.task_waits().await.map_err(map_request_error)
+    }
+}
+
+#[async_trait]
 impl super::WorldGateway for DaemonGateway {
     async fn world_status(&mut self) -> CliResult<koteli_protocol::WorldStatusResult> {
         self.client.world_status().await.map_err(map_request_error)
