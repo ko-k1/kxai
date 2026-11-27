@@ -1259,6 +1259,49 @@ async fn worker_context_preloads_a_large_target_as_an_outline_and_a_small_one_wh
 }
 
 #[tokio::test]
+async fn worker_context_lists_world_facts_between_the_memory_and_recent_events_with_their_notes() {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn add() {}")
+        .await
+        .unwrap();
+    let facts =
+        "Semantic World:\nfunction src/lib.rs::add (block changed at v9): STALE: review failed";
+    let notes =
+        vec!["STALE: Semantic World (1 definition's latest evidence predates its code)".to_owned()];
+    let input = |task: Task, backend: Arc<ScriptedBackend>| {
+        worker_input(task, AgentId::new(), backend, repo.clone())
+            .with_project_memory("Project memory:\nitem".into())
+            .with_recent_events("Recent events:\nline".into())
+            .with_world_facts(Some(facts.into()), notes.clone())
+    };
+
+    let backend = Arc::new(ScriptedBackend::new(vec![response("done", 1, vec![])]));
+    let messages = first_turn_messages(input(task("src/lib.rs"), backend.clone()), backend).await;
+    let memory_at = position_of(&messages, "worker_project_memory").expect("memory");
+    let world_at = position_of(&messages, "worker_world_facts").expect("world facts");
+    let events_at = position_of(&messages, "worker_recent_events").expect("recent events");
+    assert!(memory_at < world_at && world_at < events_at, "{messages:?}");
+    assert!(
+        messages[world_at]
+            .1
+            .contains("function src/lib.rs::add (block changed at v9)")
+    );
+    let header = &messages[position_of(&messages, "worker_context_header").unwrap()].1;
+    assert!(
+        header.contains("STALE: Semantic World (1 definition"),
+        "{header}"
+    );
+
+    let mut blind = task("src/lib.rs");
+    blind.tool_permissions.read = false;
+    let backend = Arc::new(ScriptedBackend::new(vec![response("done", 1, vec![])]));
+    let messages = first_turn_messages(input(blind, backend.clone()), backend).await;
+    assert_eq!(position_of(&messages, "worker_world_facts"), None);
+    let header = &messages[position_of(&messages, "worker_context_header").unwrap()].1;
+    assert!(!header.contains("Semantic World"), "{header}");
+}
+
+#[tokio::test]
 async fn worker_context_leaves_out_hints_beyond_its_budget_and_says_so_in_its_header() {
     let repo = Arc::new(TestRepository::new());
     repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")

@@ -21,5 +21,6 @@ pub mod router;
 mod test_support;
 pub mod workspace;
 pub mod world;
+pub mod world_facts;
 
 pub use agent::ApplicationBehaviorFactory;

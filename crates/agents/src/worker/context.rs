@@ -65,6 +65,8 @@ pub struct CodeWorkerInput {
     recent_events: Option<String>,
     world_version: Option<u64>,
     unknown_sections: Vec<(&'static str, String)>,
+    world_facts: Option<String>,
+    world_notes: Vec<String>,
     guidance: Option<ChatMessage>,
     meter: Option<Arc<TokenMeter>>,
     checkpoints: Option<Checkpointing>,
@@ -107,6 +109,8 @@ impl CodeWorkerInput {
             recent_events: None,
             world_version: None,
             unknown_sections: Vec::new(),
+            world_facts: None,
+            world_notes: Vec::new(),
             guidance: None,
             meter: None,
             checkpoints: None,
@@ -211,6 +215,14 @@ impl CodeWorkerInput {
     /// date, never as instructions.
     pub fn with_project_memory(mut self, memory: String) -> Self {
         self.project_memory = Some(memory);
+        self
+    }
+
+    /// The Semantic World section (I-060 S3): the target definitions and
+    /// their latest evidence, and its `STALE`/`UNKNOWN` header notes.
+    pub fn with_world_facts(mut self, facts: Option<String>, notes: Vec<String>) -> Self {
+        self.world_facts = facts;
+        self.world_notes = notes;
         self
     }
 
@@ -382,6 +394,8 @@ impl WorkerContext {
                         world_version: input.world_version,
                         budget: koteli_core::context::budget(input.model.context_window),
                         unknown: &input.unknown_sections,
+                        world_facts: input.world_facts.as_deref(),
+                        world_notes: &input.world_notes,
                     },
                 )
                 .await?;
@@ -604,11 +618,29 @@ async fn assemble_context(
             }),
         ),
         (MEMORY_SECTION, lines(MEMORY_SECTION, project_memory)),
+        (
+            WORLD_SECTION,
+            lines(WORLD_SECTION, hints.world_facts).or_else(|| {
+                // WHY an empty section: its notes (an untracked target) still
+                // reach the header when no definition is listed.
+                (readable && !hints.world_notes.is_empty())
+                    .then(|| SectionBody::Whole(String::new()))
+            }),
+        ),
         (EVENTS_SECTION, lines(EVENTS_SECTION, recent_events)),
     ];
     let (names, sections): (Vec<&'static str>, Vec<Section>) = candidates
         .into_iter()
-        .filter_map(|(name, body)| body.map(|body| (name, Section { name, body })))
+        .filter_map(|(name, body)| {
+            body.map(|body| {
+                let notes = if name == WORLD_SECTION && readable {
+                    hints.world_notes.to_vec()
+                } else {
+                    Vec::new()
+                };
+                (name, Section { name, body, notes })
+            })
+        })
         .unzip();
     let compiled = koteli_core::context::compile(hints.world_version, hints.budget, sections);
     messages.push(ChatMessage::untrusted_user(
@@ -625,6 +657,7 @@ async fn assemble_context(
                 let source = match name {
                     CODE_MAP_SECTION => "worker_code_map",
                     MEMORY_SECTION => "worker_project_memory",
+                    WORLD_SECTION => "worker_world_facts",
                     _ => "worker_recent_events",
                 };
                 messages.push(ChatMessage::untrusted_user(content, source));
@@ -638,6 +671,7 @@ async fn assemble_context(
 const GUIDANCE_SECTION: &str = "project instructions";
 const CODE_MAP_SECTION: &str = "code map";
 const MEMORY_SECTION: &str = "project memory";
+const WORLD_SECTION: &str = "Semantic World";
 const EVENTS_SECTION: &str = "recent events";
 
 /// What the context's optional sections are compiled with (I-060 S2).
@@ -645,6 +679,8 @@ struct Hints<'a> {
     world_version: Option<u64>,
     budget: usize,
     unknown: &'a [(&'static str, String)],
+    world_facts: Option<&'a str>,
+    world_notes: &'a [String],
 }
 
 fn is_directory_scope(id: &str) -> bool {

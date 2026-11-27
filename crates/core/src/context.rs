@@ -44,6 +44,9 @@ pub struct Section {
     /// How the header names it, as "project memory".
     pub name: &'static str,
     pub body: SectionBody,
+    /// Lines its source adds to the header (`STALE: …`, `UNKNOWN: …`),
+    /// kept whether or not the section fits.
+    pub notes: Vec<String>,
 }
 
 /// What the compiler kept.
@@ -64,8 +67,10 @@ pub fn compile(world_version: Option<u64>, budget: usize, sections: Vec<Section>
     let mut used = 0usize;
     let mut kept = Vec::with_capacity(sections.len());
     let mut notes = Vec::new();
+    let given: Vec<&'static str> = sections.iter().map(|section| section.name).collect();
     for section in sections {
         let left = budget.saturating_sub(used);
+        let source_notes = section.notes;
         match section.body {
             SectionBody::Unknown(reason) => {
                 notes.push(format!("UNKNOWN: {} ({reason})", section.name));
@@ -85,11 +90,13 @@ pub fn compile(world_version: Option<u64>, budget: usize, sections: Vec<Section>
                 let mut lines = text.lines();
                 let Some(preamble) = lines.next() else {
                     kept.push(None);
+                    notes.extend(source_notes);
                     continue;
                 };
                 let items: Vec<&str> = lines.collect();
                 if items.is_empty() {
                     kept.push(None);
+                    notes.extend(source_notes);
                     continue;
                 }
                 let mut content = preamble.to_owned();
@@ -123,15 +130,17 @@ pub fn compile(world_version: Option<u64>, budget: usize, sections: Vec<Section>
                 }
             }
         }
+        notes.extend(source_notes);
     }
     let at = world_version.map_or_else(
         || "world unknown".to_owned(),
         |version| format!("world v{version}"),
     );
-    let mut header = format!(
-        "Compiled context at {at}: {used} of {budget} bytes for hints (project instructions, code map, \
-         memory, recent events)."
-    );
+    let mut header = format!("Compiled context at {at}: {used} of {budget} bytes for hints");
+    if !given.is_empty() {
+        header.push_str(&format!(" ({})", given.join(", ")));
+    }
+    header.push('.');
     for note in notes {
         header.push('\n');
         header.push_str(&note);
@@ -155,6 +164,7 @@ mod tests {
         Section {
             name,
             body: SectionBody::Whole(text.into()),
+            notes: Vec::new(),
         }
     }
 
@@ -162,6 +172,7 @@ mod tests {
         Section {
             name,
             body: SectionBody::Lines(text.into()),
+            notes: Vec::new(),
         }
     }
 
@@ -184,6 +195,7 @@ mod tests {
                 Section {
                     name: "recent events",
                     body: SectionBody::Unknown("the journal could not be read".into()),
+                    notes: vec!["STALE: recent events (a note of its own)".into()],
                 },
                 lines("nothing", "Preamble only"),
                 whole("empty", ""),
@@ -212,6 +224,7 @@ mod tests {
                 "Omitted: code map (budget)",
                 "Omitted: project memory (1 of 3 lines; budget)",
                 "UNKNOWN: recent events (the journal could not be read)",
+                "STALE: recent events (a note of its own)",
             ]
         );
     }

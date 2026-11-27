@@ -588,9 +588,7 @@ pub async fn bootstrap_daemon_runtime(
             asker: Arc::new(approvals.clone()),
             memory: memory.clone(),
             node: (node.clone(), grants.clone()),
-            world_clock: world
-                .as_ref()
-                .map(|world| Arc::new(world.clone()) as Arc<dyn koteli_core::world::WorldClock>),
+            world: world.clone(),
         },
     );
     // WHY after the factory: the completion gate reads each task's score
@@ -887,8 +885,9 @@ struct WorkerServices {
     asker: Arc<dyn koteli_core::human_question::HumanAsker>,
     /// The project memory workers are told from (I-054 S3).
     memory: Option<Arc<dyn koteli_core::memory::MemoryStore>>,
-    /// The world whose version compiled worker context states (I-060 S2).
-    world_clock: Option<Arc<dyn koteli_core::world::WorldClock>>,
+    /// The world whose version and evidence compiled worker context states
+    /// (I-060 S2, S3).
+    world: Option<crate::world::WorldService>,
     /// This node and where workers' signed grants are kept (I-058 S2).
     node: (
         koteli_infrastructure::node_identity::NodeIdentity,
@@ -925,8 +924,8 @@ fn create_behavior_factory(
     if let Some(memory) = workers.memory {
         factory = factory.with_memory(memory);
     }
-    if let Some(clock) = workers.world_clock {
-        factory = factory.with_world_clock(clock);
+    if let Some(world) = workers.world {
+        factory = factory.with_world(world);
     }
     factory = factory.with_node(workers.node.0, workers.node.1);
     // WHY the task repository, not the project root: workers edit and

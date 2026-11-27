@@ -28,6 +28,11 @@ None.
 
 ### I-060 A Context Compiler for worker context
 
+#### T-277: I-060 S3 — the Semantic World section of compiled worker context
+- **Status**: ✅ done | **Priority**: high | **Area**: core (section notes), agents (worker context), application (world facts, factory, bootstrap, world service)
+- **Desc**: [plan](../.agents/plans/2026-11-27-i060-s3-world-facts.md): `world_facts` selects the target files' definitions (named first, then newest; 40) with their latest evidence, `STALE` when it predates the block, `UNKNOWN` when none or untracked; sections carry header notes; the factory reads the world service's entities and evidence; the header names its sections.
+- **Acceptance passed** (2026-11-27): live with a scratch daemon and the stub: a worker's request carried `function src/lib.rs::a (block changed at v1): check passed — Semantic (task-…, v14)` between the memory and recent events; a task also targeting `src/extra.rs` got `UNKNOWN: Semantic World (src/extra.rs is not tracked yet)` in its header. Unit tests seen failing first: order, cap, staleness, the line forms, notes through the compiler, the worker message order and read gate. UNVERIFIED live: a `STALE` line (every live change to a definition was a task commit, whose own evidence is newest).
+
 #### T-276: I-060 S2 — workers' hints through the Context Compiler
 - **Status**: ✅ done | **Priority**: high | **Area**: core (context compiler), agents (worker context), application (factory, bootstrap)
 - **Desc**: [plan](../.agents/plans/2026-11-27-i060-s2-compiled-context.md): `koteli_core::context::{budget, compile}`; `assemble_context` compiles instructions, code map, memory, and recent events after the files, with a `worker_context_header`; the factory passes the world version (the world service now built before it) and unreadable memory or journal as `UNKNOWN`.
