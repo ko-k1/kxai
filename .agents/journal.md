@@ -600,3 +600,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-27 | task | I-059 S4a: idempotency keys; split S4 into S4a/b/c; seen live | used: plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-27 | task | I-059 S4b: steering asks survive a restart; seen live after SIGKILL | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-27 | task | I-059 S4c: check_change without waiting; closed I-059 (no Design rows left) | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-11-27 | task | proposed and approved I-060 Context Compiler | used: select-work | helped: - | misled: - | changed: -
