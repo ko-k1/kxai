@@ -3,6 +3,7 @@ pub mod audit;
 pub mod authority;
 pub mod chat;
 pub mod completion_gate;
+pub mod context;
 pub mod cost_report;
 pub mod criteria;
 pub mod dispute;

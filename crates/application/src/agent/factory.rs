@@ -237,6 +237,8 @@ pub struct ApplicationBehaviorFactory {
     /// Where workers' repositories record refused operations for the audit
     /// trail; none records nothing.
     events: Option<Arc<EventBus>>,
+    /// The world's version, which compiled worker context states (I-060 S2).
+    world_clock: Option<Arc<dyn koteli_core::world::WorldClock>>,
     /// Where an implementer's sub-tasks stage their change for it instead
     /// of committing (I-012); the workflow driver must stage through the
     /// same registry. None: sub-tasks commit on their own.
@@ -331,6 +333,7 @@ impl ApplicationBehaviorFactory {
             reviews,
             prices: Arc::default(),
             events: None,
+            world_clock: None,
             disputes: Arc::new(DisputeLedger::new(PLAN_LOG_CAPACITY)),
             staging: None,
             context_routes: Arc::default(),
@@ -416,6 +419,12 @@ impl ApplicationBehaviorFactory {
     }
 
     /// Record each worker's refused repository operations on `events`.
+    /// The world whose version compiled worker context states (I-060 S2).
+    pub fn with_world_clock(mut self, clock: Arc<dyn koteli_core::world::WorldClock>) -> Self {
+        self.world_clock = Some(clock);
+        self
+    }
+
     pub fn with_events(mut self, events: Arc<EventBus>) -> Self {
         self.events = Some(events);
         self
@@ -1159,12 +1168,20 @@ impl ApplicationBehaviorFactory {
         };
         // WHY for every attempt: a retry is told what its own earlier
         // attempts are not, failures of other tasks on these files.
+        // WHY an unreadable source is passed on: the compiled context's
+        // header tells the worker it is missing (I-060 S2).
         let input = match self.project_memory(task).await {
-            Some(memory) => input.with_project_memory(memory),
-            None => input,
+            Ok(Some(memory)) => input.with_project_memory(memory),
+            Ok(None) => input,
+            Err(reason) => input.with_unknown_section("project memory", reason),
         };
         let input = match self.recent_events(task).await {
-            Some(events) => input.with_recent_events(events),
+            Ok(Some(events)) => input.with_recent_events(events),
+            Ok(None) => input,
+            Err(reason) => input.with_unknown_section("recent events", reason),
+        };
+        let input = match &self.world_clock {
+            Some(clock) => input.with_world_version(clock.version()),
             None => input,
         };
         // WHY read here, for every attempt: a resumed or retried attempt
@@ -1539,21 +1556,21 @@ impl ApplicationBehaviorFactory {
     /// What earlier tasks on `task`'s files and their dependents taught,
     /// rendered for its worker, when a memory is kept, the task may read, and
     /// anything is relevant.
-    async fn project_memory(&self, task: &Task) -> Option<String> {
-        let memory = self
-            .memory
-            .as_ref()
-            .filter(|_| task.tool_permissions.read)?;
+    async fn project_memory(&self, task: &Task) -> Result<Option<String>, String> {
+        let Some(memory) = self.memory.as_ref().filter(|_| task.tool_permissions.read) else {
+            return Ok(None);
+        };
         let items = match memory.list().await {
             Ok(items) => items,
             Err(error) => {
-                // WHY logged: memory is a hint, and must never cost the task.
+                // WHY logged and told, not failed: memory is a hint, and must
+                // never cost the task.
                 warn!(task = %task.id, %error, "the project memory could not be read for a worker");
-                return None;
+                return Err("the store could not be read".into());
             }
         };
         if items.is_empty() {
-            return None;
+            return Ok(None);
         }
         let targets: Vec<String> = task
             .target_paths()
@@ -1583,7 +1600,7 @@ impl ApplicationBehaviorFactory {
             .collect();
         let now = crate::memory::hashes_of(self.repository.as_ref(), hashed).await;
         let relevant = koteli_core::memory::relevant(&items, &files, &entities, &now);
-        koteli_core::memory::render(&relevant)
+        Ok(koteli_core::memory::render(&relevant))
     }
 }
 
@@ -1609,11 +1626,10 @@ impl ApplicationBehaviorFactory {
 
     /// What the journal recently recorded about `task`'s targets (I-059 S3),
     /// when events are kept and the task may read.
-    async fn recent_events(&self, task: &Task) -> Option<String> {
-        let events = self
-            .events
-            .as_ref()
-            .filter(|_| task.tool_permissions.read)?;
+    async fn recent_events(&self, task: &Task) -> Result<Option<String>, String> {
+        let Some(events) = self.events.as_ref().filter(|_| task.tool_permissions.read) else {
+            return Ok(None);
+        };
         let files: Vec<String> = task
             .target_paths()
             .iter()
@@ -1630,10 +1646,10 @@ impl ApplicationBehaviorFactory {
             Err(error) => {
                 // WHY logged: the journal is a hint here, never a cost.
                 warn!(task = %task.id, %error, "recent events could not be read for a worker");
-                return None;
+                return Err("the journal could not be read".into());
             }
         };
-        crate::recent_events::recent_events(&replay.records, &files)
+        Ok(crate::recent_events::recent_events(&replay.records, &files))
     }
 
     /// The definitions `targets` use from the files they depend on (one
@@ -4528,11 +4544,12 @@ sys = { package = "demo-sys", path = "../sys" }
         let block = factory
             .project_memory(&task(&["src/app.rs"]))
             .await
+            .unwrap()
             .expect("app.rs uses add");
         assert!(block.contains("mismatched types"), "{block}");
         assert_eq!(
             factory.project_memory(&task(&["src/other.rs"])).await,
-            None,
+            Ok(None),
             "other.rs depends on math.rs but names only sub"
         );
     }
@@ -4606,6 +4623,7 @@ sys = { package = "demo-sys", path = "../sys" }
         let block = with_memory
             .project_memory(&task(&["src/a.rs"]))
             .await
+            .unwrap()
             .expect("an item on a dependent is relevant");
         assert!(
             block.starts_with(koteli_core::memory::MEMORY_PREAMBLE),
@@ -4623,12 +4641,12 @@ sys = { package = "demo-sys", path = "../sys" }
 
         let mut blind = task(&["src/a.rs"]);
         blind.tool_permissions.read = false;
-        assert_eq!(with_memory.project_memory(&blind).await, None);
+        assert_eq!(with_memory.project_memory(&blind).await, Ok(None));
         assert_eq!(
             factory(repository, HashMap::new())
                 .project_memory(&task(&["src/a.rs"]))
                 .await,
-            None,
+            Ok(None),
             "no memory kept, none told"
         );
     }
