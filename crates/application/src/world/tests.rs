@@ -479,3 +479,36 @@ async fn a_tracked_file_deleted_outside_koteli_takes_its_entities_with_it() {
             .all(|entity| entity.path != "src/lib.rs")
     );
 }
+
+#[test]
+fn each_version_is_attributed_to_its_chat_turn_its_task_or_an_outside_edit() {
+    let version = |n: u64, commit: &str, session: Option<&str>| WorldVersion {
+        format: WORLD_FORMAT_VERSION,
+        world_version: n,
+        at: Utc::now(),
+        commit: commit.into(),
+        session: session.map(str::to_owned),
+        files: Vec::new(),
+        entities: Vec::new(),
+    };
+    let versions = vec![
+        version(1, "c1", None),
+        version(2, "c2", Some("chat-1")),
+        version(3, OUTSIDE_COMMIT, None),
+        version(4, "c4", None),
+    ];
+    let edges = vec![koteli_core::world::CausalEdge::new(
+        "world:1".into(),
+        koteli_core::world::CausalKind::CausedBy,
+        "task:task-9".into(),
+        Utc::now(),
+    )];
+
+    let by = changed_by(&versions, &edges);
+
+    assert_eq!(by.get(&1).map(String::as_str), Some("task-9"));
+    assert_eq!(by.get(&2).map(String::as_str), Some("chat chat-1"));
+    assert_eq!(by.get(&3).map(String::as_str), Some("outside koteli"));
+    assert_eq!(by.get(&4), None, "a commit with no edge is not attributed");
+    assert_eq!(by.get(&0), None);
+}

@@ -28,6 +28,7 @@ pub struct WorldFacts {
 pub fn world_facts(
     table: &EntityTable,
     evidence: &[Evidence],
+    by: &std::collections::HashMap<u64, String>,
     targets: &[String],
     description: &str,
 ) -> WorldFacts {
@@ -90,8 +91,13 @@ pub fn world_facts(
                 fact
             }
         };
+        let changer = match by.get(&entity.version).map(String::as_str) {
+            Some("outside koteli") => " outside koteli".to_owned(),
+            Some(by) => format!(" by {by}"),
+            None => String::new(),
+        };
         lines.push(format!(
-            "{} (block changed at v{}): {fact}",
+            "{} (block changed at v{}{changer}): {fact}",
             display(id),
             entity.version
         ));
@@ -247,9 +253,13 @@ mod tests {
             ),
         ];
 
+        let mut by = std::collections::HashMap::new();
+        by.insert(9, "chat chat-1".to_owned());
+        by.insert(7, "outside koteli".to_owned());
         let facts = world_facts(
             &table(),
             &log,
+            &by,
             &["src/lib.rs".into(), "src/new.rs".into()],
             "Make add saturate.",
         );
@@ -265,7 +275,7 @@ mod tests {
         );
         assert!(
             lines[1].starts_with(
-                "function src/lib.rs::sub (block changed at v9): STALE: review failed"
+                "function src/lib.rs::sub (block changed at v9 by chat chat-1): STALE: review failed"
             ),
             "{text}"
         );
@@ -276,7 +286,7 @@ mod tests {
         );
         assert_eq!(
             lines[2],
-            "function src/lib.rs::mul (block changed at v7): UNKNOWN: no evidence recorded"
+            "function src/lib.rs::mul (block changed at v7 outside koteli): UNKNOWN: no evidence recorded"
         );
         assert!(
             !text.contains("div"),
@@ -308,10 +318,10 @@ mod tests {
             format: 1,
             entities,
         };
-        let facts = world_facts(&table, &[], &["src/big.rs".into()], "");
+        let facts = world_facts(&table, &[], &Default::default(), &["src/big.rs".into()], "");
         assert_eq!(facts.text.unwrap().lines().count(), 1 + WORLD_FACT_LINES);
         assert_eq!(
-            world_facts(&table, &[], &["README.md".into()], ""),
+            world_facts(&table, &[], &Default::default(), &["README.md".into()], ""),
             WorldFacts::default()
         );
     }

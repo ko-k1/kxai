@@ -16,6 +16,11 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **Chat turns cannot overwrite a definition changed since they read it; the world names who changed
+  each block (I-061 S3)**: a chat turn's write of a `.rs` file is refused as a tool error naming the
+  definition when that definition also changed since the turn read the file, so the model reads it again;
+  `koteli-cli world entity` and workers' Semantic World section name who last changed each block (`by
+  task-…`, `by chat <session>`, or `outside koteli`). `world.entity` gains an optional `changed_by`.
 - **The Semantic World sees edits made outside koteli (I-061 S2)**: at daemon start, and before each
   attempt for its target files, a tracked file whose definitions changed by hand (an editor, a `git
   pull`) advances the world by one version marked `(outside koteli)` in `koteli-cli world status`, so

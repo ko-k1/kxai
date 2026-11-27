@@ -279,7 +279,7 @@ graph (ADR-0007), the repository's commit log, and the
 
 ## Every change in the world (design, I-061)
 
-**Accepted by the user 2026-11-27 (I-061 S1), with every recommendation below (observe at start and before attempts; refuse a conflicting chat write; attribution and the commit id, no chat evidence). Built: observing outside edits (S2, [what exists today](#what-exists-today)); the chat-turn check and attribution (S3) and the commit id (S4) not yet.**
+**Accepted by the user 2026-11-27 (I-061 S1), with every recommendation below (observe at start and before attempts; refuse a conflicting chat write; attribution and the commit id, no chat evidence). Built: observing outside edits, the chat-turn check, and attribution (S2, S3, [what exists today](#what-exists-today)); the commit id (S4) not yet.**
 
 ### Evidence
 
@@ -397,8 +397,20 @@ World versions and entities (I-055 S2, 2026-11-26):
   refuses the merge with the soft `entities` check, naming it and the world
   version of its change (or "changed outside koteli"); the attempt retries
   on the current file. Other definitions of the file still merge (I-036).
-  Without a world the workflow merges as before. Chat-turn commits are not
-  checked.
+  Without a world the workflow merges as before.
+- **Chat-turn writes** (I-061 S3): a daemon chat turn's `write_file` or
+  `edit_file` of a `.rs` file that changed since the turn read it (another
+  commit, or an edit outside koteli) runs the same comparison over what the
+  turn read, what it writes, and what the file holds now; a definition
+  changed on both sides refuses that write as a tool error naming it, ending
+  `read the file again and redo your edit on what it holds now`, and the
+  file keeps the other change. Other writes, files that did not move, and
+  files other than `.rs` write as before; without a world, no check.
+- **Who changed a block** (I-061 S3): `world.entity` (`changed_by`) and
+  `koteli-cli world entity` name who made each entity's version — `by
+  task-…` (its `caused_by` edge), `by chat <session>`, or `outside koteli` —
+  and a worker's or reviewer's Semantic World section says it on each line:
+  `(block changed at v12 by chat …)`.
 - **Memory by definition** (S5): project memory items name the
   definitions they are about, and workers get the items about definitions
   their targets use ([semantic memory](semantic-memory.md#what-exists-today)).

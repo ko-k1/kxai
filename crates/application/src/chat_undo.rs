@@ -645,6 +645,7 @@ mod tests {
                         registry,
                         session: "chat-1".into(),
                         prefix: PathBuf::from("sub"),
+                        conflicts: None,
                     }),
                     store_dir: Some(state.path().join("store")),
                     staging_root: Some(project.path().to_path_buf()),

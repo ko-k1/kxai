@@ -49,6 +49,10 @@ pub struct WorldEntitySummary {
     /// Its block differs from the one the world recorded: an edit not yet
     /// committed through koteli.
     pub changed: bool,
+    /// Who last changed its block: `task-…`, `chat <session>`, or `outside
+    /// koteli` (I-061 S3); absent when unknown or never changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_by: Option<String>,
 }
 
 /// One piece of evidence about entities (I-055 S3).
@@ -122,6 +126,7 @@ mod tests {
         let entity = WorldEntityResult {
             path: "src/lib.rs".into(),
             entities: vec![WorldEntitySummary {
+                changed_by: None,
                 id: "rust:src/lib.rs::add#function".into(),
                 kind: "rust_symbol".into(),
                 span: Some([1, 3]),

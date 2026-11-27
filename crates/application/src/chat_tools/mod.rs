@@ -62,6 +62,9 @@ pub(crate) struct ChatPins {
     pub session: String,
     /// The turn's root relative to the task workers' repository root.
     pub prefix: PathBuf,
+    /// The world that compares a write's definitions with what changed
+    /// since the turn read the file (I-061 S3); none without a world.
+    pub conflicts: Option<Arc<dyn koteli_core::world::EntityConflicts>>,
 }
 
 /// What a turn's workspace commits to: the store, and the daemon's pins
@@ -340,6 +343,11 @@ pub(crate) fn turn_workspace(
     };
     // WHY under the ignore filter: the pins must hold every byte the commit
     // replaces, and the filter only narrows what the turn may touch.
+    let conflict_check = pins.as_ref().and_then(|pins| {
+        pins.conflicts
+            .clone()
+            .map(|conflicts| (conflicts, pins.prefix.clone()))
+    });
     let base: Arc<dyn Repository> = match pins {
         Some(pins) => Arc::new(PinningRepository::for_chat(
             base,
@@ -354,8 +362,18 @@ pub(crate) fn turn_workspace(
             .map_err(|error| ToolSetupError::Ignore(error.to_string()))?,
     );
     let filtered: Arc<dyn Repository> = Arc::new(AgentIgnoreRepository::new(base, policy.clone()));
-    let workspace = Arc::new(WorkspaceRepository::new(filtered));
-    let tool_repository: Arc<dyn Repository> = workspace.clone();
+    let workspace = Arc::new(WorkspaceRepository::new(filtered.clone()));
+    // WHY checked at the write: the turn's model can read the file again and
+    // redo its edit; at the turn's end only the whole turn could fail.
+    let tool_repository: Arc<dyn Repository> = match conflict_check {
+        Some((conflicts, prefix)) => Arc::new(EntityCheckedRepository {
+            workspace: workspace.clone(),
+            live: filtered,
+            conflicts,
+            prefix,
+        }),
+        None => workspace.clone(),
+    };
     let planned = planned_turn_tools(permissions, shell_mode);
     let has = |tool: TurnTool| planned.contains(&tool);
     let writable_paths = if has(TurnTool::WriteFile) {
@@ -442,6 +460,129 @@ struct ReloadingTransaction {
     inner: Arc<WorkspaceTurnTransaction>,
     overlay: Arc<WorkspaceRepository>,
     undo: Option<UndoTarget>,
+}
+
+/// A chat turn's overlay whose `.rs` writes are refused when a definition
+/// they change also changed since the turn read the file (I-061 S3), as a
+/// task's commit is refused (I-055 S4).
+struct EntityCheckedRepository {
+    workspace: Arc<WorkspaceRepository>,
+    /// The project as it is now, under the turn's ignore filter.
+    live: Arc<dyn Repository>,
+    conflicts: Arc<dyn koteli_core::world::EntityConflicts>,
+    /// The turn's root below the project root, which entity ids are under.
+    prefix: PathBuf,
+}
+
+impl EntityCheckedRepository {
+    async fn check(
+        &self,
+        path: &std::path::Path,
+        ours: &[u8],
+    ) -> Result<(), koteli_shared::error::RepoError> {
+        if path.extension().is_none_or(|extension| extension != "rs") {
+            return Ok(());
+        }
+        let Some(base) = self.workspace.read_base(path)? else {
+            return Ok(());
+        };
+        let current = match self.live.read_file(path).await {
+            Ok(current) => current,
+            Err(koteli_shared::error::RepoError::FileNotFound(_)) => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        if current == base {
+            return Ok(());
+        }
+        let project_path = self.prefix.join(path).to_string_lossy().replace('\\', "/");
+        let conflicts = self
+            .conflicts
+            .conflicts(&project_path, &base, ours, &current)
+            .await;
+        if conflicts.is_empty() {
+            return Ok(());
+        }
+        tracing::info!(path = %project_path, conflicts = conflicts.len(), "a chat turn's write was refused: a definition it changes also changed since it read the file");
+        Err(koteli_shared::error::RepoError::MergeConflict {
+            path: path.to_path_buf(),
+            details: format!(
+                "{}; read the file again and redo your edit on what it holds now",
+                conflicts.join("; ")
+            ),
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl Repository for EntityCheckedRepository {
+    async fn read_file(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<Vec<u8>, koteli_shared::error::RepoError> {
+        self.workspace.read_file(path).await
+    }
+
+    async fn write_file(
+        &self,
+        path: &std::path::Path,
+        content: &[u8],
+    ) -> Result<(), koteli_shared::error::RepoError> {
+        self.check(path, content).await?;
+        self.workspace.write_file(path, content).await
+    }
+
+    async fn snapshot(
+        &self,
+        scope: &[PathBuf],
+    ) -> Result<koteli_shared::event::RepoSnapshot, koteli_shared::error::RepoError> {
+        self.workspace.snapshot(scope).await
+    }
+
+    async fn empty_snapshot(
+        &self,
+    ) -> Result<koteli_shared::event::RepoSnapshot, koteli_shared::error::RepoError> {
+        self.workspace.empty_snapshot().await
+    }
+
+    async fn propose_change(
+        &self,
+        proposal: koteli_shared::event::ChangeProposal,
+    ) -> Result<(), koteli_shared::error::RepoError> {
+        self.workspace.propose_change(proposal).await
+    }
+
+    async fn commit(
+        &self,
+        proposal_id: koteli_shared::id::ProposalId,
+    ) -> Result<koteli_shared::id::CommitId, koteli_shared::error::RepoError> {
+        self.workspace.commit(proposal_id).await
+    }
+
+    async fn rollback(
+        &self,
+        snapshot: koteli_shared::event::RepoSnapshot,
+    ) -> Result<(), koteli_shared::error::RepoError> {
+        self.workspace.rollback(snapshot).await
+    }
+
+    async fn exists(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<bool, koteli_shared::error::RepoError> {
+        self.workspace.exists(path).await
+    }
+
+    async fn glob(&self, pattern: &str) -> Result<Vec<PathBuf>, koteli_shared::error::RepoError> {
+        self.workspace.glob(pattern).await
+    }
+
+    async fn diff(
+        &self,
+        from: &koteli_shared::id::SnapshotId,
+        to: &koteli_shared::id::SnapshotId,
+    ) -> Result<Vec<koteli_shared::event::FileChange>, koteli_shared::error::RepoError> {
+        self.workspace.diff(from, to).await
+    }
 }
 
 #[async_trait]
@@ -540,6 +681,122 @@ fn web_tools(enabled: bool, cache_dir: Option<&Path>) -> Vec<Arc<dyn Tool>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_chat_write_of_a_definition_changed_since_the_turn_read_it_is_refused() {
+        use koteli_infrastructure::repository::InMemoryRepository;
+        use koteli_infrastructure::world_store::FileWorldStore;
+        let home = tempfile::tempdir().unwrap();
+        let live = Arc::new(InMemoryRepository::new());
+        let read = "pub fn add() {}\npub fn sub() {}\n";
+        live.write_file(Path::new("src/lib.rs"), read.as_bytes())
+            .await
+            .unwrap();
+        live.write_file(Path::new("notes.md"), b"old")
+            .await
+            .unwrap();
+        let store = Arc::new(FileWorldStore::new(home.path().join("runtime")));
+        let world = crate::world::WorldService::new(store.clone(), store, live.clone());
+        let workspace = Arc::new(WorkspaceRepository::new(live.clone()));
+        let checked = EntityCheckedRepository {
+            workspace: workspace.clone(),
+            live: live.clone(),
+            conflicts: Arc::new(world),
+            prefix: PathBuf::new(),
+        };
+        checked.read_file(Path::new("src/lib.rs")).await.unwrap();
+        checked.read_file(Path::new("notes.md")).await.unwrap();
+        // Another task's commit changes `add` after the turn read the file.
+        live.write_file(
+            Path::new("src/lib.rs"),
+            b"pub fn add() { let _ = 1; }\npub fn sub() {}\n",
+        )
+        .await
+        .unwrap();
+        live.write_file(Path::new("notes.md"), b"moved")
+            .await
+            .unwrap();
+
+        let both = checked
+            .write_file(
+                Path::new("src/lib.rs"),
+                b"pub fn add() { let _ = 2; }\npub fn sub() {}\n",
+            )
+            .await;
+        let other = checked
+            .write_file(
+                Path::new("src/lib.rs"),
+                b"pub fn add() {}\npub fn sub() { let _ = 3; }\n",
+            )
+            .await;
+        let markdown = checked.write_file(Path::new("notes.md"), b"mine").await;
+
+        match both {
+            Err(koteli_shared::error::RepoError::MergeConflict { details, .. }) => {
+                assert!(details.contains("add"), "{details}");
+                assert!(
+                    details
+                        .ends_with("read the file again and redo your edit on what it holds now"),
+                    "{details}"
+                );
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+        assert!(
+            other.is_ok(),
+            "only `sub` changed on the turn's side: {other:?}"
+        );
+        assert!(markdown.is_ok(), "not a .rs file");
+    }
+
+    #[tokio::test]
+    async fn a_chat_write_to_a_file_that_did_not_move_is_not_checked() {
+        use koteli_infrastructure::repository::InMemoryRepository;
+        let live = Arc::new(InMemoryRepository::new());
+        live.write_file(Path::new("src/lib.rs"), b"pub fn add() {}\n")
+            .await
+            .unwrap();
+        struct Refusing;
+        #[async_trait::async_trait]
+        impl koteli_core::world::EntityConflicts for Refusing {
+            async fn conflicts(&self, _: &str, _: &[u8], _: &[u8], _: &[u8]) -> Vec<String> {
+                vec!["always".into()]
+            }
+        }
+        let workspace = Arc::new(WorkspaceRepository::new(live.clone()));
+        let checked = EntityCheckedRepository {
+            workspace,
+            live,
+            conflicts: Arc::new(Refusing),
+            prefix: PathBuf::new(),
+        };
+        checked.read_file(Path::new("src/lib.rs")).await.unwrap();
+        checked
+            .live
+            .write_file(Path::new("notes.md"), b"old")
+            .await
+            .unwrap();
+        checked.read_file(Path::new("notes.md")).await.unwrap();
+        checked
+            .live
+            .write_file(Path::new("notes.md"), b"moved")
+            .await
+            .unwrap();
+        assert!(
+            checked
+                .write_file(Path::new("notes.md"), b"mine")
+                .await
+                .is_ok(),
+            "only .rs files are compared"
+        );
+
+        assert!(
+            checked
+                .write_file(Path::new("src/lib.rs"), b"pub fn add() { 1; }\n")
+                .await
+                .is_ok()
+        );
+    }
 
     /// Compose the live interactive runtime over a throwaway working tree.
     ///
@@ -1031,6 +1288,7 @@ mod tests {
                     registry,
                     session: "chat-1".into(),
                     prefix: PathBuf::from("sub"),
+                    conflicts: None,
                 }),
                 audit: None,
             },
