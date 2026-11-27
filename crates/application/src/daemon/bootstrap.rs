@@ -269,7 +269,8 @@ pub async fn bootstrap_daemon_runtime(
         .transpose()?;
     let (event_bus, event_journal) = event_bus(config)?;
     let event_bus = Arc::new(event_bus);
-    let mut scheduler = Scheduler::new(config.workers);
+    let mut scheduler =
+        Scheduler::new(config.workers).with_domain_limits(config.domain_limits.clone());
     // WHY only over a project on disk: locks are found in the target files;
     // in memory mode every target stays locked whole (I-056 S2).
     if let (super::RepositoryMode::Project, Some(root)) =

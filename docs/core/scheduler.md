@@ -83,6 +83,19 @@ check refuses a change whose touched definition moved on
 ([consistency model](consistency-model.md#definition-level-consistency-design-i-056)).
 Locks are kept in memory with the queue.
 
+## Domain limits
+
+A task's **domain** is the area of its first writable target
+(`execution_plan::area_of`: a crate's directory, else the first path segment;
+`root` for the project root's area, which includes a root crate's `src/`); a
+task without one is never limited (I-057 S2). `[scheduler] domain_limit = N`
+caps every domain and `[scheduler.domains] "<area>" = N` one of them (0: no
+limit). A queued task whose domain already runs its limit waits as for an
+overlapping write, `TaskBlocked` naming the domain's lowest-id running task,
+and the daemon logs `the task waits: its domain is full` once with the
+domain and its limit. A task yielding its capacity to its children, and the
+task's own ancestors and descendants, do not count.
+
 ## Dependency and capacity state
 
 - `complete_task` releases a running slot and records dependency completion.
@@ -101,7 +114,7 @@ The current scheduler has:
 
 - one process-local queue;
 - one global concurrency limit;
-- no domain/resource-class limits;
+- domain limits by count of running tasks only (no cost or token classes);
 - no deadlines in priority scoring;
 - semantic conflict detection only by definitions a description names (no
   dependents, no non-Rust definitions);
@@ -112,7 +125,7 @@ Those are **Future** product capabilities, not implied by the current API.
 
 ## Domains, scoring, and deadlock design (I-057)
 
-**Accepted by the user 2026-11-27 (I-057 S1), with every decision below; not built yet.**
+**Accepted by the user 2026-11-27 (I-057 S1), with every decision below; domains and their limits built (S2, [below](#domain-limits)); the score and the guard not yet.**
 Documents the two Not Yet Documented rows (domain resource limits, complex
 priority scoring) and designs deadlock detection.
 

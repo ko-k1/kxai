@@ -71,6 +71,32 @@ pub trait DefinitionLocks: Send + Sync {
     fn locks(&self, task: &Task) -> Locks;
 }
 
+/// How many tasks of one domain may run at once (I-057 S2): `default` for
+/// every domain, `by_domain` for named ones; 0 means no limit.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DomainLimits {
+    pub default: usize,
+    pub by_domain: HashMap<String, usize>,
+}
+
+impl DomainLimits {
+    /// The limit of `domain`; 0 when it has none.
+    fn of(&self, domain: &str) -> usize {
+        self.by_domain.get(domain).copied().unwrap_or(self.default)
+    }
+}
+
+/// A task's domain: the area of its first writable target (`root` for the
+/// project root's), or none without one.
+///
+/// WHY the area: it is how the Domain Lead groups a split task's steps
+/// (I-052 S4), so a domain is the same part of the project both see.
+pub fn domain_of(task: &Task) -> Option<String> {
+    let target = writable_targets(task).into_iter().next()?;
+    let area = crate::execution_plan::area_of(&target);
+    Some(if area.is_empty() { "root".into() } else { area })
+}
+
 pub struct Scheduler {
     queue: BinaryHeap<ScheduledTask>,
     queued_tasks: HashSet<TaskId>,
@@ -90,6 +116,8 @@ pub struct Scheduler {
     definition_locks: Option<Arc<dyn DefinitionLocks>>,
     /// Each queued task's locks, found once.
     queued_locks: HashMap<TaskId, Locks>,
+    /// How many tasks of each domain may run at once.
+    domain_limits: DomainLimits,
 }
 
 struct RunningWrites {
@@ -113,7 +141,48 @@ impl Scheduler {
             new_write_waits: Vec::new(),
             definition_locks: None,
             queued_locks: HashMap::new(),
+            domain_limits: DomainLimits::default(),
         }
+    }
+
+    /// Run at most `limits` tasks of each domain at once (I-057 S2).
+    pub fn with_domain_limits(mut self, limits: DomainLimits) -> Self {
+        self.domain_limits = limits;
+        self
+    }
+
+    /// The running task `task` must wait for because its domain is full,
+    /// if any: the lowest-id running task of that domain.
+    ///
+    /// WHY a yielding task and `task`'s family are not counted: a parent
+    /// waiting for its children holds no slot of their work, and a child
+    /// must never wait on its own parent.
+    fn domain_conflict(&self, task: &Task) -> Option<TaskId> {
+        let domain = domain_of(task)?;
+        let limit = self.domain_limits.of(&domain);
+        if limit == 0 {
+            return None;
+        }
+        let running: Vec<TaskId> = self
+            .running_writes
+            .iter()
+            .filter(|(id, _)| !self.capacity_yielding_tasks.contains(id))
+            .filter(|(id, _)| !self.related(task, **id))
+            .filter(|(_, writes)| {
+                writes.targets.first().map(|target| {
+                    let area = crate::execution_plan::area_of(target);
+                    if area.is_empty() {
+                        "root".to_owned()
+                    } else {
+                        area
+                    }
+                }) == Some(domain.clone())
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        (running.len() >= limit)
+            .then(|| running.into_iter().min_by_key(|id| id.0))
+            .flatten()
     }
 
     /// Let tasks on one file run together when the definitions they lock,
@@ -251,9 +320,24 @@ impl Scheduler {
             // spend a full attempt and validation, and the repository then
             // refuses the later commit. Waiting costs neither.
             let locks = self.locks_for(&st.task);
-            if let Some(blocker) = self.write_conflict(&st.task, &locks) {
+            let write_blocker = self.write_conflict(&st.task, &locks);
+            let domain_blocker = write_blocker
+                .is_none()
+                .then(|| self.domain_conflict(&st.task))
+                .flatten();
+            if let Some(blocker) = write_blocker.or(domain_blocker) {
                 if self.write_waits.insert(st.task.id, blocker) != Some(blocker) {
                     self.new_write_waits.push((st.task.id, blocker));
+                    if domain_blocker.is_some() {
+                        let domain = domain_of(&st.task).unwrap_or_default();
+                        tracing::info!(
+                            task = %st.task.id,
+                            %domain,
+                            limit = self.domain_limits.of(&domain),
+                            running = %blocker,
+                            "the task waits: its domain is full"
+                        );
+                    }
                 }
                 temp.push(st);
                 continue;
@@ -584,6 +668,106 @@ mod tests {
         scheduler.complete_task(last.id);
         scheduler.complete_task(first.id);
         assert_eq!(scheduler.schedule_next().unwrap().id, last_too.id);
+    }
+
+    fn capped(default: usize, by_domain: &[(&str, usize)]) -> Scheduler {
+        Scheduler::new(8).with_domain_limits(DomainLimits {
+            default,
+            by_domain: by_domain
+                .iter()
+                .map(|(area, n)| ((*area).to_owned(), *n))
+                .collect(),
+        })
+    }
+
+    #[test]
+    fn a_capped_domain_runs_its_tasks_one_after_the_other_beside_other_domains() {
+        // WHY root: a root crate's `src/` is the project root's area.
+        let mut scheduler = capped(0, &[("root", 1)]);
+        let first = writing(&["src/a.rs"]);
+        let second = writing(&["src/b.rs"]);
+        let docs = writing(&["docs/a.md"]);
+        let free = writing(&[]);
+        for task in [&first, &second, &docs, &free] {
+            scheduler.enqueue(task.clone()).unwrap();
+        }
+
+        let mut started = Vec::new();
+        while let Some(task) = scheduler.schedule_next() {
+            started.push(task.id);
+        }
+
+        assert!(started.contains(&first.id) || started.contains(&second.id));
+        assert!(
+            !(started.contains(&first.id) && started.contains(&second.id)),
+            "src runs one"
+        );
+        assert!(started.contains(&docs.id) && started.contains(&free.id));
+        let waiting = if started.contains(&first.id) {
+            second.id
+        } else {
+            first.id
+        };
+        let running = if waiting == first.id {
+            second.id
+        } else {
+            first.id
+        };
+        assert_eq!(
+            scheduler.take_new_write_waits(),
+            vec![(waiting, running)],
+            "reported once"
+        );
+        assert!(scheduler.schedule_next().is_none());
+        assert!(scheduler.take_new_write_waits().is_empty());
+
+        scheduler.complete_task(running);
+        assert_eq!(scheduler.schedule_next().unwrap().id, waiting);
+    }
+
+    #[test]
+    fn the_default_cap_applies_to_every_domain_and_a_named_one_beats_it() {
+        let mut scheduler = capped(1, &[("docs", 2)]);
+        let docs = [writing(&["docs/a.md"]), writing(&["docs/b.md"])];
+        let crates = [
+            writing(&["crates/x/src/a.rs"]),
+            writing(&["crates/x/src/b.rs"]),
+        ];
+        for task in docs.iter().chain(crates.iter()) {
+            scheduler.enqueue(task.clone()).unwrap();
+        }
+        let mut started = 0;
+        while scheduler.schedule_next().is_some() {
+            started += 1;
+        }
+        assert_eq!(started, 3, "both docs, one of crates/x");
+    }
+
+    #[test]
+    fn a_parent_waiting_for_its_children_does_not_fill_their_domain() {
+        let mut scheduler = capped(1, &[]);
+        let parent = writing(&["src/a.rs", "src/b.rs"]);
+        scheduler.enqueue(parent.clone()).unwrap();
+        assert_eq!(scheduler.schedule_next().unwrap().id, parent.id);
+        let mut child = writing(&["src/a.rs"]);
+        child.parent = Some(parent.id);
+        let stranger = writing(&["src/c.rs"]);
+        scheduler.enqueue(child.clone()).unwrap();
+        assert!(
+            scheduler
+                .schedule_next()
+                .is_some_and(|task| task.id == child.id),
+            "family never waits"
+        );
+        scheduler.enqueue(stranger.clone()).unwrap();
+        assert!(scheduler.schedule_next().is_none(), "the child fills src");
+        assert!(scheduler.yield_task_capacity(parent.id));
+        scheduler.complete_task(child.id);
+        assert_eq!(
+            scheduler.schedule_next().unwrap().id,
+            stranger.id,
+            "the yielding parent does not count"
+        );
     }
 
     #[test]
