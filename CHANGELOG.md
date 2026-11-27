@@ -16,6 +16,10 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **The Semantic World sees edits made outside koteli (I-061 S2)**: at daemon start, and before each
+  attempt for its target files, a tracked file whose definitions changed by hand (an editor, a `git
+  pull`) advances the world by one version marked `(outside koteli)` in `koteli-cli world status`, so
+  evidence about the old code reads `STALE` to workers and reviewers.
 - **The reviewer sees the changed files' history (I-060 S4)**: after its question, the independent
   reviewer's request carries a compiled-context header, the project instructions, the project memory of
   the changed files, and the Semantic World facts about their definitions, under a budget from the

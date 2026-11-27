@@ -607,3 +607,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-27 | task | I-060 S4: reviewer context compiled; closed I-060 | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-27 | task | proposed and approved I-061: the Semantic World sees every change | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-27 | task | I-061 S1: every-change design accepted | used: plan-change, update-docs | helped: - | misled: - | changed: -
+- 2026-11-27 | task | I-061 S2: outside edits observed; first STALE seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -

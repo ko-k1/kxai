@@ -28,6 +28,11 @@ None.
 
 ### I-061 The Semantic World sees every change
 
+#### T-280: I-061 S2 — observing edits made outside koteli
+- **Status**: ✅ done | **Priority**: high | **Area**: application (world service, factory, bootstrap), cli (world status)
+- **Desc**: [plan](../.agents/plans/2026-11-27-i061-s2-observe-outside.md): `WorldService::observe`/`observe_all` record an `outside` version for tracked files whose entities differ; at daemon start and before each attempt; `world status` marks it.
+- **Acceptance passed** (2026-11-27): live with a scratch daemon: at start it recorded `v20 (outside koteli): src/lib.rs`; after `src/auth/session.rs` was edited by hand, the next task's attempt recorded `v21 (outside koteli)`, and its worker got `const src/auth/session.rs::TTL (block changed at v21): STALE: review passed — … (v19) …, before the block changed at v21` with `STALE: Semantic World (1 definition's latest evidence predates its code)` in the header — the first `STALE` seen live. Unit tests seen failing first: only changed files and entities, untracked left alone, a deleted file, nothing changed no version, the CLI mark.
+
 #### T-279: I-061 S1 — design observing outside edits, chat-turn checks, and commit ids
 - **Status**: ✅ done | **Priority**: high | **Area**: docs (Semantic World)
 - **Desc**: the [design](../docs/semantic/semantic-world.md#every-change-in-the-world-design-i-061): outside edits observed at start and before each fresh attempt, recorded as a `world.jsonl` version with commit `outside`; a chat turn's conflicting `.rs` write refused as a tool error; attribution (task, chat session, outside) instead of chat evidence; an optional `TaskRecord.commit` for exact `caused_by`.

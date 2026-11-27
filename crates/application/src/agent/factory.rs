@@ -1196,6 +1196,14 @@ impl ApplicationBehaviorFactory {
             Ok(None) => input,
             Err(reason) => input.with_unknown_section("recent events", reason),
         };
+        // WHY before the version is read: an edit made outside koteli to a
+        // target since the last commit must count, so older evidence reads
+        // STALE (I-061 S2).
+        if let Some(world) = self.world.as_ref().filter(|_| task.tool_permissions.read)
+            && let Err(error) = world.observe(&relative_targets(task)).await
+        {
+            warn!(task = %task.id, %error, "edits made outside koteli to a task's targets could not be observed");
+        }
         let input = match &self.world_clock {
             Some(clock) => input.with_world_version(clock.version()),
             None => input,

@@ -9,7 +9,7 @@ reading_order: 2
 
 # Semantic World
 
-Status: **Partial — design, proposed; [every change in the world](#every-change-in-the-world-design-i-061) designed and accepted (I-061); world versions, file and Rust-symbol entities, evidence, causal edges, a commit check over touched definitions, and memory by definition are built ([what exists today](#what-exists-today), I-055); the rest is Future** as of 2026-11-27.
+Status: **Partial — design, proposed; [every change in the world](#every-change-in-the-world-design-i-061) accepted, outside edits observed (I-061 S2); world versions, file and Rust-symbol entities, evidence, causal edges, a commit check over touched definitions, and memory by definition are built ([what exists today](#what-exists-today), I-055); the rest is Future** as of 2026-11-27.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -279,7 +279,7 @@ graph (ADR-0007), the repository's commit log, and the
 
 ## Every change in the world (design, I-061)
 
-**Accepted by the user 2026-11-27 (I-061 S1), with every recommendation below (observe at start and before attempts; refuse a conflicting chat write; attribution and the commit id, no chat evidence). Not built yet.**
+**Accepted by the user 2026-11-27 (I-061 S1), with every recommendation below (observe at start and before attempts; refuse a conflicting chat write; attribution and the commit id, no chat evidence). Built: observing outside edits (S2, [what exists today](#what-exists-today)); the chat-turn check and attribution (S3) and the commit id (S4) not yet.**
 
 ### Evidence
 
@@ -352,8 +352,16 @@ World versions and entities (I-055 S2, 2026-11-26):
   `~/.koteli/runtime/<project-hash>/world.jsonl` (format 1, newest 2,000)
   with its commit, chat session, files, and the entities that appeared,
   changed, or vanished. A failure to record is logged; the commit stands.
-  Version 0 is the world before koteli's first commit; edits made outside
-  koteli do not advance it.
+  Version 0 is the world before koteli's first commit.
+- **Observed edits** (I-061 S2): at daemon start every file `entities.json`
+  tracks, and before each attempt its target files, are compared with the
+  recorded entities; a file whose blocks changed, appeared, or vanished (or
+  that is gone) advances the world by one version with commit `outside`, no
+  session, and only those files and entities, which take the new version,
+  so evidence recorded before it reads `STALE` in a worker's Semantic World
+  section. Untracked files stay untracked; nothing changed, no version.
+  `koteli-cli world status` marks such a version `(outside koteli)`. A
+  failure to observe is logged and the daemon or attempt goes on.
 - **Entities**: `file:<path>` for every committed file, and
   `rust:<path>::<module path>::<Owner::name>#<kind>` for each non-test Rust
   definition of a committed `.rs` file (a second definition with the same

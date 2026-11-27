@@ -63,11 +63,13 @@ fn text_status(output: &mut impl Write, status: &WorldStatusResult) -> CliResult
     )
     .map_err(CliError::internal)?;
     for version in &status.latest {
-        let by = version
-            .session
-            .as_deref()
-            .map(|session| format!(" (chat {session})"))
-            .unwrap_or_default();
+        // WHY "outside": the world's mark for an edit it observed rather than
+        // a commit of koteli's (I-061 S2).
+        let by = match version.session.as_deref() {
+            Some(session) => format!(" (chat {session})"),
+            None if version.commit == "outside" => " (outside koteli)".to_owned(),
+            None => String::new(),
+        };
         writeln!(
             output,
             "  v{} {}{by}: {} — {} changed",
@@ -149,17 +151,27 @@ mod tests {
             Ok(WorldStatusResult {
                 world_version: 2,
                 entities_tracked: 3,
-                latest: vec![WorldVersionSummary {
-                    world_version: 2,
-                    at: "2026-11-26T10:00:00.123+00:00".into(),
-                    commit: "c".into(),
-                    session: Some("chat-1".into()),
-                    files: vec!["src/lib.rs".into()],
-                    entities: vec![
-                        "file:src/lib.rs".into(),
-                        "rust:src/lib.rs::add#function".into(),
-                    ],
-                }],
+                latest: vec![
+                    WorldVersionSummary {
+                        world_version: 2,
+                        at: "2026-11-26T10:00:00.123+00:00".into(),
+                        commit: "c".into(),
+                        session: Some("chat-1".into()),
+                        files: vec!["src/lib.rs".into()],
+                        entities: vec![
+                            "file:src/lib.rs".into(),
+                            "rust:src/lib.rs::add#function".into(),
+                        ],
+                    },
+                    WorldVersionSummary {
+                        world_version: 1,
+                        at: "2026-11-26T09:00:00+00:00".into(),
+                        commit: "outside".into(),
+                        session: None,
+                        files: vec!["src/lib.rs".into()],
+                        entities: vec!["rust:src/lib.rs::add#function".into()],
+                    },
+                ],
             })
         }
 
@@ -216,7 +228,7 @@ mod tests {
         let (status, _) = printed(WorldCommand::Status, OutputFormat::Text).await;
         assert_eq!(
             status,
-            "World v2: 3 entities tracked\n  v2 2026-11-26T10:00:00 (chat chat-1): src/lib.rs — 2 changed\n"
+            "World v2: 3 entities tracked\n  v2 2026-11-26T10:00:00 (chat chat-1): src/lib.rs — 2 changed\n  v1 2026-11-26T09:00:00 (outside koteli): src/lib.rs — 1 changed\n"
         );
         let (entity, asked) = printed(
             WorldCommand::Entity {
