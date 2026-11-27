@@ -275,6 +275,86 @@ New files: `crates/shared/src/{conversation,node,log_entry}.rs` (M1/M4/M5);
 
 ---
 
+## Peers, log store, and durable inputs (design, I-059)
+
+**Accepted by the user 2026-11-27 (I-059 S1), with every decision below (`ed25519-dalek` added when S2 builds it); not built yet.**
+
+### Evidence
+
+- **A daemon can already be reached remotely.** I-047 gives a TLS listener
+  (opt-in), per-client tokens from `koteli-cli pair`, and
+  `~/.koteli/remotes.json`; any daemon is a client of another through it.
+- **The journal is already a log.** The durable event journal is read from
+  a cursor (`subscribe_events_from`), so a reader that knows a cursor can
+  follow it.
+- **Each node has an identity, but only a MAC key.** I-058's `node.key`
+  signs grants only its own node can check; a peer needs to check another
+  node's signature, which takes a public key.
+- **Tasks come only from agents.** ADR-0012: a client never submits a task;
+  a chat agent delegates one through `run_coding_task`.
+- **Inputs are at-least-once.** A client resending a turn after a dropped
+  connection runs it twice; mailbox messages to a running agent live in
+  memory and are lost at a restart; every tool call blocks its turn.
+
+### Recommended shape
+
+1. **Pairing.** `koteli-cli peer add <name> <address>` on node A takes a
+   client token from B's `koteli-cli pair --peer` (I-047's pairing, marked
+   for a peer) and B's public key, and keeps them in `~/.koteli/peers.json`
+   (format 1, mode 0600). B records A's public key in the same file when A
+   first connects with the token. Loopback peers use B's TCP port with that
+   token; remote ones its TLS listener.
+2. **Public-key signatures.** Each node also holds an Ed25519 key pair
+   (`node.ed25519`, 0600; the public half in `node.json`), via
+   `ed25519-dalek` (a new dependency). A peer request is signed over
+   `{from, to, nonce, issued_at, body}`; B refuses one not from a paired
+   node, signed wrongly, older than five minutes, or with a nonce it has
+   seen.
+3. **What a peer may ask.** `peer.run_task {description, targets, criteria}`
+   runs a coding task on B's project as if B's own chat agent delegated it
+   (the same pipeline, plan, checks, and approvals; ADR-0012 holds: the
+   asking peer is an agent), and answers its task id; `peer.task` reads its
+   summary. Nothing else: no file reads, conversations, or tokens.
+   `koteli-cli peer run <name> <targets…> -- <description>` asks;
+   `koteli-cli peer tasks <name>` lists what it asked.
+4. **Log store.** A peer may read B's journal from a cursor, filtered to
+   the tasks it asked for (`peer.events {cursor}`), so A shows the peer
+   task's progress and outcome; the journal itself is unchanged.
+5. **Log-driven context.** A worker's context gains, after the project
+   memory, a `Recent events` block: the newest events (at most 10, 1.5 KB)
+   about its targets: their commits, refused writes, failed checks, and
+   conflicts, from the journal, as untrusted data.
+6. **Durable inputs.** A request may carry an `idempotency_key` in its
+   envelope; the daemon keeps each key's response for 24 hours
+   (`runtime/<project>/idempotency.jsonl`, newest 2,000) and answers a
+   repeat from it without running it again (chat turns, conversation sends,
+   `peer.run_task`). Messages sent to a running worker (steering, asks) are
+   saved with its checkpoint and delivered to the resumed worker after a
+   restart. `check_change` may be dispatched asynchronously
+   (`{"wait": false}`): the worker continues and receives the result as a
+   tool message on its next turn.
+
+### Changes for the user to decide
+
+- Dependency: `ed25519-dalek` (and its `rand_core` feature for key
+  generation).
+- Persisted: `peers.json` (0600), `node.ed25519` (0600) and a public key in
+  `node.json` (format 1 gains an optional field), `idempotency.jsonl`,
+  mailbox messages in worker checkpoints (an optional field).
+- Wire: `peer.run_task`, `peer.task`, `peer.events`; an optional
+  `idempotency_key` on request envelopes; `koteli-cli peer add|run|tasks`,
+  `koteli-cli pair --peer`.
+- Behavior: a paired peer can make this daemon run coding tasks on its
+  project.
+
+### Decisions (accepted 2026-11-27)
+
+1. Pairing through I-047's tokens with `peers.json`; loopback or TLS.
+2. Ed25519 signatures with `ed25519-dalek`, replay-protected.
+3. `peer.run_task`, `peer.task`, `peer.events`, and nothing more.
+4. The `Recent events` block for workers.
+5. Idempotency keys, persisted mailboxes, and async `check_change`.
+
 ## What exists today
 
 Each `kotelid` has a node identity (I-058 S2): `~/.koteli/node.json`
