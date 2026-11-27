@@ -16,6 +16,10 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **The reviewer sees the changed files' history (I-060 S4)**: after its question, the independent
+  reviewer's request carries a compiled-context header, the project instructions, the project memory of
+  the changed files, and the Semantic World facts about their definitions, under a budget from the
+  reviewer model's window.
 - **Workers see the Semantic World's facts about their definitions (I-060 S3)**: a worker's compiled context
   lists each Rust definition in its target files with the world version its code last changed at and its
   latest check, review, or commit evidence, marked `STALE` when that evidence predates the code and
