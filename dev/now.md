@@ -40,7 +40,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | A design answers domains, limits, the score, and deadlock (wait-for edges, breaking a cycle), with config and wire changes listed; the user decides; docs checks pass. | T-262 | done |
 | S2 | A capped domain's tasks run one after the other while another domain's run beside them, seen live. | T-263 | done |
-| S3 | Queued tasks run in score order, the score's parts shown, seen live. | to create | pending |
+| S3 | Queued tasks run in score order, the score's parts shown, seen live. | T-264 | done |
 | S4 | A wait cycle is detected, named, and broken, seen live. | to create | pending |
 
 Next area (alpha scope, 2026-11-26) after I-057: Security + distributed.

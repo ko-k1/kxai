@@ -421,6 +421,35 @@ mod tests {
     }
 
     #[test]
+    fn a_queued_task_s_score_reads_as_its_parts() {
+        let score = TaskScore {
+            total: 155_062,
+            parts: vec![
+                TaskScorePart {
+                    name: "priority".into(),
+                    value: 155_000,
+                },
+                TaskScorePart {
+                    name: "waited".into(),
+                    value: 12,
+                },
+                TaskScorePart {
+                    name: "depth".into(),
+                    value: 50,
+                },
+            ],
+        };
+        assert_eq!(score.line(), "155062: priority 155000, waited 12, depth 50");
+        assert_eq!(
+            serde_json::to_value(&score).unwrap(),
+            serde_json::json!({"total": 155062, "parts": [
+                {"name": "priority", "value": 155000},
+                {"name": "waited", "value": 12},
+                {"name": "depth", "value": 50}]})
+        );
+    }
+
+    #[test]
     fn an_attempt_names_the_world_version_it_read() {
         let mut attempt = retried_attempt();
         attempt.world_version = Some(3);
@@ -788,6 +817,10 @@ pub struct TaskRetriedResult {
 /// Transport-safe immutable task summary.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskSummary {
+    /// A queued task's scheduling score with its parts (I-057 S3); absent
+    /// once it runs and from older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub score: Option<TaskScore>,
     pub id: String,
     pub description: String,
     pub kind: String,
@@ -1362,6 +1395,34 @@ impl TaskTiming {
             rows.push(("Cost with sub-tasks".to_owned(), tree.label()));
         }
         rows
+    }
+}
+
+/// What orders a queued task (I-057 S3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskScore {
+    pub total: u64,
+    /// Each non-zero part by name (`priority`, `waited`, `depth`,
+    /// `dependents`, `risk`, `deadline`).
+    pub parts: Vec<TaskScorePart>,
+}
+
+/// One part of a [`TaskScore`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskScorePart {
+    pub name: String,
+    pub value: u64,
+}
+
+impl TaskScore {
+    /// `155062: priority 155000, waited 12, depth 50`.
+    pub fn line(&self) -> String {
+        let parts: Vec<String> = self
+            .parts
+            .iter()
+            .map(|part| format!("{} {}", part.name, part.value))
+            .collect();
+        format!("{}: {}", self.total, parts.join(", "))
     }
 }
 

@@ -71,6 +71,41 @@ pub trait DefinitionLocks: Send + Sync {
     fn locks(&self, task: &Task) -> Locks;
 }
 
+/// What a queued task's score is made of (I-057 S3).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScoreParts {
+    /// `(255 - priority) * 1000`: an explicit priority still dominates.
+    pub priority: u64,
+    /// 1 per minute queued, at most 600.
+    pub waited: u64,
+    /// 50 per ancestor, so steps finish before their parents move on.
+    pub depth: u64,
+    /// 100 per task that depends on it.
+    pub dependents: u64,
+    /// 75 elevated, 150 high.
+    pub risk: u64,
+    /// 500 within 10 minutes of its deadline, 200 within an hour.
+    pub deadline: u64,
+}
+
+impl ScoreParts {
+    pub fn total(&self) -> u64 {
+        self.priority + self.waited + self.depth + self.dependents + self.risk + self.deadline
+    }
+
+    /// Each part by name, in a fixed order.
+    pub fn named(&self) -> [(&'static str, u64); 6] {
+        [
+            ("priority", self.priority),
+            ("waited", self.waited),
+            ("depth", self.depth),
+            ("dependents", self.dependents),
+            ("risk", self.risk),
+            ("deadline", self.deadline),
+        ]
+    }
+}
+
 /// How many tasks of one domain may run at once (I-057 S2): `default` for
 /// every domain, `by_domain` for named ones; 0 means no limit.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -118,6 +153,8 @@ pub struct Scheduler {
     queued_locks: HashMap<TaskId, Locks>,
     /// How many tasks of each domain may run at once.
     domain_limits: DomainLimits,
+    /// Each scheduled task's parent, for its depth.
+    parents: HashMap<TaskId, TaskId>,
 }
 
 struct RunningWrites {
@@ -142,6 +179,7 @@ impl Scheduler {
             definition_locks: None,
             queued_locks: HashMap::new(),
             domain_limits: DomainLimits::default(),
+            parents: HashMap::new(),
         }
     }
 
@@ -272,6 +310,9 @@ impl Scheduler {
             return Err(SchedulerError::AlreadyScheduled(task.id));
         }
 
+        if let Some(parent) = task.parent {
+            self.parents.insert(task.id, parent);
+        }
         let priority_score = self.calculate_priority(&task);
         self.queued_tasks.insert(task.id);
         self.queue.push(ScheduledTask {
@@ -292,10 +333,54 @@ impl Scheduler {
     }
 
     fn calculate_priority_at(&self, task: &Task, now: DateTime<Utc>) -> u64 {
-        let priority_weight = (255 - task.priority) as u64;
-        let elapsed = now - task.created_at;
-        let age_hours = elapsed.num_hours().max(0) as u64;
-        priority_weight * 1000 + age_hours.min(999)
+        self.score_parts_at(task, now).total()
+    }
+
+    /// `task`'s score at `now`, part by part (I-057 S3).
+    ///
+    /// WHY these inputs: agents create every task with priority 100 and no
+    /// deadline (ADR-0012), so only what the system knows of a task (how
+    /// long it waited, where it sits in its family, who waits on it, what is
+    /// at stake) can tell queued tasks apart.
+    pub fn score_parts_at(&self, task: &Task, now: DateTime<Utc>) -> ScoreParts {
+        use koteli_shared::task::RiskLevel;
+        let waited_minutes = (now - task.created_at).num_minutes().max(0) as u64;
+        // INVARIANT: parents form no cycle; the bound only keeps a broken
+        // chain from looping.
+        let depth = std::iter::successors(task.parent, |id| self.parents.get(id).copied())
+            .take(self.parents.len() + 1)
+            .count() as u64;
+        let deadline = task.deadline.map_or(0, |deadline| {
+            let left = deadline - now;
+            if left <= chrono::Duration::minutes(10) {
+                500
+            } else if left <= chrono::Duration::hours(1) {
+                200
+            } else {
+                0
+            }
+        });
+        ScoreParts {
+            priority: (255 - task.priority) as u64 * 1000,
+            waited: waited_minutes.min(600),
+            depth: 50 * depth,
+            dependents: 100 * self.dag.dependents_of(task.id).len() as u64,
+            risk: match task.brief.risk.level {
+                RiskLevel::Low => 0,
+                RiskLevel::Elevated => 75,
+                RiskLevel::High => 150,
+            },
+            deadline,
+        }
+    }
+
+    /// Each queued task's score now, part by part.
+    pub fn queued_scores(&self) -> HashMap<TaskId, ScoreParts> {
+        let now = Utc::now();
+        self.queue
+            .iter()
+            .map(|scheduled| (scheduled.task.id, self.score_parts_at(&scheduled.task, now)))
+            .collect()
     }
 
     pub fn schedule_next(&mut self) -> Option<Task> {
@@ -392,6 +477,7 @@ impl Scheduler {
         self.capacity_yielding_tasks.remove(&task_id);
         self.running_writes.remove(&task_id);
         self.queued_locks.remove(&task_id);
+        self.parents.remove(&task_id);
         self.completed_tasks.insert(task_id);
     }
 
@@ -767,6 +853,82 @@ mod tests {
             scheduler.schedule_next().unwrap().id,
             stranger.id,
             "the yielding parent does not count"
+        );
+    }
+
+    #[test]
+    fn each_part_of_the_score_comes_from_what_the_system_knows() {
+        use koteli_shared::task::RiskLevel;
+        let mut scheduler = Scheduler::new(4);
+        let now = Utc::now();
+        let parent = writing(&["src/a.rs"]);
+        scheduler.enqueue(parent.clone()).unwrap();
+        let mut child = writing(&["src/b.rs"]);
+        child.parent = Some(parent.id);
+        child.created_at = now - chrono::Duration::minutes(12);
+        child.brief.risk.level = RiskLevel::High;
+        child.deadline = Some(now + chrono::Duration::minutes(5));
+        scheduler.enqueue(child.clone()).unwrap();
+        let mut waiting = queued_task();
+        waiting.dependencies = vec![child.id];
+        scheduler.enqueue(waiting).unwrap();
+
+        let parts = scheduler.score_parts_at(&child, now);
+
+        assert_eq!(
+            parts,
+            ScoreParts {
+                priority: (255 - child.priority) as u64 * 1000,
+                waited: 12,
+                depth: 50,
+                dependents: 100,
+                risk: 150,
+                deadline: 500,
+            }
+        );
+        assert_eq!(
+            parts.total(),
+            parts.named().iter().map(|(_, value)| value).sum::<u64>()
+        );
+        let mut old = queued_task();
+        old.created_at = now - chrono::Duration::days(3);
+        assert_eq!(
+            scheduler.score_parts_at(&old, now).waited,
+            600,
+            "waiting is capped"
+        );
+        let mut later = queued_task();
+        later.deadline = Some(now + chrono::Duration::minutes(30));
+        assert_eq!(scheduler.score_parts_at(&later, now).deadline, 200);
+    }
+
+    #[test]
+    fn the_queue_runs_in_score_order_not_arrival_order() {
+        use koteli_shared::task::RiskLevel;
+        let mut scheduler = Scheduler::new(1);
+        let blocker = writing(&["src/a.rs"]);
+        scheduler.enqueue(blocker.clone()).unwrap();
+        assert_eq!(scheduler.schedule_next().unwrap().id, blocker.id);
+        let first = writing(&["src/b.rs"]);
+        let second = writing(&["src/c.rs"]);
+        let mut risky = writing(&["src/auth.rs"]);
+        risky.brief.risk.level = RiskLevel::High;
+        for task in [&first, &second, &risky] {
+            scheduler.enqueue(task.clone()).unwrap();
+        }
+        assert_eq!(scheduler.queued_scores()[&risky.id].risk, 150);
+
+        scheduler.complete_task(blocker.id);
+        assert_eq!(
+            scheduler.schedule_next().unwrap().id,
+            risky.id,
+            "high risk overtakes"
+        );
+        scheduler.complete_task(risky.id);
+        assert_eq!(
+            scheduler.schedule_next().unwrap().id,
+            first.id,
+            "then arrival order"
         );
     }
 

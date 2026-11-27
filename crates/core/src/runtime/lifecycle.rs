@@ -250,6 +250,7 @@ impl Runtime {
             committed,
             timing,
             live_usage,
+            scores: scheduler.queued_scores(),
         }
     }
 

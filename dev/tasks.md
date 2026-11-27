@@ -28,6 +28,11 @@ None.
 
 ### I-057 Scheduler domains, priority scoring, and deadlock detection
 
+#### T-264: I-057 S3 — the priority score
+- **Status**: ✅ done | **Priority**: high | **Area**: core (scheduler, runtime snapshot), application (task summaries), protocol, cli
+- **Desc**: [plan](../.agents/plans/2026-11-27-i057-s3-priority-score.md): `ScoreParts` replace the priority-and-hours formula; the snapshot carries queued scores; `TaskSummary.score` and the `Score` row.
+- **Acceptance passed** (2026-11-27): live with `workers = 1` and a held worker: tasks on `src/a.rs` (held), `src/b.rs`, `src/c.rs`, then high-risk `src/auth.rs`, queued in that order; `task status` of the queued auth task showed `Score | 155150: priority 155000, risk 150`; the workers started a, auth, b, c. Unit tests for each part and the order, and the wire shape, each seen failing first.
+
 #### T-263: I-057 S2 — domains and their limits
 - **Status**: ✅ done | **Priority**: high | **Area**: core (scheduler), application (config, bootstrap)
 - **Desc**: [plan](../.agents/plans/2026-11-27-i057-s2-domain-limits.md): `domain_of`, `DomainLimits`, the domain wait beside write waits, `[scheduler] domain_limit` and `[scheduler.domains]`.

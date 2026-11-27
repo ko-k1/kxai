@@ -582,6 +582,7 @@ mod tests {
 
     fn task(state: &str, attempts: Vec<TaskAttempt>, cost: Option<TaskCost>) -> TaskSummary {
         TaskSummary {
+            score: None,
             id: "t".into(),
             description: "d".into(),
             kind: "code".into(),

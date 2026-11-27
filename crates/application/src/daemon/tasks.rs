@@ -79,6 +79,15 @@ pub trait RuntimeTaskApi: Send + Sync {
     /// Each task with the checks the runtime recorded for its last attempt
     /// and where its time went, from one snapshot; without a runtime that
     /// records them, none.
+    /// Every queued task's score, part by part (I-057 S3); none without a
+    /// runtime that scores.
+    async fn scores(
+        &self,
+    ) -> Result<std::collections::HashMap<TaskId, koteli_core::scheduler::ScoreParts>, RuntimeError>
+    {
+        Ok(Default::default())
+    }
+
     async fn readings(&self) -> Result<Vec<TaskReading>, RuntimeError> {
         Ok(self
             .tasks()
@@ -111,6 +120,13 @@ impl RuntimeTaskApi for RuntimeHandle {
             .values()
             .cloned()
             .collect())
+    }
+
+    async fn scores(
+        &self,
+    ) -> Result<std::collections::HashMap<TaskId, koteli_core::scheduler::ScoreParts>, RuntimeError>
+    {
+        Ok(RuntimeHandle::snapshot(self).await?.scores().clone())
     }
 
     async fn readings(&self) -> Result<Vec<TaskReading>, RuntimeError> {
@@ -301,9 +317,11 @@ impl TaskService {
             .readings()
             .await
             .map_err(|error| map_runtime_error("list tasks", error))?;
+        let scores = self.runtime.scores().await.unwrap_or_default();
         let mut summaries = Vec::with_capacity(readings.len());
         for reading in &readings {
             let mut summary = self.summary(reading, &readings);
+            summary.score = scores.get(&reading.task.id).map(wire_score);
             self.overlay_stale(reading, &mut summary).await;
             summaries.push(summary);
         }
@@ -326,6 +344,13 @@ impl TaskService {
             .find(|reading| reading.task.id == task_id)
             .ok_or_else(|| DaemonApplicationError::NotFound(format!("task {task_id} not found")))?;
         let mut summary = self.summary(reading, &readings);
+        summary.score = self
+            .runtime
+            .scores()
+            .await
+            .unwrap_or_default()
+            .get(&task_id)
+            .map(wire_score);
         self.overlay_stale(reading, &mut summary).await;
         Ok(summary)
     }
@@ -602,9 +627,26 @@ fn validate_target(index: usize, target: String) -> Result<String, DaemonApplica
 ///
 /// WHY here too: the delegation report reaches only the delegating chat
 /// (ADR-0013, AO5); a human reading the task later needs the same evidence.
+/// `parts` as clients read them: the total and each non-zero part.
+fn wire_score(parts: &koteli_core::scheduler::ScoreParts) -> koteli_protocol::TaskScore {
+    koteli_protocol::TaskScore {
+        total: parts.total(),
+        parts: parts
+            .named()
+            .into_iter()
+            .filter(|(_, value)| *value > 0)
+            .map(|(name, value)| koteli_protocol::TaskScorePart {
+                name: name.into(),
+                value,
+            })
+            .collect(),
+    }
+}
+
 fn task_summary(task: &Task, checks: &[ValidationResult]) -> TaskSummary {
     let risk = &task.brief.risk;
     TaskSummary {
+        score: None,
         id: task.id.to_string(),
         description: task.description.clone(),
         kind: task.kind.clone(),
@@ -897,6 +939,25 @@ pub(crate) fn map_runtime_error(operation: &str, error: RuntimeError) -> DaemonA
 mod tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
+
+    #[test]
+    fn a_score_reaches_clients_as_its_total_and_non_zero_parts() {
+        let parts = koteli_core::scheduler::ScoreParts {
+            priority: 155_000,
+            waited: 12,
+            risk: 150,
+            ..Default::default()
+        };
+        let wire = wire_score(&parts);
+        assert_eq!(wire.total, 155_162);
+        assert_eq!(
+            wire.parts
+                .iter()
+                .map(|part| part.name.as_str())
+                .collect::<Vec<_>>(),
+            ["priority", "waited", "risk"]
+        );
+    }
 
     use tokio::sync::RwLock;
 
