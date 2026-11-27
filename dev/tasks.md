@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-060 A Context Compiler for worker context
+
+#### T-275: I-060 S1 — design the first compiled projection
+- **Status**: ✅ done | **Priority**: high | **Area**: docs (Context Compiler)
+- **Desc**: the [design](../docs/semantic/context-compiler.md#the-first-compiled-projection-design-i-060): a pure `koteli_core::context` compiler; one budget for optional sections (25 % of `context_window` at 4 bytes a token, else 64 KiB, at least 16 KiB); order: instructions, code map, memory, world facts, recent events; a header with the world version and `Omitted`/`UNKNOWN`/`STALE` lines; the reviewer as the second consumer; no config, persisted, or wire change.
+- **Acceptance passed** (2026-11-27): the user accepted every recommendation (budget from the window; the order; the header and markers; the reviewer for S4). Evidence recorded: today's blocks and caps, the 4 MiB-only shared bound, memory and recent events not counted in it.
+
 ### I-059 Peer daemons, a log store, and durable inputs
 
 #### T-274: I-059 S4c — `check_change` without waiting
