@@ -15,11 +15,33 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-058
+- **Status**: proposed
+- **Outcome**: koteli's authority is **signed and checkable across processes**, and its strongest sandbox is real: each daemon has a **node identity** (an id and a rank, with a key it keeps under `~/.koteli/`); the capability grants it compiles for an agent (I-019's typed grants) are **signed** by that node and checked before a tool or a sub-process acts on them, so a grant edited, copied to another task, or expired is refused with a reason; and a **Firecracker** sandbox runs a delegated change's checks in a microVM when the host has Firecracker and KVM, refused with the reason otherwise (OCI stays the default). Each part narrow and seen live ([security model](../docs/core/security-model.md), [MCP architecture](../docs/mcp/architecture.md)).
+- **Why now**: the user took every Design row into alpha scope on 2026-11-26; Security + distributed is the last area, split here into security and identity (I-058) and the distributed runtime (I-059, next).
+- **Source gaps**: Security Model (Sandbox (Firecracker microVM); Signed capability grants), MCP / Distributed Protocol (MCP Node hierarchy (NodeId/Rank); Signed Capability/CapabilityGrant); owning pages: [security model](../docs/core/security-model.md), [MCP architecture](../docs/mcp/architecture.md).
+- **Scope**:
+  - S1 (design, no code): the node identity (id, rank, key, where kept, how rotated); what a signed grant carries (agent, task, capabilities, expiry, node) and its signature scheme (a new dependency is asked first); where grants are checked; how Firecracker is detected, what image and kernel it boots, and what it runs; persisted, config, wire, and dependency changes listed for the user (ask first).
+  - S2: node identity and signed grants, checked at the tool boundary, seen live (a tampered or foreign grant is refused; a valid one works).
+  - S3: the Firecracker sandbox for checks, seen live where the host allows it (and the refusal where it does not).
+- **Non-goals**: peer daemons, remote nodes, and distributed logs (I-059); a certificate authority; signing models' output.
+- **Decisions to make**: S1's choices; the signing dependency and key storage (ask first); config keys; whether Firecracker can be seen live on this host.
+- **First Vertical Slice**: S1's design.
+- **Dependencies**: I-019 (typed grants), the OCI sandbox (validation in a container).
+- **Verification**: live checks with the stub model, the gate on every slice.
+- **Feedback checkpoint**: after S1, and after each slice.
+- **Exit criteria**: S2 and S3 seen live (S3's microVM run, or its refusal with the reason on a host without KVM, with the user's agreement); the four rows at least Partial.
+- **Deferred**: none yet.
 
 ## Queue
 
-None. Next area (alpha scope, 2026-11-26): Security + distributed.
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | A design answers node identity, signed grants and where they are checked, and the Firecracker sandbox, with dependency, persisted, config, and wire changes listed; the user decides; docs checks pass. | to create | pending |
+| S2 | A node signs each agent's grants; a valid grant acts, a tampered, foreign, or expired one is refused with the reason, seen live. | to create | pending |
+| S3 | A delegated change's checks run in a Firecracker microVM where the host allows it, or are refused with the reason, seen live. | to create | pending |
+
+Next (alpha scope, 2026-11-26) after I-058: I-059, the distributed runtime: A2A peer connections, a log store, log-driven context assembly, and durable input messages, deduplication, async tool dispatch, and mailboxes.
 
 ## Last closed
 
