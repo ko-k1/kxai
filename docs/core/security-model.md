@@ -1241,9 +1241,36 @@ valid, what it grants, and why not (`mac does not match`, `issued by node-…`,
 `expired at …`, `not a grant token: …`), exiting 5 when it is not;
 `koteli-cli status` shows the node id and rank.
 
+## Checks in a Firecracker microVM
+
+`[validation] sandbox = "firecracker"` runs each of a delegated change's cargo
+checks in a fresh Firecracker microVM (I-058 S3), from `[firecracker]`:
+`binary` (default `firecracker` on `PATH`), `kernel` (an uncompressed
+`vmlinux`), `rootfs`, `vcpus` (2), `memory_mib` (2048). At start the daemon
+refuses to run, naming every missing piece (the binary, a readable and
+writable `/dev/kvm`, the kernel, the rootfs); it never falls back to the
+host. For each check it packs the change's files (without `target/` and
+`.git/`) into a tar image, boots the kernel with the rootfs read-only as the
+root device and the image read-only as the second drive, and reads the
+serial console.
+
+The rootfs is the user's and its init must:
+
+1. unpack the tar on `/dev/vdb` into a working directory;
+2. read `koteli.cmd=<hex of a JSON array>` (the command) and
+   `koteli.env=<hex of a JSON array of [name, value]>` (its environment, with
+   `KOTELI_GRANT`) from `/proc/cmdline`;
+3. run the command there, printing its output between lines
+   `KOTELI_OUTPUT_BEGIN` and `KOTELI_OUTPUT_END` on the console;
+4. print `KOTELI_EXIT=<code>` and power off.
+
+A boot that ends without `KOTELI_EXIT=` is a hard failure quoting the last
+console lines. A real microVM run is unverified here: the host this was
+built on has no KVM, so the runner is tested against a scripted stand-in.
+
 ## Node identity, signed grants, and Firecracker (design, I-058)
 
-**Accepted by the user 2026-11-27 (I-058 S1), with every decision below; node identity and signed grants built (S2, [below](#signed-grants)); Firecracker not yet.**
+**Accepted by the user 2026-11-27 (I-058 S1), with every decision below; node identity and signed grants built (S2, [below](#signed-grants)); the Firecracker runner built (S3, [below](#checks-in-a-firecracker-microvm)), a real microVM run unverified on a host without KVM.**
 
 ### Evidence
 

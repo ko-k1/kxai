@@ -238,7 +238,18 @@ auto_compact_threshold = 80
 # cache = true                # keep a warm build directory per project
 # cold_timeout_secs = 900     # limit per check for that directory's first build
 # idle_slot_days = 14         # delete slots unused this long at start; 0 keeps them
-# sandbox = "host"            # or "oci": cargo checks in the [agent_sandbox] container
+# sandbox = "host"            # or "oci": cargo checks in the [agent_sandbox] container;
+#                             #    or "firecracker": each check in a microVM (I-058 S3)
+
+# The microVM for sandbox = "firecracker"; the daemon refuses to start without
+# the binary, /dev/kvm, the kernel, or the rootfs (whose init contract is in
+# the security model).
+# [firecracker]
+# binary = "firecracker"
+# kernel = "/path/to/vmlinux"
+# rootfs = "/path/to/rootfs.ext4"
+# vcpus = 2
+# memory_mib = 2048
 
 # How long the durable event journal keeps events.
 # [events]
@@ -268,7 +279,7 @@ port, http_port, workers, repository_mode, repo_path,
 llm_provider, llm_api_key, llm_model, llm_base_url,
 llm_temperature, context_window, auto_compact, auto_compact_threshold, default_agent,
 sandbox, agent_shell, agent_sandbox, image, command_tool, orchestration,
-allow_destructive, validation, tester, consistency, router, scheduler, node, events, prices, telemetry, conversations, remote
+allow_destructive, validation, tester, consistency, router, scheduler, node, firecracker, events, prices, telemetry, conversations, remote
 ```
 
 `[image]` accepts `provider` (`openai_compat` or `mock`, required),

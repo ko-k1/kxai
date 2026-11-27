@@ -101,6 +101,25 @@ pub enum ValidationSandbox {
     Host,
     /// In the `[agent_sandbox]` container, with no network.
     Oci,
+    /// In a Firecracker microVM per check, from `[firecracker]` (I-058 S3).
+    Firecracker,
+}
+
+/// `[firecracker]`: the microVM a check runs in (I-058 S3).
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct FirecrackerFileConfig {
+    /// The `firecracker` binary (default: `firecracker` on `PATH`).
+    pub binary: Option<PathBuf>,
+    /// The guest kernel (an uncompressed `vmlinux`).
+    pub kernel: Option<PathBuf>,
+    /// The guest's root filesystem, holding the toolchain and the init that
+    /// runs the check (its contract is in the security model).
+    pub rootfs: Option<PathBuf>,
+    /// Virtual CPUs (default 2).
+    pub vcpus: Option<u32>,
+    /// Memory in MiB (default 2048).
+    pub memory_mib: Option<u32>,
 }
 
 /// `[events]`: how long the durable event journal keeps events.
@@ -248,6 +267,8 @@ pub struct DaemonFileConfig {
     pub scheduler: Option<SchedulerFileConfig>,
     /// This daemon's rank.
     pub node: Option<NodeFileConfig>,
+    /// The microVM checks run in under `[validation] sandbox = "firecracker"`.
+    pub firecracker: Option<FirecrackerFileConfig>,
     /// What models cost; without it tasks show tokens only.
     pub prices: Option<PricesFileConfig>,
     /// How long the durable event journal keeps events.
@@ -293,6 +314,7 @@ impl fmt::Debug for DaemonFileConfig {
             .field("router", &self.router)
             .field("scheduler", &self.scheduler)
             .field("node", &self.node)
+            .field("firecracker", &self.firecracker)
             .field("events", &self.events)
             .field("prices", &self.prices)
             .field("telemetry", &self.telemetry)
@@ -384,6 +406,9 @@ pub struct ResolvedDaemonConfig {
     pub domain_limits: koteli_core::scheduler::DomainLimits,
     /// This daemon's rank (`[node] rank`, default 0, I-058 S2).
     pub node_rank: u32,
+    /// The microVM checks run in, when `[validation] sandbox` asks for one
+    /// (I-058 S3).
+    pub firecracker: Option<koteli_infrastructure::process::firecracker::FirecrackerSettings>,
     /// What models cost; empty when the user priced none.
     pub prices: PriceTable,
     /// Retention of the durable event journal, which also needs
@@ -459,6 +484,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("router", &self.router)
             .field("domain_limits", &self.domain_limits)
             .field("node_rank", &self.node_rank)
+            .field("firecracker", &self.firecracker)
             .field("events", &self.events)
             .field("prices", &self.prices)
             .field("otlp_endpoint", &self.otlp_endpoint)
@@ -765,6 +791,19 @@ pub fn resolve_daemon_config(
             .and_then(|router| router.mode)
             .unwrap_or_default(),
         node_rank: file.node.and_then(|node| node.rank).unwrap_or(0),
+        firecracker: file.firecracker.clone().map(|firecracker| {
+            koteli_infrastructure::process::firecracker::FirecrackerSettings {
+                binary: firecracker
+                    .binary
+                    .unwrap_or_else(|| PathBuf::from("firecracker")),
+                // WHY empty when unset: the start-up check names a missing
+                // kernel or rootfs, with the rest of what is missing.
+                kernel: firecracker.kernel.unwrap_or_default(),
+                rootfs: firecracker.rootfs.unwrap_or_default(),
+                vcpus: firecracker.vcpus.unwrap_or(2),
+                memory_mib: firecracker.memory_mib.unwrap_or(2048),
+            }
+        }),
         domain_limits: {
             let scheduler = file.scheduler.clone().unwrap_or_default();
             koteli_core::scheduler::DomainLimits {
@@ -1303,6 +1342,28 @@ mod tests {
         assert_eq!(limits.default, 2);
         assert_eq!(limits.by_domain["crates/core"], 1);
         assert!(resolve_with("[scheduler]\nlimit = 2").is_err());
+    }
+
+    #[test]
+    fn the_firecracker_sandbox_and_its_section_are_read() {
+        let resolve_with = |section: &str| {
+            let file: DaemonFileConfig = toml::from_str(section).map_err(|_| ())?;
+            resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
+                .map_err(|_| ())
+        };
+        let resolved = resolve_with(
+            "[validation]\nsandbox = \"firecracker\"\n[firecracker]\nkernel = \"/vm/vmlinux\"\nrootfs = \"/vm/rootfs.ext4\"\nvcpus = 4\n",
+        )
+        .unwrap();
+        assert_eq!(resolved.validation.sandbox, ValidationSandbox::Firecracker);
+        let firecracker = resolved.firecracker.unwrap();
+        assert_eq!(firecracker.kernel, PathBuf::from("/vm/vmlinux"));
+        assert_eq!(firecracker.binary, PathBuf::from("firecracker"));
+        assert_eq!((firecracker.vcpus, firecracker.memory_mib), (4, 2048));
+        assert!(
+            resolve_with("[firecracker]\nkernal = \"/x\"").is_err(),
+            "a misspelled key is refused"
+        );
     }
 
     #[test]

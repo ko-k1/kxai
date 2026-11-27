@@ -1356,7 +1356,8 @@ Highlights since 0.1.0:
   login link for the daemon's web dashboard, text or JSON. `daemon.json`
   gains the daemon's `http_port` for it.
 
-### Changed- **The queue runs by a score, not arrival (I-057 S3)**: queued tasks are ordered by their
+### Changed
+- **The queue runs by a score, not arrival (I-057 S3)**: queued tasks are ordered by their
   priority plus how long they waited, how deep they sit in their family, how many tasks depend on
   them, their risk, and a near deadline, so a high-risk or blocking task no longer waits behind
   earlier plain ones; a queued task's `koteli-cli task status` shows its `Score` and its parts.
@@ -2156,7 +2157,13 @@ Highlights since 0.1.0:
   configuration now reads, instead of the app-data variables it no longer
   does.
 
-### Security- **Each worker's grants are signed by the daemon's node and checked before every write (I-058
+### Security
+- **Delegated checks can run in a Firecracker microVM (I-058 S3)**: `[validation] sandbox =
+  "firecracker"` with a `[firecracker]` kernel and rootfs runs each cargo check in a fresh microVM,
+  reading its result from the console; the daemon refuses to start, naming what is missing (the
+  binary, `/dev/kvm`, the kernel, the rootfs), and never falls back to the host. Not yet seen on a
+  host with KVM.
+- **Each worker's grants are signed by the daemon's node and checked before every write (I-058
   S2)**: the daemon keeps a node identity (`~/.koteli/node.json`, and `node.key`, mode 0600) and
   signs the capability grants it compiles for each worker; an edited, foreign, expired, or
   misplaced grant allows nothing. The task's host-run checks get the grant as `KOTELI_GRANT`
