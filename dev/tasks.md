@@ -28,6 +28,11 @@ None.
 
 ### I-064 Peers across machines
 
+#### T-290: I-064 S2 — `peer events --follow`
+- **Status**: ✅ done | **Priority**: high | **Area**: cli (peer events)
+- **Desc**: [plan](../.agents/plans/2026-11-28-i064-s2-follow-events.md): `follow_events` reads from the last cursor every 2 s, prints only new records (NDJSON with `--output json`), and ends at `--timeout` with `next cursor: N`.
+- **Acceptance passed** (2026-11-28): live with B over TLS: `peer events btls --cursor 2183 --follow --timeout 60` while A's held task `task-01a2211f-145e-…` ran on B printed that task's `TaskCreated`…`AgentNodeMessage` at +7 s and its model and tool calls at +16 s, after the hold, and ended `next cursor: 3126`. Unit tests seen failing first: each record once from the last cursor until the timeout; JSON lines without a cursor line.
+
 #### T-289: I-064 S1 — peers over the TLS listener
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (`Peer.fingerprint`), client (public fingerprint and loopback checks), application (the peer connection), cli (`peer add --fingerprint`, `pair --peer`)
 - **Desc**: [plan](../.agents/plans/2026-11-28-i064-s1-tls-peers.md): the optional `fingerprint` in `peers.json` format 1; `peer add` validates it and refuses a non-loopback address without one; the connection sets `tls_fingerprint` and refuses the same case; `pair --peer` prints the TLS line.

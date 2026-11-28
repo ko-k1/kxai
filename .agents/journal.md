@@ -620,3 +620,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-28 | task | I-063 S3: injection edge cases verified live; closed I-063 | used: live-check-delegation, verify-change | helped: - | misled: - | changed: -
 - 2026-11-28 | task | proposed and approved I-064: peers across machines | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-28 | task | I-064 S1: peers over TLS with pinned fingerprints; seen live | used: plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-11-28 | task | I-064 S2: peer events --follow; closed I-064 | used: plan-change, verify-change | helped: - | misled: - | changed: -

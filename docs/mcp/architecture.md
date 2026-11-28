@@ -392,7 +392,9 @@ A then reads what it asked for, by the same signed requests and checks:
 the task's state, and `koteli-cli peer events b [--cursor N]`
 (`peer.events_of` → `peer.events`) lists B's journal records about A's tasks
 and their sub-tasks from the cursor (up to 200, read 500 at a time; the
-next cursor printed last). Another session's task is answered as not found,
+next cursor printed last; with `--follow` it reads again from the last
+cursor every 2 seconds and prints only new records until interrupted or
+`--timeout`, one JSON record per line with `--output json`, I-064 S2). Another session's task is answered as not found,
 so a peer learns no other task ids; B's refusal reaches A in its category
 (not found, permission, input). (I-059 S3)
 
