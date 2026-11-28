@@ -629,3 +629,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-28 | task | I-068: reviewer recent events; closed I-068 | used: plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-28 | task | proposed and approved I-069: semantic compaction ledger | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-28 | task | I-069 S1: ledger design accepted | used: plan-change, update-docs | helped: - | misled: - | changed: -
+- 2026-11-28 | task | I-069 S2: conversation ledger in chat turns; seen after a compaction | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -

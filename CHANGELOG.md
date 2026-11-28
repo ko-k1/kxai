@@ -16,6 +16,10 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **A conversation's ledger survives compaction (I-069 S2)**: every chat turn of a conversation that
+  delegated tasks starts with their ledger — each task's state and verification, the definitions its
+  commit changed (and whether they changed since), and what is still open — rebuilt from koteli's task
+  records and Semantic World each turn, so compacting the conversation cannot lose it.
 - **The reviewer sees the changed files' recent events too (I-068)**: other tasks' writes and outcomes,
   refused writes, and conflicts follow the project memory and Semantic World facts in its compiled history.
 - **The policy gateway is told its targets' history (I-065)**: when the rules cannot decide which of a

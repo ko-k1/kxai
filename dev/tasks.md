@@ -28,6 +28,11 @@ None.
 
 ### I-069 Semantic compaction: the conversation's ledger
 
+#### T-298: I-069 S2 — the conversation's ledger in each chat turn
+- **Status**: ✅ done | **Priority**: high | **Area**: application (ledger, world, factory, chat service, application)
+- **Desc**: [plan](../.agents/plans/2026-11-28-i069-s2-ledger.md): pure `ledger::ledger`; `WorldService::changes_by_task`; `files_context` takes the ledger as its first section (and gives only it when no file is named); `ChatService::with_task_ledger(TaskService)`.
+- **Acceptance passed** (2026-11-28): live with a scratch daemon and the stub: a conversation delegated `task-01a221bc-78ec-…` (merged VERIFIED); `conversation.compact` removed 4 of its messages (local fallback); the next turn's request carried `Compiled context at world v45: … (conversation ledger)` and `task-01a221bc-78ec-… merged (VERIFIED): Ledger task one.`. Found live and fixed: a turn naming no file listed an empty Semantic World section. Only one task was delegated live: the stub answers any request whose history holds a tool result with "done", so a second delegation in the same conversation never reached it. Unit tests seen failing first: the ledger (order, cap, sub-tasks, changed since, `Open:`), `changes_by_task`, the ledger first and alone in `files_context` with a world.
+
 #### T-297: I-069 S1 — design the conversation's ledger
 - **Status**: ✅ done | **Priority**: high | **Area**: docs (Context Compiler)
 - **Desc**: the [design](../docs/semantic/context-compiler.md#semantic-compaction-the-conversations-ledger-design-i-069): one line per top-level delegated task (newest 20: id, state, verification, description, changed definitions with world versions and "changed since"), `Open:` lines; the first section of every fresh turn's compiled context (`chat_ledger`), derived each turn, never stored; one sentence for the compactor.

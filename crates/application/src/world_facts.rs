@@ -124,7 +124,7 @@ pub fn world_facts(
 }
 
 /// `rust:src/lib.rs::add#function` as `function src/lib.rs::add`.
-fn display(id: &str) -> String {
+pub(crate) fn display(id: &str) -> String {
     let body = id.strip_prefix("rust:").unwrap_or(id);
     match body.rsplit_once('#') {
         Some((path, kind)) => format!("{kind} {path}"),

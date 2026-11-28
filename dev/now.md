@@ -38,7 +38,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | A design decides the ledger's content, bounds, place, derivation, and the compactor's instructions; the user decides. | T-297 | done |
-| S2 | After a compaction removed the turns that delegated tasks, the next turn's compiled context still lists those tasks and their changes, seen live. | to create | pending |
+| S2 | After a compaction removed the turns that delegated tasks, the next turn's compiled context still lists those tasks and their changes, seen live. | T-298 | done |
 | S3 | The compactor's request says outcomes are in the ledger, seen live. | to create | pending |
 
 ## Last closed

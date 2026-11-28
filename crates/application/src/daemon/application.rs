@@ -79,6 +79,9 @@ impl DaemonApplication {
             .with_plans(behaviors.plans())
             .with_resumes(behaviors.resumes())
             .with_prices(status.prices.clone());
+        // WHY here: a conversation's ledger is read from the tasks this
+        // service lists (I-069).
+        let chat = chat.with_task_ledger(tasks.clone());
         Self {
             graph: GraphService::start(events.clone(), tasks.clone(), None),
             tasks,

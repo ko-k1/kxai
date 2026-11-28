@@ -536,3 +536,44 @@ async fn a_record_s_commit_id_names_its_own_version_where_the_files_would_name_a
         .collect();
     assert_eq!(caused, [("world:1".to_owned(), format!("task:{id}"))]);
 }
+
+#[tokio::test]
+async fn a_task_s_changes_are_its_version_s_definitions_and_whether_they_moved_on() {
+    use koteli_core::world::{CausalEdge, CausalKind};
+    let world = world();
+    commit(&world, "src/lib.rs", "pub fn add() {}\npub fn sub() {}\n").await;
+    commit(
+        &world,
+        "src/lib.rs",
+        "pub fn add() { 1; }\npub fn sub() {}\n",
+    )
+    .await;
+    world
+        .service
+        .evidence
+        .record_evidence(
+            Vec::new(),
+            vec![CausalEdge::new(
+                "world:1".into(),
+                CausalKind::CausedBy,
+                "task:task-9".into(),
+                Utc::now(),
+            )],
+        )
+        .await
+        .unwrap();
+
+    let changes = world.service.changes_by_task().await.unwrap();
+
+    let mut ours = changes["task-9"].clone();
+    ours.sort_by(|a, b| a.entity.cmp(&b.entity));
+    assert_eq!(ours.len(), 2, "{ours:?}");
+    assert!(ours[0].entity.ends_with("::add#function"));
+    assert_eq!(
+        (ours[0].version, ours[0].now),
+        (1, Some(2)),
+        "add moved on at v2"
+    );
+    assert!(ours[1].entity.ends_with("::sub#function"));
+    assert_eq!((ours[1].version, ours[1].now), (1, None), "sub did not");
+}

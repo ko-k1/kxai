@@ -263,6 +263,8 @@ pub struct ChatService {
     /// Where a turn's compiled context about the files its message names
     /// comes from (I-062 S2); none, no such context.
     turn_context: Option<Arc<crate::agent::ApplicationBehaviorFactory>>,
+    /// The tasks a conversation's ledger is read from (I-069).
+    task_ledger: Option<super::TaskService>,
 }
 
 /// Where a starting turn's conversation comes from.
@@ -331,6 +333,7 @@ impl ChatService {
             router: crate::router::RouterMode::default(),
             router_world: None,
             turn_context: None,
+            task_ledger: None,
         }
     }
 
@@ -343,6 +346,26 @@ impl ChatService {
         self.router = mode;
         self.router_world = world;
         self
+    }
+
+    /// Read each conversation's ledger from `tasks` (I-069 S2).
+    pub fn with_task_ledger(mut self, tasks: super::TaskService) -> Self {
+        self.task_ledger = Some(tasks);
+        self
+    }
+
+    /// The ledger of conversation `id`: its delegated tasks and what their
+    /// commits changed, or `None` when it delegated nothing.
+    async fn ledger(&self, id: &str) -> Option<String> {
+        let tasks = self.task_ledger.as_ref()?.list_tasks().await.ok()?;
+        let changes = match &self.router_world {
+            Some(world) => world.changes_by_task().await.unwrap_or_else(|error| {
+                warn!(conversation = %id, %error, "a task's changes could not be read for the ledger");
+                Default::default()
+            }),
+            None => Default::default(),
+        };
+        crate::ledger::ledger(&tasks, &changes, id)
     }
 
     /// Give each turn the compiled history of the files its message names
@@ -389,8 +412,9 @@ impl ChatService {
             |path| resolver.resolve_file(path).is_ok_and(|file| file.is_file()),
             |name| definitions.get(name).cloned().unwrap_or_default(),
         );
+        let ledger = self.ledger(&params.conversation_id).await;
         let text = factory
-            .files_context(files, &message.content, &params.conversation_id)
+            .files_context(files, &message.content, &params.conversation_id, ledger)
             .await?;
         Some(koteli_core::tool::ChatMessage::untrusted_user(
             text,

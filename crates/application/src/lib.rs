@@ -9,6 +9,7 @@ pub mod compaction;
 pub mod daemon;
 pub mod grants;
 pub mod idempotency;
+pub mod ledger;
 pub mod locks;
 pub mod memory;
 pub mod peers;

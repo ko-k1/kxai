@@ -251,7 +251,7 @@ hand-over to delegated tasks, so S3 is recent events only), accepted
 
 ## Semantic compaction: the conversation's ledger (design, I-069)
 
-**Accepted by the user 2026-11-28 (I-069 S1), with every recommendation below (the content and bounds, every turn as the first section, the compactor's sentence). Not built yet.**
+**Accepted by the user 2026-11-28 (I-069 S1), with every recommendation below (the content and bounds, every turn as the first section, the compactor's sentence). The ledger is built (S2, [what exists today](#what-exists-today)); the compactor's sentence (S3) not yet.**
 
 ### Evidence
 
@@ -345,6 +345,17 @@ change.
   after the project instructions and the router's line, sent with each of
   the turn's calls and never stored. Nothing named, or nothing to say: no
   message.
+- The conversation's ledger (I-069 S2): every fresh chat turn of a
+  conversation that delegated anything starts its compiled context with it
+  (section `conversation ledger`), before the named files' memory, facts,
+  and events, and also when the message names no file: the conversation's
+  top-level tasks (by its id as their `session`), newest 20, one line each
+  (`task-… merged (VERIFIED): <description>` and the definitions its commit
+  changed, `function src/lib.rs::add at v12, changed since at v15`), then
+  `Open: task-… is failed` (or running, or merged below `VERIFIED`). It is
+  derived each turn from `TaskService` and the world's `caused_by` edges
+  (`WorldService::changes_by_task`) and never stored, so a compaction that
+  removes the turns that delegated keeps it.
 - The policy gateway (I-065): when the routing policy asks a model which
   of a task's targets must change together, its question is followed by
   the same compiled projection of those targets (`files_context`: memory,
