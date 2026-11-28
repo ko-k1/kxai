@@ -1430,6 +1430,9 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **The compactor leaves task outcomes to the conversation's ledger (I-069 S3)**: its instructions say
+  delegated tasks' results are kept outside the summary, so a compacted conversation's summary keeps goals,
+  decisions with their reasons, and outstanding requests.
 - **`[router] mode = "decide"` delegates a change request without a chat model call (I-066)**: a turn
   the router classes `new_task` now runs as a coding task with the message as its description and the
   routed files as targets, as the router design described, instead of a model turn without writing tools;

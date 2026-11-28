@@ -9,7 +9,7 @@ reading_order: 7
 
 # Context Compiler
 
-Status: **Partial — the worker code map is the first compiled projection; a first general compiler compiles each worker's and reviewer's hints, the Semantic World facts among them, under one budget with a header ([I-060](#the-first-compiled-projection-design-i-060)); the chat agent's projection is built ([I-062](#the-chat-agents-projection-design-i-062)), and the policy gateway's (I-065); semantic compaction is Future** as of 2026-11-28.
+Status: **Partial — the worker code map is the first compiled projection; a first general compiler compiles each worker's and reviewer's hints, the Semantic World facts among them, under one budget with a header ([I-060](#the-first-compiled-projection-design-i-060)); the chat agent's projection is built ([I-062](#the-chat-agents-projection-design-i-062)), and the policy gateway's (I-065); semantic compaction is built as the conversation's ledger (I-069)** as of 2026-11-28.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -251,7 +251,7 @@ hand-over to delegated tasks, so S3 is recent events only), accepted
 
 ## Semantic compaction: the conversation's ledger (design, I-069)
 
-**Accepted by the user 2026-11-28 (I-069 S1), with every recommendation below (the content and bounds, every turn as the first section, the compactor's sentence). The ledger is built (S2, [what exists today](#what-exists-today)); the compactor's sentence (S3) not yet.**
+**Accepted by the user 2026-11-28 (I-069 S1), with every recommendation below (the content and bounds, every turn as the first section, the compactor's sentence). Built (S2, S3, [what exists today](#what-exists-today)).**
 
 ### Evidence
 
@@ -355,7 +355,8 @@ change.
   `Open: task-… is failed` (or running, or merged below `VERIFIED`). It is
   derived each turn from `TaskService` and the world's `caused_by` edges
   (`WorldService::changes_by_task`) and never stored, so a compaction that
-  removes the turns that delegated keeps it.
+  removes the turns that delegated keeps it. The compactor's instructions
+  say so (I-069 S3), so its summary leaves task results to the ledger.
 - The policy gateway (I-065): when the routing policy asks a model which
   of a task's targets must change together, its question is followed by
   the same compiled projection of those targets (`files_context`: memory,

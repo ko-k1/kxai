@@ -44,6 +44,7 @@ Rules:
 3. Preserve all file paths, function names, and important error messages
 4. Never include inline code longer than one line — reference by path instead
 5. Keep the summary under the specified token limit
+6. The outcomes of coding tasks the conversation delegated (their state, verification, and changed definitions) are kept outside this summary, in the conversation ledger koteli gives every later turn: keep the user's goals, decisions with their reasons, and requests still outstanding, and do not restate task results
 ";
 
 /// Ask `backend` to summarize `messages` in at most `max_output_tokens`.
@@ -102,6 +103,12 @@ mod tests {
     use koteli_core::tool::{ChatMessage, ChatRole, ToolDef};
 
     use super::*;
+
+    #[test]
+    fn the_compactor_leaves_task_outcomes_to_the_ledger() {
+        assert!(COMPACT_SYSTEM_PROMPT.contains("conversation ledger"));
+        assert!(COMPACT_SYSTEM_PROMPT.contains("do not restate task results"));
+    }
 
     /// One request as the backend saw it: messages, system prompt, context.
     type SeenRequest = (Vec<ChatMessage>, Option<String>, LlmRequestContext);
