@@ -279,7 +279,7 @@ graph (ADR-0007), the repository's commit log, and the
 
 ## Every change in the world (design, I-061)
 
-**Accepted by the user 2026-11-27 (I-061 S1), with every recommendation below (observe at start and before attempts; refuse a conflicting chat write; attribution and the commit id, no chat evidence). Built: observing outside edits, the chat-turn check, and attribution (S2, S3, [what exists today](#what-exists-today)); the commit id (S4) not yet.**
+**Accepted by the user 2026-11-27 (I-061 S1), with every recommendation below (observe at start and before attempts; refuse a conflicting chat write; attribution and the commit id, no chat evidence). Built: observing outside edits, the chat-turn check, attribution, and the commit id (S2–S4, [what exists today](#what-exists-today)).**
 
 ### Evidence
 
@@ -381,10 +381,11 @@ World versions and entities (I-055 S2, 2026-11-26):
   for a merged top-level task, about the entities its world version changed;
   in `evidence.jsonl` (format 1, newest 5,000), each id once.
 - **Causal edges** (S3), in `causal.jsonl` (format 1, newest 10,000):
-  `world:<n> caused_by task:<id>` (the newest unclaimed version without a
-  chat session whose files are exactly the task's committed files, recorded
-  no later than its record: task records keep no commit id; no match, no
-  edge, logged); `task:<id> verified_by evidence:<id>` for each passing check
+  `world:<n> caused_by task:<id>` (the version whose commit is the task
+  record's `commit`, since I-061 S4; for an older record without one, the
+  newest unclaimed version without a chat session whose files are exactly
+  the task's committed files, recorded no later than its record; no match,
+  no edge, logged); `task:<id> verified_by evidence:<id>` for each passing check
   of its last attempt; `attempt:<task>/<n+1> triggered_by evidence:<id>` for
   each failure of attempt `n`; `memory:<decision> supersedes memory:<item>`.
 - **Reading** (S3): `world.entity` adds the evidence about the file's

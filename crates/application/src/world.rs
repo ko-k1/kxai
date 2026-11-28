@@ -347,9 +347,17 @@ impl WorldService {
             .iter()
             .map(|file| file.path.clone())
             .collect();
-        let made = (!committed.is_empty())
-            .then(|| version_of_commit(&versions, &committed, record.saved_at, &claimed))
-            .flatten();
+        // WHY the commit id first: two tasks committing the same files close
+        // together match by files either way (I-061 S4); an older record
+        // without an id falls back to the files.
+        let made = match &record.commit {
+            Some(commit) => versions.iter().find(|version| {
+                &version.commit == commit && !claimed.contains(&version.world_version)
+            }),
+            None => (!committed.is_empty())
+                .then(|| version_of_commit(&versions, &committed, record.saved_at, &claimed))
+                .flatten(),
+        };
         if record.task.state == koteli_shared::task::TaskState::Merged
             && record.task.parent.is_none()
             && made.is_none()

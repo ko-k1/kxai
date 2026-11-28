@@ -15,35 +15,18 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-061
-- **Status**: approved (by the user 2026-11-27, "Approve")
-- **Outcome**: the Semantic World sees **every** change to the project, not only task commits: an edit made outside koteli (the user's editor, a `git pull`) is **observed** and advances the world with the definitions it changed, so evidence about the old code reads `STALE` to workers and reviewers; a **chat turn's commit** gets the same entity check a task's does, and the world names who last changed each block; and each task record keeps its **commit id**, so the causal edge from a world version to the task that made it is exact rather than matched by files. Each part narrow, seen live ([Semantic World](../docs/semantic/semantic-world.md), [evidence and causal graph](../docs/semantic/semantic-world.md#what-exists-today)).
-- **Why now**: I-060 made the world's facts reach workers and reviewers, so a world that misses changes now misleads them: an outside edit leaves evidence about code that no longer exists unmarked, and `STALE` cannot fire. Among the remaining Partial rows this one fixes four at once (Semantic World versions: observations of outside edits; Cognitive transactions: chat-turn commits; Evidence graph: evidence from sources other than tasks; Causal graph: no commit id on task records), and every later world feature builds on it.
-- **Source gaps**: Semantic World (Semantic World, world state, world versions; Cognitive state and cognitive transactions; Evidence graph and verification; Causal graph); owning page: [Semantic World](../docs/semantic/semantic-world.md).
-- **Scope**:
-  - S1 (design, no code): when outside edits are observed (daemon start, before each attempt's context is compiled, or both), what an observed version records, the evidence an observation and a chat-turn commit leave, the chat-turn entity check's outcome (refuse, or warn), and the task record's commit id; persisted changes listed.
-  - S2: outside edits observed: a file changed outside koteli advances the world with its changed definitions, and a worker's Semantic World section marks older evidence `STALE`, seen live.
-  - S3: chat-turn commits checked and evidenced: a chat turn writing a definition a task changed meanwhile gets the entity check's verdict, and its commit leaves evidence, seen live.
-  - S4: exact causal edges: task records keep the commit id, and `caused_by` uses it, seen live in `world entity`.
-- **Non-goals**: watching the filesystem continuously, non-Rust definitions, rename tracking.
-- **Decisions to make**: S1's choices; persisted changes (a world version kind, evidence kinds, a task record field); ask first.
-- **First Vertical Slice**: S1's design, then S2.
-- **Dependencies**: I-055 (world, entities, evidence, causal), I-060 (the world facts workers and reviewers read).
-- **Verification**: live checks with a scratch daemon and the stub model, the gate on every slice.
-- **Feedback checkpoint**: after S1, and after S2.
-- **Exit criteria**: S2 to S4 seen live; the four rows' built parts grow with the user's agreement.
-- **Deferred**: none yet.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | A design decides when outside edits are observed, what observations and chat-turn commits record, the chat-turn check's outcome, and the commit id; the user decides. | T-279 | done |
-| S2 | A file edited outside koteli advances the world, and a worker's Semantic World section marks older evidence `STALE`, seen live. | T-280 | done |
-| S3 | A chat turn's write of a definition another task changed is refused, and the Semantic World names who last changed each block (task, chat session, or outside koteli), seen live. | T-281 | done |
-| S4 | `world entity` shows a `caused_by` edge from the task's own commit id, seen live. | to create | pending |
+None
 
 ## Last closed
+
+I-061 (the Semantic World sees every change) closed 2026-11-28 on its exit
+criteria: the design (S1, T-279); edits made outside koteli observed at
+start and before each attempt, so older evidence reads `STALE` (S2, T-280,
+the first `STALE` seen live); a chat turn's conflicting `.rs` write refused
+and each block attributed to its task, chat session, or an outside edit
+(S3, T-281); task records keeping their commit id for exact `caused_by`
+edges (S4, T-282). Noted: the refusal's wording says "this task"; one
+gate run hit a journal-lock flake in `a_conversation_survives_a_daemon_restart`.
 
 I-060 (a Context Compiler for worker context) closed 2026-11-27 on its
 exit criteria: the design (S1, T-275); workers' hints compiled under one

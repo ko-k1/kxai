@@ -512,3 +512,31 @@ fn each_version_is_attributed_to_its_chat_turn_its_task_or_an_outside_edit() {
     assert_eq!(by.get(&4), None, "a commit with no edge is not attributed");
     assert_eq!(by.get(&0), None);
 }
+
+#[tokio::test]
+async fn a_record_s_commit_id_names_its_own_version_where_the_files_would_name_another() {
+    let world = world();
+    commit(&world, "src/lib.rs", "pub fn a() {}\n").await;
+    commit(&world, "src/lib.rs", "pub fn a() { 1; }\n").await;
+    let versions = world.service.store.latest(usize::MAX).await.unwrap();
+    let first = versions
+        .iter()
+        .find(|version| version.world_version == 1)
+        .unwrap()
+        .commit
+        .clone();
+    // The first task's record is saved after both commits: by files it
+    // matches the newer version, by its commit id the one it made.
+    let record = merged_record("src/lib.rs", Vec::new()).with_commit(Some(first));
+    let id = record.task.id;
+
+    world.service.record_outcome(&record).await.unwrap();
+
+    let edges = world.service.evidence.edges().await.unwrap();
+    let caused: Vec<(String, String)> = edges
+        .iter()
+        .filter(|edge| edge.kind == CausalKind::CausedBy)
+        .map(|edge| (edge.from.clone(), edge.to.clone()))
+        .collect();
+    assert_eq!(caused, [("world:1".to_owned(), format!("task:{id}"))]);
+}

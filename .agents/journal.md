@@ -609,3 +609,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-27 | task | I-061 S1: every-change design accepted | used: plan-change, update-docs | helped: - | misled: - | changed: -
 - 2026-11-27 | task | I-061 S2: outside edits observed; first STALE seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-27 | task | I-061 S3: chat writes checked, block attribution; one flaky restart test seen | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-11-28 | task | I-061 S4: task records keep commit id; closed I-061 | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -

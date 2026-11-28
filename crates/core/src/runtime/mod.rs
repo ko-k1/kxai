@@ -437,6 +437,8 @@ pub struct Runtime {
     /// The files each merged task's commit changed, with the hash each held
     /// after it, so a later read can tell when they changed (`STALE`).
     task_committed: Arc<RwLock<HashMap<TaskId, Vec<CommittedFile>>>>,
+    /// The commit that merged each task, which its record keeps (I-061 S4).
+    task_commits: Arc<RwLock<HashMap<TaskId, String>>>,
     /// Where each task's time went, attempt by attempt.
     task_timing: Arc<RwLock<HashMap<TaskId, TaskTiming>>>,
     /// The sum each running attempt adds its model calls to.
@@ -559,8 +561,11 @@ impl Runtime {
                     .get(task_id)
                     .cloned()
                     .unwrap_or_default();
+                let commit = self.task_commits.read().await.get(task_id).cloned();
                 agent_lifecycle::SnapshotCommand::SaveTask(Box::new(
-                    TaskRecord::finished(task, checks, timing).with_committed(committed),
+                    TaskRecord::finished(task, checks, timing)
+                        .with_committed(committed)
+                        .with_commit(commit),
                 ))
             }
             _ => return,
@@ -680,6 +685,9 @@ impl Runtime {
                         .write()
                         .await
                         .insert(task_id, record.committed);
+                }
+                if let Some(commit) = record.commit {
+                    self.task_commits.write().await.insert(task_id, commit);
                 }
                 continue;
             }
@@ -1449,6 +1457,14 @@ mod tests {
         assert_eq!(
             record.committed, committed,
             "the finished record keeps them"
+        );
+        assert!(
+            record
+                .commit
+                .as_deref()
+                .is_some_and(|commit| !commit.is_empty()),
+            "and the id of the commit that merged it: {:?}",
+            record.commit
         );
 
         let restarted = Arc::new(RecordingTaskStore::default());

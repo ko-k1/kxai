@@ -28,6 +28,7 @@ impl Runtime {
             retry_counts: Arc::new(RwLock::new(HashMap::new())),
             task_checks: Arc::new(RwLock::new(HashMap::new())),
             task_committed: Arc::new(RwLock::new(HashMap::new())),
+            task_commits: Arc::new(RwLock::new(HashMap::new())),
             task_timing: Arc::new(RwLock::new(HashMap::new())),
             live_usage: Arc::new(RwLock::new(HashMap::new())),
             agent_lifecycles: HashMap::new(),

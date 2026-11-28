@@ -28,6 +28,11 @@ None.
 
 ### I-061 The Semantic World sees every change
 
+#### T-282: I-061 S4 — task records keep their commit id
+- **Status**: ✅ done | **Priority**: high | **Area**: core (task record, runtime), application (world causal edges)
+- **Desc**: [plan](../.agents/plans/2026-11-28-i061-s4-commit-id.md): `TaskRecord.commit` (optional within version 1); the runtime keeps it beside the committed files, saves it, and reloads it; `caused_by` uses it before the file match.
+- **Acceptance passed** (2026-11-28): live with a scratch daemon: two tasks committed `src/lib.rs` back to back; their records kept `commit-01a2208c-da57` and `…dedb`, the commits of world v25 and v26, and `causal.jsonl` gained `world:25 -> task 1` and `world:26 -> task 2`; `world entity` named task 2 for v26. Unit tests seen failing first: the field round-trips and is absent when unset (an older record decodes), the runtime saves the id, `caused_by` prefers the commit id over the file match. UNVERIFIED live: the id reloaded after a restart (unit-covered by the record round trip; the reload path mirrors `committed`).
+
 #### T-281: I-061 S3 — chat writes checked; who changed each block
 - **Status**: ✅ done | **Priority**: high | **Area**: core (`read_base`), application (chat tools wrapper, chat service, world attribution, world facts, factory), protocol (`changed_by`), cli (world entity)
 - **Desc**: [plan](../.agents/plans/2026-11-27-i061-s3-chat-check.md): `EntityCheckedRepository` refuses a conflicting `.rs` chat write (`MergeConflict`); `ChatPins.conflicts` from the daemon's world; `changed_by` from sessions, `outside`, and `caused_by` edges, in the facts line, `world.entity`, and the CLI.

@@ -113,7 +113,10 @@ logs it and leaves it in place. Since I-033 S4, a merged task's record also
 keeps `committed`: each file its commit changed, with the content hash it
 held after the commit (`null` for a deletion), which `task status` compares
 with the project to tell `STALE`; a record without it omits the field, and a
-daemon older than I-033 S4 refuses one that has it, as with `plan`;
+daemon older than I-033 S4 refuses one that has it, as with `plan`. Since
+I-061 S4 it also keeps `commit`, the id of the commit that merged it, which
+the Semantic World's `caused_by` edge uses; absent when there is none, and
+refused by an older daemon in the same way;
 `TaskRecord::decode` reads the version first and refuses another version,
 unknown fields, and torn files. Unreadable records are logged and left in
 place.
