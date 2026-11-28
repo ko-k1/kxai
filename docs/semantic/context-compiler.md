@@ -9,7 +9,7 @@ reading_order: 7
 
 # Context Compiler
 
-Status: **Partial — the worker code map is the first compiled projection; a first general compiler compiles each worker's and reviewer's hints, the Semantic World facts among them, under one budget with a header ([I-060](#the-first-compiled-projection-design-i-060)); the chat agent and semantic compaction are Future** as of 2026-11-27.
+Status: **Partial — the worker code map is the first compiled projection; a first general compiler compiles each worker's and reviewer's hints, the Semantic World facts among them, under one budget with a header ([I-060](#the-first-compiled-projection-design-i-060)); the chat agent's projection is designed and accepted ([I-062](#the-chat-agents-projection-design-i-062)); semantic compaction is Future** as of 2026-11-28.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -192,6 +192,62 @@ worker. A profile may declare `context_window` (tokens); most do not.
 
 Decisions 2 (the budget rule), 3 (the order), 4 (the header and markers),
 and 6 (the reviewer as the second consumer), accepted 2026-11-27.
+
+## The chat agent's projection (design, I-062)
+
+**Accepted by the user 2026-11-28 (I-062 S1), with every recommendation below (every naming turn, a fixed 16 KiB, no hand-over to delegated tasks). Not built yet.**
+
+### Evidence
+
+- A chat turn's model calls carry, besides the conversation, per-turn
+  *guidance* that is sent on every call of the turn and never stored in the
+  conversation: the project instructions and, with routing on, the router's
+  one line (`PreparedAgentTurn::new_guided`, `daemon/chat.rs`).
+- The router (I-056 S5) already finds the project files and the
+  definitions a message names (paths that resolve under the project, and
+  identifiers the Semantic World defines), but keeps them only for a
+  `new_task` route; a question ("why does `add` fail?") keeps none, and with
+  `[router] mode = "off"` nothing is routed.
+- Workers and reviewers get the project memory, Semantic World facts, and
+  recent events of their files through the compiler (I-060); a chat turn gets
+  none of them.
+- A task the turn delegates already compiles its own context for its targets
+  when its worker starts, from the state current then.
+
+### Decisions
+
+1. **What it covers.** The files the last user message names (paths) and
+   the files defining the definitions it names, found by the router's
+   scanner for every class of turn and whatever the router's mode (a pure
+   function of the message and the world), at most 8 files; a retry turn
+   reuses its first turn's. *Alternative*: only when the router classes the
+   turn `new_task` (misses the questions that need history most).
+2. **Sections.** The project memory of those files, their Semantic World
+   facts (named definitions first; with `STALE`/`UNKNOWN` and who changed
+   each block), and their recent events, in that order; not the code map
+   (the chat agent reads files itself) and not the instructions (already
+   guidance).
+3. **Where.** One more guidance message after the project instructions and
+   the router's line: the compiled header and sections joined, untrusted
+   data, source `chat_context`. Guidance, so it is sent with each model call
+   of the turn and never stored in the conversation or its compactions; the
+   next turn compiles its own.
+4. **Budget.** A fixed 16 KiB (the compiler's floor), whatever the chat
+   profile's window: the conversation already fills the window, and the
+   hints are about a few named files. *Alternative*: the workers' rule (25 %
+   of the window, else 64 KiB), which can take a large share of a long chat.
+5. **Delegation.** Nothing extra: a delegated task's worker compiles its
+   own context from its targets when it starts, which is newer than the
+   turn's. S3 is recent events only. *Alternative*: pass the turn's
+   compiled text in the task brief (duplicated and possibly older).
+6. **When nothing is named, or no world/memory is kept:** no message.
+7. **Configuration and persistence.** None.
+
+### Decided
+
+Decisions 1 (every turn, any router mode), 4 (a fixed 16 KiB), and 5 (no
+hand-over to delegated tasks, so S3 is recent events only), accepted
+2026-11-28.
 
 ## What exists today
 
