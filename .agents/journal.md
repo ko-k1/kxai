@@ -654,3 +654,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-29 | task | I-074 S2: pause, resume, redirect a running task from chat; seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-29 | task | I-074 S3: scopes; ephemeral turns leave later requests and compaction; seen live; closed I-074 | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-29 | task | fix: router no longer names definitions by plain common words; found in I-074 S3 | used: debug-issue, verify-change | helped: - | misled: - | changed: -
+- 2026-11-29 | task | proposed and approved I-075: re-routing a stalled attempt | used: select-work | helped: - | misled: - | changed: -
