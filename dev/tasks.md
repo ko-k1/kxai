@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-067 Rough edges
+
+#### T-293: I-067 S1 — the journal lock held for a moment by a fork
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (event journal)
+- **Desc**: [plan](../.agents/plans/2026-11-28-i067-s1-journal-lock.md): `take_lock` retries every 50 ms for up to 2 s while the lock file names this process; another process's lock fails at once.
+- **Acceptance passed** (2026-11-28): the new test (a lock duplicated as a fork's inherited descriptor, released after 300 ms) failed before the fix with exactly the gate's shape, `Locked { holder: "pid <this test process>" }`, and passes after it; a lock naming another pid still fails at once (under 500 ms). The gate's flake itself depends on another test's fork landing in that moment, so it cannot be forced; the mechanism is what the test reproduces.
+
 ### I-066 Routing without a model call
 
 #### T-292: I-066 S1 — `decide` delegates a `new_task` turn without a model call

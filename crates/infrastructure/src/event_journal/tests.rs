@@ -575,3 +575,45 @@ async fn a_segment_read_leaves_the_async_thread_free() {
     );
     assert!(lookup.await.unwrap().is_empty());
 }
+
+#[test]
+fn a_lock_this_process_still_holds_through_a_fork_s_descriptor_is_taken_once_released() {
+    let root = tempfile::tempdir().unwrap();
+    let held = take_lock(root.path()).unwrap();
+    // WHY a duplicate: it stands for the descriptor a forked child inherits
+    // until its `exec` closes it, which keeps the `flock` held.
+    let inherited = held.try_clone().unwrap();
+    drop(held);
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(inherited);
+    });
+
+    let taken = take_lock(root.path());
+
+    release.join().unwrap();
+    assert!(taken.is_ok(), "{:?}", taken.err());
+}
+
+#[test]
+fn a_lock_another_process_holds_fails_at_once() {
+    let root = tempfile::tempdir().unwrap();
+    let held = take_lock(root.path()).unwrap();
+    // Another process's lock: the file names another pid.
+    std::fs::write(root.path().join(LOCK_FILE), "999999999").unwrap();
+
+    let started = std::time::Instant::now();
+    let taken = take_lock(root.path());
+
+    assert!(
+        matches!(&taken, Err(FileEventJournalError::Locked { holder, .. }) if holder == "pid 999999999"),
+        "{:?}",
+        taken.as_ref().err()
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(500),
+        "{:?}",
+        started.elapsed()
+    );
+    drop(held);
+}
