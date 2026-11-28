@@ -129,6 +129,59 @@ World Change
 
 This makes interruption graph-based rather than stack-based.
 
+## Scopes and interruption (design, I-074)
+
+**Accepted by the user 2026-11-29 (I-074 S1), with every recommendation below. Not built yet.**
+
+### Evidence
+
+- `router::route` classes a turn `new_task`, `answer`, or `control` (a
+  client command) from its words and the project files and definitions it
+  names (`crates/application/src/router.rs`); nothing records a scope.
+- A message sent while the conversation's turn waits on a delegated task
+  joins a running task as a steering ask (`injection::pick`: never a
+  question; the newest task whose targets it names, else the only one).
+- Steering `interrupt`, `release`, and `ask` exist, and an interrupt is kept
+  across a restart (I-072 S3); nothing in chat sends them.
+- A stored conversation message (`koteli_core::model::Message`) carries no
+  scope; every later turn's request holds the whole history, and the
+  compactor summarizes all of it.
+
+### Decisions
+
+1. **Interrupting words.** A message that is only a control phrase, after
+   trimming, case and a final `.` or `!`, steers instead of joining:
+   pause: `stop`, `wait`, `pause`, `hold on`, `待って`, `止めて`, `ストップ`;
+   go on: `go on`, `continue`, `resume`, `続けて`. A message that starts
+   with `instead,` / `instead:` / `代わりに` redirects: its rest goes to the
+   worker as an ask `The human redirects this task: <rest>` (no pause, so the
+   worker takes it before its next model call). Any longer message routes as
+   today, so "stop using unwrap in src/a.rs" is a change, not a pause.
+2. **Which task.** As injection picks one: the newest running task whose
+   targets the message names, else the only one; with several and none
+   named, nothing is steered and the conversation gets `Which task? <ids>:
+   name its file`. A pause is the steering `interrupt` (kept across a
+   restart), go on is `release`.
+3. **What is shown.** A notice in the conversation (`Paused task-… — send
+   "go on" to continue`, `Resumed task-…`, `Redirected task-…: "<rest>"`),
+   and the worker's timeline shows the steering as today. It never cancels.
+4. **Scopes.** Each routed turn's `Routing:` note gains its scope:
+   `ephemeral` (an answer whose message names no project file or definition
+   and joins no task), `project` (one that names some, or a new task), `task`
+   (a message that joins, pauses, resumes, or redirects a task), and
+   `conversation` (a client command).
+5. **Ephemeral turns are kept out.** The user message of an ephemeral turn,
+   and the answer to it, are marked (`scope: "ephemeral"`, an optional field
+   on the stored message: a persisted, compatible addition). A later turn's
+   request leaves out ephemeral exchanges older than its last 3 turns (a
+   follow-up question still sees the answer it follows), and the compactor
+   leaves them all out of what it summarizes; clients still show them.
+
+### Decided
+
+Decisions 1 to 5, accepted 2026-11-29, decision 5's persisted change (an
+optional field on a stored message) among them.
+
 ## Summary
 
 The Interaction Layer provides the human-to-runtime boundary, while the Semantic World and scheduler maintain long-lived task continuity.
