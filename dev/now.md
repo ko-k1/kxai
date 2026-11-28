@@ -15,7 +15,31 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-074
+- **Status**: approved (by the user 2026-11-29, "Approve")
+- **Outcome**: **interaction scopes and interruption**: (1) a chat message sent while a task the conversation delegated runs can interrupt it — "stop", "wait", "pause" pause its worker (the I-072 steering `interrupt`, kept across a restart), "go on" or "continue" release it, and "instead, …" pauses it and hands it the new instruction — never cancelling it, with a notice in the conversation; and (2) each routed turn carries a scope (`ephemeral`, `conversation`, `task`, `project`) in its `Routing:` note, decided deterministically, and an ephemeral turn (a question that names nothing of the project) is kept out of what later turns and delegated tasks are given (the ledger, the compactor's summary, injection). Each seen live ([interaction routing](../docs/semantic/interaction-routing.md)).
+- **Why now**: chosen by the user 2026-11-29 (group B); the "Interaction routing" row lists "scopes, interruption" as missing.
+- **Source gaps**: Semantic World (Interaction routing); owning page: [interaction routing](../docs/semantic/interaction-routing.md).
+- **Scope**:
+  - S1 (design, no code): the words or classes that interrupt, release, and redirect (and in which languages), which running task they address (as injection picks one), what the conversation and the task's timeline show, which scopes exist and how each is decided, and what "kept out" means for an ephemeral turn.
+  - S2: interruption, seen live (a running task paused by a message, released by another).
+  - S3: scopes, seen live (an ephemeral question's turn left out of a later turn's context).
+- **Non-goals**: cancelling by message (`/stop` and `task cancel` already do), a model deciding the class.
+- **Decisions to make**: S1's choices; any persisted change (ask first).
+- **First Vertical Slice**: S1.
+- **Dependencies**: I-056 S5 (router), I-063 (injection), I-072 S3 (kept steering).
+- **Verification**: unit tests seen failing first; live checks with the stub; the gate.
+- **Feedback checkpoint**: after S1.
+- **Exit criteria**: S2 and S3 seen live; the row's "Missing" is empty or what remains is agreed.
+- **Deferred**: none yet.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | A design decides the interrupting words, the task they address, the scopes and what an ephemeral turn is kept out of; the user decides. | to create | pending |
+| S2 | A message pauses a running delegated task and another releases it, seen live. | to create | pending |
+| S3 | An ephemeral question's turn is left out of a later turn's context, seen live. | to create | pending |
 
 ## Last closed
 
