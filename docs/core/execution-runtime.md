@@ -328,7 +328,7 @@ crash leaves the previous snapshot readable.
 
 ## Tools without waiting and steering across a restart (design, I-072)
 
-**Accepted by the user 2026-11-28 (I-072 S1), with every recommendation below. Not built yet.**
+**Accepted by the user 2026-11-28 (I-072 S1), with every recommendation below. Decision 1 and the in-attempt half of decision 2 built by S2 ([asking mid-task](adaptive-orchestration.md#what-exists-today)); the note after a restart and decisions 4–5 not yet.**
 
 ### Evidence
 

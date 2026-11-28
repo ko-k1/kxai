@@ -1230,6 +1230,10 @@ impl ApplicationBehaviorFactory {
             Some(tool) => input.with_background_checks(tool.background()),
             None => input,
         };
+        let input = match &ask_human {
+            Some(tool) => input.with_background_answers(tool.background()),
+            None => input,
+        };
         Ok(Box::new(Authorized {
             inner: Box::new(self.code_behaviors.create(input).await?),
             authority,

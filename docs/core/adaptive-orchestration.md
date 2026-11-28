@@ -1292,7 +1292,18 @@ What a run works on:
   security decision, so the audit trail does not record it. Not covered: a
   typed reply from the GUI, the dashboard, or `koteli-cli ask` (they reach
   the no-answer path), and sub-tasks two levels below the delegated task
-  ([design](#asking-the-delegating-human-mid-task-design)).
+  ([design](#asking-the-delegating-human-mid-task-design)). Without waiting
+  (I-072 S2): `ask_human {"question": …, "wait": false}` reserves a
+  question and returns at once (`Asked without waiting: the human's answer
+  joins a later turn; …`), the ask running in the attempt's
+  `BackgroundAnswers`; the worker works on, so the deadline does not move,
+  and the reply joins its next model turn after it arrives as `Answer to
+  the question you asked without waiting ("<question>"): <the reply text>`.
+  One question is pending at a time (another is refused and spends none).
+  A worker that answers while its question is pending waits for the reply
+  on the wait clock and gets one more turn with it. The ask belongs to the
+  attempt and is aborted when the attempt ends, which withdraws the
+  question; it stays counted ([design](execution-runtime.md#tools-without-waiting-and-steering-across-a-restart-design-i-072)).
 
 ## One commit per split task (design)
 

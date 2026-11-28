@@ -28,6 +28,11 @@ None.
 
 ### I-072 Tools without waiting, and steering across a restart
 
+#### T-307: I-072 S2 — `ask_human` without waiting
+- **Status**: ✅ done | **Priority**: high | **Area**: agents (ask_human, worker), application (factory)
+- **Desc**: [plan](../.agents/plans/2026-11-28-i072-s2-ask-background.md): `"wait": false` on `ask_human`, `BackgroundAnswers` owned by the attempt, joined by the worker's next turn or waited for by its answer on the wait clock; the factory hands it to the worker like background checks.
+- **Acceptance passed** (2026-11-28): live with a scratch daemon and the stub; `koteli-cli ask --unattended wait` delegated and `koteli-cli chat --resume` answered the delegation and, 15 s later, the question: the worker asked at 738.9, wrote its file at 739.0, the reply came at 753.8 (`waited_ms=14936`), and its next turn carried `The human answered: hours`; the task merged. First found live: `-y` answers a worker's question as an approval, so a live check of a typed answer needs another client. UNVERIFIED live: an answer joining a turn while the worker still works (the stub worker finished first, so the wait path ran; the in-loop path is unit-tested). Unit tests seen failing under sabotage: the abort on drop, the pending refusal, the final wait on the wait clock, the option itself, the worker's extra turn.
+
 #### T-306: I-072 S1 — design tools without waiting and kept steering
 - **Status**: ✅ done | **Priority**: high | **Area**: docs (execution runtime)
 - **Desc**: the [design](../docs/core/execution-runtime.md#tools-without-waiting-and-steering-across-a-restart-design-i-072): `ask_human {"wait": false}` through the background-check path, one pending, withdrawn with the attempt and noted to a resumed worker; `spawn_subtask` stays waiting (recorded missing); the last control request kept in `<task>.control.json` (`format: 1`), a resumed worker starting `Paused` or `Controlled`; pending decisions not kept, repeated under control.

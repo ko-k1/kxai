@@ -642,3 +642,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-28 | task | closed I-071; S4 Linux binaries deferred by the user | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-28 | task | scope: all 14 uncovered rows kept in scope; proposed and approved I-072 | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-28 | task | I-072 S1: tools without waiting and kept steering design accepted | used: plan-change, update-docs | helped: - | misled: - | changed: -
+- 2026-11-28 | task | I-072 S2: ask_human without waiting; seen live with a typed answer via chat --resume | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -

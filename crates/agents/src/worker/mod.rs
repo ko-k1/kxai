@@ -132,6 +132,7 @@ impl AgentBehavior for CodeWorkerAgent {
                 .with_pinned_reads(self.context.pinned_reads.clone())
                 .with_staged_writes(self.context.staged_writes.clone())
                 .with_background_checks(self.context.background_checks.clone())
+                .with_background_answers(self.context.background_answers.clone())
                 .with_push_back(push_back_targets(task))
                 .with_budget_warning(task.budget.max_tokens);
         let prompts: Vec<String> = conversation

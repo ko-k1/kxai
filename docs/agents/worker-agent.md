@@ -72,7 +72,9 @@ concrete adapters stay outside `koteli-agents`.
   an implementer whose last attempt a review sent back gets
   `dispute_review`; and a worker whose task a chat delegated, while that
   delegation runs, gets `ask_human`, which asks that chat's human and waits
-  off the deadline ([asking mid-task](../core/adaptive-orchestration.md#what-exists-today)).
+  off the deadline ([asking mid-task](../core/adaptive-orchestration.md#what-exists-today)),
+  or, with `"wait": false`, returns at once and lets the worker work on
+  while the human answers (I-072).
   Workers have no shell.
 - A worker whose model answers with no file written is told once per
   attempt that its result is the change written to its targets, and runs

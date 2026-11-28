@@ -39,6 +39,76 @@ pub const MAX_ANSWER_CHARS: usize = 16 * 1024;
 /// What a worker is told whenever it must decide alone.
 const DECIDE: &str = "Decide yourself, and say what you assumed in your summary.";
 
+/// What a worker reads when it asked without waiting (I-072 S2).
+pub const ASKED_WITHOUT_WAITING: &str = "Asked without waiting: the human's answer joins a later \
+turn; keep working on what does not depend on it.";
+
+/// The attempt's question asked without waiting (I-072 S2), at most one,
+/// with the attempt's wait clock for a worker that must wait for it.
+///
+/// INVARIANT: owned by the attempt: dropping it aborts the ask, which
+/// withdraws the question, and its answer is read once, by the worker's
+/// next turn or by its final answer.
+#[derive(Debug, Default)]
+pub struct BackgroundAnswers {
+    running: std::sync::Mutex<Option<(tokio::task::JoinHandle<String>, Option<WaitClock>)>>,
+}
+
+type Running = Option<(tokio::task::JoinHandle<String>, Option<WaitClock>)>;
+
+impl BackgroundAnswers {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Running> {
+        self.running
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Whether a question asked without waiting has not been read yet.
+    pub fn pending(&self) -> bool {
+        self.lock().is_some()
+    }
+
+    /// The answer, without waiting for one still to come.
+    pub async fn take_finished(&self) -> Option<String> {
+        let handle = {
+            let mut running = self.lock();
+            if !running
+                .as_ref()
+                .is_some_and(|(handle, _)| handle.is_finished())
+            {
+                return None;
+            }
+            running.take()?.0
+        };
+        Some(joined(handle.await))
+    }
+
+    /// The answer, waiting for it on the attempt's wait clock.
+    ///
+    /// WHY the wait clock: the worker has stopped working, so the wait is
+    /// the human's, which the deadline does not charge (I-041).
+    pub async fn wait(&self) -> Option<String> {
+        let (handle, clock) = self.lock().take()?;
+        let _waiting = clock.as_ref().map(WaitClock::waiting);
+        Some(joined(handle.await))
+    }
+}
+
+impl Drop for BackgroundAnswers {
+    fn drop(&mut self) {
+        if let Some((handle, _)) = self.lock().take() {
+            handle.abort();
+        }
+    }
+}
+
+fn joined(result: Result<String, tokio::task::JoinError>) -> String {
+    result.unwrap_or_else(|error| {
+        tracing::warn!(%error, "a question asked without waiting stopped before its answer");
+        format!("Your question asked without waiting got no answer: {error}. {DECIDE}")
+    })
+}
+
 /// Asks the delegating human one question and returns the reply.
 pub struct AskHuman {
     task: Task,
@@ -48,6 +118,7 @@ pub struct AskHuman {
     /// The attempt's wait clock and question tally, bound once the attempt
     /// runs (they belong to its mailbox).
     attempt: OnceLock<(WaitClock, QuestionTally)>,
+    background: Arc<BackgroundAnswers>,
 }
 
 impl AskHuman {
@@ -59,7 +130,13 @@ impl AskHuman {
             asker,
             asked,
             attempt: OnceLock::new(),
+            background: Arc::new(BackgroundAnswers::default()),
         }
+    }
+
+    /// The question this tool asked without waiting, for the worker's loop.
+    pub fn background(&self) -> Arc<BackgroundAnswers> {
+        self.background.clone()
     }
 
     /// Bind the attempt's wait clock and question tally; a second call
@@ -115,6 +192,10 @@ impl Tool for AskHuman {
                     "question": {
                         "type": "string",
                         "description": "One short question, with the readings you are choosing between"
+                    },
+                    "wait": {
+                        "type": "boolean",
+                        "description": "false to keep working while the human answers; the answer joins a later turn (default true)"
                     }
                 },
                 "required": ["question"]
@@ -137,13 +218,46 @@ impl Tool for AskHuman {
                 "ask_human refused: the question is longer than {MAX_QUESTION_CHARS} characters"
             ));
         }
+        let wait = args.get("wait").and_then(Value::as_bool).unwrap_or(true);
+        // WHY before reserving: a refused question must not spend one.
+        if !wait && self.background.pending() {
+            return ToolResult::Error(
+                "ask_human refused: your question asked without waiting has no answer yet; it \
+                 joins a later turn"
+                    .into(),
+            );
+        }
         if !self.reserve() {
             return ToolResult::Error(format!(
                 "ask_human refused: this task already asked {MAX_QUESTIONS_PER_TASK} questions. \
                  {DECIDE}"
             ));
         }
-        info!(task = %self.task.id, chars = question.chars().count(), "worker asked the delegating human");
+        info!(task = %self.task.id, chars = question.chars().count(), wait, "worker asked the delegating human");
+        if !wait {
+            let asker = self.asker.clone();
+            let task = self.task.clone();
+            let question = question.to_owned();
+            let tally = self.attempt.get().map(|(_, questions)| questions.clone());
+            let handle = tokio::spawn(async move {
+                let started = Instant::now();
+                let reply = asker.ask(&task, &question).await;
+                let waited = started.elapsed();
+                info!(task = %task.id, reply = reply.kind(), waited_ms = waited.as_millis() as u64, "the delegating human's reply to a question asked without waiting");
+                let text = format!(
+                    "Answer to the question you asked without waiting (\"{}\"): {}",
+                    truncate_chars(&question, 200),
+                    result_text(&reply)
+                );
+                if let Some(questions) = tally {
+                    questions.add(AskedQuestion::new(question, &reply, waited));
+                }
+                text
+            });
+            let clock = self.attempt.get().map(|(clock, _)| clock.clone());
+            *self.background.lock() = Some((handle, clock));
+            return ToolResult::Text(ASKED_WITHOUT_WAITING.into());
+        }
         let started = Instant::now();
         let reply = {
             // WHY the wait clock: the human's time is not the worker's, so
@@ -234,6 +348,102 @@ mod tests {
 
     fn ask(question: &str) -> Value {
         json!({ "question": question })
+    }
+
+    #[tokio::test]
+    async fn a_question_asked_without_waiting_returns_at_once_and_its_answer_comes_later() {
+        let (tool, asker) = tool(
+            HumanReply::Answered("one hour".into()),
+            Duration::from_millis(50),
+        );
+        let clock = WaitClock::default();
+        let questions = QuestionTally::default();
+        tool.bind(clock.clone(), questions.clone());
+        let background = tool.background();
+
+        let started = Instant::now();
+        let result = tool
+            .call(json!({ "question": "minutes or hours?", "wait": false }))
+            .await;
+        assert!(
+            started.elapsed() < Duration::from_millis(40),
+            "it did not wait"
+        );
+        assert!(
+            matches!(&result, ToolResult::Text(text) if text == ASKED_WITHOUT_WAITING),
+            "{result:?}"
+        );
+        assert!(
+            !clock.is_waiting(),
+            "the worker works on: the deadline does not move"
+        );
+        assert!(background.pending());
+        assert!(background.take_finished().await.is_none(), "no answer yet");
+
+        let refused = tool
+            .call(json!({ "question": "and the cookie?", "wait": false }))
+            .await;
+        assert!(
+            matches!(&refused, ToolResult::Error(text) if text.contains("has no answer yet")),
+            "{refused:?}"
+        );
+        assert_eq!(
+            tool.asked.load(Ordering::SeqCst),
+            1,
+            "a refused question spends none"
+        );
+
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let answer = background.take_finished().await.expect("answered");
+        assert_eq!(
+            answer,
+            "Answer to the question you asked without waiting (\"minutes or hours?\"): The human answered: one hour"
+        );
+        assert!(!background.pending());
+        assert_eq!(questions.snapshot().len(), 1, "the attempt records it");
+        assert_eq!(asker.asked.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_worker_that_answers_waits_for_its_question_on_the_wait_clock_and_a_drop_withdraws_it()
+     {
+        let (tool, _) = tool(
+            HumanReply::Answered("one hour".into()),
+            Duration::from_millis(60),
+        );
+        let clock = WaitClock::default();
+        tool.bind(clock.clone(), QuestionTally::default());
+        let background = tool.background();
+        tool.call(json!({ "question": "minutes or hours?", "wait": false }))
+            .await;
+
+        let waiting = {
+            let clock = clock.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                clock.is_waiting()
+            })
+        };
+        let answer = background.wait().await.expect("waited for");
+        assert!(answer.ends_with("The human answered: one hour"), "{answer}");
+        assert!(
+            waiting.await.unwrap(),
+            "the final wait is on the wait clock"
+        );
+        assert!(!clock.is_waiting(), "and ends with the answer");
+        assert!(background.wait().await.is_none(), "read once");
+
+        let (late, asker) =
+            super::tests::tool(HumanReply::Answered("late".into()), Duration::from_secs(30));
+        late.call(json!({ "question": "q?", "wait": false })).await;
+        let dropped = Arc::downgrade(&asker);
+        drop(late);
+        drop(asker);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(
+            dropped.upgrade().is_none(),
+            "the aborted ask released the asker: the question is withdrawn"
+        );
     }
 
     #[tokio::test]
