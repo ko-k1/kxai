@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-063 Task injection
+
+#### T-286: I-063 S1 — design task injection
+- **Status**: ✅ done | **Priority**: high | **Area**: docs (interaction routing)
+- **Desc**: the [design](../docs/semantic/interaction-routing.md#task-injection-design-i-063): a send while the conversation's turn runs joins a running task it delegated when the message names that task's files or definitions (or, with one running task, any non-question); it becomes a steering ask to the running worker, refused with "try again" when none runs; no new turn, `joined_task` on the result, a notice in the conversation; several tasks pick the one named, else the newest; questions are never injected.
+- **Acceptance passed** (2026-11-28): the user accepted every recommendation. Evidence recorded: one turn per conversation (`TurnInProgress`), a delegating turn waits for its task, durable steering asks.
+
 ### I-062 The chat agent gets the project's history
 
 #### T-285: I-062 S3 — recent events in a chat turn's compiled context
