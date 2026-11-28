@@ -256,7 +256,12 @@ and starts no turn, and the conversation gets a notice once the turn ends,
 `koteli-cli chat --resume` prints `Sent to task-…`. With no worker running
 at that moment the send is refused (`task-… is not working right now; try
 again when it is`, conflict); a message that joins no task is refused as
-before (`TurnInProgress`). The client
+before (`TurnInProgress`). Seen live (I-063 S3): a question sent while the
+task runs is refused and never reaches the worker; once the turn has ended a
+change request starts a new turn (no `joined_task`); a message naming the
+file of a coordinated task joins the child step working on it, not the
+coordinator (the newest task naming it); with several running and none
+named, the send is refused. The client
 surfaces (CLI, TUI, TCP, HTTP) are described by the separate
 [interaction model](../agents/interaction-model.md).
 
