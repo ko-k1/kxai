@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-073 Domain spend limits and named domains
+
+#### T-310: I-073 S1 — design domain spend limits and named domains
+- **Status**: ✅ done | **Priority**: high | **Area**: docs (scheduler)
+- **Desc**: the [design](../docs/core/scheduler.md#domain-spend-limits-and-named-domains-design-i-073): `max_tokens` / `max_usd` over a rolling `window_hours` (24); finished usage records in the window plus running attempts; a spent domain refuses new delegations, naming spend and when it frees; `[scheduler.spend]` and `[scheduler.spend.domains."<d>"]`; an optional `domain` field in usage records; `[scheduler.named_domains."<name>"] paths`.
+- **Acceptance passed** (2026-11-29): the user accepted every recommendation, the optional persisted field among them.
+
 ### I-072 Tools without waiting, and steering across a restart
 
 #### T-309: a task a graceful stop interrupted resumes at start
