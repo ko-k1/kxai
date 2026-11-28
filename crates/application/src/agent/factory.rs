@@ -189,6 +189,9 @@ fn unpriced_note(tokens: u64) -> String {
 
 /// The largest target the reference scan reads; a bigger one is skipped.
 const REFERENCE_SCAN_MAX_BYTES: usize = 256 * 1024;
+/// The budget of a chat turn's compiled context (I-062 S1: fixed, since
+/// the conversation already fills the window).
+const CHAT_CONTEXT_BYTES: usize = koteli_core::context::MIN_BUDGET_BYTES;
 
 /// The most files the non-Rust dependents scan reads (I-053 S5).
 const NON_RUST_SCAN_MAX_FILES: usize = 2_000;
@@ -1596,15 +1599,28 @@ impl ApplicationBehaviorFactory {
         task: &Task,
         targets: Vec<String>,
     ) -> Result<Option<String>, String> {
-        let Some(memory) = self.memory.as_ref().filter(|_| task.tool_permissions.read) else {
+        if !task.tool_permissions.read {
+            return Ok(None);
+        }
+        self.memory_of(targets, &task.id.to_string()).await
+    }
+
+    /// The project memory of `targets` and their dependents, rendered, for
+    /// `who` (a task id or a chat session, for the log).
+    pub(crate) async fn memory_of(
+        &self,
+        targets: Vec<String>,
+        who: &str,
+    ) -> Result<Option<String>, String> {
+        let Some(memory) = self.memory.as_ref() else {
             return Ok(None);
         };
         let items = match memory.list().await {
             Ok(items) => items,
             Err(error) => {
                 // WHY logged and told, not failed: memory is a hint, and must
-                // never cost the task.
-                warn!(task = %task.id, %error, "the project memory could not be read for a worker");
+                // never cost the task or the turn.
+                warn!(who, %error, "the project memory could not be read");
                 return Err("the store could not be read".into());
             }
         };
@@ -1653,28 +1669,98 @@ impl ApplicationBehaviorFactory {
         task: &Task,
         targets: Vec<String>,
     ) -> Result<Option<crate::world_facts::WorldFacts>, String> {
-        let Some(world) = self.world.as_ref().filter(|_| task.tool_permissions.read) else {
+        if !task.tool_permissions.read {
+            return Ok(None);
+        }
+        self.world_facts_of(targets, &task.description, &task.id.to_string())
+            .await
+    }
+
+    /// The Semantic World facts of `targets`, named definitions in `about`
+    /// first, for `who` (for the log).
+    pub(crate) async fn world_facts_of(
+        &self,
+        targets: Vec<String>,
+        about: &str,
+        who: &str,
+    ) -> Result<Option<crate::world_facts::WorldFacts>, String> {
+        let Some(world) = self.world.as_ref() else {
             return Ok(None);
         };
         let (table, evidence) = world.entities_and_evidence().await.map_err(|error| {
             // WHY told, not failed: the world is a hint, and must never cost
-            // the task.
-            warn!(task = %task.id, %error, "the Semantic World could not be read for a worker");
+            // the task or the turn.
+            warn!(who, %error, "the Semantic World could not be read");
             "the entity table or evidence log could not be read".to_owned()
         })?;
         let by = world.changed_by().await.unwrap_or_else(|error| {
             // WHY empty: attribution is a detail of the facts, which stand
             // without it.
-            warn!(task = %task.id, %error, "who changed each world version could not be read");
+            warn!(who, %error, "who changed each world version could not be read");
             Default::default()
         });
         Ok(Some(crate::world_facts::world_facts(
-            &table,
-            &evidence,
-            &by,
-            &targets,
-            &task.description,
+            &table, &evidence, &by, &targets, about,
         )))
+    }
+
+    /// A chat turn's compiled context about `files`, the files its message
+    /// `about` names (I-062 S2): their project memory and Semantic World
+    /// facts under a fixed budget, after the compiled header; `None` when
+    /// nothing is kept and nothing is to be said.
+    pub(crate) async fn chat_context(
+        &self,
+        files: Vec<String>,
+        about: &str,
+        session: &str,
+    ) -> Option<String> {
+        use koteli_core::context::{Section, SectionBody};
+        if files.is_empty() {
+            return None;
+        }
+        let mut sections = Vec::new();
+        match self.memory_of(files.clone(), session).await {
+            Ok(Some(memory)) => sections.push(Section {
+                name: "project memory",
+                body: SectionBody::Lines(memory),
+                notes: Vec::new(),
+            }),
+            Ok(None) => {}
+            Err(reason) => sections.push(Section {
+                name: "project memory",
+                body: SectionBody::Unknown(reason),
+                notes: Vec::new(),
+            }),
+        }
+        match self.world_facts_of(files, about, session).await {
+            Ok(Some(facts)) => sections.push(Section {
+                name: "Semantic World",
+                body: facts
+                    .text
+                    .map_or_else(|| SectionBody::Whole(String::new()), SectionBody::Lines),
+                notes: facts.notes,
+            }),
+            Ok(None) => {}
+            Err(reason) => sections.push(Section {
+                name: "Semantic World",
+                body: SectionBody::Unknown(reason),
+                notes: Vec::new(),
+            }),
+        }
+        if sections.is_empty() {
+            return None;
+        }
+        let compiled =
+            koteli_core::context::compile(self.world_version(), CHAT_CONTEXT_BYTES, sections);
+        if compiled.used == 0 && !compiled.header.contains('\n') {
+            return None;
+        }
+        let mut text = compiled.header;
+        for kept in compiled.kept.into_iter().flatten() {
+            text.push_str("\n\n");
+            text.push_str(&kept);
+        }
+        Some(text)
     }
 
     /// The store worker checkpoints and kept asks go to, when there is one.
@@ -4725,11 +4811,47 @@ sys = { package = "demo-sys", path = "../sys" }
         blind.tool_permissions.read = false;
         assert_eq!(with_memory.project_memory(&blind).await, Ok(None));
         assert_eq!(
-            factory(repository, HashMap::new())
+            factory(repository.clone(), HashMap::new())
                 .project_memory(&task(&["src/a.rs"]))
                 .await,
             Ok(None),
             "no memory kept, none told"
+        );
+
+        // A chat turn naming src/a.rs is told the same memory, compiled
+        // under the chat budget with a header (I-062 S2).
+        let chat = with_memory
+            .chat_context(vec!["src/a.rs".into()], "why does a fail?", "chat-1")
+            .await
+            .expect("a chat context");
+        assert!(
+            chat.starts_with("Compiled context at world unknown:"),
+            "{chat}"
+        );
+        assert!(
+            chat.contains(&format!(
+                "of {} bytes",
+                koteli_core::context::MIN_BUDGET_BYTES
+            )),
+            "{chat}"
+        );
+        assert!(
+            chat.contains("Tests failed in the dependent — src/b.rs"),
+            "{chat}"
+        );
+        assert_eq!(
+            with_memory
+                .chat_context(Vec::new(), "hello", "chat-1")
+                .await,
+            None,
+            "nothing named"
+        );
+        assert_eq!(
+            factory(repository, HashMap::new())
+                .chat_context(vec!["src/a.rs".into()], "why?", "chat-1")
+                .await,
+            None,
+            "no memory and no world: nothing to say"
         );
     }
 

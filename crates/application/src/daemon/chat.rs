@@ -258,6 +258,9 @@ pub struct ChatService {
     /// messages may name.
     router: crate::router::RouterMode,
     router_world: Option<crate::world::WorldService>,
+    /// Where a turn's compiled context about the files its message names
+    /// comes from (I-062 S2); none, no such context.
+    turn_context: Option<Arc<crate::agent::ApplicationBehaviorFactory>>,
 }
 
 /// Where a starting turn's conversation comes from.
@@ -325,6 +328,7 @@ impl ChatService {
             unattended: Unattended::default(),
             router: crate::router::RouterMode::default(),
             router_world: None,
+            turn_context: None,
         }
     }
 
@@ -337,6 +341,59 @@ impl ChatService {
         self.router = mode;
         self.router_world = world;
         self
+    }
+
+    /// Give each turn the compiled history of the files its message names
+    /// (I-062 S2), from `factory`'s memory and world.
+    pub fn with_turn_context(
+        mut self,
+        factory: Arc<crate::agent::ApplicationBehaviorFactory>,
+    ) -> Self {
+        self.turn_context = Some(factory);
+        self
+    }
+
+    /// The compiled context about the files `params`' last user message
+    /// names, as guidance for every call of the turn; none for a retry, a
+    /// message naming nothing, or nothing to say.
+    ///
+    /// WHY whatever the router's mode: the history answers a question as
+    /// much as it steers a change (I-062 S1).
+    async fn turn_context(
+        &self,
+        params: &ChatAgentStartParams,
+    ) -> Option<koteli_core::tool::ChatMessage> {
+        let factory = self.turn_context.as_ref()?;
+        if params.retry.is_some() {
+            return None;
+        }
+        let message = params
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.role == koteli_protocol::ChatRole::User)?;
+        let resolver = koteli_infrastructure::project_path::ProjectPathResolver::new(
+            &self.workspace.project_root,
+        )
+        .ok()?;
+        let definitions = match &self.router_world {
+            Some(world) => world.definition_files().await,
+            None => Default::default(),
+        };
+        // WHY the path policy: a path a message names is the user's text and
+        // must not reach outside the project.
+        let files = crate::router::named_files(
+            &message.content,
+            |path| resolver.resolve_file(path).is_ok_and(|file| file.is_file()),
+            |name| definitions.get(name).cloned().unwrap_or_default(),
+        );
+        let text = factory
+            .chat_context(files, &message.content, &params.conversation_id)
+            .await?;
+        Some(koteli_core::tool::ChatMessage::untrusted_user(
+            text,
+            "chat_context",
+        ))
     }
 
     /// The route of `params`' last user message, unless routing is off.
@@ -785,6 +842,7 @@ impl ChatService {
         let routing = route
             .as_ref()
             .map(|route| koteli_core::tool::ChatMessage::untrusted_user(route.line(), "router"));
+        let context = self.turn_context(&params).await;
         let mut prepared = agent::PreparedAgentTurn::new_guided(
             resolved.backend,
             tools,
@@ -794,6 +852,7 @@ impl ChatService {
             instructions::project_instructions(&self.workspace.project_root)
                 .into_iter()
                 .chain(routing)
+                .chain(context)
                 .collect(),
         )
         .with_delegated_work(delegated)

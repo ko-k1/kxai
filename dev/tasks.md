@@ -28,6 +28,11 @@ None.
 
 ### I-062 The chat agent gets the project's history
 
+#### T-284: I-062 S2 — a chat turn's compiled context
+- **Status**: ✅ done | **Priority**: high | **Area**: application (router, factory, chat service, bootstrap)
+- **Desc**: [plan](../.agents/plans/2026-11-28-i062-s2-chat-context.md): `router::named_files` (the router's scan for every class, 8 files); `ApplicationBehaviorFactory::chat_context` (task-free `memory_of`, `world_facts_of`; fixed 16 KiB); `ChatService::with_turn_context` adds a `chat_context` guidance message after the router's line.
+- **Acceptance passed** (2026-11-28): live with a scratch daemon and the stub: `ask "… why does \`TTL\` matter?"` → the chat request carried `Compiled context at world v26: 915 of 16384 bytes for hints (project memory, Semantic World).`, the memory's merged decision on `src/auth/session.rs`, and `const src/auth/session.rs::TTL (block changed at v21 outside koteli): review passed — …`; `"what is the weather?"` carried none. Unit tests seen failing first: `named_files` (a question, a path, definitions, the cap), `chat_context` (memory under the chat budget, nothing named, nothing kept). Noted: the world facts preamble says "your target files" in chat too.
+
 #### T-283: I-062 S1 — design the chat agent's compiled context
 - **Status**: ✅ done | **Priority**: high | **Area**: docs (Context Compiler)
 - **Desc**: the [design](../docs/semantic/context-compiler.md#the-chat-agents-projection-design-i-062): files and definitions the last user message names (router scanner, every class and mode, at most 8 files); memory, world facts, recent events; one guidance message `chat_context`, never stored; a fixed 16 KiB; no hand-over to delegated tasks; nothing when nothing is named.

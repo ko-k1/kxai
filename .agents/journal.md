@@ -612,3 +612,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-28 | task | I-061 S4: task records keep commit id; closed I-061 | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-28 | task | proposed and approved I-062: chat agent gets compiled project history | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-28 | task | I-062 S1: chat projection design accepted | used: plan-change, update-docs | helped: - | misled: - | changed: -
+- 2026-11-28 | task | I-062 S2: chat turn compiled context (memory, world facts); seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -

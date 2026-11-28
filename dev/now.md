@@ -38,7 +38,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | A design decides what a chat turn's compiled context covers, where it goes, its budget, and what a delegated task inherits; the user decides. | T-283 | done |
-| S2 | A chat turn naming a definition gets its memory and Semantic World facts with a compiled header, seen live. | to create | pending |
+| S2 | A chat turn naming a definition gets its memory and Semantic World facts with a compiled header, seen live. | T-284 | done |
 | S3 | Recent events about the named files join a chat turn's compiled context, seen live. | to create | pending |
 
 ## Last closed

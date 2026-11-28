@@ -99,6 +99,70 @@ pub fn route(
             reason: "a client command".into(),
         };
     }
+    let scanned = scan(text, &is_file, &files_of);
+    let question = text.ends_with('?')
+        || scanned
+            .lower
+            .first()
+            .is_some_and(|first| QUESTION_WORDS.contains(&first.as_str()));
+    let change = scanned.verb_at.map(|at| scanned.lower[at].clone());
+    let (files, named) = (scanned.files, scanned.named);
+    match (question, change, files.is_empty()) {
+        (false, Some(verb), false) => Route {
+            class: RouteClass::NewTask,
+            targets: files.into_iter().collect(),
+            reason: format!("names {} and asks to {verb}", named.join(", ")),
+        },
+        (true, _, _) => Route {
+            class: RouteClass::Answer,
+            targets: Vec::new(),
+            reason: "asks a question".into(),
+        },
+        (false, Some(verb), true) => Route {
+            class: RouteClass::Answer,
+            targets: Vec::new(),
+            reason: format!("asks to {verb} but names no project file or definition"),
+        },
+        (false, None, _) => Route {
+            class: RouteClass::Answer,
+            targets: Vec::new(),
+            reason: "asks for no change".into(),
+        },
+    }
+}
+
+/// The most files [`named_files`] returns.
+pub const NAMED_FILES: usize = 8;
+
+/// The project files `message` names, by path or by a definition they
+/// define, sorted, at most [`NAMED_FILES`] (I-062 S2): what a chat turn's
+/// compiled context is about, for every class of turn.
+pub fn named_files(
+    message: &str,
+    is_file: impl Fn(&str) -> bool,
+    files_of: impl Fn(&str) -> Vec<String>,
+) -> Vec<String> {
+    scan(message.trim(), &is_file, &files_of)
+        .files
+        .into_iter()
+        .take(NAMED_FILES)
+        .collect()
+}
+
+/// What a message's words name.
+struct Scanned {
+    lower: Vec<String>,
+    /// The first change verb's word, which names no definition.
+    verb_at: Option<usize>,
+    files: BTreeSet<String>,
+    named: Vec<String>,
+}
+
+fn scan(
+    text: &str,
+    is_file: &impl Fn(&str) -> bool,
+    files_of: &impl Fn(&str) -> Vec<String>,
+) -> Scanned {
     let words: Vec<String> = text
         .split(|c: char| c.is_whitespace())
         .map(|word| {
@@ -113,14 +177,9 @@ pub fn route(
         .filter(|word| !word.is_empty())
         .collect();
     let lower: Vec<String> = words.iter().map(|word| word.to_lowercase()).collect();
-    let question = text.ends_with('?')
-        || lower
-            .first()
-            .is_some_and(|first| QUESTION_WORDS.contains(&first.as_str()));
     let verb_at = lower
         .iter()
         .position(|word| CHANGE_WORDS.contains(&word.as_str()));
-    let change = verb_at.map(|at| lower[at].clone());
     let mut files: BTreeSet<String> = BTreeSet::new();
     let mut named = Vec::new();
     for (at, word) in words.iter().enumerate() {
@@ -147,33 +206,45 @@ pub fn route(
         }
     }
     named.dedup();
-    match (question, change, files.is_empty()) {
-        (false, Some(verb), false) => Route {
-            class: RouteClass::NewTask,
-            targets: files.into_iter().collect(),
-            reason: format!("names {} and asks to {verb}", named.join(", ")),
-        },
-        (true, _, _) => Route {
-            class: RouteClass::Answer,
-            targets: Vec::new(),
-            reason: "asks a question".into(),
-        },
-        (false, Some(verb), true) => Route {
-            class: RouteClass::Answer,
-            targets: Vec::new(),
-            reason: format!("asks to {verb} but names no project file or definition"),
-        },
-        (false, None, _) => Route {
-            class: RouteClass::Answer,
-            targets: Vec::new(),
-            reason: "asks for no change".into(),
-        },
+    Scanned {
+        lower,
+        verb_at,
+        files,
+        named,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_question_names_its_files_and_the_files_defining_its_definitions() {
+        let is_file = |path: &str| path == "src/auth/session.rs" || path.starts_with("src/f");
+        let files_of = |name: &str| match name {
+            "TTL" => vec!["src/auth/session.rs".to_owned()],
+            "total" => vec!["src/lib.rs".to_owned(), "src/math.rs".to_owned()],
+            _ => Vec::new(),
+        };
+
+        assert_eq!(
+            named_files(
+                "Why does `TTL` matter, and what calls total?",
+                is_file,
+                files_of
+            ),
+            ["src/auth/session.rs", "src/lib.rs", "src/math.rs"]
+        );
+        assert_eq!(
+            named_files("Look at src/auth/session.rs.", is_file, files_of),
+            ["src/auth/session.rs"]
+        );
+        assert!(named_files("What is the weather?", is_file, files_of).is_empty());
+        let many: String = (0..12)
+            .map(|index| format!("src/f{index:02}.rs "))
+            .collect();
+        assert_eq!(named_files(&many, is_file, files_of).len(), NAMED_FILES);
+    }
 
     fn routed(message: &str) -> Route {
         route(
