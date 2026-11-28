@@ -37,7 +37,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A design decides the tools, the steering states kept, and how a restarted worker resumes; the user decides. | to create | pending |
+| S1 | A design decides the tools, the steering states kept, and how a restarted worker resumes; the user decides. | T-306 | done |
 | S2 | A worker sends `ask_human` without waiting, keeps editing, and reads the answer on a later turn, seen live. | to create | pending |
 | S3 | A paused worker stays paused across a daemon restart, seen live. | to create | pending |
 
