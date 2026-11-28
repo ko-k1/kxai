@@ -682,12 +682,21 @@ pub async fn bootstrap_daemon_runtime(
     let events = EventService::new(event_bus);
     // `None` in memory mode, so turns there are not offered delegation.
     let coding_tasks = config.repo_path.clone().map(|root| {
-        CodingTaskPipeline::new(runtime_handle.clone(), events.clone(), root)
+        let pipeline = CodingTaskPipeline::new(runtime_handle.clone(), events.clone(), root)
             .with_approvals(approvals.clone())
             .with_plans(behaviors.plans())
             .with_reviews(behaviors.reviews())
             .with_resumes(behaviors.resumes())
-            .with_tester(config.tester)
+            .with_tester(config.tester);
+        // WHY only with a home: the usage log the limit reads lives there.
+        match &config.execution_home {
+            Some(home) => pipeline.with_spend_limits(
+                config.spend_limits.clone(),
+                config.prices.clone(),
+                Arc::new(JsonlUsageLog::for_project(home, &config.project_root)),
+            ),
+            None => pipeline,
+        }
     });
     // WHY a clone taken here: the chat service takes the pipeline, and a
     // peer's request runs through the same one (I-059 S2).

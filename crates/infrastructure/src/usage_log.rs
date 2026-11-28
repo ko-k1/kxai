@@ -111,6 +111,7 @@ mod tests {
             state,
             created_at: Utc::now(),
             finished_at: Utc::now(),
+            domain: None,
             attempts: Vec::new(),
         }
     }

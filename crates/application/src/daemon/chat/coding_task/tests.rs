@@ -3206,3 +3206,112 @@ fn a_conversation_s_running_tasks_are_its_own_and_their_steps_with_their_workers
         None
     );
 }
+
+/// A usage log holding `records`, appending nothing.
+struct RecordedUsage(Vec<koteli_core::execution::UsageRecord>);
+
+#[async_trait::async_trait]
+impl koteli_core::execution::UsageLog for RecordedUsage {
+    async fn append(
+        &self,
+        _record: &koteli_core::execution::UsageRecord,
+    ) -> Result<(), koteli_core::execution::UsageLogError> {
+        Ok(())
+    }
+
+    async fn read(
+        &self,
+    ) -> Result<koteli_core::execution::LoggedUsage, koteli_core::execution::UsageLogError> {
+        Ok(koteli_core::execution::LoggedUsage {
+            records: self.0.clone(),
+            unreadable: 0,
+        })
+    }
+}
+
+/// A finished task of `domain` that spent `tokens` an hour ago.
+fn spent_record(domain: &str, tokens: u64) -> koteli_core::execution::UsageRecord {
+    let finished_at = chrono::Utc::now() - chrono::Duration::hours(1);
+    koteli_core::execution::UsageRecord {
+        usage_version: koteli_core::execution::USAGE_RECORD_VERSION,
+        task_id: TaskId::new(),
+        parent: None,
+        session: None,
+        kind: "implement".into(),
+        state: TaskState::Merged,
+        created_at: finished_at,
+        finished_at,
+        domain: Some(domain.into()),
+        attempts: vec![koteli_core::execution::UsageAttempt {
+            outcome: koteli_core::runtime::AttemptOutcome::Committed,
+            usage: Some(koteli_core::usage::AttemptUsage {
+                input_tokens: tokens,
+                ..Default::default()
+            }),
+        }],
+    }
+}
+
+#[tokio::test]
+async fn a_delegation_to_a_spent_domain_is_refused_before_it_is_submitted() {
+    let delegate = |records: Vec<koteli_core::execution::UsageRecord>| async move {
+        let repository = tempfile::tempdir().unwrap();
+        let (runtime, events) = fake_runtime(vec![reading(TaskState::Merged)], |task_id| {
+            vec![(Event::TaskCompleted(task_id, Ok(())), None)]
+        });
+        let limits = koteli_core::domain_spend::SpendLimits {
+            every: koteli_core::domain_spend::SpendLimit {
+                max_tokens: 1000,
+                max_micro_usd: 0,
+            },
+            ..Default::default()
+        };
+        let pipeline = CodingTaskPipeline {
+            limits: fast(),
+            provider_cooldowns: Vec::new(),
+            ..CodingTaskPipeline::with_runtime(
+                runtime.clone(),
+                events,
+                repository.path().to_path_buf(),
+            )
+        }
+        .with_spend_limits(
+            limits,
+            koteli_core::usage::PriceTable::default(),
+            Arc::new(RecordedUsage(records)),
+        );
+        let (delegating, _delegated) = turn(repository.path(), delegating_grant());
+        let tool = pipeline.tool_for_turn(delegating).unwrap();
+        let result = tool
+            .call(json!({"description": "add a helper", "targets": ["src/lib.rs"]}))
+            .await;
+        let submitted = runtime.submitted.lock().unwrap().len();
+        (result, submitted)
+    };
+
+    let (result, submitted) = delegate(vec![
+        spent_record("root", 600),
+        spent_record("root", 400),
+        spent_record("crates/ui", 5000),
+    ])
+    .await;
+    let ToolResult::Error(text) = result else {
+        panic!("a spent domain refuses: {result:?}");
+    };
+    assert!(
+        text.contains("the coding task was refused: domain root spent 1000 of 1000 tokens in the last 24 h; it frees from "),
+        "{text}"
+    );
+    assert_eq!(submitted, 0, "refused before submission");
+
+    let (result, submitted) = delegate(vec![
+        spent_record("src", 999),
+        spent_record("crates/ui", 5000),
+    ])
+    .await;
+    assert!(
+        matches!(result, ToolResult::Text(_)),
+        "below the limit it runs: {result:?}"
+    );
+    assert_eq!(submitted, 1);
+}

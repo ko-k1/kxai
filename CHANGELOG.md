@@ -32,6 +32,10 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Spend limits per domain (I-073 S2)**: `[scheduler.spend] max_tokens`, `max_usd`, and `window_hours`, for every
+  domain or one, cap what a domain's tasks spend over a rolling window; a spent domain refuses new delegations,
+  saying what it spent and when it frees, while other domains' work still runs. Usage records now name their
+  task's domain.
 - **A paused worker stays paused across a restart (I-072 S3)**: `agent steer <id> interrupt` or `take-control`
   is kept with the task's checkpoint, so a worker resumed after the daemon restarts (or `task retry`) starts
   paused or under the human's control until `release`; a question it asked without waiting and lost to the

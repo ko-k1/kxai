@@ -74,6 +74,65 @@ pub struct SchedulerFileConfig {
     pub domain_limit: Option<usize>,
     /// The limit of named domains (`"crates/core" = 1`), over the default.
     pub domains: Option<std::collections::HashMap<String, usize>>,
+    /// What a domain may spend over a window (I-073 S2).
+    pub spend: Option<SpendFileConfig>,
+}
+
+/// `[scheduler.spend]`: every domain's spend caps and the window, and
+/// `[scheduler.spend.domains."<domain>"]` one domain's (I-073 S2).
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct SpendFileConfig {
+    pub max_tokens: Option<u64>,
+    pub max_usd: Option<f64>,
+    pub window_hours: Option<u32>,
+    pub domains: Option<std::collections::HashMap<String, SpendDomainFileConfig>>,
+}
+
+/// One domain's spend caps; 0 or absent is no cap.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct SpendDomainFileConfig {
+    pub max_tokens: Option<u64>,
+    pub max_usd: Option<f64>,
+}
+
+/// `usd` in millionths of a dollar; refused when negative or not a number.
+fn micro_usd(usd: Option<f64>) -> Result<u64, DaemonConfigError> {
+    match usd {
+        None => Ok(0),
+        Some(usd) if usd.is_finite() && usd >= 0.0 => Ok((usd * 1_000_000.0).round() as u64),
+        Some(usd) => Err(DaemonConfigError::Invalid(format!(
+            "[scheduler.spend] max_usd must be a dollar amount of 0 or more, not {usd}"
+        ))),
+    }
+}
+
+fn spend_limits(
+    spend: Option<SpendFileConfig>,
+) -> Result<koteli_core::domain_spend::SpendLimits, DaemonConfigError> {
+    use koteli_core::domain_spend::{DEFAULT_WINDOW_HOURS, SpendLimit, SpendLimits};
+    let Some(spend) = spend else {
+        return Ok(SpendLimits::default());
+    };
+    let mut domains = std::collections::HashMap::new();
+    for (domain, limit) in spend.domains.unwrap_or_default() {
+        domains.insert(
+            domain,
+            SpendLimit {
+                max_tokens: limit.max_tokens.unwrap_or(0),
+                max_micro_usd: micro_usd(limit.max_usd)?,
+            },
+        );
+    }
+    Ok(SpendLimits {
+        every: SpendLimit {
+            max_tokens: spend.max_tokens.unwrap_or(0),
+            max_micro_usd: micro_usd(spend.max_usd)?,
+        },
+        domains,
+        window_hours: spend.window_hours.unwrap_or(DEFAULT_WINDOW_HOURS).max(1),
+    })
 }
 
 /// `[router]`: how chat turns are routed (I-056 S5).
@@ -404,6 +463,8 @@ pub struct ResolvedDaemonConfig {
     pub router: crate::router::RouterMode,
     /// How many tasks of one domain run at once (`[scheduler]`, I-057 S2).
     pub domain_limits: koteli_core::scheduler::DomainLimits,
+    /// What a domain may spend over a window (`[scheduler.spend]`, I-073 S2).
+    pub spend_limits: koteli_core::domain_spend::SpendLimits,
     /// This daemon's rank (`[node] rank`, default 0, I-058 S2).
     pub node_rank: u32,
     /// The microVM checks run in, when `[validation] sandbox` asks for one
@@ -483,6 +544,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("consistency", &self.consistency)
             .field("router", &self.router)
             .field("domain_limits", &self.domain_limits)
+            .field("spend_limits", &self.spend_limits)
             .field("node_rank", &self.node_rank)
             .field("firecracker", &self.firecracker)
             .field("events", &self.events)
@@ -804,6 +866,7 @@ pub fn resolve_daemon_config(
                 memory_mib: firecracker.memory_mib.unwrap_or(2048),
             }
         }),
+        spend_limits: spend_limits(file.scheduler.clone().unwrap_or_default().spend)?,
         domain_limits: {
             let scheduler = file.scheduler.clone().unwrap_or_default();
             koteli_core::scheduler::DomainLimits {
@@ -1342,6 +1405,34 @@ mod tests {
         assert_eq!(limits.default, 2);
         assert_eq!(limits.by_domain["crates/core"], 1);
         assert!(resolve_with("[scheduler]\nlimit = 2").is_err());
+    }
+
+    #[test]
+    fn spend_limits_are_read_from_the_scheduler_spend_section() {
+        let resolve_with = |section: &str| {
+            let file: DaemonFileConfig = toml::from_str(section).map_err(|_| ())?;
+            resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
+                .map_err(|_| ())
+        };
+        let none = resolve_with("").unwrap().spend_limits;
+        assert!(!none.any());
+        assert_eq!(none.window_hours, 24);
+        let limits = resolve_with(
+            "[scheduler.spend]\nmax_tokens = 1000\nwindow_hours = 6\n\
+             [scheduler.spend.domains.\"crates/auth\"]\nmax_usd = 2.5\n",
+        )
+        .unwrap()
+        .spend_limits;
+        assert_eq!(limits.every.max_tokens, 1000);
+        assert_eq!(limits.window_hours, 6);
+        assert_eq!(limits.of("crates/auth").max_micro_usd, 2_500_000);
+        assert_eq!(
+            limits.of("crates/auth").max_tokens,
+            0,
+            "its own caps replace every domain's"
+        );
+        assert!(resolve_with("[scheduler.spend]\nmax_usd = -1").is_err());
+        assert!(resolve_with("[scheduler.spend]\ntokens = 1").is_err());
     }
 
     #[test]

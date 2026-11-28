@@ -28,6 +28,11 @@ None.
 
 ### I-073 Domain spend limits and named domains
 
+#### T-311: I-073 S2 — domain spend limits
+- **Status**: ✅ done | **Priority**: high | **Area**: core (usage log, domain_spend), application (config, bootstrap, coding task)
+- **Desc**: [plan](../.agents/plans/2026-11-29-i073-s2-spend-limits.md): `UsageRecord::domain`; pure `domain_spend::{spent, refusal}`; `[scheduler.spend]` parsing; `run_coding_task` refuses a spent domain before submission, reading the usage log and the runtime's unfinished tasks.
+- **Acceptance passed** (2026-11-29): live with a scratch daemon, the stub, and `[scheduler.spend] max_tokens = 20, window_hours = 1`: the first delegation to `root` merged (30 tokens), the second was refused (`domain root spent 30 of 20 tokens in the last 1 h; it frees from 2026-11-28 16:54 UTC`), and one to `docs` merged; `usage.jsonl` named both domains. UNVERIFIED live: a delegation running again after the window passes (the window is at least an hour; unit-tested). Unit tests seen failing under sabotage: the window, the domain match, at the limit, the per-domain override, the record's domain, the refusal before submission.
+
 #### T-310: I-073 S1 — design domain spend limits and named domains
 - **Status**: ✅ done | **Priority**: high | **Area**: docs (scheduler)
 - **Desc**: the [design](../docs/core/scheduler.md#domain-spend-limits-and-named-domains-design-i-073): `max_tokens` / `max_usd` over a rolling `window_hours` (24); finished usage records in the window plus running attempts; a spent domain refuses new delegations, naming spend and when it frees; `[scheduler.spend]` and `[scheduler.spend.domains."<d>"]`; an optional `domain` field in usage records; `[scheduler.named_domains."<name>"] paths`.

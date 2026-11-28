@@ -175,6 +175,7 @@ mod tests {
             state,
             created_at: Utc::now(),
             finished_at: Utc::now(),
+            domain: None,
             attempts: vec![UsageAttempt {
                 outcome: if state == TaskState::Merged {
                     AttemptOutcome::Committed
