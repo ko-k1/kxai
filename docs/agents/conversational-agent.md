@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-11-24.
+Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-11-28.
 
 ## Current implementation
 
@@ -241,6 +241,12 @@ message names no file), under a fixed 16 KiB with the compiled-context header
 (untrusted data, source `chat_context`), likewise sent with each of the turn's
 model calls and never stored
 ([Context Compiler](../semantic/context-compiler.md#what-exists-today), I-062 S2).
+
+A message that is not a question, sent while the conversation's turn still
+runs, joins a task that conversation delegated and that is still running
+(the newest whose targets it names, or the only one) instead of being
+refused as `TurnInProgress`: its worker receives it as a steering ask
+([task injection](../semantic/interaction-routing.md#what-exists-today), I-063).
 
 ## Project instructions
 

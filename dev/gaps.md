@@ -59,7 +59,7 @@ and is no longer tracked.
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| Project memory (failures, decisions, unknowns from task outcomes) | 🟡 Partial | I-054 S2: recorded when a task ends, kept in `memory.jsonl`, superseded by a later decision, listed with staleness by `koteli-cli memory list`, given to each worker for its files and their dependents (S3), superseded by a merged decision covering its files and trimmed stale-first (S4). Not built: searching the targets' dependencies, chat turns reading it. The old `MemoryLayer` trait was removed. |
+| Project memory (failures, decisions, unknowns from task outcomes) | 🟡 Partial | I-054 S2: recorded when a task ends, kept in `memory.jsonl`, superseded by a later decision, listed with staleness by `koteli-cli memory list`, given to each worker for its files and their dependents (S3), superseded by a merged decision covering its files and trimmed stale-first (S4). Chat turns read the memory of the files their message names (I-062). Not built: searching the targets' dependencies. The old `MemoryLayer` trait was removed. |
 | Semantic memory beyond the project memory (blocks, entities, evidence) | 🟡 Partial | I-055: memory items name the definitions they are about (S5), entities with blocks (S2), evidence (S3); workers get items about definitions their targets use. Missing: semantic blocks beyond code, entity state and history, retrieval beyond one dependency hop. |
 
 ## Semantic World
@@ -404,21 +404,11 @@ Distributed Protocol rows, durable input messages, deduplication, mailboxes).
 The table below records the 2026-11-19 deferrals this replaces; a row leaves
 it as its Initiative builds it.
 
-**Whole rows deferred** past the official release (2026-11-19; replaced on
-2026-11-26 as above):
-
-| Row | Section | Why |
-|-----|---------|-----|
-| Semantic conflict detection in scheduler | [Scheduler](#scheduler) | Depends on the semantic index. |
-| Semantic locking | [Consistency Model](#consistency-model) | Depends on the semantic index. |
-| MVCC semantics with rebase | [Consistency Model](#consistency-model) | A change whose written file moved on is merged at commit ([Workflow Pipeline](#workflow-pipeline), I-036); full MVCC waits on world versions. |
-| Consistency levels (Strong/Eventual/Causal) | [Consistency Model](#consistency-model) | Only matters for a distributed runtime. |
-| Distributed tracing (OpenTelemetry) | [Observability](#observability) | `GET /metrics` and the journal cover the pre-release; a stretch candidate if time allows. Export of delegated tasks as OTLP traces is built (I-042); the rest stays deferred. |
-| Sandbox (Firecracker microVM) | [Security Model](#security-model) | OCI containers cover isolation for the pre-release. |
-| Signed capability grants | [Security Model](#security-model) | Only matters across processes or hosts. |
-| All five rows | [MCP / Distributed Protocol](#mcp--distributed-protocol) | Distributed. |
-| Deadlock detection | [Scheduler](#scheduler) | Its design is wait-for cycle detection over locks, and only the deferred semantic locking makes locks; dependency cycles are refused at registration and a task never waits on its own family. Deferred by the user 2026-11-19. |
-| Complex priority scoring (deadline urgency, depth, etc.) | [Scheduler](#scheduler) | No input: agents create every task (ADR-0012), with priority 100, no deadline, and no dependencies. Deferred by the user 2026-11-19. |
+**Whole rows deferred**: none since 2026-11-28 (I-071 S2). The 2026-11-19
+deferrals of whole rows, replaced on 2026-11-26 as above, all received a
+partial build; with the user's approval (I-071 S1) their remaining parts
+moved to the table below with refreshed reasons, so what each row already
+does is in pre-release scope.
 
 **Partial rows whose missing parts are deferred**: what each row already
 does is the pre-release scope, and the rest of its Reality is deferred.
@@ -433,7 +423,7 @@ does is the pre-release scope, and the rest of its Reality is deferred.
 | Authority protocol (AO4) | [Adaptive Orchestration](#adaptive-orchestration) | Everything still missing. Keeping a parent's staged sub-task work across its retry: in two real-model runs no sub-task passed (0 of 12 parents failed after one did), so the work it would save is UNVERIFIED and a retry re-runs its sub-tasks; deferred by the user 2026-11-19 (I-039 S3). Recovering an interrupted rollback is built (I-037 S1), except one that replaced a directory. |
 | State deltas and evidence store (AO5) | [Adaptive Orchestration](#adaptive-orchestration) | Decision deltas, deltas to a coordinator, acknowledgments, a persistent evidence store. |
 | Evidence-based completion (AO6) | [Adaptive Orchestration](#adaptive-orchestration) | Escalation of the mode, asking a human mid-task (stretch; built by I-041 S2, and a typed reply from the GUI and `koteli-cli` by I-045 S5, except from the dashboard), more re-plans. |
-| Full Orchestrated specialists (AO7) | [Adaptive Orchestration](#adaptive-orchestration) | Specialists, prover/falsifier pairs, other conflict resolution. |
+| Full Orchestrated specialists (AO7) | [Adaptive Orchestration](#adaptive-orchestration) | Specialists, a falsifier on its own model (I-070 S3 runs it on the review's), other conflict resolution. |
 | Evaluation (AO8) | [Adaptive Orchestration](#adaptive-orchestration) | Re-plan and staged-work numbers, trends, threshold tuning. |
 | File-level snapshot isolation | [Consistency Model](#consistency-model) | Pins across a whole attempt, and outside edits read live. |
 | Durable or distributed event journal | [Event System](#event-system) | Distributed or shared journals only. |
@@ -441,6 +431,20 @@ does is the pre-release scope, and the rest of its Reality is deferred.
 | Sandbox isolation (temp dir) | [Security Model](#security-model) | OS-level isolation, which the container row covers. |
 | Audit trail (security events) | [Security Model](#security-model) | Tamper evidence and authenticated approver identity; retention longer than the journal's and a per-task cap on repeated denials, which their [design](../docs/core/security-model.md#audit-trail) builds on a request or on denial loops showing, and neither has (the local journals hold no `SecurityDecision`), deferred by the user 2026-11-19 (I-039 S3). |
 | `/undo` command | [CLI (koteli-cli)](#cli-koteli-cli) | Undo records for `koteli-cli chat` across processes. |
+| Semantic conflict detection in scheduler | [Scheduler](#scheduler) | Dependents of locked definitions, non-Rust definitions, locks the worker discovers: they need a deeper semantic index than definitions named in a task's description. |
+| Complex priority scoring (deadline urgency, depth, etc.) | [Scheduler](#scheduler) | Tunable or learned weights, cost-aware scoring: agents create every task (ADR-0012), so weights have no workload to be tuned on. |
+| Deadlock detection | [Scheduler](#scheduler) | Waits outside the scheduler (staging, human approvals): each already ends at its own timeout. |
+| Semantic locking | [Consistency Model](#consistency-model) | Locks on read definitions, lock upgrades, persisted locks: they need the deeper semantic index. |
+| MVCC semantics with rebase | [Consistency Model](#consistency-model) | Snapshot reads at a world version, rebase of reads, multi-version storage: a moved written file is merged at commit (I-036, I-056), which covers a single process. |
+| Consistency levels (Strong/Eventual/Causal) | [Consistency Model](#consistency-model) | Levels for reads, chat-turn commits, distributed meaning: only matter for a distributed runtime. |
+| Distributed tracing (OpenTelemetry) | [Observability](#observability) | Traces across hosts, OpenTelemetry metrics and logs: one host's tasks are traced, and `GET /metrics` and the journal cover metrics and logs. |
+| Sandbox (Firecracker microVM) | [Security Model](#security-model) | A real microVM run seen, a provided rootfs, the agent shell in a microVM: OCI containers cover isolation, and a run needs a KVM host. |
+| Signed capability grants | [Security Model](#security-model) | Public-key signatures for other nodes, grants in the OCI sandbox, revocation before expiry: they matter across nodes, and grants expire. |
+| MCP Node hierarchy (NodeId/Rank) | [MCP / Distributed Protocol](#mcp--distributed-protocol) | A hierarchy of nodes, rank-based routing: distributed; two paired nodes cover the pre-release. |
+| Signed Capability/CapabilityGrant | [MCP / Distributed Protocol](#mcp--distributed-protocol) | Grants verified by another node: distributed. |
+| A2A peer connections | [MCP / Distributed Protocol](#mcp--distributed-protocol) | More than two nodes: distributed. |
+| Log Store (distributed) | [MCP / Distributed Protocol](#mcp--distributed-protocol) | A log store shared across more than two nodes, a server-pushed stream: distributed. |
+| Log-driven context assembly | [MCP / Distributed Protocol](#mcp--distributed-protocol) | Events about files the task only reads: the events of its written files cover the pre-release. |
 
 The three Partial rows that stated no missing part were checked by I-038 S2
 (2026-11-19): Parallel execution and Prometheus/metrics endpoint are Done,

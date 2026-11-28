@@ -9,7 +9,7 @@ reading_order: 7
 
 # Configuration
 
-Status: **Current** as of 2026-11-13.
+Status: **Current** as of 2026-11-28.
 
 ## Resolution and ownership
 

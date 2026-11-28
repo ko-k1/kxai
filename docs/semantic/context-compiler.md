@@ -277,7 +277,8 @@ hand-over to delegated tasks, so S3 is recent events only), accepted
    then an `Open:` line per task that failed, is still running, or merged
    below `VERIFIED`. Sub-tasks are folded into their parent.
 2. **Where.** The first section of the chat turn's compiled context (before
-   the named files' memory, facts, and events), source `chat_ledger`, for
+   the named files' memory, facts, and events), source `chat_ledger` (built
+   as the section `conversation ledger`), for
    every fresh turn of a conversation that delegated anything, whether or not
    its message names a file; cut at whole lines by the same 16 KiB budget.
 3. **Derived, never stored.** Recomputed for each turn from the runtime's

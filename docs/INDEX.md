@@ -52,7 +52,7 @@ System structure, crate layout, configuration, chat compaction
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
 | [Architecture](architecture/architecture.md) | Current | 2026-11-24 | required | 2 | core, system-structure, daemon, client |
-| [Configuration](architecture/configuration.md) | Current | 2026-11-13 | required | 7 | config, environment, cli, setup |
+| [Configuration](architecture/configuration.md) | Current | 2026-11-28 | required | 7 | config, environment, cli, setup |
 | [Project structure](architecture/project-structure.md) | Current | 2026-11-12 | required | 3 | project, structure, crates, layout, dependencies |
 | [Chat Compaction Architecture](architecture/smart-compaction.md) | Current | 2026-11-24 | required | 3 | compaction, chat, tokens, persistence |
 
@@ -62,7 +62,7 @@ Runtime components: tasks, scheduler, events, repository, security, consistency,
 
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
-| [Adaptive Orchestration](core/adaptive-orchestration.md) | Partial | 2026-11-25 | required | 13 | orchestration, execution-mode, policy, permissions, a2a, verification, evidence |
+| [Adaptive Orchestration](core/adaptive-orchestration.md) | Partial | 2026-11-28 | required | 13 | orchestration, execution-mode, policy, permissions, a2a, verification, evidence |
 | [Consistency model](core/consistency-model.md) | Current | 2026-11-20 | required | 5 | consistency, transactions, conflict |
 | [Event system](core/event-system.md) | Current | 2026-11-12 | required | 4 | events, communication, journal, subscriptions, errors |
 | [Execution Runtime](core/execution-runtime.md) | Partial | 2026-11-24 | required | 14 | runtime, lifecycle, persistence, recovery, snapshots |
@@ -80,7 +80,7 @@ Agent model, memory hierarchy, interaction surfaces
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
 | [Agent Model](agents/agent-model.md) | Partial | 2026-11-25 | required | 1 | agent, lifecycle, hierarchy, capabilities, actor-model, concurrency |
-| [Conversational Agent](agents/conversational-agent.md) | Current | 2026-11-24 | required | 4 | architecture, agent, conversational, tool-use, interactive |
+| [Conversational Agent](agents/conversational-agent.md) | Current | 2026-11-28 | required | 4 | architecture, agent, conversational, tool-use, interactive |
 | [Interaction Model](agents/interaction-model.md) | Current | 2026-11-12 | required | 8 | cli, tui, api, daemon, protocol |
 | [Memory Model](agents/memory-model.md) | Future | 2026-09-24 | required | 5 | memory, context, hierarchy, cache, compression |
 | [Worker Agent](agents/worker-agent.md) | Current | 2026-11-17 | required | 5 | agent, worker, coordinator, code-task, tool-loop |
