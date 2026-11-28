@@ -1662,9 +1662,16 @@ impl ApplicationBehaviorFactory {
             warn!(task = %task.id, %error, "the Semantic World could not be read for a worker");
             "the entity table or evidence log could not be read".to_owned()
         })?;
+        let by = world.changed_by().await.unwrap_or_else(|error| {
+            // WHY empty: attribution is a detail of the facts, which stand
+            // without it.
+            warn!(task = %task.id, %error, "who changed each world version could not be read");
+            Default::default()
+        });
         Ok(Some(crate::world_facts::world_facts(
             &table,
             &evidence,
+            &by,
             &targets,
             &task.description,
         )))

@@ -40,7 +40,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | A design decides when outside edits are observed, what observations and chat-turn commits record, the chat-turn check's outcome, and the commit id; the user decides. | T-279 | done |
 | S2 | A file edited outside koteli advances the world, and a worker's Semantic World section marks older evidence `STALE`, seen live. | T-280 | done |
-| S3 | A chat turn's write of a definition another task changed is refused, and the Semantic World names who last changed each block (task, chat session, or outside koteli), seen live. | to create | pending |
+| S3 | A chat turn's write of a definition another task changed is refused, and the Semantic World names who last changed each block (task, chat session, or outside koteli), seen live. | T-281 | done |
 | S4 | `world entity` shows a `caused_by` edge from the task's own commit id, seen live. | to create | pending |
 
 ## Last closed

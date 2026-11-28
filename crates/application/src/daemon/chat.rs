@@ -404,6 +404,12 @@ impl ChatService {
                 registry,
                 session: session.to_owned(),
                 prefix,
+                // WHY the router's world: it is the daemon's world whatever
+                // the routing mode (I-061 S3).
+                conflicts: self
+                    .router_world
+                    .clone()
+                    .map(|world| Arc::new(world) as Arc<dyn koteli_core::world::EntityConflicts>),
             }),
             Err(error) => {
                 warn!(root = %root.display(), "turn commits are not pinned: {error}");

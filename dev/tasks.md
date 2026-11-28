@@ -28,6 +28,11 @@ None.
 
 ### I-061 The Semantic World sees every change
 
+#### T-281: I-061 S3 — chat writes checked; who changed each block
+- **Status**: ✅ done | **Priority**: high | **Area**: core (`read_base`), application (chat tools wrapper, chat service, world attribution, world facts, factory), protocol (`changed_by`), cli (world entity)
+- **Desc**: [plan](../.agents/plans/2026-11-27-i061-s3-chat-check.md): `EntityCheckedRepository` refuses a conflicting `.rs` chat write (`MergeConflict`); `ChatPins.conflicts` from the daemon's world; `changed_by` from sessions, `outside`, and `caused_by` edges, in the facts line, `world.entity`, and the CLI.
+- **Acceptance passed** (2026-11-27): live with a scratch daemon and a scripted chat turn: the turn read `src/lib.rs`, `fn a` was changed by hand while it held, its write was refused (`write_file error: Merge conflict: src/lib.rs - rust:src/lib.rs::a#function changed outside koteli since this task read src/lib.rs; read the file again and redo your edit on what it holds now`) and the hand edit stayed; `world entity` then showed `v23 outside koteli`, `v22 by task-…`, and, after a chat edit that went through, `v24 by chat <session>`. Unit tests seen failing first: refusal, a one-sided change, a non-`.rs` file, an unmoved file, attribution rules, the facts line, the CLI. Noted: the refusal's wording says "this task" (shared with task retry feedback); `a_conversation_survives_a_daemon_restart` failed once in a gate run on a journal lock still held and passed in 7 later runs (a timing flake, not changed here).
+
 #### T-280: I-061 S2 — observing edits made outside koteli
 - **Status**: ✅ done | **Priority**: high | **Area**: application (world service, factory, bootstrap), cli (world status)
 - **Desc**: [plan](../.agents/plans/2026-11-27-i061-s2-observe-outside.md): `WorldService::observe`/`observe_all` record an `outside` version for tracked files whose entities differ; at daemon start and before each attempt; `world status` marks it.

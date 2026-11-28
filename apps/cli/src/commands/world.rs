@@ -98,9 +98,17 @@ fn text_entity(output: &mut impl Write, entity: &WorldEntityResult) -> CliResult
         } else {
             ""
         };
+        let by = summary
+            .changed_by
+            .as_deref()
+            .map(|by| match by {
+                "outside koteli" => " outside koteli".to_owned(),
+                by => format!(" by {by}"),
+            })
+            .unwrap_or_default();
         writeln!(
             output,
-            "  {} v{}{span}{changed}",
+            "  {} v{}{by}{span}{changed}",
             summary.id, summary.version
         )
         .map_err(CliError::internal)?;
@@ -181,6 +189,7 @@ mod tests {
                 path: "src/lib.rs".into(),
                 entities: vec![
                     WorldEntitySummary {
+                        changed_by: Some("outside koteli".into()),
                         id: "file:src/lib.rs".into(),
                         kind: "file".into(),
                         span: None,
@@ -188,6 +197,7 @@ mod tests {
                         changed: false,
                     },
                     WorldEntitySummary {
+                        changed_by: Some("task-1".into()),
                         id: "rust:src/lib.rs::add#function".into(),
                         kind: "rust_symbol".into(),
                         span: Some([1, 3]),
@@ -240,7 +250,7 @@ mod tests {
         assert_eq!(asked.as_deref(), Some("src/lib.rs"));
         assert_eq!(
             entity,
-            "Entities of src/lib.rs:\n  file:src/lib.rs v2\n  rust:src/lib.rs::add#function v1 lines 1-3, changed since\n\
+            "Entities of src/lib.rs:\n  file:src/lib.rs v2 outside koteli\n  rust:src/lib.rs::add#function v1 by task-1 lines 1-3, changed since\n\
              Evidence (newest first):\n  [check failed · v1 · task-1 attempt 1] Tests: add_works\n\
              Causes:\n  attempt:task-1/2 triggered_by evidence:t-e1\n"
         );

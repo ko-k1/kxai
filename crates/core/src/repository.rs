@@ -553,6 +553,13 @@ impl WorkspaceRepository {
         Ok(paths)
     }
 
+    /// The bytes the last read of `path` kept as the base of a change to it
+    /// (the version the turn or worker saw), when this overlay kept them.
+    pub fn read_base(&self, path: &Path) -> Result<Option<Vec<u8>>, RepoError> {
+        let bases = self.bases.read().map_err(workspace_lock("base read"))?;
+        Ok(bases.files.get(path).cloned())
+    }
+
     /// The version each modified file's change was made from, by
     /// `/`-separated path, for the files whose bytes this overlay kept (at
     /// most [`MERGE_BASE_MAX_BYTES`] each, [`BASE_BYTES_CAP`] in all).

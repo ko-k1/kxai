@@ -2,6 +2,7 @@
 //! told of every commit, it derives the committed files' entities and
 //! advances the world version.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -209,6 +210,14 @@ impl WorldService {
         self.observe(&paths).await
     }
 
+    /// Who made each world version ([`changed_by`]).
+    pub async fn changed_by(&self) -> Result<HashMap<u64, String>, WorldError> {
+        Ok(changed_by(
+            &self.store.latest(usize::MAX).await?,
+            &self.evidence.edges().await?,
+        ))
+    }
+
     /// Every tracked entity and every evidence item, for the Semantic World
     /// section of a worker's context (I-060 S3).
     pub async fn entities_and_evidence(
@@ -257,9 +266,14 @@ impl WorldService {
             .await
             .map_err(|error| WorldError::Read(format!("{path}: {error}")))?;
         let table = self.store.entities().await?;
+        let by = self.changed_by().await?;
         let entities: Vec<WorldEntitySummary> = view(&table, &path, entities_of(&path, &content))
             .into_iter()
             .filter(|entity| only.as_ref().is_none_or(|id| &entity.id == id))
+            .map(|mut entity| {
+                entity.changed_by = by.get(&entity.version).cloned();
+                entity
+            })
             .collect();
         let ids: Vec<&str> = entities.iter().map(|entity| entity.id.as_str()).collect();
         let mut evidence: Vec<Evidence> = self
@@ -479,6 +493,36 @@ fn evidence_summary(item: Evidence) -> WorldEvidenceSummary {
     }
 }
 
+/// Who made each world version (I-061 S3): `chat <session>` for a chat
+/// turn's, `outside koteli` for an observed edit, else the task its
+/// `caused_by` edge names; versions with none of these are left out.
+pub fn changed_by(
+    versions: &[WorldVersion],
+    edges: &[koteli_core::world::CausalEdge],
+) -> HashMap<u64, String> {
+    let mut by: HashMap<u64, String> = HashMap::new();
+    for edge in edges {
+        if edge.kind == koteli_core::world::CausalKind::CausedBy
+            && let (Some(version), Some(task)) = (
+                edge.from
+                    .strip_prefix("world:")
+                    .and_then(|version| version.parse::<u64>().ok()),
+                edge.to.strip_prefix("task:"),
+            )
+        {
+            by.insert(version, task.to_owned());
+        }
+    }
+    for version in versions {
+        if let Some(session) = &version.session {
+            by.insert(version.world_version, format!("chat {session}"));
+        } else if version.commit == OUTSIDE_COMMIT {
+            by.insert(version.world_version, "outside koteli".into());
+        }
+    }
+    by
+}
+
 /// The file `target` names and, for an entity id, that id.
 fn parse_target(target: &str) -> (String, Option<String>) {
     let target = target.replace('\\', "/");
@@ -500,6 +544,7 @@ fn view(table: &EntityTable, path: &str, found: Vec<FoundEntity>) -> Vec<WorldEn
         .map(|entity| {
             let stored = table.entities.get(&entity.id);
             WorldEntitySummary {
+                changed_by: None,
                 kind: match entity.kind {
                     EntityKind::File => "file",
                     EntityKind::RustSymbol => "rust_symbol",
