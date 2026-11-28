@@ -15,7 +15,31 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-070
+- **Status**: approved (by the user 2026-11-28, "Approve")
+- **Outcome**: **claims and adversarial verification**: each acceptance criterion of a task is a **claim** whose status the runtime derives from evidence — a passing check that names it (the tester step's test for that criterion), a reviewer's grounded verdict, or nothing — shown per criterion in the task's report and kept as evidence about the task; and a **falsifier** pass, after the reviewer finds a criterion met, asks a model to refute it with a quote of the change, so a grounded refutation fails the review softly and the attempt retries with it. The rule that a model's verdict is a decision, never evidence (AO6/AO7), is kept: only a passing check makes a claim proven. Each part seen live ([adaptive orchestration](../docs/core/adaptive-orchestration.md), [Semantic World](../docs/semantic/semantic-world.md)).
+- **Why now**: chosen by the user 2026-11-28; VERIFIED is the harness's core promise, and today a criterion is either reviewed by one model (a decision, not evidence) or not checked at all, with nothing per criterion in the report.
+- **Source gaps**: Semantic World (Evidence graph and verification: claims and required evidence, adversarial verification), Adaptive Orchestration (Full Orchestrated specialists: prover/falsifier pairs); owning pages: [adaptive orchestration](../docs/core/adaptive-orchestration.md), [Semantic World](../docs/semantic/semantic-world.md).
+- **Scope**:
+  - S1 (design, no code): what a claim is and its states (proven by a check, reviewed, refuted, unchecked), how a check names the criterion it covers, how claims reach the report and the evidence store (a persisted kind?), when the falsifier runs and what it may refute, and its cost bound.
+  - S2: claims per criterion in the task's report and evidence, seen live with a tester test naming its criterion.
+  - S3: the falsifier pass, seen live refuting a wrongly met criterion.
+- **Non-goals**: model verdicts counting as proof, new check kinds beyond tests.
+- **Decisions to make**: S1's choices; persisted changes (an evidence kind; ask first).
+- **First Vertical Slice**: S1's design, then S2.
+- **Dependencies**: AO6 (verification), AO7 (review, tester step), I-055 (evidence).
+- **Verification**: unit tests; live checks with the stub as tester, reviewer, and falsifier; the gate.
+- **Feedback checkpoint**: after S1, and after S2.
+- **Exit criteria**: S2 and S3 seen live; the two rows' built parts grow with the user's agreement.
+- **Deferred**: none yet.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | A design decides claims, their states and evidence, how checks name criteria, and the falsifier's scope and cost; the user decides. | to create | pending |
+| S2 | A task's report lists each criterion's claim and its evidence, seen live. | to create | pending |
+| S3 | A falsifier refutes a wrongly met criterion and the attempt retries, seen live. | to create | pending |
 
 ## Last closed
 

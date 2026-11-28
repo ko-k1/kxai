@@ -631,3 +631,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-28 | task | I-069 S1: ledger design accepted | used: plan-change, update-docs | helped: - | misled: - | changed: -
 - 2026-11-28 | task | I-069 S2: conversation ledger in chat turns; seen after a compaction | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-28 | task | I-069 S3: compactor told about the ledger; closed I-069 | used: verify-change | helped: - | misled: - | changed: -
+- 2026-11-28 | task | proposed and approved I-070: claims and adversarial verification | used: select-work | helped: - | misled: - | changed: -
