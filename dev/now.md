@@ -37,7 +37,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A design decides claims, their states and evidence, how checks name criteria, and the falsifier's scope and cost; the user decides. | to create | pending |
+| S1 | A design decides claims, their states and evidence, how checks name criteria, and the falsifier's scope and cost; the user decides. | T-300 | done |
 | S2 | A task's report lists each criterion's claim and its evidence, seen live. | to create | pending |
 | S3 | A falsifier refutes a wrongly met criterion and the attempt retries, seen live. | to create | pending |
 

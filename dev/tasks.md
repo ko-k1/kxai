@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-070 Claims and adversarial verification
+
+#### T-300: I-070 S1 — design claims and the falsifier
+- **Status**: ✅ done | **Priority**: high | **Area**: docs (adaptive orchestration)
+- **Desc**: the [design](../docs/core/adaptive-orchestration.md#claims-and-adversarial-verification-design-i-070): a claim per criterion (`proven`, `refuted`, `reviewed`, `unchecked`); the tester names tests `criterion_<n>_…`, proven when such a test is in the change and `Tests` passed; a `Claims` report block and `check` evidence; one falsifier request per review for unproven met criteria, grounded by the reviewer's rule.
+- **Acceptance passed** (2026-11-28): the user accepted every recommendation. Evidence recorded: I-032's system-checked forms, the tester's unlinked tests, the review as a decision, `met` needing no quote.
+
 ### I-069 Semantic compaction: the conversation's ledger
 
 #### T-299: I-069 S3 — the compactor told about the ledger

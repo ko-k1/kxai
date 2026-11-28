@@ -1546,6 +1546,62 @@ Build slices, each with its own acceptance:
 4. Which forms: `test:`, `file:` and `no file:`, and `pub:`
    (recommended), with no command form (E).
 
+## Claims and adversarial verification (design, I-070)
+
+**Accepted by the user 2026-11-28 (I-070 S1), with every recommendation below. Not built yet.**
+
+### Evidence
+
+- Criteria in a fixed form (`test:`, `file:`, `no file:`, `pub:`) are
+  checked by the system in the `Criteria` check (I-032,
+  [above](#system-checked-acceptance-criteria-design)); a prose criterion is
+  read only by the reviewer, whose verdict is a decision, never evidence
+  (`verification::assess` ignores a passed `Review`).
+- The tester step (a coordinated task's last step) writes integration tests
+  "of the task's acceptance criteria", but nothing links a test to a
+  criterion, so a passing `Tests` check proves no particular one.
+- The report says, for the task as a whole, that criteria "were reviewed
+  by an independent model, which is not verification"; nothing says, per
+  criterion, what holds.
+- A `met` verdict needs no quote; only an `unmet` must quote the change.
+
+### Decisions
+
+1. **A claim per criterion**, derived by the runtime for the task's last
+   attempt, one of: `proven` (its `Criteria` form passed, or a test named for
+   it is in the change and the `Tests` check passed), `refuted` (a grounded
+   `unmet`, from the reviewer or the falsifier), `reviewed` (the reviewer
+   found it met and the falsifier could not refute it), `unchecked`.
+2. **Naming a criterion's test.** The tester step is told to name each
+   test after the criterion it covers, `criterion_<n>_<anything>` (n: its
+   number in the brief, from 1); a claim is proven when the change adds a
+   Rust test function whose name starts so and the `Tests` check passed (no
+   output parsing: a passing `Tests` run passed every test). Other tests
+   prove nothing in particular.
+3. **Where claims go.** The task's report gains a `Claims` block, one line
+   per criterion (`1. proven — tests/koteli_…rs::criterion_1_rejects_empty`,
+   `2. reviewed`, `3. unchecked`); each claim is also kept as evidence of kind
+   `check` (statement `claim <n> <state>: <criterion>`), so no new evidence
+   kind and no format change.
+4. **Verification.** Unchanged in kind: a refuted claim fails the review
+   softly (the attempt retries with the finding); when every criterion is
+   proven, the report no longer says the criteria were unchecked or only
+   reviewed. A `reviewed` claim never counts as proof.
+5. **The falsifier.** After a review finds criteria met, one more request
+   to the reviewer's model (or a `falsifier` profile when configured) lists
+   the met criteria that are not proven and asks for each a refutation:
+   the file and a quoted line of the change that breaks it, or none. A
+   refutation is grounded by the reviewer's rule (the quote must be a line
+   of a changed file) and turns that criterion `unmet`; an ungrounded one is
+   ignored. At most one falsifier request per review, only when a met
+   criterion is unproven; its tokens count toward the task like the review's.
+
+### Decided
+
+Decisions 1 to 5, accepted 2026-11-28. No config key beyond the optional
+`falsifier` profile name; no persisted or wire change (claims reuse
+evidence kind `check`).
+
 ## Re-evaluation from progress and budget (design)
 
 **Accepted by the user 2026-11-18 (I-034 S1), with the recommended decisions; P built by S2, B1 by S3, and B2 by S4 ([What exists today](#what-exists-today)).**
