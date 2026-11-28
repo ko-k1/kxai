@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-074 Interaction scopes and interruption
+
+#### T-313: I-074 S1 — design scopes and interruption
+- **Status**: ✅ done | **Priority**: high | **Area**: docs (interaction routing)
+- **Desc**: the [design](../docs/semantic/interaction-routing.md#scopes-and-interruption-design-i-074): whole-message control phrases (English and Japanese) pause, resume, or redirect a running task picked as injection picks one, with a notice and never a cancel; scopes `ephemeral`, `project`, `task`, `conversation` in the `Routing:` note; an ephemeral exchange marked on the stored message (optional `scope`), left out of later requests after 3 turns and of the compactor's input.
+- **Acceptance passed** (2026-11-29): the user accepted every recommendation, the optional persisted field among them.
+
 ### I-073 Domain spend limits and named domains
 
 #### T-312: I-073 S3 — named domains

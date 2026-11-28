@@ -37,7 +37,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A design decides the interrupting words, the task they address, the scopes and what an ephemeral turn is kept out of; the user decides. | to create | pending |
+| S1 | A design decides the interrupting words, the task they address, the scopes and what an ephemeral turn is kept out of; the user decides. | T-313 | done |
 | S2 | A message pauses a running delegated task and another releases it, seen live. | to create | pending |
 | S3 | An ephemeral question's turn is left out of a later turn's context, seen live. | to create | pending |
 
