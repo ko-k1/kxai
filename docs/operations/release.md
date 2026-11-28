@@ -47,6 +47,24 @@ The official release is ready when:
   the GUI runs;
 - the full gate is green, and `CHANGELOG.md` lists the release.
 
+## Readiness checklist
+
+Each pre-release condition, and how to check it today. The state lives with
+its owner, never here: run the check, and record a dated result in the
+Initiative's task entry.
+
+| # | Condition | How to check |
+|---|-----------|--------------|
+| 1 | Every Partial row in [release scope](../../dev/gaps.md#release-scope) is Done, or its missing parts are deferred there with the user's approval | `grep -c "🟡 Partial" dev/gaps.md`; for each Partial row, find it in the release scope's two deferral tables; a row in neither blocks |
+| 2 | No deferral is stale: a row an Initiative built since its deferral says what stays deferred (the 2026-11-26 rule: a row leaves the whole-row table as its Initiative builds it) | compare each whole-row deferral with its row's Reality cell |
+| 3 | The consistency and polish Initiatives are closed ([milestones](#release-milestones)) | `dev/now.md` "Last closed" and `dev/tasks.md` |
+| 4 | The full gate is green | `python .agents/skills/verify-change/scripts/gate.py` |
+| 5 | The Windows-only checks pass: the GUI build, and `terminal_acceptance` when terminal or daemon wiring changed | on Windows, per [run-terminal-acceptance](../../.agents/skills/run-terminal-acceptance/SKILL.md); a Linux or macOS session reports them UNVERIFIED |
+| 6 | Each page's `Status` line and "what exists today" match the code | `python scripts/check_docs.py` checks form only; read the pages an Initiative changed against the code they name |
+| 7 | `[Unreleased]` in `CHANGELOG.md` has highlights and each kind's section once, in order | the [versioning](#versioning) rules below |
+| 8 | Each item under [Limits](#limits) is resolved or accepted for this release | the list below |
+| 9 | The milestone is reached | `git rev-list --count origin/dev` against [milestones](#release-milestones) |
+
 ## Versioning
 
 - Every crate inherits one version from `[workspace.package]` in the root

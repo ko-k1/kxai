@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-071 Release readiness
+
+#### T-303: I-071 S1 — readiness checklist and audit
+- **Status**: ✅ done | **Priority**: high | **Area**: docs (release runbook), dev
+- **Desc**: the [readiness checklist](../docs/operations/release.md#readiness-checklist) (conditions and how to check each, no copied state); an audit of the docs pages I-060 to I-070 changed (a scan of every backticked code name against `crates/` and `apps/`, then each Status line read against what landed) and of the release scope.
+- **Acceptance passed** (2026-11-28), state on that date: (1) 44 Partial rows, 30 covered by a deferral, 14 not (Root Coordinator, project memory, semantic memory, Context Compiler, the five Semantic World rows, interaction routing, task-to-model mapping, complexity scoring, input messages and async dispatch, domain resource limits); (2) all 14 whole-row deferrals have been partly built since 2026-11-26, some with reasons that no longer hold; (3) no polish Initiative yet; (4) gate green; (5) Windows-only checks UNVERIFIED (Linux host); (6) drift: the Project memory row says chat turns do not read memory (they do since I-062, `factory.rs` `files_context` → `memory_of`), the adaptive-orchestration Status and AO7 deferral predate I-070, the ledger's design names source `chat_ledger` (built as `conversation ledger`), interaction routing's Status omits `decide` (I-066), two page dates predate I-062 to I-069; (7) highlights predate I-055 to I-070; (8) the runbook's Limits stand; (9) 1,942 of about 2,500 commits. The user chose to fix all four drift items and to rewrite the whole-row deferrals as missing-parts deferrals, leaving the 14 uncovered rows in scope (S2).
+
 ### I-070 Claims and adversarial verification
 
 #### T-302: I-070 S3 — the falsifier

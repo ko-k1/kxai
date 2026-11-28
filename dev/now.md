@@ -38,7 +38,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | The runbook has a readiness checklist with today's state, and a drift list goes to the user. | to create | pending |
+| S1 | The runbook has a readiness checklist with today's state, and a drift list goes to the user. | T-303 | done |
 | S2 | Each drift item the user chose to fix is fixed and checked against the code. | to create | pending |
 | S3 | `[Unreleased]` starts with highlights; each kind's section appears once, in order. | to create | pending |
 | S4 | Only if approved: the release workflow builds Linux binaries. | to create | pending |
