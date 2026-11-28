@@ -135,7 +135,7 @@ The Interaction Layer provides the human-to-runtime boundary, while the Semantic
 
 ## Deterministic router design (I-056)
 
-**Accepted by the user 2026-11-27 (I-056 S1), with every decision below; built (S5), with `decide` withholding the turn's writing tools instead of delegating without a model call (agreed 2026-11-27).**
+**Accepted by the user 2026-11-27 (I-056 S1), with every decision below; built (S5), and `decide` delegating without a model call since I-066 (S5 first built it as withholding the turn's writing tools instead of delegating without a model call, agreed 2026-11-27).**
 
 ### Evidence
 
@@ -240,9 +240,16 @@ are those files), `answer`, or `control` (`/…`), with a reason. Under
 conversation on the turn's model calls (untrusted data, source `router`,
 after the project instructions, never stored), and once a `new_task` turn
 ends the conversation gets a notice with the same line (an `answer` or
-`control` turn gets none, so turns do not crowd it); under `"decide"` a `new_task`
-turn also gets no writing or shell tools of its own, so it can read and
-delegate but not edit; `"off"` routes nothing. A retry is not routed.
+`control` turn gets none, so turns do not crowd it); under `"decide"` a fresh
+`new_task` turn runs without a chat model call (I-066, as item 3 above
+designed it): a routed backend answers its first call with one
+`run_coding_task` (the message as the description, the routed files as
+targets, no criteria) and its second with the task's report, so the turn
+streams, asks approvals, and is stored as a model-made delegation is, at no
+chat tokens; a delegation the pipeline refuses (a high-risk target without
+acceptance criteria) is the reply, said to the user (`The routed task did not
+run: …`). The turn keeps `decide`'s missing writing and shell tools; `"off"`
+routes nothing. A retry is not routed.
 
 Task injection (I-063 S2): a chat turn start or `conversation.send` for a
 conversation whose turn is running first looks at the unfinished tasks that
