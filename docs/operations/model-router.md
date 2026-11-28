@@ -575,6 +575,53 @@ of different models, windows, prices, and capabilities.
 3. Record every new move in `StoredRoute.reason` text, with no schema
    change.
 
+## Re-routing a stalled attempt (design, I-075)
+
+**Accepted by the user 2026-11-29 (I-075 S1), with every recommendation below. Not built yet.**
+
+### Evidence
+
+- A worker whose context window fills fails with `LLMError::ContextOverflow`;
+  the runtime then asks `reroute_for_context`, which picks the declared
+  profile with the next larger window and records it as the task's
+  `context_route` (`plan.routed`, reason `context window full on …;
+  continued on …`), and `continue_elsewhere` re-queues the task from its
+  checkpoint, once per task (`context_rerouted`) (I-053 S2).
+- Nothing watches an attempt's progress: a worker whose calls keep failing,
+  or that repeats one call, runs until its turn guard or budget ends it, on
+  the same model.
+- Tiers are the declared `fast`, `balanced`, and `powerful` profiles (I-031).
+
+### Decisions
+
+1. **Stall signals**, counted by the worker's loop, deterministic: (a) 4
+   model turns in a row whose every tool call returned an error; (b) the
+   same tool call (name and arguments) 3 times in a row; (c) for a worker
+   that may write, 12 model turns with no change to its targets since the
+   attempt began or since its last change. The first reached ends the
+   attempt.
+2. **The typed ending.** The worker fails with a new
+   `AgentError::Stalled(reason)` (`reason`: `4 turns of failed tool calls`,
+   `the same read_file call 3 times`, `12 turns without an edit`); its failure
+   kind stays `agent`. A persisted change: an older daemon cannot read a
+   journal or task record that holds it.
+3. **The next tier.** From the attempt's route: the next declared tier above
+   a tier profile (`fast` → `balanced` → `powerful`); from a profile that is
+   no tier, the strongest declared tier that is not it. None, no checkpoint,
+   or the daemon stopping: the attempt fails as today, with the stall reason.
+4. **Limits.** At most once per task, apart from the context move (each
+   happens at most once). The continued attempt resumes the checkpoint and
+   keeps what was spent against the task's budget, as the context move does.
+5. **What is shown.** The route is recorded like the context move's:
+   `plan.routed` with `stalled on <model> (<reason>); continued on <tier>`,
+   in `task status`, `get_task`, and the delegation report, and a warning in
+   the daemon log.
+
+### Decided
+
+Decisions 1 to 5, accepted 2026-11-29, decision 2's persisted change (a new
+error variant) among them.
+
 ## Related documents
 
 - [Task system](../core/task-system.md)

@@ -36,7 +36,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A design decides the stall signals, the next tier, limits, and what is shown; the user decides. | to create | pending |
+| S1 | A design decides the stall signals, the next tier, limits, and what is shown; the user decides. | T-317 | done |
 | S2 | A stalled attempt continues on the next tier from its checkpoint and merges, and the report says why, seen live. | to create | pending |
 
 ## Last closed
