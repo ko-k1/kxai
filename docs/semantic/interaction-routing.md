@@ -9,7 +9,7 @@ reading_order: 8
 
 # Interaction Routing
 
-Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises or constrains it is built ([what exists today](#what-exists-today), I-056 S5); [task injection](#task-injection-design-i-063) designed and accepted (I-063); scopes and interruption are Future** as of 2026-11-28.
+Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises or constrains it is built ([what exists today](#what-exists-today), I-056 S5); [task injection](#task-injection-design-i-063) built (I-063 S2); scopes and interruption are Future** as of 2026-11-28.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -176,7 +176,7 @@ The Interaction Layer provides the human-to-runtime boundary, while the Semantic
 
 ## Task injection (design, I-063)
 
-**Accepted by the user 2026-11-28 (I-063 S1), with every recommendation below (the trigger, a steering ask refused when no worker runs, no new turn with a notice). Not built yet.**
+**Accepted by the user 2026-11-28 (I-063 S1), with every recommendation below (the trigger, a steering ask refused when no worker runs, no new turn with a notice). Built (S2, [what exists today](#what-exists-today)), with one notice quoting the message instead of a stored user message.**
 
 ### Evidence
 
@@ -242,8 +242,21 @@ after the project instructions, never stored), and once a `new_task` turn
 ends the conversation gets a notice with the same line (an `answer` or
 `control` turn gets none, so turns do not crowd it); under `"decide"` a `new_task`
 turn also gets no writing or shell tools of its own, so it can read and
-delegate but not edit; `"off"` routes nothing. A retry is not routed. There
-is no task injection into a running task. The client
+delegate but not edit; `"off"` routes nothing. A retry is not routed.
+
+Task injection (I-063 S2): a chat turn start or `conversation.send` for a
+conversation whose turn is running first looks at the unfinished tasks that
+conversation delegated (and their descendants), each with its running
+worker. A message that is not a question joins the newest task whose
+targets it names, or, with exactly one running, that one: its running
+worker gets the message as a steering ask (kept with the task across a
+restart), the send returns the running turn's session with `joined_task`
+and starts no turn, and the conversation gets a notice once the turn ends,
+`Sent to task-…: "<message>" (its worker reads it before its next step)`;
+`koteli-cli chat --resume` prints `Sent to task-…`. With no worker running
+at that moment the send is refused (`task-… is not working right now; try
+again when it is`, conflict); a message that joins no task is refused as
+before (`TurnInProgress`). The client
 surfaces (CLI, TUI, TCP, HTTP) are described by the separate
 [interaction model](../agents/interaction-model.md).
 

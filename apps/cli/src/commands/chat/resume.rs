@@ -93,6 +93,12 @@ pub(super) async fn run_resumed_chat(
                         ..ConversationSendParams::default()
                     })
                     .await?;
+                // WHY no follow: the message joined a running task and
+                // started no turn of its own (I-063 S2).
+                if let Some(task) = &started.joined_task {
+                    println!("{}", joined_line(task));
+                    continue;
+                }
                 seen.insert(started.session_id.clone());
                 own_turns.push(started.session_id.clone());
                 follow(gateway, &started.session_id, started.next_cursor, lines, true).await;
@@ -208,6 +214,11 @@ fn resumed_lines(messages: &[ChatMessage]) -> Vec<String> {
         .collect()
 }
 
+/// What the terminal prints for a message that joined running task `task`.
+fn joined_line(task: &str) -> String {
+    format!("Sent to {task} (its worker reads it before its next step)")
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
@@ -220,6 +231,14 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn a_message_that_joined_a_task_says_which() {
+        assert_eq!(
+            joined_line("task-1"),
+            "Sent to task-1 (its worker reads it before its next step)"
+        );
+    }
     use crate::error::CliError;
     use crate::gateway::LatestTurn;
 
@@ -299,6 +318,7 @@ mod tests {
                 session_id: "own-1".into(),
                 next_cursor: 0,
                 status: ChatSessionStatus::Running,
+                joined_task: None,
             })
         }
 

@@ -327,6 +327,10 @@ pub struct ChatSessionStartResult {
     /// Cursor of the first delta not yet observed by the caller.
     pub next_cursor: u64,
     pub status: ChatSessionStatus,
+    /// The running task the message joined instead of starting a turn
+    /// (I-063 S2); absent for a turn that started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined_task: Option<String>,
 }
 
 /// Parameters used to attach to a live or retained chat session.
@@ -446,6 +450,29 @@ pub struct ChatSessionResolveResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_result_names_the_task_a_message_joined_and_omits_it_otherwise() {
+        let joined = ChatSessionStartResult {
+            session_id: "s".into(),
+            next_cursor: 0,
+            status: ChatSessionStatus::Running,
+            joined_task: Some("task-1".into()),
+        };
+        let value = serde_json::to_value(&joined).unwrap();
+        assert_eq!(value["joined_task"], "task-1");
+        let started = ChatSessionStartResult {
+            joined_task: None,
+            ..joined
+        };
+        let value = serde_json::to_value(&started).unwrap();
+        assert!(value.get("joined_task").is_none(), "{value}");
+        let old: ChatSessionStartResult = serde_json::from_value(
+            serde_json::json!({"session_id": "s", "next_cursor": 0, "status": "running"}),
+        )
+        .unwrap();
+        assert_eq!(old.joined_task, None);
+    }
 
     #[test]
     fn chat_content_delta_remains_compatible_with_old_clients() {

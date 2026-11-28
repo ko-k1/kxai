@@ -28,6 +28,11 @@ None.
 
 ### I-063 Task injection
 
+#### T-287: I-063 S2 — a message joins the running task it names
+- **Status**: ✅ done | **Priority**: high | **Area**: application (router, chat service, coding-task pipeline, injection), protocol (`joined_task`), kotelid and cli (error mapping), cli (chat resume)
+- **Desc**: [plan](../.agents/plans/2026-11-28-i063-s2-task-injection.md): `injection::pick`; `CodingTaskRuntime::{running_tasks, ask}`; `CodingTaskPipeline::ask_worker` (kept ask, then the mailbox); `ChatService::inject` before `TurnInProgress`; `ChatSessionError::TaskNotWorking`; `ChatSessionStartResult.joined_task`; the notice through the store's queue.
+- **Acceptance passed** (2026-11-28): live with a scratch daemon, the stub holding the worker's turn, and a raw TCP client: `conversation.send "INJECTED: also handle the empty case in src/lib.rs"` while `ask` waited on `task-01a220c3-8aab-…` returned `{"joined_task": "task-01a220c3-8aab-…", "status": "running"}`, the daemon logged `a message joined a running task`, the worker's next request carried the message, the task merged, and the conversation ended with the `task_notice` `Sent to task-01a220c3-…: "INJECTED: …"`. Found live and fixed: a delegated task's `session` is the conversation id, not the turn's session id. Unit tests seen failing first: the pick (named, newest, sole, question, none), `is_question`, the notice text, the wire field. UNVERIFIED: no unit test covers the runtime's running-task lookup (live only); `chat --resume` follows a running turn before reading input, so it cannot itself inject (a TUI or other client can).
+
 #### T-286: I-063 S1 — design task injection
 - **Status**: ✅ done | **Priority**: high | **Area**: docs (interaction routing)
 - **Desc**: the [design](../docs/semantic/interaction-routing.md#task-injection-design-i-063): a send while the conversation's turn runs joins a running task it delegated when the message names that task's files or definitions (or, with one running task, any non-question); it becomes a steering ask to the running worker, refused with "try again" when none runs; no new turn, `joined_task` on the result, a notice in the conversation; several tasks pick the one named, else the newest; questions are never injected.

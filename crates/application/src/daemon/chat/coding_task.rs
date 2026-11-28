@@ -267,12 +267,76 @@ pub(super) trait CodingTaskRuntime: Send + Sync {
         task_id: TaskId,
         owners: &HashSet<AgentId>,
     ) -> Result<TaskReading, RuntimeError>;
+
+    /// The unfinished tasks conversation `session` delegated, and their descendants,
+    /// each with its worker when one runs (I-063 S2); none by default.
+    async fn running_tasks(&self, _session: &str) -> Vec<super::injection::RunningTask> {
+        Vec::new()
+    }
+
+    /// Hand `text` to the running worker `agent` as a steering ask.
+    async fn ask(&self, _agent: AgentId, _text: String) -> Result<(), RuntimeError> {
+        Err(RuntimeError::Unavailable)
+    }
 }
 
 #[async_trait]
 impl CodingTaskRuntime for RuntimeHandle {
     async fn submit_task(&self, task: Task) -> Result<TaskId, RuntimeError> {
         RuntimeHandle::submit_task(self, task).await
+    }
+
+    async fn running_tasks(&self, session: &str) -> Vec<super::injection::RunningTask> {
+        let Ok(snapshot) = self.snapshot().await else {
+            return Vec::new();
+        };
+        let mut ours: HashSet<TaskId> = snapshot
+            .tasks()
+            .values()
+            .filter(|task| task.session.as_deref() == Some(session))
+            .map(|task| task.id)
+            .collect();
+        // WHY descendants: a coordinator's workers run on its child tasks.
+        loop {
+            let before = ours.len();
+            for task in snapshot.tasks().values() {
+                if task.parent.is_some_and(|parent| ours.contains(&parent)) {
+                    ours.insert(task.id);
+                }
+            }
+            if ours.len() == before {
+                break;
+            }
+        }
+        snapshot
+            .tasks()
+            .values()
+            .filter(|task| ours.contains(&task.id) && !task.state.is_terminal())
+            .map(|task| super::injection::RunningTask {
+                task_id: task.id,
+                targets: task
+                    .target_paths()
+                    .iter()
+                    .map(|path| path.to_string_lossy().replace('\\', "/"))
+                    .collect(),
+                agent: snapshot
+                    .running_agents()
+                    .iter()
+                    .find(|(_, running)| **running == task.id)
+                    .map(|(agent, _)| *agent),
+                created_at: task.created_at,
+            })
+            .collect()
+    }
+
+    async fn ask(&self, agent: AgentId, text: String) -> Result<(), RuntimeError> {
+        self.send_to_agent(
+            agent,
+            koteli_shared::message::Message::Steer(koteli_shared::message::AgentSteer::Ask {
+                text,
+            }),
+        )
+        .await
     }
 
     async fn cancel_task(&self, task_id: TaskId) -> Result<(), RuntimeError> {
@@ -459,6 +523,31 @@ pub(super) struct DelegatingTurn {
 }
 
 impl CodingTaskPipeline {
+    /// The unfinished tasks chat `session` delegated (I-063 S2).
+    pub(crate) async fn running_tasks(&self, session: &str) -> Vec<super::injection::RunningTask> {
+        self.runtime.running_tasks(session).await
+    }
+
+    /// Hand `text` to `task`'s running worker `agent` as a steering ask,
+    /// kept with the task first so a worker resumed after a restart still
+    /// gets it (I-059 S4b).
+    pub(crate) async fn ask_worker(
+        &self,
+        task: TaskId,
+        agent: AgentId,
+        text: &str,
+    ) -> Result<(), String> {
+        if let Some(store) = self.resumes.store()
+            && let Err(error) = store.append_ask(task, text).await
+        {
+            warn!(task = %task, %error, "an injected ask was not kept; it reaches the running worker but not one resumed after a restart");
+        }
+        self.runtime
+            .ask(agent, text.to_owned())
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     /// Delegate through `runtime`, whose task repository is rooted at
     /// `repository_root`.
     pub fn new(runtime: RuntimeHandle, events: EventService, repository_root: PathBuf) -> Self {

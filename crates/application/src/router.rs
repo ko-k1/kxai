@@ -131,6 +131,19 @@ pub fn route(
     }
 }
 
+/// Whether `message` asks a question, as the router classes it: it ends
+/// with `?` or starts with a question word (I-063 S2).
+pub fn is_question(message: &str) -> bool {
+    let text = message.trim();
+    let first = text
+        .split(|c: char| c.is_whitespace())
+        .next()
+        .unwrap_or_default()
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
+    text.ends_with('?') || QUESTION_WORDS.contains(&first.as_str())
+}
+
 /// The most files [`named_files`] returns.
 pub const NAMED_FILES: usize = 8;
 
@@ -217,6 +230,13 @@ fn scan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_question_ends_with_a_question_mark_or_starts_with_a_question_word() {
+        assert!(is_question("does it build?"));
+        assert!(is_question("Why does add fail"));
+        assert!(!is_question("also handle the empty case in src/lib.rs"));
+    }
 
     #[test]
     fn a_question_names_its_files_and_the_files_defining_its_definitions() {

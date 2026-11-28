@@ -632,6 +632,7 @@ mod tests {
                 session_id: "turn-1".into(),
                 next_cursor: 0,
                 status: ChatSessionStatus::Running,
+                joined_task: None,
             })
         }
 
