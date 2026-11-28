@@ -1508,8 +1508,13 @@ impl ApplicationBehaviorFactory {
         // apart, or who changed which definition, bears on whether they
         // must change together (I-065).
         let history = if task.tool_permissions.read {
-            self.files_context(targets.to_vec(), &task.description, &task.id.to_string())
-                .await
+            self.files_context(
+                targets.to_vec(),
+                &task.description,
+                &task.id.to_string(),
+                None,
+            )
+            .await
         } else {
             None
         };
@@ -1724,53 +1729,66 @@ impl ApplicationBehaviorFactory {
         files: Vec<String>,
         about: &str,
         session: &str,
+        ledger: Option<String>,
     ) -> Option<String> {
         use koteli_core::context::{Section, SectionBody};
-        if files.is_empty() {
+        if files.is_empty() && ledger.is_none() {
             return None;
         }
         let mut sections = Vec::new();
-        match self.memory_of(files.clone(), session).await {
-            Ok(Some(memory)) => sections.push(Section {
-                name: "project memory",
-                body: SectionBody::Lines(memory),
+        // WHY first: what the conversation did is what a later turn most
+        // needs, and compaction cannot remove it (I-069).
+        if let Some(ledger) = ledger {
+            sections.push(Section {
+                name: "conversation ledger",
+                body: SectionBody::Lines(ledger),
                 notes: Vec::new(),
-            }),
-            Ok(None) => {}
-            Err(reason) => sections.push(Section {
-                name: "project memory",
-                body: SectionBody::Unknown(reason),
-                notes: Vec::new(),
-            }),
+            });
         }
-        let events = self.recent_events_of(&files, session).await;
-        match self.world_facts_of(files, about, session).await {
-            Ok(Some(facts)) => sections.push(Section {
-                name: "Semantic World",
-                body: facts
-                    .text
-                    .map_or_else(|| SectionBody::Whole(String::new()), SectionBody::Lines),
-                notes: facts.notes,
-            }),
-            Ok(None) => {}
-            Err(reason) => sections.push(Section {
-                name: "Semantic World",
-                body: SectionBody::Unknown(reason),
-                notes: Vec::new(),
-            }),
-        }
-        match events {
-            Ok(Some(events)) => sections.push(Section {
-                name: "recent events",
-                body: SectionBody::Lines(events),
-                notes: Vec::new(),
-            }),
-            Ok(None) => {}
-            Err(reason) => sections.push(Section {
-                name: "recent events",
-                body: SectionBody::Unknown(reason),
-                notes: Vec::new(),
-            }),
+        // WHY only with files: a turn naming nothing gets the ledger alone.
+        if !files.is_empty() {
+            match self.memory_of(files.clone(), session).await {
+                Ok(Some(memory)) => sections.push(Section {
+                    name: "project memory",
+                    body: SectionBody::Lines(memory),
+                    notes: Vec::new(),
+                }),
+                Ok(None) => {}
+                Err(reason) => sections.push(Section {
+                    name: "project memory",
+                    body: SectionBody::Unknown(reason),
+                    notes: Vec::new(),
+                }),
+            }
+            let events = self.recent_events_of(&files, session).await;
+            match self.world_facts_of(files, about, session).await {
+                Ok(Some(facts)) => sections.push(Section {
+                    name: "Semantic World",
+                    body: facts
+                        .text
+                        .map_or_else(|| SectionBody::Whole(String::new()), SectionBody::Lines),
+                    notes: facts.notes,
+                }),
+                Ok(None) => {}
+                Err(reason) => sections.push(Section {
+                    name: "Semantic World",
+                    body: SectionBody::Unknown(reason),
+                    notes: Vec::new(),
+                }),
+            }
+            match events {
+                Ok(Some(events)) => sections.push(Section {
+                    name: "recent events",
+                    body: SectionBody::Lines(events),
+                    notes: Vec::new(),
+                }),
+                Ok(None) => {}
+                Err(reason) => sections.push(Section {
+                    name: "recent events",
+                    body: SectionBody::Unknown(reason),
+                    notes: Vec::new(),
+                }),
+            }
         }
         if sections.is_empty() {
             return None;
@@ -4854,7 +4872,7 @@ sys = { package = "demo-sys", path = "../sys" }
         // A chat turn naming src/a.rs is told the same memory, compiled
         // under the chat budget with a header (I-062 S2).
         let chat = with_memory
-            .files_context(vec!["src/a.rs".into()], "why does a fail?", "chat-1")
+            .files_context(vec!["src/a.rs".into()], "why does a fail?", "chat-1", None)
             .await
             .expect("a chat context");
         assert!(
@@ -4874,10 +4892,62 @@ sys = { package = "demo-sys", path = "../sys" }
         );
         assert_eq!(
             with_memory
-                .files_context(Vec::new(), "hello", "chat-1")
+                .files_context(Vec::new(), "hello", "chat-1", None)
                 .await,
             None,
             "nothing named"
+        );
+        // The conversation's ledger alone is a context, and comes first
+        // (I-069 S2).
+        let ledger = "Conversation ledger:\ntask-1 merged (VERIFIED): do it".to_owned();
+        let alone = with_memory
+            .files_context(Vec::new(), "hello", "chat-1", Some(ledger.clone()))
+            .await
+            .expect("the ledger alone");
+        assert!(alone.contains("task-1 merged (VERIFIED): do it"), "{alone}");
+        let home = tempfile::tempdir().unwrap();
+        let store = Arc::new(koteli_infrastructure::world_store::FileWorldStore::new(
+            home.path().join("runtime"),
+        ));
+        let with_world = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(OfflineBackend),
+            repository.clone(),
+            "offline".into(),
+            "mock".into(),
+            None,
+            None,
+            HashMap::new(),
+        )
+        .with_world(crate::world::WorldService::new(
+            store.clone(),
+            store,
+            repository.clone(),
+        ));
+        let alone = with_world
+            .files_context(
+                Vec::new(),
+                "hello",
+                "chat-1",
+                Some("Conversation ledger:\ntask-1 merged".into()),
+            )
+            .await
+            .expect("the ledger alone");
+        assert!(
+            alone.contains("for hints (conversation ledger)."),
+            "no file sections without files: {alone}"
+        );
+        let both = with_memory
+            .files_context(vec!["src/a.rs".into()], "why?", "chat-1", Some(ledger))
+            .await
+            .unwrap();
+        let (ledger_at, memory_at) = (
+            both.find("Conversation ledger").unwrap(),
+            both.find("Project memory").unwrap(),
+        );
+        assert!(ledger_at < memory_at, "{both}");
+        assert!(
+            both.contains("(conversation ledger, project memory"),
+            "{both}"
         );
         // Recent events about the named file follow the facts (I-062 S3).
         let bus = Arc::new(koteli_core::event::EventBus::new());
@@ -4899,7 +4969,7 @@ sys = { package = "demo-sys", path = "../sys" }
         .unwrap();
         let with_events = with_memory.with_events(bus);
         let chat = with_events
-            .files_context(vec!["src/a.rs".into()], "why does a fail?", "chat-1")
+            .files_context(vec!["src/a.rs".into()], "why does a fail?", "chat-1", None)
             .await
             .unwrap();
         assert!(chat.contains(&format!("{writer} wrote src/a.rs")), "{chat}");
@@ -4909,7 +4979,7 @@ sys = { package = "demo-sys", path = "../sys" }
         );
         assert_eq!(
             factory(repository, HashMap::new())
-                .files_context(vec!["src/a.rs".into()], "why?", "chat-1")
+                .files_context(vec!["src/a.rs".into()], "why?", "chat-1", None)
                 .await,
             None,
             "no memory and no world: nothing to say"

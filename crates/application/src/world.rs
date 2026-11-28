@@ -210,6 +210,54 @@ impl WorldService {
         self.observe(&paths).await
     }
 
+    /// The definitions each task's commit changed (I-069 S2), by task id:
+    /// the entities of the version its `caused_by` edge names, each with
+    /// that version and its current one when its block moved on since.
+    pub async fn changes_by_task(
+        &self,
+    ) -> Result<HashMap<String, Vec<crate::ledger::Change>>, WorldError> {
+        let versions = self.store.latest(usize::MAX).await?;
+        let table = self.store.entities().await?;
+        let mut changes: HashMap<String, Vec<crate::ledger::Change>> = HashMap::new();
+        for edge in self.evidence.edges().await? {
+            let (Some(version), Some(task)) = (
+                edge.from
+                    .strip_prefix("world:")
+                    .and_then(|version| version.parse::<u64>().ok()),
+                edge.to.strip_prefix("task:"),
+            ) else {
+                continue;
+            };
+            if edge.kind != CausalKind::CausedBy {
+                continue;
+            }
+            let Some(made) = versions
+                .iter()
+                .find(|candidate| candidate.world_version == version)
+            else {
+                continue;
+            };
+            let entry = changes.entry(task.to_owned()).or_default();
+            for entity in made
+                .entities
+                .iter()
+                .filter(|entity| entity.starts_with("rust:"))
+            {
+                let now = table
+                    .entities
+                    .get(entity)
+                    .map(|record| record.version)
+                    .filter(|current| *current > version);
+                entry.push(crate::ledger::Change {
+                    entity: entity.clone(),
+                    version,
+                    now,
+                });
+            }
+        }
+        Ok(changes)
+    }
+
     /// Who made each world version ([`changed_by`]).
     pub async fn changed_by(&self) -> Result<HashMap<u64, String>, WorldError> {
         Ok(changed_by(
