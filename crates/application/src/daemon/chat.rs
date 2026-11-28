@@ -8,6 +8,7 @@ mod injection;
 mod instructions;
 mod notices;
 mod prompt;
+mod routed;
 mod session;
 mod unattended;
 mod usage;
@@ -929,8 +930,32 @@ impl ChatService {
             .as_ref()
             .map(|route| koteli_core::tool::ChatMessage::untrusted_user(route.line(), "router"));
         let context = self.turn_context(&params).await;
+        // WHY a routed backend: under `decide` a `new_task` turn delegates
+        // the message itself, without a chat model call (I-066; the router
+        // design's item 3).
+        let backend: Arc<dyn koteli_core::model::SamplingBackend> = match route.as_ref() {
+            Some(route)
+                if self.router == crate::router::RouterMode::Decide
+                    && route.class == crate::router::RouteClass::NewTask
+                    && params.retry.is_none() =>
+            {
+                let message = params
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|message| message.role == koteli_protocol::ChatRole::User)
+                    .map(|message| message.content.clone())
+                    .unwrap_or_default();
+                tracing::info!(conversation = %params.conversation_id, targets = ?route.targets, "a routed turn delegates without a model call");
+                Arc::new(routed::RoutedDelegation::new(
+                    &message,
+                    route.targets.clone(),
+                ))
+            }
+            _ => resolved.backend,
+        };
         let mut prepared = agent::PreparedAgentTurn::new_guided(
-            resolved.backend,
+            backend,
             tools,
             config,
             history,

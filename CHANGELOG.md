@@ -1424,6 +1424,11 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **`[router] mode = "decide"` delegates a change request without a chat model call (I-066)**: a turn
+  the router classes `new_task` now runs as a coding task with the message as its description and the
+  routed files as targets, as the router design described, instead of a model turn without writing tools;
+  the turn spends no chat tokens, and a refused delegation (a high-risk file without acceptance criteria)
+  is the reply. `advise` (the default) and `off` are unchanged.
 - **A worker's hints are compiled under one budget (I-060 S2)**: project instructions, the code map, the
   project memory, and recent events now share one byte budget taken from the model's `context_window`
   (25 %, else 64 KiB, at least 16 KiB), filled in that order, and the worker's context starts them with a

@@ -216,9 +216,9 @@ auto_compact_threshold = 80
 # level = "causal"            # default; or "strong", "eventual"
 
 # How chat turns are routed (I-056 S5): "advise" tells the turn's model the
-# route (new_task with targets, answer, control) and why; "decide" also
-# withholds writing and shell tools from a new_task turn, which can then only
-# delegate; "off" routes nothing.
+# route (new_task with targets, answer, control) and why; under "decide" a
+# new_task turn delegates the message to a coding task with the routed
+# targets itself, without a chat model call (I-066); "off" routes nothing.
 # [router]
 # mode = "advise"             # default; or "decide", "off"
 

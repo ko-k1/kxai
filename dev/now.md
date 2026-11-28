@@ -19,6 +19,11 @@ None
 
 ## Last closed
 
+I-066 (routing without a model call) closed 2026-11-28 on its exit
+criteria: under `decide` a `new_task` turn delegates through a routed
+backend with no chat model call, and a refused delegation is said to the
+user (S1, T-292).
+
 I-065 (the policy gateway's compiled context) closed 2026-11-28 on its
 exit criteria: the gateway's question carries its targets' compiled
 memory, world facts, and recent events (S1, T-291), so every model koteli

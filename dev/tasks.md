@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-066 Routing without a model call
+
+#### T-292: I-066 S1 — `decide` delegates a `new_task` turn without a model call
+- **Status**: ✅ done | **Priority**: high | **Area**: application (chat service, routed backend)
+- **Desc**: [plan](../.agents/plans/2026-11-28-i066-routed-delegation.md): `RoutedDelegation` answers the turn's first call with one `run_coding_task` (message, routed targets) and its second with the report (unwrapped from the untrusted-data framing; a refusal said to the user); chosen under `decide` for a fresh `new_task` route.
+- **Acceptance passed** (2026-11-28): live with `[router] mode = "decide"` on the scratch daemon: `ask "fix the comments in src/lib.rs"` merged `task-01a2213f-5b54-…` with the report as the reply, and the stub logged no chat request; `ask "change the TTL in src/auth/session.rs"` replied `The routed task did not run: … needs \`acceptance_criteria\` …` with no chat request. Found live and fixed: the reply first carried the untrusted-data wrapper. Unit tests seen failing first: one delegation with this turn's call id (an earlier turn's result ignored), the report as the reply at no tokens, a refusal said to the user.
+
 ### I-065 The policy gateway's compiled context
 
 #### T-291: I-065 S1 — the gateway's question carries its targets' history
