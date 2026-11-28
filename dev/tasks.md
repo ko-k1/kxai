@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-064 Peers across machines
+
+#### T-289: I-064 S1 — peers over the TLS listener
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (`Peer.fingerprint`), client (public fingerprint and loopback checks), application (the peer connection), cli (`peer add --fingerprint`, `pair --peer`)
+- **Desc**: [plan](../.agents/plans/2026-11-28-i064-s1-tls-peers.md): the optional `fingerprint` in `peers.json` format 1; `peer add` validates it and refuses a non-loopback address without one; the connection sets `tls_fingerprint` and refuses the same case; `pair --peer` prints the TLS line.
+- **Acceptance passed** (2026-11-28): live with B listening on TLS 127.0.0.1:47545 (its TCP port 47540 unused by A): `pair --name tlsa --peer` printed `peer add <name> <this-machine>:47545 <token> node-… … --fingerprint sha256:f08b…`; A's `peer run btls` over it merged `task-01a220eb-0f9f-…` (B: `client authenticated with a client token client=peer-tlsa`, key bound), and `peer task btls` read it back; a wrong fingerprint was refused (`the daemon's certificate fingerprint is sha256:f08b…`; B: `remote TLS handshake failed`); `peer add bnet 10.0.0.5:47545 …` without one exited 2 (`not a loopback address`). Unit tests seen failing first: the loopback rule and validation, the `pair --peer` TLS and loopback lines, the stored field.
+
 ### I-063 Task injection
 
 #### T-288: I-063 S3 — task injection's edge cases

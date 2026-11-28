@@ -22,6 +22,10 @@ pub enum PeerCommand {
         node_id: String,
         /// The peer's public key
         public_key: String,
+        /// The peer's TLS certificate fingerprint (`sha256:…`, printed by its
+        /// `pair --peer`); needed for a peer not on this machine
+        #[arg(long)]
+        fingerprint: Option<String>,
     },
     /// The paired peers (never their tokens)
     List,
@@ -69,7 +73,9 @@ pub async fn handle_peer(command: PeerCommand, output: OutputFormat) -> CliResul
             token,
             node_id,
             public_key,
+            fingerprint,
         } => {
+            let fingerprint = checked_fingerprint(&address, fingerprint)?;
             let store = store()?;
             let mut file = store.load().map_err(CliError::InvalidInput)?;
             file.peers.retain(|peer| peer.name != name);
@@ -79,6 +85,7 @@ pub async fn handle_peer(command: PeerCommand, output: OutputFormat) -> CliResul
                 token,
                 node_id,
                 public_key,
+                fingerprint,
             });
             store.save(&file).map_err(CliError::OperationFailed)?;
             writeln!(stdout, "Paired with peer `{name}`.").map_err(CliError::internal)
@@ -170,6 +177,27 @@ pub async fn handle_peer(command: PeerCommand, output: OutputFormat) -> CliResul
     }
 }
 
+/// `fingerprint` validated; refused for a peer not on this machine without
+/// one, so its token never crosses the network in clear (ADR-0016).
+fn checked_fingerprint(address: &str, fingerprint: Option<String>) -> CliResult<Option<String>> {
+    let fingerprint = fingerprint
+        .as_deref()
+        .map(koteli_client::remotes::validate_fingerprint)
+        .transpose()
+        .map_err(|error| CliError::InvalidInput(error.to_string()))?;
+    let host = address
+        .rsplit_once(':')
+        .map(|(host, _)| host.trim_start_matches('[').trim_end_matches(']'))
+        .ok_or_else(|| CliError::InvalidInput(format!("`{address}` is not host:port")))?;
+    if fingerprint.is_none() && !koteli_client::remotes::is_loopback(host) {
+        return Err(CliError::InvalidInput(format!(
+            "`{host}` is not a loopback address: give the peer's TLS fingerprint (`--fingerprint sha256:…`, \
+             printed by its `pair --peer` when it has `[remote] listen`)"
+        )));
+    }
+    Ok(fingerprint)
+}
+
 fn list_text(peers: &[Peer]) -> String {
     if peers.is_empty() {
         return "No peers.\n".into();
@@ -223,6 +251,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_peer_off_this_machine_needs_a_valid_fingerprint() {
+        let fingerprint = format!("sha256:{}", "a".repeat(64));
+        assert_eq!(checked_fingerprint("127.0.0.1:42137", None).unwrap(), None);
+        assert_eq!(
+            checked_fingerprint(
+                "10.0.0.5:42139",
+                Some(fingerprint.to_uppercase().replace("SHA256", "sha256"))
+            )
+            .unwrap(),
+            Some(fingerprint.clone()),
+            "lower-cased"
+        );
+        let refused = checked_fingerprint("10.0.0.5:42139", None)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("not a loopback address"), "{refused}");
+        assert!(checked_fingerprint("10.0.0.5:42139", Some("sha256:nothex".into())).is_err());
+    }
+
+    #[test]
     fn peers_list_without_their_tokens_and_a_run_names_the_peer_s_task() {
         let peer = Peer {
             name: "b".into(),
@@ -230,6 +278,7 @@ mod tests {
             token: "koteli_ct_secret".into(),
             node_id: "node-b".into(),
             public_key: "ab".into(),
+            fingerprint: None,
         };
         let text = list_text(&[peer]);
         assert_eq!(text, "b  127.0.0.1:47550  node-b\n");

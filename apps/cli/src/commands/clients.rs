@@ -62,12 +62,14 @@ pub async fn handle_pair(command: PairCommand, output: OutputFormat) -> CliResul
     if command.peer && output == OutputFormat::Text {
         use crate::gateway::StatusGateway;
         let status = gateway.status().await?;
-        writeln!(
+        write!(
             stdout,
-            "On the asking daemon's machine, run:\n  koteli-cli peer add <name> <this host:port> {} {} {}",
-            issued.token,
-            status.node_id.unwrap_or_default(),
-            status.node_public_key.unwrap_or_default()
+            "{}",
+            peer_add_line(
+                &issued,
+                status.node_id.as_deref().unwrap_or_default(),
+                status.node_public_key.as_deref().unwrap_or_default()
+            )
         )
         .map_err(CliError::internal)?;
     }
@@ -158,6 +160,33 @@ fn print_issued(
             }
             .map_err(CliError::internal)
         }
+    }
+}
+
+/// What `pair --peer` tells the asking daemon's user to run: over the TLS
+/// listener with its fingerprint when this daemon has one (I-064 S1), else
+/// over its loopback port.
+fn peer_add_line(
+    issued: &koteli_protocol::ClientTokenIssueResult,
+    node: &str,
+    key: &str,
+) -> String {
+    let tls = issued.remote.as_ref().and_then(|remote| {
+        let port = remote.listen.parse::<std::net::SocketAddr>().ok()?.port();
+        Some(format!(
+            "<this-machine>:{port} {} {node} {key} --fingerprint {}",
+            issued.token, remote.tls_fingerprint
+        ))
+    });
+    match tls {
+        Some(rest) => {
+            format!("On the asking daemon's machine, run:\n  koteli-cli peer add <name> {rest}\n")
+        }
+        None => format!(
+            "On the asking daemon's machine (this one, or one with an `ssh -L` forward), run:\n  \
+             koteli-cli peer add <name> <this host:port> {} {node} {key}\n",
+            issued.token
+        ),
     }
 }
 
@@ -297,6 +326,17 @@ mod tests {
                 "remote add <name> <this-machine>:42139 --fingerprint sha256:ab --token -"
             ),
             "{text}"
+        );
+        // A peer pairs over the TLS listener with its fingerprint (I-064 S1).
+        assert_eq!(
+            peer_add_line(&issued, "node-b", "key"),
+            "On the asking daemon's machine, run:\n  koteli-cli peer add <name> <this-machine>:42139 kt1_ab_cd node-b key --fingerprint sha256:ab\n"
+        );
+        let mut loopback = issued.clone();
+        loopback.remote = None;
+        assert!(
+            peer_add_line(&loopback, "node-b", "key")
+                .contains("peer add <name> <this host:port> kt1_ab_cd node-b key\n")
         );
         let mut json = Vec::new();
         print_issued(&issued, OutputFormat::Json, &mut json).unwrap();

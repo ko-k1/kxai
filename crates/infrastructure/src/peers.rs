@@ -157,6 +157,13 @@ pub struct Peer {
     pub token: String,
     pub node_id: String,
     pub public_key: String,
+    /// The pinned TLS certificate fingerprint (`sha256:<hex>`) of its TLS
+    /// listener (I-064 S1); absent for a loopback peer.
+    ///
+    /// WHY optional within format 1 (approved 2026-11-28, I-064): a file
+    /// without it reads as before, and a peer without it is written so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
 }
 
 /// A peer that asks this node, bound on its first request.
@@ -281,6 +288,24 @@ impl PeerStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_peer_keeps_its_fingerprint_and_one_without_writes_no_field() {
+        let peer = |fingerprint: Option<&str>| Peer {
+            name: "b".into(),
+            address: "10.0.0.5:42139".into(),
+            token: "kt1_x".into(),
+            node_id: "node-b".into(),
+            public_key: "ab".into(),
+            fingerprint: fingerprint.map(str::to_owned),
+        };
+        let pinned = serde_json::to_value(peer(Some("sha256:ab"))).unwrap();
+        assert_eq!(pinned["fingerprint"], "sha256:ab");
+        let plain = serde_json::to_value(peer(None)).unwrap();
+        assert!(plain.get("fingerprint").is_none(), "{plain}");
+        let older: Peer = serde_json::from_value(plain).unwrap();
+        assert_eq!(older.fingerprint, None);
+    }
 
     #[test]
     fn a_request_verifies_once_and_each_refusal_names_why() {

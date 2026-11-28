@@ -174,8 +174,17 @@ impl PeerService {
             .ok_or_else(|| {
                 DaemonApplicationError::InvalidInput(format!("{}: not host:port", peer.address))
             })?;
+        // WHY refused here too: a hand-edited `peers.json` must not send the
+        // token across the network in clear (ADR-0016 Decision 4).
+        if peer.fingerprint.is_none() && !koteli_client::remotes::is_loopback(&host) {
+            return Err(DaemonApplicationError::InvalidInput(format!(
+                "peer {} at {} is not on this machine and has no TLS fingerprint; add it again with `--fingerprint`",
+                peer.name, peer.address
+            )));
+        }
         let mut endpoint = koteli_protocol::DaemonEndpoint::new(host, port);
         endpoint.auth_token = Some(koteli_protocol::ClientToken::new(peer.token.clone()));
+        endpoint.tls_fingerprint = peer.fingerprint.clone();
         let client = koteli_client::DaemonClient::connect_endpoint(endpoint)
             .await
             .map_err(|error| {
