@@ -211,24 +211,50 @@ struct Scanned {
     named: Vec<String>,
 }
 
+/// Words that, written plainly, are English or so generic a name that they
+/// name no definition: `the new check` is about no function `new`.
+const PLAIN_WORDS: &[&str] = &[
+    "the", "and", "for", "but", "not", "are", "was", "you", "how", "why", "can", "does", "this",
+    "that", "with", "from", "have", "what", "when", "which", "where", "who", "all", "any", "its",
+    "our", "new", "get", "set", "run", "main", "into", "default", "len", "test", "data", "value",
+    "error", "result", "file", "name", "type", "item", "list", "check", "then", "else",
+];
+
+/// Whether `raw`, a message's word, may name the definition `identifier`.
+///
+/// WHY: a plain short or common word (`a`, `the`, `new`) matched a definition
+/// of that name, so "what is a trait?" named the project; a word written as
+/// code (in backticks, with `::`, `_`, `()`, or an inner capital) always
+/// may.
+fn names_code(raw: &str, identifier: &str) -> bool {
+    let code_like = raw.contains('`')
+        || raw.contains("::")
+        || raw.contains("()")
+        || identifier.contains('_')
+        || identifier.chars().skip(1).any(char::is_uppercase);
+    code_like
+        || (identifier.chars().count() >= 3
+            && !PLAIN_WORDS.contains(&identifier.to_lowercase().as_str()))
+}
+
 fn scan(
     text: &str,
     is_file: &impl Fn(&str) -> bool,
     files_of: &impl Fn(&str) -> Vec<String>,
 ) -> Scanned {
-    let words: Vec<String> = text
+    let (raw, words): (Vec<&str>, Vec<String>) = text
         .split(|c: char| c.is_whitespace())
         .map(|word| {
-            word.trim_matches(|c: char| {
+            let trimmed = word.trim_matches(|c: char| {
                 matches!(
                     c,
                     '`' | '\'' | '"' | ',' | '.' | ';' | ':' | '(' | ')' | '?' | '!'
                 )
-            })
-            .to_owned()
+            });
+            (word, trimmed.to_owned())
         })
-        .filter(|word| !word.is_empty())
-        .collect();
+        .filter(|(_, word)| !word.is_empty())
+        .unzip();
     let lower: Vec<String> = words.iter().map(|word| word.to_lowercase()).collect();
     let verb_at = lower
         .iter()
@@ -250,6 +276,7 @@ fn scan(
                 .is_some_and(|c| c.is_alphabetic() || c == '_')
             // WHY only the verb's own word: a definition may be called `add`.
             && Some(at) != verb_at
+            && names_code(raw[at], identifier)
         {
             let defining = files_of(identifier);
             if !defining.is_empty() {
@@ -270,6 +297,32 @@ fn scan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_common_or_short_word_names_no_definition_unless_written_as_code() {
+        let is_file = |_: &str| false;
+        let files_of = |name: &str| match name {
+            "a" | "new" | "the" | "parse_line" | "Parser" | "add" => vec!["src/lib.rs".to_owned()],
+            _ => Vec::new(),
+        };
+        let cases = [
+            ("what is a trait?", Scope::Ephemeral),
+            ("fix a bug", Scope::Ephemeral),
+            ("add the new check", Scope::Ephemeral),
+            ("what does `a` return?", Scope::Project),
+            ("fix new() in the parser", Scope::Project),
+            ("rename parse_line", Scope::Project),
+            ("explain Parser", Scope::Project),
+            ("rename add", Scope::Project),
+        ];
+        for (message, scope) in cases {
+            assert_eq!(route(message, is_file, files_of).scope, scope, "{message}");
+        }
+        assert_eq!(
+            route("fix a bug", is_file, files_of).class,
+            RouteClass::Answer
+        );
+    }
 
     #[test]
     fn a_turn_s_scope_is_ephemeral_only_when_it_names_nothing_of_the_project() {

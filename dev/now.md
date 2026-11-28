@@ -22,9 +22,8 @@ None
 I-074 (interaction scopes and interruption) closed 2026-11-29 on its exit
 criteria: the design (S1, T-313); pause, resume, and redirect from chat (S2,
 T-314); scopes, with ephemeral turns kept out of later requests and
-compaction (S3, T-315). Found in S3's live check, still missing in the row:
-the router matches definition names however short or common (`a` names
-`fn a`), so such a question is scoped `project`.
+compaction (S3, T-315). Found in S3's live check and fixed
+(T-316): the router matched definition names however short or common.
 
 I-073 (domain spend limits and named domains) closed 2026-11-29 on its exit
 criteria: the design (S1, T-310); `[scheduler.spend]` refuses delegations to

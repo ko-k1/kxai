@@ -339,9 +339,12 @@ on the stored message (`ChatMessage::scope`, absent when unset), and every
 later request leaves them out once they precede the conversation's last 3
 user requests (`scopes::ScopedChatBackend`, around the chat backend like the
 guidance messages); `conversation.compact` leaves them out of what it
-summarizes. The conversation, and what clients show, keep them. The scope
-rests on the router's naming: a word that is a definition's name, however
-short (`a`), names the project, so a question with it is `project`.
+summarizes. The conversation, and what clients show, keep them. A plain word
+names a definition only when it has at least 3 characters and is not a
+common English word or a generic name (`the`, `what`, `new`, `get`, `main`,
+…: `router::PLAIN_WORDS`); a word written as code (in backticks, or with
+`::`, `_`, `()`, or an inner capital) always may, so "what is a trait?" is
+`ephemeral` in a project with `fn a`, and "what does `a` return?" is not.
 
 Interruption (I-074 S2): before joining, a message that is only a control
 phrase (`injection::control_of`, after trimming, case, and a final `.`,
