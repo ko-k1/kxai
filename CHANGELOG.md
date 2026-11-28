@@ -1945,6 +1945,9 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A task a graceful daemon stop interrupted resumes at the next start**: the stop removed the running
+  agents' snapshots that resuming at start reads, so such a task stayed interrupted with no reason logged
+  until `task retry`; the stop now keeps them, as it keeps the task's record.
 - **A definition conflict no longer says "this task" to a chat turn (I-067 S3)**: the world's refusal of a
   write whose definition also changed since it was read now reads `<id> changed at world v<n> since <path>
   was read` (or `changed outside koteli since …`), true for a task's retry and a chat turn's write alike.

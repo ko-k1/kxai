@@ -187,7 +187,13 @@ impl Runtime {
         if ended {
             self.agent_lifecycles.remove(&agent_id);
         }
-        if let Some(writer) = &self.snapshot_writer {
+        // WHY kept when the daemon's stop cancels it: the snapshot a stop
+        // leaves is what the next start resumes (ADR-0017), as the stop keeps
+        // the task's record for it.
+        let stopped = to == LifecycleState::Cancelled && self.stopping;
+        if let Some(writer) = &self.snapshot_writer
+            && !stopped
+        {
             let command = if ended {
                 SnapshotCommand::Remove(agent_id)
             } else {
