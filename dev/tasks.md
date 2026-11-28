@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-076 Non-Rust public-API and coverage-gap factors
+
+#### T-319: I-076 S1 — design the non-Rust factors
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs (model router)
+- **Desc**: the [design](../docs/operations/model-router.md#public-api-and-coverage-gap-for-non-rust-targets-design-i-076): from the I-053 S5 importer scan; package roots by each ecosystem's manifest; other-package importers as public API; test files by language, a target no test imports as untested; for every language the scanner reads.
+- **Acceptance passed** (2026-11-29): the user accepted every recommendation.
+
 ### I-075 Re-routing a stalled attempt
 
 #### T-318: I-075 S2 — re-routing a stalled attempt
