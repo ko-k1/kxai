@@ -32,6 +32,8 @@ struct FakeRuntime {
     refuse_submissions: AtomicBool,
     submitted: Mutex<Vec<Task>>,
     cancelled: Mutex<Vec<TaskId>>,
+    /// Steering sent to workers, and asks, in order (I-074 S2).
+    steered: Mutex<Vec<(AgentId, koteli_shared::message::AgentSteer)>>,
 }
 
 #[async_trait]
@@ -54,6 +56,23 @@ impl CodingTaskRuntime for FakeRuntime {
 
     async fn cancel_task(&self, task_id: TaskId) -> Result<(), RuntimeError> {
         self.cancelled.lock().unwrap().push(task_id);
+        Ok(())
+    }
+
+    async fn steer(
+        &self,
+        agent: AgentId,
+        steer: koteli_shared::message::AgentSteer,
+    ) -> Result<(), RuntimeError> {
+        self.steered.lock().unwrap().push((agent, steer));
+        Ok(())
+    }
+
+    async fn ask(&self, agent: AgentId, text: String) -> Result<(), RuntimeError> {
+        self.steered
+            .lock()
+            .unwrap()
+            .push((agent, koteli_shared::message::AgentSteer::Ask { text }));
         Ok(())
     }
 
@@ -118,6 +137,7 @@ fn fake_runtime_with_retention(
         refuse_submissions: AtomicBool::new(false),
         submitted: Mutex::default(),
         cancelled: Mutex::default(),
+        steered: Mutex::default(),
     });
     (runtime, EventService::new(bus))
 }
@@ -3342,5 +3362,65 @@ async fn a_delegation_to_a_spent_domain_is_refused_before_it_is_submitted() {
     assert!(
         matches!(result, ToolResult::Text(_)),
         "root is another domain: {result:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_chat_control_pauses_resumes_or_redirects_a_worker_and_keeps_the_pause() {
+    use koteli_core::execution::{CheckpointStore, ControlRequest};
+    use koteli_shared::message::AgentSteer;
+    let repository = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let store = Arc::new(
+        koteli_infrastructure::checkpoint_store::FileCheckpointStore::new(
+            home.path().join("checkpoints"),
+        ),
+    );
+    let (runtime, events) = fake_runtime(vec![reading(TaskState::Running)], |_| Vec::new());
+    let pipeline =
+        CodingTaskPipeline::with_runtime(runtime.clone(), events, repository.path().to_path_buf())
+            .with_resumes(crate::agent::Resumes::new(
+                store.clone(),
+                Arc::new(koteli_infrastructure::repository::InMemoryRepository::new()),
+            ));
+    let (task, agent) = (TaskId::new(), AgentId::new());
+    use crate::daemon::chat::injection::Control;
+
+    pipeline
+        .steer_worker(task, agent, &Control::Pause)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.control(task).await.unwrap(),
+        Some(ControlRequest::Interrupt),
+        "kept for a restart"
+    );
+    pipeline
+        .steer_worker(task, agent, &Control::Resume)
+        .await
+        .unwrap();
+    assert_eq!(store.control(task).await.unwrap(), None);
+    pipeline
+        .steer_worker(task, agent, &Control::Redirect("use seconds".into()))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        *runtime.steered.lock().unwrap(),
+        [
+            (agent, AgentSteer::Interrupt),
+            (agent, AgentSteer::Release),
+            (
+                agent,
+                AgentSteer::Ask {
+                    text: "The human redirects this task: use seconds".into()
+                }
+            ),
+        ]
+    );
+    assert_eq!(
+        store.asks(task).await.unwrap(),
+        ["The human redirects this task: use seconds"],
+        "the redirect is kept like an injected ask"
     );
 }

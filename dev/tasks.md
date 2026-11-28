@@ -28,6 +28,11 @@ None.
 
 ### I-074 Interaction scopes and interruption
 
+#### T-314: I-074 S2 — interruption from chat
+- **Status**: ✅ done | **Priority**: high | **Area**: application (chat, injection, coding task)
+- **Desc**: [plan](../.agents/plans/2026-11-29-i074-s2-interruption.md): `injection::{control_of, pick_steered}`; `CodingTaskPipeline::steer_worker` (pause kept and `Interrupt`, resume cleared and `Release`, redirect a kept ask); `CodingTaskRuntime::steer`; `ChatService::inject` steers before joining, with a notice, starting no turn.
+- **Acceptance passed** (2026-11-29): live with a scratch daemon and a held stub worker: `conversation.send` "wait" returned the running turn with `joined_task`, `agent inspect` showed `Control paused` and `<task>.control.json` was kept; "go on" released it, the task merged, the file was gone, and the conversation held `Paused task-…` and `Resumed task-…`. UNVERIFIED live: redirect and the "Which task?" notice (unit-tested). Unit tests seen failing under sabotage: whole-message phrases, the ambiguous pick, the kept pause.
+
 #### T-313: I-074 S1 — design scopes and interruption
 - **Status**: ✅ done | **Priority**: high | **Area**: docs (interaction routing)
 - **Desc**: the [design](../docs/semantic/interaction-routing.md#scopes-and-interruption-design-i-074): whole-message control phrases (English and Japanese) pause, resume, or redirect a running task picked as injection picks one, with a notice and never a cancel; scopes `ephemeral`, `project`, `task`, `conversation` in the `Routing:` note; an ephemeral exchange marked on the stored message (optional `scope`), left out of later requests after 3 turns and of the compactor's input.

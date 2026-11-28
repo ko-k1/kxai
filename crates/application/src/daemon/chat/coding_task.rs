@@ -323,6 +323,15 @@ pub(super) trait CodingTaskRuntime: Send + Sync {
         Err(RuntimeError::Unavailable)
     }
 
+    /// Send `steer` to the running worker `agent` (I-074 S2).
+    async fn steer(
+        &self,
+        _agent: AgentId,
+        _steer: koteli_shared::message::AgentSteer,
+    ) -> Result<(), RuntimeError> {
+        Err(RuntimeError::Unavailable)
+    }
+
     /// What the unfinished tasks of `domain` spent in their finished
     /// attempts (I-073 S2); none by default.
     async fn running_spend(
@@ -368,6 +377,15 @@ impl CodingTaskRuntime for RuntimeHandle {
                     .filter_map(|attempt| attempt.usage.clone())
             })
             .collect()
+    }
+
+    async fn steer(
+        &self,
+        agent: AgentId,
+        steer: koteli_shared::message::AgentSteer,
+    ) -> Result<(), RuntimeError> {
+        self.send_to_agent(agent, koteli_shared::message::Message::Steer(steer))
+            .await
     }
 
     async fn ask(&self, agent: AgentId, text: String) -> Result<(), RuntimeError> {
@@ -598,6 +616,42 @@ impl CodingTaskPipeline {
         }
         self.runtime
             .ask(agent, text.to_owned())
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Pause, resume, or redirect `task`'s running worker `agent` from chat
+    /// (I-074 S2). A pause is kept with the task first, so a worker resumed
+    /// after a restart is still paused (I-072 S3), and a resume forgets it.
+    pub(crate) async fn steer_worker(
+        &self,
+        task: TaskId,
+        agent: AgentId,
+        control: &super::injection::Control,
+    ) -> Result<(), String> {
+        use super::injection::Control;
+        use koteli_core::execution::ControlRequest;
+        use koteli_shared::message::AgentSteer;
+        let (kept, steer) = match control {
+            Control::Redirect(text) => {
+                return self
+                    .ask_worker(
+                        task,
+                        agent,
+                        &format!("The human redirects this task: {text}"),
+                    )
+                    .await;
+            }
+            Control::Pause => (Some(ControlRequest::Interrupt), AgentSteer::Interrupt),
+            Control::Resume => (None, AgentSteer::Release),
+        };
+        if let Some(store) = self.resumes.store()
+            && let Err(error) = store.set_control(task, kept).await
+        {
+            warn!(task = %task, %error, "a chat control request was not kept; it steers the running worker but not one resumed after a restart");
+        }
+        self.runtime
+            .steer(agent, steer)
             .await
             .map_err(|error| error.to_string())
     }

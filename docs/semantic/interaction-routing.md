@@ -9,7 +9,7 @@ reading_order: 8
 
 # Interaction Routing
 
-Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises or constrains it is built ([what exists today](#what-exists-today), I-056 S5), and in `decide` mode delegates a new task without a model call (I-066); [task injection](#task-injection-design-i-063) built (I-063 S2); scopes and interruption are Future** as of 2026-11-28.
+Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises or constrains it is built ([what exists today](#what-exists-today), I-056 S5), and in `decide` mode delegates a new task without a model call (I-066); [task injection](#task-injection-design-i-063) built (I-063 S2), and interruption from chat (I-074 S2); scopes are Future** as of 2026-11-29.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -131,7 +131,7 @@ This makes interruption graph-based rather than stack-based.
 
 ## Scopes and interruption (design, I-074)
 
-**Accepted by the user 2026-11-29 (I-074 S1), with every recommendation below. Not built yet.**
+**Accepted by the user 2026-11-29 (I-074 S1), with every recommendation below. Decisions 1–3 built by S2 ([what exists today](#what-exists-today)); scopes (4–5) not yet.**
 
 ### Evidence
 
@@ -328,6 +328,20 @@ named, the send is refused. The client
 surfaces (CLI, TUI, TCP, HTTP) are described by the separate
 [interaction model](../agents/interaction-model.md).
 
+
+Interruption (I-074 S2): before joining, a message that is only a control
+phrase (`injection::control_of`, after trimming, case, and a final `.`,
+`!`, `。`, `！`) steers the task injection would pick instead: `stop`,
+`wait`, `pause`, `hold on`, `待って`, `止めて`, `ストップ` pause its worker (the
+steering `interrupt`, first kept in `<task>.control.json` so a resumed
+worker stays paused); `go on`, `continue`, `resume`, `続けて` release it and
+forget the kept pause; a message starting with `instead,`, `instead:`, or
+`代わりに` hands its rest to the worker as a kept ask `The human redirects
+this task: <rest>`, without a pause. The conversation gets `Paused task-… —
+send "go on" to continue`, `Resumed task-…`, or `Redirected task-…:
+"<rest>"`; with several tasks running and none named it gets `Which task?
+<ids>: name its file` and nothing is steered. No turn starts, and nothing is
+cancelled. A longer message routes as before.
 ## Related documents
 
 - [Semantic World](semantic-world.md)

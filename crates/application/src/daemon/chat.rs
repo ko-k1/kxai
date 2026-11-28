@@ -452,6 +452,12 @@ impl ChatService {
             return Ok(None);
         }
         let named = self.named_files(&message.content).await;
+        if let Some(control) = injection::control_of(&message.content) {
+            return self
+                .steer_running(params, current, &running, &named, &control)
+                .await
+                .map(Some);
+        }
         let Some(task) = injection::pick(
             &running,
             &named,
@@ -486,6 +492,60 @@ impl ChatService {
             status: ChatSessionStatus::Running,
             joined_task: Some(task.task_id.to_string()),
         }))
+    }
+
+    /// Pause, resume, or redirect the running task a control message
+    /// addresses (I-074 S2), or ask which when several run and it names
+    /// none. No new turn starts either way.
+    async fn steer_running(
+        &self,
+        params: &ChatAgentStartParams,
+        current: &str,
+        running: &[injection::RunningTask],
+        named: &[String],
+        control: &injection::Control,
+    ) -> Result<ChatSessionStartResult, ChatSessionError> {
+        let Some(pipeline) = &self.coding_tasks else {
+            return Err(ChatSessionError::TaskNotWorking("no task pipeline".into()));
+        };
+        let (text, joined) = match injection::pick_steered(running, named) {
+            injection::Steered::One(task) => {
+                let Some(agent) = task.agent else {
+                    return Err(ChatSessionError::TaskNotWorking(format!(
+                        "{} is not working right now; try again when it is",
+                        task.task_id
+                    )));
+                };
+                pipeline
+                    .steer_worker(task.task_id, agent, control)
+                    .await
+                    .map_err(|error| {
+                        ChatSessionError::TaskNotWorking(format!(
+                            "{}: {error}; try again",
+                            task.task_id
+                        ))
+                    })?;
+                tracing::info!(conversation = %params.conversation_id, task = %task.task_id, ?control, "a chat message steered a running task");
+                (
+                    injection::control_notice(task.task_id, control),
+                    Some(task.task_id.to_string()),
+                )
+            }
+            injection::Steered::Ambiguous(tasks) => (injection::which_task_notice(&tasks), None),
+            injection::Steered::None => ("No running task to steer.".to_owned(), None),
+        };
+        if let Err(error) = self
+            .conversations
+            .append_notice(&params.conversation_id, conversations::task_notice(text))
+        {
+            warn!(conversation = %params.conversation_id, %error, "a steering notice was not kept");
+        }
+        Ok(ChatSessionStartResult {
+            session_id: current.to_owned(),
+            next_cursor: 0,
+            status: ChatSessionStatus::Running,
+            joined_task: joined,
+        })
     }
 
     /// The project files `message` names, by path or definition.
