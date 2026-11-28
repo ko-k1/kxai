@@ -633,3 +633,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-28 | task | I-069 S3: compactor told about the ledger; closed I-069 | used: verify-change | helped: - | misled: - | changed: -
 - 2026-11-28 | task | proposed and approved I-070: claims and adversarial verification | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-28 | task | I-070 S1: claims and falsifier design accepted | used: plan-change, update-docs | helped: - | misled: - | changed: -
+- 2026-11-28 | task | I-070 S2: a claim per criterion in reports; seen live with a named tester test | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -

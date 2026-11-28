@@ -2,6 +2,7 @@ pub mod agent;
 pub mod audit;
 pub mod authority;
 pub mod chat;
+pub mod claims;
 pub mod completion_gate;
 pub mod context;
 pub mod cost_report;

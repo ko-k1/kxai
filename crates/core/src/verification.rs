@@ -8,6 +8,7 @@
 
 use std::fmt;
 
+use crate::claims::CLAIMS_CHECK;
 use crate::completion_gate::GATE_CHECK;
 use crate::dispute::DISPUTE_CHECK;
 use crate::review::REVIEW_CHECK;
@@ -106,7 +107,8 @@ fn distinct<'a>(names: impl Iterator<Item = &'a String>) -> Vec<String> {
 /// ignored: an approved change keeps the state its checks earned. A refused
 /// one counts as failed. A [`REVIEW_CHECK`] that passed or was skipped is a
 /// model's opinion, so it is ignored too; a failed one counts, because it
-/// rests on a quoted line of the change.
+/// rests on a quoted line of the change. A [`CLAIMS_CHECK`] only records
+/// the others, so it is ignored.
 pub fn assess(checks: &[ValidationResult]) -> Verification {
     let evidence: Vec<_> = checks
         .iter()
@@ -115,7 +117,10 @@ pub fn assess(checks: &[ValidationResult]) -> Verification {
                 check.check_name == GATE_CHECK && check.status == ValidationStatus::Passed;
             let opinion =
                 check.check_name == REVIEW_CHECK && check.status != ValidationStatus::Failed;
-            !(decision || opinion)
+            // WHY: claims record what the other checks found; counting them
+            // would count those checks twice, or a review as proof.
+            let record = check.check_name == CLAIMS_CHECK;
+            !(decision || opinion || record)
         })
         .collect();
     let checks = evidence.as_slice();
@@ -339,6 +344,22 @@ mod tests {
         ]);
         assert_eq!(verification.skipped, ["TypeCheck", "Tests"]);
         assert!(verification.failed.is_empty());
+    }
+
+    #[test]
+    fn recorded_claims_never_move_the_state() {
+        assert_eq!(
+            assess(&[check(CLAIMS_CHECK, ValidationStatus::Passed)]).state,
+            VerificationState::Unverified
+        );
+        assert_eq!(
+            assess(&[
+                check("Tests", ValidationStatus::Skipped),
+                check(CLAIMS_CHECK, ValidationStatus::Passed),
+            ])
+            .state,
+            VerificationState::Partial
+        );
     }
 
     #[test]

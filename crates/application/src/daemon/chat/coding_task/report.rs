@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use koteli_core::claims;
 use koteli_core::completion_gate::GATE_CHECK;
 use koteli_core::criteria::{self, CRITERIA_CHECK};
 use koteli_core::dispute::DISPUTE_CHECK;
@@ -344,6 +345,9 @@ pub(super) fn render(
         decided(settled, REVIEW_CHECK),
         decided(settled, CRITERIA_CHECK),
     ));
+    if let Some(block) = claims_block(settled) {
+        sections.push(block);
+    }
     if let Settled::Finished(TaskReading {
         stopped: Some((earlier, last)),
         ..
@@ -782,9 +786,35 @@ fn checks_line(settled: &Settled, targets: &[String], prefix: &str) -> Option<St
     Some(format!("Checks (run by the system): {checks}"))
 }
 
+/// The claim per acceptance criterion the attempt's checks recorded, merged
+/// across the current sub-tasks; `None` when none recorded any.
+///
+/// WHY its own block: a claim is no check that passed, and a reader must see
+/// per criterion which ones only a model found met (I-070).
+fn claims_block(settled: &Settled) -> Option<String> {
+    let children = current(settled.children());
+    let recorded = settled
+        .checks()
+        .iter()
+        .chain(children.iter().flat_map(|child| &child.checks))
+        .filter(|check| check.check_name == claims::CLAIMS_CHECK)
+        .map(|check| claims::parse(check.message.as_deref().unwrap_or("")));
+    let merged = claims::merge(recorded);
+    if merged.is_empty() {
+        return None;
+    }
+    let lines: Vec<&str> = merged.iter().map(|claim| claim.line.as_str()).collect();
+    Some(format!(
+        "Claims per acceptance criterion (proven only by a check the system ran; reviewed is a model's opinion):\n{}",
+        lines.join("\n")
+    ))
+}
+
 fn describe_checks(checks: &[ValidationResult]) -> String {
     checks
         .iter()
+        // WHY: claims record the other checks, and are listed on their own.
+        .filter(|check| check.check_name != claims::CLAIMS_CHECK)
         .map(|check| {
             let name = &check.check_name;
             // WHY longer for a dispute: it quotes both sides, and cutting the
