@@ -70,6 +70,12 @@ pub struct WorkerLoopObserver {
     budget_warning: Option<u64>,
     /// That warning, waiting for the next model turn.
     budget_told: Option<String>,
+    /// Whether the attempt stalled (I-075 S2), and why once it has.
+    stall: super::stall::StallWatch,
+    /// Whether a stall ends the attempt; else it is logged once.
+    stall_ends: bool,
+    stall_logged: bool,
+    pub(super) stalled: Option<String>,
     background_checks: Option<Arc<crate::check_change::BackgroundChecks>>,
     background_answers: Option<Arc<crate::ask_human::BackgroundAnswers>>,
 }
@@ -115,6 +121,10 @@ impl WorkerLoopObserver {
             push_back: None,
             budget_warning: None,
             budget_told: None,
+            stall: super::stall::StallWatch::default(),
+            stall_ends: false,
+            stall_logged: false,
+            stalled: None,
             background_checks: None,
             background_answers: None,
         }
@@ -136,6 +146,13 @@ impl WorkerLoopObserver {
         answers: Option<Arc<crate::ask_human::BackgroundAnswers>>,
     ) -> Self {
         self.background_answers = answers;
+        self
+    }
+
+    /// Watch for a stall, counting edits when the worker may write.
+    pub(super) fn with_stall_watch(mut self, writes: bool, ends: bool) -> Self {
+        self.stall = super::stall::StallWatch::new(writes);
+        self.stall_ends = ends;
         self
     }
 
@@ -203,6 +220,24 @@ impl WorkerLoopObserver {
 impl ToolLoopObserver for WorkerLoopObserver {
     async fn before_model_turn(&mut self, turn: u32) -> Result<(), ChatFailure> {
         self.steering.before_model_turn().await?;
+        // WHY at a turn's start: the last turn's calls and results are all
+        // in, and a stalled attempt should not spend another model call.
+        self.stall.on_turn(self.change_tracker.revision());
+        if let Some(reason) = self.stall.reason() {
+            if self.stall_ends {
+                warn!(agent = %self.agent_id, task = %self.task_id, reason, "the attempt stalled");
+                self.stalled = Some(reason.to_owned());
+                return Err(ChatFailure::invalid(format!(
+                    "the attempt stalled: {reason}"
+                )));
+            }
+            // WHY on: with no stronger tier to move to, ending it would fail
+            // a task that may still finish here (I-075 S2).
+            if !self.stall_logged {
+                self.stall_logged = true;
+                info!(agent = %self.agent_id, task = %self.task_id, reason, "the attempt stalled; no stronger tier, so it runs on");
+            }
+        }
         // WHY after the mailbox: the stale notices it applied name the
         // commits this advance reveals, so the turn sees both together.
         if let Some(overlay) = &self.pinned_reads {
@@ -303,7 +338,12 @@ impl ToolLoopObserver for WorkerLoopObserver {
         );
     }
 
+    async fn on_tool_call(&mut self, call: &ToolCall) {
+        self.stall.on_call(call);
+    }
+
     async fn on_tool_result(&mut self, call: &ToolCall, result: &ToolResult, elapsed: Duration) {
+        self.stall.on_result(matches!(result, ToolResult::Error(_)));
         // WHY with the hashes the sub-task changed: its checks ran on those
         // versions, so this worker's commit conflicts if the files moved on.
         if call.name == "spawn_subtask"

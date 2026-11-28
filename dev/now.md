@@ -15,31 +15,14 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-075
-- **Status**: approved (by the user 2026-11-29, "Approve")
-- **Outcome**: **re-routing a stalled attempt**: a worker that stalls mid-attempt, its tool calls failing turn after turn, or turns passing with no edit to its targets, or the same call repeated, ends the attempt with a typed reason, and the runtime continues it from its checkpoint on the next stronger declared tier (`fast` → `balanced` → `powerful`), as a full context window already moves it to a larger one (I-053 S2); once per task, with the reason in `plan.routed`, `task status`, and the delegation report. Seen live with the stub.
-- **Why now**: chosen by the user 2026-11-29 (group B); the "Task-to-model mapping" row lists "re-routing for other reasons within an attempt" as missing.
-- **Source gaps**: Model Router (Task-to-model mapping); owning page: [model router](../docs/operations/model-router.md).
-- **Scope**:
-  - S1 (design, no code): what counts as a stall (the signals and their thresholds), who detects it (the worker's loop, deterministic), which tier comes next and what happens with none, how it combines with the context-window move, the token budget, and retries, and what is shown.
-  - S2: the stall, its re-route, and the report, seen live (a stub model that fails its calls on the first tier and succeeds on the next).
-- **Non-goals**: a model judging progress; new tiers.
-- **Decisions to make**: S1's choices; persisted changes (a typed failure kind or route reason; ask first).
-- **First Vertical Slice**: S1.
-- **Dependencies**: I-053 S2 (window escalation), I-040 (tiers and `plan.routed`), worker checkpoints.
-- **Verification**: unit tests seen failing first; a live check with the stub; the gate.
-- **Feedback checkpoint**: after S1.
-- **Exit criteria**: S2 seen live; the row's "Missing" is empty or what remains is agreed.
-- **Deferred**: none yet.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | A design decides the stall signals, the next tier, limits, and what is shown; the user decides. | T-317 | done |
-| S2 | A stalled attempt continues on the next tier from its checkpoint and merges, and the report says why, seen live. | to create | pending |
+None
 
 ## Last closed
+
+I-075 (re-routing a stalled attempt) closed 2026-11-29 on its exit criteria:
+the design (S1, T-317) and the build seen live (S2, T-318). Refined with the
+user during S2: with no stronger tier, a stall is only logged and the
+attempt runs on (the benchmark's 13-read scenario still merges).
 
 I-074 (interaction scopes and interruption) closed 2026-11-29 on its exit
 criteria: the design (S1, T-313); pause, resume, and redirect from chat (S2,

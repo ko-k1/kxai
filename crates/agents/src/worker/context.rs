@@ -73,6 +73,7 @@ pub struct CodeWorkerInput {
     resume: Option<WorkerCheckpoint>,
     resumed_asks: Vec<String>,
     resumed_control: Option<koteli_core::execution::ControlRequest>,
+    stall_reroute: bool,
     /// Whether `resume` continues an attempt whose reads went stale, not an
     /// interrupted one.
     after_stale_reads: bool,
@@ -119,6 +120,7 @@ impl CodeWorkerInput {
             resume: None,
             resumed_asks: Vec::new(),
             resumed_control: None,
+            stall_reroute: false,
             after_stale_reads: false,
             pinned_reads: None,
             staged_writes: None,
@@ -191,6 +193,13 @@ impl CodeWorkerInput {
     /// Asks a human sent the interrupted attempt that its checkpoint does
     /// not hold (I-059 S4b): the resumed worker gets them before its next
     /// turn, as the human messages they were. Only with a resume.
+    /// Whether a stall ends the attempt so it can move to a stronger tier
+    /// (I-075 S2); without one it is only logged.
+    pub fn with_stall_reroute(mut self, reroute: bool) -> Self {
+        self.stall_reroute = reroute;
+        self
+    }
+
     /// The control request a resumed worker starts under (I-072 S3).
     pub fn with_resumed_control(
         mut self,
@@ -356,6 +365,8 @@ pub struct WorkerContext {
     /// The attempt's checks started without waiting (I-059 S4c).
     pub(super) background_checks: Option<Arc<crate::check_change::BackgroundChecks>>,
     pub(super) background_answers: Option<Arc<crate::ask_human::BackgroundAnswers>>,
+    /// Whether a stall ends the attempt (I-075 S2).
+    pub(super) stall_reroute: bool,
 }
 
 /// The parts of a checkpoint a resumed worker carries on with.
@@ -465,6 +476,7 @@ impl WorkerContext {
             staged_writes: input.staged_writes,
             background_checks: input.background_checks,
             background_answers: input.background_answers,
+            stall_reroute: input.stall_reroute,
         })
     }
 }

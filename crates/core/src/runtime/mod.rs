@@ -472,6 +472,9 @@ pub struct Runtime {
     suspensions: HashMap<TaskId, Suspension>,
     /// Tasks already moved to a larger context window once (I-053 S2).
     context_rerouted: HashSet<TaskId>,
+    /// Tasks whose stalled attempt already continued on a stronger tier
+    /// (I-075 S2): once per task.
+    stall_rerouted: HashSet<TaskId>,
     /// How often a suspended task tries again, and for how long.
     suspension_limits: SuspensionLimits,
     /// The timers that wake suspended tasks; aborted at shutdown.
@@ -3506,6 +3509,133 @@ mod tests {
                 factory.attempts.lock().unwrap().clone(),
                 attempts,
                 "overflows {overflows}, larger {larger}"
+            );
+        }
+    }
+
+    /// Each attempt ends as its script says: `overflow`, `stall`, or done;
+    /// a re-route is offered when `reroutes`.
+    struct ScriptedEndings {
+        endings: Vec<&'static str>,
+        reroutes: bool,
+        attempts: StdMutex<Vec<&'static str>>,
+    }
+
+    impl ScriptedEndings {
+        fn attempt(
+            &self,
+            how: &'static str,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Box<dyn AgentBehavior> {
+            let mut attempts = self.attempts.lock().unwrap();
+            attempts.push(how);
+            struct Ends(&'static str);
+            #[async_trait]
+            impl AgentBehavior for Ends {
+                async fn execute(
+                    &self,
+                    _mailbox: &mut Mailbox,
+                    _bus: &EventBus,
+                ) -> Result<AgentOutput, SystemError> {
+                    Err(match self.0 {
+                        "overflow" => {
+                            SystemError::LLM(koteli_shared::error::LLMError::ContextOverflow {
+                                tokens: 9_000,
+                                limit: 8_000,
+                            })
+                        }
+                        _ => SystemError::Agent(koteli_shared::error::AgentError::Stalled(
+                            "the same read_file call 3 times".into(),
+                        )),
+                    })
+                }
+            }
+            match self.endings.get(attempts.len() - 1) {
+                Some(ending) => Box::new(Ends(ending)),
+                None => Box::new(ImmediateBehavior {
+                    task_id: task.id,
+                    agent_id,
+                    reasoning: "done".into(),
+                }),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl BehaviorFactory for ScriptedEndings {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            Ok(self.attempt("create", task, agent_id))
+        }
+        async fn continue_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            Ok(self.attempt("continue", task, agent_id))
+        }
+        async fn reroute_for_context(&self, _task: &Task) -> Option<String> {
+            self.reroutes.then(|| "continued on big".to_owned())
+        }
+        async fn reroute_for_stall(&self, _task: &Task, reason: &str) -> Option<String> {
+            self.reroutes
+                .then(|| format!("stalled on small ({reason}); continued on balanced"))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stalled_attempt_continues_once_on_a_stronger_tier_beside_the_context_move() {
+        for (endings, reroutes, ends, attempts) in [
+            (
+                vec!["stall"],
+                true,
+                TaskState::Merged,
+                vec!["create", "continue"],
+            ),
+            (vec!["stall"], false, TaskState::Failed, vec!["create"]),
+            (
+                vec!["stall", "stall"],
+                true,
+                TaskState::Failed,
+                vec!["create", "continue"],
+            ),
+            (
+                vec!["overflow", "stall"],
+                true,
+                TaskState::Merged,
+                vec!["create", "continue", "continue"],
+            ),
+        ] {
+            let checkpoints = Arc::new(PresentCheckpoints::default());
+            let factory = Arc::new(ScriptedEndings {
+                endings: endings.clone(),
+                reroutes,
+                attempts: StdMutex::new(Vec::new()),
+            });
+            let mut runtime = Runtime::new(
+                Arc::new(EventBus::new()),
+                Arc::new(RwLock::new(Scheduler::new(2))),
+                Arc::new(ScriptedWorkflow::committed()),
+                factory.clone(),
+            )
+            .with_checkpoint_store(checkpoints.clone());
+            let api = runtime.handle();
+            let handle = tokio::spawn(async move { runtime.run().await });
+            let task = task();
+            checkpoints.0.lock().unwrap().insert(task.id);
+
+            api.submit_task(task.clone()).await.unwrap();
+            wait_for_state(&api, task.id, ends).await;
+            stop_runtime(&api, handle).await;
+
+            assert_eq!(
+                factory.attempts.lock().unwrap().clone(),
+                attempts,
+                "{endings:?}, reroutes {reroutes}"
             );
         }
     }

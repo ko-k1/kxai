@@ -458,7 +458,6 @@ async fn worker_succeeds_after_tool_turn_continuation() {
     }
     responses.push(response("completed after continuation", 1, vec![]));
     let backend = Arc::new(ScriptedBackend::new(responses));
-
     let (output, _) = run_worker(task("src/lib.rs"), backend.clone(), repo).await;
 
     assert_eq!(output.reasoning, "completed after continuation");
@@ -2886,4 +2885,92 @@ async fn a_worker_past_most_of_its_token_budget_is_told_once_to_write_now() {
         told[0]
     );
     assert_eq!(warnings(3).len(), 1, "told once, not again at 90");
+}
+
+#[tokio::test]
+async fn a_worker_that_repeats_one_call_fails_stalled_before_its_next_model_call() {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    let read = || {
+        response(
+            "",
+            3,
+            vec![tool_call("read_file", json!({"path": "src/lib.rs"}))],
+        )
+    };
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        read(),
+        read(),
+        read(),
+        response("never asked", 3, vec![]),
+    ]));
+    let agent_id = AgentId::new();
+    let model = CodeModelContext::new(
+        backend.clone(),
+        "test-model".into(),
+        build_code_system_prompt(&["src/lib.rs".into()]),
+        None,
+    );
+    let repository: Arc<dyn Repository> = repo;
+    let task = task("src/lib.rs");
+    let tools = code_repository_tools(repository.clone(), true, task.writable_paths());
+    let agent = CodeBehaviorFactory::default()
+        .create(
+            CodeWorkerInput::new(task, agent_id, repository, tools, model).with_stall_reroute(true),
+        )
+        .await
+        .unwrap();
+
+    let result = agent
+        .execute(&mut Mailbox::new(agent_id), &EventBus::new())
+        .await;
+
+    match result {
+        Err(koteli_shared::error::SystemError::Agent(
+            koteli_shared::error::AgentError::Stalled(reason),
+        )) => {
+            assert_eq!(reason, "the same read_file call 3 times");
+        }
+        other => panic!("a stall: {other:?}"),
+    }
+    assert_eq!(
+        backend.conversations.lock().unwrap().len(),
+        3,
+        "no model call after the stall"
+    );
+}
+
+#[tokio::test]
+async fn a_stall_with_no_stronger_tier_only_runs_on() {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    let read = || {
+        response(
+            "",
+            3,
+            vec![tool_call("read_file", json!({"path": "src/lib.rs"}))],
+        )
+    };
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        read(),
+        read(),
+        read(),
+        response("done reading", 3, vec![]),
+        response("done", 3, vec![]),
+    ]));
+    let agent_id = AgentId::new();
+    let agent = build_worker(task("src/lib.rs"), agent_id, backend.clone(), repo)
+        .await
+        .unwrap();
+
+    let result = agent
+        .execute(&mut Mailbox::new(agent_id), &EventBus::new())
+        .await;
+
+    assert!(result.is_ok(), "nowhere to move, so it runs on: {result:?}");
+    assert!(backend.conversations.lock().unwrap().len() >= 4);
 }

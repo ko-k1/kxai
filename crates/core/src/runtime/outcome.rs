@@ -719,7 +719,6 @@ impl Runtime {
         task_id: TaskId,
         note: String,
     ) -> Result<(), SystemError> {
-        self.context_rerouted.insert(task_id);
         self.end_attempt(task_id, AttemptOutcome::Retried).await;
         let agents = self.remove_agents_for_task(task_id).await;
         self.cancel_children_of(&agents).await;
@@ -733,7 +732,7 @@ impl Runtime {
             TaskStateMachine::transition(task, TaskState::Queued).map_err(SystemError::Task)?;
             task.clone()
         };
-        warn!(task = %task_id, %note, "the attempt's context window filled; continuing it on a larger one");
+        warn!(task = %task_id, %note, "continuing the attempt on another model");
         let mut scheduler = self.scheduler.write().await;
         scheduler.retry_task(task_id);
         scheduler
@@ -859,6 +858,22 @@ impl Runtime {
                 None => None,
             };
             if let Some(note) = note {
+                self.context_rerouted.insert(task_id);
+                return self.continue_elsewhere(task_id, note).await;
+            }
+        }
+        if let SystemError::Agent(koteli_shared::error::AgentError::Stalled(reason)) = &failure
+            && !self.stopping
+            && !self.stall_rerouted.contains(&task_id)
+            && self.has_checkpoint(task_id).await
+        {
+            let task = self.tasks.read().await.get(&task_id).cloned();
+            let note = match task {
+                Some(task) => self.behavior_factory.reroute_for_stall(&task, reason).await,
+                None => None,
+            };
+            if let Some(note) = note {
+                self.stall_rerouted.insert(task_id);
                 return self.continue_elsewhere(task_id, note).await;
             }
         }

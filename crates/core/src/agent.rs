@@ -276,6 +276,13 @@ pub trait BehaviorFactory: Send + Sync {
         None
     }
 
+    /// `task`'s attempt stalled for `reason`: move its next, continued
+    /// attempt to a stronger tier, and say how (`stalled on …; continued on
+    /// …`); `None` when there is none, so the task fails (I-075 S2).
+    async fn reroute_for_stall(&self, _task: &Task, _reason: &str) -> Option<String> {
+        None
+    }
+
     /// The files that name one of `paths` (repository-relative), each edge
     /// once: what a commit of `paths` may affect beyond the files it
     /// changed. By default none are known.

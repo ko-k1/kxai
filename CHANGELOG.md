@@ -32,6 +32,10 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **A stalled attempt moves to a stronger tier (I-075 S2)**: a worker whose tool calls fail four turns in a row, that
+  repeats one call three times, or that writes nothing for twelve turns continues from its checkpoint on the next
+  declared tier (`fast` → `balanced` → `powerful`), once per task, and `task status` says why; without a stronger
+  tier it runs on as before.
 - **Ephemeral questions stay out of later context (I-074 S3)**: each routed turn's `Routing:` note names its scope;
   a question that names nothing of the project is `ephemeral`, its messages are marked (`scope`, an optional field on
   stored and wire chat messages), and later turns' requests and compaction leave it out after three turns, while the
