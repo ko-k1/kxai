@@ -615,3 +615,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-28 | task | I-062 S2: chat turn compiled context (memory, world facts); seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-28 | task | I-062 S3: chat recent events; closed I-062 | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-28 | task | proposed and approved I-063: task injection | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-28 | task | I-063 S1: task injection design accepted | used: plan-change, update-docs | helped: - | misled: - | changed: -

@@ -9,7 +9,7 @@ reading_order: 8
 
 # Interaction Routing
 
-Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises or constrains it is built ([what exists today](#what-exists-today), I-056 S5); task injection, scopes, and interruption are Future** as of 2026-11-27.
+Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises or constrains it is built ([what exists today](#what-exists-today), I-056 S5); [task injection](#task-injection-design-i-063) designed and accepted (I-063); scopes and interruption are Future** as of 2026-11-28.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -173,6 +173,57 @@ The Interaction Layer provides the human-to-runtime boundary, while the Semantic
 
 1. The parse and the three classes above.
 2. `advise` by default, `decide` and `off` by config.
+
+## Task injection (design, I-063)
+
+**Accepted by the user 2026-11-28 (I-063 S1), with every recommendation below (the trigger, a steering ask refused when no worker runs, no new turn with a notice). Not built yet.**
+
+### Evidence
+
+- A conversation runs one turn at a time: a start or `conversation.send`
+  while its turn runs is refused (`TurnInProgress`, `daemon/chat.rs`).
+- A turn that delegates (`run_coding_task`) waits for the task's outcome,
+  so while a task the user asked for runs, the conversation is busy and a
+  correction ("also handle the empty case in `add`") is refused; sent from
+  another conversation it becomes a second task on the same files, which
+  waits on or conflicts with the first.
+- A running worker takes a steering ask before its next model turn, kept
+  across a restart (`agent steer … ask`, I-059 S4b); the router finds the
+  files a message names (I-062 S2).
+
+### Decisions
+
+1. **When a message is an injection.** A `conversation.send` (or a chat
+   turn start) for a conversation whose turn is running, whose message names
+   a file or definition of a task that turn delegated and is still running,
+   or, when that turn runs exactly one task, any message that is not a
+   question. Otherwise the send is refused as today. Messages to other
+   conversations are not injected (a non-goal).
+2. **What it becomes.** A steering ask to that task's running worker, the
+   user's words as they are; when the task has no worker running at that
+   moment (being validated, reviewed, or between attempts), the send is
+   answered `task-… is not working right now (validating); try again when it
+   is` and nothing is delivered. *Alternative*: a follow-up task depending
+   on the running one, which runs after it (no mid-flight change, but the
+   first task may finish the wrong thing).
+3. **What is shown.** No new turn and no model call: the send's result
+   names the running turn's session and the task it joined (`joined_task`,
+   an optional field of the start result), the conversation keeps the
+   user's message and a notice `Sent to task-… (its worker reads it before
+   its next step)`, and the turn's stream shows the worker's human message
+   as it already does for steering.
+4. **Several running tasks.** The one whose targets the message names; when
+   it names files of several, the one started last; a message naming none,
+   with several running, is refused as today.
+5. **A question.** Never injected: it is refused while the turn runs, as
+   today, and answered by the next turn (S3 checks it).
+
+### Decided
+
+- Decision 1 (the trigger), 2 (a steering ask, refusing when no worker
+  runs), and 3 (no new turn; a notice), accepted 2026-11-28.
+- Wire (accepted): an optional `joined_task` on the start result. No persisted change
+  beyond the conversation's stored message and notice.
 
 ## What exists today
 
