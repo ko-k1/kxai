@@ -37,8 +37,8 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A design decides units, window, spend sources, what a capped domain does, the config, and named domains; the user decides. | to create | pending |
-| S2 | A domain at its spend limit holds its next task, and `task waits` names the limit, seen live. | to create | pending |
+| S1 | A design decides units, window, spend sources, what a capped domain does, the config, and named domains; the user decides. | T-310 | done |
+| S2 | A domain at its spend limit refuses the next delegation, naming the limit and when it frees, seen live. | to create | pending |
 | S3 | A task on a named domain's path counts toward that domain, seen live. | to create | pending |
 
 ## Last closed

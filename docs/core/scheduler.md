@@ -219,6 +219,54 @@ shutdown.
 See [Task System](task-system.md) for lifecycle ownership and
 [Consistency Model](consistency-model.md) for the current file-level limits.
 
+## Domain spend limits and named domains (design, I-073)
+
+**Accepted by the user 2026-11-29 (I-073 S1), with every recommendation below. Not built yet.**
+
+### Evidence
+
+- A domain is its task's first writable target's area (`domain_of`,
+  `crates/core/src/scheduler.rs`); `[scheduler] domain_limit` and
+  `[scheduler.domains] "<area>" = N` cap how many run at once, and a full
+  domain's task waits on a running task of it (`WaitKind::Domain`, shown by
+  `koteli-cli task waits`).
+- What a finished task spent is in the usage log (`usage.jsonl`,
+  `UsageRecord`: each attempt's tokens and priced cost, `finished_at`); a
+  record names no targets, so its domain cannot be recovered from the log.
+- A running task's spend so far is in the runtime's attempt timing.
+
+### Decisions
+
+1. **Units and window.** `max_tokens` (every model token the task spent:
+   worker, review, gateway) and `max_usd` (the same priced by the model price
+   table; unpriced tokens count only toward `max_tokens`), over a rolling
+   window, `window_hours` (default 24).
+2. **Spend sources.** Finished tasks: usage records whose `finished_at` is in
+   the window, counted toward the domain the record names. Running tasks:
+   what their attempts spent so far. Sub-tasks count toward their own domain.
+3. **A spent domain refuses new delegations**, rather than holding them in
+   the queue: `run_coding_task` answers `refused: domain <d> spent <n> of
+   <limit> tokens in the last 24 h; it frees from <time UTC>`, so the chat can
+   tell the human at once. A task already admitted runs to its end, its own
+   budget bounding it, and its retries are part of it. A queued wait with no
+   task to wait on would hold the delegating turn for hours and show no
+   blocker in `task waits`.
+4. **Config** (compatible additions): `[scheduler.spend]` `max_tokens`,
+   `max_usd`, `window_hours` for every domain, and `[scheduler.spend.domains.
+   "<domain>"]` the same keys for one; 0 or absent is no limit.
+5. **The usage record names its domain**: an optional `domain` field, written
+   by this build and absent in older records, which count toward no domain
+   (a compatible addition to a persisted format; `usage_version` unchanged).
+6. **Named domains.** `[scheduler.named_domains."<name>"] paths =
+   ["crates/auth/", …]`: a task's domain is the first named domain whose
+   path prefix its first writable target starts with, else its area as
+   today; concurrency limits, spend limits, and `task waits` use the name.
+
+### Decided
+
+Decisions 1 to 6, accepted 2026-11-29, decision 5's persisted change (an
+optional field) among them.
+
 ## Related documents
 
 - [Task system](task-system.md)
