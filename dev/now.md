@@ -15,35 +15,17 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-071
-- **Status**: approved (by the user 2026-11-28, "Approve")
-- **Outcome**: **release readiness**: an audited, written picture of how far koteli is from its pre-release, and the drift between what is built and what the docs, trackers, and changelog say fixed. A readiness checklist in the [release runbook](../docs/operations/release.md) lists each pre-release condition with its state today (rows in scope not Done, deferrals, gate steps including the Windows-only ones, release workflow limits). Every `docs/` page that Initiatives I-060 to I-070 touched has a `Status` line and "what exists today" that match the code. `dev/gaps.md` rows match their pages. The `[Unreleased]` changelog has a highlights list a reader of an alpha can use. Docs and trackers only, unless the user approves a workflow change in S4.
-- **Why now**: chosen by the user 2026-11-28; eleven Initiatives landed since the last audit, `[Unreleased]` holds about 2,300 lines, and the runbook still says "no published releases yet" with no list of what blocks one.
-- **Source gaps**: Release scope ([release](../docs/operations/release.md)); no gap class (consistency is not one), as the runbook's polish phase says.
-- **Scope**:
-  - S1 (audit, no edits beyond the checklist): the readiness checklist; a list of drift found (page, claim, what the code does), for the user to decide per item: fix, defer, or accept.
-  - S2: fix the drift the user chose (Status lines, "what exists today", gaps rows, glossary).
-  - S3: `[Unreleased]` highlights and a check that each kind's section appears once, in order.
-  - S4 (only if the user approves; a CI change): the release workflow also builds Linux binaries.
-- **Non-goals**: new features; bumping the version or tagging (the pre-release waits for its milestone and conditions); rewriting completed plans or applied migration guides.
-- **Decisions to make**: per drift item, fix, defer, or accept; whether S4 happens.
-- **First Vertical Slice**: S1.
-- **Dependencies**: none.
-- **Verification**: `check_docs.py`, `check_markdown_links.py`, `check_agent_files.py`; each corrected claim checked against the code it describes (file and line in the PR); the gate.
-- **Feedback checkpoint**: after S1.
-- **Exit criteria**: the checklist exists and every drift item S1 found is fixed, deferred, or accepted.
-- **Deferred**: none yet.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | The runbook has a readiness checklist with today's state, and a drift list goes to the user. | T-303 | done |
-| S2 | Each drift item the user chose to fix is fixed and checked against the code. | T-304 | done |
-| S3 | `[Unreleased]` starts with highlights; each kind's section appears once, in order. | to create | pending |
-| S4 | Only if approved: the release workflow builds Linux binaries. | to create | pending |
+None
 
 ## Last closed
+
+I-071 (release readiness) closed 2026-11-28 on its exit criteria: a
+readiness checklist in the release runbook and an audit (S1, T-303); the
+docs drift fixed and the whole-row deferrals rewritten as missing-parts
+deferrals (S2, T-304); changelog highlights for I-054 to I-070 (S3, T-305).
+Deferred by the user: Linux binaries in the release workflow (S4), to the
+polish phase, decided with the Windows and GUI binaries. Open for a later
+decision: the 14 Partial rows whose missing parts no deferral covers (T-303).
 
 I-070 (claims and adversarial verification) closed 2026-11-28 on its exit
 criteria: the design (S1, T-300); a claim per criterion in each report and

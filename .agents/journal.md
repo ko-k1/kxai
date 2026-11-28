@@ -638,3 +638,5 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-28 | task | proposed and approved I-071: release readiness | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-28 | task | I-071 S1: readiness checklist and audit; drift and scope decisions taken | used: update-docs, verify-change | helped: - | misled: - | changed: -
 - 2026-11-28 | task | I-071 S2: docs drift fixed, deferrals rewritten | used: update-docs, verify-change | helped: - | misled: - | changed: -
+- 2026-11-28 | task | I-071 S3: changelog highlights for I-054 to I-070 | used: update-docs | helped: - | misled: - | changed: -
+- 2026-11-28 | task | closed I-071; S4 Linux binaries deferred by the user | used: select-work | helped: - | misled: - | changed: -
