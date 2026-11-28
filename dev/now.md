@@ -36,7 +36,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A peer reached only through its TLS listener runs a task for the other, with its fingerprint pinned; a wrong fingerprint and a non-loopback peer without one are refused, seen live. | to create | pending |
+| S1 | A peer reached only through its TLS listener runs a task for the other, with its fingerprint pinned; a wrong fingerprint and a non-loopback peer without one are refused, seen live. | T-289 | done |
 | S2 | `peer events --follow` prints a running peer task's new records as they come, seen live. | to create | pending |
 
 ## Last closed

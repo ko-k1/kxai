@@ -419,8 +419,15 @@ the asks it had not taken ([execution runtime](../core/execution-runtime.md#resu
 S4b), and `check_change {"wait": false}` runs while the worker continues
 ([workflow](../core/workflow.md#worker-change-check), S4c).
 
-Peers connect over loopback TCP; the TLS listener is not used for peers
-yet. No rank-based routing, no MCP transport.
+Peers across machines (I-064 S1): on a daemon with `[remote] listen`,
+`pair --peer` prints the TLS form, `koteli-cli peer add <name>
+<this-machine>:<tls port> <token> <node> <key> --fingerprint sha256:…`; a
+peer with a fingerprint (`peers.json`'s optional `fingerprint`) is reached
+over TLS accepting only that certificate, as a remote is (ADR-0016), and a
+non-loopback address without one is refused by `peer add` and again when
+connecting, so a peer's token never crosses the network in clear. Without
+a TLS listener, peers connect over loopback TCP (or an `ssh -L` forward).
+No rank-based routing, no MCP transport.
 
 ## Related documents
 

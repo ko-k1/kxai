@@ -16,6 +16,11 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **Peers across machines over TLS (I-064 S1)**: `koteli-cli pair --peer` on a daemon with `[remote] listen`
+  prints a `peer add … --fingerprint sha256:…` line, and the asking daemon then reaches that peer over its
+  TLS listener, accepting only that certificate; a peer not on this machine without a fingerprint is
+  refused, so its token never crosses the network in clear. `peers.json` entries gain an optional
+  `fingerprint`.
 - **A message about a running task joins it (I-063 S2)**: while a chat turn waits on a task it
   delegated, a message naming that task's files (or any non-question, when it is the only one running)
   goes to the task's worker as a steering ask instead of being refused; the send returns `joined_task`,

@@ -208,7 +208,7 @@ fn validate_name(name: &str) -> Result<(), RemoteError> {
 }
 
 /// `sha256:` and 64 hex digits, lower-cased.
-fn validate_fingerprint(fingerprint: &str) -> Result<String, RemoteError> {
+pub fn validate_fingerprint(fingerprint: &str) -> Result<String, RemoteError> {
     let fingerprint = fingerprint.trim().to_ascii_lowercase();
     let valid = fingerprint
         .strip_prefix("sha256:")
@@ -249,7 +249,9 @@ fn authority(host: &str, port: u16) -> String {
     }
 }
 
-fn is_loopback(host: &str) -> bool {
+/// Whether `host` is `localhost` or a loopback address, where a client
+/// token may travel without TLS (ADR-0016 Decision 4).
+pub fn is_loopback(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost")
         || host
             .parse::<IpAddr>()

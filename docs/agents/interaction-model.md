@@ -232,7 +232,7 @@ Task Management (tasks come from agents; `task create` was removed):
   koteli-cli task waits                # who each queued task waits on, and why
   koteli-cli grant check <token|->     # is a KOTELI_GRANT valid, what it grants, why not (exit 5)
   koteli-cli pair --name <n> --peer    # a token for a peer daemon, with this node's id and key
-  koteli-cli peer add|list|run         # pair with peers; ask one to run a task (`run <peer> --target … [--idempotency-key k] -- <description>`)
+  koteli-cli peer add|list|run         # pair with peers (`add … [--fingerprint sha256:…]` for one off this machine); ask one to run a task (`run <peer> --target … [--idempotency-key k] -- <description>`)
   koteli-cli peer task|events <peer>   # read a task it ran for this node, or its events from `--cursor`
   koteli-cli task cost | koteli-cli task stats
 
