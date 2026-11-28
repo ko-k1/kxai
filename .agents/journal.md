@@ -640,3 +640,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-28 | task | I-071 S2: docs drift fixed, deferrals rewritten | used: update-docs, verify-change | helped: - | misled: - | changed: -
 - 2026-11-28 | task | I-071 S3: changelog highlights for I-054 to I-070 | used: update-docs | helped: - | misled: - | changed: -
 - 2026-11-28 | task | closed I-071; S4 Linux binaries deferred by the user | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-28 | task | scope: all 14 uncovered rows kept in scope; proposed and approved I-072 | used: select-work | helped: - | misled: - | changed: -
