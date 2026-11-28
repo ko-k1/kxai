@@ -30,6 +30,10 @@ use crate::execution_store::project_runtime_dir;
 pub const EVENTS_DIR: &str = "events";
 /// The lock file that keeps a second daemon from writing the same journal.
 pub const LOCK_FILE: &str = "journal.lock";
+/// How long a lock this process still holds through a fork is waited for.
+const LOCK_RETRY_WINDOW: Duration = Duration::from_secs(2);
+/// How often it is tried in that window.
+const LOCK_RETRY_EVERY: Duration = Duration::from_millis(50);
 /// The version written on every line.
 pub const LINE_VERSION: u32 = 1;
 
@@ -729,23 +733,37 @@ fn take_lock(dir: &Path) -> Result<File, FileEventJournalError> {
             path: path.clone(),
             source,
         })?;
-    match file.try_lock() {
-        Ok(()) => {}
-        Err(std::fs::TryLockError::WouldBlock) => {
-            let mut holder = String::new();
-            let _ = file.read_to_string(&mut holder);
-            let holder = match holder.trim() {
-                "" => "unknown process".to_owned(),
-                pid => format!("pid {pid}"),
-            };
-            return Err(FileEventJournalError::Locked { path, holder });
-        }
-        Err(std::fs::TryLockError::Error(source)) => {
-            return Err(FileEventJournalError::Io {
-                action: "locking",
-                path,
-                source,
-            });
+    // WHY retried when the holder is this process: a child forked from it
+    // (a check, a test's `git`) holds the inherited descriptor, and so the
+    // `flock`, until its `exec` closes it; a journal this process just
+    // closed is then still locked for a moment. Another process's lock is
+    // refused at once.
+    let deadline = std::time::Instant::now() + LOCK_RETRY_WINDOW;
+    loop {
+        match file.try_lock() {
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock) => {
+                let mut holder = String::new();
+                let _ = file.seek(SeekFrom::Start(0));
+                let _ = file.read_to_string(&mut holder);
+                let ours = holder.trim() == std::process::id().to_string();
+                if ours && std::time::Instant::now() < deadline {
+                    std::thread::sleep(LOCK_RETRY_EVERY);
+                    continue;
+                }
+                let holder = match holder.trim() {
+                    "" => "unknown process".to_owned(),
+                    pid => format!("pid {pid}"),
+                };
+                return Err(FileEventJournalError::Locked { path, holder });
+            }
+            Err(std::fs::TryLockError::Error(source)) => {
+                return Err(FileEventJournalError::Io {
+                    action: "locking",
+                    path,
+                    source,
+                });
+            }
         }
     }
     let written = file

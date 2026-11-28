@@ -163,6 +163,9 @@ records.
   journal that cannot be opened, or that another daemon holds (its
   `journal.lock` names the PID), stops `kotelid` from starting. Shutdown
   closes the journal: it syncs, releases the lock, and refuses later appends.
+  A lock whose file names this same process (a child it forked still holds
+  the inherited descriptor until its `exec`) is retried for up to 2 s before
+  starting fails; another process's lock fails at once (I-067 S1).
 - **Retention.** `[events] max_age_days` (7) and `max_bytes` (256 MiB per
   project) ([configuration](../architecture/configuration.md)).
 - **Content and hardening.** Events keep full content: conversation text,

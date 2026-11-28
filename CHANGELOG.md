@@ -1904,6 +1904,10 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A daemon reopened in the same process no longer fails on its own journal lock (I-067 S1)**: a child
+  process forked at that moment (a check, a test's `git`) held the inherited lock descriptor until its
+  `exec`, so the event journal briefly looked locked by this very process; the lock is now retried for up
+  to 2 seconds in that case. A lock held by another process still stops `kotelid` at once.
 - **A failed `cargo test` says which test failed and why**: its check message was only cargo's
   `error: test failed, to rerun pass --lib`, so a retry's feedback (and the project memory) never saw
   the test or its assertion; the message now starts with the test harness's `failures:` lines (the
