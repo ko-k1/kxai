@@ -16,6 +16,8 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **The chat agent also sees recent events about the files a message names (I-062 S3)**: other tasks'
+  writes and outcomes, refused writes, and conflicts join the compiled history a chat turn is given.
 - **The chat agent knows the history of what a message names (I-062 S2)**: a chat turn whose message
   names project files or definitions — a question as much as a change — gets their project memory and
   Semantic World facts (who changed each definition, its latest evidence, `STALE`/`UNKNOWN`), compiled under

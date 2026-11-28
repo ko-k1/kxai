@@ -9,7 +9,7 @@ reading_order: 7
 
 # Context Compiler
 
-Status: **Partial — the worker code map is the first compiled projection; a first general compiler compiles each worker's and reviewer's hints, the Semantic World facts among them, under one budget with a header ([I-060](#the-first-compiled-projection-design-i-060)); the chat agent's projection is built with memory and world facts ([I-062](#the-chat-agents-projection-design-i-062) S2); semantic compaction is Future** as of 2026-11-28.
+Status: **Partial — the worker code map is the first compiled projection; a first general compiler compiles each worker's and reviewer's hints, the Semantic World facts among them, under one budget with a header ([I-060](#the-first-compiled-projection-design-i-060)); the chat agent's projection is built ([I-062](#the-chat-agents-projection-design-i-062)); semantic compaction is Future** as of 2026-11-28.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -195,7 +195,7 @@ and 6 (the reviewer as the second consumer), accepted 2026-11-27.
 
 ## The chat agent's projection (design, I-062)
 
-**Accepted by the user 2026-11-28 (I-062 S1), with every recommendation below (every naming turn, a fixed 16 KiB, no hand-over to delegated tasks). Built with memory and world facts (S2, [what exists today](#what-exists-today)); recent events (S3) not yet.**
+**Accepted by the user 2026-11-28 (I-062 S1), with every recommendation below (every naming turn, a fixed 16 KiB, no hand-over to delegated tasks). Built (S2, S3, [what exists today](#what-exists-today)).**
 
 ### Evidence
 
@@ -292,8 +292,9 @@ hand-over to delegated tasks, so S3 is recent events only), accepted
   `router::named_files` finds the files the last user message names (paths
   under the project, and the files defining the definitions it names; at
   most 8), whatever the router's mode; the behavior factory compiles their
-  project memory and Semantic World facts under a fixed 16 KiB after the
-  header, and the text is one guidance message (source `chat_context`)
+  project memory, Semantic World facts, and recent events (S3; the workers'
+  selection, cut at whole lines, `UNKNOWN` when the journal cannot be read)
+  under a fixed 16 KiB after the header, and the text is one guidance message (source `chat_context`)
   after the project instructions and the router's line, sent with each of
   the turn's calls and never stored. Nothing named, or nothing to say: no
   message.
