@@ -233,8 +233,8 @@ has no writing or shell tools of its own.
 
 Whatever the router's mode, a fresh turn whose last user message names
 project files or definitions (at most 8 files) also gets their compiled
-history after the `Routing:` note: the project memory and the Semantic World
-facts of those files, under a fixed 16 KiB with the compiled-context header
+history after the `Routing:` note: the project memory, the Semantic World
+facts, and the recent events of those files (I-062 S3), under a fixed 16 KiB with the compiled-context header
 (untrusted data, source `chat_context`), likewise sent with each of the turn's
 model calls and never stored
 ([Context Compiler](../semantic/context-compiler.md#what-exists-today), I-062 S2).

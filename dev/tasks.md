@@ -28,6 +28,11 @@ None.
 
 ### I-062 The chat agent gets the project's history
 
+#### T-285: I-062 S3 — recent events in a chat turn's compiled context
+- **Status**: ✅ done | **Priority**: high | **Area**: application (factory, world facts)
+- **Desc**: [plan](../.agents/plans/2026-11-28-i062-s3-chat-events.md): task-free `recent_events_of`; the chat context's third section; the world facts preamble says "these files".
+- **Acceptance passed** (2026-11-28): live with a scratch daemon and the stub: after task `task-01a220aa-…` on `src/lib.rs`, `ask "… what happened to src/lib.rs lately?"` carried `Compiled context at world v27: 1690 of 16384 bytes for hints (project memory, Semantic World, recent events).`, the memory's decision, the fact for `fn a`, and `Recent events about these files` with that task's `completed` and `wrote src/lib.rs`. Unit test seen failing first: the events section in `chat_context`.
+
 #### T-284: I-062 S2 — a chat turn's compiled context
 - **Status**: ✅ done | **Priority**: high | **Area**: application (router, factory, chat service, bootstrap)
 - **Desc**: [plan](../.agents/plans/2026-11-28-i062-s2-chat-context.md): `router::named_files` (the router's scan for every class, 8 files); `ApplicationBehaviorFactory::chat_context` (task-free `memory_of`, `world_facts_of`; fixed 16 KiB); `ChatService::with_turn_context` adds a `chat_context` guidance message after the router's line.

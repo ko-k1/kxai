@@ -15,33 +15,16 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-062
-- **Status**: approved (by the user 2026-11-28, "Approve")
-- **Outcome**: the **chat agent** — the agent users talk to — knows the project's history about what a message is about: each turn whose message names files or definitions (as the router already finds them) gets a compiled context of their project memory, Semantic World facts (who changed each definition, its latest evidence, `STALE`/`UNKNOWN`), and recent events, under one budget from the chat profile's window, with the same header. (A delegated task's worker compiles its own, decided in S1.) Each part narrow, seen live in a chat turn's request ([Context Compiler](../docs/semantic/context-compiler.md), [conversational agent](../docs/agents/conversational-agent.md)).
-- **Why now**: I-060 and I-061 made the world's facts complete and compiled them for workers and reviewers, but the agent a user actually asks ("why does `add` fail?", "change `TTL`") still sees none of them; among the remaining Partial rows this has the most direct user value and also grows two (Context Compiler: other consumers; Log-driven context assembly: consumers beyond workers).
-- **Source gaps**: Semantic World (Context Compiler), MCP / Distributed Protocol (Log-driven context assembly); owning pages: [Context Compiler](../docs/semantic/context-compiler.md), [conversational agent](../docs/agents/conversational-agent.md).
-- **Scope**:
-  - S1 (design, no code): which files a turn's context covers (the router's named definitions and named paths), where the compiled message goes in the turn (and that it is not kept in the conversation's history), the budget, and what a delegated task inherits; config keys if any.
-  - S2: a chat turn naming a file or definition gets the compiled context (memory, world facts) with its header, seen live in the stub's request.
-  - S3: recent events in it, seen live (S1 decided a delegated task compiles its own).
-- **Non-goals**: retrieval by embeddings, compiling the whole conversation, summarizing history.
-- **Decisions to make**: S1's choices; config keys (ask first).
-- **First Vertical Slice**: S1's design, then S2.
-- **Dependencies**: I-056 S5 (the router), I-060 (the compiler), I-061 (complete world facts).
-- **Verification**: live checks with a scratch daemon and the stub model, the gate on every slice.
-- **Feedback checkpoint**: after S1, and after S2.
-- **Exit criteria**: S2 and S3 seen live; the two rows' built parts grow with the user's agreement.
-- **Deferred**: none yet.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | A design decides what a chat turn's compiled context covers, where it goes, its budget, and what a delegated task inherits; the user decides. | T-283 | done |
-| S2 | A chat turn naming a definition gets its memory and Semantic World facts with a compiled header, seen live. | T-284 | done |
-| S3 | Recent events about the named files join a chat turn's compiled context, seen live. | to create | pending |
+None
 
 ## Last closed
+
+I-062 (the chat agent gets the project's history) closed 2026-11-28 on its
+exit criteria: the design (S1, T-283); a chat turn naming files or
+definitions given their project memory and Semantic World facts as
+compiled, unstored guidance (S2, T-284); and their recent events (S3,
+T-285). A delegated task compiles its own (decided in S1). Noted: the
+guidance wiring is covered live, the guidance mechanism by its own test.
 
 I-061 (the Semantic World sees every change) closed 2026-11-28 on its exit
 criteria: the design (S1, T-279); edits made outside koteli observed at

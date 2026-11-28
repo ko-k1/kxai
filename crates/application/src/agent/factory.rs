@@ -1705,8 +1705,8 @@ impl ApplicationBehaviorFactory {
     }
 
     /// A chat turn's compiled context about `files`, the files its message
-    /// `about` names (I-062 S2): their project memory and Semantic World
-    /// facts under a fixed budget, after the compiled header; `None` when
+    /// `about` names (I-062 S2, S3): their project memory, Semantic World
+    /// facts, and recent events under a fixed budget, after the compiled header; `None` when
     /// nothing is kept and nothing is to be said.
     pub(crate) async fn chat_context(
         &self,
@@ -1732,6 +1732,7 @@ impl ApplicationBehaviorFactory {
                 notes: Vec::new(),
             }),
         }
+        let events = self.recent_events_of(&files, session).await;
         match self.world_facts_of(files, about, session).await {
             Ok(Some(facts)) => sections.push(Section {
                 name: "Semantic World",
@@ -1743,6 +1744,19 @@ impl ApplicationBehaviorFactory {
             Ok(None) => {}
             Err(reason) => sections.push(Section {
                 name: "Semantic World",
+                body: SectionBody::Unknown(reason),
+                notes: Vec::new(),
+            }),
+        }
+        match events {
+            Ok(Some(events)) => sections.push(Section {
+                name: "recent events",
+                body: SectionBody::Lines(events),
+                notes: Vec::new(),
+            }),
+            Ok(None) => {}
+            Err(reason) => sections.push(Section {
+                name: "recent events",
                 body: SectionBody::Unknown(reason),
                 notes: Vec::new(),
             }),
@@ -1785,15 +1799,23 @@ impl ApplicationBehaviorFactory {
     /// What the journal recently recorded about `task`'s targets (I-059 S3),
     /// when events are kept and the task may read.
     async fn recent_events(&self, task: &Task) -> Result<Option<String>, String> {
-        let Some(events) = self.events.as_ref().filter(|_| task.tool_permissions.read) else {
+        if !task.tool_permissions.read {
+            return Ok(None);
+        }
+        self.recent_events_of(&relative_targets(task), &task.id.to_string())
+            .await
+    }
+
+    /// What the journal recently recorded about `files`, for `who` (a task
+    /// id or a chat session, for the log).
+    pub(crate) async fn recent_events_of(
+        &self,
+        files: &[String],
+        who: &str,
+    ) -> Result<Option<String>, String> {
+        let Some(events) = self.events.as_ref() else {
             return Ok(None);
         };
-        let files: Vec<String> = task
-            .target_paths()
-            .iter()
-            .filter(|path| path.is_relative())
-            .map(|path| path.to_string_lossy().replace('\\', "/"))
-            .collect();
         let next = events.next_cursor().await.value();
         let start = next.saturating_sub(crate::recent_events::RECENT_EVENT_WINDOW);
         let replay = match events
@@ -1803,11 +1825,11 @@ impl ApplicationBehaviorFactory {
             Ok(replay) => replay,
             Err(error) => {
                 // WHY logged: the journal is a hint here, never a cost.
-                warn!(task = %task.id, %error, "recent events could not be read for a worker");
+                warn!(who, %error, "recent events could not be read");
                 return Err("the journal could not be read".into());
             }
         };
-        Ok(crate::recent_events::recent_events(&replay.records, &files))
+        Ok(crate::recent_events::recent_events(&replay.records, files))
     }
 
     /// The definitions `targets` use from the files they depend on (one
@@ -4845,6 +4867,34 @@ sys = { package = "demo-sys", path = "../sys" }
                 .await,
             None,
             "nothing named"
+        );
+        // Recent events about the named file follow the facts (I-062 S3).
+        let bus = Arc::new(koteli_core::event::EventBus::new());
+        let writer = TaskId::new();
+        bus.publish(
+            koteli_shared::event::Event::AgentNodeToolCall {
+                id: koteli_shared::id::AgentId::new(),
+                task_id: writer,
+                tool: "write_file".into(),
+                args: serde_json::json!({"path": "src/a.rs", "content": "x"}).to_string(),
+                result: String::new(),
+                duration_ms: None,
+            },
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let with_events = with_memory.with_events(bus);
+        let chat = with_events
+            .chat_context(vec!["src/a.rs".into()], "why does a fail?", "chat-1")
+            .await
+            .unwrap();
+        assert!(chat.contains(&format!("{writer} wrote src/a.rs")), "{chat}");
+        assert!(
+            chat.contains("recent events"),
+            "the header names the section: {chat}"
         );
         assert_eq!(
             factory(repository, HashMap::new())

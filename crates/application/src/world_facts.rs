@@ -9,7 +9,7 @@ use koteli_core::world::{EntityKind, EntityTable, Evidence, EvidenceKind, Eviden
 pub const WORLD_FACT_LINES: usize = 40;
 
 /// The section's first line.
-pub const WORLD_FACTS_PREAMBLE: &str = "Semantic World: the definitions in your target files, the world version \
+pub const WORLD_FACTS_PREAMBLE: &str = "Semantic World: the definitions in these files, the world version \
     each one's code last changed at, and the latest evidence koteli recorded about it (a statement marked \
     model:<role> quotes a model; STALE evidence predates the code it is about):";
 
