@@ -78,6 +78,7 @@ pub struct CodeWorkerInput {
     pinned_reads: Option<Arc<WorkspaceRepository>>,
     staged_writes: Option<Arc<StagedWrites>>,
     background_checks: Option<Arc<crate::check_change::BackgroundChecks>>,
+    background_answers: Option<Arc<crate::ask_human::BackgroundAnswers>>,
 }
 
 /// Where a worker saves its checkpoint after each completed turn.
@@ -120,6 +121,7 @@ impl CodeWorkerInput {
             pinned_reads: None,
             staged_writes: None,
             background_checks: None,
+            background_answers: None,
         }
     }
 
@@ -134,6 +136,17 @@ impl CodeWorkerInput {
         checks: Arc<crate::check_change::BackgroundChecks>,
     ) -> Self {
         self.background_checks = Some(checks);
+        self
+    }
+
+    /// The attempt's `ask_human` asked without waiting (I-072 S2): the
+    /// worker reads an answer before its next turn, and waits for one still
+    /// to come when it answers.
+    pub fn with_background_answers(
+        mut self,
+        answers: Arc<crate::ask_human::BackgroundAnswers>,
+    ) -> Self {
+        self.background_answers = Some(answers);
         self
     }
 
@@ -331,6 +344,7 @@ pub struct WorkerContext {
     pub(super) staged_writes: Option<Arc<StagedWrites>>,
     /// The attempt's checks started without waiting (I-059 S4c).
     pub(super) background_checks: Option<Arc<crate::check_change::BackgroundChecks>>,
+    pub(super) background_answers: Option<Arc<crate::ask_human::BackgroundAnswers>>,
 }
 
 /// The parts of a checkpoint a resumed worker carries on with.
@@ -430,6 +444,7 @@ impl WorkerContext {
             pinned_reads: input.pinned_reads,
             staged_writes: input.staged_writes,
             background_checks: input.background_checks,
+            background_answers: input.background_answers,
         })
     }
 }

@@ -32,6 +32,9 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **A worker can ask its human without waiting (I-072 S2)**: `ask_human {"wait": false}` returns at once, the
+  worker keeps working, and the human's answer joins its next turn; a worker that finishes first waits for
+  the answer off the deadline and gets one more turn with it.
 - **A falsifier challenges what only a model found met (I-070 S3)**: after a review, one more request to the
   review's model tries to refute each acceptance criterion no passing check proves, quoting a line of the
   change; a grounded refutation fails the review softly so the attempt retries with the quote, and the claim

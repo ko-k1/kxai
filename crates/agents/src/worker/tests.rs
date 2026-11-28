@@ -1954,6 +1954,96 @@ async fn a_worker_that_answers_while_its_background_check_fails_gets_one_more_tu
     assert_eq!(check.used().failed, 1);
 }
 
+/// Answers every question with `one hour` after a short delay.
+struct AnswersLater;
+
+#[async_trait]
+impl koteli_core::human_question::HumanAsker for AnswersLater {
+    fn can_ask(&self, _task: &Task) -> bool {
+        true
+    }
+
+    async fn ask(&self, _task: &Task, _question: &str) -> koteli_core::human_question::HumanReply {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        koteli_core::human_question::HumanReply::Answered("one hour".into())
+    }
+}
+
+#[tokio::test]
+async fn a_worker_keeps_working_after_asking_without_waiting_and_gets_the_answer_before_it_ends() {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    let task = task("src/lib.rs");
+    let repository: Arc<dyn Repository> = repo;
+    let ask = Arc::new(crate::AskHuman::new(
+        task.clone(),
+        Arc::new(AnswersLater),
+        Arc::new(std::sync::atomic::AtomicU32::new(0)),
+    ));
+    let mut tools = code_repository_tools(repository.clone(), true, task.writable_paths());
+    tools.push(ask.clone());
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response(
+            "",
+            5,
+            vec![tool_call(
+                "ask_human",
+                json!({"question": "minutes or hours?", "wait": false}),
+            )],
+        ),
+        response(
+            "",
+            5,
+            vec![tool_call(
+                "write_file",
+                json!({"path": "src/lib.rs", "content": "pub fn new() {}"}),
+            )],
+        ),
+        response("done", 3, vec![]),
+        response("done, in hours", 3, vec![]),
+    ]));
+    let agent_id = AgentId::new();
+    let model = CodeModelContext::new(
+        backend.clone(),
+        "test-model".into(),
+        build_code_system_prompt(&task.target_paths()),
+        None,
+    );
+    let agent = CodeBehaviorFactory::default()
+        .create(
+            CodeWorkerInput::new(task, agent_id, repository, tools, model)
+                .with_background_answers(ask.background()),
+        )
+        .await
+        .unwrap();
+
+    agent
+        .execute(&mut Mailbox::new(agent_id), &EventBus::new())
+        .await
+        .unwrap();
+
+    let conversations = backend.conversations.lock().unwrap();
+    assert_eq!(
+        conversations.len(),
+        4,
+        "it wrote while the question was pending, then got one more turn with the answer"
+    );
+    assert!(
+        conversations[1]
+            .messages
+            .iter()
+            .any(|message| message.content.contains("Asked without waiting")),
+        "the tool returned at once"
+    );
+    let last = &conversations[3].messages.last().unwrap().content;
+    assert!(
+        last.contains("Answer to the question you asked without waiting (\"minutes or hours?\"): The human answered: one hour"),
+        "{last}"
+    );
+}
+
 #[tokio::test]
 async fn a_checkpoint_counts_the_asks_its_conversation_holds_not_the_system_s_notices() {
     let repo = Arc::new(TestRepository::new());

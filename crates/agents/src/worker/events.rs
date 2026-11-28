@@ -71,6 +71,7 @@ pub struct WorkerLoopObserver {
     /// That warning, waiting for the next model turn.
     budget_told: Option<String>,
     background_checks: Option<Arc<crate::check_change::BackgroundChecks>>,
+    background_answers: Option<Arc<crate::ask_human::BackgroundAnswers>>,
 }
 
 /// The share of an attempt's token budget, in percent, past which the
@@ -115,6 +116,7 @@ impl WorkerLoopObserver {
             budget_warning: None,
             budget_told: None,
             background_checks: None,
+            background_answers: None,
         }
     }
 
@@ -126,6 +128,14 @@ impl WorkerLoopObserver {
         checks: Option<Arc<crate::check_change::BackgroundChecks>>,
     ) -> Self {
         self.background_checks = checks;
+        self
+    }
+
+    pub(super) fn with_background_answers(
+        mut self,
+        answers: Option<Arc<crate::ask_human::BackgroundAnswers>>,
+    ) -> Self {
+        self.background_answers = answers;
         self
     }
 
@@ -411,6 +421,12 @@ impl ToolLoopObserver for WorkerLoopObserver {
             info!(agent = %self.agent_id, task = %self.task_id, failed = finished.failed, "a background check_change reported");
             messages.push(finished.text);
         }
+        if let Some(answers) = &self.background_answers
+            && let Some(answer) = answers.take_finished().await
+        {
+            info!(agent = %self.agent_id, task = %self.task_id, "a question asked without waiting was answered");
+            messages.push(answer);
+        }
         messages
     }
 
@@ -421,6 +437,14 @@ impl ToolLoopObserver for WorkerLoopObserver {
         let follow_up = self.steering.after_answer().await?;
         if !follow_up.is_empty() {
             return Ok(follow_up);
+        }
+        // WHY waited for: the worker asked because the answer could change
+        // its code, so it gets one more turn with it (I-072 S2).
+        if let Some(answers) = &self.background_answers
+            && let Some(answer) = answers.wait().await
+        {
+            info!(agent = %self.agent_id, task = %self.task_id, "the worker answered while its question was pending");
+            return Ok(vec![answer]);
         }
         // WHY waited for: an answer given while its own check still builds
         // must not end the attempt on a compile error the check would show.
