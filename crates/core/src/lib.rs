@@ -8,6 +8,7 @@ pub mod context;
 pub mod cost_report;
 pub mod criteria;
 pub mod dispute;
+pub mod domain_spend;
 pub mod event;
 pub mod execution;
 pub mod execution_plan;

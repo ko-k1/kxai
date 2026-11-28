@@ -105,6 +105,23 @@ and the daemon logs `the task waits: its domain is full` once with the
 domain and its limit. A task yielding its capacity to its children, and the
 task's own ancestors and descendants, do not count.
 
+A domain can also be capped by what its tasks spent (I-073 S2,
+[design](#domain-spend-limits-and-named-domains-design-i-073)):
+`[scheduler.spend] max_tokens` and `max_usd` for every domain,
+`[scheduler.spend.domains."<area>"]` the same keys for one (its own caps
+replace every domain's), over `window_hours` (default 24). Each usage record
+names its task's domain (`domain`, absent in records an older build wrote,
+which count toward none). `run_coding_task` sums, for the delegated task's
+domain, every token (`total_tokens`: the worker's, the gateway's, the
+review's) and its priced cost of the records whose `finished_at` is in the
+window, plus the finished attempts of the domain's unfinished tasks, and a
+domain at or over a cap refuses the delegation before it is submitted:
+`the coding task was refused: domain <d> spent <n> of <cap> tokens in the
+last <h> h; it frees from <time UTC>` (when the oldest counted record leaves
+the window). A task already admitted runs to its end. A usage log that
+cannot be read refuses nothing. Not counted yet: the attempt a running task
+is in, whose usage the runtime records when it ends.
+
 ## Waits and the deadlock guard
 
 Each scheduling pass records why each queued task waits (I-057 S4):
@@ -221,7 +238,7 @@ See [Task System](task-system.md) for lifecycle ownership and
 
 ## Domain spend limits and named domains (design, I-073)
 
-**Accepted by the user 2026-11-29 (I-073 S1), with every recommendation below. Not built yet.**
+**Accepted by the user 2026-11-29 (I-073 S1), with every recommendation below. Decisions 1–5 built by S2 ([domain limits](#domain-limits)); named domains (decision 6) not yet.**
 
 ### Evidence
 

@@ -322,6 +322,12 @@ pub(super) trait CodingTaskRuntime: Send + Sync {
     async fn ask(&self, _agent: AgentId, _text: String) -> Result<(), RuntimeError> {
         Err(RuntimeError::Unavailable)
     }
+
+    /// What the unfinished tasks of `domain` spent in their finished
+    /// attempts (I-073 S2); none by default.
+    async fn running_spend(&self, _domain: &str) -> Vec<koteli_core::usage::AttemptUsage> {
+        Vec::new()
+    }
 }
 
 #[async_trait]
@@ -335,6 +341,25 @@ impl CodingTaskRuntime for RuntimeHandle {
             return Vec::new();
         };
         running_of(snapshot.tasks(), snapshot.running_agents(), session)
+    }
+
+    async fn running_spend(&self, domain: &str) -> Vec<koteli_core::usage::AttemptUsage> {
+        let Ok(snapshot) = self.snapshot().await else {
+            return Vec::new();
+        };
+        snapshot
+            .tasks()
+            .values()
+            .filter(|task| !task.state.is_terminal())
+            .filter(|task| koteli_core::scheduler::domain_of(task).as_deref() == Some(domain))
+            .filter_map(|task| snapshot.timing(task.id))
+            .flat_map(|timing| {
+                timing
+                    .attempts
+                    .iter()
+                    .filter_map(|attempt| attempt.usage.clone())
+            })
+            .collect()
     }
 
     async fn ask(&self, agent: AgentId, text: String) -> Result<(), RuntimeError> {
@@ -458,6 +483,14 @@ impl Default for WaitLimits {
     }
 }
 
+/// A domain spend limit with what it needs to be checked (I-073 S2).
+#[derive(Clone)]
+struct SpendGate {
+    limits: koteli_core::domain_spend::SpendLimits,
+    prices: koteli_core::usage::PriceTable,
+    log: Arc<dyn koteli_core::execution::UsageLog>,
+}
+
 /// The task pipeline daemon chat turns delegate coding work to.
 #[derive(Clone)]
 pub struct CodingTaskPipeline {
@@ -479,6 +512,9 @@ pub struct CodingTaskPipeline {
     /// Whether an elevated or high-risk Rust task gets a Tester step
     /// (`[tester] enabled`, I-052 S2).
     tester: bool,
+    /// What a domain may spend, the prices that weigh it, and the log of
+    /// finished tasks' spend (I-073 S2).
+    spend: Option<SpendGate>,
 }
 
 /// The test file a Tester writes for `task`, when it gets one: its risk is
@@ -578,7 +614,24 @@ impl CodingTaskPipeline {
             resumes: Resumes::default(),
             provider_cooldowns: PROVIDER_COOLDOWNS.to_vec(),
             tester: false,
+            spend: None,
         }
+    }
+
+    /// Refuse a delegation whose domain spent its `limits` (I-073 S2), as
+    /// read from `log` and priced by `prices`.
+    pub fn with_spend_limits(
+        mut self,
+        limits: koteli_core::domain_spend::SpendLimits,
+        prices: koteli_core::usage::PriceTable,
+        log: Arc<dyn koteli_core::execution::UsageLog>,
+    ) -> Self {
+        self.spend = limits.any().then_some(SpendGate {
+            limits,
+            prices,
+            log,
+        });
+        self
     }
 
     /// Give elevated and high-risk Rust tasks a Tester step when `enabled`
@@ -1154,6 +1207,7 @@ impl RunCodingTask {
         let targets = without_covered(self.with_directory_form(args.targets.clone()).await);
         self.refuse_staged(&targets)?;
         let mut task = self.task_for(&args, &targets)?;
+        self.refuse_spent_domain(&task).await?;
         let brief = task.brief.clone();
         self.reserve()?;
         let started_at = Instant::now();
@@ -1366,6 +1420,47 @@ impl RunCodingTask {
             risk_factors(risk, &self.prefix),
             coding_task::CODING_TASK_TOOL
         ))
+    }
+
+    /// Refuse `task` when its domain spent its limit (I-073 S2).
+    ///
+    /// WHY before submission: a spent domain frees only as its spend ages out,
+    /// so a queued task would hold the delegating turn for hours; refused,
+    /// the chat can tell the human at once. A log that cannot be read
+    /// refuses nothing: the limit is a guard, not a gate on reading it.
+    async fn refuse_spent_domain(&self, task: &Task) -> Result<(), String> {
+        let Some(gate) = &self.pipeline.spend else {
+            return Ok(());
+        };
+        let Some(domain) = koteli_core::scheduler::domain_of(task) else {
+            return Ok(());
+        };
+        let records = match gate.log.read().await {
+            Ok(logged) => logged.records,
+            Err(error) => {
+                warn!(%error, %domain, "the usage log could not be read; the domain's spend limit is not checked");
+                return Ok(());
+            }
+        };
+        let running = self.pipeline.runtime.running_spend(&domain).await;
+        let spent = koteli_core::domain_spend::spent(
+            &domain,
+            &records,
+            &running,
+            &gate.limits,
+            &gate.prices,
+            chrono::Utc::now(),
+        );
+        match koteli_core::domain_spend::refusal(&domain, &spent, &gate.limits) {
+            Some(reason) => {
+                info!(%domain, tokens = spent.tokens, micro_usd = spent.micro_usd, "a delegation was refused: its domain spent its limit");
+                Err(format!(
+                    "the coding task was refused: {reason}. Tell the human; another domain's \
+                     work can still be delegated."
+                ))
+            }
+            None => Ok(()),
+        }
     }
 
     fn task_for(&self, args: &CodingTaskArgs, targets: &[String]) -> Result<Task, String> {

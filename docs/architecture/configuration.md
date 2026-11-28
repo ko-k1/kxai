@@ -234,6 +234,16 @@ auto_compact_threshold = 80
 # [scheduler.domains]
 # "crates/core" = 1
 
+# What a domain may spend over a window before new delegations to it are
+# refused (I-073 S2). 0 or absent is no cap; a domain's own caps replace
+# every domain's.
+# [scheduler.spend]
+# max_tokens = 0
+# max_usd = 0.0
+# window_hours = 24
+# [scheduler.spend.domains."crates/auth"]
+# max_usd = 2.5
+
 # [validation]
 # cache = true                # keep a warm build directory per project
 # cold_timeout_secs = 900     # limit per check for that directory's first build
