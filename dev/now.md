@@ -19,6 +19,11 @@ None
 
 ## Last closed
 
+I-065 (the policy gateway's compiled context) closed 2026-11-28 on its
+exit criteria: the gateway's question carries its targets' compiled
+memory, world facts, and recent events (S1, T-291), so every model koteli
+asks gets a compiled projection. (The coordinator itself calls no model.)
+
 I-064 (peers across machines) closed 2026-11-28 on its exit criteria: peers
 on other machines over the TLS listener with a pinned fingerprint, a
 non-loopback peer without one refused (S1, T-289); `peer events --follow`

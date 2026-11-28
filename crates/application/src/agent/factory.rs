@@ -1504,11 +1504,21 @@ impl ApplicationBehaviorFactory {
             Ok(resolved) => resolved,
             Err(error) => return (Err(error.to_string()), GatewaySpent::default()),
         };
+        // WHY the targets' history: an earlier failure from changing them
+        // apart, or who changed which definition, bears on whether they
+        // must change together (I-065).
+        let history = if task.tool_permissions.read {
+            self.files_context(targets.to_vec(), &task.description, &task.id.to_string())
+                .await
+        } else {
+            None
+        };
         let asked = policy_gateway::ask(
             resolved.backend.as_ref(),
             self.repository.as_ref(),
             task,
             targets,
+            history,
             GATEWAY_WAIT,
         )
         .await;
@@ -1704,11 +1714,12 @@ impl ApplicationBehaviorFactory {
         )))
     }
 
-    /// A chat turn's compiled context about `files`, the files its message
-    /// `about` names (I-062 S2, S3): their project memory, Semantic World
+    /// The compiled context about `files` for a chat turn whose message
+    /// `about` names them (I-062 S2, S3), or the policy gateway's question
+    /// about them (I-065): their project memory, Semantic World
     /// facts, and recent events under a fixed budget, after the compiled header; `None` when
     /// nothing is kept and nothing is to be said.
-    pub(crate) async fn chat_context(
+    pub(crate) async fn files_context(
         &self,
         files: Vec<String>,
         about: &str,
@@ -4843,7 +4854,7 @@ sys = { package = "demo-sys", path = "../sys" }
         // A chat turn naming src/a.rs is told the same memory, compiled
         // under the chat budget with a header (I-062 S2).
         let chat = with_memory
-            .chat_context(vec!["src/a.rs".into()], "why does a fail?", "chat-1")
+            .files_context(vec!["src/a.rs".into()], "why does a fail?", "chat-1")
             .await
             .expect("a chat context");
         assert!(
@@ -4863,7 +4874,7 @@ sys = { package = "demo-sys", path = "../sys" }
         );
         assert_eq!(
             with_memory
-                .chat_context(Vec::new(), "hello", "chat-1")
+                .files_context(Vec::new(), "hello", "chat-1")
                 .await,
             None,
             "nothing named"
@@ -4888,7 +4899,7 @@ sys = { package = "demo-sys", path = "../sys" }
         .unwrap();
         let with_events = with_memory.with_events(bus);
         let chat = with_events
-            .chat_context(vec!["src/a.rs".into()], "why does a fail?", "chat-1")
+            .files_context(vec!["src/a.rs".into()], "why does a fail?", "chat-1")
             .await
             .unwrap();
         assert!(chat.contains(&format!("{writer} wrote src/a.rs")), "{chat}");
@@ -4898,7 +4909,7 @@ sys = { package = "demo-sys", path = "../sys" }
         );
         assert_eq!(
             factory(repository, HashMap::new())
-                .chat_context(vec!["src/a.rs".into()], "why?", "chat-1")
+                .files_context(vec!["src/a.rs".into()], "why?", "chat-1")
                 .await,
             None,
             "no memory and no world: nothing to say"

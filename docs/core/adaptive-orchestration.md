@@ -872,7 +872,11 @@ What a run works on:
   question (`crates/application/src/agent/policy_gateway.rs`): which targets
   must change together. The task's description, criteria, constraints, and
   target paths go as untrusted data, plus the first 2,048 characters of each
-  target only when the task may read. The answer is JSON — groups,
+  target only when the task may read, and then, since I-065, the targets'
+  compiled history (project memory, Semantic World facts, recent events,
+  under 16 KiB with the compiled-context header; source `gateway_context`,
+  [Context Compiler](../semantic/context-compiler.md#what-exists-today))
+  when the task may read and there is any. The answer is JSON — groups,
   uncertainty, rationale, recommended mode, missing information — and
   `task_policy::decide_with_answer` uses only its groups, to join the task's
   own targets; it can never add targets, split what the code graph coupled,
