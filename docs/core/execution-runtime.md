@@ -326,6 +326,66 @@ digits of BLAKE3 over the canonical project root. Each save writes a synced
 temporary file, renames it over the old one, and syncs the directory, so a
 crash leaves the previous snapshot readable.
 
+## Tools without waiting and steering across a restart (design, I-072)
+
+**Accepted by the user 2026-11-28 (I-072 S1), with every recommendation below. Not built yet.**
+
+### Evidence
+
+- `check_change {"wait": false}` (I-059 S4c) runs in `BackgroundChecks`,
+  owned by the attempt: the worker's next turn takes its result
+  (`take_user_messages` in `crates/agents/src/worker/events.rs`), and an
+  answer given while it runs waits for it (`continue_after_answer`).
+  Dropping the attempt cancels it.
+- `ask_human` (I-041, `crates/agents/src/ask_human.rs`) blocks the tool
+  call until the human replies, at most 2 questions per task across
+  attempts, the wait moved off the deadline by the attempt's wait clock.
+- `spawn_subtask` (`crates/agents/src/worker/spawn.rs`) blocks until the
+  child settles, then stages its changes into the parent's work.
+- Steering (`AgentSteer`): `ask` is appended to `<task>.asks.jsonl` beside
+  the checkpoint and reaches a resumed worker (I-059 S4b); `interrupt`,
+  `take_control`, and `release` only change the running worker's
+  `AgentControlMode`, and `approve` / `deny` decide one waiting tool call.
+  A restart resumes the worker from its last checkpoint in `Running`, so a
+  human's pause or control is lost.
+
+### Decisions
+
+1. **`ask_human {"wait": false}`.** The tool returns at once ("asked; the
+   answer joins a later turn"), the question goes to the human as today, and
+   the answer joins the worker's next turn after it arrives, through the
+   same path as a background check. At most one question pending at a time;
+   the two-per-task limit is unchanged. While it is pending the worker
+   works, so the wait clock does not move the deadline; only an answer the
+   worker gives while its question is pending waits for the reply (as for a
+   check), and that wait is on the wait clock.
+2. **When the attempt ends first.** Dropping the attempt withdraws the
+   question, as cancelling a waiting attempt does today; the question stays
+   counted. After a restart the resumed worker is told its question was not
+   answered before the restart (a note kept with its asks), so it neither
+   waits for it nor asks it blindly again.
+3. **`spawn_subtask` stays waiting** in I-072: its child's changes are
+   staged into the parent's work, and staging while the parent edits needs
+   its own design (the parent may not write the handed-off files, but its
+   check and validation would see a moving change). Recorded as missing.
+4. **Steering kept across a restart.** The daemon keeps the last control
+   request per task (`interrupt`, `take_control`, `release`) in
+   `<task>.control.json` beside the checkpoint, replaced atomically,
+   removed by `release` and when the task settles. A resumed worker starts
+   in the mode it names: `Paused` for `interrupt` (it stops before its first
+   model turn), `Controlled` for `take_control`. A pending `approve` or
+   `deny` is not kept: the resumed worker repeats the turn after its last
+   checkpoint, and under control it waits again before each tool call, so
+   the human decides the repeated calls (new call ids).
+5. **Format.** `<task>.control.json` is a new persisted file with
+   `format: 1` and the mode; a build that does not know it ignores it (the
+   worker runs as today), and a newer format is ignored with a warning.
+
+### Decided
+
+Decisions 1 to 5, accepted 2026-11-28, decision 5's persisted change (a new
+file, no change to an existing one) among them.
+
 ## Delivery slices
 
 R1 came first. The remaining slices were reordered on 2026-11-02 to go

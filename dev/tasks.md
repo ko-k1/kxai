@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-072 Tools without waiting, and steering across a restart
+
+#### T-306: I-072 S1 — design tools without waiting and kept steering
+- **Status**: ✅ done | **Priority**: high | **Area**: docs (execution runtime)
+- **Desc**: the [design](../docs/core/execution-runtime.md#tools-without-waiting-and-steering-across-a-restart-design-i-072): `ask_human {"wait": false}` through the background-check path, one pending, withdrawn with the attempt and noted to a resumed worker; `spawn_subtask` stays waiting (recorded missing); the last control request kept in `<task>.control.json` (`format: 1`), a resumed worker starting `Paused` or `Controlled`; pending decisions not kept, repeated under control.
+- **Acceptance passed** (2026-11-28): the user accepted every recommendation, the new persisted file among them.
+
 ### I-071 Release readiness
 
 #### T-305: I-071 S3 — changelog highlights
