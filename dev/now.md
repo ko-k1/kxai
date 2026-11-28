@@ -23,9 +23,9 @@ I-072 (tools without waiting, steering across a restart) closed 2026-11-28
 on its exit criteria: the design (S1, T-306); `ask_human {"wait": false}`
 (S2, T-307); interrupt and take-control kept across a restart, and the note
 for a question the restart lost (S3, T-308). Still missing in its row:
-`spawn_subtask` without waiting (decision 3), a distributed runtime. Found:
-a task a graceful daemon stop interrupted was not resumed at start in S3's
-live check (no "stays interrupted" reason logged); `task retry` resumed it.
+`spawn_subtask` without waiting (decision 3), a distributed runtime. Found in
+S3's live check and fixed (T-309): a graceful daemon stop removed the
+snapshots resuming at start reads, so its tasks were not resumed.
 
 I-071 (release readiness) closed 2026-11-28 on its exit criteria: a
 readiness checklist in the release runbook and an audit (S1, T-303); the

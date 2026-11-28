@@ -2489,6 +2489,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_daemon_stop_leaves_the_running_agent_s_snapshot_for_the_next_start() {
+        let store = Arc::new(RecordingStore::default());
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(WaitingFactory),
+        )
+        .with_execution_store(store.clone());
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let task = task();
+        let task_id = task.id;
+
+        api.submit_task(task).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Running).await;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while store.snapshots.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        stop_runtime(&api, handle).await;
+
+        let left: Vec<TaskId> = store
+            .snapshots
+            .lock()
+            .unwrap()
+            .values()
+            .map(|snapshot| snapshot.task_id)
+            .collect();
+        assert_eq!(
+            left,
+            [task_id],
+            "ADR-0017: the snapshot a stop leaves names what the next start resumes"
+        );
+    }
+
+    #[tokio::test]
     async fn a_running_agent_keeps_a_snapshot_until_it_is_cancelled() {
         let event_bus = Arc::new(EventBus::new());
         let store = Arc::new(RecordingStore::default());

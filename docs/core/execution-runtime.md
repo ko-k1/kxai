@@ -235,7 +235,9 @@ retries a provider-failed task this way itself (see the
 ## Resuming at start
 
 Since I-051 S2 ([ADR-0017](../adr/0017-interrupted-work-resumes.md)), the
-agent snapshots a stopped daemon left are the list of what to resume: at
+agent snapshots a stopped daemon left are the list of what to resume (a
+graceful stop keeps the snapshot of each agent it cancels, as it keeps the
+task's record; a cancel by a human removes it): at
 start `kotelid` reads the `task_id` of each, removes the snapshots, and once
 the runtime runs, retries each such task as `task retry` would, but only when
 its checkpoint resumes (`TaskService::resume_at_start`). A task stays

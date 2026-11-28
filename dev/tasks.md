@@ -28,6 +28,11 @@ None.
 
 ### I-072 Tools without waiting, and steering across a restart
 
+#### T-309: a task a graceful stop interrupted resumes at start
+- **Status**: ✅ done | **Priority**: high | **Area**: core (runtime)
+- **Desc**: found in T-308's live check. `Runtime::advance_agent` removed an agent's execution snapshot on every terminal move, the cancel a daemon stop makes included, so `clear_leftover_snapshots` found nothing and `resume_at_start` had no candidates (ADR-0017: "each snapshot a stop or crash left"). The stop now keeps the snapshot of each agent it cancels (`self.stopping`), as it already kept the task's record; a human's cancel still removes it.
+- **Acceptance passed** (2026-11-29): regression test `a_daemon_stop_leaves_the_running_agent_s_snapshot_for_the_next_start` failed first (`left: []`) and passes; the human-cancel test still passes; `a_restart_brings_unfinished_tasks_back_as_interrupted_and_retryable` asserted an empty snapshot store after its own shutdown, which now keeps the stopped retry's snapshot, so it asserts what it meant: the snapshot the earlier daemon left was cleared at start (still failing when start stops clearing it). Live with a scratch daemon and the stub: a paused worker, `SIGTERM`, restart → `removed the agent snapshots a previous daemon run left … removed=1`, `resumed a task the previous daemon left running … retry=task-01a222b2-…`, the resumed worker under the kept interrupt (`Control paused`, `Model calls 0`), and after `release` the retry merged `VERIFIED`, with no `task retry`.
+
 #### T-308: I-072 S3 — steering kept across a restart
 - **Status**: ✅ done | **Priority**: high | **Area**: core (checkpoint store), infrastructure, application (steer, resumes, factory), agents (worker)
 - **Desc**: [plan](../.agents/plans/2026-11-28-i072-s3-kept-steering.md): `ControlRequest` and `CheckpointStore::{set_control, control}`; `<task>.control.json` (`format: 1`, atomic, removed with the checkpoint); the steer handler keeps `interrupt`/`take_control` and clears on `release`; a retry carries it; the resumed worker starts `Interrupting` or `Controlled`; `unanswered_after_restart` notes a lost question.

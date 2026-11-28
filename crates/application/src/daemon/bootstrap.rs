@@ -1200,9 +1200,10 @@ mod tests {
         let records = FileTaskRecordStore::for_project(home.path(), &config.project_root);
         records.save(&TaskRecord::new(task.clone())).await.unwrap();
         let snapshots = FileExecutionStore::for_project(home.path(), &config.project_root);
+        let left_agent = AgentId::new();
         snapshots
             .save(&ExecutionSnapshot::new(
-                AgentId::new(),
+                left_agent,
                 task.id,
                 LifecycleState::Running,
             ))
@@ -1221,7 +1222,18 @@ mod tests {
         let attempts = summary.timing.expect("an interrupted attempt").attempts;
         assert_eq!(attempts[0].failure.as_deref(), Some("interrupted"));
         assert!(retry.is_ok(), "{retry:?}");
-        assert!(snapshots.list().await.unwrap().snapshots.is_empty());
+        // WHY not empty: the shutdown above stops the retry, and keeps its
+        // agent's snapshot for the next start (ADR-0017); the one the
+        // earlier daemon left is what the start must have cleared.
+        let left = snapshots.list().await.unwrap().snapshots;
+        assert!(
+            left.iter().all(|snapshot| snapshot.agent_id != left_agent),
+            "the snapshot the earlier daemon left was cleared at start"
+        );
+        assert!(
+            left.iter().all(|snapshot| snapshot.task_id != task.id),
+            "only the stopped retry's may remain: {left:?}"
+        );
         let kept = records
             .list()
             .await
