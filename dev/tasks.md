@@ -28,6 +28,11 @@ None.
 
 ### I-069 Semantic compaction: the conversation's ledger
 
+#### T-299: I-069 S3 — the compactor told about the ledger
+- **Status**: ✅ done | **Priority**: medium | **Area**: application (compaction)
+- **Desc**: a sixth rule in `COMPACT_SYSTEM_PROMPT`: task outcomes live in the conversation ledger; keep goals, decisions with reasons, and outstanding requests.
+- **Acceptance passed** (2026-11-28): live with the scratch home's `compactor` profile on the stub: `conversation.compact` ran `method: llm`, removed 5 messages, and the compactor's system prompt carried the rule (stub: `compactor rule 6: yes`). Unit test: the prompt holds the rule.
+
 #### T-298: I-069 S2 — the conversation's ledger in each chat turn
 - **Status**: ✅ done | **Priority**: high | **Area**: application (ledger, world, factory, chat service, application)
 - **Desc**: [plan](../.agents/plans/2026-11-28-i069-s2-ledger.md): pure `ledger::ledger`; `WorldService::changes_by_task`; `files_context` takes the ledger as its first section (and gives only it when no file is named); `ChatService::with_task_ledger(TaskService)`.

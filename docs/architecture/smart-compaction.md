@@ -85,6 +85,13 @@ turns, the queued turn, and room for one more of its size — and:
 - current state and progress;
 - references to relevant tool output already in the conversation.
 
+It also tells the compactor that delegated coding tasks' outcomes (state,
+verification, changed definitions) are kept outside the summary, in the
+conversation ledger every later turn is given
+([Context Compiler](../semantic/context-compiler.md#what-exists-today), I-069),
+so the summary keeps goals, decisions with their reasons, and outstanding
+requests instead of restating task results.
+
 The prompt does not create CCR/offload markers. A candidate must be non-empty,
 fit its output limit, and estimate smaller than the removed messages.
 
