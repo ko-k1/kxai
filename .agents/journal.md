@@ -645,3 +645,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-28 | task | I-072 S2: ask_human without waiting; seen live with a typed answer via chat --resume | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-28 | task | I-072 S3: control requests kept across a restart; seen live via task retry; closed I-072 | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-29 | task | fix: a graceful stop kept no snapshots, so resume at start never ran; found by I-072 S3's live check | used: debug-issue, verify-change | helped: - | misled: - | changed: -
+- 2026-11-29 | task | proposed and approved I-073: domain spend limits and named domains | used: select-work | helped: - | misled: - | changed: -
