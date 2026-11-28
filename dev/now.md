@@ -15,7 +15,31 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-069
+- **Status**: approved (by the user 2026-11-28, "Approve")
+- **Outcome**: **semantic compaction**: what a conversation did survives compaction as structure, not only as the compactor's prose — each chat turn is told, from the runtime's own records rather than the transcript, the conversation's **ledger**: the tasks it delegated with their state and verification, the definitions their commits changed with world versions (and whether they have changed since), and what is still open (a failed or unverified task, an `UNKNOWN`); so a compacted (or long) conversation still knows what was decided and what is pending, and the compactor's summary need not carry it. Each part seen live with a compacted conversation ([Context Compiler](../docs/semantic/context-compiler.md), [smart compaction](../docs/architecture/smart-compaction.md)).
+- **Why now**: chosen by the user 2026-11-28; the Context Compiler's design names semantic compaction (entities, evidence, decisions, unknowns kept as structure) as its remaining part, and I-061/I-062 made the runtime's records complete and compiled for chat.
+- **Source gaps**: Semantic World (Context Compiler: semantic compaction); owning pages: [Context Compiler](../docs/semantic/context-compiler.md), [smart compaction](../docs/architecture/smart-compaction.md).
+- **Scope**:
+  - S1 (design, no code): what the ledger holds and its bounds, where it goes (a section of the chat turn's compiled context), how it is derived (task records and evidence by the conversation's session, the world's versions), what the compactor is told about it, and what stays a prose summary.
+  - S2: the ledger in each chat turn's compiled context, seen live after a compaction that removed the delegating turns.
+  - S3: the compactor told the ledger exists, so its summary keeps goals and rationale and leaves outcomes to the ledger, seen live.
+- **Non-goals**: storing a second copy of the conversation, retrieval of removed messages, cross-conversation memory beyond the project memory.
+- **Decisions to make**: S1's choices.
+- **First Vertical Slice**: S1's design, then S2.
+- **Dependencies**: I-060/I-062 (the compiler, chat context), I-061 (complete world facts), task records.
+- **Verification**: unit tests of the ledger; live checks with a scratch daemon and the stub compacting a conversation; the gate.
+- **Feedback checkpoint**: after S1, and after S2.
+- **Exit criteria**: S2 and S3 seen live; the Context Compiler row's built part grows with the user's agreement.
+- **Deferred**: none yet.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | A design decides the ledger's content, bounds, place, derivation, and the compactor's instructions; the user decides. | to create | pending |
+| S2 | After a compaction removed the turns that delegated tasks, the next turn's compiled context still lists those tasks and their changes, seen live. | to create | pending |
+| S3 | The compactor's request says outcomes are in the ledger, seen live. | to create | pending |
 
 ## Last closed
 
