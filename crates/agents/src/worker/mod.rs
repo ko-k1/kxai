@@ -19,6 +19,7 @@ mod factory;
 mod outline;
 mod prompt;
 mod spawn;
+pub mod stall;
 mod steering;
 mod superseded;
 
@@ -134,7 +135,8 @@ impl AgentBehavior for CodeWorkerAgent {
                 .with_background_checks(self.context.background_checks.clone())
                 .with_background_answers(self.context.background_answers.clone())
                 .with_push_back(push_back_targets(task))
-                .with_budget_warning(task.budget.max_tokens);
+                .with_budget_warning(task.budget.max_tokens)
+                .with_stall_watch(task.tool_permissions.write, self.context.stall_reroute);
         let prompts: Vec<String> = conversation
             .messages
             .iter()
@@ -162,8 +164,15 @@ impl AgentBehavior for CodeWorkerAgent {
             self.context.loop_config.clone(),
             &mut observer,
         )
-        .await
-        .map_err(|failure| match failure.error {
+        .await;
+        // WHY before the loop's own error: a stall is the reason the loop
+        // ended, and the runtime may continue it on a stronger tier (I-075).
+        if outcome.is_err()
+            && let Some(reason) = observer.stalled.take()
+        {
+            return Err(AgentError::Stalled(reason).into());
+        }
+        let outcome = outcome.map_err(|failure| match failure.error {
             LLMError::TokenLimit { requested, max } => {
                 SystemError::Task(TaskError::BudgetExceeded {
                     kind: BudgetKind::Tokens,

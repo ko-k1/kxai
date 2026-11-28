@@ -35,7 +35,7 @@ SystemError
  ├── Task         → DependencyFailed, Cancelled, BudgetExceeded, InvalidState,
  │                   RetryExhausted, ValidationFailed, Timeout, Interrupted
  ├── Agent        → SpawnFailed, MailboxFull, CapabilityViolation,
- │                   UnexpectedTermination, MailboxTimeout
+ │                   UnexpectedTermination, MailboxTimeout, Stalled
  ├── Repository   → SnapshotStale, FileNotFound, InvalidPath, PathRefused, Io,
  │                   InterruptedTransaction, WriteDenied, MergeConflict,
  │                   RollbackFailed, LockPoisoned, InvalidGlobPattern,
@@ -183,6 +183,12 @@ detected hallucination): validation or semantic checks catch it →
 `AgentError::UnexpectedTermination`, snapshot destroyed → retry the task with
 a fresh agent instance, a different provider, and failure history in context →
 escalate to human if still failing.
+
+`AgentError::Stalled(reason)` (I-075): a worker's attempt made no progress
+(its calls kept failing, it repeated one call, or it wrote nothing for long)
+and a stronger tier is declared; the runtime continues it from its
+checkpoint on that tier, once per task
+([model router](../operations/model-router.md#what-exists-today)).
 
 ## Edge Case: Split-Brain (Distributed Mode, Future)
 

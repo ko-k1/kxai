@@ -122,6 +122,11 @@ pub enum AgentError {
 
     #[error("Mailbox timeout for {agent_id}, waited {waited:?}")]
     MailboxTimeout { agent_id: AgentId, waited: Duration },
+
+    /// The attempt made no progress (I-075 S2): its calls kept failing, it
+    /// repeated one call, or it wrote nothing for long.
+    #[error("stalled: {0}")]
+    Stalled(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Error)]

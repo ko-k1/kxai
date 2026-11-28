@@ -28,6 +28,11 @@ None.
 
 ### I-075 Re-routing a stalled attempt
 
+#### T-318: I-075 S2 — re-routing a stalled attempt
+- **Status**: ✅ done | **Priority**: high | **Area**: shared (error), agents (stall, worker), core (agent, runtime), application (factory)
+- **Desc**: [plan](../.agents/plans/2026-11-29-i075-s2-stall-reroute.md): `AgentError::Stalled`; `StallWatch`; the observer ends the loop at a turn's start when the attempt may move (`with_stall_reroute`), else logs once; `reroute_for_stall` and `stronger_tier` in the factory; the runtime continues a stalled task once (`stall_rerouted`) beside the context move. Refined with the user: with no stronger tier the attempt runs on, since the benchmark's 13-read scenario would otherwise fail.
+- **Acceptance passed** (2026-11-29): live with a scratch daemon, the stub, and `fast` (`stub-fast`) and `balanced` (`stub-balanced`) profiles: the task routed to `fast` read `src/lib.rs` three times (`the attempt stalled … reason="the same read_file call 3 times"`), moved (`from=fast to=balanced`), continued from its checkpoint on `stub-balanced`, and merged `VERIFIED`; `task status`: `Routed | balanced, routed from fast: stalled on stub-fast (the same read_file call 3 times); continued on balanced`. Unit tests seen failing under sabotage: each signal and its reset, the worker's `Stalled` ending, the runtime's once-per-task guards for both moves, the tier step; a no-tier stall runs on.
+
 #### T-317: I-075 S1 — design stall re-routing
 - **Status**: ✅ done | **Priority**: high | **Area**: docs (model router)
 - **Desc**: the [design](../docs/operations/model-router.md#re-routing-a-stalled-attempt-design-i-075): stalls counted by the worker's loop (4 turns of failed calls, one call 3 times in a row, 12 turns without an edit for a writer); `AgentError::Stalled(reason)`; the next tier up, or the strongest tier from a non-tier profile; once per task beside the context move; `plan.routed` `stalled on …; continued on …`.

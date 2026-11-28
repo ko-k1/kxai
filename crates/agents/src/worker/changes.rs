@@ -9,6 +9,8 @@ pub struct ChangeTracker {
     repo: Arc<dyn Repository>,
     baselines: BTreeMap<PathBuf, Option<String>>,
     writes: BTreeMap<PathBuf, PendingWrite>,
+    /// Writes recorded so far, a rewrite of one file included (I-075 S2).
+    revision: u64,
 }
 
 struct PendingWrite {
@@ -26,7 +28,13 @@ impl ChangeTracker {
                 .map(|(path, entry)| (PathBuf::from(path), Some(entry.hash.clone())))
                 .collect(),
             writes: BTreeMap::new(),
+            revision: 0,
         }
+    }
+
+    /// How many writes were recorded so far, each rewrite counted.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub async fn observe_write_target(&mut self, path: PathBuf) {
@@ -51,6 +59,7 @@ impl ChangeTracker {
                 .map(|content| content_hash(&content)),
         };
         self.writes.insert(path, PendingWrite { content, old_hash });
+        self.revision = self.revision.saturating_add(1);
     }
 
     pub async fn record_current_write(&mut self, path: PathBuf) {
@@ -76,6 +85,7 @@ impl ChangeTracker {
                     old_hash: change.old_hash.clone(),
                 },
             );
+            self.revision = self.revision.saturating_add(1);
         }
     }
 

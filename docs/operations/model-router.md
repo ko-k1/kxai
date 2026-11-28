@@ -181,6 +181,24 @@ question and reviews are not routed by cost; there is no
 design for the missing factors is
 [below](#measuring-the-missing-factors-design).
 
+A stalled attempt moves to a stronger tier (I-075 S2,
+[design](#re-routing-a-stalled-attempt-design-i-075)): the worker's loop
+counts, deterministically, 4 model turns in a row whose every tool call
+failed, one call (name and arguments) 3 times in a row, and, for a worker
+that may write, 12 turns without a change to its files
+(`worker::stall::StallWatch`). When the factory says the attempt may move
+(`stall_may_move`: a stronger declared tier exists, and the task has not
+moved for a stall yet), the first signal ends the attempt with
+`AgentError::Stalled(<reason>)`; the runtime asks `reroute_for_stall`, which
+picks the next declared tier above the attempt's (`fast` → `balanced` →
+`powerful`), or the strongest declared tier from a profile that is no tier,
+records it as the task's route, and the task continues from its checkpoint
+on it, once per task beside the context-window move. `task status` shows
+`Routed: balanced, routed from fast: stalled on <model> (<reason>);
+continued on balanced`. With nowhere to move, a stall is logged once and the
+attempt runs on, so a task that would finish on its own model still does
+(this refines decision 3, with the user's agreement during S2).
+
 ## Measuring the missing factors (design)
 
 **Design, I-031 S1 (2026-11-18); built** by S2–S5: the weights, the public
@@ -577,7 +595,7 @@ of different models, windows, prices, and capabilities.
 
 ## Re-routing a stalled attempt (design, I-075)
 
-**Accepted by the user 2026-11-29 (I-075 S1), with every recommendation below. Not built yet.**
+**Accepted by the user 2026-11-29 (I-075 S1), with every recommendation below; built by S2 ([what exists today](#what-exists-today)), decision 3 refined: with no stronger tier a stall only logs and the attempt runs on.**
 
 ### Evidence
 

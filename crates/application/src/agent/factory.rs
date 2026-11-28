@@ -1158,6 +1158,7 @@ impl ApplicationBehaviorFactory {
         let workspace = prepared.workspace.clone();
         let mut input =
             CodeWorkerInput::new(task.clone(), agent_id, prepared.repository, tools, model)
+                .with_stall_reroute(self.stall_may_move(task))
                 .with_meter(meter)
                 .with_pinned_reads(workspace.clone());
         if let Some(writes) = staged_writes {
@@ -2329,6 +2330,37 @@ impl BehaviorFactory for ApplicationBehaviorFactory {
         }
     }
 
+    async fn reroute_for_stall(&self, task: &Task, reason: &str) -> Option<String> {
+        let current_route = self.context_route(task.id);
+        let current = self
+            .resolve_attempt_backend(task, current_route.as_ref())
+            .await
+            .ok()?;
+        let from = current_route
+            .map(|route| route.profile)
+            .or_else(|| self.model_profile(task).map(str::to_owned))
+            .or_else(|| task.agent_profile.clone())
+            .unwrap_or_else(|| "default".to_owned());
+        let tier = stronger_tier(self.profiles(), &from)?;
+        let note = format!(
+            "stalled on {} ({reason}); continued on {tier}",
+            current.model
+        );
+        info!(task = %task.id, from = %from, to = %tier, reason, "moving a stalled attempt to a stronger tier");
+        self.context_routes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                task.id,
+                StoredRoute {
+                    profile: tier,
+                    from,
+                    reason: note.clone(),
+                },
+            );
+        Some(note)
+    }
+
     async fn reroute_for_context(&self, task: &Task) -> Option<String> {
         let current_route = self.context_route(task.id);
         let current = self
@@ -2643,6 +2675,27 @@ impl ApplicationBehaviorFactory {
     }
 
     /// The larger-window route a task's continued attempt runs on, if any.
+    /// Whether a stall of `task`'s next attempt may move it (I-075 S2): a
+    /// stronger tier is declared and the task has not moved for a stall yet.
+    ///
+    /// WHY: with nowhere to go, ending the attempt would fail a task that
+    /// may still finish on its own model.
+    fn stall_may_move(&self, task: &Task) -> bool {
+        let route = self.context_route(task.id);
+        if route
+            .as_ref()
+            .is_some_and(|route| route.reason.starts_with("stalled on "))
+        {
+            return false;
+        }
+        let current = route
+            .map(|route| route.profile)
+            .or_else(|| self.model_profile(task).map(str::to_owned))
+            .or_else(|| task.agent_profile.clone())
+            .unwrap_or_else(|| "default".to_owned());
+        stronger_tier(self.profiles(), &current).is_some()
+    }
+
     fn context_route(&self, task: TaskId) -> Option<StoredRoute> {
         self.context_routes
             .lock()
@@ -2650,6 +2703,19 @@ impl ApplicationBehaviorFactory {
             .get(&task)
             .cloned()
     }
+}
+
+/// The tier a stalled attempt on profile `current` continues on (I-075 S2):
+/// the next declared tier above it, or the strongest declared tier when
+/// `current` is no tier; `None` when there is none.
+fn stronger_tier(profiles: &HashMap<String, AgentProfile>, current: &str) -> Option<String> {
+    const TIERS: [&str; 3] = ["fast", "balanced", "powerful"];
+    let declared = |tier: &&&str| profiles.contains_key(**tier);
+    match TIERS.iter().position(|tier| *tier == current) {
+        Some(at) => TIERS[at + 1..].iter().find(declared),
+        None => TIERS.iter().rev().find(declared),
+    }
+    .map(|tier| (*tier).to_owned())
 }
 
 /// The declared profile with the smallest context window above `window`
@@ -3025,6 +3091,28 @@ mod tests {
         ];
 
         assert_eq!(coupled_pairs(&edges), 2);
+    }
+
+    #[test]
+    fn a_stalled_attempt_moves_one_declared_tier_up_or_to_the_strongest() {
+        let declared = |names: &[&str]| -> HashMap<String, AgentProfile> {
+            names
+                .iter()
+                .map(|name| ((*name).to_owned(), openai_profile(name, "", None)))
+                .collect()
+        };
+        let all = declared(&["fast", "balanced", "powerful", "default"]);
+        assert_eq!(stronger_tier(&all, "fast").as_deref(), Some("balanced"));
+        assert_eq!(stronger_tier(&all, "balanced").as_deref(), Some("powerful"));
+        assert_eq!(stronger_tier(&all, "powerful"), None);
+        assert_eq!(stronger_tier(&all, "default").as_deref(), Some("powerful"));
+        let gap = declared(&["fast", "powerful"]);
+        assert_eq!(
+            stronger_tier(&gap, "fast").as_deref(),
+            Some("powerful"),
+            "an undeclared tier is skipped"
+        );
+        assert_eq!(stronger_tier(&declared(&["default"]), "default"), None);
     }
 
     #[test]
