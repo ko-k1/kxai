@@ -15,33 +15,15 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-073
-- **Status**: approved (by the user 2026-11-29, "Approve")
-- **Outcome**: **domain spend limits and named domains**: a domain can be capped by what its tasks spend, in tokens or in US dollars over a window (for example a day), not only by how many run at once; a task whose domain has spent its limit waits (or is refused at delegation, as S1 decides), and `koteli-cli task waits` and the delegation report say why. Domains can also be named in config by path prefixes (`[scheduler.domains.<name>] paths = […]`) instead of only the first target's area. Spend is derived from the usage log the runtime already writes, plus what running tasks spent so far. Each part seen live ([scheduler](../docs/core/scheduler.md), [model router](../docs/operations/model-router.md)).
-- **Why now**: chosen by the user 2026-11-28 (group D of the 14 uncovered Partial rows); the "Domain resource limits" row lists "limits on cost or tokens, a domain model beyond areas" as missing.
-- **Source gaps**: Scheduler (Domain resource limits); owning page: [scheduler](../docs/core/scheduler.md).
-- **Scope**:
-  - S1 (design, no code): the units and window, where spend comes from (the usage log, running attempts, reviews and gateway calls), what a capped domain does (its queued tasks wait, a running task finishes, or delegation is refused), how the wait is shown, the config keys, and how named domains map paths (first target, or every target).
-  - S2: spend limits per domain, seen live with the stub (a domain's limit reached, the next task waits and `task waits` names the limit).
-  - S3: named domains by path prefixes, seen live.
-- **Non-goals**: per-user or per-conversation budgets; changing how a task's own budget works.
-- **Decisions to make**: S1's choices; new config keys (compatible additions).
-- **First Vertical Slice**: S1.
-- **Dependencies**: I-057 S2 (domain limits), I-057 S4 (`task waits`), the usage log, model prices.
-- **Verification**: unit tests seen failing first; live checks with the stub and its fixed token counts; the gate.
-- **Feedback checkpoint**: after S1.
-- **Exit criteria**: S2 and S3 seen live; the row's "Missing" is empty or what remains is agreed.
-- **Deferred**: none yet.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | A design decides units, window, spend sources, what a capped domain does, the config, and named domains; the user decides. | T-310 | done |
-| S2 | A domain at its spend limit refuses the next delegation, naming the limit and when it frees, seen live. | T-311 | done |
-| S3 | A task on a named domain's path counts toward that domain, seen live. | to create | pending |
+None
 
 ## Last closed
+
+I-073 (domain spend limits and named domains) closed 2026-11-29 on its exit
+criteria: the design (S1, T-310); `[scheduler.spend]` refuses delegations to
+a spent domain (S2, T-311); `[scheduler.named_domains]` by path prefix, the
+longest winning (S3, T-312). Still missing in its row: counting a running
+attempt before it ends.
 
 I-072 (tools without waiting, steering across a restart) closed 2026-11-28
 on its exit criteria: the design (S1, T-306); `ask_human {"wait": false}`

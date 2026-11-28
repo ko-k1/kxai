@@ -156,9 +156,52 @@ impl DomainLimits {
 /// WHY the area: it is how the Domain Lead groups a split task's steps
 /// (I-052 S4), so a domain is the same part of the project both see.
 pub fn domain_of(task: &Task) -> Option<String> {
-    let target = writable_targets(task).into_iter().next()?;
-    let area = crate::execution_plan::area_of(&target);
-    Some(if area.is_empty() { "root".into() } else { area })
+    NamedDomains::default().domain_of(task)
+}
+
+/// Domains named by path prefix in config (I-073 S3), over the area a task
+/// would otherwise belong to.
+///
+/// WHY the longest prefix, not the first in the file: the config map does not
+/// keep its order, and the most specific prefix is what a reader expects to
+/// win where two overlap.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NamedDomains {
+    /// Each name with its path prefixes, without a trailing `/`.
+    pub domains: Vec<(String, Vec<String>)>,
+}
+
+impl NamedDomains {
+    /// The domain of `target`: the name whose prefix it starts with on whole
+    /// path segments, the longest prefix winning, else its area (`root` for
+    /// the project root's).
+    pub fn of_target(&self, target: &str) -> String {
+        let target = target.replace('\\', "/");
+        let named = self
+            .domains
+            .iter()
+            .flat_map(|(name, prefixes)| prefixes.iter().map(move |prefix| (name, prefix)))
+            .filter(|(_, prefix)| {
+                target == **prefix
+                    || target
+                        .strip_prefix(prefix.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+            .max_by_key(|(_, prefix)| prefix.len());
+        if let Some((name, _)) = named {
+            return name.clone();
+        }
+        let area = crate::execution_plan::area_of(&target);
+        if area.is_empty() { "root".into() } else { area }
+    }
+
+    /// A task's domain: its first writable target's, or none without one.
+    pub fn domain_of(&self, task: &Task) -> Option<String> {
+        writable_targets(task)
+            .into_iter()
+            .next()
+            .map(|target| self.of_target(&target))
+    }
 }
 
 pub struct Scheduler {
@@ -189,6 +232,7 @@ pub struct Scheduler {
     queued_locks: HashMap<TaskId, Locks>,
     /// How many tasks of each domain may run at once.
     domain_limits: DomainLimits,
+    named_domains: NamedDomains,
     /// Each scheduled task's parent, for its depth.
     parents: HashMap<TaskId, TaskId>,
 }
@@ -218,11 +262,23 @@ impl Scheduler {
             definition_locks: None,
             queued_locks: HashMap::new(),
             domain_limits: DomainLimits::default(),
+            named_domains: NamedDomains::default(),
             parents: HashMap::new(),
         }
     }
 
     /// Run at most `limits` tasks of each domain at once (I-057 S2).
+    /// Name domains by path prefix (I-073 S3).
+    pub fn with_named_domains(mut self, named: NamedDomains) -> Self {
+        self.named_domains = named;
+        self
+    }
+
+    /// The names domains are known by.
+    pub fn named_domains(&self) -> &NamedDomains {
+        &self.named_domains
+    }
+
     pub fn with_domain_limits(mut self, limits: DomainLimits) -> Self {
         self.domain_limits = limits;
         self
@@ -235,7 +291,7 @@ impl Scheduler {
     /// waiting for its children holds no slot of their work, and a child
     /// must never wait on its own parent.
     fn domain_conflict(&self, task: &Task) -> Option<TaskId> {
-        let domain = domain_of(task)?;
+        let domain = self.named_domains.domain_of(task)?;
         let limit = self.domain_limits.of(&domain);
         if limit == 0 {
             return None;
@@ -246,14 +302,11 @@ impl Scheduler {
             .filter(|(id, _)| !self.capacity_yielding_tasks.contains(id))
             .filter(|(id, _)| !self.related(task, **id))
             .filter(|(_, writes)| {
-                writes.targets.first().map(|target| {
-                    let area = crate::execution_plan::area_of(target);
-                    if area.is_empty() {
-                        "root".to_owned()
-                    } else {
-                        area
-                    }
-                }) == Some(domain.clone())
+                writes
+                    .targets
+                    .first()
+                    .map(|target| self.named_domains.of_target(target))
+                    == Some(domain.clone())
             })
             .map(|(id, _)| *id)
             .collect();
@@ -462,7 +515,7 @@ impl Scheduler {
                 if self.write_waits.insert(st.task.id, blocker) != Some(blocker) {
                     self.new_write_waits.push((st.task.id, blocker));
                     if domain_blocker.is_some() {
-                        let domain = domain_of(&st.task).unwrap_or_default();
+                        let domain = self.named_domains.domain_of(&st.task).unwrap_or_default();
                         tracing::info!(
                             task = %st.task.id,
                             %domain,
@@ -913,6 +966,70 @@ mod tests {
                 .map(|(area, n)| ((*area).to_owned(), *n))
                 .collect(),
         })
+    }
+
+    fn named(domains: &[(&str, &[&str])]) -> NamedDomains {
+        NamedDomains {
+            domains: domains
+                .iter()
+                .map(|(name, prefixes)| {
+                    (
+                        (*name).to_owned(),
+                        prefixes.iter().map(|prefix| (*prefix).to_owned()).collect(),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_named_domain_takes_whole_path_segments_and_the_longest_prefix() {
+        let names = named(&[
+            ("auth", &["src/auth", "crates/login"]),
+            ("tokens", &["src/auth/tokens"]),
+        ]);
+        let cases = [
+            ("src/auth/session.rs", "auth"),
+            ("src/auth", "auth"),
+            ("src/auth/tokens/jwt.rs", "tokens"),
+            ("crates/login/src/lib.rs", "auth"),
+            ("src/authz/lib.rs", "root"),
+            ("crates/loginx/src/lib.rs", "crates/loginx"),
+            ("docs/a.md", "docs"),
+            ("src\\auth\\x.rs", "auth"),
+        ];
+        for (target, domain) in cases {
+            assert_eq!(names.of_target(target), domain, "{target}");
+        }
+        assert_eq!(
+            names.domain_of(&writing(&["src/auth/a.rs"])).as_deref(),
+            Some("auth")
+        );
+        assert_eq!(names.domain_of(&writing(&[])), None);
+    }
+
+    #[test]
+    fn a_named_domain_s_limit_holds_its_tasks_and_not_others_of_the_same_area() {
+        let mut scheduler =
+            capped(0, &[("auth", 1)]).with_named_domains(named(&[("auth", &["src/auth"])]));
+        let first = writing(&["src/auth/a.rs"]);
+        let second = writing(&["src/auth/b.rs"]);
+        let root = writing(&["src/lib.rs"]);
+        for task in [&first, &second, &root] {
+            scheduler.enqueue(task.clone()).unwrap();
+        }
+
+        let mut started = Vec::new();
+        while let Some(task) = scheduler.schedule_next() {
+            started.push(task.id);
+        }
+
+        assert_eq!(
+            started.len(),
+            2,
+            "one auth task and the root one: {started:?}"
+        );
+        assert!(started.contains(&root.id), "root is another domain now");
     }
 
     #[test]

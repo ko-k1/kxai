@@ -122,6 +122,20 @@ the window). A task already admitted runs to its end. A usage log that
 cannot be read refuses nothing. Not counted yet: the attempt a running task
 is in, whose usage the runtime records when it ends.
 
+Domains can be named by path prefix (I-073 S3):
+`[scheduler.named_domains."<name>"] paths = ["src/auth/", …]`. A task's
+domain is then the name whose prefix its first writable target starts with
+on whole path segments (`src/auth` matches `src/auth/session.rs`, not
+`src/authz/…`), the longest prefix winning where two overlap, else its area
+as above (`NamedDomains`, held by the scheduler). The concurrency limit
+(`[scheduler.domains] "<name>" = N`), the spend limit
+(`[scheduler.spend.domains."<name>"]`), the wait log, and each usage
+record's `domain` use the name. A name must be a word of letters, digits,
+`-`, `_`, `.`, or `/`; a domain needs at least one path; a path may not hold
+`..`; two names may not claim one prefix: each is refused at start. A
+sub-task counts toward its own first target's domain, so a Tester's file
+under `tests/` counts toward `tests`.
+
 ## Waits and the deadlock guard
 
 Each scheduling pass records why each queued task waits (I-057 S4):
@@ -238,7 +252,7 @@ See [Task System](task-system.md) for lifecycle ownership and
 
 ## Domain spend limits and named domains (design, I-073)
 
-**Accepted by the user 2026-11-29 (I-073 S1), with every recommendation below. Decisions 1–5 built by S2 ([domain limits](#domain-limits)); named domains (decision 6) not yet.**
+**Accepted by the user 2026-11-29 (I-073 S1), with every recommendation below. Decisions 1–5 built by S2, decision 6 by S3 ([domain limits](#domain-limits)), with one change: the longest matching prefix wins, not the first in the file, since the config map keeps no order.**
 
 ### Evidence
 

@@ -3254,7 +3254,9 @@ fn spent_record(domain: &str, tokens: u64) -> koteli_core::execution::UsageRecor
 
 #[tokio::test]
 async fn a_delegation_to_a_spent_domain_is_refused_before_it_is_submitted() {
-    let delegate = |records: Vec<koteli_core::execution::UsageRecord>| async move {
+    let delegate = |records: Vec<koteli_core::execution::UsageRecord>,
+                    named: koteli_core::scheduler::NamedDomains,
+                    target: &'static str| async move {
         let repository = tempfile::tempdir().unwrap();
         let (runtime, events) = fake_runtime(vec![reading(TaskState::Merged)], |task_id| {
             vec![(Event::TaskCompleted(task_id, Ok(())), None)]
@@ -3279,21 +3281,27 @@ async fn a_delegation_to_a_spent_domain_is_refused_before_it_is_submitted() {
             limits,
             koteli_core::usage::PriceTable::default(),
             Arc::new(RecordedUsage(records)),
+            named,
         );
         let (delegating, _delegated) = turn(repository.path(), delegating_grant());
         let tool = pipeline.tool_for_turn(delegating).unwrap();
         let result = tool
-            .call(json!({"description": "add a helper", "targets": ["src/lib.rs"]}))
+            .call(json!({"description": "add a helper", "targets": [target]}))
             .await;
         let submitted = runtime.submitted.lock().unwrap().len();
         (result, submitted)
     };
 
-    let (result, submitted) = delegate(vec![
-        spent_record("root", 600),
-        spent_record("root", 400),
-        spent_record("crates/ui", 5000),
-    ])
+    let root = || koteli_core::scheduler::NamedDomains::default();
+    let (result, submitted) = delegate(
+        vec![
+            spent_record("root", 600),
+            spent_record("root", 400),
+            spent_record("crates/ui", 5000),
+        ],
+        root(),
+        "src/lib.rs",
+    )
     .await;
     let ToolResult::Error(text) = result else {
         panic!("a spent domain refuses: {result:?}");
@@ -3304,14 +3312,35 @@ async fn a_delegation_to_a_spent_domain_is_refused_before_it_is_submitted() {
     );
     assert_eq!(submitted, 0, "refused before submission");
 
-    let (result, submitted) = delegate(vec![
-        spent_record("src", 999),
-        spent_record("crates/ui", 5000),
-    ])
+    let (result, submitted) = delegate(
+        vec![spent_record("root", 999), spent_record("crates/ui", 5000)],
+        root(),
+        "src/lib.rs",
+    )
     .await;
     assert!(
         matches!(result, ToolResult::Text(_)),
         "below the limit it runs: {result:?}"
     );
     assert_eq!(submitted, 1);
+
+    let auth = || koteli_core::scheduler::NamedDomains {
+        domains: vec![("billing".into(), vec!["src/billing".into()])],
+    };
+    let (result, submitted) = delegate(
+        vec![spent_record("billing", 1000)],
+        auth(),
+        "src/billing/invoice.rs",
+    )
+    .await;
+    assert!(
+        matches!(&result, ToolResult::Error(text) if text.contains("domain billing spent 1000 of 1000 tokens")),
+        "a named domain's spend refuses under its name: {result:?}"
+    );
+    assert_eq!(submitted, 0);
+    let (result, _) = delegate(vec![spent_record("billing", 1000)], auth(), "src/lib.rs").await;
+    assert!(
+        matches!(result, ToolResult::Text(_)),
+        "root is another domain: {result:?}"
+    );
 }

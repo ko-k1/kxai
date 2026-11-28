@@ -32,6 +32,8 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Named domains (I-073 S3)**: `[scheduler.named_domains."<name>"] paths = [...]` groups any path prefixes into
+  one domain (the longest prefix wins), and the concurrency limit, the spend limit, and the usage log use the name.
 - **Spend limits per domain (I-073 S2)**: `[scheduler.spend] max_tokens`, `max_usd`, and `window_hours`, for every
   domain or one, cap what a domain's tasks spend over a rolling window; a spent domain refuses new delegations,
   saying what it spent and when it frees, while other domains' work still runs. Usage records now name their

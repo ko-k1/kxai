@@ -76,6 +76,60 @@ pub struct SchedulerFileConfig {
     pub domains: Option<std::collections::HashMap<String, usize>>,
     /// What a domain may spend over a window (I-073 S2).
     pub spend: Option<SpendFileConfig>,
+    /// Domains named by path prefix (I-073 S3).
+    pub named_domains: Option<std::collections::HashMap<String, NamedDomainFileConfig>>,
+}
+
+/// `[scheduler.named_domains."<name>"]`: the path prefixes of one domain.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct NamedDomainFileConfig {
+    pub paths: Vec<String>,
+}
+
+/// The named domains of `[scheduler.named_domains]`, refused when a name is
+/// not a path-like word, has no paths, or two names claim one prefix.
+fn named_domains(
+    named: Option<std::collections::HashMap<String, NamedDomainFileConfig>>,
+) -> Result<koteli_core::scheduler::NamedDomains, DaemonConfigError> {
+    let invalid = |message: String| Err(DaemonConfigError::Invalid(message));
+    let mut domains: Vec<(String, Vec<String>)> = Vec::new();
+    let mut claimed: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut named: Vec<_> = named.unwrap_or_default().into_iter().collect();
+    named.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, domain) in named {
+        let word = !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'));
+        if !word {
+            return invalid(format!(
+                "[scheduler.named_domains] {name:?} is not a domain name: use letters, digits, '-', '_', '.', or '/'"
+            ));
+        }
+        let mut prefixes = Vec::new();
+        for path in &domain.paths {
+            let prefix = path.replace('\\', "/").trim_matches('/').to_owned();
+            if prefix.is_empty() || prefix.split('/').any(|segment| segment == "..") {
+                return invalid(format!(
+                    "[scheduler.named_domains.{name:?}] paths: {path:?} is not a project path prefix"
+                ));
+            }
+            if let Some(other) = claimed.insert(prefix.clone(), name.clone()) {
+                return invalid(format!(
+                    "[scheduler.named_domains] {other:?} and {name:?} both claim {prefix:?}"
+                ));
+            }
+            prefixes.push(prefix);
+        }
+        if prefixes.is_empty() {
+            return invalid(format!(
+                "[scheduler.named_domains.{name:?}] needs at least one path"
+            ));
+        }
+        domains.push((name, prefixes));
+    }
+    Ok(koteli_core::scheduler::NamedDomains { domains })
 }
 
 /// `[scheduler.spend]`: every domain's spend caps and the window, and
@@ -465,6 +519,8 @@ pub struct ResolvedDaemonConfig {
     pub domain_limits: koteli_core::scheduler::DomainLimits,
     /// What a domain may spend over a window (`[scheduler.spend]`, I-073 S2).
     pub spend_limits: koteli_core::domain_spend::SpendLimits,
+    /// Domains named by path prefix (`[scheduler.named_domains]`, I-073 S3).
+    pub named_domains: koteli_core::scheduler::NamedDomains,
     /// This daemon's rank (`[node] rank`, default 0, I-058 S2).
     pub node_rank: u32,
     /// The microVM checks run in, when `[validation] sandbox` asks for one
@@ -545,6 +601,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("router", &self.router)
             .field("domain_limits", &self.domain_limits)
             .field("spend_limits", &self.spend_limits)
+            .field("named_domains", &self.named_domains)
             .field("node_rank", &self.node_rank)
             .field("firecracker", &self.firecracker)
             .field("events", &self.events)
@@ -867,6 +924,7 @@ pub fn resolve_daemon_config(
             }
         }),
         spend_limits: spend_limits(file.scheduler.clone().unwrap_or_default().spend)?,
+        named_domains: named_domains(file.scheduler.clone().unwrap_or_default().named_domains)?,
         domain_limits: {
             let scheduler = file.scheduler.clone().unwrap_or_default();
             koteli_core::scheduler::DomainLimits {
@@ -1433,6 +1491,37 @@ mod tests {
         );
         assert!(resolve_with("[scheduler.spend]\nmax_usd = -1").is_err());
         assert!(resolve_with("[scheduler.spend]\ntokens = 1").is_err());
+    }
+
+    #[test]
+    fn named_domains_are_read_and_bad_ones_refused() {
+        let resolve_with = |section: &str| {
+            let file: DaemonFileConfig = toml::from_str(section).map_err(|_| ())?;
+            resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
+                .map_err(|_| ())
+        };
+        assert_eq!(resolve_with("").unwrap().named_domains, Default::default());
+        let named = resolve_with(
+            "[scheduler.named_domains.auth]\npaths = [\"src/auth/\", \"crates/login\"]\n",
+        )
+        .unwrap()
+        .named_domains;
+        assert_eq!(
+            named.domains,
+            [(
+                "auth".to_owned(),
+                vec!["src/auth".to_owned(), "crates/login".to_owned()]
+            )]
+        );
+        assert_eq!(named.of_target("src/auth/a.rs"), "auth");
+        for bad in [
+            "[scheduler.named_domains.auth]\npaths = []\n",
+            "[scheduler.named_domains.auth]\npaths = [\"../x\"]\n",
+            "[scheduler.named_domains.\"a b\"]\npaths = [\"src\"]\n",
+            "[scheduler.named_domains.a]\npaths = [\"src\"]\n[scheduler.named_domains.b]\npaths = [\"src/\"]\n",
+        ] {
+            assert!(resolve_with(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
