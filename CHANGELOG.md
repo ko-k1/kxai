@@ -32,6 +32,10 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Pause, resume, or redirect a running task from chat (I-074 S2)**: while a delegated task runs, a message that is
+  only `stop`, `wait`, `pause`, or `hold on` pauses its worker (kept across a restart), `go on` or `continue` resumes
+  it, and `instead, …` hands it a new instruction; Japanese forms work too. Nothing is cancelled, and the conversation
+  says what was done.
 - **Named domains (I-073 S3)**: `[scheduler.named_domains."<name>"] paths = [...]` groups any path prefixes into
   one domain (the longest prefix wins), and the concurrency limit, the spend limit, and the usage log use the name.
 - **Spend limits per domain (I-073 S2)**: `[scheduler.spend] max_tokens`, `max_usd`, and `window_hours`, for every
