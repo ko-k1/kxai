@@ -28,6 +28,11 @@ None.
 
 ### I-067 Rough edges
 
+#### T-294: I-067 S2 — `chat --resume` sends during a running turn
+- **Status**: ✅ done | **Priority**: high | **Area**: cli (chat resume)
+- **Desc**: `follow` routes a typed line to the prompt the turn waits on (`PromptLines` marks when the renderer reads one) or else sends it to the conversation and prints the outcome; `/exit` typed during a turn ends the chat when it ends.
+- **Acceptance passed** (2026-11-28): live with a scratch daemon and the stub holding a worker: `chat --resume <conversation>` followed the running turn, and a line typed meanwhile printed `Sent to task-01a2215e-ece5-… (its worker reads it before its next step)`; the worker's next request carried it. Unit test seen failing first: a line typed while a followed turn runs is sent while it runs (not after), and `/exit` waits for the turn.
+
 #### T-293: I-067 S1 — the journal lock held for a moment by a fork
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (event journal)
 - **Desc**: [plan](../.agents/plans/2026-11-28-i067-s1-journal-lock.md): `take_lock` retries every 50 ms for up to 2 s while the lock file names this process; another process's lock fails at once.
