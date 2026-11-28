@@ -28,6 +28,11 @@ None.
 
 ### I-071 Release readiness
 
+#### T-304: I-071 S2 — the drift fixed, the deferrals rewritten
+- **Status**: ✅ done | **Priority**: high | **Area**: docs, dev (gaps)
+- **Desc**: the four drift items S1 found, and the release scope's whole-row deferrals rewritten as missing-parts deferrals.
+- **Acceptance passed** (2026-11-28), each claim checked against the code: the Project memory row says chat turns read the named files' memory (`factory.rs` `files_context` → `memory_of`, called from `ChatService::turn_context`); the adaptive-orchestration Status names I-070's claims and falsifier (`koteli_core::claims`, `ReviewingPipeline::falsify`), and AO7's deferral keeps only a falsifier on its own model; the ledger design notes the built section name (`factory.rs` `"conversation ledger"`); interaction routing's Status names `decide` (`[router] mode`, `daemon/config.rs`); the conversational-agent page links task injection; the conversational-agent and configuration dates refreshed after checking their content against I-062 to I-069 (every config key added since is on the configuration page). The whole-row table is empty; its 14 rows moved to the missing-parts table, each naming its row's "Missing" parts with a reason that holds today. The 14 uncovered rows stay in scope.
+
 #### T-303: I-071 S1 — readiness checklist and audit
 - **Status**: ✅ done | **Priority**: high | **Area**: docs (release runbook), dev
 - **Desc**: the [readiness checklist](../docs/operations/release.md#readiness-checklist) (conditions and how to check each, no copied state); an audit of the docs pages I-060 to I-070 changed (a scan of every backticked code name against `crates/` and `apps/`, then each Status line read against what landed) and of the release scope.
