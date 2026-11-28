@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-069 Semantic compaction: the conversation's ledger
+
+#### T-297: I-069 S1 — design the conversation's ledger
+- **Status**: ✅ done | **Priority**: high | **Area**: docs (Context Compiler)
+- **Desc**: the [design](../docs/semantic/context-compiler.md#semantic-compaction-the-conversations-ledger-design-i-069): one line per top-level delegated task (newest 20: id, state, verification, description, changed definitions with world versions and "changed since"), `Open:` lines; the first section of every fresh turn's compiled context (`chat_ledger`), derived each turn, never stored; one sentence for the compactor.
+- **Acceptance passed** (2026-11-28): the user accepted every recommendation. Evidence recorded: prose-only compaction; task records keep session, state, and verification; `caused_by` links a task's version to its definitions.
+
 ### I-068 Recent events for reviewers
 
 #### T-296: I-068 S1 — the reviewer's recent events

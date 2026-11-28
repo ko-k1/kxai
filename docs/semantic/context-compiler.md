@@ -249,6 +249,53 @@ Decisions 1 (every turn, any router mode), 4 (a fixed 16 KiB), and 5 (no
 hand-over to delegated tasks, so S3 is recent events only), accepted
 2026-11-28.
 
+## Semantic compaction: the conversation's ledger (design, I-069)
+
+**Accepted by the user 2026-11-28 (I-069 S1), with every recommendation below (the content and bounds, every turn as the first section, the compactor's sentence). Not built yet.**
+
+### Evidence
+
+- A long conversation is compacted by a summary ([smart compaction](../architecture/smart-compaction.md)):
+  the compactor model is asked to keep goals, decisions, files, and state,
+  and a deterministic fallback groups them, both as prose; what a turn's
+  delegated tasks did survives only as well as that prose does.
+- The runtime already keeps that outcome as structure: every delegated task
+  records its conversation (`session`), state, and verification, and
+  restored records survive a restart; the Semantic World links the version a
+  task's commit made (`caused_by`, I-061 S4) to the definitions it changed,
+  and each definition's current version says whether it changed since.
+- A chat turn already gets a compiled context about the files its message
+  names (I-062), as guidance never stored in the conversation.
+
+### Decisions
+
+1. **What the ledger holds.** For the conversation's top-level delegated
+   tasks, newest first: one line each — id, state, verification, the
+   description's first 80 characters, and, for a merged one, the definitions
+   its commit changed with the world version (`fn src/lib.rs::add at v12`,
+   `, changed since at v15` when the block moved on) — at most 20 tasks;
+   then an `Open:` line per task that failed, is still running, or merged
+   below `VERIFIED`. Sub-tasks are folded into their parent.
+2. **Where.** The first section of the chat turn's compiled context (before
+   the named files' memory, facts, and events), source `chat_ledger`, for
+   every fresh turn of a conversation that delegated anything, whether or not
+   its message names a file; cut at whole lines by the same 16 KiB budget.
+3. **Derived, never stored.** Recomputed for each turn from the runtime's
+   tasks (by the conversation id) and the world; nothing new is persisted,
+   and compaction cannot remove it.
+4. **The compactor.** Its instructions gain one sentence: delegated tasks'
+   outcomes are kept outside the summary (the ledger), so the summary
+   should keep the user's goals, decisions with their reasons, and requests
+   still outstanding, and need not restate task results.
+5. **What stays prose.** Goals, rationale, the user's preferences, and
+   anything said rather than done.
+
+### Decided
+
+Decisions 1 (content and bounds), 2 (always, first section), and 4 (the
+compactor's sentence), accepted 2026-11-28. No config, persisted, or wire
+change.
+
 ## What exists today
 
 - Compiled worker hints (I-060 S2): `koteli_core::context::compile` fills
