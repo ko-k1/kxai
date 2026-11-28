@@ -634,3 +634,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-28 | task | proposed and approved I-070: claims and adversarial verification | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-28 | task | I-070 S1: claims and falsifier design accepted | used: plan-change, update-docs | helped: - | misled: - | changed: -
 - 2026-11-28 | task | I-070 S2: a claim per criterion in reports; seen live with a named tester test | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-11-28 | task | I-070 S3: falsifier refutes reviewed-only criteria; seen live; closed I-070 | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -

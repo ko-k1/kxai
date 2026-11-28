@@ -16,6 +16,10 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **A falsifier challenges what only a model found met (I-070 S3)**: after a review, one more request to the
+  review's model tries to refute each acceptance criterion no passing check proves, quoting a line of the
+  change; a grounded refutation fails the review softly so the attempt retries with the quote, and the claim
+  reads `refuted (falsifier quotes …)`. Its tokens count with the review's.
 - **A claim per acceptance criterion in each delegation report (I-070 S2)**: every criterion is listed as
   `proven` (only by a passing check that covers it: its `test:`/`file:`/`pub:` form, or a Tester's
   `criterion_<n>_…` test with `Tests` passing), `refuted` (with the quoted line), `reviewed` (a model's

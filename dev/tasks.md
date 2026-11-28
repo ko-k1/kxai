@@ -28,6 +28,11 @@ None.
 
 ### I-070 Claims and adversarial verification
 
+#### T-302: I-070 S3 — the falsifier
+- **Status**: ✅ done | **Priority**: high | **Area**: application (reviewer), core (claims)
+- **Desc**: [plan](../.agents/plans/2026-11-28-i070-s3-falsifier.md): `ReviewingPipeline::falsify` asks the review's model, under `FALSIFIER_PROMPT`, to refute each criterion only reviewed; grounded refutations turn the finding unmet (`falsifier: …`); tokens and usage summed into the review's; the benchmark's scripted model answers it.
+- **Acceptance passed** (2026-11-28): live with a scratch daemon and the stub on `src/auth/session.rs` with two criteria: the stub falsifier refuted criterion 2 once with a line of the change; the review failed (`criterion not met: the crate still builds — src/auth/session.rs: `pub const TTL: u64 = 1800; // edited by hand` (falsifier: scripted refutation)`), the attempt retried and merged `VERIFIED`; `evidence.jsonl` kept `2. refuted (falsifier quotes …)`; the Tester's falsifier request left out criterion 1, which its test proved. Unit tests seen failing under sabotage: grounding, the reviewed-only filter, token counting, asking at all, the claim's wording.
+
 #### T-301: I-070 S2 — a claim per criterion in the report
 - **Status**: ✅ done | **Priority**: high | **Area**: core (claims, verification), application (reviewer, report), agents (coordinator)
 - **Desc**: [plan](../.agents/plans/2026-11-28-i070-s2-claims.md): pure `koteli_core::claims` (derive, record, parse, merge); the reviewing pipeline records `Claims` for every task with criteria; `assess` ignores it; the report lists the merged claims; the Tester is told `criterion_<n>_…`.

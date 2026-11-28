@@ -17,6 +17,10 @@ use crate::validation::{ValidationResult, ValidationStatus};
 /// The name of the check that records a task's claims.
 pub const CLAIMS_CHECK: &str = "Claims";
 
+/// How a finding's reason starts when the falsifier, not the review, found
+/// the criterion unmet (I-070 S3).
+pub const FALSIFIER_REASON: &str = "falsifier: ";
+
 /// The check whose pass proves a criterion's named test.
 const TESTS_CHECK: &str = "Tests";
 
@@ -104,8 +108,12 @@ pub fn claims(
             }
             let finding = findings.iter().find(|finding| finding.criterion == *text);
             if let Some(finding) = finding.filter(|finding| finding.verdict == Verdict::Unmet) {
+                let who = match &finding.reason {
+                    Some(reason) if reason.starts_with(FALSIFIER_REASON) => "falsifier",
+                    _ => "review",
+                };
                 let evidence = match (&finding.file, &finding.quote) {
-                    (Some(file), Some(quote)) => format!("review quotes {file}: `{quote}`"),
+                    (Some(file), Some(quote)) => format!("{who} quotes {file}: `{quote}`"),
                     _ => "review found it unmet".into(),
                 };
                 return Claim::new(number, ClaimState::Refuted, Some(evidence), text);
@@ -355,6 +363,12 @@ mod tests {
         assert_eq!(
             refuted[0].line,
             "1. refuted (review quotes src/lib.rs: `Ok(())`): empty input is an error"
+        );
+        let mut falsified = finding("empty input is an error", Verdict::Unmet, Some("Ok(())"));
+        falsified.reason = Some(format!("{FALSIFIER_REASON}it accepts empty input"));
+        assert_eq!(
+            claims(&criteria[..1], &changes, &checks, &[falsified])[0].line,
+            "1. refuted (falsifier quotes src/lib.rs: `Ok(())`): empty input is an error"
         );
     }
 

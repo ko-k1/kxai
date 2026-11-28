@@ -46,6 +46,39 @@ pub const REVIEW_WAIT: Duration = Duration::from_secs(30);
 const MAX_ANSWER_TOKENS: u64 = 8192;
 const FILE_CHARS: usize = 8_000;
 
+/// The falsifier's instructions (I-070 S3): the reviewer's JSON, asked to
+/// break what the review accepted.
+const FALSIFIER_PROMPT: &str = "You try to refute a code review. You see the task, numbered \
+acceptance criteria a reviewer found met, and each changed file after and before the change. \
+For each criterion, look for one line of a changed file after the change that shows it is NOT \
+met. Reply with one JSON object and nothing else: {\"findings\": [{\"index\": <criterion \
+number>, \"verdict\": \"unmet\" | \"met\", \"file\": \"<changed file path>\", \"quote\": \
+\"<one line copied exactly from that file after the change>\", \"reason\": \"<one sentence>\"}]}. \
+Say unmet only with such a quote; when you find none, say met. Do not refute a criterion for \
+something the change does not need to do.";
+
+/// Two calls' usage as one: exact only when both were.
+fn summed(first: LlmUsage, second: LlmUsage) -> LlmUsage {
+    let add = |a: Option<u64>, b: Option<u64>| match (a, b) {
+        (Some(a), Some(b)) => Some(a.saturating_add(b)),
+        (one, None) | (None, one) => one,
+    };
+    LlmUsage {
+        status: if first.status == second.status {
+            first.status
+        } else {
+            koteli_shared::context::LlmUsageStatus::Estimated
+        },
+        input_tokens: add(first.input_tokens, second.input_tokens),
+        output_tokens: add(first.output_tokens, second.output_tokens),
+        cached_input_tokens: add(first.cached_input_tokens, second.cached_input_tokens),
+        cache_write_tokens: add(first.cache_write_tokens, second.cache_write_tokens),
+        reasoning_tokens: add(first.reasoning_tokens, second.reasoning_tokens),
+        total_tokens: add(first.total_tokens, second.total_tokens),
+        fallback_model: first.fallback_model.or(second.fallback_model),
+    }
+}
+
 const SYSTEM_PROMPT: &str = "You review a code change against its acceptance criteria. You \
 see the task, its numbered acceptance criteria, its constraints, and each changed file after \
 and before the change. Decide for each criterion whether the change meets it. Reply with one \
@@ -289,6 +322,7 @@ impl ReviewingPipeline {
         &self,
         workspace: &WorkspaceView,
         task: &Task,
+        checks: &[ValidationResult],
     ) -> (ValidationResult, Option<ValidationResult>, Vec<Finding>) {
         if checks_for(task).is_empty() {
             return (
@@ -314,7 +348,7 @@ impl ReviewingPipeline {
                 );
             }
         };
-        let (disputes, notes) =
+        let (disputes, mut notes) =
             dispute::ground(installed.disputes.take(task.id), workspace.changes());
         let started = std::time::Instant::now();
         let files: Vec<String> = workspace
@@ -323,20 +357,35 @@ impl ReviewingPipeline {
             .map(|change| change.path.clone())
             .collect();
         let hints = installed.models.hints(task, &files).await;
-        let (answer, tokens, usage) = self.ask(workspace, task, &model, &disputes, hints).await;
+        let (answer, mut tokens, mut usage) =
+            self.ask(workspace, task, &model, &disputes, hints).await;
+        let findings = match answer.and_then(|answer| {
+            review::parse(&answer, &checks_for(task))
+                .map_err(|error| review::skipped(format!("the reviewer's {error}")))
+        }) {
+            Ok(findings) => review::ground(findings, workspace.changes()),
+            Err(skipped) => {
+                installed.spend.add(task.id, tokens);
+                let run = CheckRun::new(started.elapsed(), false)
+                    .with_model_tokens(tokens)
+                    .with_model_call(ModelCall::reported(&model.model, &usage));
+                return (with_notes(skipped, &notes).with_run(run), None, Vec::new());
+            }
+        };
+        let (findings, falsified) = self
+            .falsify(workspace, task, &model, checks, findings)
+            .await;
+        if let Some((spent, spent_usage, note)) = falsified {
+            tokens = tokens.saturating_add(spent);
+            usage = summed(usage, spent_usage);
+            notes.extend(note);
+        }
         installed.spend.add(task.id, tokens);
         // WHY on the check: the runtime records the attempt's usage from the
         // checks it ran, so the last attempt's review is counted too.
         let run = CheckRun::new(started.elapsed(), false)
             .with_model_tokens(tokens)
             .with_model_call(ModelCall::reported(&model.model, &usage));
-        let findings = match answer.and_then(|answer| {
-            review::parse(&answer, &checks_for(task))
-                .map_err(|error| review::skipped(format!("the reviewer's {error}")))
-        }) {
-            Ok(findings) => review::ground(findings, workspace.changes()),
-            Err(skipped) => return (with_notes(skipped, &notes).with_run(run), None, Vec::new()),
-        };
         let (findings, contests) = dispute::contest(findings, &disputes);
         installed.disputes.record_unmet(
             task.id,
@@ -358,6 +407,87 @@ impl ReviewingPipeline {
             dispute::check(&contests, settler(task)),
             findings,
         )
+    }
+
+    /// `findings` with each `met` the falsifier refuted with a grounded
+    /// quote turned `unmet`, and, when it was asked, its tokens, usage, and a
+    /// note when it gave no usable answer (I-070 S3).
+    ///
+    /// WHY only unproven criteria: a passing check already decided a proven
+    /// one, and a model may not overrule it; asking nothing costs nothing.
+    async fn falsify(
+        &self,
+        workspace: &WorkspaceView,
+        task: &Task,
+        review_model: &ReviewModel,
+        checks: &[ValidationResult],
+        mut findings: Vec<Finding>,
+    ) -> (Vec<Finding>, Option<(u64, LlmUsage, Option<String>)>) {
+        let reviewed: Vec<String> = claims::claims(
+            &task.brief.acceptance_criteria,
+            workspace.changes(),
+            checks,
+            &findings,
+        )
+        .into_iter()
+        .filter(|claim| claim.state == claims::ClaimState::Reviewed)
+        .map(|claim| task.brief.acceptance_criteria[claim.number - 1].clone())
+        .collect();
+        if reviewed.is_empty() {
+            return (findings, None);
+        }
+        let mut question = format!(
+            "Task: {}\n\nCriteria a reviewer found met:\n",
+            task.description
+        );
+        for (index, criterion) in reviewed.iter().enumerate() {
+            question.push_str(&format!("{}. {criterion}\n", index + 1));
+        }
+        question.push_str(&self.changed_files(workspace).await);
+        let conversation = Conversation::new(
+            Some(FALSIFIER_PROMPT.into()),
+            vec![Message::untrusted_user(question, "change_falsify")],
+            MAX_ANSWER_TOKENS,
+        );
+        let model = review_model.backend.as_ref();
+        let response = match tokio::time::timeout(self.wait, model.think(conversation)).await {
+            Err(_) => {
+                let note = format!("the falsifier gave no answer within {:?}", self.wait);
+                return (findings, Some((0, LlmUsage::default(), Some(note))));
+            }
+            Ok(Err(error)) => {
+                let note = format!("the falsifier failed: {error}");
+                return (findings, Some((0, LlmUsage::default(), Some(note))));
+            }
+            Ok(Ok(response)) => response,
+        };
+        let spent = (response.token_usage, response.usage);
+        let refutations = match review::parse(&response.content, &reviewed) {
+            Ok(found) => review::ground(found, workspace.changes()),
+            Err(error) => {
+                let note = format!("the falsifier's {error}");
+                return (findings, Some((spent.0, spent.1, Some(note))));
+            }
+        };
+        for refutation in refutations
+            .into_iter()
+            .filter(|refutation| refutation.verdict == Verdict::Unmet)
+        {
+            if let Some(finding) = findings
+                .iter_mut()
+                .find(|finding| finding.criterion == refutation.criterion)
+            {
+                finding.verdict = Verdict::Unmet;
+                finding.reason = Some(format!(
+                    "{}{}",
+                    claims::FALSIFIER_REASON,
+                    refutation.reason.unwrap_or_default()
+                ));
+                finding.file = refutation.file;
+                finding.quote = refutation.quote;
+            }
+        }
+        (findings, Some((spent.0, spent.1, None)))
     }
 
     /// The reviewer's answer, or the skipped check when it gave none, and
@@ -450,6 +580,13 @@ impl ReviewingPipeline {
                 question.push_str(&format!("- {constraint}\n"));
             }
         }
+        question.push_str(&self.changed_files(workspace).await);
+        question
+    }
+
+    /// Each changed file after and before the change.
+    async fn changed_files(&self, workspace: &WorkspaceView) -> String {
+        let mut question = String::new();
         for change in workspace.changes() {
             let after = String::from_utf8_lossy(&change.new_content);
             let before = match self.repository.read_file(Path::new(&change.path)).await {
@@ -571,7 +708,8 @@ impl ReviewingPipeline {
         if !reviews(&task.brief) || !report.accepted() {
             return Vec::new();
         }
-        let (result, contested, findings) = self.review(workspace, task).await;
+        let checks = report.results.clone();
+        let (result, contested, findings) = self.review(workspace, task, &checks).await;
         info!(
             task = %task.id,
             status = ?result.status,
@@ -1140,6 +1278,172 @@ mod tests {
         let mut request = TaskRequest::new("expire sessions after an hour", [target], "implement");
         request.acceptance_criteria = criteria.iter().map(|c| (*c).into()).collect();
         build_task(request).unwrap()
+    }
+
+    /// Answers the review with `review` and the falsifier with `falsifier`,
+    /// each reporting 7 tokens.
+    struct ReviewThenFalsify {
+        review: &'static str,
+        falsifier: &'static str,
+        systems: Mutex<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl SamplingBackend for ReviewThenFalsify {
+        async fn think(
+            &self,
+            conversation: Conversation,
+        ) -> Result<koteli_core::model::Response, koteli_shared::error::LLMError> {
+            let system = conversation.system_prompt.clone().unwrap_or_default();
+            let answer = if system == FALSIFIER_PROMPT {
+                self.falsifier
+            } else {
+                self.review
+            };
+            self.systems.lock().unwrap().push(system);
+            Ok(koteli_core::model::Response {
+                content: answer.into(),
+                reasoning: String::new(),
+                reasoning_signature: None,
+                provider_state: None,
+                token_usage: 7,
+                usage: LlmUsage::default(),
+                tool_calls: Vec::new(),
+            })
+        }
+    }
+
+    struct Falsifying(Arc<ReviewThenFalsify>);
+
+    #[async_trait]
+    impl ReviewModels for Falsifying {
+        async fn model_for(&self, _task: &Task) -> Result<ReviewModel, String> {
+            Ok(ReviewModel {
+                backend: self.0.clone(),
+                label: "profile reviewer (scripted)".into(),
+                model: "scripted".into(),
+                context_window: None,
+            })
+        }
+    }
+
+    /// Its inner checks, with `Tests` passed.
+    struct TestsPass;
+
+    #[async_trait]
+    impl ValidationPipeline for TestsPass {
+        async fn validate(
+            &self,
+            _workspace: &WorkspaceView,
+            _task: &Task,
+            _waits: &WaitClock,
+        ) -> Result<ValidationReport, SystemError> {
+            Ok(ValidationReport {
+                results: vec![ValidationResult::passed("Tests", false)],
+                validated_hashes: Default::default(),
+            })
+        }
+    }
+
+    /// The report of reviewing `content` at the TTL task, the falsifier's
+    /// and the review's system prompts in order, and the review's spend.
+    async fn falsified(
+        review: &'static str,
+        falsifier: &'static str,
+        content: &str,
+    ) -> (ValidationReport, Vec<String>, u64) {
+        let backend = Arc::new(ReviewThenFalsify {
+            review,
+            falsifier,
+            systems: Mutex::new(Vec::new()),
+        });
+        let pipeline =
+            ReviewingPipeline::new(Arc::new(TestsPass), Arc::new(InMemoryRepository::new()));
+        let spend = ReviewSpend::default();
+        pipeline.install(
+            Arc::new(Falsifying(backend.clone())),
+            spend.clone(),
+            Arc::new(DisputeLedger::new(PLAN_LOG_CAPACITY)),
+        );
+        let task = task("src/auth/session.rs", &[TTL_CRITERION]);
+        let report = pipeline
+            .validate(
+                &workspace("src/auth/session.rs", content),
+                &task,
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+        let systems = backend.systems.lock().unwrap().clone();
+        (report, systems, spend.spent(task.id))
+    }
+
+    const ALL_MET: &str = "{\"findings\": [{\"index\": 1, \"verdict\": \"met\"}, \
+        {\"index\": 2, \"verdict\": \"met\"}, {\"index\": 3, \"verdict\": \"met\"}]}";
+    const REFUTES_TTL: &str = "{\"findings\": [{\"index\": 1, \"verdict\": \"unmet\", \
+        \"file\": \"src/auth/session.rs\", \"quote\": \"pub const TTL: u64 = 7200;\", \
+        \"reason\": \"two hours\"}]}";
+
+    #[tokio::test]
+    async fn a_grounded_refutation_by_the_falsifier_fails_the_review_softly() {
+        let (report, systems, spent) =
+            falsified(ALL_MET, REFUTES_TTL, "pub const TTL: u64 = 7200;\n").await;
+
+        assert_eq!(systems.len(), 2, "one review, then one falsifier request");
+        assert_eq!(systems[1], FALSIFIER_PROMPT);
+        let review = review_of(&report).unwrap();
+        assert_eq!(review.status, ValidationStatus::Failed, "{review:?}");
+        assert!(!report.accepted(), "the attempt retries");
+        assert!(
+            review
+                .message
+                .as_deref()
+                .is_some_and(|message| message.contains("`pub const TTL: u64 = 7200;`")),
+            "the retry gets the quote: {review:?}"
+        );
+        assert_eq!(
+            claims_of(&report).as_deref(),
+            Some(
+                "1. refuted (falsifier quotes src/auth/session.rs: `pub const TTL: u64 = 7200;`): \
+                 a session older than an hour is rejected"
+            )
+        );
+        assert_eq!(spent, 14, "the falsifier's tokens count with the review's");
+        assert_eq!(
+            review.run.as_ref().and_then(|run| run.model_tokens),
+            Some(14)
+        );
+    }
+
+    #[tokio::test]
+    async fn an_ungrounded_refutation_is_ignored_and_a_proven_criterion_is_not_asked_about() {
+        let (report, systems, _) =
+            falsified(ALL_MET, REFUTES_TTL, "pub const TTL: u64 = 3600;\n").await;
+        assert_eq!(systems.len(), 2);
+        assert_eq!(review_of(&report).unwrap().status, ValidationStatus::Passed);
+        assert_eq!(
+            claims_of(&report).as_deref(),
+            Some("1. reviewed: a session older than an hour is rejected"),
+            "a quote that is not in the change refutes nothing"
+        );
+
+        let proven = "pub const TTL: u64 = 7200;\n#[test]\nfn criterion_1_expires() {}\n";
+        let (report, systems, spent) = falsified(ALL_MET, REFUTES_TTL, proven).await;
+        assert_eq!(
+            systems.len(),
+            1,
+            "a proven criterion is not falsified: {systems:?}"
+        );
+        assert_eq!(spent, 7);
+        assert!(
+            claims_of(&report).is_some_and(|claims| claims
+                .starts_with("1. proven (test src/auth/session.rs::criterion_1_expires)")),
+            "{report:?}"
+        );
+
+        let unclear = "{\"findings\": [{\"index\": 1, \"verdict\": \"unclear\"}]}";
+        let (_, systems, _) = falsified(unclear, REFUTES_TTL, "pub const TTL: u64 = 7200;\n").await;
+        assert_eq!(systems.len(), 1, "nothing met, nothing to refute");
     }
 
     fn workspace(path: &str, content: &str) -> WorkspaceView {
