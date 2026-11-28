@@ -16,6 +16,11 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **A message about a running task joins it (I-063 S2)**: while a chat turn waits on a task it
+  delegated, a message naming that task's files (or any non-question, when it is the only one running)
+  goes to the task's worker as a steering ask instead of being refused; the send returns `joined_task`,
+  starts no turn, and the conversation keeps a notice quoting the message. `koteli-cli chat --resume`
+  prints `Sent to task-…`.
 - **The chat agent also sees recent events about the files a message names (I-062 S3)**: other tasks'
   writes and outcomes, refused writes, and conflicts join the compiled history a chat turn is given.
 - **The chat agent knows the history of what a message names (I-062 S2)**: a chat turn whose message

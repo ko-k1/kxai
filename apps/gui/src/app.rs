@@ -983,6 +983,7 @@ async fn run_agent_turn(
             session_id,
             next_cursor,
             status: koteli_protocol::ChatSessionStatus::Running,
+            joined_task: None,
         },
         // Nothing left to follow: the turn ended before it was asked for.
         Ok(None) => {

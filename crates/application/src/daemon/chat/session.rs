@@ -39,6 +39,10 @@ pub enum ChatSessionError {
     Detached,
     #[error("a turn is already running for this conversation; wait for it or interrupt it")]
     TurnInProgress,
+    /// A message that would join a running task found it with no worker
+    /// running (I-063 S2): validating, reviewed, or between attempts.
+    #[error("{0}")]
+    TaskNotWorking(String),
     #[error("{0}")]
     Provider(ChatFailure),
     /// The stored conversation refused the turn (ADR-0015).

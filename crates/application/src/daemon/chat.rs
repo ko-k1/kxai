@@ -4,6 +4,7 @@ mod agent;
 mod coding_task;
 mod conversation_api;
 mod conversations;
+mod injection;
 mod instructions;
 mod notices;
 mod prompt;
@@ -396,6 +397,90 @@ impl ChatService {
         ))
     }
 
+    /// Join `params`' message to a running task the running turn `current`
+    /// delegated (I-063 S2): a steering ask to its worker, a notice queued
+    /// for the conversation, and `current`'s session as the result with the
+    /// task it joined. `None` when the message joins no task.
+    async fn inject(
+        &self,
+        params: &ChatAgentStartParams,
+        current: &str,
+    ) -> Result<Option<ChatSessionStartResult>, ChatSessionError> {
+        let Some(pipeline) = &self.coding_tasks else {
+            return Ok(None);
+        };
+        if params.retry.is_some() {
+            return Ok(None);
+        }
+        let Some(message) = params
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.role == koteli_protocol::ChatRole::User)
+        else {
+            return Ok(None);
+        };
+        // WHY the conversation: a delegated task's `session` is its
+        // conversation's id, not the turn's session id.
+        let running = pipeline.running_tasks(&params.conversation_id).await;
+        if running.is_empty() {
+            return Ok(None);
+        }
+        let named = self.named_files(&message.content).await;
+        let Some(task) = injection::pick(
+            &running,
+            &named,
+            crate::router::is_question(&message.content),
+        ) else {
+            return Ok(None);
+        };
+        let Some(agent) = task.agent else {
+            return Err(ChatSessionError::TaskNotWorking(format!(
+                "{} is not working right now; try again when it is",
+                task.task_id
+            )));
+        };
+        pipeline
+            .ask_worker(task.task_id, agent, message.content.trim())
+            .await
+            .map_err(|error| {
+                ChatSessionError::TaskNotWorking(format!("{}: {error}; try again", task.task_id))
+            })?;
+        let notice =
+            conversations::task_notice(injection::notice_text(task.task_id, &message.content));
+        if let Err(error) = self
+            .conversations
+            .append_notice(&params.conversation_id, notice)
+        {
+            warn!(conversation = %params.conversation_id, %error, "the joined task's notice was not kept");
+        }
+        tracing::info!(conversation = %params.conversation_id, task = %task.task_id, "a message joined a running task");
+        Ok(Some(ChatSessionStartResult {
+            session_id: current.to_owned(),
+            next_cursor: 0,
+            status: ChatSessionStatus::Running,
+            joined_task: Some(task.task_id.to_string()),
+        }))
+    }
+
+    /// The project files `message` names, by path or definition.
+    async fn named_files(&self, message: &str) -> Vec<String> {
+        let Ok(resolver) = koteli_infrastructure::project_path::ProjectPathResolver::new(
+            &self.workspace.project_root,
+        ) else {
+            return Vec::new();
+        };
+        let definitions = match &self.router_world {
+            Some(world) => world.definition_files().await,
+            None => Default::default(),
+        };
+        crate::router::named_files(
+            message,
+            |path| resolver.resolve_file(path).is_ok_and(|file| file.is_file()),
+            |name| definitions.get(name).cloned().unwrap_or_default(),
+        )
+    }
+
     /// The route of `params`' last user message, unless routing is off.
     async fn route_turn(&self, params: &ChatAgentStartParams) -> Option<crate::router::Route> {
         if self.router == crate::router::RouterMode::Off || params.retry.is_some() {
@@ -655,6 +740,7 @@ impl ChatService {
             session_id,
             next_cursor: 0,
             status: ChatSessionStatus::Running,
+            joined_task: None,
         })
     }
 
@@ -878,7 +964,14 @@ impl ChatService {
             if let Some(current) = bindings.get(&params.conversation_id)
                 && self.agent_turn_running(current).await
             {
-                return Err(ChatSessionError::TurnInProgress);
+                let current = current.clone();
+                // WHY released first: joining a task binds no turn, and the
+                // runtime calls must not run under the binding lock.
+                drop(bindings);
+                return match self.inject(&params, &current).await? {
+                    Some(joined) => Ok(joined),
+                    None => Err(ChatSessionError::TurnInProgress),
+                };
             }
             // INVARIANT: recorded under the same lock, so the stored
             // conversation says `running` exactly while a turn is bound.
@@ -976,6 +1069,7 @@ impl ChatService {
             session_id,
             next_cursor: 0,
             status: ChatSessionStatus::Running,
+            joined_task: None,
         })
     }
 

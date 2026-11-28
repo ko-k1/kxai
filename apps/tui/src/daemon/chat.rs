@@ -1171,6 +1171,7 @@ mod tests {
                     session_id: "turn-session".into(),
                     next_cursor: 0,
                     status: ChatSessionStatus::Running,
+                    joined_task: None,
                 })
                 .unwrap(),
             ),
@@ -1557,6 +1558,7 @@ mod tests {
                         session_id: "turn-session".into(),
                         next_cursor: 0,
                         status: ChatSessionStatus::Running,
+                        joined_task: None,
                     })
                     .unwrap(),
                 ),

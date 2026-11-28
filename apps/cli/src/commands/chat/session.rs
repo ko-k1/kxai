@@ -415,6 +415,7 @@ mod tests {
                 session_id: "session".into(),
                 next_cursor: 0,
                 status: ChatSessionStatus::Running,
+                joined_task: None,
             })
         }
 

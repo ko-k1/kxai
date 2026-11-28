@@ -38,7 +38,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | A design decides when a turn is an injection, what it becomes, what is shown, and the ended-task case; the user decides. | T-286 | done |
-| S2 | A change request naming a running task's files reaches that task, and the conversation names it, seen live. | to create | pending |
+| S2 | A change request naming a running task's files reaches that task, and the conversation names it, seen live. | T-287 | done |
 | S3 | A question does not interrupt; an ended task routes as new; several running tasks pick as designed, seen live. | to create | pending |
 
 ## Last closed
