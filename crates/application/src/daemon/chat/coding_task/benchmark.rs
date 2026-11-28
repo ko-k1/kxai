@@ -172,6 +172,7 @@ struct Row {
     replans: usize,
     worker_calls: usize,
     reviews: usize,
+    falsifications: usize,
     gateway_calls: usize,
     questions: usize,
     quality: bool,
@@ -661,6 +662,8 @@ struct ScriptedModels {
     worker_attempts: AtomicUsize,
     worker_calls: AtomicUsize,
     reviews: AtomicUsize,
+    /// The falsifier's requests (I-070 S3), billed with the reviews.
+    falsifications: AtomicUsize,
     gateway_calls: AtomicUsize,
     /// What every answer billed at [`prices`], in millionths of a dollar.
     billed_micro_usd: AtomicU64,
@@ -968,6 +971,19 @@ impl ScriptedModels {
         if system.starts_with("You review a code change") {
             return Self::answer(self.review(conversation), Vec::new());
         }
+        if system.starts_with("You try to refute a code review") {
+            // WHY met: the planted defect is the review's to find; a
+            // falsifier that refuted every scenario would hide that.
+            self.falsifications.fetch_add(1, Ordering::SeqCst);
+            let question = &conversation.messages[0].content;
+            let met: Vec<serde_json::Value> = question
+                .lines()
+                .take_while(|line| !line.starts_with("==="))
+                .filter_map(|line| line.split_once(". ")?.0.parse::<usize>().ok())
+                .map(|index| json!({"index": index, "verdict": "met"}))
+                .collect();
+            return Self::answer(json!({ "findings": met }).to_string(), Vec::new());
+        }
         if system.starts_with("You decide which files") {
             self.gateway_calls.fetch_add(1, Ordering::SeqCst);
             let answer = json!({"groups": [], "uncertainty": "low",
@@ -1107,6 +1123,7 @@ async fn run(scenario: &Scenario) -> Row {
         worker_attempts: AtomicUsize::new(0),
         worker_calls: AtomicUsize::new(0),
         reviews: AtomicUsize::new(0),
+        falsifications: AtomicUsize::new(0),
         gateway_calls: AtomicUsize::new(0),
         billed_micro_usd: AtomicU64::new(0),
         worker_input_tokens: AtomicU64::new(0),
@@ -1138,6 +1155,7 @@ async fn run(scenario: &Scenario) -> Row {
         replans: run.replans,
         worker_calls: models.worker_calls.load(Ordering::SeqCst),
         reviews: models.reviews.load(Ordering::SeqCst),
+        falsifications: models.falsifications.load(Ordering::SeqCst),
         gateway_calls: models.gateway_calls.load(Ordering::SeqCst),
         questions: run.questions,
         quality: (scenario.quality)(&run.files),
@@ -1660,7 +1678,7 @@ async fn orchestration_benchmark() {
         );
         assert_eq!(
             row.review_tokens,
-            10 * row.reviews as u64,
+            10 * (row.reviews + row.falsifications) as u64,
             "{}: the report counts the reviewer's tokens",
             scenario.name
         );

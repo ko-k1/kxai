@@ -1114,6 +1114,18 @@ What a run works on:
   sub-tasks (a refutation outranks a proof, a proof a review) under
   `Claims per acceptance criterion`. A Tester step with criteria is told
   the naming and given the criteria numbered.
+- **The falsifier (I-070 S3)** — after a review's findings are grounded,
+  the delegator's prose criteria whose claim is only `reviewed` (found met,
+  no passing check proves them) go to the review's model once more, under
+  `FALSIFIER_PROMPT`: refute each with one quoted line of a changed file
+  after the change, else say met. The answer is parsed and grounded by the
+  review's rules; a grounded refutation turns that finding `unmet` (reason
+  `falsifier: …`), so the `Review` check fails softly, the retry gets the
+  quote, the implementer may dispute it, and the claim reads `refuted
+  (falsifier quotes …)`; an ungrounded one is ignored. No request when no
+  criterion is only reviewed. Its tokens and usage are added to the
+  review's; a timeout, failure, or unreadable answer leaves the review as
+  it was, with a note.
 - **Completion gate (AO6b)** — between an accepted validation and the
   commit, the workflow asks `koteli_core::completion_gate::CompletionGate`
   about a task whose checks assess below `VERIFIED` when its risk is high or
@@ -1562,7 +1574,7 @@ Build slices, each with its own acceptance:
 
 ## Claims and adversarial verification (design, I-070)
 
-**Accepted by the user 2026-11-28 (I-070 S1), with every recommendation below. Decisions 1–4 built by S2 ([What exists today](#what-exists-today)); the falsifier (decision 5) not yet.**
+**Accepted by the user 2026-11-28 (I-070 S1), with every recommendation below. Decisions 1–4 built by S2, the falsifier (decision 5) by S3 on the review's model ([What exists today](#what-exists-today)); the optional `falsifier` profile is deferred: a check records one model call, so a second model needs a persisted change.**
 
 ### Evidence
 
