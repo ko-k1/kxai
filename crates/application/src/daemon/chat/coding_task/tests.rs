@@ -3129,3 +3129,65 @@ fn an_elevated_or_high_risk_task_in_a_library_crate_gets_a_tester_file() {
     let markdown = task(&["docs/auth/secrets.md"]);
     assert_eq!(tester_target(root.path(), &markdown), None, "not Rust");
 }
+
+#[test]
+fn a_conversation_s_running_tasks_are_its_own_and_their_steps_with_their_workers() {
+    use koteli_shared::task::{ContextKind, ContextRef, Scope, TaskState};
+    let task = |session: Option<&str>, parent: Option<TaskId>, state: TaskState, path: &str| Task {
+        id: TaskId::new(),
+        description: "d".into(),
+        kind: "implement".into(),
+        state,
+        priority: 0,
+        dependencies: Vec::new(),
+        owner: None,
+        context_refs: vec![ContextRef {
+            kind: ContextKind::File,
+            id: path.into(),
+            scope: Scope::ReadWrite,
+        }],
+        budget: Default::default(),
+        created_at: chrono::Utc::now(),
+        deadline: None,
+        agent_profile: None,
+        tool_permissions: Default::default(),
+        retry_feedback: Vec::new(),
+        brief: Default::default(),
+        session: session.map(str::to_owned),
+        parent,
+        resumes: None,
+    };
+    let coordinated = task(Some("conv-1"), None, TaskState::Running, "src/lib.rs");
+    let step = task(None, Some(coordinated.id), TaskState::Running, "src/lib.rs");
+    let finished = task(Some("conv-1"), None, TaskState::Merged, "src/a.rs");
+    let elsewhere = task(Some("conv-2"), None, TaskState::Running, "src/b.rs");
+    let worker = koteli_shared::id::AgentId::new();
+    let tasks: HashMap<TaskId, Task> = [&coordinated, &step, &finished, &elsewhere]
+        .into_iter()
+        .map(|task| (task.id, task.clone()))
+        .collect();
+    let agents: HashMap<koteli_shared::id::AgentId, TaskId> =
+        [(worker, step.id)].into_iter().collect();
+
+    let running = super::running_of(&tasks, &agents, "conv-1");
+
+    let mut ids: Vec<TaskId> = running.iter().map(|task| task.task_id).collect();
+    ids.sort_by_key(|id| id.0);
+    let mut expected = vec![coordinated.id, step.id];
+    expected.sort_by_key(|id| id.0);
+    assert_eq!(
+        ids, expected,
+        "its own unfinished task and its step, not the finished one or another conversation's"
+    );
+    let step_entry = running.iter().find(|task| task.task_id == step.id).unwrap();
+    assert_eq!(step_entry.agent, Some(worker));
+    assert_eq!(step_entry.targets, ["src/lib.rs"]);
+    assert_eq!(
+        running
+            .iter()
+            .find(|task| task.task_id == coordinated.id)
+            .unwrap()
+            .agent,
+        None
+    );
+}

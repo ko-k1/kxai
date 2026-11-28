@@ -704,10 +704,10 @@ impl koteli_core::world::EntityConflicts for WorldService {
             .into_iter()
             .map(|id| match table.entities.get(id) {
                 Some(record) if Some(&record.hash) == current.get(id) => format!(
-                    "{id} changed at world v{} since this task read {path}",
+                    "{id} changed at world v{} since {path} was read",
                     record.version
                 ),
-                _ => format!("{id} changed outside koteli since this task read {path}"),
+                _ => format!("{id} changed outside koteli since {path} was read"),
             })
             .collect()
     }

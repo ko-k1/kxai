@@ -329,9 +329,7 @@ mod conflicts {
 
         assert_eq!(
             found,
-            [
-                "rust:src/lib.rs::second#function changed at world v1 since this task read src/lib.rs"
-            ]
+            ["rust:src/lib.rs::second#function changed at world v1 since src/lib.rs was read"]
         );
         let outside = conflicts(
             &world,
@@ -341,9 +339,7 @@ mod conflicts {
         .await;
         assert_eq!(
             outside,
-            [
-                "rust:src/lib.rs::second#function changed outside koteli since this task read src/lib.rs"
-            ]
+            ["rust:src/lib.rs::second#function changed outside koteli since src/lib.rs was read"]
         );
     }
 

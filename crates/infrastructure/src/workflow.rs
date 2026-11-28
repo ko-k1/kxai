@@ -2589,8 +2589,7 @@ mod tests {
         let (repo, validation, driver) = merge_fixture(THEIRS, None).await;
         let check = Arc::new(FixedConflicts(
             vec![
-                "rust:src/lib.rs::a#function changed at world v3 since this task read src/lib.rs"
-                    .into(),
+                "rust:src/lib.rs::a#function changed at world v3 since src/lib.rs was read".into(),
             ],
             Default::default(),
         ));
