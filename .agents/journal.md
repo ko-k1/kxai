@@ -648,3 +648,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-29 | task | proposed and approved I-073: domain spend limits and named domains | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-29 | task | I-073 S1: domain spend limits and named domains design accepted | used: plan-change, update-docs | helped: - | misled: - | changed: -
 - 2026-11-29 | task | I-073 S2: domain spend limits refuse delegations to a spent domain; seen live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-11-29 | task | I-073 S3: named domains by path prefix; seen live; closed I-073 | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -

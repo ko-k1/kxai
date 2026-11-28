@@ -622,7 +622,11 @@ impl Runtime {
             return;
         };
         let timing = self.task_timing.read().await.get(&task_id).cloned();
-        let record = crate::execution::UsageRecord::of(&task, timing.as_ref(), chrono::Utc::now());
+        let mut record =
+            crate::execution::UsageRecord::of(&task, timing.as_ref(), chrono::Utc::now());
+        // WHY the scheduler's names: spend counts toward the domain its
+        // limits know the task by (I-073 S3).
+        record.domain = self.scheduler.read().await.named_domains().domain_of(&task);
         writer
             .send(agent_lifecycle::SnapshotCommand::AppendUsage(Box::new(
                 record,
@@ -2768,6 +2772,37 @@ mod tests {
                 unreadable: 0,
             })
         }
+    }
+
+    #[tokio::test]
+    async fn a_usage_record_names_the_domain_the_scheduler_knows_its_task_by() {
+        let log = Arc::new(RecordingUsageLog::default());
+        let named = crate::scheduler::NamedDomains {
+            domains: vec![("auth".into(), vec!["src/auth".into()])],
+        };
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(2).with_named_domains(named))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(SpendingFactory { fail: None }),
+        )
+        .with_usage_log(log.clone());
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let mut merged = task();
+        merged.context_refs = vec![koteli_shared::task::ContextRef {
+            kind: koteli_shared::task::ContextKind::File,
+            id: "src/auth/session.rs".into(),
+            scope: koteli_shared::task::Scope::ReadWrite,
+        }];
+        let merged_id = merged.id;
+
+        api.submit_task(merged).await.unwrap();
+        wait_for_state(&api, merged_id, TaskState::Merged).await;
+        stop_runtime(&api, handle).await;
+
+        let records = log.0.lock().unwrap().clone();
+        assert_eq!(records[0].domain.as_deref(), Some("auth"));
     }
 
     #[tokio::test]

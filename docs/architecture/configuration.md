@@ -244,6 +244,12 @@ auto_compact_threshold = 80
 # [scheduler.spend.domains."crates/auth"]
 # max_usd = 2.5
 
+# Domains named by path prefix (I-073 S3): a task whose first target is
+# under one belongs to it, the longest prefix winning; the limits above
+# then take the name.
+# [scheduler.named_domains.auth]
+# paths = ["src/auth/", "crates/login/"]
+
 # [validation]
 # cache = true                # keep a warm build directory per project
 # cold_timeout_secs = 900     # limit per check for that directory's first build

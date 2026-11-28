@@ -28,6 +28,11 @@ None.
 
 ### I-073 Domain spend limits and named domains
 
+#### T-312: I-073 S3 — named domains
+- **Status**: ✅ done | **Priority**: high | **Area**: core (scheduler, runtime), application (config, bootstrap, coding task)
+- **Desc**: [plan](../.agents/plans/2026-11-29-i073-s3-named-domains.md): `NamedDomains` (whole-segment prefixes, the longest winning, else the area) held by the scheduler; the domain gate, the running tasks it counts, its wait log, the runtime's usage record, and the spend refusal use it; `[scheduler.named_domains."<name>"] paths` parsed with refusals. Deviation from the plan: the longest prefix wins instead of the first in the file, since the TOML map keeps no order and keeping it needed a dependency feature change.
+- **Acceptance passed** (2026-11-29): live with a scratch daemon, the stub, `[scheduler.named_domains.auth] paths = ["src/auth/"]`, and `[scheduler.spend.domains.auth] max_tokens = 20`: the first `src/auth/session.rs` task merged, the second was refused (`domain auth spent 75 of 20 tokens in the last 24 h; …`), and a `src/lib.rs` task merged; `usage.jsonl` named `auth` (the task and its implementer), `tests` (its Tester), and `root`. Unit tests seen failing under sabotage: whole segments, the longest prefix, the running tasks counted by name, the usage record's name, the duplicate-prefix refusal, the refusal by name.
+
 #### T-311: I-073 S2 — domain spend limits
 - **Status**: ✅ done | **Priority**: high | **Area**: core (usage log, domain_spend), application (config, bootstrap, coding task)
 - **Desc**: [plan](../.agents/plans/2026-11-29-i073-s2-spend-limits.md): `UsageRecord::domain`; pure `domain_spend::{spent, refusal}`; `[scheduler.spend]` parsing; `run_coding_task` refuses a spent domain before submission, reading the usage log and the runtime's unfinished tasks.

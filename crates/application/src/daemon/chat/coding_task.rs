@@ -325,7 +325,11 @@ pub(super) trait CodingTaskRuntime: Send + Sync {
 
     /// What the unfinished tasks of `domain` spent in their finished
     /// attempts (I-073 S2); none by default.
-    async fn running_spend(&self, _domain: &str) -> Vec<koteli_core::usage::AttemptUsage> {
+    async fn running_spend(
+        &self,
+        _domain: &str,
+        _named: &koteli_core::scheduler::NamedDomains,
+    ) -> Vec<koteli_core::usage::AttemptUsage> {
         Vec::new()
     }
 }
@@ -343,7 +347,11 @@ impl CodingTaskRuntime for RuntimeHandle {
         running_of(snapshot.tasks(), snapshot.running_agents(), session)
     }
 
-    async fn running_spend(&self, domain: &str) -> Vec<koteli_core::usage::AttemptUsage> {
+    async fn running_spend(
+        &self,
+        domain: &str,
+        named: &koteli_core::scheduler::NamedDomains,
+    ) -> Vec<koteli_core::usage::AttemptUsage> {
         let Ok(snapshot) = self.snapshot().await else {
             return Vec::new();
         };
@@ -351,7 +359,7 @@ impl CodingTaskRuntime for RuntimeHandle {
             .tasks()
             .values()
             .filter(|task| !task.state.is_terminal())
-            .filter(|task| koteli_core::scheduler::domain_of(task).as_deref() == Some(domain))
+            .filter(|task| named.domain_of(task).as_deref() == Some(domain))
             .filter_map(|task| snapshot.timing(task.id))
             .flat_map(|timing| {
                 timing
@@ -489,6 +497,8 @@ struct SpendGate {
     limits: koteli_core::domain_spend::SpendLimits,
     prices: koteli_core::usage::PriceTable,
     log: Arc<dyn koteli_core::execution::UsageLog>,
+    /// The names a domain is known by (I-073 S3).
+    named: koteli_core::scheduler::NamedDomains,
 }
 
 /// The task pipeline daemon chat turns delegate coding work to.
@@ -625,8 +635,10 @@ impl CodingTaskPipeline {
         limits: koteli_core::domain_spend::SpendLimits,
         prices: koteli_core::usage::PriceTable,
         log: Arc<dyn koteli_core::execution::UsageLog>,
+        named: koteli_core::scheduler::NamedDomains,
     ) -> Self {
         self.spend = limits.any().then_some(SpendGate {
+            named,
             limits,
             prices,
             log,
@@ -1432,7 +1444,7 @@ impl RunCodingTask {
         let Some(gate) = &self.pipeline.spend else {
             return Ok(());
         };
-        let Some(domain) = koteli_core::scheduler::domain_of(task) else {
+        let Some(domain) = gate.named.domain_of(task) else {
             return Ok(());
         };
         let records = match gate.log.read().await {
@@ -1442,7 +1454,11 @@ impl RunCodingTask {
                 return Ok(());
             }
         };
-        let running = self.pipeline.runtime.running_spend(&domain).await;
+        let running = self
+            .pipeline
+            .runtime
+            .running_spend(&domain, &gate.named)
+            .await;
         let spent = koteli_core::domain_spend::spent(
             &domain,
             &records,
