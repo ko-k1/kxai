@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-062 The chat agent gets the project's history
+
+#### T-283: I-062 S1 — design the chat agent's compiled context
+- **Status**: ✅ done | **Priority**: high | **Area**: docs (Context Compiler)
+- **Desc**: the [design](../docs/semantic/context-compiler.md#the-chat-agents-projection-design-i-062): files and definitions the last user message names (router scanner, every class and mode, at most 8 files); memory, world facts, recent events; one guidance message `chat_context`, never stored; a fixed 16 KiB; no hand-over to delegated tasks; nothing when nothing is named.
+- **Acceptance passed** (2026-11-28): the user accepted every recommendation. Evidence recorded: guidance is per turn and unstored; the router keeps names only for `new_task`; workers already compile their own.
+
 ### I-061 The Semantic World sees every change
 
 #### T-282: I-061 S4 — task records keep their commit id

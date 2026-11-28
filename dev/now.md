@@ -17,13 +17,13 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 - **ID**: I-062
 - **Status**: approved (by the user 2026-11-28, "Approve")
-- **Outcome**: the **chat agent** — the agent users talk to — knows the project's history about what a message is about: each turn whose message names files or definitions (as the router already finds them) gets a compiled context of their project memory, Semantic World facts (who changed each definition, its latest evidence, `STALE`/`UNKNOWN`), and recent events, under one budget from the chat profile's window, with the same header; and a task the turn delegates carries that context to its first worker. Each part narrow, seen live in a chat turn's request ([Context Compiler](../docs/semantic/context-compiler.md), [conversational agent](../docs/agents/conversational-agent.md)).
+- **Outcome**: the **chat agent** — the agent users talk to — knows the project's history about what a message is about: each turn whose message names files or definitions (as the router already finds them) gets a compiled context of their project memory, Semantic World facts (who changed each definition, its latest evidence, `STALE`/`UNKNOWN`), and recent events, under one budget from the chat profile's window, with the same header. (A delegated task's worker compiles its own, decided in S1.) Each part narrow, seen live in a chat turn's request ([Context Compiler](../docs/semantic/context-compiler.md), [conversational agent](../docs/agents/conversational-agent.md)).
 - **Why now**: I-060 and I-061 made the world's facts complete and compiled them for workers and reviewers, but the agent a user actually asks ("why does `add` fail?", "change `TTL`") still sees none of them; among the remaining Partial rows this has the most direct user value and also grows two (Context Compiler: other consumers; Log-driven context assembly: consumers beyond workers).
 - **Source gaps**: Semantic World (Context Compiler), MCP / Distributed Protocol (Log-driven context assembly); owning pages: [Context Compiler](../docs/semantic/context-compiler.md), [conversational agent](../docs/agents/conversational-agent.md).
 - **Scope**:
   - S1 (design, no code): which files a turn's context covers (the router's named definitions and named paths), where the compiled message goes in the turn (and that it is not kept in the conversation's history), the budget, and what a delegated task inherits; config keys if any.
   - S2: a chat turn naming a file or definition gets the compiled context (memory, world facts) with its header, seen live in the stub's request.
-  - S3: recent events in it, and a delegated task's first worker told what the turn was told, seen live.
+  - S3: recent events in it, seen live (S1 decided a delegated task compiles its own).
 - **Non-goals**: retrieval by embeddings, compiling the whole conversation, summarizing history.
 - **Decisions to make**: S1's choices; config keys (ask first).
 - **First Vertical Slice**: S1's design, then S2.
@@ -37,9 +37,9 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A design decides what a chat turn's compiled context covers, where it goes, its budget, and what a delegated task inherits; the user decides. | to create | pending |
+| S1 | A design decides what a chat turn's compiled context covers, where it goes, its budget, and what a delegated task inherits; the user decides. | T-283 | done |
 | S2 | A chat turn naming a definition gets its memory and Semantic World facts with a compiled header, seen live. | to create | pending |
-| S3 | Recent events join it, and a task the turn delegates starts with what the turn was told, seen live. | to create | pending |
+| S3 | Recent events about the named files join a chat turn's compiled context, seen live. | to create | pending |
 
 ## Last closed
 
