@@ -4,7 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use koteli_core::execution::{CheckpointStore, CheckpointStoreError, WorkerCheckpoint};
+use koteli_core::execution::{
+    CheckpointStore, CheckpointStoreError, ControlRequest, WorkerCheckpoint,
+};
 use koteli_shared::id::{SnapshotId, TaskId};
 
 use crate::execution_store::{project_runtime_dir, sync_dir};
@@ -119,6 +121,7 @@ impl CheckpointStore for FileCheckpointStore {
     }
 
     async fn remove(&self, task_id: TaskId) -> Result<(), CheckpointStoreError> {
+        self.set_control(task_id, None).await?;
         let asks = self.asks_path(task_id);
         match tokio::fs::remove_file(&asks).await {
             Ok(()) => {}
@@ -162,6 +165,76 @@ impl CheckpointStore for FileCheckpointStore {
             .map_err(|error| io("syncing kept asks", &path, error))
     }
 
+    async fn set_control(
+        &self,
+        task_id: TaskId,
+        control: Option<ControlRequest>,
+    ) -> Result<(), CheckpointStoreError> {
+        let path = self.control_path(task_id);
+        let Some(control) = control else {
+            return match tokio::fs::remove_file(&path).await {
+                Ok(()) => sync_dir(&self.root)
+                    .await
+                    .map_err(|error| io("syncing the store directory", &self.root, error)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(io("removing a kept control request", &path, error)),
+            };
+        };
+        let bytes = serde_json::to_vec(&KeptControl {
+            format: CONTROL_FORMAT,
+            control,
+        })
+        .map_err(|error| {
+            io(
+                "encoding a control request",
+                &path,
+                std::io::Error::other(error),
+            )
+        })?;
+        tokio::fs::create_dir_all(&self.root)
+            .await
+            .map_err(|error| io("creating the store directory", &self.root, error))?;
+        // INVARIANT: kept before the request reaches the worker, and the
+        // final name only ever points at a complete, synced file.
+        let temporary = self.root.join(format!(".{}.tmp", SnapshotId::new()));
+        if let Err(error) = crate::repository::write_durable(&temporary, &bytes).await {
+            remove_temporary(&temporary).await;
+            return Err(io("writing a control request", &temporary, error));
+        }
+        if let Err(error) = tokio::fs::rename(&temporary, &path).await {
+            remove_temporary(&temporary).await;
+            return Err(io("installing a control request", &path, error));
+        }
+        sync_dir(&self.root)
+            .await
+            .map_err(|error| io("syncing the store directory", &self.root, error))
+    }
+
+    async fn control(
+        &self,
+        task_id: TaskId,
+    ) -> Result<Option<ControlRequest>, CheckpointStoreError> {
+        let path = self.control_path(task_id);
+        let bytes = match tokio::fs::read(&path).await {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(io("reading a kept control request", &path, error)),
+        };
+        // WHY ignored, not failed: the worker then runs alone, as before this
+        // file existed; a newer build's request is not this build's to read.
+        match serde_json::from_slice::<KeptControl>(&bytes) {
+            Ok(kept) if kept.format == CONTROL_FORMAT => Ok(Some(kept.control)),
+            Ok(kept) => {
+                tracing::warn!(path = %path.display(), format = kept.format, "a kept control request has another format and is ignored");
+                Ok(None)
+            }
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "a kept control request is unreadable and is ignored");
+                Ok(None)
+            }
+        }
+    }
+
     async fn asks(&self, task_id: TaskId) -> Result<Vec<String>, CheckpointStoreError> {
         let path = self.asks_path(task_id);
         let text = match tokio::fs::read_to_string(&path).await {
@@ -188,6 +261,19 @@ impl FileCheckpointStore {
     fn asks_path(&self, task_id: TaskId) -> PathBuf {
         self.root.join(format!("{task_id}.asks.jsonl"))
     }
+
+    fn control_path(&self, task_id: TaskId) -> PathBuf {
+        self.root.join(format!("{task_id}.control.json"))
+    }
+}
+
+/// The format of `<task>.control.json` this build writes and reads.
+pub const CONTROL_FORMAT: u32 = 1;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct KeptControl {
+    format: u32,
+    control: ControlRequest,
 }
 
 fn file_name(task_id: TaskId) -> String {
@@ -246,6 +332,77 @@ mod tests {
             handed_off: Vec::new(),
             disputes: None,
         }
+    }
+
+    #[tokio::test]
+    async fn a_control_request_is_kept_replaced_cleared_and_goes_with_the_checkpoint() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let store = FileCheckpointStore::new(directory.path().join("checkpoints"));
+        let task_id = TaskId::new();
+        assert_eq!(store.control(task_id).await.unwrap(), None);
+
+        store
+            .set_control(task_id, Some(ControlRequest::Interrupt))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.control(task_id).await.unwrap(),
+            Some(ControlRequest::Interrupt)
+        );
+        assert_eq!(
+            std::fs::read_to_string(store.control_path(task_id)).unwrap(),
+            r#"{"format":1,"control":"interrupt"}"#
+        );
+        store
+            .set_control(task_id, Some(ControlRequest::TakeControl))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.control(task_id).await.unwrap(),
+            Some(ControlRequest::TakeControl)
+        );
+        store.save(&checkpoint(task_id)).await.unwrap();
+        assert_eq!(
+            store.task_ids().await.unwrap(),
+            [task_id],
+            "not listed as a checkpoint"
+        );
+
+        store.set_control(task_id, None).await.unwrap();
+        assert_eq!(
+            store.control(task_id).await.unwrap(),
+            None,
+            "release forgets it"
+        );
+        store.set_control(task_id, None).await.unwrap();
+
+        store
+            .set_control(task_id, Some(ControlRequest::Interrupt))
+            .await
+            .unwrap();
+        store.remove(task_id).await.unwrap();
+        assert!(
+            !store.control_path(task_id).exists(),
+            "it goes when the task settles"
+        );
+
+        std::fs::create_dir_all(&store.root).unwrap();
+        std::fs::write(
+            store.control_path(task_id),
+            r#"{"format":2,"control":"interrupt"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            store.control(task_id).await.unwrap(),
+            None,
+            "another format is ignored"
+        );
+        std::fs::write(store.control_path(task_id), "{torn").unwrap();
+        assert_eq!(
+            store.control(task_id).await.unwrap(),
+            None,
+            "an unreadable one too"
+        );
     }
 
     #[tokio::test]

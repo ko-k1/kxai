@@ -12,7 +12,7 @@ mod usage_log;
 
 pub use checkpoint::{
     CHECKPOINT_VERSION, CheckpointDecodeError, CheckpointFile, CheckpointStore,
-    CheckpointStoreError, WorkerCheckpoint,
+    CheckpointStoreError, ControlRequest, WorkerCheckpoint,
 };
 pub use lifecycle::{Lifecycle, LifecycleError, LifecycleState, TransitionCause, check_transition};
 pub use snapshot::{

@@ -28,6 +28,11 @@ None.
 
 ### I-072 Tools without waiting, and steering across a restart
 
+#### T-308: I-072 S3 — steering kept across a restart
+- **Status**: ✅ done | **Priority**: high | **Area**: core (checkpoint store), infrastructure, application (steer, resumes, factory), agents (worker)
+- **Desc**: [plan](../.agents/plans/2026-11-28-i072-s3-kept-steering.md): `ControlRequest` and `CheckpointStore::{set_control, control}`; `<task>.control.json` (`format: 1`, atomic, removed with the checkpoint); the steer handler keeps `interrupt`/`take_control` and clears on `release`; a retry carries it; the resumed worker starts `Interrupting` or `Controlled`; `unanswered_after_restart` notes a lost question.
+- **Acceptance passed** (2026-11-28): live with a scratch daemon and the stub: a held worker was interrupted (`control.json` = `{"format":1,"control":"interrupt"}`), the daemon was stopped and restarted, and `task retry` resumed it as a new task whose worker started under the carried request (`a resumed worker starts under the kept control request … control=Interrupt`); `agent inspect` showed `Control paused`, `Model calls 0`, and the stub got no request; after `release` the file was gone and the task merged `VERIFIED`, its checkpoints removed. Deviation from the plan: the file is not 0600 (it holds only the request word, like the checkpoint's own mode). Found: the restart did not resume the task at start by itself (no reason logged; pre-existing, recorded in `dev/now.md`). Unit tests seen failing under sabotage: removal with the checkpoint, the format check, the steer mapping, the carry to the retry, starting under the request, the lost-question note.
+
 #### T-307: I-072 S2 — `ask_human` without waiting
 - **Status**: ✅ done | **Priority**: high | **Area**: agents (ask_human, worker), application (factory)
 - **Desc**: [plan](../.agents/plans/2026-11-28-i072-s2-ask-background.md): `"wait": false` on `ask_human`, `BackgroundAnswers` owned by the attempt, joined by the worker's next turn or waited for by its answer on the wait clock; the factory hands it to the worker like background checks.

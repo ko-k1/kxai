@@ -32,6 +32,10 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **A paused worker stays paused across a restart (I-072 S3)**: `agent steer <id> interrupt` or `take-control`
+  is kept with the task's checkpoint, so a worker resumed after the daemon restarts (or `task retry`) starts
+  paused or under the human's control until `release`; a question it asked without waiting and lost to the
+  restart is noted to it.
 - **A worker can ask its human without waiting (I-072 S2)**: `ask_human {"wait": false}` returns at once, the
   worker keeps working, and the human's answer joins its next turn; a worker that finishes first waits for
   the answer off the deadline and gets one more turn with it.

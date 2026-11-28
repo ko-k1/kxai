@@ -72,6 +72,7 @@ pub struct CodeWorkerInput {
     checkpoints: Option<Checkpointing>,
     resume: Option<WorkerCheckpoint>,
     resumed_asks: Vec<String>,
+    resumed_control: Option<koteli_core::execution::ControlRequest>,
     /// Whether `resume` continues an attempt whose reads went stale, not an
     /// interrupted one.
     after_stale_reads: bool,
@@ -117,6 +118,7 @@ impl CodeWorkerInput {
             checkpoints: None,
             resume: None,
             resumed_asks: Vec::new(),
+            resumed_control: None,
             after_stale_reads: false,
             pinned_reads: None,
             staged_writes: None,
@@ -189,6 +191,15 @@ impl CodeWorkerInput {
     /// Asks a human sent the interrupted attempt that its checkpoint does
     /// not hold (I-059 S4b): the resumed worker gets them before its next
     /// turn, as the human messages they were. Only with a resume.
+    /// The control request a resumed worker starts under (I-072 S3).
+    pub fn with_resumed_control(
+        mut self,
+        control: Option<koteli_core::execution::ControlRequest>,
+    ) -> Self {
+        self.resumed_control = control;
+        self
+    }
+
     pub fn with_resumed_asks(mut self, asks: Vec<String>) -> Self {
         self.resumed_asks = asks;
         self
@@ -354,6 +365,10 @@ pub(super) struct Resumed {
     pub(super) tokens_spent: u64,
     /// Asks the checkpoint does not hold yet.
     pub(super) asks: Vec<String>,
+    /// The control request a human left on the task (I-072 S3).
+    pub(super) control: Option<koteli_core::execution::ControlRequest>,
+    /// The note for a question asked without waiting that got no answer.
+    pub(super) unanswered: Option<String>,
 }
 
 impl WorkerContext {
@@ -374,6 +389,9 @@ impl WorkerContext {
 
         let (messages, guidance, resumed) = match input.resume {
             Some(checkpoint) => {
+                // WHY before the conversation moves on: the ask ended with
+                // the attempt that asked it, so nothing will answer it.
+                let unanswered = crate::ask_human::unanswered_after_restart(&checkpoint.messages);
                 let mut messages = checkpoint.messages;
                 if input.after_stale_reads {
                     messages.extend(retry_feedback(&input.task).last());
@@ -390,6 +408,8 @@ impl WorkerContext {
                     turns: checkpoint.turns,
                     tokens_spent: checkpoint.tokens_spent,
                     asks: input.resumed_asks,
+                    control: input.resumed_control,
+                    unanswered,
                 };
                 // WHY not budgeted again: the restored conversation already
                 // holds the files, and the guidance is capped far below the

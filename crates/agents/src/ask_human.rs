@@ -109,6 +109,43 @@ fn joined(result: Result<String, tokio::task::JoinError>) -> String {
     })
 }
 
+/// What a worker resumed from `messages` is told when it asked without
+/// waiting and its conversation holds no answer (I-072 S3): the question
+/// was withdrawn with the attempt a restart ended. `None` otherwise.
+pub fn unanswered_after_restart(messages: &[koteli_core::model::Message]) -> Option<String> {
+    use koteli_core::model::MessageRole;
+    let (at, question) = messages
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(at, message)| {
+            if message.role != MessageRole::Assistant {
+                return None;
+            }
+            message.tool_calls.iter().find_map(|call| {
+                let asked = call.name == ASK_HUMAN_TOOL
+                    && call.args.get("wait").and_then(Value::as_bool) == Some(false);
+                asked.then(|| {
+                    let question = call.args.get("question").and_then(Value::as_str);
+                    (at, question.unwrap_or_default().to_owned())
+                })
+            })
+        })?;
+    let answered = messages[at..]
+        .iter()
+        .any(|message| message.content.contains(ANSWER_PREFIX));
+    (!answered).then(|| {
+        format!(
+            "Your question asked without waiting (\"{}\") got no answer before koteli \
+             restarted. {DECIDE}",
+            truncate_chars(&question, 200)
+        )
+    })
+}
+
+/// How an answer to a question asked without waiting starts.
+const ANSWER_PREFIX: &str = "Answer to the question you asked without waiting";
+
 /// Asks the delegating human one question and returns the reply.
 pub struct AskHuman {
     task: Task,
@@ -245,7 +282,7 @@ impl Tool for AskHuman {
                 let waited = started.elapsed();
                 info!(task = %task.id, reply = reply.kind(), waited_ms = waited.as_millis() as u64, "the delegating human's reply to a question asked without waiting");
                 let text = format!(
-                    "Answer to the question you asked without waiting (\"{}\"): {}",
+                    "{ANSWER_PREFIX} (\"{}\"): {}",
                     truncate_chars(&question, 200),
                     result_text(&reply)
                 );
@@ -348,6 +385,51 @@ mod tests {
 
     fn ask(question: &str) -> Value {
         json!({ "question": question })
+    }
+
+    #[test]
+    fn a_resumed_worker_is_told_only_of_a_question_asked_without_waiting_and_unanswered() {
+        use koteli_core::model::{Message, MessageRole, ToolCall};
+        let asked = |wait: bool| {
+            let mut message = Message::assistant(String::new());
+            message.tool_calls = vec![ToolCall {
+                id: "c1".into(),
+                name: ASK_HUMAN_TOOL.into(),
+                args: json!({ "question": "minutes or hours?", "wait": wait }),
+            }];
+            message
+        };
+        let result = Message {
+            role: MessageRole::Tool,
+            tool_call_id: Some("c1".into()),
+            ..Message::user(ASKED_WITHOUT_WAITING.to_string())
+        };
+        let unanswered = [
+            Message::user("task".to_string()),
+            asked(false),
+            result.clone(),
+        ];
+        assert_eq!(
+            unanswered_after_restart(&unanswered).as_deref(),
+            Some(
+                "Your question asked without waiting (\"minutes or hours?\") got no answer before \
+                 koteli restarted. Decide yourself, and say what you assumed in your summary."
+            )
+        );
+        let mut answered = unanswered.to_vec();
+        answered.push(Message::user(format!(
+            "{ANSWER_PREFIX} (\"minutes or hours?\"): hours"
+        )));
+        assert_eq!(
+            unanswered_after_restart(&answered),
+            None,
+            "answered before the restart"
+        );
+        assert_eq!(
+            unanswered_after_restart(&[asked(true), result]),
+            None,
+            "a waited question was answered in its own call"
+        );
     }
 
     #[tokio::test]

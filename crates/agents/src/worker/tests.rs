@@ -2161,6 +2161,79 @@ async fn a_resumed_worker_gets_the_asks_its_checkpoint_did_not_hold_before_its_n
 }
 
 #[tokio::test]
+async fn a_worker_resumed_under_a_kept_interrupt_pauses_before_any_model_call_and_hears_of_its_lost_question()
+ {
+    use koteli_core::execution::{CHECKPOINT_VERSION, ControlRequest, WorkerCheckpoint};
+    use koteli_core::tool::ChatMessage;
+
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    let mut asked = ChatMessage::assistant(String::new());
+    asked.tool_calls = vec![koteli_core::model::ToolCall {
+        id: "c1".into(),
+        name: "ask_human".into(),
+        args: json!({"question": "minutes or hours?", "wait": false}),
+    }];
+    let checkpoint = WorkerCheckpoint {
+        checkpoint_version: CHECKPOINT_VERSION,
+        asks_taken: 0,
+        task_id: TaskId::new(),
+        saved_at: Utc::now(),
+        turns: 1,
+        tokens_spent: 5,
+        messages: vec![ChatMessage::user("the earlier prompt"), asked],
+        files: Vec::new(),
+        handed_off: Vec::new(),
+        disputes: None,
+    };
+    let backend = Arc::new(ScriptedBackend::new(vec![response("done", 2, vec![])]));
+    let agent_id = AgentId::new();
+    let bus = EventBus::new();
+    let agent = CodeBehaviorFactory::default()
+        .create(
+            worker_input(task("src/lib.rs"), agent_id, backend.clone(), repo)
+                .with_resume(checkpoint)
+                .with_resumed_control(Some(ControlRequest::Interrupt)),
+        )
+        .await
+        .unwrap();
+    let mut mailbox = Mailbox::new(agent_id);
+    let sender = mailbox.sender();
+    let watched = backend.clone();
+    let released = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let calls_while_paused = watched.conversations.lock().unwrap().len();
+        sender.send(steer(AgentSteer::Release)).await.unwrap();
+        calls_while_paused
+    });
+
+    agent.execute(&mut mailbox, &bus).await.unwrap();
+
+    assert_eq!(released.await.unwrap(), 0, "no model call while paused");
+    let modes: Vec<AgentControlMode> = bus
+        .replay(EventCursor::START)
+        .await
+        .unwrap()
+        .records
+        .into_iter()
+        .filter_map(|record| match record.event {
+            Event::AgentNodeControl { mode, .. } => Some(mode),
+            _ => None,
+        })
+        .collect();
+    assert!(modes.contains(&AgentControlMode::Paused), "{modes:?}");
+    let sent = backend.conversations.lock().unwrap()[0].messages.clone();
+    assert!(
+        sent.iter().any(|message| message
+            .content
+            .contains("Your question asked without waiting (\"minutes or hours?\") got no answer before koteli restarted")),
+        "{sent:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_resumed_worker_continues_the_conversation_and_keeps_the_restored_edit() {
     use koteli_core::execution::{CHECKPOINT_VERSION, CheckpointFile, WorkerCheckpoint};
     use koteli_core::repository::content_hash;
