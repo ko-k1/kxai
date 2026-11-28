@@ -15,33 +15,16 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-067
-- **Status**: approved (by the user 2026-11-28, "Approve")
-- **Outcome**: the **rough edges** found while building I-059 to I-066 are fixed, each seen working: the gate's restart-test flake (a journal lock still held for a moment after an in-process daemon closed it), `koteli-cli chat --resume` able to send a message into a running turn's task (I-063's injection), the chat-write refusal worded for a chat turn rather than "this task", and a unit test for the runtime's lookup of a conversation's running tasks.
-- **Why now**: chosen by the user 2026-11-28; the flake makes the gate unreliable (an integrity override), and the others are defects in features just built.
-- **Source gaps**: none new; defects in Durable Execution Runtime (the journal), Interaction routing (injection), Cognitive transactions (the chat-write check); owning pages: [event system](../docs/core/event-system.md), [interaction routing](../docs/semantic/interaction-routing.md), [Semantic World](../docs/semantic/semantic-world.md).
-- **Scope**:
-  - S1: the journal lock: a lock whose recorded holder is this process (a fork of it inherited the descriptor between fork and exec) is retried for up to 2 s before `Locked`; another process's lock fails at once as now. Test by a duplicated descriptor released after a moment.
-  - S2: `chat --resume` reads input while it follows a running turn and sends it (injection or refusal shown), seen live.
-  - S3: the chat-write refusal's wording, and the running-task lookup's unit test.
-- **Non-goals**: replacing the lock mechanism, new features.
-- **Decisions to make**: none beyond each slice's plan.
-- **First Vertical Slice**: S1.
-- **Dependencies**: I-059, I-061, I-063.
-- **Verification**: a failing-first test for each, live checks for S2, the gate on every slice.
-- **Feedback checkpoint**: after S1.
-- **Exit criteria**: S1 to S3 done.
-- **Deferred**: none yet.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | A journal reopened in-process while a fork still holds the old lock's descriptor opens once it is released; another process's lock still fails at once. | T-293 | done |
-| S2 | `chat --resume` sends a line typed during a running turn and shows the injection or the refusal, seen live. | T-294 | done |
-| S3 | A refused chat write names a chat turn; the running-task lookup has a unit test. | to create | pending |
+None
 
 ## Last closed
+
+I-067 (rough edges) closed 2026-11-28 on its exit criteria: the journal
+lock a fork briefly holds is retried in-process, which explained the
+gate's restart-test flake (S1, T-293); `chat --resume` sends what is typed
+while a turn runs, so it injects into the turn's task (S2, T-294); the
+conflict wording is neutral, and the running-task lookup has a unit test
+(S3, T-295).
 
 I-066 (routing without a model call) closed 2026-11-28 on its exit
 criteria: under `decide` a `new_task` turn delegates through a routed

@@ -28,6 +28,11 @@ None.
 
 ### I-067 Rough edges
 
+#### T-295: I-067 S3 — conflict wording and the running-task lookup test
+- **Status**: ✅ done | **Priority**: medium | **Area**: application (world conflicts, coding-task pipeline), infrastructure (workflow test)
+- **Desc**: the world's conflict text reads `… since <path> was read` instead of `… since this task read <path>`; the runtime's lookup of a conversation's running tasks is the pure `running_of`, unit-tested.
+- **Acceptance passed** (2026-11-28): the three tests pinning the conflict text assert the new wording; the new `running_of` test (a conversation's coordinated task and its step with its worker, not a finished task or another conversation's) failed with the descendant walk or the finished-task filter broken.
+
 #### T-294: I-067 S2 — `chat --resume` sends during a running turn
 - **Status**: ✅ done | **Priority**: high | **Area**: cli (chat resume)
 - **Desc**: `follow` routes a typed line to the prompt the turn waits on (`PromptLines` marks when the renderer reads one) or else sends it to the conversation and prints the outcome; `/exit` typed during a turn ends the chat when it ends.

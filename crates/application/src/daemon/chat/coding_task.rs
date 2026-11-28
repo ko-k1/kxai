@@ -254,6 +254,50 @@ pub(super) struct ChildReading {
     pub(super) checks: Vec<ValidationResult>,
 }
 
+/// The unfinished tasks among `tasks` that conversation `session`
+/// delegated, and their descendants, each with its worker in `agents` when
+/// one runs (I-063 S2).
+pub(super) fn running_of(
+    tasks: &std::collections::HashMap<TaskId, Task>,
+    agents: &std::collections::HashMap<AgentId, TaskId>,
+    session: &str,
+) -> Vec<super::injection::RunningTask> {
+    let mut ours: HashSet<TaskId> = tasks
+        .values()
+        .filter(|task| task.session.as_deref() == Some(session))
+        .map(|task| task.id)
+        .collect();
+    // WHY descendants: a coordinator's workers run on its child tasks.
+    loop {
+        let before = ours.len();
+        for task in tasks.values() {
+            if task.parent.is_some_and(|parent| ours.contains(&parent)) {
+                ours.insert(task.id);
+            }
+        }
+        if ours.len() == before {
+            break;
+        }
+    }
+    tasks
+        .values()
+        .filter(|task| ours.contains(&task.id) && !task.state.is_terminal())
+        .map(|task| super::injection::RunningTask {
+            task_id: task.id,
+            targets: task
+                .target_paths()
+                .iter()
+                .map(|path| path.to_string_lossy().replace('\\', "/"))
+                .collect(),
+            agent: agents
+                .iter()
+                .find(|(_, running)| **running == task.id)
+                .map(|(agent, _)| *agent),
+            created_at: task.created_at,
+        })
+        .collect()
+}
+
 /// The runtime operations delegation needs.
 ///
 /// WHY: a narrow seam, so tests script task outcomes without a scheduler.
@@ -290,43 +334,7 @@ impl CodingTaskRuntime for RuntimeHandle {
         let Ok(snapshot) = self.snapshot().await else {
             return Vec::new();
         };
-        let mut ours: HashSet<TaskId> = snapshot
-            .tasks()
-            .values()
-            .filter(|task| task.session.as_deref() == Some(session))
-            .map(|task| task.id)
-            .collect();
-        // WHY descendants: a coordinator's workers run on its child tasks.
-        loop {
-            let before = ours.len();
-            for task in snapshot.tasks().values() {
-                if task.parent.is_some_and(|parent| ours.contains(&parent)) {
-                    ours.insert(task.id);
-                }
-            }
-            if ours.len() == before {
-                break;
-            }
-        }
-        snapshot
-            .tasks()
-            .values()
-            .filter(|task| ours.contains(&task.id) && !task.state.is_terminal())
-            .map(|task| super::injection::RunningTask {
-                task_id: task.id,
-                targets: task
-                    .target_paths()
-                    .iter()
-                    .map(|path| path.to_string_lossy().replace('\\', "/"))
-                    .collect(),
-                agent: snapshot
-                    .running_agents()
-                    .iter()
-                    .find(|(_, running)| **running == task.id)
-                    .map(|(agent, _)| *agent),
-                created_at: task.created_at,
-            })
-            .collect()
+        running_of(snapshot.tasks(), snapshot.running_agents(), session)
     }
 
     async fn ask(&self, agent: AgentId, text: String) -> Result<(), RuntimeError> {

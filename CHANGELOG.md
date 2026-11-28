@@ -1904,6 +1904,9 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A definition conflict no longer says "this task" to a chat turn (I-067 S3)**: the world's refusal of a
+  write whose definition also changed since it was read now reads `<id> changed at world v<n> since <path>
+  was read` (or `changed outside koteli since …`), true for a task's retry and a chat turn's write alike.
 - **`koteli-cli chat --resume` sends what you type while a turn runs (I-067 S2)**: a line typed while it
   follows a running turn is sent at once, so it joins the turn's running task (I-063) and prints `Sent to
   task-…`, or says why not; a line answering a prompt still answers it, and `/exit` ends the chat once the
