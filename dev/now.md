@@ -38,7 +38,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | A journal reopened in-process while a fork still holds the old lock's descriptor opens once it is released; another process's lock still fails at once. | T-293 | done |
-| S2 | `chat --resume` sends a line typed during a running turn and shows the injection or the refusal, seen live. | to create | pending |
+| S2 | `chat --resume` sends a line typed during a running turn and shows the injection or the refusal, seen live. | T-294 | done |
 | S3 | A refused chat write names a chat turn; the running-task lookup has a unit test. | to create | pending |
 
 ## Last closed

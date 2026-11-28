@@ -1904,6 +1904,10 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **`koteli-cli chat --resume` sends what you type while a turn runs (I-067 S2)**: a line typed while it
+  follows a running turn is sent at once, so it joins the turn's running task (I-063) and prints `Sent to
+  task-…`, or says why not; a line answering a prompt still answers it, and `/exit` ends the chat once the
+  turn ends.
 - **A daemon reopened in the same process no longer fails on its own journal lock (I-067 S1)**: a child
   process forked at that moment (a check, a test's `git`) held the inherited lock descriptor until its
   `exec`, so the event journal briefly looked locked by this very process; the lock is now retried for up

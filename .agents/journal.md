@@ -624,3 +624,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-28 | task | I-065: gateway compiled context; closed I-065; corrected the coordinator premise | used: plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-28 | task | I-066: decide delegates without a model call; closed I-066 | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-28 | task | I-067 S1: journal lock retried while a fork holds it; flake root-caused | used: debug-issue, plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-11-28 | task | I-067 S2: chat --resume sends during a turn; /exit held | used: plan-change, verify-change | helped: - | misled: - | changed: -

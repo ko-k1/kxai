@@ -53,7 +53,18 @@ pub(super) async fn run_resumed_chat(
         seen.insert(turn.session_id.clone());
         if turn.running {
             println!("(a turn is running on this conversation; following it)");
-            follow(gateway, &turn.session_id, turn.oldest_cursor, lines, false).await;
+            if follow(
+                gateway,
+                &turn.session_id,
+                turn.oldest_cursor,
+                lines,
+                false,
+                (conversation_id, options),
+            )
+            .await
+            {
+                return Ok(());
+            }
         }
     }
     let mut prompted = false;
@@ -101,7 +112,9 @@ pub(super) async fn run_resumed_chat(
                 }
                 seen.insert(started.session_id.clone());
                 own_turns.push(started.session_id.clone());
-                follow(gateway, &started.session_id, started.next_cursor, lines, true).await;
+                if follow(gateway, &started.session_id, started.next_cursor, lines, true, (conversation_id, options)).await {
+                    return Ok(());
+                }
             }
             () = tokio::time::sleep(options.watch_every) => {
                 let Some(turn) = gateway.latest_turn(conversation_id).await? else {
@@ -111,7 +124,9 @@ pub(super) async fn run_resumed_chat(
                 // between two checks; attaching replays what is kept.
                 if seen.insert(turn.session_id.clone()) {
                     prompted = false;
-                    follow(gateway, &turn.session_id, turn.oldest_cursor, lines, false).await;
+                    if follow(gateway, &turn.session_id, turn.oldest_cursor, lines, false, (conversation_id, options)).await {
+                        return Ok(());
+                    }
                 }
             }
         }
@@ -123,13 +138,22 @@ pub(super) async fn run_resumed_chat(
 ///
 /// WHY a failure is printed, not returned: the conversation outlives a
 /// failed turn, and this terminal can send the next one.
+/// What a line typed while a turn runs is sent to: the conversation, with
+/// this terminal's options.
+type SendTo<'a> = (&'a str, &'a ResumeOptions);
+
+/// Show `session_id`'s turn from `cursor` until it ends. A line typed
+/// meanwhile answers the prompt the turn waits on, if any; otherwise it is
+/// sent to the conversation, where it joins a running task the turn
+/// delegated, or is refused (I-063, I-067 S2).
 async fn follow(
     gateway: &(impl ChatAgentGateway + ConversationGateway),
     session_id: &str,
     cursor: u64,
     lines: &mut ForwardedLines,
     own_turn: bool,
-) {
+    send_to: SendTo<'_>,
+) -> bool {
     let (tx, mut rx) = mpsc::channel(super::session::DELTA_CHANNEL_CAPACITY);
     let attach = gateway.attach_with_events(
         session_id,
@@ -137,12 +161,91 @@ async fn follow(
         &[EVENT_USER_MESSAGE, EVENT_PROMPT_RESOLVED, EVENT_PROMPT],
         tx,
     );
-    let render = render_deltas_as(gateway, session_id, &mut rx, lines, own_turn);
-    let (attached, rendered) = tokio::join!(attach, render);
+    let (answers, answer_lines) = mpsc::channel(4);
+    let asking = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut prompt = PromptLines {
+        lines: answer_lines,
+        asking: asking.clone(),
+    };
+    let render = render_deltas_as(gateway, session_id, &mut rx, &mut prompt, own_turn);
+    let turn = async { tokio::join!(attach, render) };
+    tokio::pin!(turn);
+    let mut input_open = true;
+    // WHY held: `/exit` typed during a turn ends the chat once it ends.
+    let mut exit = false;
+    let (attached, rendered) = loop {
+        tokio::select! {
+            done = &mut turn => break done,
+            line = lines.0.recv(), if input_open => match line {
+                None => input_open = false,
+                // WHY by the flag: the renderer reads a line only while a
+                // prompt waits, and that line is its answer.
+                Some(line) if asking.load(std::sync::atomic::Ordering::SeqCst) => {
+                    if answers.send(line).await.is_err() {
+                        input_open = false;
+                    }
+                }
+                Some(line) if matches!(line.trim(), "/exit" | "/quit") => {
+                    exit = true;
+                    println!("\n(the chat ends when this turn does)");
+                }
+                Some(line) => println!("\n{}", send_during_turn(gateway, send_to, line.trim()).await),
+            },
+        }
+    };
     if let Err(error) = rendered.and(attached) {
         eprintln!("\n{error}");
     }
     println!();
+    exit
+}
+
+/// A prompt's answers, which `follow` routes here while one waits.
+struct PromptLines {
+    lines: mpsc::Receiver<String>,
+    asking: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[async_trait::async_trait]
+impl super::render::AnswerInput for PromptLines {
+    async fn read_answer(&mut self) -> std::io::Result<String> {
+        self.asking.store(true, std::sync::atomic::Ordering::SeqCst);
+        let line = self.lines.recv().await.unwrap_or_default();
+        self.asking
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        Ok(line)
+    }
+}
+
+/// Send `line`, typed while a turn runs, and say what came of it.
+async fn send_during_turn(
+    gateway: &(impl ChatAgentGateway + ConversationGateway),
+    (conversation_id, options): SendTo<'_>,
+    line: &str,
+) -> String {
+    if line.is_empty() {
+        return String::new();
+    }
+    if line.starts_with('/') {
+        return format!("({line} is taken once the turn ends; type it again then)");
+    }
+    let sent = gateway
+        .send_to_conversation(ConversationSendParams {
+            conversation_id: conversation_id.to_owned(),
+            root: options.root.clone(),
+            messages: vec![ChatMessage::user(line)],
+            system_prompt: options.system_prompt.clone(),
+            allow_destructive: options.allow_destructive,
+            ..ConversationSendParams::default()
+        })
+        .await;
+    match sent {
+        Ok(result) => match result.joined_task {
+            Some(task) => joined_line(&task),
+            None => format!("(sent; it started turn {})", result.session_id),
+        },
+        Err(error) => format!("Not sent: {error}"),
+    }
 }
 
 /// `/undo`: the daemon takes back the turn's files and its messages.
@@ -252,6 +355,13 @@ mod tests {
         latest_calls: Mutex<usize>,
         sent: Mutex<Vec<ConversationSendParams>>,
         attached: Mutex<Vec<(String, u64, Vec<String>)>>,
+        /// How long an attached turn runs before it ends.
+        hold: Duration,
+        /// The task a send joins, as a running turn's daemon answers.
+        joins: Option<String>,
+        /// Whether a send arrived while a turn was attached and running.
+        sent_while_running: Mutex<Vec<bool>>,
+        running: std::sync::atomic::AtomicBool,
     }
 
     impl FakeDaemon {
@@ -263,6 +373,10 @@ mod tests {
                 latest_calls: Mutex::new(0),
                 sent: Mutex::new(Vec::new()),
                 attached: Mutex::new(Vec::new()),
+                hold: Duration::ZERO,
+                joins: None,
+                sent_while_running: Mutex::new(Vec::new()),
+                running: std::sync::atomic::AtomicBool::new(false),
             }
         }
     }
@@ -314,17 +428,24 @@ mod tests {
             params: ConversationSendParams,
         ) -> CliResult<ChatSessionStartResult> {
             self.sent.lock().unwrap().push(params);
+            let running = self.running.load(std::sync::atomic::Ordering::SeqCst);
+            self.sent_while_running.lock().unwrap().push(running);
             Ok(ChatSessionStartResult {
                 session_id: "own-1".into(),
                 next_cursor: 0,
                 status: ChatSessionStatus::Running,
-                joined_task: None,
+                joined_task: self.joins.clone().filter(|_| running),
             })
         }
 
         async fn latest_turn(&self, _id: &str) -> CliResult<Option<LatestTurn>> {
             let mut calls = self.latest_calls.lock().unwrap();
             *calls += 1;
+            // WHY here: the daemon's turn already runs when it is found.
+            if *calls >= self.other_from && self.other_running && !self.hold.is_zero() {
+                self.running
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            }
             Ok((*calls >= self.other_from).then(|| LatestTurn {
                 session_id: "other-1".into(),
                 running: self.other_running,
@@ -348,9 +469,15 @@ mod tests {
                 messages: vec![ChatMessage::user("hello")],
                 by_client: "client-2".into(),
             };
-            for (cursor, event) in [(0, opening), (1, ChatAgentEvent::Done)] {
-                let _ = deltas.send(delta(session_id, cursor, event)).await;
-            }
+            self.running
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = deltas.send(delta(session_id, 0, opening)).await;
+            tokio::time::sleep(self.hold).await;
+            self.running
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+            let _ = deltas
+                .send(delta(session_id, 1, ChatAgentEvent::Done))
+                .await;
             Ok(())
         }
     }
@@ -392,6 +519,35 @@ mod tests {
             system_prompt: None,
             watch_every: Duration::from_millis(10),
         }
+    }
+
+    #[tokio::test]
+    async fn a_line_typed_while_a_turn_runs_is_sent_into_it_at_once() {
+        let mut daemon = FakeDaemon::new(1);
+        daemon.hold = Duration::from_millis(200);
+        daemon.joins = Some("task-1".into());
+        let (typed, received) = mpsc::channel(4);
+        typed
+            .send("also handle the empty case".into())
+            .await
+            .unwrap();
+        typed.send("/exit".into()).await.unwrap();
+
+        run_resumed_chat(&daemon, "c1", &options(), &mut ForwardedLines(received))
+            .await
+            .unwrap();
+
+        let sent = daemon.sent.lock().unwrap();
+        assert_eq!(sent[0].messages[0].content, "also handle the empty case");
+        assert!(
+            daemon.sent_while_running.lock().unwrap()[0],
+            "sent while the followed turn ran, not after it"
+        );
+        assert_eq!(
+            sent.len(),
+            1,
+            "/exit was held until the turn ended, then ended the chat"
+        );
     }
 
     #[tokio::test]

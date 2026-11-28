@@ -260,7 +260,10 @@ worker gets the message as a steering ask (kept with the task across a
 restart), the send returns the running turn's session with `joined_task`
 and starts no turn, and the conversation gets a notice once the turn ends,
 `Sent to task-…: "<message>" (its worker reads it before its next step)`;
-`koteli-cli chat --resume` prints `Sent to task-…`. With no worker running
+`koteli-cli chat --resume` sends a line typed while it follows a running
+turn at once (a line answering a prompt the turn waits on still answers
+it; `/exit` ends the chat once the turn ends, other `/` commands are taken
+after it) and prints `Sent to task-…` or `Not sent: …` (I-067 S2). With no worker running
 at that moment the send is refused (`task-… is not working right now; try
 again when it is`, conflict); a message that joins no task is refused as
 before (`TurnInProgress`). Seen live (I-063 S3): a question sent while the
