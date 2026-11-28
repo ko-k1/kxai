@@ -133,7 +133,7 @@ The Future Semantic World design (ADR-0010); every page labelled Future or Parti
 | [Context Compiler](semantic/context-compiler.md) | Partial | 2026-11-28 | recommended | 7 | semantic-world, context, compilation, projection, llm |
 | [Entity Model](semantic/entity-model.md) | Partial | 2026-11-26 | recommended | 4 | semantic-world, entity, identity, relations |
 | [Evidence Graph](semantic/evidence-graph.md) | Partial | 2026-11-26 | recommended | 12 | semantic-world, evidence, verification, epistemics |
-| [Interaction Routing](semantic/interaction-routing.md) | Partial | 2026-11-28 | recommended | 8 | semantic-world, interaction, routing, scope, interruption |
+| [Interaction Routing](semantic/interaction-routing.md) | Partial | 2026-11-29 | recommended | 8 | semantic-world, interaction, routing, scope, interruption |
 | [Semantic architecture overview](semantic/overview.md) | Partial | 2026-11-11 | recommended | 1 | semantic-world, architecture, cognition, proposal |
 | [Semantic Agent](semantic/semantic-agent.md) | Future | 2026-09-24 | recommended | 14 | semantic-world, agents, handoff, capabilities |
 | [Semantic Block](semantic/semantic-block.md) | Partial | 2026-11-26 | recommended | 3 | semantic-world, semantic-block, provenance, lifecycle |
