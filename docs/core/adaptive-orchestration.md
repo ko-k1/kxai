@@ -1181,8 +1181,8 @@ What a run works on:
   untrusted data through the
   [chat turn's loader](../agents/conversational-agent.md#project-instructions)
   (I-018 S2), compiled since I-060 S4 under one budget from the reviewer
-  model's window with the changed files' project memory and Semantic World
-  facts after a compiled-context header
+  model's window with the changed files' project memory, Semantic World
+  facts, and recent events (I-068) after a compiled-context header
   ([Context Compiler](../semantic/context-compiler.md#what-exists-today));
   never the implementer's reasoning),
   to rate each criterion `met`, `unmet`, or `unclear` as JSON

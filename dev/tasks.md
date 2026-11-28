@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-068 Recent events for reviewers
+
+#### T-296: I-068 S1 — the reviewer's recent events
+- **Status**: ✅ done | **Priority**: medium | **Area**: application (reviewer)
+- **Desc**: [plan](../.agents/plans/2026-11-28-i068-review-events.md): `ReviewHints.events` from `recent_events_of`; `compiled_hints` adds `review_recent_events` after the world facts, `UNKNOWN` when the journal cannot be read.
+- **Acceptance passed** (2026-11-28): live with a scratch daemon and the stub reviewer: a reviewed task on `src/auth/session.rs` sent the reviewer `[Task: …] [Compiled context at world v43: …] [Semantic World: …] [Recent events about these files, …]`. Unit tests seen failing first: the section's source and order, the `UNKNOWN` line.
+
 ### I-067 Rough edges
 
 #### T-295: I-067 S3 — conflict wording and the running-task lookup test
