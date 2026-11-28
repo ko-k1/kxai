@@ -148,6 +148,10 @@ impl AgentBehavior for CodeWorkerAgent {
             // yet in its conversation, so a crash before the next turn gives
             // them to the next resume again.
             observer.deliver_asks(&resumed.asks).await;
+            if let Some(note) = &resumed.unanswered {
+                observer.deliver_note(note.clone());
+            }
+            observer.start_under(resumed.control).await;
         }
 
         info!(agent = %agent_id, task = %task.id, "code worker thinking");

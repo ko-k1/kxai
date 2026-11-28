@@ -1180,6 +1180,11 @@ impl ApplicationBehaviorFactory {
                 input = input.with_resume(checkpoint);
             }
             input = input.with_resumed_asks(asks);
+            if let Some(store) = self.resumes.store() {
+                input = input.with_resumed_control(
+                    super::resumes::control_for_attempt(store.as_ref(), task.id).await,
+                );
+            }
         }
         let input = match self.code_map(task).await {
             Some(code_map) => input.with_code_map(code_map),

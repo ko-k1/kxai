@@ -471,6 +471,22 @@ impl ToolLoopObserver for WorkerLoopObserver {
 
 impl WorkerLoopObserver {
     /// Asks kept from before a restart, for the resumed worker's next turn.
+    /// Start under the control request kept for the task, if any (I-072 S3).
+    pub(super) async fn start_under(
+        &mut self,
+        control: Option<koteli_core::execution::ControlRequest>,
+    ) {
+        if let Some(control) = control {
+            info!(agent = %self.agent_id, task = %self.task_id, ?control, "a resumed worker starts under the kept control request");
+            self.steering.start_under(control).await;
+        }
+    }
+
+    /// Tell the next model turn `note`, a system notice.
+    pub(super) fn deliver_note(&mut self, note: String) {
+        self.steering.note(note);
+    }
+
     pub(super) async fn deliver_asks(&mut self, asks: &[String]) {
         for ask in asks {
             self.steering.ask(ask.clone()).await;

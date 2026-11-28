@@ -86,14 +86,21 @@ impl AgentService {
                 DaemonApplicationError::NotFound(format!("agent {agent_id} is not running"))
             })?;
         info!("daemon application steering agent {agent_id} (task {task_id})");
-        // WHY kept before it is sent, and only an ask: a worker resumed after
-        // a restart must still get the human's words (I-059 S4b); the other
-        // actions steer the live worker and mean nothing after one.
+        // WHY kept before it is sent: a worker resumed after a restart must
+        // still get the human's words (I-059 S4b) and stay paused or under
+        // the human's control (I-072 S3); a decision on one tool call means
+        // nothing after a restart, which repeats the call.
         if let AgentSteer::Ask { text } = &steer
             && let Some(store) = self.behaviors.checkpoint_store()
             && let Err(error) = store.append_ask(task_id, text).await
         {
             warn!(agent = %agent_id, task = %task_id, %error, "an ask was not kept; it reaches the running worker but not one resumed after a restart");
+        }
+        if let Some(control) = kept_control(&steer)
+            && let Some(store) = self.behaviors.checkpoint_store()
+            && let Err(error) = store.set_control(task_id, control).await
+        {
+            warn!(agent = %agent_id, task = %task_id, %error, "a control request was not kept; it steers the running worker but not one resumed after a restart");
         }
         self.runtime
             .send_to_agent(agent_id, Message::Steer(steer))
@@ -156,6 +163,18 @@ fn validate_steer(steer: &AgentSteer) -> Result<(), DaemonApplicationError> {
     }
 }
 
+/// What `steer` keeps as the task's control request: `Some(Some(_))` to
+/// keep one, `Some(None)` to forget it (`release`), `None` to leave it.
+fn kept_control(steer: &AgentSteer) -> Option<Option<koteli_core::execution::ControlRequest>> {
+    use koteli_core::execution::ControlRequest;
+    match steer {
+        AgentSteer::Interrupt => Some(Some(ControlRequest::Interrupt)),
+        AgentSteer::TakeControl => Some(Some(ControlRequest::TakeControl)),
+        AgentSteer::Release => Some(None),
+        AgentSteer::Ask { .. } | AgentSteer::Approve { .. } | AgentSteer::Deny { .. } => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,6 +212,36 @@ mod tests {
             !wire.contains("secret") && !wire.contains("private"),
             "{wire}"
         );
+    }
+
+    #[test]
+    fn interrupt_and_control_are_kept_release_forgets_and_decisions_leave_them() {
+        use koteli_core::execution::ControlRequest;
+        let cases = [
+            (AgentSteer::Interrupt, Some(Some(ControlRequest::Interrupt))),
+            (
+                AgentSteer::TakeControl,
+                Some(Some(ControlRequest::TakeControl)),
+            ),
+            (AgentSteer::Release, Some(None)),
+            (AgentSteer::Ask { text: "hi".into() }, None),
+            (
+                AgentSteer::Approve {
+                    call_id: "c".into(),
+                },
+                None,
+            ),
+            (
+                AgentSteer::Deny {
+                    call_id: "c".into(),
+                    reason: None,
+                },
+                None,
+            ),
+        ];
+        for (steer, expected) in cases {
+            assert_eq!(super::kept_control(&steer), expected, "{steer:?}");
+        }
     }
 
     #[test]

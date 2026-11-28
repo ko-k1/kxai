@@ -112,6 +112,23 @@ impl Steering {
             .await;
     }
 
+    /// Start a resumed worker under the control request a human left on its
+    /// task (I-072 S3): an interrupt pauses it at its first boundary, before
+    /// any model call.
+    pub(super) async fn start_under(&mut self, control: koteli_core::execution::ControlRequest) {
+        use koteli_core::execution::ControlRequest;
+        self.set_mode(match control {
+            ControlRequest::Interrupt => AgentControlMode::Interrupting,
+            ControlRequest::TakeControl => AgentControlMode::Controlled,
+        })
+        .await;
+    }
+
+    /// A system note for the next model turn, not a human's ask.
+    pub(super) fn note(&mut self, text: String) {
+        self.pending.push(text);
+    }
+
     async fn set_mode(&mut self, mode: AgentControlMode) {
         if self.mode == mode {
             return;

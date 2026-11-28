@@ -106,6 +106,7 @@ impl Resumes {
         // WHY now: the original's checkpoint, and its kept asks with it, are
         // removed once the retry is submitted, before its worker is built.
         untaken_asks(inner.store.as_ref(), &checkpoint, retry).await;
+        carry_control(inner.store.as_ref(), original, retry).await;
         inner
             .pending
             .lock()
@@ -219,6 +220,37 @@ pub(crate) async fn untaken_asks(
     asks
 }
 
+/// Keep `original`'s control request under `retry` too (I-072 S3), so the
+/// retry's worker starts paused or under control, as a restart of the
+/// original's would. Failures are logged: the worker must still start.
+pub(crate) async fn carry_control(store: &dyn CheckpointStore, original: TaskId, retry: TaskId) {
+    match store.control(original).await {
+        Ok(Some(control)) => {
+            if let Err(error) = store.set_control(retry, Some(control)).await {
+                tracing::warn!(task = %retry, %error, "a control request was not carried to the retry; it starts running alone");
+            }
+        }
+        Ok(None) => {}
+        Err(error) => {
+            tracing::warn!(task = %original, %error, "the interrupted attempt's control request could not be read; the retry starts running alone");
+        }
+    }
+}
+
+/// The control request a resumed worker of `task` starts under.
+pub(crate) async fn control_for_attempt(
+    store: &dyn CheckpointStore,
+    task: TaskId,
+) -> Option<koteli_core::execution::ControlRequest> {
+    match store.control(task).await {
+        Ok(control) => control,
+        Err(error) => {
+            tracing::warn!(task = %task, %error, "the kept control request could not be read; the resumed worker runs alone");
+            None
+        }
+    }
+}
+
 /// The asks an attempt of `task` resumed from `checkpoint` gets: its own
 /// untaken ones when it continues its own checkpoint, else all the retry's,
 /// which [`Resumes::prepare`] copied there.
@@ -277,9 +309,26 @@ pub(crate) mod tests {
             .append_ask(original, "use saturating_add")
             .await
             .unwrap();
+        store
+            .set_control(
+                original,
+                Some(koteli_core::execution::ControlRequest::Interrupt),
+            )
+            .await
+            .unwrap();
 
         let plan = resumes.prepare(original, retry, false).await;
         resumes.submitted(original).await;
+        assert_eq!(
+            control_for_attempt(store.as_ref(), retry).await,
+            Some(koteli_core::execution::ControlRequest::Interrupt),
+            "the retry stays paused"
+        );
+        assert_eq!(
+            store.control(original).await.unwrap(),
+            None,
+            "the original's went with it"
+        );
 
         assert!(matches!(plan, ResumePlan::Resume { .. }), "{plan:?}");
         assert!(

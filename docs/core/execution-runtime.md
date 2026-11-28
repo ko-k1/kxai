@@ -160,8 +160,8 @@ child a `spawn_subtask` started in that turn was interrupted too.
 
 Steering asks survive a restart (I-059 S4b): `agent steer <id> ask` first
 appends the text to `checkpoints/task-<uuid>.asks.jsonl` (0600, synced),
-then puts it in the mailbox; the other steering actions act on the live
-worker only and are not kept. The worker counts the asks it moved into its
+then puts it in the mailbox; `approve` and `deny` act on the live worker
+only and are not kept. The worker counts the asks it moved into its
 conversation, and each checkpoint records the count (`asks_taken`, written
 only when not 0, so an older build still reads the checkpoint). A retry
 that resumes the checkpoint copies the asks after that count into its own
@@ -171,6 +171,22 @@ gets them before its next model turn, as the human messages they were
 untaken asks. An ask already in a checkpointed turn is not given twice; one
 read after the last checkpoint, or never read, is. The file goes with the
 checkpoint.
+
+A human's control survives a restart too (I-072 S3): `agent steer <id>
+interrupt` or `take-control` first keeps the request in
+`checkpoints/task-<uuid>.control.json` (`{"format": 1, "control":
+"interrupt"}`, replaced atomically), and `release` deletes it; a failure to
+keep it is logged and the live worker is still steered. A retry that resumes
+the checkpoint carries the request to its own task id, and its worker
+starts under it: after `interrupt` it pauses before its first model call
+(`Paused`), after `take-control` it is `Controlled`, waiting for the human
+after every model turn and before every tool call; a decision on a tool
+call is not kept, since the resumed worker repeats its turn and asks again.
+A file of another format, or unreadable, is ignored with a warning, and the
+worker runs alone. The file goes with the checkpoint. A resumed worker whose
+conversation holds an `ask_human` asked without waiting and no answer to it
+is told once that the question got no answer before koteli restarted, and
+decides alone.
 
 The runtime removes a task's checkpoint when the task ends, unless a daemon
 stop interrupted it (`TaskError::Interrupted`, or shutdown's own
@@ -328,7 +344,7 @@ crash leaves the previous snapshot readable.
 
 ## Tools without waiting and steering across a restart (design, I-072)
 
-**Accepted by the user 2026-11-28 (I-072 S1), with every recommendation below. Decision 1 and the in-attempt half of decision 2 built by S2 ([asking mid-task](adaptive-orchestration.md#what-exists-today)); the note after a restart and decisions 4–5 not yet.**
+**Accepted by the user 2026-11-28 (I-072 S1), with every recommendation below. Decision 1 and the in-attempt half of decision 2 built by S2 ([asking mid-task](adaptive-orchestration.md#what-exists-today)), the note after a restart and decisions 4–5 by S3 ([resuming an interrupted worker](#resuming-an-interrupted-worker)).**
 
 ### Evidence
 

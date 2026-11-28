@@ -160,6 +160,36 @@ pub trait CheckpointStore: Send + Sync {
     async fn asks(&self, _task_id: TaskId) -> Result<Vec<String>, CheckpointStoreError> {
         Ok(Vec::new())
     }
+
+    /// Keep the last control request a human sent the task's worker, or
+    /// forget it with `None` (I-072 S3), so a worker resumed after a restart
+    /// starts paused or under control. A store that keeps none does nothing.
+    async fn set_control(
+        &self,
+        _task_id: TaskId,
+        _control: Option<ControlRequest>,
+    ) -> Result<(), CheckpointStoreError> {
+        Ok(())
+    }
+
+    /// The task's kept control request, if any.
+    async fn control(
+        &self,
+        _task_id: TaskId,
+    ) -> Result<Option<ControlRequest>, CheckpointStoreError> {
+        Ok(None)
+    }
+}
+
+/// A human's control request kept for a task's worker (I-072 S3): what a
+/// worker resumed after a restart starts under. `release` keeps none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlRequest {
+    /// Stop at the next boundary and wait.
+    Interrupt,
+    /// Wait for the human after every model turn and before every tool call.
+    TakeControl,
 }
 
 /// Why a checkpoint operation failed.
