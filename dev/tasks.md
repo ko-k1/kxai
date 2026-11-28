@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-065 The policy gateway's compiled context
+
+#### T-291: I-065 S1 — the gateway's question carries its targets' history
+- **Status**: ✅ done | **Priority**: high | **Area**: application (policy gateway, factory)
+- **Desc**: [plan](../.agents/plans/2026-11-28-i065-gateway-context.md): `policy_gateway::ask` takes an optional history sent after the question (`gateway_context`); `ask_gateway` passes `files_context` (the renamed `chat_context`) of the targets when the task may read.
+- **Acceptance passed** (2026-11-28): live with a scratch daemon whose `planner` profile was the stub: two runs of a task on `docs/a.md` and `docs/b.md` (coupling unknown to the code graph, so the gateway is asked); the second run's gateway request carried `Compiled context at world v39: 1287 of 16384 bytes for hints (project memory, Semantic World, recent events).`, the first run's merged decision on both files, and its `wrote docs/a.md`/`docs/b.md` and `completed` events. Unit test seen failing first: the history follows the question as data, and none when not given.
+
 ### I-064 Peers across machines
 
 #### T-290: I-064 S2 — `peer events --follow`

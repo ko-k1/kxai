@@ -389,7 +389,7 @@ impl ChatService {
             |name| definitions.get(name).cloned().unwrap_or_default(),
         );
         let text = factory
-            .chat_context(files, &message.content, &params.conversation_id)
+            .files_context(files, &message.content, &params.conversation_id)
             .await?;
         Some(koteli_core::tool::ChatMessage::untrusted_user(
             text,

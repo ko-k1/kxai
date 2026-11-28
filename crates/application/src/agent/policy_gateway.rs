@@ -75,14 +75,15 @@ pub(super) async fn ask(
     repository: &dyn Repository,
     task: &Task,
     targets: &[String],
+    history: Option<String>,
     wait: Duration,
 ) -> Asked {
     let question = question(repository, task, targets).await;
-    let conversation = Conversation::new(
-        Some(SYSTEM_PROMPT.into()),
-        vec![Message::untrusted_user(question, "policy_gateway")],
-        MAX_ANSWER_TOKENS,
-    );
+    let mut messages = vec![Message::untrusted_user(question, "policy_gateway")];
+    // WHY after the question: it is context for the answer, compiled by
+    // the Context Compiler with its header (I-065).
+    messages.extend(history.map(|history| Message::untrusted_user(history, "gateway_context")));
+    let conversation = Conversation::new(Some(SYSTEM_PROMPT.into()), messages, MAX_ANSWER_TOKENS);
     let response = match tokio::time::timeout(wait, backend.think(conversation)).await {
         Ok(Ok(response)) => response,
         Ok(Err(error)) => return Asked::spending_nothing(GatewayError::Provider(error)),
@@ -315,6 +316,7 @@ pub(super) mod tests {
             &*repository,
             &task(true),
             &targets(),
+            None,
             GATEWAY_WAIT,
         )
         .await
@@ -348,6 +350,7 @@ pub(super) mod tests {
                 &*repository,
                 &task(read),
                 &targets(),
+                None,
                 GATEWAY_WAIT,
             )
             .await
@@ -371,6 +374,33 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn the_targets_history_follows_the_question_as_data_when_there_is_any() {
+        let repository = repository().await;
+        let backend = ScriptedBackend::answering(GROUPED);
+
+        ask(
+            &backend,
+            &*repository,
+            &task(true),
+            &targets(),
+            Some(
+                "Compiled context at world v3: …\n\nProject memory:\n[failure] split apart".into(),
+            ),
+            GATEWAY_WAIT,
+        )
+        .await
+        .result
+        .unwrap();
+
+        let seen = backend.seen.lock().unwrap();
+        let messages = &seen[0].messages;
+        assert_eq!(messages.len(), 2, "the question, then the history");
+        assert_eq!(messages[1].source.as_deref(), Some("gateway_context"));
+        assert!(messages[1].content.contains("[failure] split apart"));
+        assert_eq!(messages[1].trust, ContextTrust::UntrustedData);
+    }
+
+    #[tokio::test]
     async fn an_answer_reports_its_tokens_even_when_malformed() {
         let repository = repository().await;
         for (answer, parsed) in [(GROUPED, true), ("I think they belong together.", false)] {
@@ -384,6 +414,7 @@ pub(super) mod tests {
                 &*repository,
                 &task(true),
                 &targets(),
+                None,
                 GATEWAY_WAIT,
             )
             .await;
@@ -429,6 +460,7 @@ pub(super) mod tests {
                 &*repository,
                 &task(true),
                 &targets(),
+                None,
                 GATEWAY_WAIT,
             )
             .await
@@ -466,6 +498,7 @@ pub(super) mod tests {
                 &*repository,
                 &task(true),
                 &targets(),
+                None,
                 GATEWAY_WAIT
             )
             .await
@@ -478,6 +511,7 @@ pub(super) mod tests {
                 &*repository,
                 &task(true),
                 &targets(),
+                None,
                 Duration::from_millis(10)
             )
             .await

@@ -9,7 +9,7 @@ reading_order: 7
 
 # Context Compiler
 
-Status: **Partial — the worker code map is the first compiled projection; a first general compiler compiles each worker's and reviewer's hints, the Semantic World facts among them, under one budget with a header ([I-060](#the-first-compiled-projection-design-i-060)); the chat agent's projection is built ([I-062](#the-chat-agents-projection-design-i-062)); semantic compaction is Future** as of 2026-11-28.
+Status: **Partial — the worker code map is the first compiled projection; a first general compiler compiles each worker's and reviewer's hints, the Semantic World facts among them, under one budget with a header ([I-060](#the-first-compiled-projection-design-i-060)); the chat agent's projection is built ([I-062](#the-chat-agents-projection-design-i-062)), and the policy gateway's (I-065); semantic compaction is Future** as of 2026-11-28.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -298,6 +298,12 @@ hand-over to delegated tasks, so S3 is recent events only), accepted
   after the project instructions and the router's line, sent with each of
   the turn's calls and never stored. Nothing named, or nothing to say: no
   message.
+- The policy gateway (I-065): when the routing policy asks a model which
+  of a task's targets must change together, its question is followed by
+  the same compiled projection of those targets (`files_context`: memory,
+  Semantic World facts, recent events, 16 KiB, the header; source
+  `gateway_context`), when the task may read and there is any. Every model
+  koteli asks now gets a compiled projection.
 - The [worker code map](../adr/0008-graph-projected-worker-context.md)
   compiles a bounded projection of the code around a task's files from the
   code graph: callers and callees within a fixed distance, each relation
