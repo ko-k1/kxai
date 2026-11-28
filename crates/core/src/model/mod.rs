@@ -87,6 +87,11 @@ pub struct Message {
     /// history stays text, so nothing persisted or on the wire grows.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<ImageInput>,
+    /// The interaction scope a routed turn's message belongs to (I-074 S3):
+    /// `ephemeral` messages are left out of later turns' requests after a
+    /// while and out of compaction. Absent for every other message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 }
 
 /// One image a user message carries to the model.
@@ -117,6 +122,7 @@ impl Message {
             trust: ContextTrust::UserInstruction,
             source: Some(source.into()),
             images: Vec::new(),
+            scope: None,
         }
     }
 
@@ -141,6 +147,7 @@ impl Message {
             trust: ContextTrust::AssistantOutput,
             source: Some("assistant_response".into()),
             images: Vec::new(),
+            scope: None,
         }
     }
 
@@ -157,6 +164,7 @@ impl Message {
             trust: ContextTrust::UntrustedData,
             source: Some("tool_result".into()),
             images: Vec::new(),
+            scope: None,
         }
     }
 
@@ -173,6 +181,7 @@ impl Message {
             trust: ContextTrust::UntrustedData,
             source: Some(source.into()),
             images: Vec::new(),
+            scope: None,
         }
     }
 
@@ -189,6 +198,7 @@ impl Message {
             trust: ContextTrust::UntrustedData,
             source: Some("compacted_history".into()),
             images: Vec::new(),
+            scope: None,
         }
     }
 

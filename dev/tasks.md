@@ -28,6 +28,11 @@ None.
 
 ### I-074 Interaction scopes and interruption
 
+#### T-315: I-074 S3 — interaction scopes
+- **Status**: ✅ done | **Priority**: high | **Area**: application (router, chat, scopes, compaction), core (model), protocol (chat), TUI (one literal)
+- **Desc**: [plan](../.agents/plans/2026-11-29-i074-s3-scopes.md): `router::Scope` on each `Route` and its line; optional `scope` on core `Message` and wire `ChatMessage`, converted both ways; an ephemeral turn's messages marked at its end; `scopes::ScopedChatBackend` drops ephemeral messages before the last 3 user requests from each request; compaction summarizes without them.
+- **Acceptance passed** (2026-11-29): live with a scratch daemon and the stub: `ASKONLY: explain traits?` routed `scope ephemeral`, then four turns naming `src/lib.rs` routed `scope project`; the stub's requests held the question for three turns and not in the fourth (`chat history` without it), while `conversation.get` still held it with `"scope": "ephemeral"`. Found live: `what is a trait?` routed `project`, because the router matches the word `a` against `fn a` in the scratch project (recorded in `dev/gaps.md`). Unit tests seen failing under sabotage: the request wrapper, the marking, compaction's input; plus the scope table, the line, and the wire field's absence.
+
 #### T-314: I-074 S2 — interruption from chat
 - **Status**: ✅ done | **Priority**: high | **Area**: application (chat, injection, coding task)
 - **Desc**: [plan](../.agents/plans/2026-11-29-i074-s2-interruption.md): `injection::{control_of, pick_steered}`; `CodingTaskPipeline::steer_worker` (pause kept and `Interrupt`, resume cleared and `Release`, redirect a kept ask); `CodingTaskRuntime::steer`; `ChatService::inject` steers before joining, with a notice, starting no turn.

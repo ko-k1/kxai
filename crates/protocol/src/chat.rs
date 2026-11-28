@@ -48,6 +48,11 @@ pub struct ChatMessage {
     pub trust: ContextTrust,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// The interaction scope of a routed turn's message (I-074 S3);
+    /// `ephemeral` messages stay in the conversation but leave later turns'
+    /// requests after a while. Absent for every other message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 }
 
 /// The `source` of a notice the daemon adds to a conversation about a task
@@ -71,6 +76,7 @@ impl ChatMessage {
             tool_calls: Vec::new(),
             trust: ContextTrust::UserInstruction,
             source: Some(source.into()),
+            scope: None,
         }
     }
 
@@ -85,6 +91,7 @@ impl ChatMessage {
             tool_calls: Vec::new(),
             trust: ContextTrust::AssistantOutput,
             source: Some("assistant_response".into()),
+            scope: None,
         }
     }
 
@@ -102,6 +109,7 @@ impl ChatMessage {
             tool_calls,
             trust: ContextTrust::AssistantOutput,
             source: Some("assistant_response".into()),
+            scope: None,
         }
     }
 
@@ -116,6 +124,7 @@ impl ChatMessage {
             tool_calls: Vec::new(),
             trust: ContextTrust::UntrustedData,
             source: Some("tool_result".into()),
+            scope: None,
         }
     }
 
@@ -130,6 +139,7 @@ impl ChatMessage {
             tool_calls: Vec::new(),
             trust: ContextTrust::UntrustedData,
             source: Some(source.into()),
+            scope: None,
         }
     }
 
@@ -144,6 +154,7 @@ impl ChatMessage {
             tool_calls: Vec::new(),
             trust: ContextTrust::UntrustedData,
             source: Some("compacted_history".into()),
+            scope: None,
         }
     }
 
@@ -452,6 +463,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_message_s_scope_is_absent_unless_set_and_an_older_one_reads_without_it() {
+        let plain = serde_json::to_value(ChatMessage::user("hi")).unwrap();
+        assert!(plain.get("scope").is_none(), "{plain}");
+        let mut ephemeral = ChatMessage::user("what is a trait?");
+        ephemeral.scope = Some("ephemeral".into());
+        let written = serde_json::to_value(&ephemeral).unwrap();
+        assert_eq!(written["scope"], "ephemeral");
+        let read: ChatMessage = serde_json::from_value(written).unwrap();
+        assert_eq!(read, ephemeral);
+        let older: ChatMessage = serde_json::from_value(plain).unwrap();
+        assert_eq!(older.scope, None);
+    }
+
+    #[test]
     fn a_start_result_names_the_task_a_message_joined_and_omits_it_otherwise() {
         let joined = ChatSessionStartResult {
             session_id: "s".into(),
@@ -587,6 +612,7 @@ mod tests {
                 tool_calls: Vec::new(),
                 trust: ContextTrust::Legacy,
                 source: None,
+                scope: None,
             }
             .is_direct_user_request()
         );

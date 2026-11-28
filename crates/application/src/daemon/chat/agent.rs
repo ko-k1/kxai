@@ -102,6 +102,9 @@ pub(super) struct PreparedAgentTurn {
     /// Asked for the gates parked for this turn's conversation before its
     /// model runs (ADR-0017 Decision 3).
     parked_gates: Option<ChatApprovals>,
+    /// Where this turn's own messages start, when the router scoped it
+    /// ephemeral: they are marked so when it ends (I-074 S3).
+    ephemeral_from: Option<usize>,
 }
 
 impl PreparedAgentTurn {
@@ -148,6 +151,9 @@ impl PreparedAgentTurn {
                 backend, message,
             ));
         }
+        // WHY outermost: the history is filtered before the guidance goes
+        // ahead of it, and guidance is never marked (I-074 S3).
+        backend = Arc::new(super::scopes::ScopedChatBackend::new(backend));
         Self::with_chat_backend(backend, tools, config, history, input)
     }
 
@@ -175,6 +181,16 @@ impl PreparedAgentTurn {
             recorder: None,
             unattended: None,
             parked_gates: None,
+            ephemeral_from: None,
+        }
+    }
+
+    /// Mark this turn's messages ephemeral when it ends (I-074 S3).
+    pub(super) fn ephemeral(self, ephemeral: bool) -> Self {
+        let from = self.agent.conversation.messages.len();
+        Self {
+            ephemeral_from: ephemeral.then_some(from),
+            ..self
         }
     }
 
@@ -240,6 +256,7 @@ pub(super) async fn run_turn(
         recorder,
         unattended,
         parked_gates,
+        ephemeral_from,
     } = prepared;
     let automate = matches!(unattended, Some((UnattendedMode::Automate, _)));
     // WHY held for the whole turn: the merge gate and a worker's question
@@ -392,6 +409,9 @@ pub(super) async fn run_turn(
     // INVARIANT: the transcript precedes `Done` and the terminal state, so a
     // client that sees the turn end already holds the history to continue
     // from — the rolled-back one, with its retry, when the turn failed.
+    if let Some(from) = ephemeral_from {
+        super::scopes::mark(&mut agent.conversation.messages, from);
+    }
     let messages: Vec<koteli_protocol::ChatMessage> = agent
         .conversation
         .messages
@@ -1066,6 +1086,83 @@ mod tests {
             ["earlier", "ok", "hello", "done"],
             "the guidance is never stored"
         );
+    }
+
+    #[tokio::test]
+    async fn an_old_ephemeral_exchange_leaves_the_request_but_stays_stored_and_a_new_one_is_marked()
+    {
+        let root = tempfile::tempdir().unwrap();
+        let session = session();
+        let pending: PendingConfirmations = Arc::new(Mutex::new(HashMap::new()));
+        let model = Arc::new(RecordingModel(std::sync::Mutex::new(Vec::new())));
+        let tools = per_agent_runtime_with_shell(
+            &root.path().to_string_lossy(),
+            ToolPermissions::default(),
+            koteli_infrastructure::process::AgentShellMode::Disabled,
+            None,
+            ChatWorkspaceStore::WorkingTreeOnly,
+            None,
+            None,
+        )
+        .unwrap();
+        let ephemeral = |mut message: ChatMessage| {
+            message.scope = Some("ephemeral".into());
+            message
+        };
+        let history = vec![
+            ephemeral(ChatMessage::user("what is a trait?")),
+            ephemeral(ChatMessage::assistant("a set of methods")),
+            ChatMessage::user("fix src/a.rs"),
+            ChatMessage::assistant("done"),
+            ChatMessage::user("fix src/b.rs"),
+            ChatMessage::assistant("done"),
+        ];
+        let prepared = PreparedAgentTurn::new_guided(
+            model.clone(),
+            tools,
+            ChatConfig::default(),
+            TurnHistory {
+                messages: history,
+                conversation_id: "conversation-1".into(),
+                previous_manifest: None,
+            },
+            AgentTurnInput::Fresh(vec![ChatMessage::user("what is a lifetime?")]),
+            Vec::new(),
+        )
+        .ephemeral(true);
+
+        run_turn(prepared, session.clone(), pending, CONFIRMATION_TIMEOUT).await;
+
+        let requests = model.0.lock().unwrap().clone();
+        assert!(
+            requests[0]
+                .iter()
+                .all(|text| !text.contains("what is a trait?")),
+            "older than three user turns: {:?}",
+            requests[0]
+        );
+        assert!(requests[0].iter().any(|text| text == "fix src/a.rs"));
+        let stored = published(&session)
+            .await
+            .iter()
+            .find_map(|event| match event {
+                ChatAgentEvent::Transcript { messages, .. } => Some(messages.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            stored[0].content, "what is a trait?",
+            "clients still see it"
+        );
+        let new: Vec<_> = stored[6..]
+            .iter()
+            .map(|message| message.scope.as_deref())
+            .collect();
+        assert!(
+            !new.is_empty() && new.iter().all(|scope| *scope == Some("ephemeral")),
+            "{new:?}"
+        );
+        assert!(stored[2].scope.is_none(), "a project turn stays unmarked");
     }
 
     #[tokio::test]
