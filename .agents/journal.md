@@ -617,3 +617,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-28 | task | proposed and approved I-063: task injection | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-28 | task | I-063 S1: task injection design accepted | used: plan-change, update-docs | helped: - | misled: - | changed: -
 - 2026-11-28 | task | I-063 S2: task injection; session-key bug found live | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-11-28 | task | I-063 S3: injection edge cases verified live; closed I-063 | used: live-check-delegation, verify-change | helped: - | misled: - | changed: -

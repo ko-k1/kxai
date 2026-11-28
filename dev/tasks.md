@@ -28,6 +28,11 @@ None.
 
 ### I-063 Task injection
 
+#### T-288: I-063 S3 — task injection's edge cases
+- **Status**: ✅ done | **Priority**: high | **Area**: live verification (no code change)
+- **Desc**: the cases of the [design](../docs/semantic/interaction-routing.md#task-injection-design-i-063) beyond S2, checked live with S2's code.
+- **Acceptance passed** (2026-11-28): live with a scratch daemon, the stub holding workers, and a raw TCP client: a question while `task-…` ran → `conflict` (`TurnInProgress`), never in a worker request; after the turn ended, a change request → a new turn (no `joined_task`); a task on `src/auth/session.rs` running as a coordinator (`…eefa`) with a step (`…eeff`) and a pending tester → the message naming the file joined `…eeff`, whose worker read it; with two running and a message naming none → `conflict`. No code changed, so no new tests.
+
 #### T-287: I-063 S2 — a message joins the running task it names
 - **Status**: ✅ done | **Priority**: high | **Area**: application (router, chat service, coding-task pipeline, injection), protocol (`joined_task`), kotelid and cli (error mapping), cli (chat resume)
 - **Desc**: [plan](../.agents/plans/2026-11-28-i063-s2-task-injection.md): `injection::pick`; `CodingTaskRuntime::{running_tasks, ask}`; `CodingTaskPipeline::ask_worker` (kept ask, then the mailbox); `ChatService::inject` before `TurnInProgress`; `ChatSessionError::TaskNotWorking`; `ChatSessionStartResult.joined_task`; the notice through the store's queue.

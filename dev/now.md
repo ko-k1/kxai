@@ -15,33 +15,18 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-063
-- **Status**: approved (by the user 2026-11-28, "Approve")
-- **Outcome**: **task injection**: when a chat message asks to change files a task is already running on ("also handle the empty case in `add`" while a task changes `src/lib.rs`), the router classes it as an injection into that task instead of a new, conflicting task, and the message reaches the running task — as a steering ask to its worker (kept across a restart, I-059 S4b) or as a dependent task that runs after it, as the design decides — and the conversation says which task it joined; a question about those files still answers without interrupting the task. Each part narrow, seen live ([interaction routing](../docs/semantic/interaction-routing.md)).
-- **Why now**: the most common thing a user does while a task runs is correct or extend it, and today that message becomes a second task on the same files that waits on or conflicts with the first; the router (I-056 S5) already knows which files a message names and the steering mailbox (I-059 S4b) already reaches a running worker durably, so the gap is the routing decision. It grows the Interaction routing row (task injection, interruption) with direct user value.
-- **Source gaps**: Semantic World (Interaction routing); owning page: [interaction routing](../docs/semantic/interaction-routing.md).
-- **Scope**:
-  - S1 (design, no code): when a turn is an injection (files overlap a running task's targets; a change verb; which task when several), what it becomes (a steering ask, a dependent task, or the user's choice), what the chat agent and the user see, and what happens when the task ended meanwhile; config keys if any.
-  - S2: a change request naming a running task's files reaches that task as decided, and the conversation names the task, seen live.
-  - S3: the cases around it: a question about those files does not interrupt the task; the task having ended routes as a new task; several running tasks pick the one the design names, seen live.
-- **Non-goals**: rewriting a running task's plan, merging two tasks, cross-conversation injection.
-- **Decisions to make**: S1's choices; config keys (ask first).
-- **First Vertical Slice**: S1's design, then S2.
-- **Dependencies**: I-056 S5 (the router), I-059 S4b (durable steering), the coding task pipeline.
-- **Verification**: live checks with a scratch daemon and the stub model, the gate on every slice.
-- **Feedback checkpoint**: after S1, and after S2.
-- **Exit criteria**: S2 and S3 seen live; the Interaction routing row's built part grows with the user's agreement.
-- **Deferred**: none yet.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | A design decides when a turn is an injection, what it becomes, what is shown, and the ended-task case; the user decides. | T-286 | done |
-| S2 | A change request naming a running task's files reaches that task, and the conversation names it, seen live. | T-287 | done |
-| S3 | A question does not interrupt; an ended task routes as new; several running tasks pick as designed, seen live. | to create | pending |
+None
 
 ## Last closed
+
+I-063 (task injection) closed 2026-11-28 on its exit criteria: the design
+(S1, T-286); a message sent while a turn waits on a task it delegated
+joining that task as a steering ask, with `joined_task` and a notice (S2,
+T-287); its edge cases seen live with no change needed — a question
+refused, an ended task routed as a new turn, a coordinated task's child
+step chosen over the coordinator, several running and none named refused
+(S3, T-288). Still UNVERIFIED by a unit test: the runtime's lookup of a
+conversation's running tasks; `chat --resume` cannot itself inject.
 
 I-062 (the chat agent gets the project's history) closed 2026-11-28 on its
 exit criteria: the design (S1, T-283); a chat turn naming files or
