@@ -28,6 +28,11 @@ None.
 
 ### I-071 Release readiness
 
+#### T-305: I-071 S3 — changelog highlights
+- **Status**: ✅ done | **Priority**: medium | **Area**: CHANGELOG
+- **Desc**: six highlights for I-054 to I-070 (Semantic World, compiled context, per-criterion verification, the scheduler, work that survives restarts, paired daemons), each drawn from existing `### Added` entries.
+- **Acceptance passed** (2026-11-28): `[Unreleased]` has `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`, each once, in order (checked by listing its `###` headings: no duplicate).
+
 #### T-304: I-071 S2 — the drift fixed, the deferrals rewritten
 - **Status**: ✅ done | **Priority**: high | **Area**: docs, dev (gaps)
 - **Desc**: the four drift items S1 found, and the release scope's whole-row deferrals rewritten as missing-parts deferrals.

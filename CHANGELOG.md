@@ -14,6 +14,22 @@ Highlights since 0.1.0:
   export as OpenTelemetry traces.
 - **One product across clients**: one name for a conversation, the same wording for the same event,
   a GUI that works without a mouse, and one `default_agent` every client starts with.
+- **A Semantic World of the project**: a versioned world of files and Rust definitions, with evidence
+  and causes for each change, edits made outside koteli observed, and a merge refused over a definition
+  that changed under it; project memory follows definitions and supersedes what later tasks decided.
+- **Compiled context for every model call**: workers, the reviewer, the policy gateway, and each chat
+  turn get the memory, world facts, and recent events of the files they touch under one budget with a
+  header; a conversation's ledger of its delegated tasks survives compaction.
+- **Verification you can read per criterion**: a Tester writes tests named for the acceptance criteria,
+  each criterion's claim is `proven` only by a passing check, and a falsifier challenges what only a
+  model found met, sending the attempt back with the quoted line.
+- **A scheduler that shares files safely**: tasks on different definitions of one file run together,
+  consistency levels choose how a moved file is committed, domain limits share the slots, and
+  `koteli-cli task waits` says why the queue is stuck.
+- **Work that survives**: delegated tasks resume after a daemon restart, a provider outage suspends a
+  task instead of failing it, steering asks and idempotency keys survive restarts, and a message about
+  a running task joins it.
+- **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
 - **A falsifier challenges what only a model found met (I-070 S3)**: after a review, one more request to the
