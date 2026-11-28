@@ -285,8 +285,8 @@ hand-over to delegated tasks, so S3 is recent events only), accepted
   a header (`review_context_header`) and, under a budget from the reviewer
   model's `context_window` (the same rule), the project instructions, the
   project memory of the changed files (`review_project_memory`), and the
-  Semantic World facts about their definitions (`review_world_facts`),
-  with the same `Omitted`/`UNKNOWN`/`STALE` lines; its prompt says these
+  Semantic World facts about their definitions (`review_world_facts`), and,
+  since I-068, their recent events (`review_recent_events`), with the same `Omitted`/`UNKNOWN`/`STALE` lines; its prompt says these
   are history, not part of the change to judge.
 - The chat agent's projection (I-062 S2): for each fresh daemon chat turn,
   `router::named_files` finds the files the last user message names (paths

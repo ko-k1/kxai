@@ -78,6 +78,8 @@ pub struct ReviewHints {
     pub memory: Option<String>,
     /// The Semantic World facts about their definitions.
     pub world: Option<crate::world_facts::WorldFacts>,
+    /// What the journal recently recorded about them (I-068).
+    pub events: Option<String>,
     /// Sections whose source could not be read, and why.
     pub unknown: Vec<(&'static str, String)>,
 }
@@ -146,6 +148,12 @@ impl ReviewModels for ApplicationBehaviorFactory {
         match self.world_facts_for(task, files.to_vec()).await {
             Ok(world) => hints.world = world,
             Err(reason) => hints.unknown.push(("Semantic World", reason)),
+        }
+        if task.tool_permissions.read {
+            match self.recent_events_of(files, &task.id.to_string()).await {
+                Ok(events) => hints.events = events,
+                Err(reason) => hints.unknown.push(("recent events", reason)),
+            }
         }
         hints
     }
@@ -591,6 +599,16 @@ fn compiled_hints(
         });
         sources.push(Some("review_world_facts"));
     }
+    if let Some(body) =
+        unknown("recent events").or_else(|| hints.events.clone().map(SectionBody::Lines))
+    {
+        sections.push(Section {
+            name: "recent events",
+            body,
+            notes: Vec::new(),
+        });
+        sources.push(Some("review_recent_events"));
+    }
     if sections.is_empty() {
         return Vec::new();
     }
@@ -705,6 +723,10 @@ mod tests {
                 ],
             }),
             unknown: Vec::new(),
+            events: Some(
+                "Recent events about these files:\n[2026-11-28 09:00] task-1 wrote src/lib.rs"
+                    .into(),
+            ),
         };
 
         let messages = compiled_hints(Some(instructions), hints, None);
@@ -719,7 +741,8 @@ mod tests {
                 "review_context_header",
                 "project_instructions:AGENTS.md",
                 "review_project_memory",
-                "review_world_facts"
+                "review_world_facts",
+                "review_recent_events"
             ]
         );
         assert!(
@@ -742,10 +765,13 @@ mod tests {
         let memory = format!("Project memory:\n{}", "x".repeat(70 * 1024));
         let hints = ReviewHints {
             memory: Some(memory),
-            unknown: vec![(
-                "Semantic World",
-                "the entity table or evidence log could not be read".into(),
-            )],
+            unknown: vec![
+                (
+                    "Semantic World",
+                    "the entity table or evidence log could not be read".into(),
+                ),
+                ("recent events", "the journal could not be read".into()),
+            ],
             ..ReviewHints::default()
         };
 
@@ -764,6 +790,13 @@ mod tests {
             messages[0]
                 .content
                 .contains("UNKNOWN: Semantic World (the entity table"),
+            "{}",
+            messages[0].content
+        );
+        assert!(
+            messages[0]
+                .content
+                .contains("UNKNOWN: recent events (the journal could not be read)"),
             "{}",
             messages[0].content
         );

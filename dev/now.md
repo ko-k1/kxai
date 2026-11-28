@@ -19,6 +19,10 @@ None
 
 ## Last closed
 
+I-068 (recent events for reviewers) closed 2026-11-28 on its exit criteria:
+the reviewer's compiled history carries the changed files' recent events
+after their memory and world facts (S1, T-296).
+
 I-067 (rough edges) closed 2026-11-28 on its exit criteria: the journal
 lock a fork briefly holds is retried in-process, which explained the
 gate's restart-test flake (S1, T-293); `chat --resume` sends what is typed

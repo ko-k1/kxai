@@ -16,6 +16,8 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **The reviewer sees the changed files' recent events too (I-068)**: other tasks' writes and outcomes,
+  refused writes, and conflicts follow the project memory and Semantic World facts in its compiled history.
 - **The policy gateway is told its targets' history (I-065)**: when the rules cannot decide which of a
   task's targets must change together and a model is asked, the question is followed by the targets'
   compiled project memory, Semantic World facts, and recent events, so an earlier failure from changing
