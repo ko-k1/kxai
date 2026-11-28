@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-075 Re-routing a stalled attempt
+
+#### T-317: I-075 S1 — design stall re-routing
+- **Status**: ✅ done | **Priority**: high | **Area**: docs (model router)
+- **Desc**: the [design](../docs/operations/model-router.md#re-routing-a-stalled-attempt-design-i-075): stalls counted by the worker's loop (4 turns of failed calls, one call 3 times in a row, 12 turns without an edit for a writer); `AgentError::Stalled(reason)`; the next tier up, or the strongest tier from a non-tier profile; once per task beside the context move; `plan.routed` `stalled on …; continued on …`.
+- **Acceptance passed** (2026-11-29): the user accepted every recommendation, the new error variant among them.
+
 ### I-074 Interaction scopes and interruption
 
 #### T-316: a common word names no definition in chat routing
