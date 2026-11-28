@@ -28,6 +28,11 @@ None.
 
 ### I-074 Interaction scopes and interruption
 
+#### T-316: a common word names no definition in chat routing
+- **Status**: ✅ done | **Priority**: high | **Area**: application (router)
+- **Desc**: found in T-315's live check: `router::scan` matched every word against definition names, so `a` named `fn a` and "what is a trait?" routed `project` (and "fix a bug" could have become a new task). A plain word now names a definition only with at least 3 characters and outside `PLAIN_WORDS`; one written as code (backticks, `::`, `_`, `()`, an inner capital) always may.
+- **Acceptance passed** (2026-11-29): regression test `a_common_or_short_word_names_no_definition_unless_written_as_code` failed first (`what is a trait?`: `Project`) and passes; the existing router tests (`rename add`, a definition `add` of 3 letters) still pass. Live with a scratch daemon whose project defines `fn a`: `what is a trait?` → `scope ephemeral`, ``what does `a` return?`` → `scope project`.
+
 #### T-315: I-074 S3 — interaction scopes
 - **Status**: ✅ done | **Priority**: high | **Area**: application (router, chat, scopes, compaction), core (model), protocol (chat), TUI (one literal)
 - **Desc**: [plan](../.agents/plans/2026-11-29-i074-s3-scopes.md): `router::Scope` on each `Route` and its line; optional `scope` on core `Message` and wire `ChatMessage`, converted both ways; an ephemeral turn's messages marked at its end; `scopes::ScopedChatBackend` drops ephemeral messages before the last 3 user requests from each request; compaction summarizes without them.

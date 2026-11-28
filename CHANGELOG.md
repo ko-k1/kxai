@@ -1959,6 +1959,10 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A common word no longer names a definition in chat routing**: a plain word shorter than three characters, or a
+  common English or generic name (`the`, `new`, `main`, …), no longer matches a definition of that name, so "what is
+  a trait?" stays an ephemeral question in a project with `fn a`; a name in backticks, or with `::`, `_`, `()`, or an
+  inner capital, still matches.
 - **A task a graceful daemon stop interrupted resumes at the next start**: the stop removed the running
   agents' snapshots that resuming at start reads, so such a task stayed interrupted with no reason logged
   until `task retry`; the stop now keeps them, as it keeps the task's record.
