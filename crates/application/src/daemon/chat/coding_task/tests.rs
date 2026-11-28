@@ -1203,6 +1203,11 @@ async fn a_reviewed_high_risk_merge_says_the_review_is_no_verification() {
                 ValidationStatus::Passed,
                 Some("1 of 1 criteria met"),
             ),
+            check(
+                koteli_core::claims::CLAIMS_CHECK,
+                ValidationStatus::Passed,
+                Some("1. reviewed: a session older than an hour is rejected"),
+            ),
         ],
         ..reading(TaskState::Merged)
     };
@@ -1235,6 +1240,16 @@ async fn a_reviewed_high_risk_merge_says_the_review_is_no_verification() {
     assert!(
         text.contains("reviewed by an independent model, which is not verification"),
         "{text}"
+    );
+    assert!(
+        text.contains(
+            "Claims per acceptance criterion (proven only by a check the system ran; reviewed is a model's opinion):\n1. reviewed: a session older than an hour is rejected"
+        ),
+        "each criterion's claim is listed: {text}"
+    );
+    assert!(
+        !text.contains("`Claims` passed"),
+        "a claim is no check: {text}"
     );
 }
 

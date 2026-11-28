@@ -13,12 +13,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use koteli_core::claims;
 use koteli_core::criteria;
 use koteli_core::dispute::{self, Dispute, DisputeLedger, Settler};
 use koteli_core::message::WaitClock;
 use koteli_core::model::{Conversation, Message, SamplingBackend};
 use koteli_core::repository::Repository;
-use koteli_core::review::{self, Verdict};
+use koteli_core::review::{self, Finding, Verdict};
 use koteli_core::usage::ModelCall;
 use koteli_core::validation::{
     CheckRun, ValidationPipeline, ValidationReport, ValidationResult, ValidationStatus,
@@ -281,25 +282,37 @@ impl ReviewingPipeline {
         });
     }
 
-    /// The `Review` check, and the `ReviewDispute` check when a finding and
-    /// the implementer's dispute of it both stand.
+    /// The `Review` check, the `ReviewDispute` check when a finding and the
+    /// implementer's dispute of it both stand, and the grounded findings the
+    /// claims are derived from (none when the review did not run).
     async fn review(
         &self,
         workspace: &WorkspaceView,
         task: &Task,
-    ) -> (ValidationResult, Option<ValidationResult>) {
+    ) -> (ValidationResult, Option<ValidationResult>, Vec<Finding>) {
         if checks_for(task).is_empty() {
             return (
                 review::skipped("no acceptance criteria or specialist checks to review against"),
                 None,
+                Vec::new(),
             );
         }
         let Some(installed) = self.installed.get() else {
-            return (review::skipped("no reviewer model is installed"), None);
+            return (
+                review::skipped("no reviewer model is installed"),
+                None,
+                Vec::new(),
+            );
         };
         let model = match installed.models.model_for(task).await {
             Ok(model) => model,
-            Err(error) => return (review::skipped(format!("no reviewer model: {error}")), None),
+            Err(error) => {
+                return (
+                    review::skipped(format!("no reviewer model: {error}")),
+                    None,
+                    Vec::new(),
+                );
+            }
         };
         let (disputes, notes) =
             dispute::ground(installed.disputes.take(task.id), workspace.changes());
@@ -322,7 +335,7 @@ impl ReviewingPipeline {
                 .map_err(|error| review::skipped(format!("the reviewer's {error}")))
         }) {
             Ok(findings) => review::ground(findings, workspace.changes()),
-            Err(skipped) => return (with_notes(skipped, &notes).with_run(run), None),
+            Err(skipped) => return (with_notes(skipped, &notes).with_run(run), None, Vec::new()),
         };
         let (findings, contests) = dispute::contest(findings, &disputes);
         installed.disputes.record_unmet(
@@ -343,6 +356,7 @@ impl ReviewingPipeline {
         (
             result.with_run(run),
             dispute::check(&contests, settler(task)),
+            findings,
         )
     }
 
@@ -523,11 +537,41 @@ impl ValidationPipeline for ReviewingPipeline {
         waits: &WaitClock,
     ) -> Result<ValidationReport, SystemError> {
         let mut report = self.inner.validate(workspace, task, waits).await?;
+        let findings = self.reviewed(workspace, task, &mut report).await;
+        // WHY every task with criteria, reviewed or not: a claim says what
+        // the system's own checks cover, which needs no model (I-070).
+        let recorded = claims::claims(
+            &task.brief.acceptance_criteria,
+            workspace.changes(),
+            &report.results,
+            &findings,
+        );
+        if let Some(recorded) = claims::check(&recorded) {
+            info!(
+                task = %task.id,
+                claims = recorded.message.as_deref().unwrap_or(""),
+                "claims per acceptance criterion"
+            );
+            report.results.push(recorded);
+        }
+        Ok(report)
+    }
+}
+
+impl ReviewingPipeline {
+    /// Add the review's checks to `report` when the change gets one, and
+    /// return its grounded findings.
+    async fn reviewed(
+        &self,
+        workspace: &WorkspaceView,
+        task: &Task,
+        report: &mut ValidationReport,
+    ) -> Vec<Finding> {
         // WHY after the checks: a change they reject costs no model call.
         if !reviews(&task.brief) || !report.accepted() {
-            return Ok(report);
+            return Vec::new();
         }
-        let (result, contested) = self.review(workspace, task).await;
+        let (result, contested, findings) = self.review(workspace, task).await;
         info!(
             task = %task.id,
             status = ?result.status,
@@ -548,7 +592,7 @@ impl ValidationPipeline for ReviewingPipeline {
             );
             report.results.push(contested);
         }
-        Ok(report)
+        findings
     }
 }
 
@@ -1146,6 +1190,22 @@ mod tests {
                 .is_some_and(|message| message.contains("`pub const TTL: u64 = 7200;`")),
             "{review:?}"
         );
+        assert_eq!(
+            claims_of(&report).as_deref(),
+            Some(
+                "1. refuted (review quotes src/auth/session.rs: `pub const TTL: u64 = 7200;`): \
+                 a session older than an hour is rejected"
+            ),
+            "the refuted claim quotes the change"
+        );
+    }
+
+    fn claims_of(report: &ValidationReport) -> Option<String> {
+        report
+            .results
+            .iter()
+            .find(|result| result.check_name == claims::CLAIMS_CHECK)
+            .and_then(|result| result.message.clone())
     }
 
     #[tokio::test]
@@ -1174,6 +1234,11 @@ mod tests {
             review.message.as_deref(),
             Some("3 of 3 criteria met; reviewed by profile reviewer (scripted)"),
             "the security target adds two specialist checks"
+        );
+        assert_eq!(
+            claims_of(&report).as_deref(),
+            Some("1. reviewed: a session older than an hour is rejected"),
+            "claims cover the delegator's criteria, not the specialist checks"
         );
         let seen = models.model.seen.lock().unwrap();
         let question = &seen[0].messages[0].content;

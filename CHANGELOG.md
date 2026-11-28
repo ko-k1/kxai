@@ -16,6 +16,11 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **A claim per acceptance criterion in each delegation report (I-070 S2)**: every criterion is listed as
+  `proven` (only by a passing check that covers it: its `test:`/`file:`/`pub:` form, or a Tester's
+  `criterion_<n>_…` test with `Tests` passing), `refuted` (with the quoted line), `reviewed` (a model's
+  opinion), or `unchecked`; claims are kept as evidence and never change the verification state. The Tester
+  step is told to name its tests so.
 - **A conversation's ledger survives compaction (I-069 S2)**: every chat turn of a conversation that
   delegated tasks starts with their ledger — each task's state and verification, the definitions its
   commit changed (and whether they changed since), and what is still open — rebuilt from koteli's task

@@ -28,6 +28,11 @@ None.
 
 ### I-070 Claims and adversarial verification
 
+#### T-301: I-070 S2 — a claim per criterion in the report
+- **Status**: ✅ done | **Priority**: high | **Area**: core (claims, verification), application (reviewer, report), agents (coordinator)
+- **Desc**: [plan](../.agents/plans/2026-11-28-i070-s2-claims.md): pure `koteli_core::claims` (derive, record, parse, merge); the reviewing pipeline records `Claims` for every task with criteria; `assess` ignores it; the report lists the merged claims; the Tester is told `criterion_<n>_…`.
+- **Acceptance passed** (2026-11-28): live with a scratch daemon and the stub on `src/auth/session.rs` with two criteria: the Tester wrote `criterion_1_it_builds`, `Tests` passed, the report listed `1. proven (test tests/koteli_01a2221a.rs::criterion_1_it_builds): …` and `2. reviewed: the crate still builds`, verification stayed `VERIFIED`, `Claims` was not in the checks line, and `evidence.jsonl` held both sub-tasks' `Claims:` statements. Unit tests seen failing under sabotage: the Tests requirement, the met-section reading, merge order, findings reaching claims, `assess` ignoring `Claims`, the report block and checks-line filter, the Tester naming.
+
 #### T-300: I-070 S1 — design claims and the falsifier
 - **Status**: ✅ done | **Priority**: high | **Area**: docs (adaptive orchestration)
 - **Desc**: the [design](../docs/core/adaptive-orchestration.md#claims-and-adversarial-verification-design-i-070): a claim per criterion (`proven`, `refuted`, `reviewed`, `unchecked`); the tester names tests `criterion_<n>_…`, proven when such a test is in the change and `Tests` passed; a `Claims` report block and `check` evidence; one falsifier request per review for unproven met criteria, grounded by the reviewer's rule.

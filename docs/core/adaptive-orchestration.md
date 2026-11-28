@@ -1100,6 +1100,20 @@ What a run works on:
   design's wrapper pipeline was not needed). These three do not wait for
   `Tests`. The `run_coding_task` description teaches every form. The
   independent review (AO7a) leaves these criteria out (I-032 S4).
+- **Claims per criterion (I-070 S2)** — `koteli_core::claims` derives one
+  claim per acceptance criterion for each validated attempt, recorded by
+  the reviewing pipeline as the `Claims` check for every task with
+  criteria, reviewed or not: `proven` when its `Criteria` form is listed
+  met, or when a Rust file the change writes holds `fn criterion_<n>_…`
+  (n: its number in the brief, from 1) and `Tests` passed; `refuted` by a
+  grounded `unmet` (its quote shown) or an unmet form; `reviewed` when the
+  reviewer found it met; else `unchecked`. The check always passes and
+  `verification::assess` ignores it, so the state is unchanged; it becomes
+  `check` evidence like every recorded check. The report leaves it out of
+  the checks line and lists the claims merged across the current
+  sub-tasks (a refutation outranks a proof, a proof a review) under
+  `Claims per acceptance criterion`. A Tester step with criteria is told
+  the naming and given the criteria numbered.
 - **Completion gate (AO6b)** — between an accepted validation and the
   commit, the workflow asks `koteli_core::completion_gate::CompletionGate`
   about a task whose checks assess below `VERIFIED` when its risk is high or
@@ -1548,7 +1562,7 @@ Build slices, each with its own acceptance:
 
 ## Claims and adversarial verification (design, I-070)
 
-**Accepted by the user 2026-11-28 (I-070 S1), with every recommendation below. Not built yet.**
+**Accepted by the user 2026-11-28 (I-070 S1), with every recommendation below. Decisions 1–4 built by S2 ([What exists today](#what-exists-today)); the falsifier (decision 5) not yet.**
 
 ### Evidence
 

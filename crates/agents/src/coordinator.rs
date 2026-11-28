@@ -595,6 +595,26 @@ fn order_children(children: &mut [Task], steps: &[PlanStep]) {
                  check_change passes, stop and report the tests you wrote.",
                 children[index].description
             );
+            // WHY numbered here: the name is how the runtime ties a passing
+            // test to the criterion it proves (I-070), and the worker's
+            // context lists the criteria unnumbered.
+            let criteria = &children[index].brief.acceptance_criteria;
+            if !criteria.is_empty() {
+                let numbered: Vec<String> = criteria
+                    .iter()
+                    .enumerate()
+                    .map(|(at, criterion)| format!("{}. {criterion}", at + 1))
+                    .collect();
+                let naming = format!(
+                    "\n\nName each test of an acceptance criterion `{}<what it checks>`, with the \
+                     criterion's number below; a test named so is how koteli knows it proves \
+                     that criterion:\n{}",
+                    // INVARIANT: the form `koteli_core::claims::test_prefix` reads.
+                    "criterion_<n>_",
+                    numbered.join("\n")
+                );
+                children[index].description.push_str(&naming);
+            }
             continue;
         }
         // WHY every step: each child carries the whole task's words, and a
@@ -1376,6 +1396,37 @@ mod tests {
             tester.contains(&task.description),
             "the change it tests: {tester}"
         );
+        let mut without = task.clone();
+        without.brief.acceptance_criteria.clear();
+        let mut plain: Vec<Task> = steps
+            .iter()
+            .map(|step| child_for(&without, step, AgentId::new(), 1_000))
+            .collect();
+        order_children(&mut plain, &steps);
+        assert!(
+            !plain[1].description.contains("criterion_"),
+            "no criteria, no naming: {}",
+            plain[1].description
+        );
+
+        let mut with_criteria = task.clone();
+        with_criteria.brief.acceptance_criteria =
+            vec!["empty input is an error".into(), "output is sorted".into()];
+        let mut children: Vec<Task> = steps
+            .iter()
+            .map(|step| child_for(&with_criteria, step, AgentId::new(), 1_000))
+            .collect();
+        order_children(&mut children, &steps);
+        assert!(
+            children[1].description.ends_with(
+                "Name each test of an acceptance criterion `criterion_<n>_<what it checks>`, \
+                 with the criterion's number below; a test named so is how koteli knows it \
+                 proves that criterion:\n1. empty input is an error\n2. output is sorted"
+            ),
+            "{}",
+            children[1].description
+        );
+        assert!(!children[0].description.contains("criterion_"));
     }
 
     type ExpectedError = fn(&CoordinatorBuildError) -> bool;
