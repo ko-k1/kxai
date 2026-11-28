@@ -49,6 +49,14 @@ pub struct TaskRecord {
     /// `plan` is: a record without it decodes and is written as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub committed: Vec<CommittedFile>,
+    /// The id of the commit that merged the task, so the world names the
+    /// version it made exactly (I-061 S4).
+    ///
+    /// WHY optional within version 1 (approved 2026-11-27, I-061 S1), as
+    /// `plan` and `committed` are: a record without it decodes and is
+    /// written as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
 }
 
 /// A compiled plan as a task record keeps it: what `task status` and
@@ -121,7 +129,14 @@ impl TaskRecord {
             timing: None,
             plan: None,
             committed: Vec::new(),
+            commit: None,
         }
+    }
+
+    /// This record, keeping the id of the commit that merged its task.
+    pub fn with_commit(mut self, commit: Option<String>) -> Self {
+        self.commit = commit;
+        self
     }
 
     /// This record, keeping the files its task committed.
@@ -330,6 +345,20 @@ pub(crate) mod tests {
         record.plan = Some(routed.clone());
         let decoded = TaskRecord::decode(&record.encode().unwrap()).unwrap();
         assert_eq!(decoded.plan, Some(routed));
+    }
+
+    #[test]
+    fn a_record_keeps_its_commit_id_and_one_without_writes_no_field() {
+        let record = TaskRecord::new(task()).with_commit(Some("commit-1".into()));
+        let encoded = serde_json::to_value(&record).unwrap();
+        assert_eq!(encoded["commit"], "commit-1");
+        let decoded = TaskRecord::decode(&record.encode().unwrap()).unwrap();
+        assert_eq!(decoded.commit.as_deref(), Some("commit-1"));
+
+        let plain = serde_json::to_value(TaskRecord::new(task())).unwrap();
+        assert!(plain.get("commit").is_none(), "{plain}");
+        let older = TaskRecord::decode(&serde_json::to_vec(&plain).unwrap()).unwrap();
+        assert_eq!(older.commit, None);
     }
 
     #[test]

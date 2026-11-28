@@ -521,6 +521,10 @@ impl Runtime {
                 })
                 .collect(),
         );
+        self.task_commits
+            .write()
+            .await
+            .insert(task_id, commit_id.to_string());
         self.merge_task(task_id).await?;
 
         self.publish_event(

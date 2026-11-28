@@ -16,6 +16,9 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **A task record keeps the commit that merged it (I-061 S4)**: the record's optional `commit` field
+  lets the Semantic World link each world version to the task whose commit made it exactly, even when two
+  tasks committed the same files back to back; older records still match by files.
 - **Chat turns cannot overwrite a definition changed since they read it; the world names who changed
   each block (I-061 S3)**: a chat turn's write of a `.rs` file is refused as a tool error naming the
   definition when that definition also changed since the turn read the file, so the model reads it again;
