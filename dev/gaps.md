@@ -404,6 +404,15 @@ Distributed Protocol rows, durable input messages, deduplication, mailboxes).
 The table below records the 2026-11-19 deferrals this replaces; a row leaves
 it as its Initiative builds it.
 
+**Kept in pre-release scope by the user on 2026-11-28** (after I-071 S1
+found 14 Partial rows whose missing parts no deferral covers; the user chose
+to build all four groups): the Semantic World depth (the [Memory](#memory)
+and [Semantic World](#semantic-world) rows, the Context Compiler's `STALE`),
+routing and hierarchy (the Root Coordinator, interaction routing's scopes
+and interruption, the [Model Router](#model-router) rows), the durable
+runtime's other tools without waiting and steering across a restart, and
+domain limits on cost or tokens. None of their missing parts is deferred.
+
 **Whole rows deferred**: none since 2026-11-28 (I-071 S2). The 2026-11-19
 deferrals of whole rows, replaced on 2026-11-26 as above, all received a
 partial build; with the user's approval (I-071 S1) their remaining parts

@@ -15,7 +15,31 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-072
+- **Status**: approved (by the user 2026-11-28, "Approve")
+- **Outcome**: **tools without waiting, and steering that survives a restart**: a worker's `ask_human` can be sent without waiting (the worker keeps working, and the answer joins a later turn, as `check_change {"wait": false}` does since I-059 S4c), and the steering state a human set on a worker (paused or under the human's control, a pending approve or deny) is kept with the task and holds after a daemon restart, as asks do since I-059 S4b. Each part seen live with a scratch daemon and the stub ([execution runtime](../docs/core/execution-runtime.md), [worker agent](../docs/agents/worker-agent.md)).
+- **Why now**: chosen by the user 2026-11-28 (group C of the 14 uncovered Partial rows, recommended first); the "Input messages, deduplication, async tool dispatch, mailboxes, distributed runtime" row lists "other tools without waiting, other steering actions across a restart" as missing.
+- **Source gaps**: Durable Execution Runtime (that row); owning page: [execution runtime](../docs/core/execution-runtime.md).
+- **Scope**:
+  - S1 (design, no code): which tools may run without waiting (`ask_human`; `spawn_subtask`, if its wait can be split from the coordinator's), how a pending answer reaches the worker and what happens if the attempt ends first; which steering states are kept (control mode, pending approvals), where (the task checkpoint, a persisted change), and how a restarted worker resumes under them.
+  - S2: `ask_human` without waiting, seen live.
+  - S3: steering state across a restart, seen live.
+- **Non-goals**: a distributed runtime (the row's third missing part, left for a later Initiative with the distributed rows), new tools.
+- **Decisions to make**: S1's choices; persisted changes (checkpoint fields; ask first).
+- **First Vertical Slice**: S1.
+- **Dependencies**: I-059 S4b (mailboxes kept with the checkpoint), S4c (background `check_change`), I-041 (asking the delegating human).
+- **Verification**: unit tests seen failing first; live checks restarting a scratch daemon; the gate.
+- **Feedback checkpoint**: after S1.
+- **Exit criteria**: S2 and S3 seen live; the row's "Missing" loses its first two parts.
+- **Deferred**: none yet.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | A design decides the tools, the steering states kept, and how a restarted worker resumes; the user decides. | to create | pending |
+| S2 | A worker sends `ask_human` without waiting, keeps editing, and reads the answer on a later turn, seen live. | to create | pending |
+| S3 | A paused worker stays paused across a daemon restart, seen live. | to create | pending |
 
 ## Last closed
 
