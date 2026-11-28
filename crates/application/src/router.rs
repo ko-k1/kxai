@@ -39,6 +39,27 @@ impl RouteClass {
     }
 }
 
+/// What a turn's interaction belongs to (I-074 decision 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// An answer naming nothing of the project: kept out of later context.
+    Ephemeral,
+    /// A turn about the project's files or definitions, or a new task.
+    Project,
+    /// A client command.
+    Conversation,
+}
+
+impl Scope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ephemeral => "ephemeral",
+            Self::Project => "project",
+            Self::Conversation => "conversation",
+        }
+    }
+}
+
 /// The router's decision for one message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
@@ -47,19 +68,26 @@ pub struct Route {
     pub targets: Vec<String>,
     /// Why, in one line.
     pub reason: String,
+    pub scope: Scope,
 }
 
 impl Route {
     /// The line the model and the user read.
     pub fn line(&self) -> String {
         if self.targets.is_empty() {
-            format!("Routing: {} ({})", self.class.as_str(), self.reason)
+            format!(
+                "Routing: {} ({}; scope {})",
+                self.class.as_str(),
+                self.reason,
+                self.scope.as_str()
+            )
         } else {
             format!(
-                "Routing: {} with targets {} ({})",
+                "Routing: {} with targets {} ({}; scope {})",
                 self.class.as_str(),
                 self.targets.join(", "),
-                self.reason
+                self.reason,
+                self.scope.as_str()
             )
         }
     }
@@ -97,6 +125,7 @@ pub fn route(
             class: RouteClass::Control,
             targets: Vec::new(),
             reason: "a client command".into(),
+            scope: Scope::Conversation,
         };
     }
     let scanned = scan(text, &is_file, &files_of);
@@ -107,26 +136,37 @@ pub fn route(
             .is_some_and(|first| QUESTION_WORDS.contains(&first.as_str()));
     let change = scanned.verb_at.map(|at| scanned.lower[at].clone());
     let (files, named) = (scanned.files, scanned.named);
+    // WHY the files: a question about a named file is about the project,
+    // and a later turn on that file may need its answer.
+    let scope = if files.is_empty() {
+        Scope::Ephemeral
+    } else {
+        Scope::Project
+    };
     match (question, change, files.is_empty()) {
         (false, Some(verb), false) => Route {
             class: RouteClass::NewTask,
             targets: files.into_iter().collect(),
             reason: format!("names {} and asks to {verb}", named.join(", ")),
+            scope: Scope::Project,
         },
         (true, _, _) => Route {
             class: RouteClass::Answer,
             targets: Vec::new(),
             reason: "asks a question".into(),
+            scope,
         },
         (false, Some(verb), true) => Route {
             class: RouteClass::Answer,
             targets: Vec::new(),
             reason: format!("asks to {verb} but names no project file or definition"),
+            scope: Scope::Ephemeral,
         },
         (false, None, _) => Route {
             class: RouteClass::Answer,
             targets: Vec::new(),
             reason: "asks for no change".into(),
+            scope,
         },
     }
 }
@@ -232,6 +272,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_turn_s_scope_is_ephemeral_only_when_it_names_nothing_of_the_project() {
+        let is_file = |path: &str| path == "src/lib.rs";
+        let none = |_: &str| Vec::new();
+        let cases = [
+            ("what is a trait?", Scope::Ephemeral),
+            ("explain lifetimes", Scope::Ephemeral),
+            ("fix the build", Scope::Ephemeral),
+            ("what does src/lib.rs do?", Scope::Project),
+            ("fix src/lib.rs", Scope::Project),
+            ("/compact", Scope::Conversation),
+        ];
+        for (message, scope) in cases {
+            assert_eq!(route(message, is_file, none).scope, scope, "{message}");
+        }
+        assert!(
+            route("what is a trait?", is_file, none)
+                .line()
+                .ends_with("; scope ephemeral)")
+        );
+    }
+
+    #[test]
     fn a_question_ends_with_a_question_mark_or_starts_with_a_question_word() {
         assert!(is_question("does it build?"));
         assert!(is_question("Why does add fail"));
@@ -288,7 +350,7 @@ mod tests {
         assert_eq!(by_definition.targets, ["src/math.rs"]);
         assert_eq!(
             by_definition.line(),
-            "Routing: new_task with targets src/math.rs (names add and asks to rename)"
+            "Routing: new_task with targets src/math.rs (names add and asks to rename; scope project)"
         );
     }
 

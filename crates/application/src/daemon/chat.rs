@@ -9,6 +9,7 @@ mod instructions;
 mod notices;
 mod prompt;
 mod routed;
+mod scopes;
 mod session;
 mod unattended;
 mod usage;
@@ -1052,7 +1053,12 @@ impl ChatService {
         )
         .with_delegated_work(delegated)
         .with_progress_sink(progress)
-        .with_usage(self.usage.clone(), model);
+        .with_usage(self.usage.clone(), model)
+        .ephemeral(
+            route
+                .as_ref()
+                .is_some_and(|route| route.scope == crate::router::Scope::Ephemeral),
+        );
 
         self.expire_sessions().await;
         let session = Arc::new(
@@ -1543,6 +1549,7 @@ mod tests {
             class,
             targets: Vec::new(),
             reason: String::new(),
+            scope: crate::router::Scope::Project,
         };
         let decided =
             routed_permissions(RouterMode::Decide, Some(&route(RouteClass::NewTask)), all);

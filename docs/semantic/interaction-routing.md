@@ -9,7 +9,7 @@ reading_order: 8
 
 # Interaction Routing
 
-Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises or constrains it is built ([what exists today](#what-exists-today), I-056 S5), and in `decide` mode delegates a new task without a model call (I-066); [task injection](#task-injection-design-i-063) built (I-063 S2), and interruption from chat (I-074 S2); scopes are Future** as of 2026-11-29.
+Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises or constrains it is built ([what exists today](#what-exists-today), I-056 S5), and in `decide` mode delegates a new task without a model call (I-066); [task injection](#task-injection-design-i-063) built (I-063 S2), interruption from chat (I-074 S2), and scopes that keep ephemeral turns out of later context (I-074 S3) are built** as of 2026-11-29.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -131,7 +131,7 @@ This makes interruption graph-based rather than stack-based.
 
 ## Scopes and interruption (design, I-074)
 
-**Accepted by the user 2026-11-29 (I-074 S1), with every recommendation below. Decisions 1–3 built by S2 ([what exists today](#what-exists-today)); scopes (4–5) not yet.**
+**Accepted by the user 2026-11-29 (I-074 S1), with every recommendation below. Decisions 1–3 built by S2, 4–5 by S3 ([what exists today](#what-exists-today)).**
 
 ### Evidence
 
@@ -328,6 +328,20 @@ named, the send is refused. The client
 surfaces (CLI, TUI, TCP, HTTP) are described by the separate
 [interaction model](../agents/interaction-model.md).
 
+
+Scopes (I-074 S3): each routed turn's `Routing:` line ends with its scope
+(`…; scope ephemeral)`): `ephemeral` for an answer naming no project file or
+definition, `project` for one naming some or for a new task, `conversation`
+for a client command (a message that joins or steers a task starts no turn
+and gets the notice instead). When an ephemeral turn ends, its messages
+(the question, the answer, any tool calls) are marked `scope: "ephemeral"`
+on the stored message (`ChatMessage::scope`, absent when unset), and every
+later request leaves them out once they precede the conversation's last 3
+user requests (`scopes::ScopedChatBackend`, around the chat backend like the
+guidance messages); `conversation.compact` leaves them out of what it
+summarizes. The conversation, and what clients show, keep them. The scope
+rests on the router's naming: a word that is a definition's name, however
+short (`a`), names the project, so a question with it is `project`.
 
 Interruption (I-074 S2): before joining, a message that is only a control
 phrase (`injection::control_of`, after trimming, case, and a final `.`,

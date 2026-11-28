@@ -32,6 +32,10 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Ephemeral questions stay out of later context (I-074 S3)**: each routed turn's `Routing:` note names its scope;
+  a question that names nothing of the project is `ephemeral`, its messages are marked (`scope`, an optional field on
+  stored and wire chat messages), and later turns' requests and compaction leave it out after three turns, while the
+  conversation still shows it.
 - **Pause, resume, or redirect a running task from chat (I-074 S2)**: while a delegated task runs, a message that is
   only `stop`, `wait`, `pause`, or `hold on` pauses its worker (kept across a restart), `go on` or `continue` resumes
   it, and `instead, …` hands it a new instruction; Japanese forms work too. Nothing is cancelled, and the conversation

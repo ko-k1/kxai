@@ -289,6 +289,7 @@ impl SessionStore {
                 trust: Default::default(),
                 source: None,
                 images: Vec::new(),
+                scope: None,
             },
             agent: legacy.agent.unwrap_or_default(),
             model: legacy.model.unwrap_or_default(),

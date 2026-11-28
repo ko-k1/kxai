@@ -247,7 +247,10 @@ runs, joins a task that conversation delegated and that is still running
 (the newest whose targets it names, or the only one) instead of being
 refused as `TurnInProgress`: its worker receives it as a steering ask; a
 message that is only `stop`, `wait`, `go on`, or begins `instead,` (and
-their Japanese forms) pauses, resumes, or redirects that task instead
+their Japanese forms) pauses, resumes, or redirects that task instead. A
+question naming nothing of the project is scoped `ephemeral` and leaves
+later turns' requests after three turns, though the conversation keeps it
+([scopes](../semantic/interaction-routing.md#what-exists-today), I-074 S3)
 ([task injection](../semantic/interaction-routing.md#what-exists-today), I-063).
 
 ## Project instructions

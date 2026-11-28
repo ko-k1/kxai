@@ -161,11 +161,16 @@ impl ChatService {
         };
         let removed = &messages[..split];
         let removed_tokens = estimate_messages_tokens(removed);
+        // WHY left out: an ephemeral exchange named nothing of the project,
+        // and the summary is what every later turn reads (I-074 S3).
+        let summarized =
+            super::scopes::without_ephemeral(removed, |message| message.scope.as_deref());
+        let summarized = summarized.as_slice();
         let max_output_tokens = summary_output_limit(params.context_window);
         // WHY the `compactor` profile: the one clients compacted with, so a
         // configured summary model keeps answering.
         let response = match self.backend(Some("compactor")).await {
-            Ok(backend) => extract_session_summary(removed, &*backend, max_output_tokens).await,
+            Ok(backend) => extract_session_summary(summarized, &*backend, max_output_tokens).await,
             Err(failure) => Err(failure),
         };
         let (candidate, telemetry, token_usage, mut method) = match response {
@@ -184,7 +189,7 @@ impl ChatService {
             candidate
         } else {
             method = "local_fallback";
-            let fallback = local_structured_summary(removed, max_output_tokens);
+            let fallback = local_structured_summary(summarized, max_output_tokens);
             if !accepts_summary(&fallback, removed_tokens) {
                 let mut result = nothing(
                     record.summary(size),
@@ -818,6 +823,81 @@ mod tests {
 
     /// The daemon compacts its stored copy, cut between whole turns; the
     /// result says what the summary replaced, for the client to do the same.
+    #[tokio::test]
+    async fn compaction_leaves_ephemeral_exchanges_out_of_the_summary() {
+        use super::super::conversations::{TurnEnd, TurnStart};
+        let project = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let runtime = daemon(project.path(), home.path()).await;
+        let application = runtime.application();
+        let chat = application.chat();
+        let long = "the parser fails on an empty input line ".repeat(60);
+        let mut messages = Vec::new();
+        for n in 0..6 {
+            let mut question = ChatMessage::user(format!("question {n} WORD{n}: {long}"));
+            let mut answer = ChatMessage::assistant(format!("answer {n} WORD{n}: {long}"));
+            if n % 2 == 1 {
+                question.scope = Some("ephemeral".into());
+                answer.scope = Some("ephemeral".into());
+            }
+            messages.push(question);
+            messages.push(answer);
+        }
+        let store = chat.conversations.clone();
+        let seeded = messages.clone();
+        blocking(move || {
+            store.begin_turn(TurnStart {
+                conversation_id: "c1".into(),
+                import: Some(Vec::new()),
+                expected_revision: None,
+                pending: ChatFailedTurn {
+                    prepared: Vec::new(),
+                    turn_start: 0,
+                    checkpoint_len: 0,
+                    retry_allowed: true,
+                },
+                profile: None,
+                model_profile: None,
+                reasoning_effort: None,
+                unattended: None,
+                turn_id: None,
+            })?;
+            store.finish_turn(
+                "c1",
+                TurnEnd {
+                    messages: seeded,
+                    failed_turn: None,
+                    outcome: ConversationOutcome::Completed,
+                    previous_manifest: None,
+                },
+            )
+        })
+        .await
+        .unwrap();
+
+        let compacted = chat
+            .compact_conversation(ConversationCompactParams {
+                conversation_id: "c1".into(),
+                target_tokens: Some(1_000),
+                context_window: None,
+                expected_message_count: Some(12),
+            })
+            .await
+            .unwrap();
+
+        let summary = compacted.summary_text.clone().unwrap_or_default();
+        assert!(compacted.removed_messages >= 4, "{compacted:?}");
+        assert!(
+            summary.contains("WORD0"),
+            "a project exchange is summarized: {summary}"
+        );
+        assert!(
+            !summary.contains("WORD1"),
+            "an ephemeral one is not: {summary}"
+        );
+        runtime.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn compaction_rewrites_the_stored_conversation() {
         use super::super::conversations::{TurnEnd, TurnStart};
