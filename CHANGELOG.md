@@ -16,6 +16,10 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **The chat agent knows the history of what a message names (I-062 S2)**: a chat turn whose message
+  names project files or definitions — a question as much as a change — gets their project memory and
+  Semantic World facts (who changed each definition, its latest evidence, `STALE`/`UNKNOWN`), compiled under
+  16 KiB with a header, with each of its model calls; it is never stored in the conversation.
 - **A task record keeps the commit that merged it (I-061 S4)**: the record's optional `commit` field
   lets the Semantic World link each world version to the task whose commit made it exactly, even when two
   tasks committed the same files back to back; older records still match by files.

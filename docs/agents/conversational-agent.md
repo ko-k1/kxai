@@ -231,6 +231,14 @@ the turn's model calls and is never stored, and the conversation gets the
 same line as a notice when a `new_task` turn ends; under `decide` a `new_task` turn
 has no writing or shell tools of its own.
 
+Whatever the router's mode, a fresh turn whose last user message names
+project files or definitions (at most 8 files) also gets their compiled
+history after the `Routing:` note: the project memory and the Semantic World
+facts of those files, under a fixed 16 KiB with the compiled-context header
+(untrusted data, source `chat_context`), likewise sent with each of the turn's
+model calls and never stored
+([Context Compiler](../semantic/context-compiler.md#what-exists-today), I-062 S2).
+
 ## Project instructions
 
 A daemon turn receives the `AGENTS.md` at the daemon's project root, the file
