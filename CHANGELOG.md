@@ -16,6 +16,8 @@ Highlights since 0.1.0:
   a GUI that works without a mouse, and one `default_agent` every client starts with.
 
 ### Added
+- **`koteli-cli peer events --follow` (I-064 S2)**: keeps printing a peer's new records about this daemon's
+  tasks as they come, reading from the last cursor every 2 seconds until interrupted or `--timeout`.
 - **Peers across machines over TLS (I-064 S1)**: `koteli-cli pair --peer` on a daemon with `[remote] listen`
   prints a `peer add … --fingerprint sha256:…` line, and the asking daemon then reaches that peer over its
   TLS listener, accepting only that certificate; a peer not on this machine without a fingerprint is

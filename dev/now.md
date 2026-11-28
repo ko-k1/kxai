@@ -15,31 +15,15 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-064
-- **Status**: approved (by the user 2026-11-28, "Approve", with the optional `Peer.fingerprint` field)
-- **Outcome**: **peers across machines**: two paired daemons on different hosts talk over the asking side's pinned TLS connection to the other's TLS listener (I-047's `[remote] listen` and certificate fingerprint), never a client token in clear: `pair --peer` prints the TLS address and fingerprint when the daemon listens, `peer add … --fingerprint sha256:…` pins it, a non-loopback peer without one is refused, and `peer run|task|events` connect with it; and `koteli-cli peer events <peer> --follow` keeps printing the peer's new records about this node's tasks as they come (cursor-paged polling, no new stream method). Each part seen live with two scratch daemons, one reached only through its TLS listener ([MCP architecture](../docs/mcp/architecture.md), [ADR-0016](../docs/adr/0016-remote-daemon-clients.md)).
-- **Why now**: chosen by the user 2026-11-28 among the remaining Partial rows; I-059 built peers over loopback only, so the feature does not yet work between two machines; the TLS listener and pinning exist (I-047), so the gap is the peer's connection.
-- **Source gaps**: MCP / Distributed Protocol (A2A peer connections: peers over the TLS listener; Log Store: streaming rather than reading pages); owning pages: [MCP architecture](../docs/mcp/architecture.md), [ADR-0016](../docs/adr/0016-remote-daemon-clients.md).
-- **Scope** (the I-059 design already decided "loopback or TLS" and ADR-0016 the TLS rules, so no design slice):
-  - S1: peers over TLS: `Peer.fingerprint` (optional in `peers.json` format 1), `peer add --fingerprint`, the loopback-only rule without one, the TLS connection, and `pair --peer` printing the TLS line; seen live with a peer reached only through its TLS listener, and a wrong fingerprint refused.
-  - S2: `peer events --follow`: polls from the last cursor every 2 s and prints new records until interrupted or `--timeout`, seen live while a peer task runs.
-- **Non-goals**: more than two nodes, certificate rotation, a server-pushed peer stream.
-- **Decisions to make**: the persisted field (`Peer.fingerprint`, optional; ask first) and the CLI options.
-- **First Vertical Slice**: S1.
-- **Dependencies**: I-047 (TLS listener, fingerprints), I-059 (peers).
-- **Verification**: live checks with two scratch daemons, one with `[remote] listen`, the gate on every slice.
-- **Feedback checkpoint**: after S1.
-- **Exit criteria**: S1 and S2 seen live; the two rows' built parts grow with the user's agreement.
-- **Deferred**: none yet.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | A peer reached only through its TLS listener runs a task for the other, with its fingerprint pinned; a wrong fingerprint and a non-loopback peer without one are refused, seen live. | T-289 | done |
-| S2 | `peer events --follow` prints a running peer task's new records as they come, seen live. | to create | pending |
+None
 
 ## Last closed
+
+I-064 (peers across machines) closed 2026-11-28 on its exit criteria: peers
+on other machines over the TLS listener with a pinned fingerprint, a
+non-loopback peer without one refused (S1, T-289); `peer events --follow`
+(S2, T-290). Noted: a plain `peer events` page stops after 200 matching
+records, so following from its cursor first catches up on older history.
 
 I-063 (task injection) closed 2026-11-28 on its exit criteria: the design
 (S1, T-286); a message sent while a turn waits on a task it delegated

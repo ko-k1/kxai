@@ -37,6 +37,12 @@ pub enum PeerCommand {
         /// Read from this cursor (default: the start)
         #[arg(long, default_value_t = 0)]
         cursor: u64,
+        /// Keep reading new records every 2 seconds until interrupted
+        #[arg(long)]
+        follow: bool,
+        /// With `--follow`, stop after this many seconds
+        #[arg(long, requires = "follow")]
+        timeout: Option<u64>,
     },
     /// Ask a paired peer to run a coding task on its project, and print its report
     Run {
@@ -117,7 +123,29 @@ pub async fn handle_peer(command: PeerCommand, output: OutputFormat) -> CliResul
                 .map_err(CliError::internal),
             }
         }
-        PeerCommand::Events { name, cursor } => {
+        PeerCommand::Events {
+            name,
+            cursor,
+            follow: true,
+            timeout,
+        } => {
+            let mut gateway = DaemonGateway::connect_current_dir().await?;
+            let until = timeout.map(|seconds| {
+                tokio::time::Instant::now() + std::time::Duration::from_secs(seconds)
+            });
+            follow_events(
+                &mut gateway,
+                &name,
+                cursor,
+                FOLLOW_EVERY,
+                until,
+                output == OutputFormat::Json,
+                &mut stdout,
+            )
+            .await
+            .map(|_| ())
+        }
+        PeerCommand::Events { name, cursor, .. } => {
             use crate::gateway::PeerGateway;
             let mut gateway = DaemonGateway::connect_current_dir().await?;
             let events = gateway
@@ -208,6 +236,64 @@ fn list_text(peers: &[Peer]) -> String {
         .collect()
 }
 
+/// How often `peer events --follow` reads again.
+const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Print `peer`'s records about this node's tasks from `cursor`, then keep
+/// reading from the last cursor every `every` until `until` (or forever),
+/// printing only new ones (I-064 S2); the cursor it stopped at.
+///
+/// WHY polling: a peer read is a signed request per page, and following
+/// needs no server stream of its own.
+async fn follow_events<G: crate::gateway::PeerGateway>(
+    gateway: &mut G,
+    peer: &str,
+    mut cursor: u64,
+    every: std::time::Duration,
+    until: Option<tokio::time::Instant>,
+    json: bool,
+    out: &mut impl Write,
+) -> CliResult<u64> {
+    loop {
+        let page = gateway
+            .peer_events_of(koteli_protocol::PeerReadParams {
+                peer: peer.to_owned(),
+                task_id: None,
+                cursor,
+            })
+            .await?;
+        for record in &page.records {
+            if json {
+                serde_json::to_writer(&mut *out, record).map_err(CliError::internal)?;
+                writeln!(out).map_err(CliError::internal)?;
+            } else {
+                write!(out, "{}", record_line(record)).map_err(CliError::internal)?;
+            }
+        }
+        out.flush().map_err(CliError::internal)?;
+        cursor = page.next_cursor;
+        let now = tokio::time::Instant::now();
+        if until.is_some_and(|until| now + every > until) {
+            if !json {
+                writeln!(out, "next cursor: {cursor}").map_err(CliError::internal)?;
+            }
+            return Ok(cursor);
+        }
+        tokio::time::sleep(every).await;
+    }
+}
+
+fn record_line(record: &koteli_shared::event::EventRecord) -> String {
+    events_text(&koteli_protocol::PeerEventsResult {
+        records: vec![record.clone()],
+        next_cursor: 0,
+    })
+    .lines()
+    .next()
+    .map(|line| format!("{line}\n"))
+    .unwrap_or_default()
+}
+
 fn events_text(events: &koteli_protocol::PeerEventsResult) -> String {
     let mut text: String = events
         .records
@@ -249,6 +335,132 @@ fn run_text(result: &PeerTaskResult) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Answers each `peer_events_of` with the next page, then empty pages.
+    struct Pages(
+        std::sync::Mutex<std::collections::VecDeque<koteli_protocol::PeerEventsResult>>,
+        std::sync::Mutex<Vec<u64>>,
+    );
+
+    #[async_trait::async_trait]
+    impl crate::gateway::PeerGateway for Pages {
+        async fn peer_delegate(&mut self, _: PeerDelegateParams) -> CliResult<PeerTaskResult> {
+            unreachable!()
+        }
+        async fn peer_task_of(
+            &mut self,
+            _: koteli_protocol::PeerReadParams,
+        ) -> CliResult<koteli_protocol::TaskSummary> {
+            unreachable!()
+        }
+        async fn peer_events_of(
+            &mut self,
+            params: koteli_protocol::PeerReadParams,
+        ) -> CliResult<koteli_protocol::PeerEventsResult> {
+            self.1.lock().unwrap().push(params.cursor);
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(koteli_protocol::PeerEventsResult {
+                    records: Vec::new(),
+                    next_cursor: params.cursor,
+                }))
+        }
+    }
+
+    fn started(task: koteli_shared::id::TaskId) -> koteli_shared::event::EventRecord {
+        koteli_shared::event::EventRecord {
+            id: koteli_shared::id::EventId::new(),
+            timestamp: chrono::DateTime::parse_from_rfc3339("2026-11-28T10:00:00Z")
+                .unwrap()
+                .into(),
+            agent_id: None,
+            event: koteli_shared::event::Event::TaskStarted(task),
+            reasoning: None,
+            parent_id: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn following_prints_each_new_record_once_from_the_last_cursor_until_the_timeout() {
+        let (first, second) = (
+            koteli_shared::id::TaskId::new(),
+            koteli_shared::id::TaskId::new(),
+        );
+        let mut gateway = Pages(
+            std::sync::Mutex::new(
+                vec![
+                    koteli_protocol::PeerEventsResult {
+                        records: vec![started(first)],
+                        next_cursor: 5,
+                    },
+                    koteli_protocol::PeerEventsResult {
+                        records: vec![started(second)],
+                        next_cursor: 9,
+                    },
+                ]
+                .into(),
+            ),
+            std::sync::Mutex::new(Vec::new()),
+        );
+        let mut out = Vec::new();
+        let every = std::time::Duration::from_millis(10);
+        let until = tokio::time::Instant::now() + std::time::Duration::from_millis(45);
+
+        let last = follow_events(&mut gateway, "b", 2, every, Some(until), false, &mut out)
+            .await
+            .unwrap();
+
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(last, 9);
+        assert_eq!(text.matches(&first.to_string()).count(), 1, "{text}");
+        assert_eq!(text.matches(&second.to_string()).count(), 1, "{text}");
+        assert!(text.ends_with("next cursor: 9\n"), "{text}");
+        let asked = gateway.1.lock().unwrap().clone();
+        assert_eq!(
+            &asked[..3],
+            [2, 5, 9],
+            "each read continues from the last cursor: {asked:?}"
+        );
+        assert!(asked.len() >= 3);
+    }
+
+    #[tokio::test]
+    async fn following_as_json_prints_one_record_per_line_and_no_cursor_line() {
+        let task = koteli_shared::id::TaskId::new();
+        let mut gateway = Pages(
+            std::sync::Mutex::new(
+                vec![koteli_protocol::PeerEventsResult {
+                    records: vec![started(task)],
+                    next_cursor: 1,
+                }]
+                .into(),
+            ),
+            std::sync::Mutex::new(Vec::new()),
+        );
+        let mut out = Vec::new();
+        let until = tokio::time::Instant::now() + std::time::Duration::from_millis(15);
+
+        follow_events(
+            &mut gateway,
+            "b",
+            0,
+            std::time::Duration::from_millis(10),
+            Some(until),
+            true,
+            &mut out,
+        )
+        .await
+        .unwrap();
+
+        let text = String::from_utf8(out).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 1, "{text}");
+        let record: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+        assert!(record.get("event").is_some(), "{record}");
+    }
 
     #[test]
     fn a_peer_off_this_machine_needs_a_valid_fingerprint() {
