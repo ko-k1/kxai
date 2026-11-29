@@ -666,3 +666,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-29 | task | I-077 S3: assumptions invalidated by commits and outside edits, notice, invalidated_by edge, soft assumptions commit check; seen live with the stub | used: live-check-delegation, plan-change, select-work, verify-change | helped: - | misled: - | changed: -
 - 2026-11-29 | curate | curation: no proposals; no lessons, none misled, reproduce-provider-error unused but added 12 days ago (under 30) | used: - | helped: - | misled: - | changed: -
 - 2026-11-29 | task | closed I-077 on its exit criteria with the user | used: improve-agents, select-work | helped: - | misled: - | changed: -
+- 2026-11-29 | task | proposed and approved I-078: a hierarchy root that hands work down semantically | used: select-work | helped: - | misled: - | changed: -
