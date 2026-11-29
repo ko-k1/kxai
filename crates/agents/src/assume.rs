@@ -44,6 +44,15 @@ impl AssumptionTools {
         }
     }
 
+    /// The open assumptions of the attempt, as its worker hands them to a
+    /// sub-task (I-078 decision 4); none before the attempt runs.
+    pub fn handed_down(&self) -> Vec<koteli_shared::task::HandedAssumption> {
+        self.tally
+            .get()
+            .map(AssumptionTally::handed_down)
+            .unwrap_or_default()
+    }
+
     /// `assume` and `withdraw`, for the worker's tool list.
     pub fn tools(self: &Arc<Self>) -> Vec<Arc<dyn Tool>> {
         vec![

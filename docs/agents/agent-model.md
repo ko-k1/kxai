@@ -12,8 +12,9 @@ reading_order: 1
 Status: **Partial — general-agent design with a Current subset: code
 workers, coordinators, and since I-052 a Tester step, a Planner, and Domain
 Leads that coordinate one area of a large task; the hierarchy's root and
-the semantic handoff are designed, accepted, not yet built ([design](#the-root-and-the-semantic-handoff-design-i-078),
-I-078 S1)** as of 2026-11-29.
+the semantic handoff are designed and accepted, and the handoff down to a
+child is built ([design](#the-root-and-the-semantic-handoff-design-i-078),
+I-078 S1 and S2); assumptions rolled up to the committing ancestor are not yet** as of 2026-11-29.
 
 > **⚠️ Design document.** The general agent hierarchy (a permanent Root
 > Coordinator, long-lived Domain Leads with domain context and peer sync) and
@@ -166,7 +167,7 @@ agents gain an explicit relation to the shared world:
 
 ## The root and the semantic handoff (design, I-078)
 
-**Accepted by the user 2026-11-29 (I-078 S1), with every recommendation below; not yet built.** It designs the
+**Accepted by the user 2026-11-29 (I-078 S1), with every recommendation below. Decisions 3, 4, and 7 are built ([built so far](#built-so-far), S2); 5 and 6 are not yet (S3).** It designs the
 [hierarchy](#agent-hierarchy)'s root for one daemon and the
 [semantic handoff](#semantic-extension) between a parent task and a child
 task; long-lived Domain Leads and the other parts of the semantic extension
@@ -304,6 +305,36 @@ top-level task (R1), the handoff of only what the world does not hold (H1),
 assumptions down from `spawn_subtask` and up from every staged step (A1),
 every additive persisted and wire change listed above, and the revised
 queue (S2 the handoff shown, S3 the roll-up).
+
+### Built so far
+
+Since I-078 S2 a child task's brief carries an optional `handoff`
+(`koteli_shared::task::Handoff`), copied when the child is made: `from` its
+parent, the parent's first description line as `intent` when the child's
+description does not start with it, `unknowns`, and the parent worker's
+open `assumptions`. `child_for` carries on the unknowns a coordinator was
+handed (so a Domain Lead's steps keep the root's), and the factory hands a
+coordinator's steps the policy gateway's `missing_information` when the
+gateway answered (`CoordinatorAgent::with_unknowns`); at most 5 of 200
+characters each. `spawn_subtask` hands the parent task's words and the
+parent worker's open assumptions. A handed worker's context gets one
+untrusted `handoff from task T-…` block after its instruction, listing what
+it was handed and the parent's assumptions about the files it changes, and
+each fresh attempt of the child starts holding the handed assumptions as
+open, with their parent's ids, marked `from_task`, so I-077's invalidation
+and `assumptions` check apply to them unchanged. `task status` shows a
+`Handoff` row (`from T-…; intent "…"; unknowns: …; 1 assumption`) and an
+inherited assumption as `(open, inherited from T-…)`; its JSON gains
+`handoff` and an assumption's `from_task`.
+
+Seen live with the stub (T-325): a coordinated task on two Markdown files,
+whose gateway answer named one missing piece, handed both steps `unknowns:
+whether src/b.rs is part of the public API`, and their workers' context
+began with it; a directory task's worker that assumed `src/util.rs::helper`
+and spawned a sub-task for `src/lib.rs` handed it the parent's words and
+the assumption, shown `inherited from` the parent. The gateway is asked
+only when the plan leaves the targets' coupling unknown: two Rust files the
+code graph settles hand nothing.
 
 ### Unknowns
 

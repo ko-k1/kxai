@@ -2402,6 +2402,7 @@ mod tests {
             world_version: 3,
             entity_version: 2,
             state,
+            from_task: None,
         }];
         proposed
     }

@@ -95,6 +95,8 @@ pub struct SpawnSubtask {
     /// With it, a sub-task's change lands with this agent's commit instead
     /// of on its own.
     staging: Option<Staging>,
+    /// The agent's assumptions, handed to each sub-task (I-078).
+    assumptions: Option<Arc<crate::AssumptionTools>>,
 }
 
 impl SpawnSubtask {
@@ -118,7 +120,15 @@ impl SpawnSubtask {
             meter,
             spend,
             staging: None,
+            assumptions: None,
         }
+    }
+
+    /// Hand each sub-task the open assumptions the agent states with
+    /// `tools` (I-078 decision 4).
+    pub fn with_assumptions(mut self, tools: Arc<crate::AssumptionTools>) -> Self {
+        self.assumptions = Some(tools);
+        self
     }
 
     /// Stage each sub-task's accepted change in `overlay`, the agent's
@@ -313,6 +323,16 @@ impl Tool for SpawnSubtask {
             tokens,
         );
         child.description = format!("{description} — {}", targets.join(", "));
+        // WHY the parent's own words: the child's description is the agent's,
+        // so without them the child never sees what the whole task is for.
+        let intent = self.task.description.lines().next().map(str::to_owned);
+        let handed = self
+            .assumptions
+            .as_ref()
+            .map(|tools| tools.handed_down())
+            .unwrap_or_default();
+        child.brief.handoff =
+            koteli_shared::task::Handoff::from_parent(&self.task, intent, &[], handed);
         info!(
             agent = %self.agent,
             sub_task = %child.id,
@@ -656,6 +676,54 @@ mod tests {
             ledger,
             agent,
         )
+    }
+
+    struct NoWorld;
+
+    #[async_trait]
+    impl koteli_core::assumption::EntityLookup for NoWorld {
+        async fn entities_now(
+            &self,
+        ) -> Result<(u64, koteli_core::world::EntityTable), koteli_core::world::WorldError>
+        {
+            Ok((0, Default::default()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sub_task_is_handed_its_parents_words_and_open_assumptions() {
+        let runtime = EndsChildren::in_state(TaskState::Merged);
+        let (tool, _, _) = tool(runtime.clone());
+        let parent = parent();
+        let tally = koteli_core::assumption::AssumptionTally::new(parent.id, 0);
+        tally
+            .state("rust:src/a.rs::run#function".into(), "returns 0", 3, 2)
+            .unwrap();
+        tally
+            .state("file:src/c.rs".into(), "nothing reads it", 3, 1)
+            .unwrap();
+        tally.withdraw("file:src/c.rs").unwrap();
+        let tools = crate::AssumptionTools::new(Arc::new(NoWorld));
+        tools.bind(tally);
+        let tool = tool.with_assumptions(tools);
+
+        text(
+            tool.call(json!({ "description": "make run return 1", "targets": ["src/a.rs"] }))
+                .await,
+        );
+
+        let child = runtime.submitted.lock().unwrap()[0].clone();
+        assert_eq!(child.description, "make run return 1 — src/a.rs");
+        let handoff = child.brief.handoff.expect("handed");
+        assert_ne!(handoff.from, child.id, "from the tool's own task");
+        assert_eq!(handoff.intent.as_deref(), Some("rework src"));
+        let handed: Vec<&str> = handoff
+            .assumptions
+            .iter()
+            .map(|assumption| assumption.entity.as_str())
+            .collect();
+        assert_eq!(handed, ["rust:src/a.rs::run#function"], "open ones only");
+        assert_eq!(handoff.assumptions[0].id, format!("{}-a1", parent.id));
     }
 
     #[tokio::test]

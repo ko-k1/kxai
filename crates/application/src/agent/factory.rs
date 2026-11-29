@@ -1026,6 +1026,13 @@ impl ApplicationBehaviorFactory {
                 .cloned()
                 .ok_or(ApplicationBehaviorCreationError::RuntimeNotInstalled)?;
             let mut coordinator = CoordinatorAgent::new(task.clone(), &plan, agent_id, runtime)?;
+            // WHY handed down: the gateway said what it would need to be
+            // sure of, and each step faces the same (I-078 decision 3).
+            if let GatewayOutcome::Answered(answer, _) = &gateway
+                && !answer.missing_information.is_empty()
+            {
+                coordinator = coordinator.with_unknowns(answer.missing_information.clone());
+            }
             if let Some(registry) = &self.staging {
                 coordinator = coordinator.with_staging(registry.clone());
             }
@@ -1113,6 +1120,12 @@ impl ApplicationBehaviorFactory {
         if let Some(parent) = task.parent {
             self.spend.link_child(parent, task.id);
         }
+        // WHY only with a world: an assumption is bound to entity versions,
+        // and without a world there are none to bind it to (I-077).
+        let assumptions = self
+            .world
+            .as_ref()
+            .map(|world| koteli_agents::AssumptionTools::new(Arc::new(world.clone())));
         // WHY only with a ledger: the repository refuses the parent's writes
         // to what it handed off only when it checks them against one.
         let mut staged_writes = None;
@@ -1134,6 +1147,9 @@ impl ApplicationBehaviorFactory {
                 );
                 staged_writes = Some(writes);
             }
+            if let Some(pair) = &assumptions {
+                spawn = spawn.with_assumptions(pair.clone());
+            }
             tools.push(Arc::new(spawn));
         }
         // WHY only then: the tool can do nothing until a review found a
@@ -1151,12 +1167,6 @@ impl ApplicationBehaviorFactory {
         if let Some(tool) = &ask_human {
             tools.push(tool.clone());
         }
-        // WHY only with a world: an assumption is bound to entity versions,
-        // and without a world there are none to bind it to (I-077).
-        let assumptions = self
-            .world
-            .as_ref()
-            .map(|world| koteli_agents::AssumptionTools::new(Arc::new(world.clone())));
         if let Some(pair) = &assumptions {
             tools.extend(pair.tools());
         }

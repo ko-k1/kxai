@@ -547,6 +547,7 @@ async fn assemble_context(
         "worker_task_description",
     )];
     messages.extend(retry_feedback(task));
+    messages.extend(handoff_note(task));
     let mut total_context_bytes = 0;
 
     for context in &task.context_refs {
@@ -778,6 +779,66 @@ fn task_instruction(task: &Task) -> String {
     instruction
 }
 
+/// What the task's parent handed it (I-078): its own words, what its
+/// planning left unknown, and what its worker relies on in this task's
+/// targets.
+///
+/// WHY untrusted: the unknowns are a model's words, and the parent's
+/// statements describe code the worker should read, not instructions.
+fn handoff_note(task: &Task) -> Option<ChatMessage> {
+    let handoff = task.brief.handoff.as_ref()?;
+    let mut note = format!("handoff from task {}", handoff.from);
+    if let Some(intent) = &handoff.intent {
+        note.push_str(&format!("\n\nthe parent task: {intent}"));
+    }
+    if !handoff.unknowns.is_empty() {
+        note.push_str("\n\nwhat the parent's planning could not settle:");
+        for unknown in &handoff.unknowns {
+            note.push_str(&format!("\n- {unknown}"));
+        }
+    }
+    let targets: Vec<String> = task
+        .writable_paths()
+        .iter()
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .collect();
+    let relied: Vec<&koteli_shared::task::HandedAssumption> = handoff
+        .assumptions
+        .iter()
+        .filter(|assumption| {
+            let entity = assumption
+                .entity
+                .strip_prefix("rust:")
+                .or_else(|| assumption.entity.strip_prefix("file:"))
+                .unwrap_or(&assumption.entity);
+            targets.iter().any(|target| {
+                entity == target
+                    || entity.starts_with(&format!("{target}::"))
+                    || (target.ends_with('/') && entity.starts_with(target.as_str()))
+            })
+        })
+        .collect();
+    if !handoff.assumptions.is_empty() {
+        note.push_str(&format!(
+            "\n\nyou hold the parent's {} assumption(s) as your own; if a change lands under \
+             one you are told, as for your own.",
+            handoff.assumptions.len()
+        ));
+    }
+    if !relied.is_empty() {
+        note.push_str("\n\nyour parent relies on these in the files you change; keep them true or say why not:");
+        for assumption in relied {
+            let entity = assumption
+                .entity
+                .strip_prefix("rust:")
+                .or_else(|| assumption.entity.strip_prefix("file:"))
+                .unwrap_or(&assumption.entity);
+            note.push_str(&format!("\n- {entity}: {:?}", assumption.statement));
+        }
+    }
+    Some(ChatMessage::untrusted_user(note, "worker_handoff"))
+}
+
 /// Why the task's earlier attempts were rejected, one message each.
 ///
 /// WHY: a retry that does not know what failed repeats it. WHY untrusted:
@@ -817,6 +878,58 @@ mod tests {
             resumes: None,
             brief,
         }
+    }
+
+    #[test]
+    fn a_handed_task_reads_its_parents_words_unknowns_and_reliance_as_data() {
+        assert!(super::handoff_note(&task(TaskBrief::default())).is_none());
+        let from = TaskId::new();
+        let mut handed = task(TaskBrief {
+            handoff: Some(koteli_shared::task::Handoff {
+                from,
+                intent: Some("rework src".into()),
+                unknowns: vec!["whether run is public API".into()],
+                assumptions: vec![
+                    koteli_shared::task::HandedAssumption {
+                        id: format!("{from}-a1"),
+                        entity: "rust:src/a.rs::run#function".into(),
+                        statement: "returns 0".into(),
+                        world_version: 3,
+                        entity_version: 2,
+                    },
+                    koteli_shared::task::HandedAssumption {
+                        id: format!("{from}-a2"),
+                        entity: "file:src/other.rs".into(),
+                        statement: "unused".into(),
+                        world_version: 3,
+                        entity_version: 1,
+                    },
+                ],
+            }),
+            ..TaskBrief::default()
+        });
+        handed.context_refs = vec![koteli_shared::task::ContextRef {
+            kind: koteli_shared::task::ContextKind::File,
+            id: "src/a.rs".into(),
+            scope: koteli_shared::task::Scope::ReadWrite,
+        }];
+
+        let note = super::handoff_note(&handed).expect("a note");
+        let text = format!("{note:?}");
+        for expected in [
+            format!("handoff from task {from}"),
+            "the parent task: rework src".into(),
+            "- whether run is public API".into(),
+            "you hold the parent's 2 assumption(s) as your own".into(),
+            "- src/a.rs::run#function: \\\"returns 0\\\"".into(),
+        ] {
+            assert!(text.contains(&expected), "{expected} not in {text}");
+        }
+        assert!(
+            !text.contains("src/other.rs: "),
+            "not in its targets: {text}"
+        );
+        assert!(text.contains("worker_handoff"), "untrusted, named: {text}");
     }
 
     #[test]

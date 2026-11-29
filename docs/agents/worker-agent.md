@@ -84,6 +84,10 @@ concrete adapters stay outside `koteli-agents`.
   told before its next turn, and its commit is refused by the `assumptions`
   check until it assumes it again or withdraws it
   ([cognitive state](../semantic/cognitive-state.md#what-exists-today)).
+  A worker whose task was split off another gets what its parent handed it
+  (the parent's words, its planning's unknowns, and a parent worker's open
+  assumptions, held as its own) in one untrusted `handoff from task T-…`
+  block after its instruction ([semantic handoff](agent-model.md#built-so-far)).
   Workers have no shell.
 - A worker whose model answers with no file written is told once per
   attempt that its result is the change written to its targets, and runs

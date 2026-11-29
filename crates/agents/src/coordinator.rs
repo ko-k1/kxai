@@ -1,6 +1,7 @@
 //! Running an execution plan's steps as child tasks, and reconciling their
 //! outcomes.
 
+use koteli_shared::task::Handoff;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -133,6 +134,8 @@ pub struct CoordinatorAgent {
     /// Whether it is itself a Domain Lead: its children inherit its
     /// dependencies' staged changes (I-052 S4).
     leads_area: bool,
+    /// What its planning left unknown, handed to each step (I-078).
+    unknowns: Vec<String>,
 }
 
 /// Stops expecting every step's staged change when the coordinator's run
@@ -191,7 +194,20 @@ impl CoordinatorAgent {
                 .iter()
                 .any(|reason| matches!(reason, PolicyReason::DomainLeads(_))),
             leads_area: plan.decision.reasons.contains(&PolicyReason::DomainLead),
+            unknowns: Vec::new(),
         })
+    }
+
+    /// Hand each step `unknowns`, what the policy gateway said it would need
+    /// to be sure of when it planned this task (I-078 decision 3).
+    pub fn with_unknowns(mut self, unknowns: Vec<String>) -> Self {
+        let mut steps = self.sub_tasks.to_vec();
+        for step in &mut steps {
+            hand_unknowns(&self.task, step, &unknowns);
+        }
+        self.sub_tasks = steps.into();
+        self.unknowns = unknowns;
+        self
     }
 
     /// Have each step stage its accepted change through `registry`, the
@@ -404,6 +420,7 @@ impl CoordinatorAgent {
                             budgets.push(share);
                             let mut joined =
                                 child_for(&self.task, &re_evaluation.joined, self.agent_id, share);
+                            hand_unknowns(&self.task, &mut joined, &self.unknowns);
                             // WHY the live steps: the joined step still waits
                             // for the earlier steps it did not absorb.
                             joined.dependencies = live
@@ -706,10 +723,23 @@ pub(crate) fn child_for(task: &Task, step: &PlanStep, owner: AgentId, max_tokens
         agent_profile: task.agent_profile.clone(),
         tool_permissions: task.tool_permissions,
         retry_feedback: task.retry_feedback.clone(),
-        brief: task.brief.clone(),
+        brief: koteli_shared::task::TaskBrief {
+            // WHY rebuilt: a child is handed by this task, carrying on the
+            // unknowns this task was handed (I-078 decision 3).
+            handoff: Handoff::from_parent(task, None, &[], Vec::new()),
+            ..task.brief.clone()
+        },
         session: task.session.clone(),
         parent: None,
         resumes: None,
+    }
+}
+
+/// Hand `child` what `parent`'s planning left unknown, after what `parent`
+/// was itself handed (I-078 decision 3).
+fn hand_unknowns(parent: &Task, child: &mut Task, unknowns: &[String]) {
+    if !unknowns.is_empty() {
+        child.brief.handoff = Handoff::from_parent(parent, None, unknowns, Vec::new());
     }
 }
 
@@ -999,6 +1029,55 @@ mod tests {
         (output, runtime, registry)
     }
 
+    #[test]
+    fn each_step_is_handed_the_unknowns_after_what_its_coordinator_was_handed() {
+        let task = multi_file_task();
+        let coordinator = CoordinatorAgent::with_runtime(
+            task.clone(),
+            &per_file_plan(&task),
+            AgentId::new(),
+            Arc::new(FakeChildRuntime::new(TaskState::Merged)),
+        )
+        .unwrap();
+        assert!(
+            coordinator
+                .sub_tasks
+                .iter()
+                .all(|step| step.brief.handoff.is_none()),
+            "nothing to hand"
+        );
+
+        let coordinator = coordinator.with_unknowns(vec!["whether b.rs is public API".into()]);
+        for step in coordinator.sub_tasks.iter() {
+            let handoff = step.brief.handoff.as_ref().expect("handed");
+            assert_eq!(handoff.from, task.id);
+            assert_eq!(handoff.unknowns, ["whether b.rs is public API"]);
+            assert_eq!(
+                handoff.intent, None,
+                "its description starts with the task's"
+            );
+            assert_eq!(
+                step.brief.acceptance_criteria,
+                task.brief.acceptance_criteria
+            );
+        }
+
+        // A Domain Lead's step carries on what the lead was handed.
+        let lead = coordinator.sub_tasks[0].clone();
+        let step = child_for(
+            &lead,
+            &PlanStep {
+                writes: vec!["src/a.rs".into()],
+                after: Vec::new(),
+            },
+            AgentId::new(),
+            1_000,
+        );
+        let handoff = step.brief.handoff.expect("carried on");
+        assert_eq!(handoff.from, lead.id);
+        assert_eq!(handoff.unknowns, ["whether b.rs is public API"]);
+    }
+
     #[tokio::test]
     async fn a_coordinator_proposes_every_staged_step_as_its_own_change() {
         let task = multi_file_task();
@@ -1231,6 +1310,7 @@ mod tests {
                 risk: koteli_shared::task::RiskAssessment::from_factors(vec![
                     koteli_shared::task::RiskFactor::BuildOrRelease("Cargo.toml".into()),
                 ]),
+                handoff: None,
             },
             session: None,
             parent: None,

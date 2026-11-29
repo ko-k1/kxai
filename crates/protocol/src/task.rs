@@ -157,6 +157,53 @@ mod tests {
     }
 
     #[test]
+    fn a_handoff_and_an_inherited_assumption_read_as_one_line_each() {
+        let handoff = TaskHandoff {
+            from: "task-p".into(),
+            intent: Some("rework src".into()),
+            unknowns: vec!["whether run is public".into(), "who calls it".into()],
+            assumptions: vec!["task-p-a1".into()],
+        };
+        assert_eq!(
+            handoff.line(),
+            "from task-p; intent \"rework src\"; unknowns: whether run is public; who calls it; 1 assumption"
+        );
+        assert_eq!(
+            TaskHandoff {
+                from: "task-p".into(),
+                ..TaskHandoff::default()
+            }
+            .line(),
+            "from task-p"
+        );
+        let inherited = TaskAssumption {
+            id: "task-p-a1".into(),
+            entity: "rust:src/a.rs::run#function".into(),
+            statement: "returns 0".into(),
+            world_version: 3,
+            state: "open".into(),
+            invalidated_at: None,
+            invalidated_by: None,
+            from_task: Some("task-p".into()),
+        };
+        assert_eq!(
+            inherited.label(),
+            "assumed src/a.rs::run#function at world v3: \"returns 0\" (open, inherited from task-p)"
+        );
+        let summary = TaskSummary {
+            handoff: Some(handoff),
+            ..TaskSummary::default()
+        };
+        let value = serde_json::to_value(&summary).unwrap();
+        assert_eq!(value["handoff"]["from"], "task-p");
+        let older: TaskSummary = serde_json::from_value(serde_json::json!({
+            "id": "t", "description": "d", "kind": "k", "state": "Merged", "created_at": "now"
+        }))
+        .unwrap();
+        assert_eq!(older.handoff, None);
+    }
+
+    #[test]
     fn an_attempt_shows_each_assumption_and_where_it_stands() {
         let attempt = TaskAttempt {
             outcome: "committed".into(),
@@ -169,6 +216,7 @@ mod tests {
                     state: "open".into(),
                     invalidated_at: None,
                     invalidated_by: None,
+                    from_task: None,
                 },
                 TaskAssumption {
                     id: "t-a2".into(),
@@ -178,6 +226,7 @@ mod tests {
                     state: "invalidated".into(),
                     invalidated_at: Some(14),
                     invalidated_by: Some("task t2".into()),
+                    from_task: None,
                 },
             ],
             ..TaskAttempt::default()
@@ -931,6 +980,49 @@ pub struct TaskSummary {
     /// kept no record of the task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<TaskTiming>,
+    /// What the task's parent handed it (I-078); absent for a top-level
+    /// task, one handed nothing, and from older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<TaskHandoff>,
+}
+
+/// What a parent task handed a child (I-078).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskHandoff {
+    /// The parent task.
+    pub from: String,
+    /// The parent's own words, when the child's are different.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
+    /// What the parent's planning could not settle.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unknowns: Vec<String>,
+    /// The ids of the parent worker's assumptions it was handed; the
+    /// assumptions themselves are listed with each attempt.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assumptions: Vec<String>,
+}
+
+impl TaskHandoff {
+    /// `from T-…: intent "…"; unknowns: a; b; 2 assumptions`.
+    pub fn line(&self) -> String {
+        let mut parts = vec![format!("from {}", self.from)];
+        if let Some(intent) = &self.intent {
+            parts.push(format!(
+                "intent {:?}",
+                koteli_shared::context::truncate_chars(intent, QUESTION_LINE_CHARS)
+            ));
+        }
+        if !self.unknowns.is_empty() {
+            parts.push(format!("unknowns: {}", self.unknowns.join("; ")));
+        }
+        match self.assumptions.len() {
+            0 => {}
+            1 => parts.push("1 assumption".into()),
+            n => parts.push(format!("{n} assumptions")),
+        }
+        parts.join("; ")
+    }
 }
 
 /// What the system's policy decided for a task: no model output.
@@ -1210,6 +1302,10 @@ pub struct TaskAssumption {
     /// The world version whose change invalidated it, when one did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invalidated_at: Option<u64>,
+    /// The parent task whose worker stated it, for one the attempt was
+    /// handed (I-078).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_task: Option<String>,
     /// Who made that change (`task <id>`, `chat <session>`, `outside
     /// koteli`), when known (I-077 S3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1232,8 +1328,13 @@ impl TaskAssumption {
             (Some(version), None) => format!("{} by world v{version}", self.state),
             (None, _) => self.state.clone(),
         };
+        let inherited = self
+            .from_task
+            .as_ref()
+            .map(|from| format!(", inherited from {from}"))
+            .unwrap_or_default();
         format!(
-            "assumed {entity} at world v{}: {statement:?} ({state})",
+            "assumed {entity} at world v{}: {statement:?} ({state}{inherited})",
             self.world_version
         )
     }

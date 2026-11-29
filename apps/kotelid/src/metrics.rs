@@ -590,6 +590,7 @@ mod tests {
             created_at: "now".into(),
             session: None,
             parent_id: None,
+            handoff: None,
             risk: None,
             verification: None,
             verification_detail: None,

@@ -38,7 +38,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | A design decides the hierarchy's root and the handoff record, and which handoffs carry assumptions; the user decides. | T-324 | done |
-| S2 | A coordinated task's step shows its `handoff from T-…` (intent, unknowns) in `task status` and its worker's context carries it; a `spawn_subtask` child shows an assumption `inherited from T-…`; seen live. | to create | pending |
+| S2 | A coordinated task's step shows its `handoff from T-…` (intent, unknowns) in `task status` and its worker's context carries it; a `spawn_subtask` child shows an assumption `inherited from T-…`; seen live. | T-325 | done |
 | S3 | A step's assumption that a sibling's staged change (or another commit) broke refuses the committing ancestor's `assumptions` check, naming the step, with `invalidated_by` recorded for the step's assumption and listed on the ancestor, seen live. | to create | pending |
 
 ## Last closed

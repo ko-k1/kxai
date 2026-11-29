@@ -144,6 +144,97 @@ pub struct TaskBrief {
     /// its targets when the task is built.
     #[serde(default)]
     pub risk: RiskAssessment,
+    /// What the task that split this one off handed it beyond its brief
+    /// (I-078); absent for a top-level task, one handed nothing, and records
+    /// older than it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<Handoff>,
+}
+
+/// What a parent task hands a child that the world does not hold: its own
+/// words when the child's are different, the unknowns its planning left,
+/// and the assumptions its worker relied on (I-078, design:
+/// `docs/agents/agent-model.md`).
+///
+/// WHY copied, not referenced: a child outlives its parent's attempt and a
+/// daemon restart, and what it was handed must not change under it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Handoff {
+    /// The task that handed it.
+    pub from: TaskId,
+    /// The parent's own words, first line, when the child's description
+    /// does not start with them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
+    /// What the parent's planning said it would need to be sure of; a
+    /// model's words, so the worker reads them as data.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unknowns: Vec<String>,
+    /// The parent worker's open assumptions, as stated.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assumptions: Vec<HandedAssumption>,
+}
+
+/// An assumption a parent worker handed its child (I-078).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedAssumption {
+    /// `<parent>-a<n>`.
+    pub id: String,
+    /// The entity it is about (`rust:…#kind` or `file:…`).
+    pub entity: String,
+    pub statement: String,
+    /// The world version current when the parent stated it.
+    pub world_version: u64,
+    /// The world version at which the entity's block last changed then.
+    pub entity_version: u64,
+}
+
+impl Handoff {
+    /// The most unknowns a handoff carries.
+    pub const MAX_UNKNOWNS: usize = 5;
+    /// The longest unknown, in characters.
+    pub const MAX_UNKNOWN_CHARS: usize = 200;
+
+    /// What `parent` hands a child: `intent`, the unknowns `parent` was
+    /// handed followed by `unknowns`, each on one line, cut to
+    /// [`Self::MAX_UNKNOWN_CHARS`] and at most [`Self::MAX_UNKNOWNS`] of them,
+    /// and `assumptions`; `None` when that is nothing.
+    ///
+    /// WHY the inherited unknowns first: a Domain Lead's steps still face
+    /// what the root's planning could not settle.
+    pub fn from_parent(
+        parent: &Task,
+        intent: Option<String>,
+        unknowns: &[String],
+        assumptions: Vec<HandedAssumption>,
+    ) -> Option<Self> {
+        let inherited = parent
+            .brief
+            .handoff
+            .as_ref()
+            .map_or(&[][..], |handoff| handoff.unknowns.as_slice());
+        let mut kept: Vec<String> = Vec::new();
+        for unknown in inherited.iter().chain(unknowns) {
+            let line = unknown.split_whitespace().collect::<Vec<_>>().join(" ");
+            if line.is_empty() {
+                continue;
+            }
+            let line = crate::context::truncate_chars(&line, Self::MAX_UNKNOWN_CHARS);
+            if !kept.contains(&line) && kept.len() < Self::MAX_UNKNOWNS {
+                kept.push(line);
+            }
+        }
+        let intent = intent.filter(|intent| !intent.trim().is_empty());
+        if intent.is_none() && kept.is_empty() && assumptions.is_empty() {
+            return None;
+        }
+        Some(Self {
+            from: parent.id,
+            intent,
+            unknowns: kept,
+            assumptions,
+        })
+    }
 }
 
 /// How much a task's failure would matter, ordered from least to most.
@@ -383,6 +474,69 @@ mod tests {
     }
 
     #[test]
+    fn a_handoff_carries_on_inherited_unknowns_first_within_its_bounds() {
+        let mut root = super::Task {
+            id: crate::id::TaskId::new(),
+            description: "root".into(),
+            kind: "code".into(),
+            state: super::TaskState::Pending,
+            priority: 0,
+            dependencies: Vec::new(),
+            owner: None,
+            context_refs: Vec::new(),
+            budget: super::TaskBudget::default(),
+            created_at: chrono::Utc::now(),
+            deadline: None,
+            agent_profile: None,
+            tool_permissions: super::ToolPermissions::default(),
+            retry_feedback: Vec::new(),
+            session: None,
+            parent: None,
+            resumes: None,
+            brief: super::TaskBrief::default(),
+        };
+        assert_eq!(
+            super::Handoff::from_parent(&root, Some("  ".into()), &["   ".into()], Vec::new()),
+            None,
+            "nothing to hand"
+        );
+        let long = "x".repeat(super::Handoff::MAX_UNKNOWN_CHARS + 10);
+        let handed = super::Handoff::from_parent(
+            &root,
+            None,
+            &["which  API\nis public".into(), long.clone()],
+            Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(handed.from, root.id);
+        assert_eq!(handed.unknowns[0], "which API is public");
+        assert_eq!(
+            handed.unknowns[1].chars().count(),
+            super::Handoff::MAX_UNKNOWN_CHARS + 3,
+            "cut, with an ellipsis"
+        );
+
+        root.brief.handoff = Some(handed);
+        let more: Vec<String> = (0..9).map(|n| format!("unknown {n}")).collect();
+        let lead = super::Handoff::from_parent(&root, None, &more, Vec::new()).unwrap();
+        assert_eq!(lead.unknowns.len(), super::Handoff::MAX_UNKNOWNS);
+        assert_eq!(lead.unknowns[0], "which API is public", "inherited first");
+        assert_eq!(lead.unknowns[2], "unknown 0");
+
+        let json = serde_json::to_value(&root.brief).unwrap();
+        assert!(json["handoff"]["unknowns"].is_array(), "{json}");
+        assert!(json["handoff"].get("intent").is_none(), "{json}");
+        let older: super::TaskBrief = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(older.handoff, None);
+        assert!(
+            serde_json::to_value(&older)
+                .unwrap()
+                .get("handoff")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn a_brief_round_trips_with_tagged_factors() {
         let brief = super::TaskBrief {
             acceptance_criteria: vec!["tests pass".into()],
@@ -391,6 +545,7 @@ mod tests {
                 super::RiskFactor::SecuritySensitive("src/auth.rs".into()),
                 super::RiskFactor::BroadScope("src/".into()),
             ]),
+            handoff: None,
         };
 
         let json = serde_json::to_value(&brief).unwrap();
