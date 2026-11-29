@@ -9,7 +9,7 @@ reading_order: 2
 
 # Semantic World
 
-Status: **Partial — design, proposed; [every change in the world](#every-change-in-the-world-design-i-061) accepted, outside edits observed (I-061 S2); world versions, file and Rust-symbol entities, evidence, causal edges, a commit check over touched definitions, and memory by definition are built ([what exists today](#what-exists-today), I-055); the rest is Future** as of 2026-11-27.
+Status: **Partial — design, proposed; [every change in the world](#every-change-in-the-world-design-i-061) accepted, outside edits observed (I-061 S2); world versions, file and Rust-symbol entities, evidence, causal edges, a commit check over touched definitions, and memory by definition are built ([what exists today](#what-exists-today), I-055); [renamed and moved definitions](#renamed-and-moved-definitions-design-i-080) designed, accepted, not yet built (I-080 S1); the rest is Future** as of 2026-11-29.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -342,6 +342,106 @@ graph (ADR-0007), the repository's commit log, and the
 - Persisted (accepted): `TaskRecord.commit`, optional within record version 1 (an
   older daemon refuses only a record that has one, as with `plan`); `outside`
   as a `world.jsonl` commit value. No other format change.
+
+## Renamed and moved definitions (design, I-080)
+
+**Accepted by the user 2026-11-29 (I-080 S1), with every recommendation below; not yet built.** It designs how the world tells a
+rename or move from a deletion and an addition, and which consumers follow
+it; other block types and entity state stay Future.
+
+### Evidence
+
+- **What a rename does today.** An entity id names a definition by place
+  and name (`rust:<path>::<scope>::<name>#<kind>`), so a rename or a move
+  drops the old id from `entities.json` and adds a new one at the new
+  version (`koteli_core::world::advance`). The block hash covers the whole
+  definition, its name line included (`entities_of`,
+  `crates/application/src/world.rs`): a renamed definition never keeps its
+  hash; a moved one, unchanged, does.
+- **One version, all files.** `WorldService::advance` (a commit) and
+  `WorldService::observe` (an outside edit) load the table once, advance
+  every file, and write one `WorldVersion`: the ids that vanished and
+  appeared in a version are both known when it is written, across files.
+  The vanished entity's old content is gone by then; its recorded hash is
+  not.
+- **What breaks.** Four consumers bind to an id: an open assumption
+  (I-077) about a vanished id is invalidated as if the definition were
+  deleted (`changed_at`); `world why` (I-079) finds only the versions whose
+  `entities` name the id asked for; a memory item's `entities` (I-055 S5)
+  stop matching the definitions a task uses; and definition locks (I-056)
+  and the entity-conflict check (I-055 S4) see a different definition. The
+  last two are conservative already: a lock is derived again at each
+  dispatch, and a rebase over a definition that vanished on the other side
+  is refused and retried on the current file.
+- **Formats.** `EntityRecord`, `WorldVersion`, and `CausalEdge` deny unknown
+  fields, so a field added to the first two would make an older daemon
+  refuse the line; a new `CausalKind` is skipped by an older daemon with a
+  warning (the I-077 precedent).
+
+### Options
+
+| What is a rename | For | Against |
+|---|---|---|
+| N1. In one version, a vanished and an appeared entity of the same kind where the appeared block, with its name put back as the vanished one's, hashes to the vanished entity's recorded hash; a file whose new content hashes as the vanished file's did | Exact; no new stored state; catches a move (same text), a rename (only the name), and both | A rename that also changes the body is a deletion and an addition |
+| N2. Similar blocks by a token distance | Catches a rename with a small edit | Guesses; a threshold to tune; false continuations bind assumptions to the wrong code |
+| N3. Only what a worker declares (`rename` tool) | Certain | Misses chat turns and outside edits |
+
+| Where a rename is kept | For | Against |
+|---|---|---|
+| K1. A causal edge, `entity:<old>` `renamed_to` `entity:<new>`, written with the version | Additive (an older daemon skips the line); the causal walk already reads edges | Edges are trimmed with the newest 10,000 |
+| K2. A field on `WorldVersion` or `EntityRecord` | Beside the version | An older daemon refuses the line (`deny_unknown_fields`) |
+
+### Decisions
+
+1. **What is a rename (N1).** After a version's files advanced, each
+   appeared entity is matched against the vanished ones of its kind: a
+   Rust definition by its block with each whole-word occurrence of its own
+   name replaced by the vanished one's name, hashed; a file by its content
+   hash. A match that is the only one each way is a rename (or a move, or
+   both); ties and several candidates are left as a deletion and an
+   addition. The renamed entity's version is the new one, as a name change
+   is a change.
+2. **Kept as an edge (K1).** `entity:<old id>` `renamed_to` `entity:<new
+   id>`, written with the version, the version's id carried in neither (the
+   version that made the new id is the one that names it). A chain of
+   renames follows edge by edge, at most 10 links.
+3. **Assumptions follow (S3).** When revalidation finds an open
+   assumption's entity vanished and renamed, the assumption moves to the
+   new id at its version and stays open; the worker is told once
+   ("`helper` was renamed to `assist`; your assumption now names it"), and
+   the attempt record keeps the new id. A rename that is also a body change
+   still invalidates.
+4. **The causal walk follows (S2).** `world why` of an entity also walks the
+   versions of the ids it was renamed from, with a `renamed_from` node
+   between; `world entity` names a definition's former id.
+5. **Memory follows (S3).** Retrieval by definition counts an item about a
+   former id as about its continuation.
+6. **Not built here.** Similarity renames (N2); a `rename` tool (N3);
+   locks and the entity-conflict check following renames (conservative
+   already, above); renames in other languages' definitions (only files and
+   Rust definitions are entities).
+
+### Changes for the user to decide
+
+- A persisted change, additive: the `renamed_to` edge kind in
+  `causal.jsonl` (world format 1 stays; an older daemon skips the line).
+- A wire change, additive: a former id on an entity in `world.entity`, and
+  `renamed_from` nodes in `world.why`.
+- A worker notice for a rename that moves its assumption (S3).
+
+### Decided
+
+Decisions 1 to 6, accepted 2026-11-29: exact, name-masked detection (N1),
+the `renamed_to` edge (K1), the causal walk and `world entity` following
+renames in S2, assumptions and memory in S3, locks and the entity-conflict
+check left conservative, and every additive change listed above.
+
+### Unknowns
+
+- How often a real rename keeps its body exactly: a rename of a method
+  usually changes its callers, not its body, so its block matches; a rename
+  with a doc or signature tweak does not. Counted in S2 on this repository's
+  history of renames (`git log --follow` over a sample), not on the stub.
 
 ## What exists today
 
