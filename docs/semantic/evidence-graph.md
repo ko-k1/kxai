@@ -9,7 +9,7 @@ reading_order: 12
 
 # Evidence Graph
 
-Status: **Partial — design, proposed; a persisted evidence store of checks, reviews, and commits linked to entities is built ([what exists today](#what-exists-today), I-055 S3), and so are a claim per acceptance criterion and a falsifier of what only a model found met ([adaptive orchestration](../core/adaptive-orchestration.md#what-exists-today), I-070); [evidence from every change](#evidence-from-every-change-design-i-081): chat turns' and outside edits' commits are built ([built so far](#built-so-far-i-081), I-081 S2), a chat turn's checks are not yet; required evidence is Future** as of 2026-11-29.
+Status: **Partial — design, proposed; a persisted evidence store of checks, reviews, and commits linked to entities is built ([what exists today](#what-exists-today), I-055 S3), and so are a claim per acceptance criterion and a falsifier of what only a model found met ([adaptive orchestration](../core/adaptive-orchestration.md#what-exists-today), I-070); [evidence from every change](#evidence-from-every-change-design-i-081): chat turns' and outside edits' commits and a chat turn's runs of the project's validation commands are built ([built so far](#built-so-far-i-081), I-081 S2 and S3); required evidence is Future** as of 2026-11-29.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -88,7 +88,7 @@ The Evidence Graph gives `koteli` a structured epistemic layer for deciding what
 
 ## Evidence from every change (design, I-081)
 
-**Accepted by the user 2026-11-29 (I-081 S1), with every recommendation below. Decisions 1, 3, and 4 are built ([built so far](#built-so-far-i-081), S2); 2 is not yet (S3).** It designs evidence from changes
+**Accepted by the user 2026-11-29 (I-081 S1), with every recommendation below. Decisions 1 to 4 are built ([built so far](#built-so-far-i-081), S2 and S3).** It designs evidence from changes
 no task made: chat turns' commits and checks, and edits observed outside
 koteli.
 
@@ -200,11 +200,41 @@ Semantic World section where it read `UNKNOWN` before, and `world why
 src/util.rs::helper` showed `made_by a turn of chat …` with the item under
 it.
 
+Since I-081 S3 a chat turn's run of one of the project's validation
+commands is a check of what it commits. The commands are the ones
+validation runs, from the same constants (`ValidationConfig::commands`:
+`cargo check --quiet`, `cargo clippy --quiet --no-deps -- -D warnings`,
+`cargo test --quiet`, each while its check is enabled), offered only in the
+`project` repository mode. A `bash` or `[[command_tool]]` run whose command
+line, trimmed, equals one of them, with no `workdir`, is kept in the turn's
+log (`koteli_core::turn_checks::TurnChecks`) with its exit code and the
+hash of every file it ran on. At the commit the turn's repository keeps
+each run for the committed files that hold the bytes it ran on, and drops
+a run that covers none (a run before the edit, or one the turn's later
+edits made out of date). The world records a check item per kept run
+(`koteli_core::world::chat_check_evidence`): id `v<n>-check-<i>`, `Tests
+passed (chat <session>): cargo test --quiet` or `… failed (exit code N) …`,
+provenance `system`, `source` `chat:<session>`, about the version's
+entities in those files. The Semantic World section, `world entity`, and
+`world why` (`verified_by`) read it as they read S2's commit item.
+
+Seen live with the stub (T-335): a chat turn wrote `src/util.rs` and ran
+`cargo test --quiet`; `world entity` listed `[check passed · v1 · chat:…]
+Tests passed (chat …): cargo test --quiet`, `world why
+src/util.rs::helper` showed it as `verified_by` under `made_by a turn of
+chat …`, and the next worker on `src/util.rs` read `check passed — Tests
+passed (chat …)` in its Semantic World section. A later turn that ran the
+tests and then edited `helper` left only its commit item; the daemon
+logged `a chat turn's check ran on other bytes than it committed; not
+kept`.
+
 ### Unknowns
 
 - How often a chat turn runs the project's exact validation command: a
-  model often runs a narrower one. Counted in S3 on the stub only; a real
-  model's habit needs a real run.
+  model often runs a narrower one. On the stub every scripted run was the
+  exact command; a real model's habit needs a real run.
+- A run of a project whose checks are not Cargo's: validation runs only
+  Cargo commands, so such a project's chat turns keep no checks.
 
 ## What exists today
 

@@ -704,6 +704,79 @@ async fn a_rename_chain_is_followed_forward_for_assumptions_and_back_for_memory(
 }
 
 #[tokio::test]
+async fn a_chat_turn_s_validation_run_is_a_check_the_views_read() {
+    let world = world();
+    commit(
+        &world,
+        "src/util.rs",
+        "pub fn helper() -> u32 {\n    1\n}\n",
+    )
+    .await;
+    let content = "pub fn helper() -> u32 {\n    2\n}\n";
+    world
+        .repository
+        .write_file(Path::new("src/util.rs"), content.as_bytes())
+        .await
+        .unwrap();
+    // The turn's commit, with its run of the project's tests on what it wrote.
+    WorldObserver::committed(
+        &world.service,
+        CommitId::new(),
+        vec![CommittedFile {
+            path: "src/util.rs".into(),
+            hash: Some(content_hash(content.as_bytes())),
+        }],
+        Some("chat-9".into()),
+        vec![koteli_core::turn_checks::KeptCheck {
+            check: "Tests".into(),
+            command: "cargo test --quiet".into(),
+            exit_code: 0,
+            files: vec!["src/util.rs".into()],
+        }],
+    )
+    .await;
+
+    let evidence = world.service.evidence.evidence().await.unwrap();
+    let check = evidence
+        .iter()
+        .find(|item| item.kind == koteli_core::world::EvidenceKind::Check)
+        .expect("the turn's check item");
+    assert_eq!(check.source.as_deref(), Some("chat:chat-9"));
+    assert_eq!(check.world_version, 2);
+    assert!(
+        check
+            .about
+            .contains(&"rust:src/util.rs::helper#function".to_owned()),
+        "{check:?}"
+    );
+
+    let table = world.service.store.entities().await.unwrap();
+    let by = world.service.changed_by().await.unwrap();
+    let facts =
+        crate::world_facts::world_facts(&table, &evidence, &by, &["src/util.rs".into()], "");
+    let text = facts.text.unwrap();
+    assert!(
+        text.contains("check passed — Tests passed (chat chat-9): cargo test --quiet"),
+        "{text}"
+    );
+
+    let why = world
+        .service
+        .why("src/util.rs::helper", Some(3), &Default::default())
+        .await
+        .unwrap();
+    let shape: Vec<(String, Option<String>)> = why
+        .nodes
+        .iter()
+        .map(|node| (node.id.clone(), node.via.clone()))
+        .collect();
+    assert!(
+        shape.contains(&("evidence:v2-check-1".into(), Some("verified_by".into()))),
+        "{shape:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_chat_turn_s_commit_and_an_outside_edit_leave_evidence_the_views_read() {
     let world = world();
     commit(

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,6 +16,8 @@ use crate::process::{
     CommandPolicy, OciSandboxRunner, ProcessError, ProcessOutput, ProcessRunner, ShellPolicy,
 };
 use crate::project_path::ProjectPathResolver;
+use koteli_core::repository::content_hash;
+use koteli_core::turn_checks::{TurnCheckRun, TurnChecks};
 
 use super::AgentIgnorePolicy;
 use super::render_process_output;
@@ -49,6 +51,9 @@ pub struct WorkspaceExecutor {
     /// Where policy refusals are recorded for the audit trail, when the
     /// caller knows whom the run serves.
     recorder: Option<DecisionRecorder>,
+    /// Where a run of one of the project's validation commands is kept as a
+    /// check of the turn's change (I-081 S3).
+    checks: Option<Arc<TurnChecks>>,
 }
 
 enum WorkspaceShellRunner {
@@ -106,6 +111,13 @@ impl WorkspaceBash {
         self.executor = self.executor.with_recorder(recorder);
         self
     }
+
+    /// Keep this tool's runs of the project's validation commands in
+    /// `checks`.
+    pub fn with_checks(mut self, checks: Arc<TurnChecks>) -> Self {
+        self.executor = self.executor.with_checks(checks);
+        self
+    }
 }
 
 impl WorkspaceExecutor {
@@ -120,6 +132,7 @@ impl WorkspaceExecutor {
             policy,
             runner: WorkspaceShellRunner::Oci(runner),
             recorder: None,
+            checks: None,
         }
     }
 
@@ -133,6 +146,7 @@ impl WorkspaceExecutor {
             policy,
             runner: WorkspaceShellRunner::UntrustedHost,
             recorder: None,
+            checks: None,
         }
     }
 
@@ -145,6 +159,13 @@ impl WorkspaceExecutor {
     /// Record policy refusals with `recorder` as `shell_policy` decisions.
     pub fn with_recorder(mut self, recorder: DecisionRecorder) -> Self {
         self.recorder = Some(recorder);
+        self
+    }
+
+    /// Keep each run whose command line is one of `checks`' validation
+    /// commands, with the hashes of the files it ran on (I-081 S3).
+    pub fn with_checks(mut self, checks: Arc<TurnChecks>) -> Self {
+        self.checks = Some(checks);
         self
     }
 
@@ -240,8 +261,39 @@ impl WorkspaceExecutor {
             Invocation::Shell(_) => "bash".to_owned(),
             Invocation::Program { program, .. } => program.clone(),
         };
+        // WHY only at the turn's root: validation runs there, and the same
+        // command in a subdirectory checks something else.
+        let check = self
+            .checks
+            .as_ref()
+            .filter(|_| workdir.is_none())
+            .and_then(|checks| {
+                let line = match &invocation {
+                    Invocation::Shell(command) => command.trim().to_owned(),
+                    Invocation::Program { program, args } => std::iter::once(program.as_str())
+                        .chain(args.iter().map(String::as_str))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                };
+                checks
+                    .check_of(&line)
+                    .map(|check| (checks.clone(), check.to_owned(), line))
+            });
         let materialization = tempfile::tempdir().map_err(|error| error.to_string())?;
         let baseline = self.materialize(materialization.path()).await?;
+        // WHY the bytes before the run: they are what it checked; what it
+        // changes is staged after, like any other edit.
+        let seen: Option<HashMap<String, String>> = check.as_ref().map(|_| {
+            baseline
+                .iter()
+                .map(|(path, content)| {
+                    (
+                        path.to_string_lossy().replace('\\', "/"),
+                        content_hash(content),
+                    )
+                })
+                .collect()
+        });
         let result = match (&self.runner, invocation) {
             (WorkspaceShellRunner::Oci(runner), Invocation::Shell(command)) => {
                 if input.is_some() {
@@ -312,6 +364,15 @@ impl WorkspaceExecutor {
                 return Err(error.to_string());
             }
         };
+        if let (Some((checks, check, command)), Some(files)) = (check, seen) {
+            tracing::info!(%check, exit_code = output.exit_code, "a chat turn ran a validation command");
+            checks.record(TurnCheckRun {
+                check,
+                command,
+                exit_code: output.exit_code,
+                files,
+            });
+        }
         let staging_warnings = match self.reconcile(materialization.path(), baseline).await {
             Ok(warnings) => warnings,
             Err(error) => vec![format!("failed to stage sandbox changes: {error}")],
@@ -851,6 +912,39 @@ mod tests {
             panic!("a blocked command is refused: {result:?}");
         };
         assert!(error.contains("blocked pattern: mkfs"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_run_of_a_validation_command_is_kept_with_the_bytes_it_ran_on() {
+        let (_root, workspace, bash) = host_bash();
+        let checks = Arc::new(TurnChecks::new(vec![(
+            "Tests".into(),
+            "cat seed.txt".into(),
+        )]));
+        let bash = bash.with_checks(checks.clone());
+        workspace
+            .write_file(Path::new("seed.txt"), b"edited\n")
+            .await
+            .unwrap();
+
+        // The command, a different one, and the command in a subdirectory.
+        for args in [
+            json!({ "command": " cat seed.txt " }),
+            json!({ "command": "cat seed.txt; true" }),
+            json!({ "command": "cat seed.txt", "workdir": "." }),
+        ] {
+            let result = bash.call(args).await;
+            assert!(matches!(result, ToolResult::Text(_)), "{result:?}");
+        }
+
+        let written = [("seed.txt".to_owned(), Some(content_hash(b"edited\n")))];
+        let kept = checks.kept_for(&written, str::to_owned);
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(kept[0].check, "Tests");
+        assert_eq!(kept[0].command, "cat seed.txt");
+        assert_eq!(kept[0].exit_code, 0);
+        assert_eq!(kept[0].files, ["seed.txt"]);
     }
 
     #[cfg(unix)]

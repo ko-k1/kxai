@@ -13,6 +13,7 @@ use koteli_core::execution::{
 };
 use koteli_core::repository::{Repository, content_hash};
 use koteli_core::snapshot_pins::{CommittedFile, WorldObserver};
+use koteli_core::turn_checks::KeptCheck;
 use koteli_core::world::{
     CausalEdge, CausalKind, EntityKind, EntityTable, Evidence, EvidenceStore, FoundEntity,
     WORLD_FORMAT_VERSION, WorldError, WorldStore, WorldVersion, advance, evidence_from,
@@ -84,11 +85,26 @@ impl WorldService {
     }
 
     /// Advance the world by one version for `commit`, which wrote `files`.
+    #[cfg(test)]
     async fn advance(
         &self,
         commit: CommitId,
         files: Vec<CommittedFile>,
         session: Option<String>,
+    ) -> Result<u64, WorldError> {
+        self.advance_checked(commit, files, session, Vec::new())
+            .await
+    }
+
+    /// [`Self::advance`], keeping `checks`, the chat turn's runs of the
+    /// project's validation commands on what it wrote, as check items about
+    /// the new version (I-081 S3).
+    async fn advance_checked(
+        &self,
+        commit: CommitId,
+        files: Vec<CommittedFile>,
+        session: Option<String>,
+        checks: Vec<KeptCheck>,
     ) -> Result<u64, WorldError> {
         let _advancing = self.advancing.lock().await;
         let next = self
@@ -141,23 +157,26 @@ impl WorldService {
         self.current
             .store(next, std::sync::atomic::Ordering::SeqCst);
         self.record_renames(next, &before, &table, &blocks).await;
-        self.record_change(&kept).await;
+        self.record_change(&kept, &checks).await;
         Ok(next)
     }
 
     /// Record the commit item of version `version` when no task made it: a
-    /// chat turn's or an observed outside edit's (I-081 decision 1). A
-    /// task's own commit item is derived from its record when it ends.
+    /// chat turn's or an observed outside edit's (I-081 decision 1), and a
+    /// check item per run in `checks` (decision 2). A task's own items are
+    /// derived from its record when it ends.
     ///
     /// WHY logged, not failed: the version is recorded; a missing item only
     /// leaves the change reading `UNKNOWN`.
-    async fn record_change(&self, version: &WorldVersion) {
+    async fn record_change(&self, version: &WorldVersion, checks: &[KeptCheck]) {
         if version.session.is_none() && version.commit != OUTSIDE_COMMIT {
             return;
         }
         let item = koteli_core::world::change_evidence(version);
-        info!(world_version = version.world_version, source = ?item.source, "a change no task made is kept as evidence");
-        if let Err(error) = self.evidence.record_evidence(vec![item], Vec::new()).await {
+        let checked = koteli_core::world::chat_check_evidence(version, checks);
+        info!(world_version = version.world_version, source = ?item.source, checks = checked.len(), "a change no task made is kept as evidence");
+        let items = std::iter::once(item).chain(checked).collect();
+        if let Err(error) = self.evidence.record_evidence(items, Vec::new()).await {
             warn!(world_version = version.world_version, %error, "a change's evidence was not recorded");
         }
     }
@@ -260,7 +279,7 @@ impl WorldService {
         self.current
             .store(next, std::sync::atomic::Ordering::SeqCst);
         self.record_renames(next, &before, &table, &blocks).await;
-        self.record_change(&kept).await;
+        self.record_change(&kept, &[]).await;
         Ok(Some(next))
     }
 
@@ -1096,10 +1115,11 @@ impl WorldObserver for WorldService {
         commit: CommitId,
         files: Vec<CommittedFile>,
         session: Option<String>,
+        checks: Vec<KeptCheck>,
     ) {
         // WHY logged: the commit landed; the world is what later reasoning
         // reads, and must not undo it.
-        if let Err(error) = self.advance(commit, files, session).await {
+        if let Err(error) = self.advance_checked(commit, files, session, checks).await {
             warn!(%error, "the world did not advance for a commit");
         }
     }

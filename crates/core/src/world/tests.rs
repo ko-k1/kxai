@@ -462,3 +462,59 @@ fn a_change_no_task_made_is_kept_with_its_source_and_no_task() {
     assert!(json.get("source").is_none(), "{json}");
     assert!(json["task"].is_string(), "{json}");
 }
+
+#[test]
+fn a_chat_turns_kept_checks_are_items_about_the_entities_of_the_files_they_ran_on() {
+    use super::{EvidenceKind, EvidenceOutcome, WorldVersion, chat_check_evidence};
+    use crate::turn_checks::KeptCheck;
+    let version = |session: Option<&str>| WorldVersion {
+        format: 1,
+        world_version: 7,
+        at: chrono::Utc::now(),
+        commit: "c7".into(),
+        session: session.map(Into::into),
+        files: vec!["src/a.rs".into(), "src/b.rs".into()],
+        entities: vec![
+            "file:src/a.rs".into(),
+            "rust:src/a.rs::helper#function".into(),
+            "rust:src/ab.rs::other#function".into(),
+            "rust:src/b.rs::g#function".into(),
+        ],
+    };
+    let kept = |exit_code: i32, files: &[&str]| KeptCheck {
+        check: "Tests".into(),
+        command: "cargo test --quiet".into(),
+        exit_code,
+        files: files.iter().map(|file| (*file).to_owned()).collect(),
+    };
+    let items = chat_check_evidence(
+        &version(Some("chat-1")),
+        &[
+            kept(0, &["src/a.rs"]),
+            kept(101, &["src/b.rs"]),
+            kept(0, &["src/c.rs"]),
+        ],
+    );
+    assert_eq!(items.len(), 2, "{items:?}");
+    assert_eq!(items[0].id, "v7-check-1");
+    assert_eq!(items[0].kind, EvidenceKind::Check);
+    assert_eq!(items[0].outcome, EvidenceOutcome::Passed);
+    assert_eq!(items[0].provenance, "system");
+    assert_eq!(items[0].source.as_deref(), Some("chat:chat-1"));
+    assert_eq!(items[0].task, None);
+    assert_eq!(
+        items[0].about,
+        ["file:src/a.rs", "rust:src/a.rs::helper#function"]
+    );
+    assert_eq!(
+        items[0].statement,
+        "Tests passed (chat chat-1): cargo test --quiet"
+    );
+    assert_eq!(items[1].id, "v7-check-2");
+    assert_eq!(items[1].outcome, EvidenceOutcome::Failed);
+    assert_eq!(
+        items[1].statement,
+        "Tests failed (exit code 101) (chat chat-1): cargo test --quiet"
+    );
+    assert!(chat_check_evidence(&version(None), &[kept(0, &["src/a.rs"])]).is_empty());
+}
