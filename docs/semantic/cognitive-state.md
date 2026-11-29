@@ -260,6 +260,8 @@ JSON as the attempt's `assumptions` list.
 
 A sub-task started with `spawn_subtask` starts each fresh attempt holding its parent worker's open assumptions, with the parent's ids, shown `inherited from T-…` (I-078 S2), and a staged step's assumptions roll up to the ancestor that commits, whose `assumptions` check covers them against the world and its combined change (I-078 S3, [semantic handoff](../agents/agent-model.md#built-so-far)).
 
+An assumption whose definition was renamed or moved, its block unchanged, follows it: it names the new id and stays open, and the worker is told once (I-080 S3, [renamed definitions](semantic-world.md#built-so-far-i-080)).
+
 Since I-077 S3 the world invalidates them. When a task's or a chat turn's
 commit lands, the runtime compares every other running attempt's open
 assumptions with the world's entity table: one whose entity's version moved

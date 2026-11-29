@@ -48,6 +48,35 @@ pub(super) async fn revalidate(
             return;
         }
     };
+    // WHY before invalidating: a definition renamed or moved with its
+    // block unchanged did not change what the worker relied on (I-080 S3).
+    let mut renamed = Vec::new();
+    for assumption in tally.snapshot().into_iter().filter(|assumption| {
+        assumption.state == AssumptionState::Open
+            && assumption.from_step.is_none()
+            && !table.entities.contains_key(&assumption.entity)
+    }) {
+        let Some(new_id) = world.renamed(&assumption.entity).await else {
+            continue;
+        };
+        let Some(record) = table.entities.get(&new_id) else {
+            continue;
+        };
+        if let Some(moved) = tally.follow(&assumption.entity, &new_id, record.version) {
+            info!(task = %to.task_id, assumption = %moved.id, from = %assumption.entity, to = %new_id, "an assumption followed its renamed definition");
+            renamed.push(koteli_shared::event::RenamedAssumption {
+                id: moved.id,
+                from: assumption.entity,
+                to: new_id,
+                statement: moved.statement,
+            });
+        }
+    }
+    if !renamed.is_empty()
+        && let Err(error) = to.mailbox.try_send(Message::AssumptionsRenamed(renamed))
+    {
+        warn!(task = %to.task_id, agent = %to.agent_id, "rename notice not delivered: {error}");
+    }
     let marked = tally.invalidate_changed(&table, now);
     if marked.is_empty() {
         return;

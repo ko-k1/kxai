@@ -28,6 +28,11 @@ None.
 
 ### I-080 Renamed and moved definitions keep their history
 
+#### T-332: I-080 S3 — assumptions and memory follow a rename
+- **Status**: ✅ done | **Priority**: medium | **Area**: core (assumption, runtime assumptions), shared (event, message), agents (steering), application (world, factory)
+- **Desc**: design decisions 3 and 5: `AssumptionWorld::renamed` and `AssumptionTally::follow` move an open assumption to its definition's continuation before invalidation, with `Message::AssumptionsRenamed` telling the worker once; `WorldService::with_former` adds former ids to the definitions memory retrieval matches.
+- **Acceptance passed** (2026-11-29): live with a scratch daemon and the stub: a task's assumption about `helper` followed another task's rename (`assumed src/util.rs::assist#function … (open)`, the worker told, committed); a failure item about `helper` resting on a file no target depends on reached a task on `src/other.rs`, and an unrelated one did not. Unit tests seen failing under sabotage: following the rename at revalidation. Found: a decision item rests on the defining file, so a rename makes it stale regardless.
+
 #### T-331: I-080 S2 — renames detected and followed by the world views
 - **Status**: ✅ done | **Priority**: medium | **Area**: core (world renames, causal_query), application (world advance and observe, entity view), protocol (world), cli (world entity)
 - **Desc**: design decisions 1, 2, and 4: `koteli_core::world::renames` (a block equal but for its name, a file equal in content, one-to-one); `advance` and `observe` record `renamed_to` edges; `world entity` names the former id; the causal walk follows renames back with `renamed_from` nodes. Measured: 2 of 47 `.rs` file renames in history were byte-identical.

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::capability::Capability;
 use crate::error::SystemError;
-use crate::event::{ChatStaleRead, Event, InvalidatedAssumption, StaleRead};
+use crate::event::{ChatStaleRead, Event, InvalidatedAssumption, RenamedAssumption, StaleRead};
 use crate::id::{AgentId, ResourceId};
 use crate::task::Task;
 
@@ -37,6 +37,9 @@ pub enum Message {
     /// Assumptions the worker stated went out of date (I-077 S3); read
     /// what they name again, then restate or withdraw each.
     AssumptionsInvalidated(Vec<InvalidatedAssumption>),
+    /// Assumptions the worker stated now name a renamed or moved
+    /// definition (I-080 S3); they stay open.
+    AssumptionsRenamed(Vec<RenamedAssumption>),
     Shutdown,
 }
 
