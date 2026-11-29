@@ -28,6 +28,11 @@ None.
 
 ### I-077 A task's assumptions, kept and revalidated
 
+#### T-322: I-077 S2 — assumptions stated, kept, and listed
+- **Status**: ✅ done | **Priority**: medium | **Area**: core (assumption, runtime), agents (assume), application (factory, world), protocol (task)
+- **Desc**: `koteli_core::assumption` (resolve, tally, bounds); the mailbox's tally recorded as the attempt's `assumptions`, live in status and the stop's record, kept by a continued or interrupted-then-resumed attempt; `assume` / `withdraw` offered with a world, resolved by `WorldService`; `TaskAssumption` on the wire and in `task status`.
+- **Acceptance passed** (2026-11-29): live with a scratch daemon and the stub: a task on `src/lib.rs` assuming `src/util.rs::helper` showed `assumed src/util.rs::helper#function at world v1: "helper returns u32 and never panics" (open)` in `task status`, and the same in its JSON; a task whose `src/util.rs` was not yet tracked had `assume` refused ("names no definition the Semantic World tracks") and recorded nothing. Unit tests seen failing under sabotage: name resolution by kind, the open bound, continued-attempt seeding, the attempt line.
+
 #### T-321: I-077 S1 — design assumptions
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs (cognitive state)
 - **Desc**: the [design](../docs/semantic/cognitive-state.md#assumptions-kept-and-revalidated-design-i-077): how a worker states an assumption, where it is kept, how the world invalidates it, what the worker is told, the commit precondition, and what survives a retry or restart.

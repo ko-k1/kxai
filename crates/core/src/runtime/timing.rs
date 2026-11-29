@@ -67,6 +67,15 @@ pub struct AttemptTiming {
     /// unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub world_version: Option<u64>,
+    /// What the attempt's worker assumed about definitions it relied on and
+    /// did not change, in the order first stated (I-077 S2); empty in
+    /// records older than it.
+    ///
+    /// WHY optional within record version 1 (accepted 2026-11-29, I-077
+    /// S1): an older daemon ignores it and a newer one reads its absence as
+    /// no assumption.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assumptions: Vec<crate::assumption::Assumption>,
 }
 
 /// How an attempt ended.
@@ -146,6 +155,7 @@ impl TaskTiming {
                     questions: Vec::new(),
                     chat_stale: Vec::new(),
                     world_version: None,
+                    assumptions: Vec::new(),
                 })
                 .into_iter()
                 .collect(),
@@ -183,6 +193,7 @@ impl TaskTiming {
             questions: Vec::new(),
             chat_stale: Vec::new(),
             world_version,
+            assumptions: Vec::new(),
         });
     }
 

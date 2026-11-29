@@ -761,6 +761,24 @@ impl koteli_core::world::EntityConflicts for WorldService {
     }
 }
 
+#[async_trait]
+impl koteli_core::assumption::EntityLookup for WorldService {
+    async fn entities_now(&self) -> Result<(u64, koteli_core::world::EntityTable), WorldError> {
+        // WHY under the advancing lock: a version and a table read while a
+        // commit advances could disagree, and an assumption would be bound
+        // to an entity version its world version does not hold.
+        let _advancing = self.advancing.lock().await;
+        let table = self.store.entities().await?;
+        Ok((self.version_now(), table))
+    }
+}
+
+impl WorldService {
+    fn version_now(&self) -> u64 {
+        self.current.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
 impl koteli_core::world::WorldClock for WorldService {
     fn version(&self) -> u64 {
         self.current.load(std::sync::atomic::Ordering::SeqCst)

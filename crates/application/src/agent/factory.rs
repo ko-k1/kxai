@@ -1037,6 +1037,7 @@ impl ApplicationBehaviorFactory {
                 authority,
                 change_check: None,
                 ask_human: None,
+                assumptions: None,
                 workspace: None,
                 gateway_tokens: gateway.tokens(),
                 gateway_call: gateway.call(),
@@ -1150,6 +1151,15 @@ impl ApplicationBehaviorFactory {
         if let Some(tool) = &ask_human {
             tools.push(tool.clone());
         }
+        // WHY only with a world: an assumption is bound to entity versions,
+        // and without a world there are none to bind it to (I-077).
+        let assumptions = self
+            .world
+            .as_ref()
+            .map(|world| koteli_agents::AssumptionTools::new(Arc::new(world.clone())));
+        if let Some(pair) = &assumptions {
+            tools.extend(pair.tools());
+        }
         let workspace = prepared.workspace.clone();
         let mut input =
             CodeWorkerInput::new(task.clone(), agent_id, prepared.repository, tools, model)
@@ -1240,6 +1250,7 @@ impl ApplicationBehaviorFactory {
             authority,
             change_check,
             ask_human,
+            assumptions,
             workspace: Some(workspace),
             gateway_tokens: gateway.tokens(),
             gateway_call: gateway.call(),
@@ -1938,6 +1949,9 @@ struct Authorized {
     /// The attempt's `ask_human`, bound to its mailbox's wait clock and
     /// question tally when it runs.
     ask_human: Option<Arc<AskHuman>>,
+    /// The attempt's `assume` and `withdraw`, bound to its mailbox's
+    /// assumption tally when it runs (I-077).
+    assumptions: Option<Arc<koteli_agents::AssumptionTools>>,
     /// The worker's private overlay, whose reads the output reports.
     workspace: Option<Arc<koteli_core::repository::WorkspaceRepository>>,
     /// What the policy gateway spent planning this attempt.
@@ -1957,6 +1971,9 @@ impl AgentBehavior for Authorized {
             .add_gateway(self.gateway_tokens, self.gateway_call.clone());
         if let Some(tool) = &self.ask_human {
             tool.bind(mailbox.wait_clock(), mailbox.questions());
+        }
+        if let (Some(tools), Some(tally)) = (&self.assumptions, mailbox.assumptions()) {
+            tools.bind(tally);
         }
         let mut output = self.inner.execute(mailbox, bus).await?;
         output.change_checks = self.change_check.as_ref().map(|tool| tool.used());

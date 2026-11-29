@@ -61,7 +61,14 @@ impl Runtime {
                 self.world_clock.as_ref().map(|clock| clock.version()),
             );
 
+        let continuing = self.continuing.remove(&task_id);
         let mut mailbox = Mailbox::new(agent_id);
+        let assumptions = self.attempt_assumptions(task_id, continuing).await;
+        mailbox.set_assumptions(assumptions.clone());
+        self.live_assumptions
+            .write()
+            .await
+            .insert(task_id, assumptions.clone());
         self.running_agents.write().await.insert(agent_id, task_id);
         self.live_usage
             .write()
@@ -92,7 +99,6 @@ impl Runtime {
         let event_bus = self.event_bus.clone();
         let outcome_tx = self.outcome_tx.clone();
         let behavior_factory = self.behavior_factory.clone();
-        let continuing = self.continuing.remove(&task_id);
         let agent_authority = self.agent_authority.clone();
         let agent_reads = self.agent_reads.clone();
         let running_agents = self.running_agents.clone();
@@ -116,6 +122,7 @@ impl Runtime {
                 human_wait: wait_clock.waited(),
                 usage: usage.snapshot(),
                 questions: questions.snapshot(),
+                assumptions: assumptions.snapshot(),
             };
             let timed_out = || RuntimeOutcome::AgentFailed {
                 task_id,
@@ -217,10 +224,51 @@ impl Runtime {
             .unwrap_or(budget_remaining)
     }
 
+    /// The tally `task_id`'s attempt, just begun, states its assumptions in:
+    /// numbered on from its earlier attempts', and holding the open ones of
+    /// the attempt before when it continues that attempt (`continuing`) or
+    /// that attempt was interrupted by a daemon stop (design decision 3).
+    ///
+    /// WHY an interrupted one too: the worker resumes from its checkpoint,
+    /// so it still relies on what it stated before the stop.
+    async fn attempt_assumptions(
+        &self,
+        task_id: TaskId,
+        continuing: bool,
+    ) -> crate::assumption::AssumptionTally {
+        let timing = self.task_timing.read().await;
+        let earlier =
+            timing
+                .get(&task_id)
+                .map_or(&[][..], |timing| match timing.attempts.split_last() {
+                    Some((_, earlier)) => earlier,
+                    None => &[][..],
+                });
+        let numbered = earlier
+            .iter()
+            .map(|attempt| crate::assumption::highest_number(&attempt.assumptions))
+            .max()
+            .unwrap_or(0);
+        match earlier.last() {
+            Some(before)
+                if continuing
+                    || before.outcome == AttemptOutcome::Failed(FailureKind::Interrupted) =>
+            {
+                crate::assumption::AssumptionTally::continuing(
+                    task_id,
+                    numbered,
+                    &before.assumptions,
+                )
+            }
+            _ => crate::assumption::AssumptionTally::new(task_id, numbered),
+        }
+    }
+
     pub(super) async fn remove_agents_for_task(
         &self,
         task_id: TaskId,
     ) -> Vec<(AgentId, mpsc::Sender<Message>)> {
+        self.live_assumptions.write().await.remove(&task_id);
         let agent_ids = {
             let mut agents = self.running_agents.write().await;
             let ids = agents

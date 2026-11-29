@@ -138,6 +138,7 @@ mod tests {
             questions: Vec::new(),
             chat_stale: Vec::new(),
             world_version: None,
+            assumptions: Vec::new(),
         };
         let timing = TaskTiming {
             queued: None,

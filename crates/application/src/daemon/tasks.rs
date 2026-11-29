@@ -873,6 +873,24 @@ fn task_attempt(attempt: &AttemptTiming, prices: &PriceTable) -> WireAttempt {
                 waited_ms: millis(asked.waited),
             })
             .collect(),
+        assumptions: attempt.assumptions.iter().map(wire_assumption).collect(),
+    }
+}
+
+fn wire_assumption(
+    assumption: &koteli_core::assumption::Assumption,
+) -> koteli_protocol::TaskAssumption {
+    use koteli_core::assumption::AssumptionState;
+    koteli_protocol::TaskAssumption {
+        id: assumption.id.clone(),
+        entity: assumption.entity.clone(),
+        statement: assumption.statement.clone(),
+        world_version: assumption.world_version,
+        state: assumption.state.label().to_owned(),
+        invalidated_at: match assumption.state {
+            AssumptionState::Invalidated { invalidated_at } => Some(invalidated_at),
+            AssumptionState::Open | AssumptionState::Withdrawn => None,
+        },
     }
 }
 
@@ -1096,6 +1114,7 @@ mod tests {
             questions: Vec::new(),
             chat_stale: Vec::new(),
             world_version: None,
+            assumptions: Vec::new(),
         };
         let reading = |state, last: &str| {
             let mut task = build_task(TaskRequest::new("work", ["src/a.rs"], "implement")).unwrap();
@@ -1502,6 +1521,7 @@ mod tests {
             questions: Vec::new(),
             chat_stale: Vec::new(),
             world_version: None,
+            assumptions: Vec::new(),
         };
         let timing = TaskTiming {
             queued: None,
@@ -1573,6 +1593,7 @@ mod tests {
                 questions: Vec::new(),
                 chat_stale: Vec::new(),
                 world_version: None,
+                assumptions: Vec::new(),
             }],
         };
         let reading = |parent: Option<TaskId>, timing: Option<TaskTiming>| TaskReading {
@@ -1662,6 +1683,7 @@ mod tests {
                         affected: Vec::new(),
                     }],
                     world_version: Some(4),
+                    assumptions: Vec::new(),
                 },
                 AttemptTiming {
                     agent: Some(Duration::from_secs(2)),
@@ -1696,6 +1718,7 @@ mod tests {
                     questions: Vec::new(),
                     chat_stale: Vec::new(),
                     world_version: None,
+                    assumptions: Vec::new(),
                 },
             ],
         };
