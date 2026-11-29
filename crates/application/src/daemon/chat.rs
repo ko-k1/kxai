@@ -183,6 +183,10 @@ pub struct AgentWorkspaceSettings {
     pub image_generation: Option<image::ImageGeneration>,
     /// The operator's `[[command_tool]]` entries, already validated.
     pub command_tools: Vec<CommandToolConfig>,
+    /// The project's validation checks and command lines, whose runs in a
+    /// turn are kept as checks of what it commits (I-081 S3); empty when
+    /// the daemon validates nothing.
+    pub validation_commands: Vec<(String, String)>,
 }
 
 /// Resolve the workspace an agent turn asked for, refusing anything outside
@@ -925,6 +929,7 @@ impl ChatService {
                     DecisionRecorder::new(self.events.bus())
                         .for_session(params.conversation_id.clone()),
                 ),
+                validation_commands: self.workspace.validation_commands.clone(),
             },
             Some(&web_cache_dir),
             interactive,

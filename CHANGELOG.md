@@ -32,6 +32,11 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **A chat turn's checks are evidence (I-081 S3)**: when a chat turn runs one of the project's own
+  validation commands (`cargo test --quiet`, `cargo check --quiet`, or the clippy check) on what it then
+  commits, the run is kept as a passed or failed check about the definitions it changed, shown by
+  `koteli-cli world entity`, `world why`, and a worker's Semantic World section; a run the turn's later
+  edits made out of date is not kept.
 - **Chat turns and outside edits leave evidence (I-081 S2)**: a chat turn's commit and an edit observed
   outside koteli are kept as evidence about the definitions they changed, so a worker's Semantic World
   section no longer reads `UNKNOWN` for them, `koteli-cli world entity` shows the chat session or `outside`

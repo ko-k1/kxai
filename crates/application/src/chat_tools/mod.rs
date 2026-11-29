@@ -12,6 +12,7 @@ use koteli_core::audit::DecisionRecorder;
 use koteli_core::repository::{Repository, WorkspaceRepository, WorkspaceTurnTransaction};
 use koteli_core::snapshot_pins::{PinRegistry, PinningRepository};
 use koteli_core::tool::{AgentToolRuntime, Tool, ToolDef, TurnTransaction};
+use koteli_core::turn_checks::TurnChecks;
 use koteli_infrastructure::process::{AgentSandboxConfig, AgentShellMode, OciSandboxRunner};
 use koteli_infrastructure::repository::{FilesystemRepository, WorkingTreeRepository};
 use koteli_infrastructure::tools::{
@@ -84,6 +85,10 @@ pub(crate) struct TurnBase {
     /// Where the turn's shell and command tools record policy refusals,
     /// when a daemon runs the turn and keeps the audit trail.
     pub audit: Option<DecisionRecorder>,
+    /// The project's validation checks and their command lines: a run of
+    /// one in the turn's shell is kept as a check of what the turn commits
+    /// (I-081 S3). Used only with `pins`, which hand them to the world.
+    pub validation_commands: Vec<(String, String)>,
 }
 
 impl From<ChatWorkspaceStore> for TurnBase {
@@ -94,6 +99,7 @@ impl From<ChatWorkspaceStore> for TurnBase {
             staging_root: None,
             pins: None,
             audit: None,
+            validation_commands: Vec::new(),
         }
     }
 }
@@ -289,18 +295,31 @@ pub(crate) fn planned_turn_tools(
     planned
 }
 
-/// `executor`, recording its policy refusals with `audit` when there is one.
-fn with_audit(executor: WorkspaceExecutor, audit: &Option<DecisionRecorder>) -> WorkspaceExecutor {
-    match audit {
+/// A turn's audit trail and its log of validation runs, for its shell.
+type ShellRecords = (Option<DecisionRecorder>, Option<Arc<TurnChecks>>);
+
+/// `executor`, recording its policy refusals with the audit trail and its
+/// runs of the project's validation commands with the check log, when the
+/// turn has them.
+fn with_audit(executor: WorkspaceExecutor, (audit, checks): &ShellRecords) -> WorkspaceExecutor {
+    let executor = match audit {
         Some(recorder) => executor.with_recorder(recorder.clone()),
+        None => executor,
+    };
+    match checks {
+        Some(checks) => executor.with_checks(checks.clone()),
         None => executor,
     }
 }
 
-/// `bash`, recording its policy refusals with `audit` when there is one.
-fn bash_with_audit(bash: WorkspaceBash, audit: &Option<DecisionRecorder>) -> WorkspaceBash {
-    match audit {
+/// `bash`, recording as [`with_audit`] does.
+fn bash_with_audit(bash: WorkspaceBash, (audit, checks): &ShellRecords) -> WorkspaceBash {
+    let bash = match audit {
         Some(recorder) => bash.with_recorder(recorder.clone()),
+        None => bash,
+    };
+    match checks {
+        Some(checks) => bash.with_checks(checks.clone()),
         None => bash,
     }
 }
@@ -322,7 +341,11 @@ pub(crate) fn turn_workspace(
         staging_root,
         pins,
         audit,
+        validation_commands,
     } = base;
+    // WHY only with pins: they are what hands a commit to the world.
+    let checks = (pins.is_some() && !validation_commands.is_empty())
+        .then(|| Arc::new(TurnChecks::new(validation_commands)));
     let base: Arc<dyn Repository> = match store {
         ChatWorkspaceStore::Project => Arc::new(
             match store_dir {
@@ -349,12 +372,14 @@ pub(crate) fn turn_workspace(
             .map(|conflicts| (conflicts, pins.prefix.clone()))
     });
     let base: Arc<dyn Repository> = match pins {
-        Some(pins) => Arc::new(PinningRepository::for_chat(
-            base,
-            pins.registry,
-            pins.session,
-            pins.prefix,
-        )),
+        Some(pins) => {
+            let pinning =
+                PinningRepository::for_chat(base, pins.registry, pins.session, pins.prefix);
+            Arc::new(match &checks {
+                Some(checks) => pinning.with_checks(checks.clone()),
+                None => pinning,
+            })
+        }
         None => base,
     };
     let policy = Arc::new(
@@ -393,6 +418,7 @@ pub(crate) fn turn_workspace(
         tools.extend(web_tools(true, web_cache_dir));
     }
     let mut shell = None;
+    let records: ShellRecords = (audit, checks.clone());
     if permissions.bash {
         match shell_mode {
             AgentShellMode::Disabled => {
@@ -411,18 +437,18 @@ pub(crate) fn turn_workspace(
                     .map_err(|error| ToolSetupError::Sandbox(error.to_string()))?;
                 shell = Some(with_audit(
                     WorkspaceExecutor::oci(workspace.clone(), policy.clone(), runner.clone()),
-                    &audit,
+                    &records,
                 ));
                 tools.push(Arc::new(bash_with_audit(
                     WorkspaceBash::new(workspace.clone(), policy.clone(), runner),
-                    &audit,
+                    &records,
                 )));
             }
             AgentShellMode::TransactionalHost => match &interactive {
                 Some(turn) => {
                     shell = Some(with_audit(
                         WorkspaceExecutor::untrusted_host(workspace.clone(), policy.clone()),
-                        &audit,
+                        &records,
                     ));
                     tools.push(Arc::new(bash_with_audit(
                         WorkspaceBash::untrusted_host_interactive(
@@ -430,17 +456,17 @@ pub(crate) fn turn_workspace(
                             policy.clone(),
                             turn.clone(),
                         ),
-                        &audit,
+                        &records,
                     )));
                 }
                 None => {
                     shell = Some(with_audit(
                         WorkspaceExecutor::untrusted_host(workspace.clone(), policy.clone()),
-                        &audit,
+                        &records,
                     ));
                     tools.push(Arc::new(bash_with_audit(
                         WorkspaceBash::untrusted_host(workspace.clone(), policy.clone()),
-                        &audit,
+                        &records,
                     )));
                 }
             },
@@ -1291,6 +1317,7 @@ mod tests {
                     conflicts: None,
                 }),
                 audit: None,
+                validation_commands: Vec::new(),
             },
             None,
             None,
@@ -1357,6 +1384,7 @@ mod tests {
                     staging_root: None,
                     pins: None,
                     audit,
+                    validation_commands: Vec::new(),
                 },
                 None,
                 None,

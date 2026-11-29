@@ -28,6 +28,11 @@ None.
 
 ### I-081 Evidence from every change, not only tasks
 
+#### T-335: I-081 S3 — a chat turn's checks as evidence
+- **Status**: ✅ done | **Priority**: medium | **Area**: core (turn_checks, snapshot_pins, world evidence), infrastructure (validation commands, workspace executor), application (chat tools, chat turn, world, bootstrap)
+- **Desc**: design decision 2 (C1): a chat turn's `bash` or `[[command_tool]]` run whose command line, trimmed and with no `workdir`, equals one of the project's validation commands (`ValidationConfig::commands`) is kept with its exit code and the hashes of the files it ran on; at commit each run is kept for the committed files holding those bytes and becomes a check item (`chat_check_evidence`), read by the Semantic World section, `world entity`, and `world why`.
+- **Acceptance passed** (2026-11-29): live with a scratch daemon and a scripted stub: a chat turn wrote `src/util.rs` and ran `cargo test --quiet`; `world entity` listed `[check passed · v1 · chat:…] Tests passed (chat …): cargo test --quiet`, `world why src/util.rs::helper` showed it `verified_by` under the chat turn, and the next worker on `src/util.rs` read it in its Semantic World section; a turn that ran the tests and then edited `helper` left only its commit item (`not kept` in the daemon log). Unit tests seen failing under sabotage: the hash comparison, the `workdir` rule, recording the items.
+
 #### T-334: I-081 S2 — chat turns' and outside edits' commits as evidence
 - **Status**: ✅ done | **Priority**: medium | **Area**: core (world evidence, causal_query), application (world, world_facts), protocol (world), infrastructure (world store tests), cli (world entity)
 - **Desc**: design decisions 1, 3, and 4: `Evidence` with an optional `task` and `source`; `change_evidence` for a chat turn's or outside edit's version, recorded by `advance` and `observe`; the Semantic World section, `world entity`, and `world why` (`recorded_as`) read it.

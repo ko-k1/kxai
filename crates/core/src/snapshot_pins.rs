@@ -23,6 +23,7 @@ use koteli_shared::id::{AgentId, CommitId, ProposalId, SnapshotId};
 use tokio::sync::RwLock;
 
 use crate::repository::{Repository, WorkspaceRepository, content_hash};
+use crate::turn_checks::{KeptCheck, TurnChecks};
 
 /// The overlays of running task workers, by agent: the ones a commit pins
 /// its replaced versions into.
@@ -53,8 +54,16 @@ pub trait CommitListener: Send + Sync {
 /// (the Semantic World's version, I-055).
 #[async_trait]
 pub trait WorldObserver: Send + Sync {
-    /// `commit` wrote `files`; `session` names the chat turn that made it.
-    async fn committed(&self, commit: CommitId, files: Vec<CommittedFile>, session: Option<String>);
+    /// `commit` wrote `files`; `session` names the chat turn that made it,
+    /// and `checks` the turn's runs of the project's validation commands on
+    /// what it wrote (I-081 S3; empty for a task's commit).
+    async fn committed(
+        &self,
+        commit: CommitId,
+        files: Vec<CommittedFile>,
+        session: Option<String>,
+        checks: Vec<KeptCheck>,
+    );
 }
 
 /// Which overlays a commit pins into; shared by [`PinningRepository`] and
@@ -147,6 +156,9 @@ pub struct PinningRepository {
     registry: Arc<PinRegistry>,
     /// Set when this repository commits a chat turn's changes.
     chat: Option<ChatTurn>,
+    /// The chat turn's runs of the project's validation commands, read at
+    /// its commit (I-081 S3).
+    checks: Option<Arc<TurnChecks>>,
     /// The files of each proposal not yet committed.
     proposals: Mutex<HashMap<ProposalId, ProposedFiles>>,
 }
@@ -160,6 +172,7 @@ impl PinningRepository {
             inner,
             registry,
             chat: None,
+            checks: None,
             proposals: Mutex::new(HashMap::new()),
         }
     }
@@ -178,6 +191,13 @@ impl PinningRepository {
             chat: Some(ChatTurn { session, prefix }),
             ..Self::new(inner, registry)
         }
+    }
+
+    /// Hand each commit the runs of the project's validation commands
+    /// `checks` kept that ran on what it wrote (I-081 S3).
+    pub fn with_checks(mut self, checks: Arc<TurnChecks>) -> Self {
+        self.checks = Some(checks);
+        self
     }
 
     /// `path` as the task workers name it: below the chat turn's prefix.
@@ -276,6 +296,17 @@ impl Repository for PinningRepository {
         if changes.is_empty() {
             return result;
         }
+        let written: Vec<(String, Option<String>)> = changes
+            .iter()
+            .map(|(path, hash)| (path.to_string_lossy().replace('\\', "/"), hash.clone()))
+            .collect();
+        let checks = self.checks.as_ref().map_or_else(Vec::new, |checks| {
+            checks.kept_for(&written, |path| {
+                self.project_path(Path::new(path))
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+        });
         let files: Vec<CommittedFile> = changes
             .into_iter()
             .map(|(path, hash)| CommittedFile {
@@ -288,7 +319,9 @@ impl Repository for PinningRepository {
             .collect();
         if let Some(world) = self.registry.world.get() {
             let session = self.chat.as_ref().map(|turn| turn.session.clone());
-            world.committed(*commit_id, files.clone(), session).await;
+            world
+                .committed(*commit_id, files.clone(), session, checks)
+                .await;
         }
         if let (Some(turn), Some(listener)) = (&self.chat, self.registry.listener.get()) {
             listener.chat_committed(turn.session.clone(), files).await;
@@ -326,6 +359,7 @@ mod tests {
 
     use super::{CommitListener, CommittedFile, PinRegistry, PinningRepository};
     use crate::repository::{PIN_BYTES_CAP, Repository, WorkspaceRepository, content_hash};
+    use crate::turn_checks::{TurnCheckRun, TurnChecks};
 
     /// Files in memory; a commit applies its proposal unless a change's
     /// `old_hash` no longer matches.
@@ -726,13 +760,23 @@ mod tests {
 
     /// Records each commit it is told of.
     #[derive(Default)]
-    struct WorldHeard(Mutex<Vec<(Vec<String>, Option<String>)>>);
+    struct WorldHeard(
+        Mutex<Vec<(Vec<String>, Option<String>)>>,
+        Mutex<Vec<crate::turn_checks::KeptCheck>>,
+    );
 
     #[async_trait]
     impl super::WorldObserver for WorldHeard {
-        async fn committed(&self, _: CommitId, files: Vec<CommittedFile>, session: Option<String>) {
+        async fn committed(
+            &self,
+            _: CommitId,
+            files: Vec<CommittedFile>,
+            session: Option<String>,
+            checks: Vec<crate::turn_checks::KeptCheck>,
+        ) {
             let paths = files.into_iter().map(|file| file.path).collect();
             self.0.lock().unwrap().push((paths, session));
+            self.1.lock().unwrap().extend(checks);
         }
     }
 
@@ -768,6 +812,50 @@ mod tests {
                 (vec!["src/a.rs".to_owned()], Some("chat-1".to_owned())),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_chat_commit_hands_the_world_the_checks_that_ran_on_what_it_wrote() {
+        let (chat, shared, _overlay, _heard) = chat_turn_beside_worker(
+            &[("crate/src/a.rs", "a1"), ("crate/src/b.rs", "b1")],
+            "crate",
+        )
+        .await;
+        let world = Arc::new(WorldHeard::default());
+        assert!(shared.registry.set_world_observer(world.clone()));
+        let log = Arc::new(TurnChecks::new(vec![(
+            "Tests".into(),
+            "cargo test --quiet".into(),
+        )]));
+        let chat = chat.with_checks(log.clone());
+        let saw = |a: &str, b: &str| TurnCheckRun {
+            check: "Tests".into(),
+            command: "cargo test --quiet".into(),
+            exit_code: 0,
+            files: [
+                ("src/a.rs".to_owned(), content_hash(a.as_bytes())),
+                ("src/b.rs".to_owned(), content_hash(b.as_bytes())),
+            ]
+            .into(),
+        };
+        // Run on the bytes the turn commits for a.rs, then on b.rs's old ones.
+        log.record(saw("a2", "b1"));
+        log.record(saw("a1", "b1"));
+
+        commit(
+            &chat,
+            vec![
+                change("src/a.rs", Some("a1"), Some("a2")),
+                change("src/b.rs", Some("b1"), Some("b2")),
+            ],
+        )
+        .await
+        .unwrap();
+
+        let heard = world.1.lock().unwrap().clone();
+        assert_eq!(heard.len(), 1, "{heard:?}");
+        assert_eq!(heard[0].files, ["crate/src/a.rs"]);
+        assert_eq!(heard[0].command, "cargo test --quiet");
     }
 
     #[tokio::test]

@@ -428,6 +428,69 @@ pub fn change_evidence(version: &WorldVersion) -> Evidence {
     }
 }
 
+/// The check items a chat turn's runs of the project's validation commands
+/// leave on the version its commit made (I-081 decision 2): one per kept
+/// run, about `version`'s entities in the files it ran on as committed,
+/// `passed` on exit code 0 and `failed` otherwise. None for a version no
+/// chat turn made, or a run about none of its entities.
+///
+/// WHY provenance `system`: the outcome is the exit code of the project's
+/// own command; the model only chose to run it.
+pub fn chat_check_evidence(
+    version: &WorldVersion,
+    checks: &[crate::turn_checks::KeptCheck],
+) -> Vec<Evidence> {
+    let Some(session) = &version.session else {
+        return Vec::new();
+    };
+    checks
+        .iter()
+        .filter_map(|check| {
+            let about: Vec<String> = version
+                .entities
+                .iter()
+                .filter(|id| {
+                    check.files.iter().any(|file| {
+                        **id == format!("file:{file}") || id.starts_with(&format!("rust:{file}::"))
+                    })
+                })
+                .cloned()
+                .collect();
+            (!about.is_empty())
+                .then_some(about)
+                .map(|about| (check, about))
+        })
+        .enumerate()
+        .map(|(index, (check, about))| {
+            let (outcome, result) = if check.exit_code == 0 {
+                (EvidenceOutcome::Passed, "passed".to_owned())
+            } else {
+                (
+                    EvidenceOutcome::Failed,
+                    format!("failed (exit code {})", check.exit_code),
+                )
+            };
+            Evidence {
+                format: WORLD_FORMAT_VERSION,
+                id: format!("v{}-check-{}", version.world_version, index + 1),
+                kind: EvidenceKind::Check,
+                outcome,
+                statement: format!(
+                    "{} {result} (chat {session}): {}",
+                    check.check, check.command
+                ),
+                provenance: "system".into(),
+                task: None,
+                source: Some(format!("chat:{session}")),
+                attempt: 0,
+                world_version: version.world_version,
+                about,
+                at: version.at,
+            }
+        })
+        .collect()
+}
+
 /// The world version a merged task's commit made: the newest of `versions`
 /// with no chat session whose files are exactly `committed`, recorded no
 /// later than `saved_at`, and not in `claimed`.

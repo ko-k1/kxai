@@ -438,6 +438,7 @@ mod tests {
                     hash: Some(content_hash(source.as_bytes())),
                 }],
                 None,
+                Vec::new(),
             )
             .await;
         let keeping = MemoryKeepingStore::new(

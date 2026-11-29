@@ -76,6 +76,31 @@ pub struct ValidationConfig {
     pub cold_timeout: Duration,
 }
 
+/// `cargo`'s arguments for each command check validation runs: what a
+/// chat turn's run must equal to count as that check (I-081 S3).
+const TYPECHECK_ARGS: &[&str] = &["check", "--quiet"];
+const LINT_ARGS: &[&str] = &["clippy", "--quiet", "--no-deps", "--", "-D", "warnings"];
+const TESTS_ARGS: &[&str] = &["test", "--quiet"];
+
+impl ValidationConfig {
+    /// Each enabled command check's name and its command line, as this
+    /// validation runs it on a Rust workspace.
+    ///
+    /// WHY from the same constants `validate` runs: a chat turn's run counts
+    /// as a check only when it is exactly the project's own (I-081 S3).
+    pub fn commands(&self) -> Vec<(String, String)> {
+        [
+            (self.run_typecheck, "TypeCheck", TYPECHECK_ARGS),
+            (self.run_lint, "Lint", LINT_ARGS),
+            (self.run_tests, "Tests", TESTS_ARGS),
+        ]
+        .into_iter()
+        .filter(|(enabled, _, _)| *enabled)
+        .map(|(_, name, args)| (name.to_owned(), format!("cargo {}", args.join(" "))))
+        .collect()
+    }
+}
+
 impl Default for ValidationConfig {
     fn default() -> Self {
         Self {
@@ -903,7 +928,7 @@ impl ValidationPipeline for CommandValidationPipeline {
             } else if fetch_failure.is_some() {
                 unfetched("TypeCheck", true)
             } else if self.cargo_available {
-                self.run_check(&site, "TypeCheck", "cargo", &["check", "--quiet"], true)
+                self.run_check(&site, "TypeCheck", "cargo", TYPECHECK_ARGS, true)
                     .await
             } else {
                 self.unavailable_result("TypeCheck", true)
@@ -917,14 +942,8 @@ impl ValidationPipeline for CommandValidationPipeline {
             } else if fetch_failure.is_some() {
                 unfetched("Lint", false)
             } else if self.cargo_available {
-                self.run_check(
-                    &site,
-                    "Lint",
-                    "cargo",
-                    &["clippy", "--quiet", "--no-deps", "--", "-D", "warnings"],
-                    false,
-                )
-                .await
+                self.run_check(&site, "Lint", "cargo", LINT_ARGS, false)
+                    .await
             } else {
                 self.unavailable_result("Lint", false)
             }
@@ -942,7 +961,7 @@ impl ValidationPipeline for CommandValidationPipeline {
             } else if fetch_failure.is_some() {
                 unfetched("Tests", false)
             } else if self.cargo_available {
-                self.run_check(&site, "Tests", "cargo", &["test", "--quiet"], false)
+                self.run_check(&site, "Tests", "cargo", TESTS_ARGS, false)
                     .await
             } else {
                 self.unavailable_result("Tests", false)
@@ -1785,6 +1804,30 @@ mod tests {
         )
         .unwrap();
         project
+    }
+
+    #[test]
+    fn the_command_checks_are_named_with_the_lines_validation_runs() {
+        assert_eq!(
+            ValidationConfig::default().commands(),
+            [
+                ("TypeCheck".to_owned(), "cargo check --quiet".to_owned()),
+                (
+                    "Lint".to_owned(),
+                    "cargo clippy --quiet --no-deps -- -D warnings".to_owned()
+                ),
+                ("Tests".to_owned(), "cargo test --quiet".to_owned()),
+            ]
+        );
+        let only_tests = ValidationConfig {
+            run_typecheck: false,
+            run_lint: false,
+            ..ValidationConfig::default()
+        };
+        assert_eq!(
+            only_tests.commands(),
+            [("Tests".to_owned(), "cargo test --quiet".to_owned())]
+        );
     }
 
     #[test]
