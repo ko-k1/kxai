@@ -640,9 +640,23 @@ auto_compact_threshold = 80
     let agents_path = koteli_dir.join("agents.toml");
     if !agents_path.exists() {
         let agents_contents = r#"# Agent profiles for koteli worker agents.
-# Each profile defines an LLM backend, system prompt, and tool permissions.
-# Profiles inherit missing fields from [default].
-# If absent, the single-backend from koteli.toml is used (backward compatible).
+# Each profile defines a role (system prompt and tool permissions) and,
+# optionally, the model it runs on. Profiles inherit missing fields from
+# [default].
+#
+# A profile that names no provider, here or in [default], runs on the
+# daemon's own model: llm_provider in koteli.toml or --llm-provider, the
+# offline mock provider when neither is set. So this file works as written,
+# with no API key.
+#
+# To run a profile on another model, give it (or [default]) a provider:
+#
+#   [default]
+#   provider = "anthropic"
+#   api-key = "$env:ANTHROPIC_API_KEY"
+#   model = "claude-sonnet-4-20250514"
+#   temperature = 0.7
+#   context-window = 200000
 #
 # Supported providers: openai, anthropic, gemini, deepseek, groq,
 #   lm-studio, ollama, openrouter, opencode-zen, z-ai, 302-ai
@@ -652,17 +666,11 @@ auto_compact_threshold = 80
 #   $env:DEEPSEEK_API_KEY    $env:GROQ_API_KEY     $env:LMSTUDIO_API_KEY
 #   $env:OPENCODEZEN_API_KEY
 
-[default]
-provider = "anthropic"
-api-key = "$env:ANTHROPIC_API_KEY"
-model = "claude-sonnet-4-20250514"
-temperature = 0.7
-# context-window = 200000
-
 [agent.build]
-# Inherits api-key from [default]; override model independently
-model = "claude-sonnet-4-20250514"
 description = "Build and implement features"
+# provider = "anthropic"
+# model = "claude-sonnet-4-20250514"
+# api-key = "$env:ANTHROPIC_API_KEY"
 # Profiles that answer, in order, when this one's provider is rate-limited,
 # out of quota, or down:
 # fallback = ["planner"]
@@ -676,26 +684,26 @@ prompt = { inline = "You are a coding agent that implements features, fixes bugs
 tools = { write = true, read = true, bash = true, web = true }
 
 [agent.planner]
-provider = "openai"
-model = "gpt-5-5-turbo"
-api-key = "$env:OPENAI_API_KEY"
 description = "Plan architecture and design"
+# provider = "openai"
+# model = "gpt-5-5-turbo"
+# api-key = "$env:OPENAI_API_KEY"
 prompt = { inline = "You are an expert software architect and planning specialist. You analyze codebases, design solutions, and create implementation plans. You do not write code — you produce clear, actionable plans." }
 tools = { write = false, read = true, bash = false }
 
 [agent.architect]
-provider = "lm-studio"
-model = "qwen-3-6-35b"
-api-key = "$env:LMSTUDIO_API_KEY"
 description = "Ask questions (read-only)"
+# provider = "lm-studio"
+# model = "qwen-3-6-35b"
+# api-key = "$env:LMSTUDIO_API_KEY"
 prompt = { inline = "You are a software architecture specialist. You analyze system structure, identify architectural issues, and propose designs. You have read-only access to the codebase." }
 tools = { write = false, read = true, bash = false }
 
 [agent.code-reviewer]
-provider = "opencode-zen"
-model = "big-pickle"
-api-key = "$env:OPENCODEZEN_API_KEY"
 description = "Debug, refactor, and fix security issues"
+# provider = "opencode-zen"
+# model = "big-pickle"
+# api-key = "$env:OPENCODEZEN_API_KEY"
 prompt = { inline = "You are a code review specialist. You review code for correctness, style, performance, and security. You provide detailed, actionable feedback. You can read code and write review comments." }
 tools = { write = false, read = true, bash = false }
 
@@ -965,6 +973,29 @@ prompt = { file = "../../../secret.txt" }
 
         assert!(!profiles["reviewer"].prompt.contains("outside prompt"));
         assert!(profiles["reviewer"].prompt.contains("reviewer tasks"));
+    }
+
+    /// The seeded roles name no provider, so each runs on the daemon's own
+    /// model (`mock` offline) until the user chooses one (I-082 F1).
+    #[test]
+    fn the_seeded_agents_file_declares_roles_without_choosing_a_model() {
+        let root = tempfile::tempdir().unwrap();
+        let koteli_dir = root.path().join(config_dir::DIR_NAME);
+
+        generate_template_in(&koteli_dir).unwrap();
+        let profiles = load_agent_profiles_in(&koteli_dir);
+
+        let mut names: Vec<&str> = profiles.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["architect", "build", "code-reviewer", "planner"]);
+        for profile in profiles.values() {
+            assert_eq!(profile.provider, "", "{} names a provider", profile.name);
+            assert_eq!(profile.model, "", "{} names a model", profile.name);
+            assert_eq!(profile.api_key, "", "{} names a key", profile.name);
+            assert!(!profile.prompt.is_empty(), "{} has no prompt", profile.name);
+        }
+        assert!(profiles["build"].tool_permissions.write);
+        assert!(!profiles["planner"].tool_permissions.write);
     }
 
     #[test]
