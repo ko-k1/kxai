@@ -32,6 +32,10 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **`koteli-cli world why` (I-079 S2)**: asks why a definition, file, or task is the way it is and prints
+  the chain the world keeps: the versions that changed it, the task, chat turn, or outside edit that made
+  each, their evidence and retries, the assumptions they invalidated, and the task's parent; bounded to
+  depth 3 (`--depth` up to 5) and 60 nodes, with what was cut named. New `world.why` RPC.
 - **A split task checks its steps' assumptions before it lands them (I-078 S3)**: a staged step's
   assumptions roll up to the task that commits its change; one about a definition another step's staged
   change rewrote, or that another commit changed, refuses that commit through the `assumptions` check,

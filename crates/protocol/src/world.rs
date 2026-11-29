@@ -79,7 +79,9 @@ pub struct WorldEvidenceSummary {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorldCausalSummary {
     pub from: String,
-    /// `caused_by`, `verified_by`, `triggered_by`, or `supersedes`.
+    /// `caused_by`, `verified_by`, `triggered_by`, `supersedes`, or
+    /// `invalidated_by`; in a `world.why` answer also the links it joins
+    /// from elsewhere (`changed_in`, `made_by`, `retried_in`, `split_from`).
     pub kind: String,
     pub to: String,
 }
@@ -97,6 +99,49 @@ pub struct WorldEntityResult {
     /// entities (absent from older daemons).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub causal: Vec<WorldCausalSummary>,
+}
+
+/// Parameters of `world.why` (I-079).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldWhyParams {
+    /// An entity id, `<path>::<name>`, a project-relative path, or a task
+    /// id.
+    pub target: String,
+    /// How many steps back to walk; 3 when absent, at most 5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<usize>,
+}
+
+/// One node of a `world.why` answer, in walk order (I-079).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldWhyNode {
+    /// `entity:…`, `world:<v>`, `task:<id>`, `chat:<session>`, `outside`,
+    /// `evidence:<id>`, `attempt:<task>/<n>`, or `assumption:<id>`.
+    pub id: String,
+    /// `entity`, `version`, `task`, `chat`, `outside`, `evidence`,
+    /// `attempt`, or `assumption`.
+    pub kind: String,
+    pub label: String,
+    /// 0 for the target.
+    pub depth: usize,
+    /// The link that reached it from the node before it one level up: an
+    /// edge kind of `causal.jsonl`, or `changed_in`, `made_by`,
+    /// `retried_in`, `split_from`; absent for the target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+}
+
+/// The result of `world.why` (I-079).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldWhyResult {
+    /// The target as resolved.
+    pub target: String,
+    pub nodes: Vec<WorldWhyNode>,
+    /// `from kind to` as walked.
+    pub edges: Vec<WorldCausalSummary>,
+    /// What a bound left out, one line each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cut: Vec<String>,
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@
 use std::io::Write;
 
 use clap::Subcommand;
-use koteli_protocol::{WorldEntityResult, WorldStatusResult};
+use koteli_protocol::{WorldEntityResult, WorldStatusResult, WorldWhyResult};
 
 use crate::error::{CliError, CliResult};
 use crate::gateway::{DaemonGateway, WorldGateway};
@@ -17,6 +17,17 @@ pub enum WorldCommand {
     Entity {
         /// An entity id (`file:…`, `rust:…`) or a project-relative path
         target: String,
+    },
+    /// Why a definition, file, or task is the way it is: the world versions
+    /// that changed it, who made them, their evidence, and the assumptions
+    /// they invalidated (I-079)
+    Why {
+        /// A definition (`<path>::<name>` or an entity id), a project-relative
+        /// path, or a task id
+        target: String,
+        /// How many steps back to walk (default 3, at most 5)
+        #[arg(long)]
+        depth: Option<usize>,
     },
 }
 
@@ -45,6 +56,13 @@ async fn run(
             match format {
                 OutputFormat::Json => json(output, &entity),
                 OutputFormat::Text => text_entity(output, &entity),
+            }
+        }
+        WorldCommand::Why { target, depth } => {
+            let why = gateway.world_why(&target, depth).await?;
+            match format {
+                OutputFormat::Json => json(output, &why),
+                OutputFormat::Text => text_why(output, &why),
             }
         }
     }
@@ -79,6 +97,24 @@ fn text_status(output: &mut impl Write, status: &WorldStatusResult) -> CliResult
             version.entities.len()
         )
         .map_err(CliError::internal)?;
+    }
+    Ok(())
+}
+
+/// The answer as a tree: each node under the one that reached it, with the
+/// link that did.
+fn text_why(output: &mut impl Write, why: &WorldWhyResult) -> CliResult<()> {
+    writeln!(output, "Why {}:", why.target).map_err(CliError::internal)?;
+    if why.nodes.len() <= 1 {
+        writeln!(output, "  (no recorded cause)").map_err(CliError::internal)?;
+    }
+    for node in why.nodes.iter().skip(1) {
+        let indent = "  ".repeat(node.depth);
+        let via = node.via.as_deref().unwrap_or("");
+        writeln!(output, "{indent}{via} {}", node.label).map_err(CliError::internal)?;
+    }
+    for line in &why.cut {
+        writeln!(output, "  … {line}").map_err(CliError::internal)?;
     }
     Ok(())
 }
@@ -224,6 +260,75 @@ mod tests {
                 }],
             })
         }
+
+        async fn world_why(
+            &mut self,
+            target: &str,
+            depth: Option<usize>,
+        ) -> CliResult<WorldWhyResult> {
+            self.0 = Some(format!("{target} depth {}", depth.unwrap_or(0)));
+            let node = |id: &str, kind: &str, label: &str, depth: usize, via: Option<&str>| {
+                koteli_protocol::WorldWhyNode {
+                    id: id.into(),
+                    kind: kind.into(),
+                    label: label.into(),
+                    depth,
+                    via: via.map(Into::into),
+                }
+            };
+            Ok(WorldWhyResult {
+                target: "src/util.rs::helper#function".into(),
+                nodes: vec![
+                    node(
+                        "entity:x",
+                        "entity",
+                        "src/util.rs::helper#function",
+                        0,
+                        None,
+                    ),
+                    node(
+                        "world:2",
+                        "version",
+                        "world v2 at 2026-11-29 10:00:00: src/util.rs",
+                        1,
+                        Some("changed_in"),
+                    ),
+                    node(
+                        "task:task-1",
+                        "task",
+                        "task task-1 (Merged): make helper return 2",
+                        2,
+                        Some("caused_by"),
+                    ),
+                    node(
+                        "assumption:task-2-a1",
+                        "assumption",
+                        "assumption of task task-2 about src/util.rs::helper#function: \"returns 1\"",
+                        2,
+                        Some("invalidated_by"),
+                    ),
+                ],
+                edges: Vec::new(),
+                cut: vec!["3 older versions of src/util.rs::helper#function".into()],
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn why_reads_as_a_tree_under_its_target() {
+        let (text, asked) = printed(
+            WorldCommand::Why {
+                target: "src/util.rs::helper".into(),
+                depth: Some(2),
+            },
+            OutputFormat::Text,
+        )
+        .await;
+        assert_eq!(asked.as_deref(), Some("src/util.rs::helper depth 2"));
+        assert_eq!(
+            text,
+            "Why src/util.rs::helper#function:\n  changed_in world v2 at 2026-11-29 10:00:00: src/util.rs\n    caused_by task task-1 (Merged): make helper return 2\n    invalidated_by assumption of task task-2 about src/util.rs::helper#function: \"returns 1\"\n  … 3 older versions of src/util.rs::helper#function\n"
+        );
     }
 
     async fn printed(command: WorldCommand, format: OutputFormat) -> (String, Option<String>) {

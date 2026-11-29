@@ -162,6 +162,7 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `peer.task` / `peer.events` | `request` (a signed `PeerRequest`, body `task_id` / `cursor`) | the same, answered only on a `peer-` token's connection, for the asker's tasks |
 | `world.status` | — | `world_version`, `entities_tracked`, `latest` (newest 10 versions: `world_version`, `at`, `commit`, `session?`, `files`, `entities`) of the [Semantic World](../semantic/semantic-world.md#what-exists-today); version 0 and empty without state |
 | `world.entity` | `target` (entity id or path) | `path`, `entities` (`id`, `kind`, `span?`, `version`, `changed`), `evidence?` (newest 20 about them: `id`, `kind`, `outcome`, `statement`, `provenance`, `task_id`, `attempt`, `world_version`, `about`, `at`), `causal?` (`from`, `kind`, `to`); `NotFound` when the file cannot be read or no world is kept |
+| `world.why` | `target` (a definition as `<path>::<name>` or an entity id, a path, or a task id), `depth?` (default 3, at most 5) | `target`, `nodes` in walk order (`id`, `kind`, `label`, `depth`, `via?`), `edges` (`from`, `kind`, `to`), `cut?`; `NotFound` when the target names nothing the world tracked or no world is kept ([causal queries](../semantic/causal-graph.md#built-so-far)) |
 | `list_agents` | — | `Vec<AgentId>` |
 | `kill_agent` | `agent_id` | `killed` |
 | `agent.steer` | `agent_id`, `steer` (`{action: ask, text}`, `interrupt`, `take_control`, `release`, `{action: approve, call_id}`, `{action: deny, call_id, reason?}`) | `agent_id`, `task_id`; `NotFound` when the agent is not running ([steering](#steering-a-worker)) |
@@ -261,6 +262,8 @@ System:
                                        # recorded security decisions, oldest first, then exits
   koteli-cli world status | koteli-cli world entity <id|path>
                                        # the Semantic World's version and a file's entities
+  koteli-cli world why <definition|path|task-id> [--depth <n>]
+                                       # the causes the world keeps behind it, as a tree
   koteli-cli memory list [--file <path>]
                                        # what finished tasks taught (project memory), newest first
   koteli-cli dashboard                 # login link for the web dashboard

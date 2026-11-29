@@ -9,7 +9,7 @@ reading_order: 13
 
 # Causal Graph
 
-Status: **Partial — design, proposed; five typed edge kinds the runtime writes are built ([what exists today](#what-exists-today), I-055 S3, I-077 S3); causal queries and interruption are designed, accepted, not yet built ([design](#causal-queries-and-interruption-design-i-079), I-079 S1); the other kinds are Future** as of 2026-11-29.
+Status: **Partial — design, proposed; five typed edge kinds the runtime writes are built ([what exists today](#what-exists-today), I-055 S3, I-077 S3); causal queries are built ([built so far](#built-so-far), I-079 S2) and interruption is designed, accepted, not yet built ([design](#causal-queries-and-interruption-design-i-079)); the other kinds are Future** as of 2026-11-29.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -83,7 +83,7 @@ The Causal Graph complements the event journal by preserving causal relationship
 
 ## Causal queries and interruption (design, I-079)
 
-**Accepted by the user 2026-11-29 (I-079 S1), with every recommendation below; not yet built.** It designs a bounded "why"
+**Accepted by the user 2026-11-29 (I-079 S1), with every recommendation below. Decisions 1 and 2 are built ([built so far](#built-so-far), S2); 3 and 4 are not yet (S3).** It designs a bounded "why"
 query over the world and the interruption node; the other edge kinds and
 node types above stay Future.
 
@@ -95,7 +95,8 @@ node types above stay Future.
   `task:<id>`; `task:` `verified_by` `evidence:`; `attempt:<task>/<n>`
   `triggered_by` `evidence:`; `memory:` `supersedes` `memory:`; and
   `assumption:<task>-a<n>` `invalidated_by` `world:<v>` or `task:<id>`
-  (I-077, I-078). Every line is appended; nothing removes one.
+  (I-077, I-078). Lines are appended, and the store keeps the newest
+  10,000 (`CAUSAL_KEPT`; evidence keeps 5,000).
 - **What is not an edge.** Which entities a world version changed is in
   `world.jsonl` (each `WorldVersion`'s `entities`, its `session` for a chat
   turn, `commit: outside` for an observed edit), at most 2000 versions. What
@@ -195,11 +196,42 @@ Decisions 1 to 5, accepted 2026-11-29: the typed, bounded backward query
 `world_why` tool (C1, in S3), and every additive wire and persisted change
 listed above.
 
+### Built so far
+
+Since I-079 S2 `world.why {target, depth?}` (`koteli_core::causal_query`)
+answers from the four stores the world keeps. `target` is a definition
+(`<path>::<name>`, resolved as `assume` resolves it, or an entity id, one
+that vanished included), a path (every entity it holds now or held), or a
+task id; anything else is `NotFound`. From an entity it walks to the world
+versions whose `entities` name it (`changed_in`, newest first, at most 8),
+from a version to its maker (`caused_by` a task, or `made_by` a chat turn
+or an edit outside koteli) and to the assumptions it invalidated, and from
+a task to its evidence (`verified_by`), its retried attempts (`retried_in`)
+and what triggered them (`triggered_by`), the assumptions its staged change
+invalidated, and its parent (`split_from`). Each node is labelled from its
+store (a task's state and first description line, an evidence item's
+outcome and statement, an assumption's task and statement); depth 3 by
+default and at most 5, at most 60 nodes, and what a bound cuts is listed
+in `cut`. `koteli-cli world why <target> [--depth <n>]` prints it as a tree
+under the target, and `--output json` prints the answer.
+
+Seen live with the stub (T-328): `world why src/util.rs::helper` after
+four tasks, two of which changed `helper` and one of which assumed it,
+printed v4 and v2 each caused by its task with the task's evidence, v2's
+invalidation of the third task's assumption `"helper returns 1"`, and v1;
+the third task's own commit (v3, `src/lib.rs`) is not in the chain.
+`world why <that task>` printed its evidence and `retried_in attempt 2`,
+triggered by the failed `assumptions` check; a path target and a daemon
+restart give the same chain, and an unknown target says it names nothing
+the world tracked.
+
 ### Unknowns
 
-- How long a walk takes on a large `causal.jsonl`: edges are never trimmed,
-  and the query reads the whole file each time. Measured in S2 on a
-  generated file of 100,000 edges; an index waits on that number.
+- How long a walk takes on a large `causal.jsonl`: the query reads every
+  kept edge each time. Measured in S2 (a debug build, 2,000 versions,
+  depth 5): 13 ms at the 10,000 edges kept, 144 ms at 100,000; no index is
+  needed at the kept size (`the_walk_stays_cheap_on_large_stores`, run with
+  `--ignored`).
 - Whether a real model asks `world_why` when a user asks "why"; only the
   stub is scripted to.
 ## What exists today

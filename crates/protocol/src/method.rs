@@ -40,6 +40,9 @@ pub enum RpcMethod {
     WorldStatus,
     /// Read one file's entities and their versions (I-055).
     WorldEntity,
+    /// Explain an entity, file, or task by the causes the world keeps
+    /// (I-079).
+    WorldWhy,
     /// List active agents.
     ListAgents,
     /// Stop an active agent.
@@ -133,6 +136,7 @@ impl RpcMethod {
             Self::PeerEventsOf => "peer.events_of",
             Self::WorldStatus => "world.status",
             Self::WorldEntity => "world.entity",
+            Self::WorldWhy => "world.why",
             Self::ListAgents => "list_agents",
             Self::KillAgent => "kill_agent",
             Self::AgentSteer => "agent.steer",
@@ -220,6 +224,7 @@ impl FromStr for RpcMethod {
             "peer.events_of" => Ok(Self::PeerEventsOf),
             "world.status" => Ok(Self::WorldStatus),
             "world.entity" => Ok(Self::WorldEntity),
+            "world.why" => Ok(Self::WorldWhy),
             "list_agents" => Ok(Self::ListAgents),
             "kill_agent" => Ok(Self::KillAgent),
             "agent.steer" => Ok(Self::AgentSteer),
@@ -283,6 +288,7 @@ mod tests {
             RpcMethod::PeerEventsOf,
             RpcMethod::WorldStatus,
             RpcMethod::WorldEntity,
+            RpcMethod::WorldWhy,
             RpcMethod::ListAgents,
             RpcMethod::KillAgent,
             RpcMethod::AgentSteer,

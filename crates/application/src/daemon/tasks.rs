@@ -362,6 +362,48 @@ impl TaskService {
         Ok(summaries)
     }
 
+    /// What a causal query needs of every task the runtime knows, finished
+    /// ones included (I-079).
+    pub(crate) async fn facts(
+        &self,
+    ) -> Result<
+        std::collections::HashMap<TaskId, koteli_core::causal_query::TaskFacts>,
+        DaemonApplicationError,
+    > {
+        let readings = self
+            .runtime
+            .readings()
+            .await
+            .map_err(|error| map_runtime_error("read tasks", error))?;
+        Ok(readings
+            .into_iter()
+            .map(|reading| {
+                let task = reading.task;
+                let facts = koteli_core::causal_query::TaskFacts {
+                    label: task
+                        .description
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    state: format!("{:?}", task.state),
+                    parent: task.parent,
+                    assumptions: reading
+                        .timing
+                        .map(|timing| {
+                            timing
+                                .attempts
+                                .into_iter()
+                                .flat_map(|attempt| attempt.assumptions)
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                };
+                (task.id, facts)
+            })
+            .collect())
+    }
+
     pub async fn get_task(&self, task_id: TaskId) -> Result<TaskSummary, DaemonApplicationError> {
         let readings = self
             .runtime
