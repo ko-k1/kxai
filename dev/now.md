@@ -15,7 +15,31 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-080
+- **Status**: approved (by the user 2026-11-29, "Approve I-080")
+- **Outcome**: **a renamed or moved definition keeps its history**: when a commit (a task's, a chat turn's, or an observed outside edit) removes one definition and adds one whose block is the same (or, as S1 decides, close enough) in the same or another file, the world records the new id as the old one's continuation (`renamed_to`), so what is bound to the old id follows it: an assumption about it stays open instead of being invalidated as if it vanished, `world why` walks back across the rename, project memory linked to it still reaches it, and definition locks and the entity-conflict check treat it as the same definition. `world entity` and `world why` name the rename. Seen live with the stub: a task renames a function another task assumed and memory names, and the assumption, memory, and `world why` follow it.
+- **Why now**: every row is Partial and only the user's 2026-11-28 groups are in scope; Semantic blocks and entities is in "Semantic World depth". It enables several capabilities at once, because I-055 to I-079 bound many things to entity ids and a rename breaks each the same way: assumptions (I-077) are invalidated, causal chains (I-079) stop, memory items (I-055 S5) lose their definition, and locks (I-056) see a new one. Ranked over: `spawn_subtask` without waiting, counting a running attempt's spend, `STALE` for other sources, lock dependents (each enables one capability); other block types and entity state (no consumer waits on them).
+- **Source gaps**: Semantic World (Semantic blocks and entities); owning pages: [semantic world](../docs/semantic/semantic-world.md), [world state](../docs/semantic/world-state.md); related: [cognitive state](../docs/semantic/cognitive-state.md), [causal graph](../docs/semantic/causal-graph.md), [semantic memory](../docs/semantic/semantic-memory.md).
+- **Scope**:
+  - S1 (design, no code): what counts as a rename or move (the same block hash, a body equal but for the name, a size bound, ties), where it is kept (`world.jsonl`, `entities.json`, or a `renamed_to` causal edge), which consumers follow it and how (assumptions, the causal walk, memory retrieval, locks, the entity-conflict check), what a client sees, and what an older daemon reads.
+  - S2: renames detected and kept on every world advance; `world entity` and `world why` follow and name them; seen live.
+  - S3: assumptions, memory, and locks follow a rename; seen live.
+- **Non-goals**: renames across languages or of non-Rust definitions unless S1 finds them cheap; similarity heuristics beyond what S1 bounds; rewriting history already recorded.
+- **Decisions to make**: S1's choices.
+- **First Vertical Slice**: S1.
+- **Dependencies**: I-055 (entities, versions, memory links), I-056 (definition locks), I-061 (outside edits), I-077 (assumptions), I-079 (`world why`).
+- **Verification**: unit tests seen failing first; a live check with the stub per build slice; the gate.
+- **Feedback checkpoint**: after S1.
+- **Exit criteria**: S3 seen live; the Semantic blocks and entities row's "Missing" names only what the user agrees remains.
+- **Deferred**: none yet.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | A design decides what a rename is, where it is kept, and which consumers follow it; the user decides. | to create | pending |
+| S2 | After a task renames `helper` to `assist`, `world entity` names the rename and `world why src/util.rs::assist` walks back to `helper`'s versions, seen live. | to create | pending |
+| S3 | An open assumption about `helper` stays open after the rename and is about `assist`, and memory linked to `helper` reaches a task on `assist`, seen live. | to create | pending |
 
 ## Last closed
 
