@@ -12,6 +12,11 @@ use crate::validation::ValidationResult;
 /// unchanged no longer holds the version read.
 pub const READS_CHECK: &str = "reads_unchanged";
 
+/// The check that refuses a commit while an assumption of the attempt is
+/// out of date (I-077 S3): soft and not fatal, so the retry continues from
+/// the checkpoint and restates or withdraws it.
+pub const ASSUMPTIONS_CHECK: &str = "assumptions";
+
 /// The check a change fails when a file its attempt wrote no longer holds
 /// the version the change was made from (I-036): another commit or an edit
 /// outside the daemon changed, created, or removed it meanwhile.
@@ -70,6 +75,9 @@ pub struct Proposed {
     /// The world version the attempt started at (I-056 S3), named by a
     /// rebase; `None` without a world.
     pub world_version: Option<u64>,
+    /// What the attempt's worker assumed (I-077), checked against the world
+    /// before validation and again before the commit.
+    pub assumptions: Vec<crate::assumption::Assumption>,
 }
 
 /// `changes` a worker wrote, from an attempt that read nothing it did not
@@ -82,6 +90,7 @@ impl From<Vec<FileChange>> for Proposed {
             bases: Default::default(),
             coordinated: false,
             world_version: None,
+            assumptions: Vec::new(),
         }
     }
 }

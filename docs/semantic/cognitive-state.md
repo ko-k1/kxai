@@ -9,7 +9,7 @@ reading_order: 6
 
 # Cognitive State
 
-Status: **Partial — design, proposed; a worker's assumptions, stated with `assume` and kept with each attempt, are built ([what exists today](#what-exists-today), I-077 S2); invalidating them when the world changes is not yet, nor any other component** as of 2026-11-29.
+Status: **Partial — design, proposed; a worker's assumptions are built: stated with `assume`, kept with each attempt, invalidated when the world changes, and checked before its commit ([what exists today](#what-exists-today), I-077 S2 and S3); no other component is** as of 2026-11-29.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -114,7 +114,7 @@ Cognitive State is agent-local cognition grounded against a shared, versioned wo
 
 ## Assumptions kept and revalidated (design, I-077)
 
-**Accepted by the user 2026-11-29 (I-077 S1), with every recommendation below. Decisions 1 to 3 and 7 are built (S2); 4 to 6 are not yet.** Only the
+**Accepted by the user 2026-11-29 (I-077 S1), with every recommendation below. Decisions 1 to 3 and 7 are built (S2), 4 to 6 too (S3).** Only the
 `Assumption` component above is designed here; the others stay Future.
 
 ### Evidence
@@ -257,8 +257,37 @@ attempt starts with none, numbered on from the earlier ones. `task status`
 shows each as `assumed <entity> at world v<n>: "<statement>" (open)`, and its
 JSON as the attempt's `assumptions` list.
 
-Not built yet: invalidation when the world changes, the notice, the
-`invalidated_by` edge, and the `assumptions` check (decisions 4 to 6, S3).
+Since I-077 S3 the world invalidates them. When a task's or a chat turn's
+commit lands, the runtime compares every other running attempt's open
+assumptions with the world's entity table: one whose entity's version moved
+past the one assumed, or whose entity vanished, becomes `invalidated` at the
+version that changed it, with who made it (`task <id>`, `chat <session>`,
+`outside koteli`). The same comparison runs when an attempt continues an
+earlier one, after the factory observed edits made outside koteli and before
+the worker's first turn, the maker then looked up in the world. Each
+invalidation is told to the worker before its next model turn ("Task T-…
+changed `src/util.rs::helper#function` (world v2), which you assumed: …. Read
+it again, then `assume` again if it still holds, or `withdraw` it"),
+published as `TaskAssumptionInvalidated`, and recorded as
+`assumption:<task>-a<n>` `invalidated_by` `world:<v>` in `causal.jsonl`;
+`koteli-cli world entity <path>` lists the edge with the version's others.
+`task status` shows it as `(invalidated by world v2, task …)`, and its JSON
+as `invalidated_at` and `invalidated_by`.
+
+The workflow checks an attempt's assumptions before validation and again
+under the commit lock, against the entity versions, not the notices, so a
+change whose notice was missed is still caught. One still `invalidated`, or
+`open` while its entity moved on, fails the soft, non-fatal `assumptions`
+check, naming each with the version that changed it. When nothing else
+failed but `reads_unchanged`, the retry continues the attempt from its
+checkpoint with the check's message, so the worker restates or withdraws the
+assumption and its change commits. A world that cannot be read is logged
+and does not refuse a commit.
+
+Seen live with the stub (T-323): a task on `src/lib.rs` assumed
+`src/util.rs::helper`, a second task changed `helper`'s body while the first
+worked, the first was told, its commit was refused by `assumptions`, and its
+continued attempt restated the assumption at world v2 and merged.
 
 ## Related documents
 

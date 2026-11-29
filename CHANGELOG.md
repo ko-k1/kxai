@@ -32,6 +32,12 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Assumptions are revalidated against the world (I-077 S3)**: when another task's or a chat turn's
+  commit, or an edit outside koteli, changes a definition a running worker assumed, the worker is told before
+  its next turn, `TaskAssumptionInvalidated` is published, and `causal.jsonl` gains `assumption:<id>`
+  `invalidated_by` `world:<v>`; the new soft `assumptions` check refuses the attempt's commit until it assumes
+  it again or withdraws it, and the retry continues from its checkpoint. `task status` shows
+  `(invalidated by world v2, task …)`, and its JSON `invalidated_by`.
 - **Workers record their assumptions (I-077 S2)**: under `kotelid`, a code worker can state what its change relies
   on about a definition or file it does not change with `assume {"about": "src/config.rs::parse_config",
   "statement": "…"}`, and take it back with `withdraw`; each is bound to the world version and the definition's

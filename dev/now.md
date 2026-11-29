@@ -39,7 +39,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | A design decides how assumptions are stated, kept, invalidated, and enforced; the user decides. | T-321 | done |
 | S2 | A task's stated assumption shows `open` in `task status` with its world version, seen live. | T-322 | done |
-| S3 | A second task's commit changing that definition shows the first task's assumption `invalidated` with an `invalidated_by` edge, and its commit refused until re-observed, seen live. | to create | pending |
+| S3 | A second task's commit changing that definition shows the first task's assumption `invalidated` with an `invalidated_by` edge, and its commit refused until re-observed, seen live. | T-323 | done |
 
 ## Last closed
 

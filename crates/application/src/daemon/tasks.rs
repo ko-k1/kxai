@@ -888,7 +888,11 @@ fn wire_assumption(
         world_version: assumption.world_version,
         state: assumption.state.label().to_owned(),
         invalidated_at: match assumption.state {
-            AssumptionState::Invalidated { invalidated_at } => Some(invalidated_at),
+            AssumptionState::Invalidated { invalidated_at, .. } => Some(invalidated_at),
+            AssumptionState::Open | AssumptionState::Withdrawn => None,
+        },
+        invalidated_by: match &assumption.state {
+            AssumptionState::Invalidated { by, .. } => by.clone(),
             AssumptionState::Open | AssumptionState::Withdrawn => None,
         },
     }

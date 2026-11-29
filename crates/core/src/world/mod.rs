@@ -217,10 +217,13 @@ pub enum CausalKind {
     TriggeredBy,
     /// A memory item by the decision that replaced another.
     Supersedes,
+    /// An assumption by the world version whose change made it out of date
+    /// (I-077 S3); an older daemon skips the line.
+    InvalidatedBy,
 }
 
 /// `from` `kind` `to`, over node ids `task:<id>`, `attempt:<task>/<n>`,
-/// `evidence:<id>`, `world:<n>`, `memory:<id>`.
+/// `evidence:<id>`, `world:<n>`, `memory:<id>`, `assumption:<task>-a<n>`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CausalEdge {

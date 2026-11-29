@@ -100,6 +100,22 @@ pub fn format_event_message(event: &Event) -> Option<String> {
             paths,
             affected,
         )),
+        Event::TaskAssumptionInvalidated {
+            task_id,
+            entity,
+            world_version,
+            by,
+            ..
+        } => Some(format!(
+            "task {task_id}: assumption about {} invalidated at world v{world_version}{}",
+            entity
+                .strip_prefix("rust:")
+                .or_else(|| entity.strip_prefix("file:"))
+                .unwrap_or(entity),
+            by.as_deref()
+                .map(|by| format!(" by {by}"))
+                .unwrap_or_default()
+        )),
         _ => None,
     }
 }

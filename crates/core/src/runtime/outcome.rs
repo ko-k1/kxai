@@ -5,7 +5,7 @@ use crate::agent::ChangeCheckUse;
 use crate::re_evaluation::{cheapest_attempt_time, no_progress};
 use crate::repository::content_hash;
 use crate::verification::assess;
-use crate::workflow::READS_CHECK;
+use crate::workflow::{ASSUMPTIONS_CHECK, READS_CHECK};
 use koteli_shared::error::{BudgetKind, RepoError};
 use koteli_shared::event::{ChangeType, ChatStaleRead, FileChange, ReadDependency, StaleRead};
 use koteli_shared::task::RiskAssessment;
@@ -221,7 +221,10 @@ impl Runtime {
                         let failed = || results.iter().filter(|result| result.is_failed());
                         if !is_fatal
                             && failed().next().is_some()
-                            && failed().all(|result| result.check_name == READS_CHECK)
+                            && failed().all(|result| {
+                                [READS_CHECK, ASSUMPTIONS_CHECK]
+                                    .contains(&result.check_name.as_str())
+                            })
                         {
                             self.continuing.insert(task_id);
                         }
@@ -452,14 +455,16 @@ impl Runtime {
                 SystemError::Internal(format!("task {task_id} missing at workflow boundary"))
             })?;
         let remaining = self.remaining_task_time(&task);
-        // WHY the attempt's own: a rebase names the version it read.
-        let world_version = self
+        // WHY the attempt's own: a rebase names the version it read, and
+        // the commit checks what it assumed.
+        let (world_version, assumptions) = self
             .task_timing
             .read()
             .await
             .get(&task.id)
             .and_then(|timing| timing.attempts.last())
-            .and_then(|attempt| attempt.world_version);
+            .map(|attempt| (attempt.world_version, attempt.assumptions.clone()))
+            .unwrap_or_default();
         let workflow_driver = self.workflow_driver.clone();
         let outcome_tx = self.outcome_tx.clone();
         self.workflow_tasks.spawn(async move {
@@ -479,6 +484,7 @@ impl Runtime {
                     bases: output.bases,
                     coordinated: output.coordinated,
                     world_version,
+                    assumptions,
                 },
                 output.reasoning,
                 &waits,
@@ -540,6 +546,7 @@ impl Runtime {
         .await;
         self.notify_stale_reads(StaleBy::Task(task_id), changed)
             .await;
+        self.revalidate_assumptions(&StaleBy::Task(task_id)).await;
         self.publish_event(Event::TaskCompleted(task_id, Ok(())), Some(agent_id), None)
             .await;
         self.resume_parent_after(task_id).await;

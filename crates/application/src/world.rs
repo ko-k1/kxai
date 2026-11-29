@@ -520,6 +520,7 @@ fn causal_name(kind: CausalKind) -> &'static str {
         CausalKind::VerifiedBy => "verified_by",
         CausalKind::TriggeredBy => "triggered_by",
         CausalKind::Supersedes => "supersedes",
+        CausalKind::InvalidatedBy => "invalidated_by",
     }
 }
 
@@ -770,6 +771,28 @@ impl koteli_core::assumption::EntityLookup for WorldService {
         let _advancing = self.advancing.lock().await;
         let table = self.store.entities().await?;
         Ok((self.version_now(), table))
+    }
+}
+
+#[async_trait]
+impl koteli_core::assumption::AssumptionWorld for WorldService {
+    async fn made_by(&self, version: u64) -> Option<String> {
+        let versions = self.store.latest(usize::MAX).await.ok()?;
+        let edges = self.evidence.edges().await.ok()?;
+        changed_by(&versions, &edges)
+            .remove(&version)
+            .map(|by| match by.split_once(' ') {
+                // WHY: `changed_by` names a task by its bare id.
+                None => format!("task {by}"),
+                Some(_) => by,
+            })
+    }
+
+    async fn record_invalidations(&self, edges: Vec<CausalEdge>) -> Result<(), WorldError> {
+        if edges.is_empty() {
+            return Ok(());
+        }
+        self.evidence.record_evidence(Vec::new(), edges).await
     }
 }
 

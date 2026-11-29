@@ -102,6 +102,7 @@ impl Runtime {
         let agent_authority = self.agent_authority.clone();
         let agent_reads = self.agent_reads.clone();
         let running_agents = self.running_agents.clone();
+        let assumption_world = self.assumption_world.clone();
         let remaining = self.remaining_task_time(&task);
         // WHY create inside the agent's task: creation awaits provider
         // resolution and a code-map refresh. Awaited here, it held the
@@ -182,6 +183,24 @@ impl Runtime {
                         if running_agents.read().await.contains_key(&agent_id) {
                             registered.insert(agent_id, reads);
                         }
+                    }
+                    // WHY after creation: the factory observed edits made
+                    // outside koteli to the task's files there, so a kept
+                    // assumption those or an earlier commit changed is told
+                    // before the first turn (design decision 4).
+                    if let Some(world) = &assumption_world {
+                        super::assumptions::revalidate(
+                            world.as_ref(),
+                            &assumptions,
+                            None,
+                            super::assumptions::Recipient {
+                                task_id,
+                                agent_id,
+                                mailbox: &mailbox.sender(),
+                                bus: &event_bus,
+                            },
+                        )
+                        .await;
                     }
                     let execution = behavior.execute(&mut mailbox, &event_bus);
                     match wait_clock.run_until(deadline, execution).await {

@@ -215,6 +215,11 @@ impl Steering {
                 .push(stale_notice(&by, &stale.paths, &stale.affected));
             return Ok(Applied::Other);
         }
+        if let MailboxMessage::AssumptionsInvalidated(invalidated) = &message {
+            info!(agent = %self.agent_id, task = %self.task_id, assumptions = ?invalidated.iter().map(|a| &a.id).collect::<Vec<_>>(), "assumptions invalidated");
+            self.pending.push(assumption_notice(invalidated));
+            return Ok(Applied::Other);
+        }
         let MailboxMessage::Steer(steer) = message else {
             if matches!(message, MailboxMessage::Shutdown) {
                 info!(agent = %self.agent_id, task = %self.task_id, "shutdown received, aborting tool loop");
@@ -514,6 +519,34 @@ impl Steering {
 /// What the worker is told when `by` (`Task …` or `A turn of chat …`)
 /// committed changes to files it read, `paths`, or to files those it read
 /// depend on, `affected`.
+/// What the worker is told of assumptions a change made out of date
+/// (I-077 S3, design decision 4).
+fn assumption_notice(invalidated: &[koteli_shared::event::InvalidatedAssumption]) -> String {
+    invalidated
+        .iter()
+        .map(|assumption| {
+            let by = match assumption.by.as_deref() {
+                Some(by) if by.starts_with("task ") => format!("Task {}", &by[5..]),
+                Some(by) if by.starts_with("chat ") => format!("A turn of chat {}", &by[5..]),
+                Some("outside koteli") => "An edit outside koteli".to_owned(),
+                _ => "A change".to_owned(),
+            };
+            let entity = assumption
+                .entity
+                .strip_prefix("rust:")
+                .or_else(|| assumption.entity.strip_prefix("file:"))
+                .unwrap_or(&assumption.entity);
+            format!(
+                "{by} changed `{entity}` (world v{}), which you assumed: {:?}. Read it \
+                 again, then `assume` again if it still holds, or `withdraw` it; your \
+                 change cannot commit while it stands invalidated.",
+                assumption.world_version, assumption.statement
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn stale_notice(by: &str, paths: &[String], affected: &[ReadDependency]) -> String {
     let mut notice = Vec::new();
     if !paths.is_empty() {
@@ -710,6 +743,48 @@ mod tests {
             ),
             "{}",
             pending[0]
+        );
+    }
+
+    fn invalidated(by: Option<&str>) -> MailboxMessage {
+        MailboxMessage::AssumptionsInvalidated(vec![koteli_shared::event::InvalidatedAssumption {
+            id: "t-a1".into(),
+            entity: "rust:src/util.rs::helper#function".into(),
+            statement: "returns u32".into(),
+            world_version: 4,
+            by: by.map(str::to_owned),
+        }])
+    }
+
+    #[tokio::test]
+    async fn an_invalidated_assumption_joins_the_next_turn_and_continues_an_answer() {
+        let (tx, rx) = mpsc::channel(4);
+        let mut steering = Steering::new(
+            AgentId::new(),
+            TaskId::new(),
+            EventBus::new(),
+            Some(rx),
+            WaitClock::default(),
+        );
+        tx.send(invalidated(Some("task T-9"))).await.unwrap();
+        steering.before_model_turn().await.unwrap();
+        let pending = steering.take_pending();
+        assert_eq!(
+            pending,
+            [
+                "Task T-9 changed `src/util.rs::helper#function` (world v4), which you assumed: \
+              \"returns u32\". Read it again, then `assume` again if it still holds, or \
+              `withdraw` it; your change cannot commit while it stands invalidated."
+            ]
+        );
+
+        tx.send(invalidated(Some("outside koteli"))).await.unwrap();
+        let next = steering.after_answer().await.unwrap();
+        assert_eq!(next.len(), 1, "{next:?}");
+        assert!(
+            next[0].starts_with("An edit outside koteli changed"),
+            "{}",
+            next[0]
         );
     }
 
