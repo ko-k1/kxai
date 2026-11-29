@@ -121,3 +121,9 @@ what F7–F10 share with it (UNVERIFIED on Linux unless run).
 The linked layer runs in the gate with the core scenarios; S2–S4 fixed and
 held by unit and linked tests; S5 run on LM Studio with every finding fixed
 or deferred by the user; no blocking finding open.
+
+## Progress
+
+- 2026-11-29 S1 done (T-336): `apps/cli/tests/end_to_end/` runs three
+  scenarios on the real binaries; `kotelid` refuses `--port 0`, so the
+  harness picks two free ports and retries once on a bind race.

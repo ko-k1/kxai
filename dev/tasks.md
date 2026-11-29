@@ -18,18 +18,20 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### I-082 Alpha hardening: what a user runs works, proven by linked tests
-
-#### T-336: I-082 S1 — the linked test layer
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: cli (tests), quality (testing strategy), agents (live-check stub)
-- **Desc**: `apps/cli/tests/end_to_end.rs` runs the real `kotelid` and `koteli-cli` with an isolated `HOME` against a scripted OpenAI-compatible fixture model on port 0: a question is answered; a one-file delegation merges and `task status`, `world entity`, and `memory list` agree; a change that breaks a test is rejected with the failing check named. The testing-strategy page names the unit and linked layers; the live-check stub answers prompts without `TARGETS:` (F12).
-- **Acceptance**: `cargo test -p koteli-cli --test end_to_end` passes the three scenarios, each seen failing once under sabotage.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-082 Alpha hardening: what a user runs works, proven by linked tests
+
+#### T-336: I-082 S1 — the linked test layer
+- **Status**: ✅ done | **Priority**: high | **Area**: cli (tests), quality (testing strategy), agents (live-check stub)
+- **Desc**: `apps/cli/tests/end_to_end/` runs the real `kotelid` (on two free ports) and `koteli-cli` with an isolated `HOME` against a scripted OpenAI-compatible fixture model on an OS-assigned port: a question is answered; a one-file delegation merges and `task status`, `world entity`, and `memory list` agree; a change that breaks a test is rejected with the failing check named. The testing-strategy page names the unit and linked layers; the live-check stub answers prompts without `TARGETS:` (F12).
+- **Acceptance passed** (2026-11-29): `cargo test -p koteli-cli --test end_to_end` → `test result: ok. 3 passed; 0 failed` in 16.82 s. Each scenario seen failing under its sabotage: stream text deltas dropped (`openai_compat.rs`) failed the question; committed bytes emptied (filesystem commit) failed the merge with `left: ""`; the `Tests` check skipped failed the rejection with `exit Some(0)`. The stub answered a plain question (`stub answer to: What does add do?`).
 
 ### I-081 Evidence from every change, not only tasks
 
