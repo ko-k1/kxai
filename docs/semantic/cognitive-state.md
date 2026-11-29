@@ -114,7 +114,7 @@ Cognitive State is agent-local cognition grounded against a shared, versioned wo
 
 ## Assumptions kept and revalidated (design, I-077)
 
-**Proposed (I-077 S1); awaiting the user's decision. Not built.** Only the
+**Accepted by the user 2026-11-29 (I-077 S1), with every recommendation below. Not built yet.** Only the
 `Assumption` component above is designed here; the others stay Future.
 
 ### Evidence
@@ -216,6 +216,12 @@ Cognitive State is agent-local cognition grounded against a shared, versioned wo
 - A wire change, additive: an optional `assumptions` list on an attempt in
   `task status`, and the `TaskAssumptionInvalidated` event.
 - A new workflow check, `assumptions`, soft and non-fatal.
+
+### Decided
+
+Decisions 1 to 8, accepted 2026-11-29: the tools (option A), the soft
+`assumptions` check with the retry continuing from the checkpoint, and
+every additive persisted and wire change listed above.
 
 ### Unknowns
 
