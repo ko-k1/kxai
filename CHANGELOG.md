@@ -32,6 +32,11 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Workers record their assumptions (I-077 S2)**: under `kotelid`, a code worker can state what its change relies
+  on about a definition or file it does not change with `assume {"about": "src/config.rs::parse_config",
+  "statement": "…"}`, and take it back with `withdraw`; each is bound to the world version and the definition's
+  version then, kept with the attempt (and by an attempt that continues it), and listed by `task status` as
+  `assumed … at world v12: "…" (open)` and in its JSON as `assumptions`.
 - **Public API and coverage gap for non-Rust targets (I-076 S2)**: a delegated task's Python,
   JavaScript/TypeScript, Go, Java/Kotlin, or Ruby target now scores the files of other packages
   that import it (the nearest `package.json`, `pyproject.toml`, `go.mod`, `pom.xml`, `Gemfile`, …

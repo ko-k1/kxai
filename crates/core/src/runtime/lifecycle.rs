@@ -31,6 +31,7 @@ impl Runtime {
             task_commits: Arc::new(RwLock::new(HashMap::new())),
             task_timing: Arc::new(RwLock::new(HashMap::new())),
             live_usage: Arc::new(RwLock::new(HashMap::new())),
+            live_assumptions: Arc::new(RwLock::new(HashMap::new())),
             agent_lifecycles: HashMap::new(),
             execution_store: None,
             task_store: None,
@@ -234,7 +235,12 @@ impl Runtime {
         // changes, so a task this snapshot shows ended has its checks here.
         let checks = self.task_checks.read().await.clone();
         let committed = self.task_committed.read().await.clone();
-        let timing = self.task_timing.read().await.clone();
+        let mut timing = self.task_timing.read().await.clone();
+        for (task_id, tally) in self.live_assumptions.read().await.iter() {
+            if let Some(attempt) = timing.get_mut(task_id).and_then(TaskTiming::running) {
+                attempt.assumptions = tally.snapshot();
+            }
+        }
         let live_usage = self
             .live_usage
             .read()
@@ -346,6 +352,7 @@ impl Runtime {
         self.agent_reads.write().await.clear();
         self.agent_mailboxes.write().await.clear();
         self.live_usage.write().await.clear();
+        self.live_assumptions.write().await.clear();
         self.retry_counts.write().await.clear();
         self.task_started_at.clear();
         self.committing_tasks.clear();

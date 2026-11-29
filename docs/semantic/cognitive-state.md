@@ -9,7 +9,7 @@ reading_order: 6
 
 # Cognitive State
 
-Status: **Future — design, proposed; nothing of it is built** as of 2026-09-24.
+Status: **Partial — design, proposed; a worker's assumptions, stated with `assume` and kept with each attempt, are built ([what exists today](#what-exists-today), I-077 S2); invalidating them when the world changes is not yet, nor any other component** as of 2026-11-29.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -114,7 +114,7 @@ Cognitive State is agent-local cognition grounded against a shared, versioned wo
 
 ## Assumptions kept and revalidated (design, I-077)
 
-**Accepted by the user 2026-11-29 (I-077 S1), with every recommendation below. Not built yet.** Only the
+**Accepted by the user 2026-11-29 (I-077 S1), with every recommendation below. Decisions 1 to 3 and 7 are built (S2); 4 to 6 are not yet.** Only the
 `Assumption` component above is designed here; the others stay Future.
 
 ### Evidence
@@ -233,6 +233,32 @@ every additive persisted and wire change listed above.
   conversation, but whether the running attempt's record is saved before it
   ends is to be confirmed in S2's code reading; if not, S2 saves it with the
   checkpoint.
+
+## What exists today
+
+Since I-077 S2 a code worker under `kotelid` gets `assume {"about",
+"statement"}` and `withdraw {"about"}` when the project has a Semantic
+World (`crates/agents/src/assume.rs`). `about` resolves to a tracked entity:
+`<path>::<name>`, with `#<kind>` when several share the name, a whole
+`<path>`, or a full id (`koteli_core::assumption::resolve`); an untracked or
+ambiguous name is a tool error naming the candidates, and records nothing.
+The world tracks only files koteli committed or observed, so an assumption
+about a file koteli has never seen is refused. Each assumption is recorded
+with the world version and the entity's version then, at most 20 open and
+200 characters each, restated in place or withdrawn.
+
+The runtime gives each attempt its tally through the agent's mailbox and
+records it as the attempt's `assumptions` (an optional field of the
+attempt's record); a running attempt's tally shows in `task status` and is
+saved with the record a daemon stop keeps. An attempt that continues the one
+before it (after stale reads, a full window, a stall, an outage) or follows
+one a stop interrupted keeps its open assumptions with their ids; any other
+attempt starts with none, numbered on from the earlier ones. `task status`
+shows each as `assumed <entity> at world v<n>: "<statement>" (open)`, and its
+JSON as the attempt's `assumptions` list.
+
+Not built yet: invalidation when the world changes, the notice, the
+`invalidated_by` edge, and the `assumptions` check (decisions 4 to 6, S3).
 
 ## Related documents
 

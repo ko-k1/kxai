@@ -47,6 +47,7 @@ concrete adapters stay outside `koteli-agents`.
 | `koteli-agents::worker` | `CodeWorkerAgent` execution, backend adapter, event observer, deterministic change extraction, steering, and the `spawn_subtask` and `dispute_review` tools |
 | `koteli-agents::ask_human` | The `ask_human` tool: a worker asks its delegating human, within the system's limits |
 | `koteli-agents::check_change` | The `check_change` tool: a worker builds its own edits before it finishes |
+| `koteli-agents::assume` | The `assume` and `withdraw` tools: a worker records what it relies on about definitions it does not change (I-077) |
 | `koteli-agents::coordinator` | One child per step of the task's plan, with runtime-snapshot outcome reconciliation |
 | `koteli-application::agent` | Profile resolution, backend cache/health, repository scope, and `ApplicationBehaviorFactory` routing |
 
@@ -75,6 +76,11 @@ concrete adapters stay outside `koteli-agents`.
   off the deadline ([asking mid-task](../core/adaptive-orchestration.md#what-exists-today)),
   or, with `"wait": false`, returns at once and lets the worker work on
   while the human answers (I-072).
+  Under `kotelid`, where the project has a Semantic World, every code
+  worker also gets `assume` and `withdraw`: it records what its change
+  relies on about a definition or file it does not change, bound to the
+  world version and the entity's version then, and `task status` lists it
+  ([cognitive state](../semantic/cognitive-state.md#what-exists-today)).
   Workers have no shell.
 - A worker whose model answers with no file written is told once per
   attempt that its result is the change written to its targets, and runs

@@ -58,6 +58,7 @@ mod tests {
             cost: None,
             stale: Vec::new(),
             questions: Vec::new(),
+            assumptions: Vec::new(),
             chat_stale: Vec::new(),
         }
     }
@@ -153,6 +154,60 @@ mod tests {
         assert!(older.questions.is_empty());
         let bare = serde_json::to_value(&older).unwrap();
         assert!(bare.get("questions").is_none(), "{bare}");
+    }
+
+    #[test]
+    fn an_attempt_shows_each_assumption_and_where_it_stands() {
+        let attempt = TaskAttempt {
+            outcome: "committed".into(),
+            assumptions: vec![
+                TaskAssumption {
+                    id: "t-a1".into(),
+                    entity: "rust:src/config.rs::parse_config#function".into(),
+                    statement: "returns Result<Config>".into(),
+                    world_version: 12,
+                    state: "open".into(),
+                    invalidated_at: None,
+                },
+                TaskAssumption {
+                    id: "t-a2".into(),
+                    entity: "file:src/flags.rs".into(),
+                    statement: "nothing reads VERBOSE".into(),
+                    world_version: 12,
+                    state: "invalidated".into(),
+                    invalidated_at: Some(14),
+                },
+            ],
+            ..TaskAttempt::default()
+        };
+        let line = attempt.line();
+        assert!(
+            line.contains(
+                "assumed src/config.rs::parse_config#function at world v12: \"returns Result<Config>\" (open)"
+            ),
+            "{line}"
+        );
+        assert!(
+            line.contains("assumed src/flags.rs at world v12: \"nothing reads VERBOSE\" (invalidated by world v14)"),
+            "{line}"
+        );
+        let value = serde_json::to_value(&attempt).unwrap();
+        assert_eq!(
+            value["assumptions"][0],
+            serde_json::json!({"id": "t-a1", "entity": "rust:src/config.rs::parse_config#function",
+                "statement": "returns Result<Config>", "world_version": 12, "state": "open"})
+        );
+        assert_eq!(value["assumptions"][1]["invalidated_at"], 14);
+        assert_eq!(
+            serde_json::from_value::<TaskAttempt>(value).unwrap(),
+            attempt
+        );
+
+        let older: TaskAttempt =
+            serde_json::from_value(serde_json::json!({"outcome": "running"})).unwrap();
+        assert!(older.assumptions.is_empty());
+        let bare = serde_json::to_value(&older).unwrap();
+        assert!(bare.get("assumptions").is_none(), "{bare}");
     }
 
     #[test]
@@ -1128,6 +1183,52 @@ pub struct TaskAttempt {
     /// absent when it asked nothing or the daemon is older.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub questions: Vec<TaskQuestion>,
+    /// What the attempt's worker assumed about definitions it relied on and
+    /// did not change (`assume`, I-077), in the order first stated; absent
+    /// when it assumed nothing or the daemon is older.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assumptions: Vec<TaskAssumption>,
+}
+
+/// One assumption an attempt's worker stated.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskAssumption {
+    /// `<task>-a<n>`.
+    pub id: String,
+    /// The entity it is about (`rust:<path>::<name>#<kind>` or
+    /// `file:<path>`).
+    pub entity: String,
+    /// What the worker assumes.
+    pub statement: String,
+    /// The world version current when it was stated.
+    pub world_version: u64,
+    /// `open`, `invalidated`, or `withdrawn`.
+    pub state: String,
+    /// The world version whose change invalidated it, when one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invalidated_at: Option<u64>,
+}
+
+impl TaskAssumption {
+    /// How an attempt's line shows the assumption: what it is about, when,
+    /// what it says, and where it stands.
+    pub fn label(&self) -> String {
+        let entity = self
+            .entity
+            .strip_prefix("rust:")
+            .or_else(|| self.entity.strip_prefix("file:"))
+            .unwrap_or(&self.entity);
+        let statement =
+            koteli_shared::context::truncate_chars(&self.statement, QUESTION_LINE_CHARS);
+        let state = match self.invalidated_at {
+            Some(version) => format!("{} by world v{version}", self.state),
+            None => self.state.clone(),
+        };
+        format!(
+            "assumed {entity} at world v{}: {statement:?} ({state})",
+            self.world_version
+        )
+    }
 }
 
 /// One question an attempt's worker asked the human whose chat delegated
@@ -1519,6 +1620,7 @@ impl TaskAttempt {
             }
         }
         parts.extend(self.questions.iter().map(TaskQuestion::label));
+        parts.extend(self.assumptions.iter().map(TaskAssumption::label));
         if let Some(used) = self.change_checks.filter(|used| used.calls > 0) {
             parts.push(format!(
                 "check_change {}: {} passed, {} failed",

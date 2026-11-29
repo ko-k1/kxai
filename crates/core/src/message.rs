@@ -18,6 +18,8 @@ pub struct Mailbox {
     wait_clock: WaitClock,
     usage: UsageTally,
     questions: crate::human_question::QuestionTally,
+    /// Set by the runtime when it dispatches a task's attempt.
+    assumptions: Option<crate::assumption::AssumptionTally>,
 }
 
 impl Mailbox {
@@ -30,6 +32,7 @@ impl Mailbox {
             wait_clock: WaitClock::default(),
             usage: UsageTally::default(),
             questions: crate::human_question::QuestionTally::default(),
+            assumptions: None,
         }
     }
 
@@ -48,6 +51,17 @@ impl Mailbox {
     /// runtime records with the attempt.
     pub fn questions(&self) -> crate::human_question::QuestionTally {
         self.questions.clone()
+    }
+
+    /// The assumptions the agent states (I-077), which the runtime records
+    /// with the attempt; `None` outside a dispatched task's attempt.
+    pub fn assumptions(&self) -> Option<crate::assumption::AssumptionTally> {
+        self.assumptions.clone()
+    }
+
+    /// Give the agent the tally its attempt's assumptions go to.
+    pub fn set_assumptions(&mut self, tally: crate::assumption::AssumptionTally) {
+        self.assumptions = Some(tally);
     }
 
     pub fn sender(&self) -> mpsc::Sender<Message> {

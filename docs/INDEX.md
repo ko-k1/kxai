@@ -128,7 +128,7 @@ The Future Semantic World design (ADR-0010); every page labelled Future or Parti
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
 | [Causal Graph](semantic/causal-graph.md) | Partial | 2026-11-26 | recommended | 13 | semantic-world, causality, provenance, history |
-| [Cognitive State](semantic/cognitive-state.md) | Future | 2026-09-24 | recommended | 6 | semantic-world, cognition, belief, hypothesis |
+| [Cognitive State](semantic/cognitive-state.md) | Partial | 2026-11-29 | recommended | 6 | semantic-world, cognition, belief, hypothesis |
 | [Cognitive Transaction](semantic/cognitive-transaction.md) | Partial | 2026-11-27 | recommended | 11 | semantic-world, transaction, optimistic-concurrency |
 | [Context Compiler](semantic/context-compiler.md) | Partial | 2026-11-28 | recommended | 7 | semantic-world, context, compilation, projection, llm |
 | [Entity Model](semantic/entity-model.md) | Partial | 2026-11-26 | recommended | 4 | semantic-world, entity, identity, relations |

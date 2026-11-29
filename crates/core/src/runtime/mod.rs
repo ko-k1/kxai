@@ -411,6 +411,7 @@ struct AgentRun {
     human_wait: Duration,
     usage: crate::usage::AttemptUsage,
     questions: Vec<crate::human_question::AskedQuestion>,
+    assumptions: Vec<crate::assumption::Assumption>,
 }
 
 pub struct Runtime {
@@ -443,6 +444,8 @@ pub struct Runtime {
     task_timing: Arc<RwLock<HashMap<TaskId, TaskTiming>>>,
     /// The sum each running attempt adds its model calls to.
     live_usage: Arc<RwLock<HashMap<TaskId, UsageTally>>>,
+    /// What each task's running attempt has assumed so far (I-077).
+    live_assumptions: Arc<RwLock<HashMap<TaskId, crate::assumption::AssumptionTally>>>,
     /// The lifecycle of each agent still running or waiting.
     agent_lifecycles: HashMap<AgentId, agent_lifecycle::TrackedAgent>,
     /// Where lifecycle snapshots are saved; none keeps them in memory only.
@@ -595,7 +598,15 @@ impl Runtime {
             .get(&task_id)
             .cloned()
             .unwrap_or_default();
-        let timing = self.task_timing.read().await.get(&task_id).cloned();
+        let mut timing = self.task_timing.read().await.get(&task_id).cloned();
+        // WHY folded in: the agent has not ended, so its run is not recorded
+        // yet; a resumed attempt keeps what it assumed (I-077).
+        if let (Some(tally), Some(attempt)) = (
+            self.live_assumptions.read().await.get(&task_id),
+            timing.as_mut().and_then(TaskTiming::running),
+        ) {
+            attempt.assumptions = tally.snapshot();
+        }
         writer
             .send(agent_lifecycle::SnapshotCommand::SaveTask(Box::new(
                 TaskRecord::interrupted(task, checks, timing),
@@ -3775,6 +3786,118 @@ mod tests {
         );
     }
 
+    /// Each attempt states one assumption, about `file:<n>` for the n-th
+    /// attempt, then finishes.
+    #[derive(Default)]
+    struct AssumingFactory {
+        attempts: StdMutex<usize>,
+    }
+
+    impl AssumingFactory {
+        fn behavior(&self, task: &Task, agent_id: AgentId) -> Box<dyn AgentBehavior> {
+            struct Assuming {
+                n: usize,
+                inner: ImmediateBehavior,
+            }
+            #[async_trait]
+            impl AgentBehavior for Assuming {
+                async fn execute(
+                    &self,
+                    mailbox: &mut Mailbox,
+                    bus: &EventBus,
+                ) -> Result<AgentOutput, SystemError> {
+                    let tally = mailbox.assumptions().expect("a dispatched attempt's tally");
+                    tally
+                        .state(format!("file:{}", self.n), "holds", 7, 3)
+                        .expect("stated");
+                    self.inner.execute(mailbox, bus).await
+                }
+            }
+            let mut attempts = self.attempts.lock().unwrap();
+            let n = *attempts;
+            *attempts += 1;
+            Box::new(Assuming {
+                n,
+                inner: ImmediateBehavior {
+                    task_id: task.id,
+                    agent_id,
+                    reasoning: "done".into(),
+                },
+            })
+        }
+    }
+
+    #[async_trait]
+    impl BehaviorFactory for AssumingFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            Ok(self.behavior(task, agent_id))
+        }
+
+        async fn continue_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            Ok(self.behavior(task, agent_id))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_continued_attempt_keeps_its_assumptions_and_a_fresh_one_starts_without() {
+        use crate::workflow::READS_CHECK;
+        let checkpoints = Arc::new(SeededCheckpoints::default());
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::with_results(vec![
+                failing(&[READS_CHECK]),
+                failing(&[READS_CHECK, "TypeCheck"]),
+            ])),
+            Arc::new(AssumingFactory::default()),
+        )
+        .with_checkpoint_store(checkpoints.clone());
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let task = task();
+        checkpoints.0.lock().unwrap().insert(task.id);
+
+        api.submit_task(task.clone()).await.unwrap();
+        wait_for_state(&api, task.id, TaskState::Merged).await;
+        let snapshot = api.snapshot().await.unwrap();
+        stop_runtime(&api, handle).await;
+
+        let attempts = &snapshot.timing(task.id).expect("timed").attempts;
+        let held: Vec<Vec<(String, String)>> = attempts
+            .iter()
+            .map(|attempt| {
+                attempt
+                    .assumptions
+                    .iter()
+                    .map(|assumption| {
+                        let n = assumption.id.rsplit_once("-a").unwrap().1.to_owned();
+                        (n, assumption.entity.clone())
+                    })
+                    .collect()
+            })
+            .collect();
+        let pair = |n: &str, entity: &str| (n.to_owned(), entity.to_owned());
+        assert_eq!(
+            held,
+            [
+                vec![pair("1", "file:0")],
+                // Continued after stale reads: it still relies on file:0.
+                vec![pair("1", "file:0"), pair("2", "file:1")],
+                // Started over: numbered on, holding none of the earlier.
+                vec![pair("3", "file:2")],
+            ]
+        );
+        assert_eq!(attempts[0].assumptions[0].world_version, 7);
+    }
+
     #[tokio::test]
     async fn a_committed_task_loses_its_checkpoint() {
         let checkpoints = Arc::new(SeededCheckpoints::default());
@@ -4815,6 +4938,7 @@ mod tests {
             questions: Vec::new(),
             chat_stale: Vec::new(),
             world_version: None,
+            assumptions: Vec::new(),
         };
         let root = task();
         let mut child = task();

@@ -1,4 +1,5 @@
 mod ask_human;
+mod assume;
 mod check_change;
 pub mod coordinator;
 mod repository_tools;
@@ -11,6 +12,7 @@ pub use ask_human::{
     AskHuman, MAX_ANSWER_CHARS, MAX_QUESTION_CHARS, MAX_QUESTIONS_PER_TASK,
     unanswered_after_restart,
 };
+pub use assume::AssumptionTools;
 pub use check_change::{
     BackgroundChecks, CHECK_CHANGE_TOOL, CheckChange, FinishedCheck, MAX_CHECKS_PER_ATTEMPT,
 };

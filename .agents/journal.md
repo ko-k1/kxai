@@ -662,3 +662,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-29 | task | I-076 S2: non-Rust public API and coverage gap built and seen live with the stub; I-076 closed, Complexity scoring row Done | used: live-check-delegation, plan-change, select-work, verify-change | helped: - | misled: - | changed: -
 - 2026-11-29 | task | proposed and approved I-077: a task's assumptions kept and revalidated | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-29 | task | I-077 S1: assumptions design accepted | used: plan-change, update-docs | helped: - | misled: - | changed: -
+- 2026-11-29 | task | I-077 S2: assume/withdraw built, kept with attempts, shown in task status; seen live with the stub | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -

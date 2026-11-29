@@ -275,7 +275,9 @@ impl Runtime {
             attempt.human_wait = run.human_wait;
             attempt.usage = Some(run.usage);
             attempt.questions = run.questions;
+            attempt.assumptions = run.assumptions;
         }
+        self.live_assumptions.write().await.remove(&task_id);
     }
 
     /// Record how `task_id`'s running attempt used `check_change`.
