@@ -25,7 +25,7 @@ are evidenced, this section returns to `None` and the queue is removed.
   - S2: chat-turn commits and observed outside edits recorded as evidence, read by the Semantic World section and `world why`; seen live.
   - S3: the checks a chat turn ran recorded against what it committed, and memory from chat-turn outcomes as S1 decides; seen live.
 - **Non-goals**: new validation of chat turns (a chat commit stays as it is); evidence from peers; evidence a model asserts without a check.
-- **Decisions to make**: S1's choices.
+- **Decisions to make**: none; S1's were accepted 2026-11-29 (C1, F1, no memory from chat turns).
 - **First Vertical Slice**: S1.
 - **Dependencies**: I-055 (evidence store, world versions), I-060 S3 (the Semantic World section), I-061 (chat and outside changes advance the world), I-079 (`world why`), I-054 (memory).
 - **Verification**: unit tests seen failing first; a live check with the stub per build slice; the gate.
@@ -37,9 +37,9 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A design decides which sources leave evidence, what it says, and how far it is trusted; the user decides. | to create | pending |
+| S1 | A design decides which sources leave evidence, what it says, and how far it is trusted; the user decides. | T-333 | done |
 | S2 | After a chat turn changes `helper`, `world entity` lists a commit item from that chat turn and a worker's Semantic World section shows it instead of `UNKNOWN`, seen live. | to create | pending |
-| S3 | A check the chat turn ran on `helper` is kept as evidence about it and read by `world why`, seen live. | to create | pending |
+| S3 | A chat turn's run of the project's validation command after it changed `helper` is kept as a check about it, read by `world why` and the Semantic World section, and a run its later edits made out of date is not, seen live. | to create | pending |
 
 ## Last closed
 
