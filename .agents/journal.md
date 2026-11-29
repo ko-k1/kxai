@@ -686,3 +686,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-29 | task | I-081 S2: chat-turn and outside-edit commits kept as evidence, read by the world views; seen live with the stub | used: live-check-delegation, plan-change, select-work, verify-change | helped: - | misled: - | changed: -
 - 2026-11-29 | task | I-081 S3: a chat turn's runs of the project's validation commands kept as checks of what it commits; seen live with the stub | used: live-check-delegation, plan-change, select-work, verify-change | helped: - | misled: - | changed: -
 - 2026-11-29 | task | closed I-081 on its exit criteria after the user agreed the Evidence graph row's Missing list | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-29 | task | proposed I-082 alpha hardening from a live exploratory run (12 findings, F1 blocks first run offline) | used: live-check-delegation, select-work | helped: - | misled: - | changed: -
