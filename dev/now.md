@@ -15,33 +15,19 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-079
-- **Status**: approved (by the user 2026-11-29, "Approve I-079")
-- **Outcome**: **causal queries over the world, with interruption as a cause**: a user asks why a definition, file, or task is the way it is (`koteli-cli world why <entity|path|task>`), and koteli walks `causal.jsonl` from it, bounded, to answer with the chain: the world versions that changed it, the tasks, chat turns, or outside edits that made them, the evidence they were verified or retried by, the assumptions they invalidated, and the decisions that superseded memory, each step with its node and edge. A human interruption (pause, redirect, take-control, I-074) becomes a node with an `interrupted_by` edge from the attempt it stopped, so the chain shows when a human changed the course. Seen live with the stub: a definition two tasks changed, one of them redirected mid-attempt, explained back to the user.
-- **Why now**: every row is Partial and only the user's 2026-11-28 groups are in scope; the Causal graph row is in "Semantic World depth". It was the runner-up when I-078 was chosen, and I-077 and I-078 added the edges a query now has to walk (`invalidated_by` to world versions and tasks). It enables several capabilities: the row's causal queries and interruption, the design's use cases (task diagnosis, failure analysis, provenance, explaining why a result exists), and an answer the chat agent can give from the world instead of from its history. Ranked over: `spawn_subtask` without waiting, counting a running attempt's spend, rename tracking, `STALE` for other sources (each enables one); the scheduler's and memory's remaining parts (refinements of rows that work).
-- **Source gaps**: Semantic World (Causal graph); owning page: [causal graph](../docs/semantic/causal-graph.md); related: [interaction model](../docs/agents/interaction-model.md), [semantic world](../docs/semantic/semantic-world.md).
-- **Scope**:
-  - S1 (design, no code): the query (from which nodes, which edge kinds in which direction, the depth and size bounds, the order of the answer, what it says when a chain is cut); the interruption node and edge (which steering actions count, what they point at, where they are written, and how a restart keeps them); the CLI and RPC surface; whether the chat agent gets the query as a tool or a compiled section; what is built and what is deferred.
-  - S2: the query and `koteli-cli world why`, over the edges that exist; seen live.
-  - S3: interruption nodes and edges, shown in the chain; plus the chat-agent use S1 chooses; seen live.
-- **Non-goals**: new edge kinds beyond interruption unless S1 finds one the query cannot do without; a graph database or a query language; distributed graphs; causal inference from text.
-- **Decisions to make**: none; S1's were accepted 2026-11-29 (Q1, I1, C1).
-- **First Vertical Slice**: S1.
-- **Dependencies**: I-055 (world versions, evidence, causal edges), I-061 S4 (exact `caused_by`), I-074 (pause, resume, redirect), I-077 and I-078 (`invalidated_by`).
-- **Verification**: unit tests seen failing first; a live check with the stub per build slice; the gate.
-- **Feedback checkpoint**: after S1.
-- **Exit criteria**: S3 seen live; the Causal graph row's "Missing" names only what the user agrees remains.
-- **Deferred**: none yet.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | A design decides the query, its bounds and surface, and the interruption node and edge; the user decides. | T-327 | done |
-| S2 | `koteli-cli world why <definition>` prints the chain of versions, tasks, evidence, and invalidated assumptions behind a definition two tasks changed, seen live. | T-328 | done |
-| S3 | A task redirected mid-attempt shows `interrupted_by` in the chain `world why` prints for what it changed, seen live. | T-329 | done |
+None
 
 ## Last closed
+
+I-079 (causal queries, with interruption as a cause) closed 2026-11-29 on
+its exit criteria: the design (S1, T-327); `koteli-cli world why`, a typed
+and bounded walk back through versions, makers, evidence, retries, and
+invalidated assumptions (S2, T-328; 13 ms at the 10,000 edges kept); a
+human's steers kept with the attempt as `interrupted_by` causes, and the
+chat agent's read-only `world_why` (S3, T-329), each seen live. The user
+agreed the Causal graph row's Missing list. Still UNVERIFIED: a chat turn as
+a version's maker, live; a real model choosing `world_why`. Not kept: which
+chat session sent a steer.
 
 I-078 (a root of the agent hierarchy that hands work down semantically)
 closed 2026-11-29 on its exit criteria: the design, the root as the
