@@ -18,7 +18,12 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-077 A task's assumptions, kept and revalidated
+
+#### T-321: I-077 S1 — design assumptions
+- **Status**: in_progress | **Priority**: medium | **Area**: docs (cognitive state)
+- **Desc**: the [design](../docs/semantic/cognitive-state.md#assumptions-kept-and-revalidated-design-i-077): how a worker states an assumption, where it is kept, how the world invalidates it, what the worker is told, the commit precondition, and what survives a retry or restart.
+- **Acceptance**: the user decides each of the design's decisions.
 
 ## Backlog
 
