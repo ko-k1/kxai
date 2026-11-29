@@ -91,7 +91,9 @@ evidence, and memory items
 ([Semantic World](semantic-world.md#what-exists-today)). Since I-077 S3 an
 assumption a change made out of date gets `assumption:<task>-a<n>`
 `invalidated_by` `world:<v>` when it is invalidated
-([cognitive state](cognitive-state.md#what-exists-today)).
+([cognitive state](cognitive-state.md#what-exists-today)), and since I-078
+S3 `invalidated_by` `task:<step>` when another step's staged change did
+([semantic handoff](../agents/agent-model.md#built-so-far)).
 
 ## Related documents
 

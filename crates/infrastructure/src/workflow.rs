@@ -2403,6 +2403,7 @@ mod tests {
             entity_version: 2,
             state,
             from_task: None,
+            from_step: None,
         }];
         proposed
     }
@@ -2447,7 +2448,7 @@ mod tests {
             let message = failed[0].1.as_deref().unwrap();
             assert!(
                 message.contains(&format!(
-                    "src/api.rs::api#function \"returns u32\" (changed at world {at})"
+                    "src/api.rs::api#function \"returns u32\" (changed at world {at}"
                 )),
                 "{message}"
             );

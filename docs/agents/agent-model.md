@@ -12,9 +12,9 @@ reading_order: 1
 Status: **Partial — general-agent design with a Current subset: code
 workers, coordinators, and since I-052 a Tester step, a Planner, and Domain
 Leads that coordinate one area of a large task; the hierarchy's root and
-the semantic handoff are designed and accepted, and the handoff down to a
-child is built ([design](#the-root-and-the-semantic-handoff-design-i-078),
-I-078 S1 and S2); assumptions rolled up to the committing ancestor are not yet** as of 2026-11-29.
+the semantic handoff are designed, accepted, and built: the handoff down to
+a child and a staged step's assumptions rolled up to the ancestor that
+commits ([design](#the-root-and-the-semantic-handoff-design-i-078), I-078)** as of 2026-11-29.
 
 > **⚠️ Design document.** The general agent hierarchy (a permanent Root
 > Coordinator, long-lived Domain Leads with domain context and peer sync) and
@@ -167,7 +167,7 @@ agents gain an explicit relation to the shared world:
 
 ## The root and the semantic handoff (design, I-078)
 
-**Accepted by the user 2026-11-29 (I-078 S1), with every recommendation below. Decisions 3, 4, and 7 are built ([built so far](#built-so-far), S2); 5 and 6 are not yet (S3).** It designs the
+**Accepted by the user 2026-11-29 (I-078 S1), with every recommendation below. Decisions 3 to 7 are built ([built so far](#built-so-far), S2 and S3); 1 and 2 decide what exists, and 8 what is not built.** It designs the
 [hierarchy](#agent-hierarchy)'s root for one daemon and the
 [semantic handoff](#semantic-extension) between a parent task and a child
 task; long-lived Domain Leads and the other parts of the semantic extension
@@ -335,6 +335,33 @@ and spawned a sub-task for `src/lib.rs` handed it the parent's words and
 the assumption, shown `inherited from` the parent. The gateway is asked
 only when the plan leaves the targets' coupling unknown: two Rust files the
 code graph settles hand nothing.
+
+Since I-078 S3 a staged step's assumptions roll up. When a step stages its
+change, its last attempt's open and invalidated assumptions about files it
+did not change (not the inherited ones, which its parent holds) join its
+parent's running attempt, marked `from_step`, and a Domain Lead passes its
+steps' on when it stages. The parent's own `assume` and `withdraw` do not
+reach them, a continued attempt drops them, and their invalidation by
+another commit is published and recorded but sent to no worker. Before the
+parent's change goes to the workflow, the runtime extracts the definitions
+of each file its combined change writes: a rolled-up assumption whose
+definition another step's staged change rewrote is invalidated `by task
+<that step>'s staged change`, recorded as `assumption:<step>-a<n>`
+`invalidated_by` `task:<that step>`, and published for the parent. The
+`assumptions` check then refuses the commit, naming the assumption and the
+step that made it, and the parent retries as it does for any soft failure.
+`task status` shows a rolled-up assumption as `(…, from step T-…)`, and its
+JSON as `from_step`.
+
+Seen live with the stub (T-326): a split task on `src/lib.rs` and
+`src/util.rs`, whose `lib.rs` step assumed `src/util.rs::helper` while the
+`util.rs` step rewrote it; the root's attempt 1 listed `assumed
+src/util.rs::helper#function at world v1: "helper returns 1" (invalidated by
+world v1, task T-…'s staged change, from step T-…)` and failed
+`assumptions`, its retry on one worker committed, and `causal.jsonl` holds
+`assumption:<step>-a1 invalidated_by task:<sibling>`. `koteli-cli world
+entity` does not list that edge: it lists edges of the file's evidence and
+world versions, and this one ends at a task.
 
 ### Unknowns
 

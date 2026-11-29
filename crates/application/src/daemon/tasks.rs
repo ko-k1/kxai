@@ -911,6 +911,7 @@ fn wire_assumption(
             AssumptionState::Open | AssumptionState::Withdrawn => None,
         },
         from_task: assumption.from_task.map(|from| from.to_string()),
+        from_step: assumption.from_step.map(|step| step.to_string()),
     }
 }
 
