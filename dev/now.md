@@ -15,33 +15,21 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-078
-- **Status**: approved (by the user 2026-11-29, "Approve I-078")
-- **Outcome**: **a root of the agent hierarchy that hands work down semantically**: the single-process daemon has a decided root of the hierarchy (S1 decides which: the delegating chat turn, a coordinator per conversation, or one per daemon), and a handoff from a parent to a child task (a coordinator's step, a Domain Lead's step, a worker's `spawn_subtask`) passes by reference what the child would otherwise rebuild: the parent's intent and acceptance criteria, the unknowns it recorded, and its open assumptions about the child's targets. The child's worker sees them as compiled context, `task status` lists what a child inherited and from whom, and a change that invalidates an inherited assumption is told to the child and recorded against the parent's too. Seen live with the stub: a coordinated task whose step inherits its parent's assumption, then a commit invalidating it.
-- **Why now**: every row is Partial and only the user's 2026-11-28 groups are in scope; the Root Coordinator row is in "routing and hierarchy". I-077 ranked it next because "its generic hierarchy hands off assumptions, so it builds on this", and assumptions now exist (I-077 S3). It enables several capabilities: the Root Coordinator row, the agent model's semantic handoff ([agent model](../docs/agents/agent-model.md#semantic-extension)), and the Cognitive state row's "carrying assumptions across … a handoff". Ranked over: causal queries and interruption edges (Causal graph row; a clear user-facing query, but fewer capabilities enabled), `spawn_subtask` without waiting and counting a running attempt's spend (each enables one), rename tracking (one row).
-- **Source gaps**: Agent Hierarchy (Root Coordinator agent); Semantic World (Cognitive state and cognitive transactions: across a handoff); owning pages: [agent model](../docs/agents/agent-model.md), [cognitive state](../docs/semantic/cognitive-state.md), [adaptive orchestration](../docs/core/adaptive-orchestration.md).
-- **Scope**:
-  - S1 (design, no code): what the root of the hierarchy is in one daemon and what it owns (planning, global context, conflict resolution) against what the chat turn, the policy gateway, and the coordinator already do; whether a Domain Lead keeps anything beyond one task; the handoff record (which of task, entities, evidence, unknowns, assumptions, dependencies, and intent pass, by reference or copied, and their bounds); which handoffs carry assumptions, since coordinators and Domain Leads state none (I-077 decision 1); how an inherited assumption's invalidation reaches the child and the parent; what is built and what is deferred.
-  - S2: the handoff record built for the handoffs S1 chooses: a child's worker gets its parent's intent, unknowns, and assumptions about its targets as compiled context, and `task status` shows them as inherited; seen live.
-  - S3: an inherited assumption invalidated by a commit is told to the child, refuses the child's commit as I-077 does, and is recorded against the parent; plus the root S1 decides, if it needs code; seen live.
-- **Non-goals**: a distributed hierarchy or peers as roots; long-lived agents that outlive their tasks, unless S1 finds the root needs one; beliefs, hypotheses, plans, and intents as kinds of their own; new model calls for the root.
-- **Decisions to make**: none; S1's were accepted 2026-11-29 (R1, H1, A1, and the revised S2/S3 acceptance).
-- **First Vertical Slice**: S1.
-- **Dependencies**: I-077 (assumptions, invalidation, the `assumptions` check), I-052 (the Tester, the Planner, Domain Leads), I-060 (the Context Compiler), the handoff ledger (`koteli_core::handoff`).
-- **Verification**: unit tests seen failing first; a live check with the stub per build slice; the gate.
-- **Feedback checkpoint**: after S1.
-- **Exit criteria**: S3 seen live; the Root Coordinator row's Reality names what exists and its "Missing" only what the user agrees remains.
-- **Deferred**: none yet.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | A design decides the hierarchy's root and the handoff record, and which handoffs carry assumptions; the user decides. | T-324 | done |
-| S2 | A coordinated task's step shows its `handoff from T-…` (intent, unknowns) in `task status` and its worker's context carries it; a `spawn_subtask` child shows an assumption `inherited from T-…`; seen live. | T-325 | done |
-| S3 | A step's assumption that a sibling's staged change (or another commit) broke refuses the committing ancestor's `assumptions` check, naming the step, with `invalidated_by` recorded for the step's assumption and listed on the ancestor, seen live. | T-326 | done |
+None
 
 ## Last closed
+
+I-078 (a root of the agent hierarchy that hands work down semantically)
+closed 2026-11-29 on its exit criteria: the design, the root as the
+delegation's top-level task (S1, T-324); a child handed the parent's words,
+the gateway's unknowns, and a parent worker's open assumptions (S2, T-325);
+a staged step's assumptions rolled up to the ancestor that commits, refused
+when a sibling's staged change rewrote one (S3, T-326), each seen live. The
+user agreed the Root Coordinator row's Missing list. Still UNVERIFIED: a
+real model's use of the handed unknowns; the cost of a refused ancestor
+when its retry splits again (the live retry ran on one worker). Noted:
+`koteli-cli world entity` does not list an `invalidated_by` edge that ends
+at a task.
 
 I-077 (a task's assumptions, kept and revalidated) closed 2026-11-29 on its
 exit criteria: the design (S1, T-321); `assume` / `withdraw`, kept with each
