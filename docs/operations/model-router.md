@@ -640,6 +640,48 @@ of different models, windows, prices, and capabilities.
 Decisions 1 to 5, accepted 2026-11-29, decision 2's persisted change (a new
 error variant) among them.
 
+## Public API and coverage gap for non-Rust targets (design, I-076)
+
+**Accepted by the user 2026-11-29 (I-076 S1), with every recommendation below. Not built yet.**
+
+### Evidence
+
+- The public-API factor counts files of other Cargo packages that name a
+  Rust target (`CodeGraphService::other_package_dependents`), and the
+  coverage gap counts Rust targets whose public items no test names
+  (`untested_targets`); a non-Rust target adds nothing to either.
+- For a non-Rust target, `non_rust_dependents` already scans the project's
+  files of its extension (at most 2,000, each at most 256 KiB) with the
+  reference scanner and returns the files that import it (I-053 S5); they
+  count as dependents.
+
+### Decisions
+
+1. **One scan.** Both factors come from the importers that scan already
+   finds; no second pass, the same bounds.
+2. **Package roots.** A file's package is the nearest directory above it
+   that holds its ecosystem's manifest: `package.json` (JavaScript,
+   TypeScript), `pyproject.toml`, `setup.py`, or `setup.cfg` (Python),
+   `go.mod` (Go), `pom.xml`, `build.gradle`, or `build.gradle.kts` (Java,
+   Kotlin), a `Gemfile` or `*.gemspec` (Ruby); without one, the project root.
+   C and C++ have no manifest here, so their files share one package and add
+   no public API.
+3. **Public API.** An importer whose package differs from its target's
+   counts, each file once, added to Rust's count.
+4. **Test files.** `*.test.*` and `*.spec.*`, or under `__tests__/`
+   (JavaScript, TypeScript); `test_*.py`, `*_test.py`, or under `tests/`
+   (Python); `*_test.go`; under `src/test/` (Java, Kotlin); `*_spec.rb`,
+   `*_test.rb`, or under `spec/` or `test/` (Ruby). A non-Rust target that
+   no test file imports is untested, added to Rust's count. A target that is
+   itself a test file is never untested.
+5. **Shown.** As today: the factors' shares in the score, `task status`, and
+   the TUI and GUI task details; no new field.
+
+### Decided
+
+Decisions 1 to 5, accepted 2026-11-29, for every language the scanner
+reads. No config, persisted, or wire change.
+
 ## Related documents
 
 - [Task system](../core/task-system.md)

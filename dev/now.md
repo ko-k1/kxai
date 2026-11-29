@@ -36,7 +36,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A design decides package roots, test files, bounds, and the mixed case; the user decides. | to create | pending |
+| S1 | A design decides package roots, test files, bounds, and the mixed case; the user decides. | T-319 | done |
 | S2 | A TypeScript target imported from another package and by no test shows both factors in `task status`, seen live. | to create | pending |
 
 ## Last closed
