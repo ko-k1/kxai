@@ -32,6 +32,11 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **A split task hands its steps what the world does not hold (I-078 S2)**: a coordinated task's steps
+  get the policy gateway's `missing_information` as unknowns, and a `spawn_subtask` child gets the parent
+  task's words and the parent worker's open assumptions, held as its own (`inherited from T-…`, invalidated
+  and checked as its own are). Each handed worker sees one `handoff from task T-…` block; `task status`
+  shows a `Handoff` row, and its JSON `handoff` and an assumption's `from_task`.
 - **Assumptions are revalidated against the world (I-077 S3)**: when another task's or a chat turn's
   commit, or an edit outside koteli, changes a definition a running worker assumed, the worker is told before
   its next turn, `TaskAssumptionInvalidated` is published, and `causal.jsonl` gains `assumption:<id>`

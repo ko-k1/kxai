@@ -77,6 +77,36 @@ pub struct Assumption {
     pub entity_version: u64,
     #[serde(flatten)]
     pub state: AssumptionState,
+    /// The parent task whose worker stated it, for one this attempt was
+    /// handed (I-078); absent for its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_task: Option<TaskId>,
+}
+
+impl Assumption {
+    /// `handed`, as the child holds it: open, from `from`.
+    pub fn inherited(handed: &koteli_shared::task::HandedAssumption, from: TaskId) -> Self {
+        Self {
+            id: handed.id.clone(),
+            entity: handed.entity.clone(),
+            statement: handed.statement.clone(),
+            world_version: handed.world_version,
+            entity_version: handed.entity_version,
+            state: AssumptionState::Open,
+            from_task: Some(from),
+        }
+    }
+
+    /// As a parent hands it to a child.
+    pub fn handed(&self) -> koteli_shared::task::HandedAssumption {
+        koteli_shared::task::HandedAssumption {
+            id: self.id.clone(),
+            entity: self.entity.clone(),
+            statement: self.statement.clone(),
+            world_version: self.world_version,
+            entity_version: self.entity_version,
+        }
+    }
 }
 
 /// The entities a worker may state assumptions about, and the world version
@@ -221,9 +251,12 @@ pub fn resolve(table: &EntityTable, about: &str) -> Result<String, String> {
 
 /// The highest `<n>` of the `<task>-a<n>` ids in `assumptions`, so the
 /// next attempt numbers on from it; 0 for none.
+///
+/// WHY not inherited ones: they keep their parent's ids.
 pub fn highest_number(assumptions: &[Assumption]) -> usize {
     assumptions
         .iter()
+        .filter(|assumption| assumption.from_task.is_none())
         .filter_map(|assumption| assumption.id.rsplit_once("-a")?.1.parse().ok())
         .max()
         .unwrap_or(0)
@@ -255,6 +288,37 @@ impl AssumptionTally {
                 assumptions: Vec::new(),
             })),
         }
+    }
+
+    /// A tally for a fresh attempt of a task that was handed `handoff`: it
+    /// starts holding the handed assumptions as open (I-078 decision 4).
+    ///
+    /// WHY every fresh attempt, not only the first: they are the parent's
+    /// reliance, not something an earlier attempt of this task concluded.
+    pub fn handed(
+        task: TaskId,
+        earlier: usize,
+        handoff: Option<&koteli_shared::task::Handoff>,
+    ) -> Self {
+        let tally = Self::new(task, earlier);
+        if let Some(handoff) = handoff {
+            tally.lock().assumptions = handoff
+                .assumptions
+                .iter()
+                .map(|handed| Assumption::inherited(handed, handoff.from))
+                .collect();
+        }
+        tally
+    }
+
+    /// The assumptions not withdrawn, as a parent hands them to a child.
+    pub fn handed_down(&self) -> Vec<koteli_shared::task::HandedAssumption> {
+        self.lock()
+            .assumptions
+            .iter()
+            .filter(|assumption| assumption.state == AssumptionState::Open)
+            .map(Assumption::handed)
+            .collect()
     }
 
     /// A tally for an attempt that continues an earlier one: it keeps that
@@ -325,6 +389,7 @@ impl AssumptionTally {
             world_version,
             entity_version,
             state: AssumptionState::Open,
+            from_task: None,
         };
         state.next += 1;
         state.assumptions.push(assumption.clone());
@@ -636,6 +701,40 @@ mod tests {
     }
 
     #[test]
+    fn a_handed_tally_holds_the_parents_assumptions_and_numbers_its_own() {
+        let parent = TaskId::new();
+        let child = TaskId::new();
+        let parents = AssumptionTally::new(parent, 0);
+        parents
+            .state("file:src/a.rs".into(), "holds", 4, 2)
+            .unwrap();
+        parents.state("file:src/b.rs".into(), "gone", 4, 2).unwrap();
+        parents.withdraw("file:src/b.rs").unwrap();
+        let handed = parents.handed_down();
+        assert_eq!(handed.len(), 1, "only open ones are handed");
+
+        let handoff = koteli_shared::task::Handoff {
+            from: parent,
+            assumptions: handed,
+            ..Default::default()
+        };
+        let tally = AssumptionTally::handed(child, 0, Some(&handoff));
+        let own = tally.state("file:src/c.rs".into(), "holds", 5, 5).unwrap();
+        let held = tally.snapshot();
+        assert_eq!(held.len(), 2);
+        assert_eq!(held[0].id, format!("{parent}-a1"), "keeps its parent's id");
+        assert_eq!(held[0].from_task, Some(parent));
+        assert_eq!(held[0].state, AssumptionState::Open);
+        assert_eq!(own.id, format!("{child}-a1"));
+        assert_eq!(
+            highest_number(&held),
+            1,
+            "inherited ids are not numbered on"
+        );
+        assert!(AssumptionTally::handed(child, 0, None).is_empty());
+    }
+
+    #[test]
     fn a_recorded_assumption_reads_back_with_its_state() {
         let assumption = Assumption {
             id: "t-a1".into(),
@@ -647,6 +746,7 @@ mod tests {
                 invalidated_at: 6,
                 by: Some("task t2".into()),
             },
+            from_task: None,
         };
         let json = serde_json::to_value(&assumption).unwrap();
         assert_eq!(

@@ -3851,6 +3851,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_handed_task_starts_holding_its_parents_assumptions() {
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(AssumingFactory::default()),
+        );
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let parent = TaskId::new();
+        let mut task = task();
+        task.brief.handoff = Some(koteli_shared::task::Handoff {
+            from: parent,
+            assumptions: vec![koteli_shared::task::HandedAssumption {
+                id: format!("{parent}-a2"),
+                entity: "rust:src/x.rs::helper#function".into(),
+                statement: "returns u32".into(),
+                world_version: 4,
+                entity_version: 3,
+            }],
+            ..Default::default()
+        });
+
+        api.submit_task(task.clone()).await.unwrap();
+        wait_for_state(&api, task.id, TaskState::Merged).await;
+        let snapshot = api.snapshot().await.unwrap();
+        stop_runtime(&api, handle).await;
+
+        let held = &snapshot.timing(task.id).expect("timed").attempts[0].assumptions;
+        let ids: Vec<(&str, Option<TaskId>)> = held
+            .iter()
+            .map(|assumption| (assumption.id.as_str(), assumption.from_task))
+            .collect();
+        let own = format!("{}-a1", task.id);
+        assert_eq!(
+            ids,
+            [
+                (format!("{parent}-a2").as_str(), Some(parent)),
+                (own.as_str(), None),
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn a_continued_attempt_keeps_its_assumptions_and_a_fresh_one_starts_without() {
         use crate::workflow::READS_CHECK;
         let checkpoints = Arc::new(SeededCheckpoints::default());

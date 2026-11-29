@@ -303,6 +303,7 @@ mod tests {
                 acceptance_criteria: Vec::new(),
                 constraints: Vec::new(),
                 risk: RiskAssessment::default(),
+                handoff: None,
             },
         };
         task.brief.risk = task_risk::assess(&task);

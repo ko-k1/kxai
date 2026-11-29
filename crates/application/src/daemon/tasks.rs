@@ -614,6 +614,7 @@ pub fn build_task(params: TaskRequest) -> Result<Task, DaemonApplicationError> {
             acceptance_criteria: params.acceptance_criteria,
             constraints: params.constraints,
             risk: RiskAssessment::default(),
+            handoff: None,
         },
     };
     // WHY: assessed once, from the validated targets, so every consumer of
@@ -696,6 +697,20 @@ fn task_summary(task: &Task, checks: &[ValidationResult]) -> TaskSummary {
             .collect(),
         plan: None,
         timing: None,
+        handoff: task
+            .brief
+            .handoff
+            .as_ref()
+            .map(|handoff| koteli_protocol::TaskHandoff {
+                from: handoff.from.to_string(),
+                intent: handoff.intent.clone(),
+                unknowns: handoff.unknowns.clone(),
+                assumptions: handoff
+                    .assumptions
+                    .iter()
+                    .map(|assumption| assumption.id.clone())
+                    .collect(),
+            }),
     }
 }
 
@@ -895,6 +910,7 @@ fn wire_assumption(
             AssumptionState::Invalidated { by, .. } => by.clone(),
             AssumptionState::Open | AssumptionState::Withdrawn => None,
         },
+        from_task: assumption.from_task.map(|from| from.to_string()),
     }
 }
 

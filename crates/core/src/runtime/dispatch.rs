@@ -279,7 +279,15 @@ impl Runtime {
                     &before.assumptions,
                 )
             }
-            _ => crate::assumption::AssumptionTally::new(task_id, numbered),
+            _ => {
+                let handoff = self
+                    .tasks
+                    .read()
+                    .await
+                    .get(&task_id)
+                    .and_then(|task| task.brief.handoff.clone());
+                crate::assumption::AssumptionTally::handed(task_id, numbered, handoff.as_ref())
+            }
         }
     }
 

@@ -107,6 +107,13 @@ pub(super) async fn task_status(
             "Parent".into(),
             summary.parent_id.unwrap_or_else(|| "-".into()),
         ],
+        vec![
+            "Handoff".into(),
+            summary
+                .handoff
+                .as_ref()
+                .map_or_else(|| "-".into(), koteli_protocol::TaskHandoff::line),
+        ],
         vec!["Risk".into(), risk],
         vec!["Verification".into(), verification],
         vec!["Plan".into(), plan],
@@ -352,6 +359,7 @@ mod tests {
                 created_at: "2026-07-26T00:00:00Z".into(),
                 session: None,
                 parent_id: None,
+                handoff: None,
                 risk: Some("high".into()),
                 verification: Some("PARTIAL".into()),
                 verification_detail: None,

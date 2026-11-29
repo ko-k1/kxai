@@ -28,6 +28,11 @@ None.
 
 ### I-078 A hierarchy root that hands work down semantically
 
+#### T-325: I-078 S2 — the handoff record
+- **Status**: ✅ done | **Priority**: medium | **Area**: shared (task), core (assumption, runtime), agents (coordinator, spawn, assume, context), application (factory, tasks), protocol (task), cli (task status)
+- **Desc**: design decisions 3, 4, and 7: `TaskBrief::handoff` (`from`, `intent`, `unknowns`, `assumptions`); `child_for` carries handed unknowns on, the factory hands a coordinator's steps the gateway's `missing_information`, `spawn_subtask` hands the parent's words and its worker's open assumptions; a fresh attempt of a handed task starts holding them (`from_task`); the worker's `handoff from task` block; the `Handoff` row and `inherited from` in `task status`.
+- **Acceptance passed** (2026-11-29): live with a scratch daemon and the stub: a coordinated task on `docs/a.md docs/b.md` whose gateway answer named a missing piece showed `Handoff | from task-…; unknowns: whether src/b.rs is part of the public API` on both steps, and the steps' workers' context began with `handoff from task …`; a directory task's worker assumed `src/util.rs::helper` and spawned `src/lib.rs`, whose `Handoff` row read `from task-…; intent "Append a marker comment to each target."; 1 assumption` and whose attempt showed `assumed src/util.rs::helper#function at world v2: "helper returns 1" (open, inherited from task-…)`. Unit tests seen failing under sabotage: the coordinator's unknowns, `spawn_subtask`'s handed assumptions, the fresh attempt's seeding.
+
 #### T-324: I-078 S1 — design the hierarchy's root and the semantic handoff
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs (agent model)
 - **Desc**: the [design](../docs/agents/agent-model.md#the-root-and-the-semantic-handoff-design-i-078): what the root is in one daemon, what a Domain Lead keeps, the handoff record, which handoffs carry assumptions (down from `spawn_subtask`, up from staged steps), and how their invalidation is recorded against both.
