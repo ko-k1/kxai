@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### User override: auto mode by default
+
+#### T-338: no agent chosen by default — auto mode
+- **Status**: ✅ done | **Priority**: high | **Area**: protocol (`AUTO_AGENT`), application (config default, profile resolver, chat turn shape, bootstrap), cli (ask), tui (Auto agent), gui (`/agent auto`), docs (configuration, interaction routing, migration)
+- **Desc**: the user's instruction (2026-11-29): with no agent named, a turn runs in auto mode: no role profile, routed as under `decide` (a change naming files is delegated without a chat model call), own tools read and web only, delegation allowed. `default_agent` defaults to `auto`; a profile named `auto` refuses to start the daemon. Named agents unchanged.
+- **Acceptance passed** (2026-11-29): `cargo test -p koteli-cli --test end_to_end` → `test result: ok. 7 passed; 0 failed`, among them `with_no_agent_named_a_change_is_delegated_without_a_chat_model_call` (seen failing with the default set back to `build`: no task) and `a_named_agent_runs_the_turn_on_its_model_as_before`. Unit tests seen failing first: the resolver (`agent profile "auto" is not configured`), the auto turn's permissions (with `write` sabotaged), the reserved name (check disabled), and GUI `/agent auto` (`Unknown agent profile`).
+
 ### I-082 Alpha hardening: what a user runs works, proven by linked tests
 
 #### T-337: I-082 S2 — first run works offline
