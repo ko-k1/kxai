@@ -32,6 +32,10 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Chat turns and outside edits leave evidence (I-081 S2)**: a chat turn's commit and an edit observed
+  outside koteli are kept as evidence about the definitions they changed, so a worker's Semantic World
+  section no longer reads `UNKNOWN` for them, `koteli-cli world entity` shows the chat session or `outside`
+  as their source, and `world why` lists them under the chat turn or outside edit that made the change.
 - **Assumptions and memory follow a rename (I-080 S3)**: an open assumption about a definition that was
   renamed or moved with its body unchanged now names the new definition and stays open, and the worker is
   told once; project memory about the old name reaches tasks on the new one.

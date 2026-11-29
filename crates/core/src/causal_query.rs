@@ -76,8 +76,9 @@ pub struct WhyNode {
     pub depth: usize,
     /// How it was reached from the node before it at `depth - 1`: an edge
     /// kind as `causal.jsonl` names it, or `changed_in`, `made_by`,
-    /// `retried_in`, and `split_from` for the links the world keeps
-    /// elsewhere (`world.jsonl`, attempt ids, task records).
+    /// `retried_in`, `split_from`, `renamed_from`, and `recorded_as` for the
+    /// links the world keeps elsewhere (`world.jsonl`, attempt ids, task
+    /// records, evidence items).
     pub via: Option<&'static str>,
 }
 
@@ -314,25 +315,57 @@ impl<'a> Walk<'a> {
                 self.task(task, depth + 1);
             }
         } else if let Some(session) = &version.session {
-            self.reach(
+            let maker = format!("chat:{session}");
+            if self.reach(
                 node,
                 "made_by",
-                format!("chat:{session}"),
+                maker.clone(),
                 "chat",
                 format!("a turn of chat {session}"),
                 depth,
-            );
-        } else if version.commit == OUTSIDE_COMMIT {
-            self.reach(
+            ) {
+                self.change_evidence(&maker, version.world_version, depth + 1);
+            }
+        } else if version.commit == OUTSIDE_COMMIT
+            && self.reach(
                 node,
                 "made_by",
                 "outside".into(),
                 "outside",
                 "an edit made outside koteli".into(),
                 depth,
-            );
+            )
+        {
+            self.change_evidence("outside", version.world_version, depth + 1);
         }
         self.invalidated(node, depth);
+    }
+
+    /// The evidence a change no task made left at `version` (I-081 S2),
+    /// under its maker `node`: its commit item (`recorded_as`) and its
+    /// checks (`verified_by`).
+    fn change_evidence(&mut self, node: &str, version: u64, depth: usize) {
+        if depth > self.depth {
+            return;
+        }
+        let own: Vec<(String, &'static str)> = self
+            .inputs
+            .evidence
+            .iter()
+            .filter(|item| item.world_version == version && item.source.is_some())
+            .map(|item| {
+                let via = if item.kind == crate::world::EvidenceKind::Commit {
+                    "recorded_as"
+                } else {
+                    "verified_by"
+                };
+                (format!("evidence:{}", item.id), via)
+            })
+            .collect();
+        for (id, via) in own {
+            let label = self.evidence_label(&id);
+            self.reach(node, via, id, "evidence", label, depth);
+        }
     }
 
     /// The assumptions whose `invalidated_by` edge ends at `node`.

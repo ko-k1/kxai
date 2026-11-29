@@ -291,7 +291,17 @@ pub struct Evidence {
     pub statement: String,
     /// `system`, or `model:<role>` when the statement carries a model's words.
     pub provenance: String,
-    pub task: TaskId,
+    /// The task that produced it; absent for a change no task made
+    /// (`source` names it, I-081).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<TaskId>,
+    /// What produced it when no task did: `chat:<session>` for a chat
+    /// turn's change, `outside` for an edit made outside koteli (I-081 S2).
+    ///
+    /// WHY optional within world format 1 (accepted 2026-11-29, I-081 S1):
+    /// an older daemon cannot read such a line and skips it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     /// The attempt (1-based) that produced it; 0 for a commit.
     pub attempt: usize,
     /// The world version current when it was recorded.
@@ -381,6 +391,41 @@ pub trait EvidenceStore: Send + Sync {
         evidence: Vec<Evidence>,
         edges: Vec<CausalEdge>,
     ) -> Result<(), WorldError>;
+}
+
+/// The commit item a change no task made leaves (I-081 decision 1): a chat
+/// turn's (`session`) commit, passed, or an edit observed outside koteli,
+/// skipped as no check koteli ran covers it; about `version`'s entities.
+pub fn change_evidence(version: &WorldVersion) -> Evidence {
+    let (source, statement, outcome) = match &version.session {
+        Some(session) => (
+            format!("chat:{session}"),
+            format!("committed {} (chat {session})", version.files.join(", ")),
+            EvidenceOutcome::Passed,
+        ),
+        None => (
+            "outside".to_owned(),
+            format!(
+                "changed {} outside koteli; no check koteli ran covers it",
+                version.files.join(", ")
+            ),
+            EvidenceOutcome::Skipped,
+        ),
+    };
+    Evidence {
+        format: WORLD_FORMAT_VERSION,
+        id: format!("v{}-change", version.world_version),
+        kind: EvidenceKind::Commit,
+        outcome,
+        statement,
+        provenance: "system".into(),
+        task: None,
+        source: Some(source),
+        attempt: 0,
+        world_version: version.world_version,
+        about: version.entities.clone(),
+        at: version.at,
+    }
 }
 
 /// The world version a merged task's commit made: the newest of `versions`
@@ -475,7 +520,8 @@ pub fn evidence_from(
                         outcome,
                         statement,
                         provenance: if review { "model:reviewer" } else { "system" }.into(),
-                        task: task.id,
+                        task: Some(task.id),
+                        source: None,
                         attempt: index + 1,
                         world_version,
                         about: about.to_vec(),
@@ -530,7 +576,8 @@ pub fn evidence_from(
             outcome: EvidenceOutcome::Passed,
             statement: format!("committed {}", files.join(", ")),
             provenance: "system".into(),
-            task: task.id,
+            task: Some(task.id),
+            source: None,
             attempt: 0,
             world_version: made.map_or(world_version, |version| version.world_version),
             about: made.map_or_else(|| about.to_vec(), |version| version.entities.clone()),

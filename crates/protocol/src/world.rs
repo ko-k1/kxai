@@ -70,7 +70,12 @@ pub struct WorldEvidenceSummary {
     pub statement: String,
     /// `system`, or `model:<role>`.
     pub provenance: String,
+    /// Empty for a change no task made, which names its `source`.
     pub task_id: String,
+    /// `chat:<session>` or `outside` for a change no task made (I-081 S2);
+    /// absent for a task's, and from older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     /// 1-based; 0 for a commit.
     pub attempt: usize,
     pub world_version: u64,

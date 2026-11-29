@@ -171,7 +171,15 @@ fn text_entity(output: &mut impl Write, entity: &WorldEntityResult) -> CliResult
         writeln!(
             output,
             "  [{} {} · v{} · {}{attempt}] {}{by}",
-            item.kind, item.outcome, item.world_version, item.task_id, item.statement
+            item.kind,
+            item.outcome,
+            item.world_version,
+            if item.task_id.is_empty() {
+                item.source.as_deref().unwrap_or_default()
+            } else {
+                &item.task_id
+            },
+            item.statement
         )
         .map_err(CliError::internal)?;
     }
@@ -255,6 +263,7 @@ mod tests {
                     statement: "Tests: add_works".into(),
                     provenance: "system".into(),
                     task_id: "task-1".into(),
+                    source: None,
                     attempt: 1,
                     world_version: 1,
                     about: vec!["file:src/lib.rs".into()],
