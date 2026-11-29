@@ -2,6 +2,7 @@
 
 mod backend_registry;
 mod factory;
+mod non_rust_structure;
 mod plan_log;
 mod policy_gateway;
 mod profile_resolver;

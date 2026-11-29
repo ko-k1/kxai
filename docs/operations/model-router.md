@@ -173,7 +173,7 @@ so a struct's fields or an item reached only through a private module are
 not compared; dependents, public API, and coverage gap come from the index
 as it stands, so an index not built yet counts
 none; the coverage gap matches calls by name, so a common name any test
-calls counts as covered; non-Rust dependents are not counted; the first
+calls counts as covered; the first
 attempt's coupling question runs before the score exists; routing by cost
 compares models only by their dearest token price, and the policy gateway's
 question and reviews are not routed by cost; there is no
@@ -198,6 +198,24 @@ on it, once per task beside the context-window move. `task status` shows
 continued on balanced`. With nowhere to move, a stall is logged once and the
 attempt runs on, so a task that would finish on its own model still does
 (this refines decision 3, with the user's agreement during S2).
+
+A non-Rust target (Python, JavaScript/TypeScript, Go, C/C++, Java/Kotlin,
+Ruby) scores its dependents, public API, and coverage gap from one scan by
+the reference scanner (I-053 S5, I-076 S2,
+[design](#public-api-and-coverage-gap-for-non-rust-targets-design-i-076)):
+the files importing it are dependents; those in another package than the
+target, the nearest directory above each holding its ecosystem's manifest
+(`package.json`, `pyproject.toml`, `go.mod`, `pom.xml`, `Gemfile`, …), add
+to the public API, each file once; a target that is no test file and that
+no test file imports (`*.test.*`, `test_*.py`, `*_test.go`, `src/test/`,
+`*_spec.rb`, …) adds to the coverage gap, a test the task itself writes
+counting as one that imports it. Both add to the Rust targets' counts
+(`agent::non_rust_structure`). Seen live: `web/price.ts`, imported from
+`api/` and by no test, scored `public API 1 (+0.02), coverage gap 1
+(+0.01)`; `web/tax.ts`, imported only by its own test, neither.
+Limits: an import is matched by the scanner's rules, so a path alias or a
+re-export is missed; a test file of another language than its target is
+not scanned; C and C++ files share one package.
 
 ## Measuring the missing factors (design)
 
@@ -342,8 +360,8 @@ retry.
 - Name-matching precision for coverage gap, and how often a common name
   hides an untested file.
 - Non-Rust targets: neither the module graph nor the symbol index covers
-  them, so public API and coverage gap measure nothing there, as
-  dependents already do.
+  them; their factors come from the reference scanner since I-076 S2
+  ([design](#public-api-and-coverage-gap-for-non-rust-targets-design-i-076)).
 - An index not built yet scores both new factors at zero, as it does
   dependents today.
 
@@ -524,7 +542,7 @@ well the cheaper model does (see [unknowns](#unknowns-1)).
 
 ## Finishing the router (design)
 
-**Accepted by the user 2026-11-25 (I-053 S1), with the three decisions below. R1 is built (I-053 S2): an attempt that fails with `ContextOverflow` (the tool loop's guard, or a provider's `context_length_exceeded`, now mapped to it) and left a checkpoint continues at once on the declared profile with the next larger `context-window` (smallest above, by name among equals), once per task; `plan.routed` says `context window full on <model> (<n> tokens); continued on <profile> (<m> tokens)`, and every route line now reads `<profile>, routed from <profile>: …`. Seen live with two stub profiles (8,000 and 200,000 tokens): attempt 1 `retried` on `stub-small`, attempt 2 resumed from its checkpoint and `committed` on `stub-big`, `VERIFIED`. C1 is built too (I-053 S3): profiles declare `capabilities`, a task's needs come from its files ([configuration](../architecture/configuration.md#agentstoml-and-prompts)), and an attempt whose routed profile lacks one runs on the cheapest declared profile that has them all, over a cost route but under a context-window move; seen live, a Python target routed `snake, routed from build: needs python; snake (stub-python) has it`. S1 is built too (I-053 S4): a retry after an attempt that cost half of what its budgets had left moves one more link up its `escalate` chain, and is refused as `failed (budget)` when the rest cannot pay for its own tokens on the next model; seen live, a $4.50 attempt of a $5.00 budget sent its retry from `stub-build` past `mid` to `stub-top`, and with `stub-top` priced out of reach the retry was refused (`the spend budget has $0.5000 left, less than another attempt on stub-top would cost …`). N1 is built too (I-053 S5): files that import a non-Rust target (Python, JavaScript/TypeScript, Go, C/C++, Java/Kotlin, Ruby), found by the reference scanner over at most 2,000 files of the targets' languages, count as its dependents beside the code graph's Rust dependents; coupling between non-Rust targets was already counted. Seen live, `lib/shop/price.rb` required by two files scored `dependents 2 (+0.03)`. Not covered for non-Rust targets: the public-API and coverage-gap factors.** The
+**Accepted by the user 2026-11-25 (I-053 S1), with the three decisions below. R1 is built (I-053 S2): an attempt that fails with `ContextOverflow` (the tool loop's guard, or a provider's `context_length_exceeded`, now mapped to it) and left a checkpoint continues at once on the declared profile with the next larger `context-window` (smallest above, by name among equals), once per task; `plan.routed` says `context window full on <model> (<n> tokens); continued on <profile> (<m> tokens)`, and every route line now reads `<profile>, routed from <profile>: …`. Seen live with two stub profiles (8,000 and 200,000 tokens): attempt 1 `retried` on `stub-small`, attempt 2 resumed from its checkpoint and `committed` on `stub-big`, `VERIFIED`. C1 is built too (I-053 S3): profiles declare `capabilities`, a task's needs come from its files ([configuration](../architecture/configuration.md#agentstoml-and-prompts)), and an attempt whose routed profile lacks one runs on the cheapest declared profile that has them all, over a cost route but under a context-window move; seen live, a Python target routed `snake, routed from build: needs python; snake (stub-python) has it`. S1 is built too (I-053 S4): a retry after an attempt that cost half of what its budgets had left moves one more link up its `escalate` chain, and is refused as `failed (budget)` when the rest cannot pay for its own tokens on the next model; seen live, a $4.50 attempt of a $5.00 budget sent its retry from `stub-build` past `mid` to `stub-top`, and with `stub-top` priced out of reach the retry was refused (`the spend budget has $0.5000 left, less than another attempt on stub-top would cost …`). N1 is built too (I-053 S5): files that import a non-Rust target (Python, JavaScript/TypeScript, Go, C/C++, Java/Kotlin, Ruby), found by the reference scanner over at most 2,000 files of the targets' languages, count as its dependents beside the code graph's Rust dependents; coupling between non-Rust targets was already counted. Seen live, `lib/shop/price.rb` required by two files scored `dependents 2 (+0.03)`. The public-API and coverage-gap factors for non-Rust targets followed (I-076 S2).** The
 rows of the [model router](../../dev/gaps.md#model-router) list what is
 missing: the `Specialized` tier, routing a task across providers by what it
 needs, escalation driven by spend, re-routing within an attempt, and
@@ -642,7 +660,7 @@ error variant) among them.
 
 ## Public API and coverage gap for non-Rust targets (design, I-076)
 
-**Accepted by the user 2026-11-29 (I-076 S1), with every recommendation below. Not built yet.**
+**Accepted by the user 2026-11-29 (I-076 S1), with every recommendation below. Built by S2 ([what exists today](#what-exists-today)).**
 
 ### Evidence
 
