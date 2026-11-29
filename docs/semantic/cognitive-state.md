@@ -204,8 +204,9 @@ Cognitive State is agent-local cognition grounded against a shared, versioned wo
    TUI and GUI are not changed in this Initiative.
 8. **Not built here.** Beliefs, hypotheses, plans, and intents as kinds
    of their own; assumptions about evidence or capabilities; carrying
-   assumptions across a fresh attempt or a handoff; derived assumptions
-   (option B) as an addition later.
+   assumptions across a fresh attempt or a handoff (a handoff's is designed
+   in the [agent model](../agents/agent-model.md#the-root-and-the-semantic-handoff-design-i-078),
+   I-078); derived assumptions (option B) as an addition later.
 
 ### Changes for the user to decide
 

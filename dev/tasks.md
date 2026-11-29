@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-078 A hierarchy root that hands work down semantically
+
+#### T-324: I-078 S1 — design the hierarchy's root and the semantic handoff
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs (agent model)
+- **Desc**: the [design](../docs/agents/agent-model.md#the-root-and-the-semantic-handoff-design-i-078): what the root is in one daemon, what a Domain Lead keeps, the handoff record, which handoffs carry assumptions (down from `spawn_subtask`, up from staged steps), and how their invalidation is recorded against both.
+- **Acceptance passed** (2026-11-29): the user accepted every recommendation (the root as the delegation's top-level task, the handoff of only what the world does not hold, assumptions down and up) and the revised S2/S3 acceptance.
+
 ### I-077 A task's assumptions, kept and revalidated
 
 #### T-323: I-077 S3 — assumptions invalidated by the world, and the commit precondition
