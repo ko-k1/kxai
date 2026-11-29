@@ -135,7 +135,7 @@ home directory: `~/.koteli` is the user level, so it is never a project root.
 | `repo_path` | `.` (resolved against the daemon project root) |
 | `auto_compact` | `true` |
 | `auto_compact_threshold` | `80` |
-| `default_agent` | `build` (the agent profile every client starts a new conversation with) |
+| `default_agent` | `auto` (auto mode: no agent profile chosen; every client starts a new conversation with it) |
 | model/base URL/temperature/context window | provider default or unset |
 
 No provider, credential, config file, network service, or environment variable
@@ -158,7 +158,7 @@ Every field is optional:
 
 auto_compact = true
 auto_compact_threshold = 80
-# default_agent = "build"   # the agent profile new conversations start with
+# default_agent = "auto"    # auto mode, or the agent profile new conversations start with
 
 # port = 42137
 # http_port = 42138
@@ -374,13 +374,18 @@ other value refuses to start the daemon. Like every daemon setting it is
 read from `~/.koteli/koteli.toml` only, so a project cannot send its user's
 traces elsewhere ([trace export](../operations/observability.md#trace-export)).
 
-`default_agent` names the agent profile (a section of `agents.toml`, such
-as `build` or `planner`) that every client starts a new conversation with:
-`koteli-cli ask` without `--agent`, a new GUI conversation until `/agent`
-chooses, and a blank TUI tab, whose agent is the one whose profile it names
-(a profile the TUI has no agent for leaves its own default). The daemon
-reports it in `daemon_status`; absent, it is `build`, and an empty value
-refuses to start the daemon.
+`default_agent` names what every client starts a new conversation with:
+`auto`, the default, or an agent profile (a section of `agents.toml`, such
+as `build` or `planner`). It applies to `koteli-cli ask` without `--agent`,
+a new GUI conversation until `/agent` chooses, a blank TUI tab (whose agent
+is the one whose profile it names; a profile the TUI has no agent for
+leaves its own default), and a turn that names no profile. In auto mode no
+role profile is used: the daemon routes each turn as `[router] mode =
+"decide"` does, delegating a change and answering anything else with read
+and web tools only ([interaction routing](../semantic/interaction-routing.md#what-exists-today)).
+The daemon reports it in `daemon_status`; an empty value refuses to start
+the daemon, and so does a profile named `auto` in `agents.toml`
+([migration](../migrations/2026-11-auto-mode-default.md)).
 
 `[remote]` starts the opt-in TLS listener for clients on other machines
 ([ADR-0016](../adr/0016-remote-daemon-clients.md)): `listen` is the

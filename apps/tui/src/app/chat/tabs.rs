@@ -5,7 +5,7 @@ use super::*;
 impl App {
     pub fn create_blank_chat_tab(&mut self) {
         if self.chat.workspace.is_none() {
-            self.open_chat_with_agent(AgentType::Ask);
+            self.open_chat_with_agent(AgentType::Auto);
             return;
         }
 

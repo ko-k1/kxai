@@ -181,7 +181,9 @@ pub struct DaemonStatusResult {
     #[serde(default)]
     pub auto_compact_threshold: Option<u8>,
     /// The agent profile clients start a new conversation with
-    /// (`default_agent` in the user's `koteli.toml`); older daemons send none.
+    /// (`default_agent` in the user's `koteli.toml`), [`crate::AUTO_AGENT`]
+    /// when unset; daemons older than I-049 send none, and older ones than
+    /// auto mode send `build` when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_agent: Option<String>,
 }

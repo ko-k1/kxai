@@ -9,7 +9,7 @@ reading_order: 8
 
 # Interaction Routing
 
-Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises or constrains it is built ([what exists today](#what-exists-today), I-056 S5), and in `decide` mode delegates a new task without a model call (I-066); [task injection](#task-injection-design-i-063) built (I-063 S2), interruption from chat (I-074 S2), and scopes that keep ephemeral turns out of later context (I-074 S3) are built** as of 2026-11-29.
+Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises or constrains it is built ([what exists today](#what-exists-today), I-056 S5), and in `decide` mode delegates a new task without a model call (I-066); [task injection](#task-injection-design-i-063) built (I-063 S2), interruption from chat (I-074 S2), scopes that keep ephemeral turns out of later context (I-074 S3), and auto mode, the default when no agent is named, are built** as of 2026-11-29.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -303,6 +303,22 @@ chat tokens; a delegation the pipeline refuses (a high-risk target without
 acceptance criteria) is the reply, said to the user (`The routed task did not
 run: …`). The turn keeps `decide`'s missing writing and shell tools; `"off"`
 routes nothing. A retry is not routed.
+
+Auto mode (the default since 2026-11-29, [migration](../migrations/2026-11-auto-mode-default.md)):
+a turn whose profile is `auto` (`koteli_protocol::AUTO_AGENT`), or that names
+none while `default_agent` is unset or `auto`, runs with no role profile and
+is routed as under `"decide"`, whatever `[router] mode` says. Its own tools
+read the project and the web but never write or run commands; it may still
+delegate with `run_coding_task` (with write and shell authority for the
+task, which its worker, checks, review, and the user's approval of the
+delegation govern). It runs on the daemon's model with a short prompt of
+its own: answer questions by reading the project, hand every change to
+`run_coding_task`, and decide from the conversation which earlier messages
+belong to the new request. A named agent keeps its profile and
+`[router] mode`. Seen in linked tests on the real binaries
+(`apps/cli/tests/end_to_end`): with no agent named, `change src/util.rs …`
+merged without a chat model call; with `--agent build` the model answered
+it and no task started.
 
 Task injection (I-063 S2): a chat turn start or `conversation.send` for a
 conversation whose turn is running first looks at the unfinished tasks that

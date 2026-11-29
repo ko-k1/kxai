@@ -33,9 +33,10 @@ pub struct AskCommand {
     /// What to ask for; `-` reads it from stdin.
     pub prompt: String,
 
-    /// Agent profile the turn runs with (`--profile` is the older name);
-    /// absent, the daemon's `default_agent` (`build` unless set). It must
-    /// grant write and bash for the turn to delegate work as tasks.
+    /// Agent profile the turn runs with (`--profile` is the older name), or
+    /// `auto`; absent, the daemon's `default_agent` (`auto` unless set). In
+    /// auto mode the daemon answers a question and delegates a change as a
+    /// task; a named profile must grant write and bash to delegate.
     #[arg(long = "agent", alias = "profile", value_name = "NAME")]
     pub profile: Option<String>,
 
@@ -166,7 +167,8 @@ pub async fn handle_ask(command: AskCommand, output: OutputFormat) -> CliResult<
 
     let mut gateway = DaemonGateway::connect(std::path::Path::new(&root)).await?;
     // WHY the daemon's choice: every client starts on its `default_agent`
-    // (I-049 G2); an older daemon names none, and `build` is kept then.
+    // (I-049 G2), `auto` unless set; a daemon from before I-049 names none,
+    // and `build` is kept then.
     let profile = match command.profile {
         Some(profile) => profile,
         None => {
@@ -570,7 +572,8 @@ async fn render_turn(
 }
 
 /// The agent profile `ask` runs: `--agent` when given, else the daemon's
-/// `default_agent`, else `build` (an older daemon names none).
+/// `default_agent` (`auto` unless set), else `build` (a daemon from before
+/// I-049 names none, and knows no auto mode).
 fn ask_profile(given: Option<String>, daemon_default: Option<String>) -> String {
     given
         .or(daemon_default)
@@ -593,6 +596,7 @@ mod tests {
     fn ask_runs_the_given_agent_else_the_daemons_default_else_build() {
         assert_eq!(ask_profile(Some("plan".into()), Some("ask".into())), "plan");
         assert_eq!(ask_profile(None, Some("planner".into())), "planner");
+        assert_eq!(ask_profile(None, Some("auto".into())), "auto");
         assert_eq!(ask_profile(None, None), "build");
     }
 

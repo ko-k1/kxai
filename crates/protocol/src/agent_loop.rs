@@ -255,6 +255,14 @@ pub struct ChatFailedTurn {
     pub retry_allowed: bool,
 }
 
+/// The agent name that asks for auto mode: no role profile, and the daemon
+/// decides each turn's shape (answer it, or delegate the change it asks for).
+///
+/// WHY a reserved name and not only an absent profile: an absent profile
+/// falls back to the conversation's stored choice, so a client that switches
+/// a conversation back to auto must be able to say so.
+pub const AUTO_AGENT: &str = "auto";
+
 /// Parameters for starting a daemon-run agent turn.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatAgentStartParams {
@@ -284,7 +292,9 @@ pub struct ChatAgentStartParams {
     /// of this turn can report what changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_manifest: Option<ContextManifest>,
-    /// Named agent profile, or the configured default when absent.
+    /// Named agent profile, [`AUTO_AGENT`] for auto mode, or the
+    /// conversation's stored choice, else the daemon's `default_agent`, when
+    /// absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
     /// Profile whose model answers the turn instead of `profile`'s: its

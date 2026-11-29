@@ -42,7 +42,11 @@ impl AgentProfileResolver {
         &'a self,
         profile_name: Option<&str>,
     ) -> Result<ResolvedProfile<'a>, ProfileResolutionError> {
-        let Some(profile_name) = profile_name else {
+        // WHY `auto` as no profile: auto mode runs on the daemon's own model
+        // with no role, and a completion or task naming it must not fail as
+        // an unknown profile.
+        let Some(profile_name) = profile_name.filter(|name| *name != koteli_protocol::AUTO_AGENT)
+        else {
             return Ok(ResolvedProfile {
                 name: None,
                 profile: None,
@@ -117,5 +121,16 @@ mod tests {
 
         assert!(resolved.prompt.is_none());
         assert_eq!(resolved.context_window, Some(32_000));
+    }
+
+    #[test]
+    fn auto_names_no_role_profile_and_a_named_one_still_resolves() {
+        let resolver =
+            AgentProfileResolver::new(HashMap::from([("build".into(), profile())]), Some(32_000));
+
+        let auto = resolver.resolve(Some(koteli_protocol::AUTO_AGENT)).unwrap();
+        assert!(auto.name.is_none() && auto.profile.is_none() && auto.prompt.is_none());
+        assert_eq!(auto.context_window, Some(32_000));
+        assert_eq!(resolver.resolve(Some("build")).unwrap().name, Some("build"));
     }
 }

@@ -187,7 +187,7 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `chat_agent.input` | conversation ID, call ID, one line of `input` for a running interactive `bash` call | `delivered`; false when the call already ended |
 | `chat_agent.undo` | conversation, the turn's session ID | `reverted` paths, `delegated_kept`, `conversation_trimmed_to` (the stored conversation was cut to that many messages, absent when the daemon does not know where the turn began); `Conflict` while a turn runs, when a later turn must be undone first, or when a file changed since |
 | `workspace.open` / `workspace.call` / `workspace.commit` / `workspace.rollback` | workspace ops | receipts |
-| `daemon_status` | — | scheduler + event bus stats, and `default_agent` (the profile new conversations start with) |
+| `daemon_status` | — | scheduler + event bus stats, and `default_agent` (`auto`, or the profile new conversations start with) |
 | `client_token.issue` | `label` (1 to 64 of `A-Z a-z 0-9 . _ -`), `expires_in_secs?` (default 30 days, at most 365) | the whole `token`, shown once, its `summary`, and `remote?` (the TLS listener's `listen` and `tls_fingerprint`, when `[remote]` started one); `Conflict` when the label is taken; per-start token only ([client tokens](#client-tokens)) |
 | `client_token.list` | — | `tokens`: each one's `id`, `label`, `created_at_unix_ms`, `expires_at_unix_ms`, `last_used_at_unix_ms?`, soonest to expire first; never a secret; per-start token only |
 | `client_token.revoke` | `label` | the `revoked` summary; its connections close; `NotFound` for an unknown label; per-start token only |
@@ -301,10 +301,10 @@ then one stderr line per task the turn delegated (`task <id> <state>:
 <description>`, split children indented); `--output json` prints one
 object (`session`, `reply`, `status`, `denied`, `tasks` — the session's
 task summaries — and `error` when the turn failed). The turn runs with
-`--agent` (default: the daemon's `default_agent`, `build` unless set;
-`--profile` is its older name, still accepted),
-which must grant write and bash for the turn
-to delegate. The seeded `build` profile names a hosted provider, so a fresh
+`--agent` (default: the daemon's `default_agent`, `auto` unless set;
+`--profile` is its older name, still accepted). In auto mode the daemon
+delegates a change and answers anything else; a named profile must grant
+write and bash for the turn to delegate. The seeded `build` profile names a hosted provider, so a fresh
 install needs that provider's key, or `provider = "mock"` in
 `~/.koteli/agents.toml`, before `ask` answers. Without `--yes` every confirmation, delegation included, is
 denied and listed. With `--interactive` (not with `--yes`, nor a prompt read

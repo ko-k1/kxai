@@ -272,9 +272,9 @@ pub struct TelemetryFileConfig {
     pub otlp_endpoint: Option<String>,
 }
 
-/// The agent profile clients start a new conversation with when
-/// `default_agent` is not set.
-pub const DEFAULT_AGENT: &str = "build";
+/// The agent clients start a new conversation with when `default_agent` is
+/// not set: auto mode, which picks no role profile and routes each turn.
+pub const DEFAULT_AGENT: &str = koteli_protocol::AUTO_AGENT;
 
 /// `[remote]`: the opt-in TLS listener for clients on other machines
 /// (ADR-0016 Decision 4). Like every daemon setting it is read from
@@ -351,8 +351,8 @@ pub struct DaemonFileConfig {
     pub context_window: Option<u64>,
     pub auto_compact: Option<bool>,
     pub auto_compact_threshold: Option<u8>,
-    /// The agent profile clients start a new conversation with; `build` when
-    /// absent (I-049 S5).
+    /// The agent profile clients start a new conversation with; auto mode
+    /// (`auto`) when absent.
     pub default_agent: Option<String>,
     pub repository_mode: Option<RepositoryMode>,
     pub repo_path: Option<PathBuf>,
@@ -1256,12 +1256,18 @@ mod tests {
     }
 
     #[test]
-    fn default_agent_is_build_unless_the_user_names_one() {
+    fn default_agent_is_auto_unless_the_user_names_one() {
         let resolve_with = |section: &str| {
             let file: DaemonFileConfig = toml::from_str(section).unwrap();
             resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
         };
-        assert_eq!(resolve_with("").unwrap().default_agent, "build");
+        assert_eq!(resolve_with("").unwrap().default_agent, "auto");
+        assert_eq!(
+            resolve_with("default_agent = \"auto\"")
+                .unwrap()
+                .default_agent,
+            "auto"
+        );
         assert_eq!(
             resolve_with("default_agent = \"planner\"")
                 .unwrap()

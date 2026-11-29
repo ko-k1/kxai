@@ -4,6 +4,9 @@ use crate::theme::theme;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AgentType {
+    /// No agent chosen: the daemon answers a question and delegates a
+    /// change (auto mode).
+    Auto,
     Build,
     Plan,
     Ask,
@@ -13,6 +16,7 @@ pub enum AgentType {
 impl AgentType {
     pub fn name(&self) -> &'static str {
         match self {
+            AgentType::Auto => "Auto",
             AgentType::Build => "Build",
             AgentType::Plan => "Plan",
             AgentType::Ask => "Ask",
@@ -22,6 +26,7 @@ impl AgentType {
 
     pub fn color(&self) -> Color {
         match self {
+            AgentType::Auto => theme().text,
             AgentType::Build => theme().success,
             AgentType::Plan => theme().accent,
             AgentType::Ask => theme().warn,
@@ -31,6 +36,7 @@ impl AgentType {
 
     pub fn description(&self) -> &'static str {
         match self {
+            AgentType::Auto => "Answer questions, delegate changes as tasks",
             AgentType::Build => "Build and implement features",
             AgentType::Plan => "Plan architecture and design",
             AgentType::Ask => "Ask questions (read-only)",
@@ -40,6 +46,7 @@ impl AgentType {
 
     pub fn list() -> &'static [AgentType] {
         &[
+            AgentType::Auto,
             AgentType::Build,
             AgentType::Plan,
             AgentType::Ask,
@@ -71,6 +78,7 @@ impl AgentType {
 
     pub fn profile_name(&self) -> &'static str {
         match self {
+            AgentType::Auto => koteli_protocol::AUTO_AGENT,
             AgentType::Build => "build",
             AgentType::Plan => "planner",
             AgentType::Ask => "architect",
@@ -80,6 +88,12 @@ impl AgentType {
 
     pub fn system_prompt(&self) -> &'static str {
         match self {
+            // WHY short: the daemon's own auto prompt wins over a client's.
+            AgentType::Auto => {
+                "\
+You are koteli. Answer questions by reading the project, and hand every \
+change to files to run_coding_task."
+            }
             AgentType::Build => {
                 "\
 You are koteli Build — an AI coding agent integrated with a codebase. \
@@ -119,7 +133,7 @@ Always explain the problem and your approach before making changes."
     pub fn allows_write(&self) -> bool {
         match self {
             AgentType::Build | AgentType::Refactor => true,
-            AgentType::Plan | AgentType::Ask => false,
+            AgentType::Auto | AgentType::Plan | AgentType::Ask => false,
         }
     }
 }

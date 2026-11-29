@@ -1337,21 +1337,30 @@ impl GuiModel {
             if prefix.contains(char::is_whitespace) {
                 return Vec::new();
             }
-            return self
-                .agent_profiles
-                .iter()
-                .filter(|profile| profile.name.starts_with(prefix))
-                .map(|profile| {
-                    let description = if profile.description.is_empty() {
-                        profile.model.clone()
-                    } else {
-                        format!("{} · {}", profile.description, profile.model)
-                    };
-                    CommandSuggestion {
-                        input: format!("/agent {}", profile.name),
-                        description,
-                    }
-                })
+            let auto = koteli_protocol::AUTO_AGENT
+                .starts_with(prefix)
+                .then(|| CommandSuggestion {
+                    input: format!("/agent {}", koteli_protocol::AUTO_AGENT),
+                    description: "Answer questions, delegate changes as tasks".into(),
+                });
+            return auto
+                .into_iter()
+                .chain(
+                    self.agent_profiles
+                        .iter()
+                        .filter(|profile| profile.name.starts_with(prefix))
+                        .map(|profile| {
+                            let description = if profile.description.is_empty() {
+                                profile.model.clone()
+                            } else {
+                                format!("{} · {}", profile.description, profile.model)
+                            };
+                            CommandSuggestion {
+                                input: format!("/agent {}", profile.name),
+                                description,
+                            }
+                        }),
+                )
                 .collect();
         }
         if trimmed.contains(char::is_whitespace) {
@@ -2235,7 +2244,10 @@ fn select_agent(model: &mut GuiModel, requested: Option<String>) -> Vec<Effect> 
             .agent_profiles
             .iter()
             .any(|profile| profile.name == name);
+    // WHY `auto` without a profile: it names auto mode, which the daemon
+    // runs with no role profile, so the roster never lists it.
     if !reset
+        && name != koteli_protocol::AUTO_AGENT
         && !model.agent_profiles.is_empty()
         && !model
             .agent_profiles
@@ -2284,10 +2296,13 @@ fn agent_roster_notice(model: &GuiModel) -> String {
             "Agent: {current}. The daemon reported no profiles; use /agent <name> to set one or /agent default to reset."
         );
     }
-    let names = model
-        .agent_profiles
-        .iter()
-        .map(|profile| profile.name.as_str())
+    let names = std::iter::once(koteli_protocol::AUTO_AGENT)
+        .chain(
+            model
+                .agent_profiles
+                .iter()
+                .map(|profile| profile.name.as_str()),
+        )
         .collect::<Vec<_>>()
         .join(", ");
     format!(
@@ -2957,6 +2972,46 @@ mod tests {
         };
         assert_eq!(params.profile.as_deref(), Some("planner"));
         assert_eq!(thread(&model).profile.as_deref(), Some("planner"));
+    }
+
+    /// With no agent chosen a conversation runs in auto mode, and `/agent
+    /// auto` returns to it although no profile has that name.
+    #[test]
+    fn auto_is_the_default_and_the_agent_command_can_choose_it() {
+        let mut model = connected_with_profiles(&["build", "planner"]);
+        reduce(
+            &mut model,
+            Action::DefaultAgentLoaded(Some(koteli_protocol::AUTO_AGENT.into())),
+        );
+        let effects = reduce(
+            &mut model,
+            Action::SendPrompt {
+                text: "change it".into(),
+                new_thread_id: "t1".into(),
+            },
+        );
+        let [Effect::StartAgentTurn { params, .. }] = effects.as_slice() else {
+            panic!("expected one agent turn, got {effects:?}");
+        };
+        assert_eq!(params.profile.as_deref(), Some(koteli_protocol::AUTO_AGENT));
+
+        let mut chosen = connected_with_profiles(&["build", "planner"]);
+        chosen.draft_profile = Some("planner".into());
+        reduce(
+            &mut chosen,
+            Action::RunCommand {
+                input: "/agent auto".into(),
+            },
+        );
+        assert_eq!(chosen.operation_error, None);
+        assert_eq!(chosen.draft_profile.as_deref(), Some("auto"));
+        assert!(
+            model
+                .command_suggestions("/agent au")
+                .iter()
+                .any(|suggestion| suggestion.input == "/agent auto"),
+            "auto is not offered"
+        );
     }
 
     #[test]
