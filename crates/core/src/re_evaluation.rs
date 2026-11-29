@@ -230,6 +230,7 @@ mod tests {
             chat_stale: Vec::new(),
             world_version: None,
             assumptions: Vec::new(),
+            steers: Vec::new(),
         }
     }
 

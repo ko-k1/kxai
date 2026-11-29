@@ -275,7 +275,7 @@ starting `AGENTS.md` when the project has none (I-016 S5).
 ## Tool availability and authorization
 
 Presence is authorization; confirmation is a separate step:
-`read = false` omits search/grep/read/data_analyze, `describe_image`, and the code-graph tools; `write = false` omits edit/write-file;
+`read = false` omits search/grep/read/data_analyze, `describe_image`, the code-graph tools, and `world_why`; `write = false` omits edit/write-file;
 `bash = false` omits the shell tool and every `[[command_tool]]`; `create_image` needs both `write` and
 `web`, and a daemon `[image]` section; `run_coding_task` needs both `write`
 and `bash`, because validating a delegated change builds and tests the
@@ -300,6 +300,7 @@ itself follows the daemon's configured `[agent_shell].mode`.
 | `find_references` | `{ name, max_results? }` | Daemon turns only; call sites naming `name` as written, each with its enclosing function |
 | `call_graph` | `{ symbol, direction, depth?, max_nodes? }` | Daemon turns only; callers or callees 1–3 levels deep, each edge tagged with how it was matched |
 | `module_graph` | `{ module, direction, max_results? }` | Daemon turns only; `module` is a `.rs` path, a crate name, or a crate directory, `direction` is `dependencies` or `dependents`; files or crates with the lines naming each, outside crates by name |
+| `world_why` | `{ target, depth? }` | Daemon turns with a Semantic World only; read-only; the chain `koteli-cli world why` prints for a definition (`<path>::<name>`), a path, or a task id ([causal queries](../semantic/causal-graph.md#built-so-far)), as untrusted data |
 | `edit_file` | `{ path, old_text, new_text, replace_all? }` | Replaces exact text in an existing UTF-8 file under the project; `old_text` must occur exactly once unless `replace_all` is set |
 | `write_file` | `{ path, content }` | Bounded content under the project, creating parent directories; overwrites |
 | `bash` | `{ command, timeout_secs?, workdir?, interactive? }` | Shell command in the turn workspace (transactional host or OCI sandbox per daemon config); host mode runs in a real terminal so sudo/passwd/ssh/read -p prompts work; set `interactive: true` to type an answer into the running command; risky commands need confirmation |

@@ -223,10 +223,14 @@ pub enum CausalKind {
     /// An assumption by the world version whose change made it out of date
     /// (I-077 S3); an older daemon skips the line.
     InvalidatedBy,
+    /// An attempt by a human steer that changed its course (I-079 S3); an
+    /// older daemon skips the line.
+    InterruptedBy,
 }
 
 /// `from` `kind` `to`, over node ids `task:<id>`, `attempt:<task>/<n>`,
-/// `evidence:<id>`, `world:<n>`, `memory:<id>`, `assumption:<task>-a<n>`.
+/// `evidence:<id>`, `world:<n>`, `memory:<id>`, `assumption:<task>-a<n>`,
+/// `steer:<task>/<attempt>/<k>`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CausalEdge {

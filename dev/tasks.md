@@ -28,6 +28,11 @@ None.
 
 ### I-079 Causal queries, with interruption as a cause
 
+#### T-329: I-079 S3 — interruptions as causes, and `world_why`
+- **Status**: ✅ done | **Priority**: medium | **Area**: core (runtime steers, timing, world, causal_query, assumption), application (world, tasks, chat world_why), protocol (task)
+- **Desc**: design decisions 3 and 4: `AttemptTiming::steers` and `interrupted_by` from each steer that changes the course, recorded at delivery; the walk shows them under their task; `steered:` in `task status`; the chat agent's read-only `world_why` tool. `AssumptionWorld::record_invalidations` renamed `record_edges`.
+- **Acceptance passed** (2026-11-29): live with a scratch daemon and the stub: a held task on `src/lib.rs` sent `ask`, `interrupt`, and `release` by `koteli-cli agent steer`; its attempt listed `steered: ask "keep run returning a u32"; steered: interrupt`, `causal.jsonl` held two `interrupted_by` edges, `world why src/lib.rs` showed both under the task, and a chat turn `WHY: src/lib.rs` called `world_why` and got the tree. Unit tests seen failing under sabotage: recording at delivery, the interruption walk.
+
 #### T-328: I-079 S2 — `world why`
 - **Status**: ✅ done | **Priority**: medium | **Area**: core (causal_query, world), application (world, daemon tasks and application), protocol (world, method), kotelid (dispatch), client, cli (world why)
 - **Desc**: design decisions 1 and 2: `koteli_core::causal_query::why` over world versions, edges, evidence, and task facts, typed and bounded; `WorldService::why` resolving the target; the `world.why` RPC; `koteli-cli world why [--depth]` as a tree; `WorldError::Unknown` for a target the world never tracked. Measured: 13 ms at 10,000 edges, 144 ms at 100,000 (debug).

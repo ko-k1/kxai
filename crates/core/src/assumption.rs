@@ -129,8 +129,9 @@ pub trait AssumptionWorld: EntityLookup {
     /// Who made world version `version` (`task <id>`, `chat <session>`,
     /// `outside koteli`), when the world knows.
     async fn made_by(&self, version: u64) -> Option<String>;
-    /// Keep `edges` in the causal graph.
-    async fn record_invalidations(&self, edges: Vec<CausalEdge>) -> Result<(), WorldError>;
+    /// Keep `edges` in the causal graph: assumptions' invalidations
+    /// (I-077) and attempts' interruptions (I-079).
+    async fn record_edges(&self, edges: Vec<CausalEdge>) -> Result<(), WorldError>;
     /// The entities `content` would hold as `path`, each with its block's
     /// hash, as the world extracts them (I-078 S3: a staged change is not
     /// in the world until its ancestor commits).

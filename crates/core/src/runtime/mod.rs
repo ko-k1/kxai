@@ -38,6 +38,7 @@ mod cancel;
 mod dispatch;
 mod lifecycle;
 mod outcome;
+mod steers;
 mod submit;
 mod timing;
 
@@ -4020,7 +4021,7 @@ mod tests {
             self.makers.lock().unwrap().get(&version).cloned()
         }
 
-        async fn record_invalidations(
+        async fn record_edges(
             &self,
             edges: Vec<crate::world::CausalEdge>,
         ) -> Result<(), crate::world::WorldError> {
@@ -4519,6 +4520,92 @@ mod tests {
         // A continued attempt of the root drops it; its step rolls it up again.
         let continued = AssumptionTally::continuing(root, 0, &tally.snapshot());
         assert!(continued.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_steer_that_changes_the_course_is_kept_with_the_attempt_and_its_edge() {
+        use koteli_shared::message::AgentSteer;
+        let world = Arc::new(FakeWorld::default());
+        let runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(AssumingFactory::default()),
+        )
+        .with_assumption_world(world.clone());
+        let (task, agent) = (TaskId::new(), AgentId::new());
+        let (tx, mut rx) = mpsc::channel(8);
+        runtime.agent_mailboxes.write().await.insert(agent, tx);
+        runtime.running_agents.write().await.insert(agent, task);
+        let mut timing = TaskTiming::default();
+        timing.begin_attempt(Duration::ZERO, None);
+        timing.attempts[0].outcome = AttemptOutcome::Committed;
+        timing.begin_attempt(Duration::ZERO, None);
+        runtime.task_timing.write().await.insert(task, timing);
+
+        for steer in [
+            AgentSteer::Interrupt,
+            AgentSteer::Release,
+            AgentSteer::Ask {
+                text: format!("  use seconds {}", "x".repeat(300)),
+            },
+        ] {
+            runtime
+                .deliver_agent_message(agent, Message::Steer(steer))
+                .await
+                .unwrap();
+        }
+
+        let mut delivered = 0;
+        while rx.try_recv().is_ok() {
+            delivered += 1;
+        }
+        assert_eq!(delivered, 3, "every steer still reaches the worker");
+        let steers = runtime.task_timing.read().await[&task].attempts[1]
+            .steers
+            .clone();
+        let kept: Vec<&str> = steers.iter().map(|steer| steer.action.as_str()).collect();
+        assert_eq!(kept, ["interrupt", "ask"], "a release lets it go on");
+        let text = steers[1].text.as_deref().unwrap();
+        assert!(text.starts_with("use seconds x"), "{text}");
+        assert_eq!(
+            text.chars().count(),
+            super::timing::MAX_STEER_CHARS + 3,
+            "cut, with an ellipsis"
+        );
+        let edges: Vec<(String, crate::world::CausalKind, String)> = world
+            .edges
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|edge| (edge.from.clone(), edge.kind, edge.to.clone()))
+            .collect();
+        let from = format!("attempt:{task}/2");
+        assert_eq!(
+            edges,
+            [
+                (
+                    from.clone(),
+                    crate::world::CausalKind::InterruptedBy,
+                    format!("steer:{task}/2/1")
+                ),
+                (
+                    from,
+                    crate::world::CausalKind::InterruptedBy,
+                    format!("steer:{task}/2/2")
+                ),
+            ]
+        );
+        assert_eq!(steers[0].label(2), "attempt 2: paused by a human");
+
+        // A steer to an agent with no running task records nothing.
+        let (idle, (tx, _rx)) = (AgentId::new(), mpsc::channel(1));
+        runtime.agent_mailboxes.write().await.insert(idle, tx);
+        runtime
+            .deliver_agent_message(idle, Message::Steer(AgentSteer::Interrupt))
+            .await
+            .unwrap();
+        assert_eq!(world.edges.lock().unwrap().len(), 2);
     }
 
     #[tokio::test]
@@ -5562,6 +5649,7 @@ mod tests {
             chat_stale: Vec::new(),
             world_version: None,
             assumptions: Vec::new(),
+            steers: Vec::new(),
         };
         let root = task();
         let mut child = task();

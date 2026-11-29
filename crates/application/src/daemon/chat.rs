@@ -13,6 +13,7 @@ mod scopes;
 mod session;
 mod unattended;
 mod usage;
+mod world_why;
 
 pub use coding_task::{ChatApprovals, CodingTaskPipeline};
 pub use conversations::ConversationError;
@@ -950,10 +951,20 @@ impl ChatService {
             self.workspace.image_generation.as_ref(),
         );
         let command_tools = command_turn_tools(workspace.shell(), &self.workspace.command_tools);
+        // WHY with `read` and a world: the answer reads the project's
+        // recorded history, and without a world there is none (I-079 S3).
+        let why_tool = match (&self.router_world, &self.task_ledger) {
+            (Some(world), Some(tasks)) if workspace_permissions.read => Some(Arc::new(
+                world_why::WorldWhy::new(world.clone(), tasks.clone()),
+            )
+                as Arc<dyn koteli_core::tool::Tool>),
+            _ => None,
+        };
         let workspace = image_tool
             .into_iter()
             .chain(create_tool)
             .chain(command_tools)
+            .chain(why_tool)
             .fold(workspace, TurnWorkspace::with_tool);
         let delegated = coding_task::DelegatedWork::default();
         let progress = coding_task::ProgressSink::default();

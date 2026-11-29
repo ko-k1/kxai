@@ -547,6 +547,7 @@ pub(crate) mod tests {
                 }],
                 world_version: None,
                 assumptions: Vec::new(),
+                steers: Vec::new(),
             }],
         };
         let record = TaskRecord::finished(task, checks.clone(), Some(timing.clone()));

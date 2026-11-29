@@ -47,6 +47,7 @@ fn facts(label: &str, parent: Option<TaskId>, assumptions: Vec<Assumption>) -> T
         state: "Merged".into(),
         parent,
         assumptions,
+        steers: Vec::new(),
     }
 }
 
@@ -210,6 +211,43 @@ fn a_definition_is_explained_by_its_versions_their_makers_and_what_they_did() {
         "{:?}",
         shape(&deeper)
     );
+}
+
+#[test]
+fn a_humans_interruption_shows_under_the_task_it_steered() {
+    let mut world = world();
+    let w = world.writer;
+    let steer = format!("steer:{w}/1/1");
+    world.edges.push(edge(
+        &format!("attempt:{w}/1"),
+        CausalKind::InterruptedBy,
+        &steer,
+    ));
+    world.tasks.get_mut(&w).unwrap().steers = vec![(
+        steer.clone(),
+        "attempt 1: a human asked: \"use seconds\"".into(),
+    )];
+
+    let graph = why(&helper(), 3, &inputs(&world));
+
+    assert!(
+        shape(&graph).contains(&format!("3 interrupted_by {steer}")),
+        "{:?}",
+        shape(&graph)
+    );
+    let node = graph.nodes.iter().find(|node| node.id == steer).unwrap();
+    assert_eq!(node.kind, "steer");
+    assert_eq!(node.label, "attempt 1: a human asked: \"use seconds\"");
+    assert!(
+        graph
+            .edges
+            .contains(&(format!("attempt:{w}/1"), "interrupted_by", steer.clone()))
+    );
+    // One with no record kept still shows, saying so.
+    world.tasks.get_mut(&w).unwrap().steers.clear();
+    let bare = why(&helper(), 3, &inputs(&world));
+    let node = bare.nodes.iter().find(|node| node.id == steer).unwrap();
+    assert_eq!(node.label, format!("{steer} (no record kept)"));
 }
 
 #[test]

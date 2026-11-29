@@ -9,7 +9,7 @@ reading_order: 13
 
 # Causal Graph
 
-Status: **Partial — design, proposed; five typed edge kinds the runtime writes are built ([what exists today](#what-exists-today), I-055 S3, I-077 S3); causal queries are built ([built so far](#built-so-far), I-079 S2) and interruption is designed, accepted, not yet built ([design](#causal-queries-and-interruption-design-i-079)); the other kinds are Future** as of 2026-11-29.
+Status: **Partial — design, proposed; five typed edge kinds the runtime writes are built ([what exists today](#what-exists-today), I-055 S3, I-077 S3); causal queries, interruption, and the chat agent's `world_why` are built ([built so far](#built-so-far), I-079); the other kinds are Future** as of 2026-11-29.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -83,7 +83,7 @@ The Causal Graph complements the event journal by preserving causal relationship
 
 ## Causal queries and interruption (design, I-079)
 
-**Accepted by the user 2026-11-29 (I-079 S1), with every recommendation below. Decisions 1 and 2 are built ([built so far](#built-so-far), S2); 3 and 4 are not yet (S3).** It designs a bounded "why"
+**Accepted by the user 2026-11-29 (I-079 S1), with every recommendation below. Decisions 1 to 4 are built ([built so far](#built-so-far), S2 and S3); 5 names what is not.** It designs a bounded "why"
 query over the world and the interruption node; the other edge kinds and
 node types above stay Future.
 
@@ -224,6 +224,28 @@ the third task's own commit (v3, `src/lib.rs`) is not in the chain.
 triggered by the failed `assumptions` check; a path target and a daemon
 restart give the same chain, and an unknown target says it names nothing
 the world tracked.
+
+Since I-079 S3 a human's steer that changes a running attempt's course
+(`Interrupt`, `TakeControl`, an `Ask` — a typed steer, an injected message,
+or a chat redirect — and a `Deny`) is kept with the attempt as `steers`
+(action, the words or reason cut to 200 characters, the time; at most 20)
+once the runtime hands it to the worker, and the runtime writes
+`attempt:<task>/<n>` `interrupted_by` `steer:<task>/<n>/<k>`. `Release` and
+`Approve` are not kept, and a steer to an agent with no running attempt
+records nothing. `world why` shows each under its task (`interrupted_by
+attempt 1: a human asked: "…"`, `… paused by a human`), and `task status`
+lists them on the attempt (`steered: ask "…"`), its JSON as `steers`. The
+chat agent gets a read-only `world_why {target, depth?}` tool in turns that
+may read, when the project has a world; it answers with the same tree, which
+reaches the model as untrusted data. Not kept: which chat session sent a
+steer (the runtime sees only the steer).
+
+Seen live with the stub (T-329): a task on `src/lib.rs` held by the stub was
+sent `ask "keep run returning a u32"`, `interrupt`, and `release` with
+`koteli-cli agent steer`; its attempt listed the first two, `causal.jsonl`
+held two `interrupted_by` edges, `world why src/lib.rs` showed both under
+the task, and a chat turn asking `WHY: src/lib.rs` called `world_why` and
+got the same tree.
 
 ### Unknowns
 

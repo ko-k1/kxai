@@ -674,3 +674,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-29 | task | proposed and approved I-079: causal queries with interruption as a cause | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-29 | task | I-079 S1: causal queries and interruption design accepted | used: plan-change, select-work, update-docs | helped: - | misled: - | changed: -
 - 2026-11-29 | task | I-079 S2: world why (bounded causal query) built and seen live with the stub | used: live-check-delegation, plan-change, select-work, verify-change | helped: - | misled: - | changed: -
+- 2026-11-29 | task | I-079 S3: steers kept as interrupted_by causes, world_why chat tool; seen live with the stub | used: live-check-delegation, plan-change, select-work, verify-change | helped: - | misled: - | changed: -
