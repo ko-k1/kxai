@@ -1,6 +1,6 @@
 # I-082 Alpha hardening: what a user runs works, proven by linked tests
 
-Status: proposed (2026-11-29)
+Status: approved (2026-11-29)
 
 ## Why
 

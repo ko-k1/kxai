@@ -18,7 +18,12 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-082 Alpha hardening: what a user runs works, proven by linked tests
+
+#### T-336: I-082 S1 — the linked test layer
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: cli (tests), quality (testing strategy), agents (live-check stub)
+- **Desc**: `apps/cli/tests/end_to_end.rs` runs the real `kotelid` and `koteli-cli` with an isolated `HOME` against a scripted OpenAI-compatible fixture model on port 0: a question is answered; a one-file delegation merges and `task status`, `world entity`, and `memory list` agree; a change that breaks a test is rejected with the failing check named. The testing-strategy page names the unit and linked layers; the live-check stub answers prompts without `TARGETS:` (F12).
+- **Acceptance**: `cargo test -p koteli-cli --test end_to_end` passes the three scenarios, each seen failing once under sabotage.
 
 ## Backlog
 

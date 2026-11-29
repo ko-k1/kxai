@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-082
-- **Status**: proposed
+- **Status**: approved (by the user 2026-11-29, "approve")
 - **Outcome**: **alpha hardening: what a user runs works, proven by linked tests**: koteli is exercised as a user runs it (CLI, TUI, the local LM Studio model), each defect found is fixed at its root, and each fix is held by a unit test of the function and a linked test that runs the real `kotelid` and `koteli-cli` together. Full plan and the first run's findings: [I-082 plan](../.agents/plans/2026-11-29-i082-alpha-hardening.md).
 - **Why now**: the user's request (2026-11-29), an [override](../docs/quality/agent-development-flow.md#overrides): the pre-release nears, every row is Partial or Done, and exploratory runs on the stub and on the local LM Studio model found 18 defects, among them a fresh install that cannot answer its first chat turn (F1) and a real model that edits code itself instead of delegating, skipping validation (F13).
 - **Source gaps**: none new; Partial rows move toward Done only where a found defect lives. Owning pages: [testing strategy](../docs/quality/testing-strategy.md), [configuration](../docs/architecture/configuration.md), [release](../docs/operations/release.md).
@@ -34,7 +34,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | `cargo test -p koteli-cli --test end_to_end` runs a question, a merged delegation, and a rejected breaking change on the real binaries, each seen failing under sabotage. | to create | pending |
+| S1 | `cargo test -p koteli-cli --test end_to_end` runs a question, a merged delegation, and a rejected breaking change on the real binaries, each seen failing under sabotage. | T-336 | in_progress |
 | S2 | With a fresh `HOME` and no flags, the first question is answered by `mock`; a home `koteli.toml` typo fails `config validate`, held by a linked test. | to create | pending |
 | S3 | TUI help, task list, and task detail render untruncated at 80 and 140 columns, task detail shows the task's events, and a delegation's approval is not called destructive, seen in the pty check. | to create | pending |
 | S4 | The CLI, TUI, and GUI state an unchecked claim, a merge, and a task's cost in the words the user chose. | to create | pending |
