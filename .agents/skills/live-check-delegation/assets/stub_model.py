@@ -3,7 +3,7 @@
 Usage: python3 -I stub_model.py <port> <log-file>
 
 Chat turns (tools include run_coding_task) delegate the targets named after
-`TARGETS:` in the user's prompt; the policy gateway (its system prompt asks
+`TARGETS:` in the user's prompt, and answer any other prompt with text; the policy gateway (its system prompt asks
 which files "must change together") gets one JSON answer that groups the
 first two targets; workers (tools include write_file) append a marker comment
 to each `.rs` or `.md` file their context shows; anything that already has a
@@ -65,7 +65,12 @@ def decide(request):
         return {"content": "done", "tool_calls": []}
     if "run_coding_task" in tools:
         prompt = next(text_of(m) for m in reversed(messages) if m.get("role") == "user")
-        targets = re.search(r"TARGETS:\s*(.+)", prompt).group(1).split()
+        named = re.search(r"TARGETS:\s*(.+)", prompt)
+        if not named:
+            # A plain question: answer it, so a manual run can ask one.
+            LOG.write("chat answers a question\n")
+            return {"content": f"stub answer to: {prompt.strip()}", "tool_calls": []}
+        targets = named.group(1).split()
         args = {
             "description": "Append a marker comment to each target.",
             "targets": targets,

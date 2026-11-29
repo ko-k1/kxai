@@ -1,0 +1,306 @@
+//! A scripted OpenAI-compatible model server for the linked tests.
+//!
+//! WHY a server and not an injected backend: a linked test claims the real
+//! `kotelid` reaches its model over HTTP and acts on the answer, so the only
+//! fake is the model itself. It is the Rust twin of the live-check stub
+//! (`.agents/skills/live-check-delegation/assets/stub_model.py`):
+//!
+//! - the policy gateway (its system prompt asks which files "must change
+//!   together") gets one JSON answer grouping nothing;
+//! - any request that already carries a tool result answers `done`;
+//! - a chat turn offered `run_coding_task` delegates the paths after
+//!   `TARGETS:` in the user's message, and otherwise answers
+//!   [`ANSWER_PREFIX`] followed by that message;
+//! - a worker offered `write_file` writes each target its context shows,
+//!   rewritten by the scenario's [`WorkerEdit`].
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+
+use serde_json::{Value, json};
+
+/// What a chat turn without `TARGETS:` answers, before the user's message.
+pub const ANSWER_PREFIX: &str = "fixture answer to: ";
+
+/// How a worker rewrites a target: `(path, content) -> new content`.
+pub type WorkerEdit = fn(&str, &str) -> String;
+
+/// A running fixture model; stopped and joined on drop.
+pub struct FixtureModel {
+    port: u16,
+    seen: Arc<Mutex<Vec<String>>>,
+    stop: Arc<AtomicBool>,
+    accept: Option<JoinHandle<()>>,
+}
+
+impl FixtureModel {
+    /// Serve on an OS-assigned loopback port until dropped.
+    pub fn start(edit: WorkerEdit) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind the fixture model");
+        let port = listener.local_addr().expect("fixture model address").port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let accept = {
+            let (seen, stop) = (Arc::clone(&seen), Arc::clone(&stop));
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let Ok(stream) = stream else { continue };
+                    let seen = Arc::clone(&seen);
+                    // WHY a thread per connection: the daemon calls the model
+                    // from several tasks at once (chat turn, gateway, worker).
+                    // Each handler ends with its one request.
+                    std::thread::spawn(move || serve(stream, edit, &seen));
+                }
+            })
+        };
+        Self {
+            port,
+            seen,
+            stop,
+            accept: Some(accept),
+        }
+    }
+
+    /// The base URL to give `kotelid --llm-base-url`.
+    pub fn base_url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    /// One line per request the model answered, naming who asked and what
+    /// it answered: `chat answers …`, `chat delegates […]`, `gateway`,
+    /// `worker writes […]`, `tool result`.
+    pub fn seen(&self) -> Vec<String> {
+        self.seen.lock().expect("fixture log").clone()
+    }
+}
+
+impl Drop for FixtureModel {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        // WHY connect: `incoming()` blocks; one connection wakes it to see `stop`.
+        let _wake = TcpStream::connect(("127.0.0.1", self.port));
+        if let Some(accept) = self.accept.take() {
+            accept.join().expect("fixture model accept loop");
+        }
+    }
+}
+
+fn serve(stream: TcpStream, edit: WorkerEdit, seen: &Mutex<Vec<String>>) {
+    let Some(request) = read_request(&stream) else {
+        return;
+    };
+    let (answer, line) = decide(&request, edit);
+    seen.lock().expect("fixture log").push(line);
+    // A broken pipe only means the daemon gave up on this call; the test's
+    // own assertions report what that caused.
+    let _sent = write_answer(stream, &request, &answer);
+}
+
+fn read_request(stream: &TcpStream) -> Option<Value> {
+    let mut reader = BufReader::new(stream);
+    let mut length = 0usize;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        let line = line.trim_end();
+        if line.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse().ok()?;
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).ok()?;
+    serde_json::from_slice(&body).ok()
+}
+
+/// The model's answer: text content and `(tool, arguments)` calls.
+struct Answer {
+    content: String,
+    calls: Vec<(&'static str, Value)>,
+}
+
+fn text_of(message: &Value) -> String {
+    match &message["content"] {
+        Value::String(text) => text.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| part["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// The text inside koteli's untrusted-data wrapper, or the text itself.
+fn unwrapped(text: &str) -> String {
+    serde_json::from_str::<Value>(text)
+        .ok()
+        .and_then(|value| {
+            value["koteli_untrusted_data"]["content"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| text.to_owned())
+}
+
+fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
+    let empty = Vec::new();
+    let messages = request["messages"].as_array().unwrap_or(&empty);
+    let tools: Vec<&str> = request["tools"]
+        .as_array()
+        .unwrap_or(&empty)
+        .iter()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .collect();
+    let role = |message: &Value, name: &str| message["role"].as_str() == Some(name);
+
+    if messages
+        .iter()
+        .any(|m| role(m, "system") && text_of(m).contains("must change together"))
+    {
+        let answer = json!({
+            "groups": [],
+            "uncertainty": "low",
+            "rationale": "scripted answer from the fixture model",
+            "recommended_mode": "single",
+            "missing_information": [],
+        });
+        return (text(answer.to_string()), "gateway".into());
+    }
+    if messages.iter().any(|m| role(m, "tool")) {
+        return (text("done".into()), "tool result".into());
+    }
+    if tools.contains(&"run_coding_task") {
+        let prompt = messages
+            .iter()
+            .rev()
+            .find(|m| role(m, "user"))
+            .map(text_of)
+            .unwrap_or_default();
+        let Some((_, listed)) = prompt.split_once("TARGETS:") else {
+            let answer = format!("{ANSWER_PREFIX}{}", prompt.trim());
+            let line = format!("chat answers {answer:?}");
+            return (text(answer), line);
+        };
+        let targets: Vec<&str> = listed.split_whitespace().collect();
+        let line = format!("chat delegates {targets:?}");
+        let arguments = json!({
+            "description": "Edit each target as the fixture scenario scripts.",
+            "targets": targets,
+            "acceptance_criteria": ["each target holds the scripted edit"],
+        });
+        return (
+            Answer {
+                content: String::new(),
+                calls: vec![("run_coding_task", arguments)],
+            },
+            line,
+        );
+    }
+    if tools.contains(&"write_file") {
+        let mut written = Vec::new();
+        let mut calls = Vec::new();
+        for message in messages {
+            let body = unwrapped(&text_of(message));
+            let Some(rest) = body.strip_prefix("file: ") else {
+                continue;
+            };
+            let Some((path, content)) = rest.split_once('\n') else {
+                continue;
+            };
+            written.push(path.to_owned());
+            calls.push((
+                "write_file",
+                json!({"path": path, "content": edit(path, content)}),
+            ));
+        }
+        return (
+            Answer {
+                content: String::new(),
+                calls,
+            },
+            format!("worker writes {written:?}"),
+        );
+    }
+    (text("ok".into()), "other".into())
+}
+
+fn text(content: String) -> Answer {
+    Answer {
+        content,
+        calls: Vec::new(),
+    }
+}
+
+fn write_answer(mut stream: TcpStream, request: &Value, answer: &Answer) -> std::io::Result<()> {
+    let calls: Vec<Value> = answer
+        .calls
+        .iter()
+        .enumerate()
+        .map(|(index, (name, arguments))| {
+            json!({
+                "index": index,
+                "id": format!("call_{index}"),
+                "type": "function",
+                "function": {"name": name, "arguments": arguments.to_string()},
+            })
+        })
+        .collect();
+    let finish = if calls.is_empty() {
+        "stop"
+    } else {
+        "tool_calls"
+    };
+    let usage = json!({"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15});
+    let (content_type, body) = if request["stream"].as_bool() == Some(true) {
+        let mut delta = json!({"role": "assistant", "content": answer.content});
+        if !calls.is_empty() {
+            delta["tool_calls"] = Value::Array(calls);
+        }
+        let chunks = [
+            json!({"choices": [{"index": 0, "delta": delta, "finish_reason": null}]}),
+            json!({"choices": [{"index": 0, "delta": {}, "finish_reason": finish}], "usage": usage}),
+        ];
+        let mut body: String = chunks
+            .iter()
+            .map(|chunk| format!("data: {chunk}\n\n"))
+            .collect();
+        body.push_str("data: [DONE]\n\n");
+        ("text/event-stream", body)
+    } else {
+        let mut message = json!({"role": "assistant", "content": answer.content});
+        if !calls.is_empty() {
+            let calls = calls
+                .into_iter()
+                .map(|mut call| {
+                    call.as_object_mut().map(|call| call.remove("index"));
+                    call
+                })
+                .collect();
+            message["tool_calls"] = Value::Array(calls);
+        }
+        let body = json!({
+            "choices": [{"index": 0, "message": message, "finish_reason": finish}],
+            "usage": usage,
+        });
+        ("application/json", body.to_string())
+    };
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )?;
+    stream.flush()
+}

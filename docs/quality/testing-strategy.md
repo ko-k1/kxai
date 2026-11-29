@@ -9,7 +9,7 @@ reading_order: 7
 
 # Testing Strategy
 
-Status: **Current — repository policy** as of 2026-11-24.
+Status: **Current — repository policy** as of 2026-11-29.
 
 ## Design Principle
 
@@ -77,6 +77,30 @@ unit test, a deleted test file, a renamed module, a module deleted while still
 declared, and a build script change. The last four would pass or fail wrongly
 if a build reused stale files or outputs, so any faster validation path must
 keep every verdict. `-- --nocapture` prints each check's duration.
+
+### Linked tests
+
+A unit test proves a function; a linked test proves the functions are wired
+to each other along a user's path. `apps/cli/tests/end_to_end/` (I-082 S1)
+runs the real `kotelid` and `koteli-cli` processes. A scripted
+OpenAI-compatible fixture model (`fixture_model.rs`, the Rust twin of the
+[live-check stub](../../.agents/skills/live-check-delegation/SKILL.md)) is
+the only fake. Each scenario owns a temporary directory holding a Cargo
+fixture project, an isolated `HOME`, the fixture model on an OS-assigned
+port, and a daemon on two free ports. The daemon is built once per run with
+the same cargo and profile, because Cargo gives an integration test only its
+own package's binaries.
+
+| Scenario | Proves |
+|---|---|
+| a question is answered | a chat turn reaches the configured model and its answer reaches `ask`'s stdout, with no task made |
+| a delegated change merges | `run_coding_task` → worker → validation → commit puts the bytes on disk; `task status`, `world entity`, and `memory list` agree on the task |
+| a breaking change is rejected | a change failing the project's test is retried, ends `FAILED` with only `Tests` failed, `ask` exits 5, and the file is unchanged |
+
+A defect fixed on a user path gets a linked scenario next to its unit test.
+Each scenario was seen failing under a sabotaged daemon: stream text dropped,
+committed bytes emptied, and the `Tests` check skipped. The gate's
+`cargo test --workspace --all-targets` runs them, about 20 s on a warm build.
 
 ### Level 3: AI Quality Evaluation (Manual / Not in CI)
 
@@ -166,7 +190,7 @@ supports. How agents choose and report evidence:
 | Static | Formatting, types, lints, crate layering | fmt, `cargo check`, strict Clippy, the `scripts/` checks |
 | Unit | One component's logic and contract | Level 1 tests |
 | Integration | The components and adapters one test wires together | Level 2 tests: the daemon on port-0 loopback listeners, the validation corpus on real cargo |
-| Runtime | The real binaries across processes, wire, and files | CLI real-binary smoke tests, the [live delegation check](../../.agents/skills/live-check-delegation/SKILL.md), manual runs ([runtime](../../.agents/reference/runtime.md)) |
+| Runtime | The real binaries across processes, wire, and files | the [linked tests](#linked-tests), CLI real-binary smoke tests, the [live delegation check](../../.agents/skills/live-check-delegation/SKILL.md), manual runs ([runtime](../../.agents/reference/runtime.md)) |
 | Acceptance | A user's scenario end to end | `terminal_acceptance` (ConPTY, isolated daemon, controlled provider) |
 
 A pass at a lower boundary is no evidence for behavior that lives at a higher
