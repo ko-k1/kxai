@@ -38,7 +38,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | A design decides which sources leave evidence, what it says, and how far it is trusted; the user decides. | T-333 | done |
-| S2 | After a chat turn changes `helper`, `world entity` lists a commit item from that chat turn and a worker's Semantic World section shows it instead of `UNKNOWN`, seen live. | to create | pending |
+| S2 | After a chat turn changes `helper`, `world entity` lists a commit item from that chat turn and a worker's Semantic World section shows it instead of `UNKNOWN`, seen live. | T-334 | done |
 | S3 | A chat turn's run of the project's validation command after it changed `helper` is kept as a check about it, read by `world why` and the Semantic World section, and a run its later edits made out of date is not, seen live. | to create | pending |
 
 ## Last closed

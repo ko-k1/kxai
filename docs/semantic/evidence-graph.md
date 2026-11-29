@@ -9,7 +9,7 @@ reading_order: 12
 
 # Evidence Graph
 
-Status: **Partial — design, proposed; a persisted evidence store of checks, reviews, and commits linked to entities is built ([what exists today](#what-exists-today), I-055 S3), and so are a claim per acceptance criterion and a falsifier of what only a model found met ([adaptive orchestration](../core/adaptive-orchestration.md#what-exists-today), I-070); [evidence from every change](#evidence-from-every-change-design-i-081) is designed, accepted, not yet built (I-081 S1); required evidence is Future** as of 2026-11-29.
+Status: **Partial — design, proposed; a persisted evidence store of checks, reviews, and commits linked to entities is built ([what exists today](#what-exists-today), I-055 S3), and so are a claim per acceptance criterion and a falsifier of what only a model found met ([adaptive orchestration](../core/adaptive-orchestration.md#what-exists-today), I-070); [evidence from every change](#evidence-from-every-change-design-i-081): chat turns' and outside edits' commits are built ([built so far](#built-so-far-i-081), I-081 S2), a chat turn's checks are not yet; required evidence is Future** as of 2026-11-29.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -88,7 +88,7 @@ The Evidence Graph gives `koteli` a structured epistemic layer for deciding what
 
 ## Evidence from every change (design, I-081)
 
-**Accepted by the user 2026-11-29 (I-081 S1), with every recommendation below; not yet built.** It designs evidence from changes
+**Accepted by the user 2026-11-29 (I-081 S1), with every recommendation below. Decisions 1, 3, and 4 are built ([built so far](#built-so-far-i-081), S2); 2 is not yet (S3).** It designs evidence from changes
 no task made: chat turns' commits and checks, and edits observed outside
 koteli.
 
@@ -178,6 +178,27 @@ Decisions 1 to 5, accepted 2026-11-29: commit items from chat turns and
 outside edits, a chat turn's run of the project's own validation commands
 as a check (C1), the optional `source` on `Evidence` (F1), the readers, and
 no memory from chat turns; S3 records a chat turn's checks.
+
+### Built so far (I-081)
+
+Since I-081 S2 a world version no task made leaves a commit item
+(`koteli_core::world::change_evidence`), recorded when the world advances: a
+chat turn's commit (`committed src/util.rs (chat <session>)`, passed) and an
+edit observed outside koteli (`changed src/util.rs outside koteli; no check
+koteli ran covers it`, skipped), each about the version's entities, with id
+`v<n>-change`, no `task`, and a `source` (`chat:<session>` or `outside`). A
+task's own commit item still comes from its record. The Semantic World
+section names the source where it names a task (`commit passed — committed
+… (chat:<session>, v1)`), `world entity` shows it (`[commit passed · v1 ·
+chat:<session>]`, `source` in its JSON, `task_id` empty), and `world why`
+lists a version's items under its chat or outside maker (`recorded_as`).
+
+Seen live with the stub (T-334): a chat turn wrote `src/util.rs` itself;
+`world entity` listed its commit item, the next task's worker on
+`src/util.rs` read `commit passed — committed src/util.rs (chat …)` in its
+Semantic World section where it read `UNKNOWN` before, and `world why
+src/util.rs::helper` showed `made_by a turn of chat …` with the item under
+it.
 
 ### Unknowns
 

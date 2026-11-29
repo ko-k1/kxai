@@ -702,3 +702,124 @@ async fn a_rename_chain_is_followed_forward_for_assumptions_and_back_for_memory(
         ]
     );
 }
+
+#[tokio::test]
+async fn a_chat_turn_s_commit_and_an_outside_edit_leave_evidence_the_views_read() {
+    let world = world();
+    commit(
+        &world,
+        "src/util.rs",
+        "pub fn helper() -> u32 {\n    1\n}\n",
+    )
+    .await;
+    // A chat turn changes helper.
+    let content = "pub fn helper() -> u32 {\n    2\n}\n";
+    world
+        .repository
+        .write_file(Path::new("src/util.rs"), content.as_bytes())
+        .await
+        .unwrap();
+    world
+        .service
+        .advance(
+            CommitId::new(),
+            vec![CommittedFile {
+                path: "src/util.rs".into(),
+                hash: Some(content_hash(content.as_bytes())),
+            }],
+            Some("chat-9".into()),
+        )
+        .await
+        .unwrap();
+
+    let evidence = world.service.evidence.evidence().await.unwrap();
+    let chat = evidence
+        .iter()
+        .find(|item| item.source.as_deref() == Some("chat:chat-9"))
+        .expect("a chat turn's commit item");
+    assert_eq!(chat.task, None);
+    assert_eq!(chat.world_version, 2);
+    assert_eq!(chat.statement, "committed src/util.rs (chat chat-9)");
+    assert!(
+        chat.about
+            .contains(&"rust:src/util.rs::helper#function".to_owned())
+    );
+
+    // The Semantic World section reads it instead of UNKNOWN.
+    let table = world.service.store.entities().await.unwrap();
+    let by = world.service.changed_by().await.unwrap();
+    let facts =
+        crate::world_facts::world_facts(&table, &evidence, &by, &["src/util.rs".into()], "");
+    let text = facts.text.unwrap();
+    assert!(
+        text.contains("commit passed — committed src/util.rs (chat chat-9) (chat:chat-9, v2)"),
+        "{text}"
+    );
+    assert!(!text.contains("UNKNOWN"), "{text}");
+
+    // world entity names its source; world why lists it under the chat turn.
+    let entity = world.service.entity("src/util.rs").await.unwrap();
+    let summary = entity
+        .evidence
+        .iter()
+        .find(|item| item.source.is_some())
+        .unwrap();
+    assert_eq!(summary.task_id, "");
+    assert_eq!(summary.source.as_deref(), Some("chat:chat-9"));
+    let why = world
+        .service
+        .why("src/util.rs::helper", Some(3), &Default::default())
+        .await
+        .unwrap();
+    let shape: Vec<(String, Option<String>)> = why
+        .nodes
+        .iter()
+        .map(|node| (node.id.clone(), node.via.clone()))
+        .collect();
+    assert!(
+        shape.contains(&("evidence:v2-change".into(), Some("recorded_as".into()))),
+        "{shape:?}"
+    );
+
+    // An edit outside koteli leaves an item that says nothing checked it.
+    world
+        .repository
+        .write_file(
+            Path::new("src/util.rs"),
+            b"pub fn helper() -> u32 {\n    3\n}\n",
+        )
+        .await
+        .unwrap();
+    world
+        .service
+        .observe(&["src/util.rs".into()])
+        .await
+        .unwrap();
+    let outside = world
+        .service
+        .evidence
+        .evidence()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|item| item.source.as_deref() == Some("outside"))
+        .expect("an outside edit's item");
+    assert_eq!(
+        outside.outcome,
+        koteli_core::world::EvidenceOutcome::Skipped
+    );
+    assert_eq!(
+        outside.statement,
+        "changed src/util.rs outside koteli; no check koteli ran covers it"
+    );
+
+    // A task's own commit leaves no change item here: its record does.
+    commit(
+        &world,
+        "src/util.rs",
+        "pub fn helper() -> u32 {\n    4\n}\n",
+    )
+    .await;
+    let all = world.service.evidence.evidence().await.unwrap();
+    assert_eq!(all.iter().filter(|item| item.source.is_some()).count(), 2);
+}

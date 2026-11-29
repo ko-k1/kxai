@@ -427,3 +427,38 @@ fn a_rename_or_move_is_a_block_equal_but_for_its_name_and_nothing_else_is() {
     );
     assert_eq!(short_name("file:src/a.rs"), None);
 }
+
+#[test]
+fn a_change_no_task_made_is_kept_with_its_source_and_no_task() {
+    use super::{EvidenceOutcome, WorldVersion, change_evidence};
+    let version = |session: Option<&str>, commit: &str| WorldVersion {
+        format: 1,
+        world_version: 4,
+        at: chrono::Utc::now(),
+        commit: commit.into(),
+        session: session.map(Into::into),
+        files: vec!["src/a.rs".into()],
+        entities: vec!["rust:src/a.rs::f#function".into()],
+    };
+    let chat = change_evidence(&version(Some("chat-1"), "c4"));
+    assert_eq!(chat.id, "v4-change");
+    assert_eq!(chat.source.as_deref(), Some("chat:chat-1"));
+    assert_eq!(chat.outcome, EvidenceOutcome::Passed);
+    assert_eq!(chat.about, ["rust:src/a.rs::f#function"]);
+    let outside = change_evidence(&version(None, "outside"));
+    assert_eq!(outside.source.as_deref(), Some("outside"));
+    assert_eq!(outside.outcome, EvidenceOutcome::Skipped);
+
+    let json = serde_json::to_value(&chat).unwrap();
+    assert!(json.get("task").is_none(), "{json}");
+    assert_eq!(json["source"], "chat:chat-1");
+    let back: super::Evidence = serde_json::from_value(json).unwrap();
+    assert_eq!(back, chat);
+    // A task's item reads as before, with no source.
+    let mut task_item = chat.clone();
+    task_item.task = Some(koteli_shared::id::TaskId::new());
+    task_item.source = None;
+    let json = serde_json::to_value(&task_item).unwrap();
+    assert!(json.get("source").is_none(), "{json}");
+    assert!(json["task"].is_string(), "{json}");
+}

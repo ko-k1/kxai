@@ -75,7 +75,11 @@ pub fn world_facts(
                     kind(item.kind),
                     outcome(item.outcome),
                     one_line(&item.statement),
-                    item.task,
+                    // WHY the source for a change no task made (I-081 S2).
+                    item.task
+                        .map(|task| task.to_string())
+                        .or_else(|| item.source.clone())
+                        .unwrap_or_default(),
                     item.world_version
                 );
                 if item.provenance != "system" {
@@ -191,7 +195,8 @@ mod tests {
             outcome,
             statement: "TypeCheck\n passed".into(),
             provenance: provenance.into(),
-            task: TaskId::new(),
+            task: Some(TaskId::new()),
+            source: None,
             attempt: 1,
             world_version: version,
             about: vec![about.into()],

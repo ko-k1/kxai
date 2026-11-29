@@ -136,11 +136,30 @@ impl WorldService {
             entities = version.entities.len(),
             "the world advanced"
         );
+        let kept = version.clone();
         self.store.record(version, &table).await?;
         self.current
             .store(next, std::sync::atomic::Ordering::SeqCst);
         self.record_renames(next, &before, &table, &blocks).await;
+        self.record_change(&kept).await;
         Ok(next)
+    }
+
+    /// Record the commit item of version `version` when no task made it: a
+    /// chat turn's or an observed outside edit's (I-081 decision 1). A
+    /// task's own commit item is derived from its record when it ends.
+    ///
+    /// WHY logged, not failed: the version is recorded; a missing item only
+    /// leaves the change reading `UNKNOWN`.
+    async fn record_change(&self, version: &WorldVersion) {
+        if version.session.is_none() && version.commit != OUTSIDE_COMMIT {
+            return;
+        }
+        let item = koteli_core::world::change_evidence(version);
+        info!(world_version = version.world_version, source = ?item.source, "a change no task made is kept as evidence");
+        if let Err(error) = self.evidence.record_evidence(vec![item], Vec::new()).await {
+            warn!(world_version = version.world_version, %error, "a change's evidence was not recorded");
+        }
     }
 
     /// Record each rename or move version `version` made, from `before` to
@@ -236,10 +255,12 @@ impl WorldService {
             entities: changed,
         };
         info!(world_version = next, files = ?version.files, entities = version.entities.len(), "the world observed an edit made outside koteli");
+        let kept = version.clone();
         self.store.record(version, &table).await?;
         self.current
             .store(next, std::sync::atomic::Ordering::SeqCst);
         self.record_renames(next, &before, &table, &blocks).await;
+        self.record_change(&kept).await;
         Ok(Some(next))
     }
 
@@ -628,7 +649,7 @@ impl WorldService {
             .evidence()
             .await?
             .into_iter()
-            .filter(|item| item.task == task && item.kind == EvidenceKind::Commit)
+            .filter(|item| item.task == Some(task) && item.kind == EvidenceKind::Commit)
             .flat_map(|item| item.about)
             .filter(|id| id.starts_with("rust:"))
             .collect())
@@ -726,7 +747,10 @@ fn evidence_summary(item: Evidence) -> WorldEvidenceSummary {
         .into(),
         statement: item.statement,
         provenance: item.provenance,
-        task_id: item.task.to_string(),
+        // WHY empty, not absent: the field is required on the wire; a
+        // change no task made names its `source` instead (I-081 S2).
+        task_id: item.task.map(|task| task.to_string()).unwrap_or_default(),
+        source: item.source,
         attempt: item.attempt,
         world_version: item.world_version,
         about: item.about,

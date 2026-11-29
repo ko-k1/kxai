@@ -28,6 +28,11 @@ None.
 
 ### I-081 Evidence from every change, not only tasks
 
+#### T-334: I-081 S2 — chat turns' and outside edits' commits as evidence
+- **Status**: ✅ done | **Priority**: medium | **Area**: core (world evidence, causal_query), application (world, world_facts), protocol (world), infrastructure (world store tests), cli (world entity)
+- **Desc**: design decisions 1, 3, and 4: `Evidence` with an optional `task` and `source`; `change_evidence` for a chat turn's or outside edit's version, recorded by `advance` and `observe`; the Semantic World section, `world entity`, and `world why` (`recorded_as`) read it.
+- **Acceptance passed** (2026-11-29): live with a scratch daemon and the stub: after a chat turn wrote `src/util.rs`, `world entity` listed `[commit passed · v1 · chat:…] committed src/util.rs (chat …)`, the next worker on it read the item in its Semantic World section instead of `UNKNOWN`, and `world why` showed it under `made_by a turn of chat …` (also closing I-079's unverified chat maker). Unit tests seen failing under sabotage: recording a change's item.
+
 #### T-333: I-081 S1 — design evidence from every change
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs (evidence graph)
 - **Desc**: the [design](../docs/semantic/evidence-graph.md#evidence-from-every-change-design-i-081): commit items from chat turns and outside edits, a chat turn's run of the project's own validation commands as a check, `Evidence` with an optional `source`, and how the Semantic World section, `world why`, and `world entity` read them; fix the evidence page's outdated Status.
