@@ -2,6 +2,7 @@ pub mod agent;
 pub mod assumption;
 pub mod audit;
 pub mod authority;
+pub mod causal_query;
 pub mod chat;
 pub mod claims;
 pub mod completion_gate;

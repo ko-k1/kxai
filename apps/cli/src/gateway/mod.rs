@@ -221,6 +221,12 @@ pub trait WorldGateway: Send {
     /// The entities of `target`'s file: an entity id or a path.
     async fn world_entity(&mut self, target: &str)
     -> CliResult<koteli_protocol::WorldEntityResult>;
+    /// The causes behind `target`, `depth` steps back (I-079).
+    async fn world_why(
+        &mut self,
+        target: &str,
+        depth: Option<usize>,
+    ) -> CliResult<koteli_protocol::WorldWhyResult>;
 }
 
 /// Reads the project memory (I-054).

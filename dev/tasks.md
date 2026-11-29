@@ -28,6 +28,11 @@ None.
 
 ### I-079 Causal queries, with interruption as a cause
 
+#### T-328: I-079 S2 — `world why`
+- **Status**: ✅ done | **Priority**: medium | **Area**: core (causal_query, world), application (world, daemon tasks and application), protocol (world, method), kotelid (dispatch), client, cli (world why)
+- **Desc**: design decisions 1 and 2: `koteli_core::causal_query::why` over world versions, edges, evidence, and task facts, typed and bounded; `WorldService::why` resolving the target; the `world.why` RPC; `koteli-cli world why [--depth]` as a tree; `WorldError::Unknown` for a target the world never tracked. Measured: 13 ms at 10,000 edges, 144 ms at 100,000 (debug).
+- **Acceptance passed** (2026-11-29): live with a scratch daemon and the stub: `world why src/util.rs::helper` after four tasks printed v4 and v2 caused by their tasks with their evidence, v2 invalidating the third task's assumption `"helper returns 1"`, and v1; `world why <that task>` printed `retried_in attempt 2` triggered by the failed `assumptions` check; the same after a daemon restart; an unknown target refused with its reason. Unit tests seen failing under sabotage: newest-first order, the invalidated assumptions walk.
+
 #### T-327: I-079 S1 — design causal queries and interruption
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs (causal graph)
 - **Desc**: the [design](../docs/semantic/causal-graph.md#causal-queries-and-interruption-design-i-079): the bounded backward query (`world.why`, `koteli-cli world why`), its answer and bounds, the `steer:` node and `interrupted_by` edge kept with each attempt, and the chat agent's read-only `world_why` tool.

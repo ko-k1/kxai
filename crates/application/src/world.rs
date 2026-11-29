@@ -364,6 +364,130 @@ impl WorldService {
         })
     }
 
+    /// The causes the world keeps behind `target` (an entity id,
+    /// `<path>::<name>`, a path, or a task id), `depth` steps back, with
+    /// `tasks` naming each task (I-079).
+    ///
+    /// # Errors
+    ///
+    /// `target` names nothing the world tracks or ever tracked, or a store
+    /// cannot be read.
+    pub async fn why(
+        &self,
+        target: &str,
+        depth: Option<usize>,
+        tasks: &HashMap<TaskId, koteli_core::causal_query::TaskFacts>,
+    ) -> Result<koteli_protocol::WorldWhyResult, WorldError> {
+        use koteli_core::causal_query::{DEFAULT_DEPTH, WhyInputs, WhyTarget, why};
+        let mut versions = self.store.latest(usize::MAX).await?;
+        versions.reverse();
+        let target = target.trim().replace('\\', "/");
+        let resolved = match target.parse::<TaskId>() {
+            Ok(task) => WhyTarget::Task(task),
+            Err(_) => self.why_target(&target, &versions).await?,
+        };
+        let edges = self.evidence.edges().await?;
+        let evidence = self.evidence.evidence().await?;
+        let graph = why(
+            &resolved,
+            depth.unwrap_or(DEFAULT_DEPTH),
+            &WhyInputs {
+                versions: &versions,
+                edges: &edges,
+                evidence: &evidence,
+                tasks,
+            },
+        );
+        Ok(koteli_protocol::WorldWhyResult {
+            target: match &resolved {
+                WhyTarget::Entities { label, .. } => label.clone(),
+                WhyTarget::Task(task) => task.to_string(),
+            },
+            nodes: graph
+                .nodes
+                .into_iter()
+                .map(|node| koteli_protocol::WorldWhyNode {
+                    id: node.id,
+                    kind: node.kind.into(),
+                    label: node.label,
+                    depth: node.depth,
+                    via: node.via.map(Into::into),
+                })
+                .collect(),
+            edges: graph
+                .edges
+                .into_iter()
+                .map(|(from, kind, to)| WorldCausalSummary {
+                    from,
+                    kind: kind.into(),
+                    to,
+                })
+                .collect(),
+            cut: graph.cut,
+        })
+    }
+
+    /// The entities `target` names: one definition or file entity, or
+    /// every entity a path holds now or held in `versions`.
+    async fn why_target(
+        &self,
+        target: &str,
+        versions: &[WorldVersion],
+    ) -> Result<koteli_core::causal_query::WhyTarget, WorldError> {
+        use koteli_core::causal_query::WhyTarget;
+        let table = self.store.entities().await?;
+        let names_one =
+            target.contains("::") || target.starts_with("rust:") || target.starts_with("file:");
+        if names_one {
+            let id = koteli_core::assumption::resolve(&table, target).or_else(|refused| {
+                // WHY history too: a definition that vanished still has its
+                // causes.
+                let id = if target.starts_with("rust:") || target.starts_with("file:") {
+                    target.to_owned()
+                } else {
+                    return Err(refused);
+                };
+                versions
+                    .iter()
+                    .any(|version| version.entities.contains(&id))
+                    .then_some(id)
+                    .ok_or(refused)
+            });
+            let id = id.map_err(WorldError::Unknown)?;
+            return Ok(WhyTarget::Entities {
+                label: koteli_core::assumption::display_entity(&id).to_owned(),
+                ids: vec![id],
+            });
+        }
+        let path = target
+            .trim_start_matches("./")
+            .trim_end_matches('/')
+            .to_owned();
+        let in_path =
+            |id: &str| id == format!("file:{path}") || id.starts_with(&format!("rust:{path}::"));
+        let mut ids: Vec<String> = table
+            .entities
+            .keys()
+            .filter(|id| in_path(id))
+            .cloned()
+            .collect();
+        for version in versions {
+            for id in &version.entities {
+                if in_path(id) && !ids.contains(id) {
+                    ids.push(id.clone());
+                }
+            }
+        }
+        if ids.is_empty() {
+            return Err(WorldError::Unknown(format!(
+                "{target} names nothing the Semantic World tracks or tracked (a definition as \
+                 <path>::<name>, a file, or a task id)"
+            )));
+        }
+        ids.sort();
+        Ok(WhyTarget::Entities { label: path, ids })
+    }
+
     /// Record what a finished task's `record` gives the world: its evidence
     /// and the edges between it, its attempts, and its world version.
     pub(crate) async fn record_outcome(&self, record: &TaskRecord) -> Result<(), WorldError> {

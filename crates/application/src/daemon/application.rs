@@ -342,6 +342,25 @@ impl DaemonApplication {
             .map_err(|error| DaemonApplicationError::NotFound(error.to_string()))
     }
 
+    /// The causes the world keeps behind `target` (I-079); `NotFound` when
+    /// it names nothing the world tracked or no world is kept.
+    pub async fn world_why(
+        &self,
+        target: &str,
+        depth: Option<usize>,
+    ) -> Result<koteli_protocol::WorldWhyResult, DaemonApplicationError> {
+        let Some(world) = &self.world else {
+            return Err(DaemonApplicationError::NotFound(
+                "this daemon keeps no world (no state directory)".into(),
+            ));
+        };
+        let facts = self.tasks.facts().await?;
+        world
+            .why(target, depth, &facts)
+            .await
+            .map_err(|error| DaemonApplicationError::NotFound(error.to_string()))
+    }
+
     /// The project memory, newest first, narrowed to items resting on
     /// `file` when given; empty when the daemon keeps no state.
     pub async fn list_memory(

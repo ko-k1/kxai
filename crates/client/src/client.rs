@@ -371,6 +371,23 @@ impl DaemonClient {
         .await
     }
 
+    /// The causes the world keeps behind `target`, an entity, file, or
+    /// task, `depth` steps back (I-079).
+    pub async fn world_why(
+        &mut self,
+        target: &str,
+        depth: Option<usize>,
+    ) -> Result<koteli_protocol::WorldWhyResult, ClientError> {
+        self.call(
+            RpcMethod::WorldWhy,
+            koteli_protocol::WorldWhyParams {
+                target: target.to_owned(),
+                depth,
+            },
+        )
+        .await
+    }
+
     pub async fn workspace_open(
         &mut self,
         task_id: &TaskId,

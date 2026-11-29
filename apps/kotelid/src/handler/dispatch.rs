@@ -97,6 +97,7 @@ pub(super) async fn dispatch(
             Err(error) => service_error_response(request.id, error),
         },
         Ok(RpcMethod::WorldEntity) => world_entity(request, state).await,
+        Ok(RpcMethod::WorldWhy) => world_why(request, state).await,
         Ok(RpcMethod::ListAgents) => list_agents(request, state).await,
         Ok(RpcMethod::KillAgent) => kill_agent(request, state).await,
         Ok(RpcMethod::AgentSteer) => steer_agent(request, state).await,
@@ -232,6 +233,17 @@ async fn world_entity(request: &RequestEnvelope, state: &DaemonApplication) -> R
         Err(reply) => return *reply,
     };
     match state.world_entity(&params.target).await {
+        Ok(result) => serialized_response(request.id, result),
+        Err(error) => service_error_response(request.id, error),
+    }
+}
+
+async fn world_why(request: &RequestEnvelope, state: &DaemonApplication) -> ResponseEnvelope {
+    let params: koteli_protocol::WorldWhyParams = match parse_params_or_reply(request) {
+        Ok(params) => params,
+        Err(reply) => return *reply,
+    };
+    match state.world_why(&params.target, params.depth).await {
         Ok(result) => serialized_response(request.id, result),
         Err(error) => service_error_response(request.id, error),
     }

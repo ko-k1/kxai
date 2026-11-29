@@ -488,6 +488,17 @@ impl super::WorldGateway for DaemonGateway {
             .await
             .map_err(map_request_error)
     }
+
+    async fn world_why(
+        &mut self,
+        target: &str,
+        depth: Option<usize>,
+    ) -> CliResult<koteli_protocol::WorldWhyResult> {
+        self.client
+            .world_why(target, depth)
+            .await
+            .map_err(map_request_error)
+    }
 }
 
 #[async_trait]

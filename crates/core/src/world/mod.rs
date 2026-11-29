@@ -153,6 +153,9 @@ pub enum WorldError {
     Read(String),
     #[error("the world could not be written: {0}")]
     Write(String),
+    /// What was asked names nothing the world knows (I-079).
+    #[error("{0}")]
+    Unknown(String),
 }
 
 /// The most items `evidence.jsonl` keeps.
