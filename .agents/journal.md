@@ -671,3 +671,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-29 | task | I-078 S2: handoff record (intent, gateway unknowns, inherited assumptions) built and seen live with the stub | used: live-check-delegation, plan-change, select-work, verify-change | helped: - | misled: - | changed: -
 - 2026-11-29 | task | I-078 S3: staged steps assumptions rolled up to the committing ancestor, refused on a sibling rewrite; seen live with the stub | used: live-check-delegation, plan-change, select-work, verify-change | helped: - | misled: - | changed: -
 - 2026-11-29 | task | closed I-078 on its exit criteria with the user | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-29 | task | proposed and approved I-079: causal queries with interruption as a cause | used: select-work | helped: - | misled: - | changed: -
