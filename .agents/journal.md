@@ -680,3 +680,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-29 | task | I-080 S1: renamed and moved definitions design accepted | used: plan-change, select-work, update-docs | helped: - | misled: - | changed: -
 - 2026-11-29 | task | I-080 S2: renames detected as renamed_to, followed by world entity and world why; seen live with the stub | used: live-check-delegation, plan-change, select-work, verify-change | helped: - | misled: - | changed: -
 - 2026-11-29 | task | I-080 S3: assumptions and memory follow a rename; seen live with the stub | used: live-check-delegation, plan-change, select-work, verify-change | helped: - | misled: - | changed: -
+- 2026-11-29 | task | closed I-080 on its exit criteria with the user | used: select-work | helped: - | misled: - | changed: -
