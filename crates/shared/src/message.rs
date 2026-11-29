@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::capability::Capability;
 use crate::error::SystemError;
-use crate::event::{ChatStaleRead, Event, StaleRead};
+use crate::event::{ChatStaleRead, Event, InvalidatedAssumption, StaleRead};
 use crate::id::{AgentId, ResourceId};
 use crate::task::Task;
 
@@ -34,6 +34,9 @@ pub enum Message {
     StaleReads(StaleRead),
     /// Files the worker read changed under it in a chat turn's commit.
     ChatStaleReads(ChatStaleRead),
+    /// Assumptions the worker stated went out of date (I-077 S3); read
+    /// what they name again, then restate or withdraw each.
+    AssumptionsInvalidated(Vec<InvalidatedAssumption>),
     Shutdown,
 }
 

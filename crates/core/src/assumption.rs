@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use async_trait::async_trait;
 use koteli_shared::id::TaskId;
 
-use crate::world::{EntityTable, WorldError};
+use crate::world::{CausalEdge, EntityTable, WorldError};
 
 /// The tool that states an assumption.
 pub const ASSUME_TOOL: &str = "assume";
@@ -40,8 +40,13 @@ pub enum AssumptionState {
     /// Stated and not taken back; nothing has changed its entity since.
     Open,
     /// A change to its entity made it out of date: the world version that
-    /// change made.
-    Invalidated { invalidated_at: u64 },
+    /// change made, and who made it (`task <id>`, `chat <session>`, `outside
+    /// koteli`) when known (I-077 S3).
+    Invalidated {
+        invalidated_at: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+    },
     /// The worker took it back.
     Withdrawn,
 }
@@ -80,6 +85,77 @@ pub struct Assumption {
 pub trait EntityLookup: Send + Sync {
     /// The current world version and every tracked entity.
     async fn entities_now(&self) -> Result<(u64, EntityTable), WorldError>;
+}
+
+/// The world as an assumption's invalidation needs it: who made a version,
+/// and where its `invalidated_by` edges go (I-077 S3).
+#[async_trait]
+pub trait AssumptionWorld: EntityLookup {
+    /// Who made world version `version` (`task <id>`, `chat <session>`,
+    /// `outside koteli`), when the world knows.
+    async fn made_by(&self, version: u64) -> Option<String>;
+    /// Keep `edges` in the causal graph.
+    async fn record_invalidations(&self, edges: Vec<CausalEdge>) -> Result<(), WorldError>;
+}
+
+/// The world version whose change makes `assumption` out of date in
+/// `table`, now at `now`: the entity's own version when its block moved
+/// past the one assumed, `now` when the entity vanished; `None` while it
+/// holds.
+pub fn changed_at(assumption: &Assumption, table: &EntityTable, now: u64) -> Option<u64> {
+    match table.entities.get(&assumption.entity) {
+        Some(record) if record.version > assumption.entity_version => Some(record.version),
+        Some(_) => None,
+        None => Some(now),
+    }
+}
+
+/// Why each of `assumptions` keeps an attempt from committing, checked
+/// against `table` at `now`: invalidated and neither restated nor
+/// withdrawn, or open while its entity moved on (a notice missed) — the
+/// `assumptions` check (design decision 6).
+///
+/// WHY versions, not states alone: the attempt's worker may have ended
+/// before a commit changed the entity, so no notice marked it.
+pub fn unresolved(assumptions: &[Assumption], table: &EntityTable, now: u64) -> Vec<String> {
+    assumptions
+        .iter()
+        .filter_map(|assumption| {
+            let at = match &assumption.state {
+                AssumptionState::Withdrawn => return None,
+                AssumptionState::Invalidated { invalidated_at, .. } => *invalidated_at,
+                AssumptionState::Open => changed_at(assumption, table, now)?,
+            };
+            Some(format!(
+                "{} \"{}\" (changed at world v{at})",
+                display_entity(&assumption.entity),
+                assumption.statement
+            ))
+        })
+        .collect()
+}
+
+/// `entity` without its `rust:` or `file:` prefix, as a worker names it.
+pub fn display_entity(entity: &str) -> &str {
+    entity
+        .strip_prefix("rust:")
+        .or_else(|| entity.strip_prefix("file:"))
+        .unwrap_or(entity)
+}
+
+/// The causal edge recording that `assumption` was invalidated at
+/// `version`: `assumption:<id>` `invalidated_by` `world:<version>`.
+pub fn invalidation_edge(
+    assumption: &Assumption,
+    version: u64,
+    at: chrono::DateTime<chrono::Utc>,
+) -> CausalEdge {
+    CausalEdge::new(
+        format!("assumption:{}", assumption.id),
+        crate::world::CausalKind::InvalidatedBy,
+        format!("world:{version}"),
+        at,
+    )
 }
 
 /// The id of the entity `about` names in `table`: a full id (`rust:…` or
@@ -271,6 +347,50 @@ impl AssumptionTally {
         Ok(existing.clone())
     }
 
+    /// Mark each open assumption whose entity changed in `table`, now at
+    /// `now`, invalidated ([`changed_at`]); the ones newly marked. Who made
+    /// the change is named afterwards ([`Self::attribute`]).
+    ///
+    /// WHY only open ones: an invalidated one already waits for the worker,
+    /// and its first cause is the one it was told.
+    pub fn invalidate_changed(&self, table: &EntityTable, now: u64) -> Vec<Assumption> {
+        let mut state = self.lock();
+        let mut marked = Vec::new();
+        for assumption in state
+            .assumptions
+            .iter_mut()
+            .filter(|assumption| assumption.state == AssumptionState::Open)
+        {
+            if let Some(at) = changed_at(assumption, table, now) {
+                assumption.state = AssumptionState::Invalidated {
+                    invalidated_at: at,
+                    by: None,
+                };
+                marked.push(assumption.clone());
+            }
+        }
+        marked
+    }
+
+    /// Name who made the change that invalidated `id` at `version`.
+    pub fn attribute(&self, id: &str, version: u64, by: String) {
+        let mut state = self.lock();
+        if let Some(assumption) = state.assumptions.iter_mut().find(|a| a.id == id)
+            && let AssumptionState::Invalidated {
+                invalidated_at,
+                by: who @ None,
+            } = &mut assumption.state
+            && *invalidated_at == version
+        {
+            *who = Some(by);
+        }
+    }
+
+    /// Whether the attempt holds no assumption.
+    pub fn is_empty(&self) -> bool {
+        self.lock().assumptions.is_empty()
+    }
+
     /// The assumptions so far, in the order first stated.
     pub fn snapshot(&self) -> Vec<Assumption> {
         self.lock().assumptions.clone()
@@ -438,6 +558,84 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_or_vanished_entity_invalidates_only_open_assumptions_once() {
+        let task = TaskId::new();
+        let tally = AssumptionTally::new(task, 0);
+        // `table` holds every entity at version 3.
+        let mut table = table(&["file:src/lib.rs", "rust:src/lib.rs::parse#function"]);
+        tally
+            .state("rust:src/lib.rs::parse#function".into(), "holds", 3, 3)
+            .unwrap();
+        tally
+            .state("file:src/lib.rs".into(), "holds", 3, 3)
+            .unwrap();
+        tally
+            .state("file:src/gone.rs".into(), "holds", 3, 1)
+            .unwrap();
+        tally.withdraw("file:src/gone.rs").unwrap();
+        assert!(
+            tally.invalidate_changed(&table, 3).is_empty(),
+            "nothing moved"
+        );
+
+        table
+            .entities
+            .get_mut("rust:src/lib.rs::parse#function")
+            .unwrap()
+            .version = 5;
+        table.entities.remove("file:src/lib.rs");
+        let marked = tally.invalidate_changed(&table, 6);
+        let at: Vec<(&str, &AssumptionState)> = marked
+            .iter()
+            .map(|assumption| (assumption.entity.as_str(), &assumption.state))
+            .collect();
+        let invalidated = |at| AssumptionState::Invalidated {
+            invalidated_at: at,
+            by: None,
+        };
+        assert_eq!(
+            at,
+            [
+                ("rust:src/lib.rs::parse#function", &invalidated(5)),
+                // Vanished: the version now.
+                ("file:src/lib.rs", &invalidated(6)),
+            ]
+        );
+        assert!(
+            tally.invalidate_changed(&table, 7).is_empty(),
+            "an invalidated one is told once"
+        );
+        tally.attribute(&format!("{task}-a1"), 5, "task t2".into());
+        tally.attribute(&format!("{task}-a2"), 5, "wrong version".into());
+        let states: Vec<AssumptionState> = tally.snapshot().into_iter().map(|a| a.state).collect();
+        assert_eq!(
+            states[..2],
+            [
+                AssumptionState::Invalidated {
+                    invalidated_at: 5,
+                    by: Some("task t2".into())
+                },
+                invalidated(6),
+            ]
+        );
+
+        let unresolved = unresolved(&tally.snapshot(), &table, 7);
+        assert_eq!(
+            unresolved,
+            [
+                "src/lib.rs::parse#function \"holds\" (changed at world v5)",
+                "src/lib.rs \"holds\" (changed at world v6)",
+            ]
+        );
+        // Restated at the current version, it no longer refuses the commit.
+        tally
+            .state("rust:src/lib.rs::parse#function".into(), "holds", 7, 5)
+            .unwrap();
+        tally.withdraw("file:src/lib.rs").unwrap();
+        assert!(super::unresolved(&tally.snapshot(), &table, 7).is_empty());
+    }
+
+    #[test]
     fn a_recorded_assumption_reads_back_with_its_state() {
         let assumption = Assumption {
             id: "t-a1".into(),
@@ -445,14 +643,17 @@ mod tests {
             statement: "holds".into(),
             world_version: 4,
             entity_version: 2,
-            state: AssumptionState::Invalidated { invalidated_at: 6 },
+            state: AssumptionState::Invalidated {
+                invalidated_at: 6,
+                by: Some("task t2".into()),
+            },
         };
         let json = serde_json::to_value(&assumption).unwrap();
         assert_eq!(
             json,
             serde_json::json!({"id": "t-a1", "entity": "file:a", "statement": "holds",
                 "world_version": 4, "entity_version": 2, "state": "invalidated",
-                "invalidated_at": 6})
+                "invalidated_at": 6, "by": "task t2"})
         );
         assert_eq!(
             serde_json::from_value::<Assumption>(json).unwrap(),

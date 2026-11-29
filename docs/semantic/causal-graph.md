@@ -9,7 +9,7 @@ reading_order: 13
 
 # Causal Graph
 
-Status: **Partial — design, proposed; four typed edge kinds the runtime writes are built ([what exists today](#what-exists-today), I-055 S3); the other kinds, interruption, and causal queries are Future** as of 2026-11-26.
+Status: **Partial — design, proposed; five typed edge kinds the runtime writes are built ([what exists today](#what-exists-today), I-055 S3, I-077 S3); the other kinds, interruption, and causal queries are Future** as of 2026-11-26.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -88,7 +88,10 @@ cursor order, and an event record can name a parent event. Since I-055 S3
 the runtime also writes typed edges, `caused_by`, `verified_by`,
 `triggered_by`, and `supersedes`, between world versions, tasks, attempts,
 evidence, and memory items
-([Semantic World](semantic-world.md#what-exists-today)).
+([Semantic World](semantic-world.md#what-exists-today)). Since I-077 S3 an
+assumption a change made out of date gets `assumption:<task>-a<n>`
+`invalidated_by` `world:<v>` when it is invalidated
+([cognitive state](cognitive-state.md#what-exists-today)).
 
 ## Related documents
 

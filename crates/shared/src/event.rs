@@ -113,6 +113,24 @@ pub enum Event {
         affected: Vec<ReadDependency>,
     },
 
+    /// A change to the world made an assumption the agent of `task_id`
+    /// stated out of date (I-077 S3): it is told to read the definition
+    /// again and restate or withdraw it, or its commit fails `assumptions`.
+    TaskAssumptionInvalidated {
+        task_id: TaskId,
+        agent_id: AgentId,
+        /// `<task>-a<n>`.
+        assumption: String,
+        /// The entity it is about (`rust:…#kind` or `file:…`).
+        entity: String,
+        /// The world version whose change invalidated it.
+        world_version: u64,
+        /// Who made that change (`task <id>`, `chat <session>`, `outside
+        /// koteli`), when known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+    },
+
     /// A chat session's agent turn started: the session's root card
     /// (ADR-0012) is busy. Carries ids only, never chat content.
     ChatTurnStarted {
@@ -216,6 +234,7 @@ impl Event {
             | Event::AgentLifecycleChanged { task_id, .. }
             | Event::TaskStale { task_id, .. }
             | Event::TaskStaleByChat { task_id, .. }
+            | Event::TaskAssumptionInvalidated { task_id, .. }
             | Event::AIThinkStarted { task_id, .. }
             | Event::AIThinkCompleted { task_id, .. }
             | Event::AIThinkToken { task_id, .. }
@@ -244,7 +263,8 @@ impl Event {
             | Event::AIThinkToken { agent_id, .. }
             | Event::LLMCallCompleted { agent_id, .. }
             | Event::TaskStale { agent_id, .. }
-            | Event::TaskStaleByChat { agent_id, .. } => Some(*agent_id),
+            | Event::TaskStaleByChat { agent_id, .. }
+            | Event::TaskAssumptionInvalidated { agent_id, .. } => Some(*agent_id),
             Event::SecurityDecision(decision) => decision.agent,
             _ => None,
         }
@@ -392,6 +412,18 @@ impl Event {
                     line.push_str(&format!("; may affect {}", ReadDependency::list(affected)));
                 }
                 line
+            }
+            Event::TaskAssumptionInvalidated {
+                task_id,
+                entity,
+                world_version,
+                by,
+                ..
+            } => {
+                let by = by.as_deref().unwrap_or("a change");
+                format!(
+                    "⚠ Task {task_id} assumed {entity}, which {by} changed at world v{world_version}"
+                )
             }
             Event::CommitRejected { id, error } => {
                 format!("✘ Commit rejected: {id} — {error}")
@@ -776,6 +808,24 @@ pub struct StaleRead {
     /// they rely on may have changed. Sorted; absent from older records.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub affected: Vec<ReadDependency>,
+}
+
+/// An assumption a worker stated that a change to the world made out of
+/// date (I-077 S3), as the worker is told.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InvalidatedAssumption {
+    /// `<task>-a<n>`.
+    pub id: String,
+    /// The entity it is about (`rust:…#kind` or `file:…`).
+    pub entity: String,
+    /// What the worker assumed.
+    pub statement: String,
+    /// The world version whose change invalidated it.
+    pub world_version: u64,
+    /// Who made that change (`task <id>`, `chat <session>`, `outside
+    /// koteli`), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
 }
 
 /// Files an attempt read that a chat turn's commit then changed, or that

@@ -28,6 +28,11 @@ None.
 
 ### I-077 A task's assumptions, kept and revalidated
 
+#### T-323: I-077 S3 — assumptions invalidated by the world, and the commit precondition
+- **Status**: ✅ done | **Priority**: medium | **Area**: core (assumption, runtime, workflow), infrastructure (workflow), application (world, bootstrap, tasks), agents (steering), shared (event, message), protocol (task), cli (events)
+- **Desc**: design decisions 4 to 6: a commit (task, chat turn) or an observed outside edit that changes an entity an open assumption names marks it invalidated, tells the worker before its next turn, publishes `TaskAssumptionInvalidated`, and writes `assumption:<id>` `invalidated_by` `world:<v>`; the soft `assumptions` check refuses the attempt's commit until it is restated or withdrawn, and the retry continues from the checkpoint.
+- **Acceptance passed** (2026-11-29): live with a scratch daemon and the stub: a task on `src/lib.rs` assumed `src/util.rs::helper` and held while a second task changed `helper`'s body; the first was told (`TaskAssumptionInvalidated`, the worker's next turn carried the notice), its attempt 1 shows `(invalidated by world v2, task …)` and failed `assumptions`, its continued attempt 2 restated it at world v2 `(open)` and committed, and `koteli-cli world entity src/util.rs` lists `assumption:…-a1 invalidated_by world:2`. Unit tests seen failing under sabotage: the commit-time revalidation, the continuing retry rule, the dispatch revalidation, the under-lock check, the version comparison.
+
 #### T-322: I-077 S2 — assumptions stated, kept, and listed
 - **Status**: ✅ done | **Priority**: medium | **Area**: core (assumption, runtime), agents (assume), application (factory, world), protocol (task)
 - **Desc**: `koteli_core::assumption` (resolve, tally, bounds); the mailbox's tally recorded as the attempt's `assumptions`, live in status and the stop's record, kept by a continued or interrupted-then-resumed attempt; `assume` / `withdraw` offered with a world, resolved by `WorldService`; `TaskAssumption` on the wire and in `task status`.

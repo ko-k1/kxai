@@ -54,7 +54,9 @@ The current `Event` enum declares these groups:
   and `TaskBlocked`; `TaskStale` when another task's commit changed files a
   running task's worker read, or files that files it read depend on
   (`affected`), and `TaskStaleByChat` when a chat turn's commit did
-  ([consistency model](consistency-model.md));
+  ([consistency model](consistency-model.md)); `TaskAssumptionInvalidated`
+  when a change to the world made an assumption a running task's worker
+  stated out of date ([cognitive state](../semantic/cognitive-state.md#what-exists-today));
 - agent lifecycle: `AgentSpawned`, `AgentReady`, `AgentCompleted`, and
   `AgentFailed`; `AgentLifecycleChanged` for each move of the durable
   lifecycle ([execution runtime](execution-runtime.md#lifecycle));

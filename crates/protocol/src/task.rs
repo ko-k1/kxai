@@ -168,6 +168,7 @@ mod tests {
                     world_version: 12,
                     state: "open".into(),
                     invalidated_at: None,
+                    invalidated_by: None,
                 },
                 TaskAssumption {
                     id: "t-a2".into(),
@@ -176,6 +177,7 @@ mod tests {
                     world_version: 12,
                     state: "invalidated".into(),
                     invalidated_at: Some(14),
+                    invalidated_by: Some("task t2".into()),
                 },
             ],
             ..TaskAttempt::default()
@@ -188,7 +190,7 @@ mod tests {
             "{line}"
         );
         assert!(
-            line.contains("assumed src/flags.rs at world v12: \"nothing reads VERBOSE\" (invalidated by world v14)"),
+            line.contains("assumed src/flags.rs at world v12: \"nothing reads VERBOSE\" (invalidated by world v14, task t2)"),
             "{line}"
         );
         let value = serde_json::to_value(&attempt).unwrap();
@@ -198,6 +200,7 @@ mod tests {
                 "statement": "returns Result<Config>", "world_version": 12, "state": "open"})
         );
         assert_eq!(value["assumptions"][1]["invalidated_at"], 14);
+        assert_eq!(value["assumptions"][1]["invalidated_by"], "task t2");
         assert_eq!(
             serde_json::from_value::<TaskAttempt>(value).unwrap(),
             attempt
@@ -1207,6 +1210,10 @@ pub struct TaskAssumption {
     /// The world version whose change invalidated it, when one did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invalidated_at: Option<u64>,
+    /// Who made that change (`task <id>`, `chat <session>`, `outside
+    /// koteli`), when known (I-077 S3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invalidated_by: Option<String>,
 }
 
 impl TaskAssumption {
@@ -1220,9 +1227,10 @@ impl TaskAssumption {
             .unwrap_or(&self.entity);
         let statement =
             koteli_shared::context::truncate_chars(&self.statement, QUESTION_LINE_CHARS);
-        let state = match self.invalidated_at {
-            Some(version) => format!("{} by world v{version}", self.state),
-            None => self.state.clone(),
+        let state = match (self.invalidated_at, &self.invalidated_by) {
+            (Some(version), Some(by)) => format!("{} by world v{version}, {by}", self.state),
+            (Some(version), None) => format!("{} by world v{version}", self.state),
+            (None, _) => self.state.clone(),
         };
         format!(
             "assumed {entity} at world v{}: {statement:?} ({state})",

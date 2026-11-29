@@ -54,6 +54,9 @@ pub struct TransactionalWorkflowDriver {
     entity_conflicts: Option<Arc<dyn koteli_core::world::EntityConflicts>>,
     /// The world's version, named by a rebase (I-056 S3).
     world_clock: Option<Arc<dyn koteli_core::world::WorldClock>>,
+    /// The entities an attempt's assumptions are checked against before it
+    /// commits (I-077 S3); none commits without checking them.
+    entities: Option<Arc<dyn koteli_core::assumption::EntityLookup>>,
     /// The project's consistency level and each profile's own (I-056 S4).
     consistency: koteli_core::workflow::ConsistencyLevel,
     profile_consistency: std::collections::HashMap<String, koteli_core::workflow::ConsistencyLevel>,
@@ -73,6 +76,7 @@ impl TransactionalWorkflowDriver {
             staging: None,
             entity_conflicts: None,
             world_clock: None,
+            entities: None,
             consistency: Default::default(),
             profile_consistency: Default::default(),
         }
@@ -95,6 +99,7 @@ impl TransactionalWorkflowDriver {
             staging: None,
             entity_conflicts: None,
             world_clock: None,
+            entities: None,
             consistency: Default::default(),
             profile_consistency: Default::default(),
         }
@@ -187,6 +192,28 @@ impl TransactionalWorkflowDriver {
         self
     }
 
+    /// Refuse a change while an assumption of its attempt is out of date in
+    /// `entities` (the `assumptions` check, I-077 S3).
+    pub fn with_entity_lookup(
+        mut self,
+        entities: Arc<dyn koteli_core::assumption::EntityLookup>,
+    ) -> Self {
+        self.entities = Some(entities);
+        self
+    }
+
+    /// Why each of `assumptions` keeps the change from committing now
+    /// ([`koteli_core::assumption::unresolved`]).
+    ///
+    /// WHY a world that cannot be read passes: the check is soft, and a
+    /// change must not wait on the world's own store.
+    async fn unresolved_assumptions(
+        &self,
+        assumptions: &[koteli_core::assumption::Assumption],
+    ) -> Vec<String> {
+        unresolved_in(self.entities.as_deref(), assumptions).await
+    }
+
     /// Refuse a moved file's merge when `conflicts` finds a definition the
     /// change touched that also changed since its task read the file.
     pub fn with_entity_conflicts(
@@ -251,6 +278,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
             bases,
             coordinated,
             world_version,
+            assumptions,
         } = proposed;
         // WHY first, before any read or build: a worker that wrote nothing
         // described its change instead of making it (I-025), and a fresh
@@ -288,6 +316,23 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         let stale = Stale::find(base.as_ref(), &reads, workspace.changes())
             .await
             .map_err(SystemError::Repository)?;
+        // WHY before validation and the rebase: a change resting on a
+        // definition that changed is made again from it either way, so it
+        // need not hold the build slot (design decision 6).
+        let unresolved = self.unresolved_assumptions(&assumptions).await;
+        if !unresolved.is_empty() {
+            tracing::info!(task = %task.id, ?unresolved, "commit refused: an assumption is out of date");
+            let mut results = Vec::new();
+            if !stale.reads.is_empty() {
+                results.push(stale_reads_result(&stale.reads));
+            }
+            results.push(assumptions_result(&unresolved));
+            return Ok(WorkflowResult::ValidationFailed {
+                results,
+                is_fatal: false,
+                raised_risk,
+            });
+        }
         let mut rebased = None;
         let mut merged_changes = Vec::new();
         if !stale.is_empty() {
@@ -526,6 +571,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         let repo = self.repo_for_agent(agent_id);
         let base = self.repo.clone();
         let commit_lock = self.commit_lock.clone();
+        let entities = self.entities.clone();
         // WHY: a repository commit moves originals to backups before installing
         // the new bytes. Aborting the caller between those steps would leave
         // files missing and an interrupted transaction that blocks the next
@@ -544,6 +590,17 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
                 return Ok(Err(Stale {
                     reads,
                     writes: Vec::new(),
+                    assumptions: Vec::new(),
+                }));
+            }
+            // WHY again under the lock: a commit that landed while this
+            // change was validated may have changed what it assumed.
+            let assumed = unresolved_in(entities.as_deref(), &assumptions).await;
+            if !assumed.is_empty() {
+                return Ok(Err(Stale {
+                    reads: Vec::new(),
+                    writes: Vec::new(),
+                    assumptions: assumed,
                 }));
             }
             // WHY a conflict is a check here, not an error: an edit outside
@@ -560,6 +617,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
                     Ok(Err(Stale {
                         reads: Vec::new(),
                         writes: vec![path.to_string_lossy().replace('\\', "/")],
+                        assumptions: Vec::new(),
                     }))
                 }
                 Err(error) => Err(SystemError::Repository(error)),
@@ -615,7 +673,7 @@ fn defer_hard_failures(results: &mut [ValidationResult]) {
     }
 }
 
-pub use koteli_core::workflow::{READS_CHECK, REBASED_CHECK, WRITES_CHECK};
+pub use koteli_core::workflow::{ASSUMPTIONS_CHECK, READS_CHECK, REBASED_CHECK, WRITES_CHECK};
 
 /// At most this many stale paths are named in the check's message.
 const STALE_PATHS_SHOWN: usize = 10;
@@ -625,6 +683,8 @@ const STALE_PATHS_SHOWN: usize = 10;
 struct Stale {
     reads: Vec<String>,
     writes: Vec<String>,
+    /// Why each out-of-date assumption refuses the commit (I-077 S3).
+    assumptions: Vec<String>,
 }
 
 impl Stale {
@@ -636,6 +696,7 @@ impl Stale {
         Ok(Self {
             reads: stale_reads(repo, reads).await?,
             writes: stale_writes(repo, changes).await?,
+            assumptions: Vec::new(),
         })
     }
 
@@ -650,6 +711,9 @@ impl Stale {
         }
         if !self.writes.is_empty() {
             results.push(stale_writes_result(&self.writes));
+        }
+        if !self.assumptions.is_empty() {
+            results.push(assumptions_result(&self.assumptions));
         }
         results
     }
@@ -873,6 +937,40 @@ fn stale_reads_result(stale: &[String]) -> ValidationResult {
         message: Some(format!(
             "files this attempt read changed before its change could commit: {named}. \
              The change was made from their older versions; read them again."
+        )),
+        run: None,
+    }
+}
+
+/// Why each of `assumptions` keeps a change from committing, against
+/// `entities` now; nothing without a world or when it cannot be read.
+async fn unresolved_in(
+    entities: Option<&dyn koteli_core::assumption::EntityLookup>,
+    assumptions: &[koteli_core::assumption::Assumption],
+) -> Vec<String> {
+    let Some(entities) = entities.filter(|_| !assumptions.is_empty()) else {
+        return Vec::new();
+    };
+    match entities.entities_now().await {
+        Ok((now, table)) => koteli_core::assumption::unresolved(assumptions, &table, now),
+        Err(error) => {
+            tracing::warn!(%error, "assumptions not checked: the world could not be read");
+            Vec::new()
+        }
+    }
+}
+
+/// The failed check for `unresolved` assumptions: soft and not fatal, so
+/// the retry continues from its checkpoint and restates or withdraws them.
+fn assumptions_result(unresolved: &[String]) -> ValidationResult {
+    ValidationResult {
+        check_name: ASSUMPTIONS_CHECK.into(),
+        status: ValidationStatus::Failed,
+        is_hard: false,
+        message: Some(format!(
+            "what this attempt assumed changed before its change could commit: {}. Read each \
+             again, then `assume` it again if it still holds, or `withdraw` it.",
+            unresolved.join("; ")
         )),
         run: None,
     }
@@ -2220,6 +2318,7 @@ mod tests {
                 .collect(),
             bases: Default::default(),
             coordinated: false,
+            assumptions: Vec::new(),
         }
     }
 
@@ -2256,6 +2355,131 @@ mod tests {
             WorkflowResult::Committed { .. } | WorkflowResult::Staged { .. } => {
                 panic!("accepted: {result:?}")
             }
+        }
+    }
+
+    /// The world each call sees, in turn; the last repeats.
+    struct SuccessiveEntities(std::sync::Mutex<Vec<(u64, koteli_core::world::EntityTable)>>);
+
+    #[async_trait]
+    impl koteli_core::assumption::EntityLookup for SuccessiveEntities {
+        async fn entities_now(
+            &self,
+        ) -> Result<(u64, koteli_core::world::EntityTable), koteli_core::world::WorldError>
+        {
+            let mut seen = self.0.lock().unwrap();
+            Ok(if seen.len() > 1 {
+                seen.remove(0)
+            } else {
+                seen[0].clone()
+            })
+        }
+    }
+
+    /// A world at `now` whose `rust:src/api.rs::api#function` last changed
+    /// at `version`.
+    fn api_at(now: u64, version: u64) -> (u64, koteli_core::world::EntityTable) {
+        let mut table = koteli_core::world::EntityTable::default();
+        table.entities.insert(
+            "rust:src/api.rs::api#function".into(),
+            koteli_core::world::EntityRecord {
+                kind: koteli_core::world::EntityKind::RustSymbol,
+                path: "src/api.rs".into(),
+                span: None,
+                hash: format!("h{version}"),
+                version,
+            },
+        );
+        (now, table)
+    }
+
+    fn assuming_api(state: koteli_core::assumption::AssumptionState) -> super::Proposed {
+        let mut proposed = reading(&[]);
+        proposed.assumptions = vec![koteli_core::assumption::Assumption {
+            id: "t-a1".into(),
+            entity: "rust:src/api.rs::api#function".into(),
+            statement: "returns u32".into(),
+            world_version: 3,
+            entity_version: 2,
+            state,
+        }];
+        proposed
+    }
+
+    #[tokio::test]
+    async fn a_change_resting_on_a_changed_assumption_is_refused_and_retried() {
+        use koteli_core::assumption::AssumptionState;
+        use std::sync::atomic::Ordering::SeqCst;
+        let cases = [
+            // Invalidated and never restated: refused before validation.
+            (
+                vec![api_at(5, 5)],
+                AssumptionState::Invalidated {
+                    invalidated_at: 5,
+                    by: Some("task t2".into()),
+                },
+                0,
+                "v5",
+            ),
+            // Open, but its definition changed with no notice: refused
+            // before validation by comparing versions.
+            (vec![api_at(4, 4)], AssumptionState::Open, 0, "v4"),
+            // Open while validated, changed by a commit before the lock.
+            (
+                vec![api_at(3, 2), api_at(6, 6)],
+                AssumptionState::Open,
+                1,
+                "v6",
+            ),
+        ];
+        for (worlds, state, validated, at) in cases {
+            let (repo, validation, driver) = reads_fixture(None).await;
+            let driver = driver
+                .with_entity_lookup(Arc::new(SuccessiveEntities(std::sync::Mutex::new(worlds))));
+
+            let result = propose(&driver, assuming_api(state)).await;
+
+            let (failed, is_fatal) = failed(&result);
+            assert!(!is_fatal, "the retry restates or withdraws it");
+            assert_eq!(failed.len(), 1, "{failed:?}");
+            assert_eq!(failed[0].0, super::ASSUMPTIONS_CHECK);
+            let message = failed[0].1.as_deref().unwrap();
+            assert!(
+                message.contains(&format!(
+                    "src/api.rs::api#function \"returns u32\" (changed at world {at})"
+                )),
+                "{message}"
+            );
+            assert_eq!(validation.runs.load(SeqCst), validated);
+            assert_eq!(
+                repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+                b"before"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_change_whose_assumptions_hold_or_were_withdrawn_commits() {
+        use koteli_core::assumption::AssumptionState;
+        for (world, state) in [
+            (api_at(3, 2), AssumptionState::Open),
+            (api_at(9, 9), AssumptionState::Withdrawn),
+        ] {
+            let (repo, _, driver) = reads_fixture(None).await;
+            let driver = driver.with_entity_lookup(Arc::new(SuccessiveEntities(
+                std::sync::Mutex::new(vec![world]),
+            )));
+
+            let result = propose(&driver, assuming_api(state)).await;
+
+            assert!(
+                matches!(result, WorkflowResult::Committed { .. }),
+                "{result:?}"
+            );
+            assert_eq!(
+                repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+                b"after"
+            );
         }
     }
 

@@ -79,7 +79,10 @@ concrete adapters stay outside `koteli-agents`.
   Under `kotelid`, where the project has a Semantic World, every code
   worker also gets `assume` and `withdraw`: it records what its change
   relies on about a definition or file it does not change, bound to the
-  world version and the entity's version then, and `task status` lists it
+  world version and the entity's version then, and `task status` lists it.
+  When another commit or an outside edit changes that entity, the worker is
+  told before its next turn, and its commit is refused by the `assumptions`
+  check until it assumes it again or withdraws it
   ([cognitive state](../semantic/cognitive-state.md#what-exists-today)).
   Workers have no shell.
 - A worker whose model answers with no file written is told once per

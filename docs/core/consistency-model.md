@@ -99,6 +99,13 @@ publishes `TaskStaleByChat`. A worker that reads them again bases its change
 on the newer version and passes `reads_unchanged`; one that does not still
 fails it.
 
+What a worker relies on without reading it is guarded by its assumptions
+(I-077 S3): the same commits mark an assumption about a definition they
+changed `invalidated`, tell the worker, and publish
+`TaskAssumptionInvalidated`; the soft `assumptions` check refuses its commit,
+before validation and under the commit lock, until it is restated or
+withdrawn ([cognitive state](../semantic/cognitive-state.md#what-exists-today)).
+
 The same commit also reaches tasks that read only a file depending on a
 changed one. The runtime asks the task code graph which indexed files name a
 changed `.rs` file (the `module_graph` dependents: a `use` or qualified path

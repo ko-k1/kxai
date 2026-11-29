@@ -615,7 +615,8 @@ pub async fn bootstrap_daemon_runtime(
     if let Some(world) = &world {
         workflow_driver = workflow_driver
             .with_entity_conflicts(Arc::new(world.clone()))
-            .with_world_clock(Arc::new(world.clone()));
+            .with_world_clock(Arc::new(world.clone()))
+            .with_entity_lookup(Arc::new(world.clone()));
     }
     let workflow: Arc<dyn WorkflowDriver> = Arc::new(workflow_driver);
     reviewing.install(behaviors.clone(), behaviors.reviews(), behaviors.disputes());
@@ -625,7 +626,9 @@ pub async fn bootstrap_daemon_runtime(
         .with_spawn_limits(config.spawn_limits)
         .with_pin_registry(&pins);
     if let Some(world) = &world {
-        runtime = runtime.with_world_clock(Arc::new(world.clone()));
+        runtime = runtime
+            .with_world_clock(Arc::new(world.clone()))
+            .with_assumption_world(Arc::new(world.clone()));
     }
     let mut resume_candidates = Vec::new();
     if let Some(home) = &config.execution_home {

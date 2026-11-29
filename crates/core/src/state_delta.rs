@@ -117,6 +117,7 @@ pub fn classify(event: &Event) -> Option<(DeltaKind, Option<EvidenceRef>)> {
         | Event::AgentLifecycleChanged { .. }
         | Event::TaskStale { .. }
         | Event::TaskStaleByChat { .. }
+        | Event::TaskAssumptionInvalidated { .. }
         | Event::ChatTurnStarted { .. }
         | Event::ChatTurnAwaiting { .. }
         | Event::ChatTurnEnded { .. }

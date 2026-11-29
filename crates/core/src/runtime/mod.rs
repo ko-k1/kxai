@@ -33,6 +33,7 @@ use outcome::{ChangedFile, StaleBy};
 const RUNTIME_CHANNEL_CAPACITY: usize = 256;
 
 mod agent_lifecycle;
+mod assumptions;
 mod cancel;
 mod dispatch;
 mod lifecycle;
@@ -459,6 +460,9 @@ pub struct Runtime {
     usage_log: Option<Arc<dyn crate::execution::UsageLog>>,
     /// The world's version, recorded on each attempt (I-056 S3).
     world_clock: Option<Arc<dyn crate::world::WorldClock>>,
+    /// Where assumptions are revalidated against and their invalidations
+    /// recorded (I-077 S3); none leaves them as stated.
+    assumption_world: Option<Arc<dyn crate::assumption::AssumptionWorld>>,
     /// The task records a previous run left, restored when the runtime
     /// starts.
     previous: Vec<TaskRecord>,
@@ -3896,6 +3900,362 @@ mod tests {
             ]
         );
         assert_eq!(attempts[0].assumptions[0].world_version, 7);
+    }
+
+    /// A world whose table the test sets, naming who made each version
+    /// and keeping the edges recorded.
+    #[derive(Default)]
+    struct FakeWorld {
+        now: StdMutex<(u64, crate::world::EntityTable)>,
+        makers: StdMutex<HashMap<u64, String>>,
+        edges: StdMutex<Vec<crate::world::CausalEdge>>,
+    }
+
+    impl FakeWorld {
+        /// `entity` last changed at `version`, the world now at `version`.
+        fn set(&self, entity: &str, version: u64) {
+            let mut table = crate::world::EntityTable::default();
+            table.entities.insert(
+                entity.into(),
+                crate::world::EntityRecord {
+                    kind: crate::world::EntityKind::RustSymbol,
+                    path: "src/x.rs".into(),
+                    span: None,
+                    hash: format!("h{version}"),
+                    version,
+                },
+            );
+            *self.now.lock().unwrap() = (version, table);
+        }
+
+        fn edges(&self) -> Vec<(String, String)> {
+            self.edges
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|edge| {
+                    assert_eq!(edge.kind, crate::world::CausalKind::InvalidatedBy);
+                    (edge.from.clone(), edge.to.clone())
+                })
+                .collect()
+        }
+    }
+
+    #[async_trait]
+    impl crate::assumption::EntityLookup for FakeWorld {
+        async fn entities_now(
+            &self,
+        ) -> Result<(u64, crate::world::EntityTable), crate::world::WorldError> {
+            Ok(self.now.lock().unwrap().clone())
+        }
+    }
+
+    #[async_trait]
+    impl crate::assumption::AssumptionWorld for FakeWorld {
+        async fn made_by(&self, version: u64) -> Option<String> {
+            self.makers.lock().unwrap().get(&version).cloned()
+        }
+
+        async fn record_invalidations(
+            &self,
+            edges: Vec<crate::world::CausalEdge>,
+        ) -> Result<(), crate::world::WorldError> {
+            self.edges.lock().unwrap().extend(edges);
+            Ok(())
+        }
+    }
+
+    const HELPER: &str = "rust:src/x.rs::helper#function";
+
+    type Told = Arc<StdMutex<Vec<koteli_shared::event::InvalidatedAssumption>>>;
+
+    /// `assume`: states an assumption about [`HELPER`] at entity version 1,
+    /// says so, and waits for its invalidation notice; `write`: commits at
+    /// once.
+    struct InvalidationFactory {
+        assumed: mpsc::UnboundedSender<TaskId>,
+        told: Told,
+    }
+
+    struct Assuming {
+        task_id: TaskId,
+        agent_id: AgentId,
+        assumed: mpsc::UnboundedSender<TaskId>,
+        told: Told,
+    }
+
+    #[async_trait]
+    impl AgentBehavior for Assuming {
+        async fn execute(
+            &self,
+            mailbox: &mut Mailbox,
+            _: &EventBus,
+        ) -> Result<AgentOutput, SystemError> {
+            let tally = mailbox.assumptions().expect("tally");
+            tally
+                .state(HELPER.into(), "returns u32", 1, 1)
+                .expect("stated");
+            let _ = self.assumed.send(self.task_id);
+            let mut receiver = mailbox.receiver().expect("receiver");
+            loop {
+                match receiver.recv().await {
+                    Some(Message::AssumptionsInvalidated(notices)) => {
+                        self.told.lock().unwrap().extend(notices);
+                        return Ok(output(self.task_id, self.agent_id, Vec::new()));
+                    }
+                    Some(Message::Shutdown) | None => {
+                        return Err(AgentError::SpawnFailed("cancelled".into()).into());
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+    }
+
+    #[async_trait]
+    impl BehaviorFactory for InvalidationFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            if task.description == "assume" {
+                return Ok(Box::new(Assuming {
+                    task_id: task.id,
+                    agent_id,
+                    assumed: self.assumed.clone(),
+                    told: self.told.clone(),
+                }));
+            }
+            Ok(Box::new(WritingBehavior(output(
+                task.id,
+                agent_id,
+                vec![koteli_shared::event::FileChange {
+                    path: "src/x.rs".into(),
+                    old_hash: None,
+                    new_content: b"new".to_vec(),
+                    change_type: koteli_shared::event::ChangeType::Modify,
+                }],
+            ))))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_commit_invalidates_what_another_running_task_assumed_about_it() {
+        let event_bus = Arc::new(EventBus::new());
+        let world = Arc::new(FakeWorld::default());
+        world.set(HELPER, 1);
+        let (assumed_tx, mut assumed_rx) = mpsc::unbounded_channel();
+        let told: Told = Arc::new(StdMutex::new(Vec::new()));
+        let mut runtime = Runtime::new(
+            event_bus.clone(),
+            Arc::new(RwLock::new(Scheduler::new(2))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(InvalidationFactory {
+                assumed: assumed_tx,
+                told: told.clone(),
+            }),
+        )
+        .with_assumption_world(world.clone());
+        let api = runtime.handle();
+        let mut events = event_bus.subscribe(crate::event::EventFilter::All);
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let assuming = Task {
+            description: "assume".into(),
+            ..task()
+        };
+        let writing = Task {
+            description: "write".into(),
+            ..task()
+        };
+        let (assuming_id, writing_id) = (assuming.id, writing.id);
+
+        api.submit_task(assuming).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), assumed_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        // The writer's commit changes the definition: the world advances
+        // inside the commit, before the runtime hears of it.
+        world.set(HELPER, 2);
+        api.submit_task(writing).await.unwrap();
+        wait_for_state(&api, writing_id, TaskState::Merged).await;
+        wait_for_state(&api, assuming_id, TaskState::Merged).await;
+        let snapshot = api.snapshot().await.unwrap();
+        stop_runtime(&api, handle).await;
+
+        let by = Some(format!("task {writing_id}"));
+        let id = format!("{assuming_id}-a1");
+        let notices = told.lock().unwrap().clone();
+        assert_eq!(
+            notices,
+            vec![koteli_shared::event::InvalidatedAssumption {
+                id: id.clone(),
+                entity: HELPER.into(),
+                statement: "returns u32".into(),
+                world_version: 2,
+                by: by.clone(),
+            }]
+        );
+        assert_eq!(
+            world.edges(),
+            vec![(format!("assumption:{id}"), "world:2".into())]
+        );
+        let published = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Ok(Event::TaskAssumptionInvalidated {
+                    task_id,
+                    assumption,
+                    world_version,
+                    by,
+                    ..
+                }) = events.recv().await
+                {
+                    break (task_id, assumption, world_version, by);
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(published, (assuming_id, id, 2, by.clone()));
+        let attempt = &snapshot.timing(assuming_id).expect("timed").attempts[0];
+        assert_eq!(
+            attempt.assumptions[0].state,
+            crate::assumption::AssumptionState::Invalidated {
+                invalidated_at: 2,
+                by,
+            }
+        );
+    }
+
+    /// The first attempt assumes [`HELPER`] at entity version 1; the next
+    /// keeps what it is told before its first turn, then restates it.
+    #[derive(Default)]
+    struct RestatingFactory {
+        attempts: StdMutex<usize>,
+        told: Told,
+    }
+
+    struct Restating {
+        first: bool,
+        told: Told,
+        inner: ImmediateBehavior,
+    }
+
+    #[async_trait]
+    impl AgentBehavior for Restating {
+        async fn execute(
+            &self,
+            mailbox: &mut Mailbox,
+            bus: &EventBus,
+        ) -> Result<AgentOutput, SystemError> {
+            let tally = mailbox.assumptions().expect("tally");
+            if self.first {
+                tally.state(HELPER.into(), "returns u32", 1, 1).unwrap();
+            } else {
+                let mut receiver = mailbox.receiver().expect("receiver");
+                while let Ok(message) = receiver.try_recv() {
+                    if let Message::AssumptionsInvalidated(notices) = message {
+                        self.told.lock().unwrap().extend(notices);
+                    }
+                }
+                tally.state(HELPER.into(), "returns u32", 3, 3).unwrap();
+            }
+            self.inner.execute(mailbox, bus).await
+        }
+    }
+
+    impl RestatingFactory {
+        fn behavior(&self, task: &Task, agent_id: AgentId) -> Box<dyn AgentBehavior> {
+            let mut attempts = self.attempts.lock().unwrap();
+            *attempts += 1;
+            Box::new(Restating {
+                first: *attempts == 1,
+                told: self.told.clone(),
+                inner: ImmediateBehavior {
+                    task_id: task.id,
+                    agent_id,
+                    reasoning: "done".into(),
+                },
+            })
+        }
+    }
+
+    #[async_trait]
+    impl BehaviorFactory for RestatingFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            Ok(self.behavior(task, agent_id))
+        }
+
+        async fn continue_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            Ok(self.behavior(task, agent_id))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_assumption_continues_the_attempt_told_before_its_first_turn() {
+        use crate::workflow::ASSUMPTIONS_CHECK;
+        let world = Arc::new(FakeWorld::default());
+        // An edit outside koteli changed the definition at v3.
+        world.set(HELPER, 3);
+        world
+            .makers
+            .lock()
+            .unwrap()
+            .insert(3, "outside koteli".into());
+        let checkpoints = Arc::new(SeededCheckpoints::default());
+        let factory = Arc::new(RestatingFactory::default());
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::with_results(vec![failing(&[
+                ASSUMPTIONS_CHECK,
+            ])])),
+            factory.clone(),
+        )
+        .with_checkpoint_store(checkpoints.clone())
+        .with_assumption_world(world.clone());
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let task = task();
+        checkpoints.0.lock().unwrap().insert(task.id);
+
+        api.submit_task(task.clone()).await.unwrap();
+        wait_for_state(&api, task.id, TaskState::Merged).await;
+        let snapshot = api.snapshot().await.unwrap();
+        stop_runtime(&api, handle).await;
+
+        let id = format!("{}-a1", task.id);
+        let told = factory.told.lock().unwrap().clone();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(
+            (
+                told[0].id.as_str(),
+                told[0].world_version,
+                told[0].by.as_deref()
+            ),
+            (id.as_str(), 3, Some("outside koteli"))
+        );
+        assert_eq!(
+            world.edges(),
+            vec![(format!("assumption:{id}"), "world:3".into())]
+        );
+        let attempts = &snapshot.timing(task.id).expect("timed").attempts;
+        assert_eq!(attempts.len(), 2);
+        // Continued, it kept the assumption's id; restated, it is open at v3.
+        let kept = &attempts[1].assumptions;
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(kept[0].id, id);
+        assert_eq!(kept[0].state, crate::assumption::AssumptionState::Open);
+        assert_eq!(kept[0].entity_version, 3);
     }
 
     #[tokio::test]

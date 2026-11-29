@@ -38,6 +38,7 @@ impl Runtime {
             checkpoint_store: None,
             usage_log: None,
             world_clock: None,
+            assumption_world: None,
             previous: Vec::new(),
             stopping: false,
             snapshot_writer: None,
@@ -92,6 +93,16 @@ impl Runtime {
     /// Append each finished task's usage to `log`, for measuring cost per
     /// task over more tasks than the task records keep.
     /// Record `clock`'s world version on each attempt as it starts.
+    /// Revalidate running attempts' assumptions against `world` when it
+    /// changes, and record their invalidations there (I-077 S3).
+    pub fn with_assumption_world(
+        mut self,
+        world: Arc<dyn crate::assumption::AssumptionWorld>,
+    ) -> Self {
+        self.assumption_world = Some(world);
+        self
+    }
+
     pub fn with_world_clock(mut self, clock: Arc<dyn crate::world::WorldClock>) -> Self {
         self.world_clock = Some(clock);
         self
@@ -185,7 +196,9 @@ impl Runtime {
                         Some(RuntimeCommand::ChatCommitted { session, files }) => {
                             let changed: Vec<ChangedFile> =
                                 files.into_iter().map(ChangedFile::from).collect();
-                            self.notify_stale_reads(StaleBy::Chat(session), &changed).await;
+                            let by = StaleBy::Chat(session);
+                            self.notify_stale_reads(by.clone(), &changed).await;
+                            self.revalidate_assumptions(&by).await;
                         }
                         Some(RuntimeCommand::Shutdown { reply }) => {
                             info!("koteli runtime shutting down");
