@@ -76,6 +76,41 @@ pub struct AttemptTiming {
     /// no assumption.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumptions: Vec<crate::assumption::Assumption>,
+    /// How a human changed the attempt's course while it ran (I-079 S3),
+    /// in order; empty in records older than it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steers: Vec<SteerRecord>,
+}
+
+/// The most steers an attempt keeps.
+pub const MAX_STEERS: usize = 20;
+/// The longest steer text kept, in characters.
+pub const MAX_STEER_CHARS: usize = 200;
+
+/// One steer that changed an attempt's course (I-079 decision 3).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SteerRecord {
+    /// `interrupt`, `take_control`, `ask`, or `deny`.
+    pub action: String,
+    /// What the human said: an ask's words, a denial's reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    pub at: chrono::DateTime<chrono::Utc>,
+}
+
+impl SteerRecord {
+    /// How a causal answer names it: `paused by a human`, `asked: "…"`.
+    pub fn label(&self, attempt: usize) -> String {
+        let what = match (self.action.as_str(), &self.text) {
+            ("interrupt", _) => "paused by a human".to_owned(),
+            ("take_control", _) => "a human took control".to_owned(),
+            ("ask", Some(text)) => format!("a human asked: {text:?}"),
+            ("deny", Some(reason)) => format!("a human denied a tool call: {reason:?}"),
+            ("deny", None) => "a human denied a tool call".to_owned(),
+            (action, _) => format!("a human steered it ({action})"),
+        };
+        format!("attempt {attempt}: {what}")
+    }
 }
 
 /// How an attempt ended.
@@ -156,6 +191,7 @@ impl TaskTiming {
                     chat_stale: Vec::new(),
                     world_version: None,
                     assumptions: Vec::new(),
+                    steers: Vec::new(),
                 })
                 .into_iter()
                 .collect(),
@@ -194,6 +230,7 @@ impl TaskTiming {
             chat_stale: Vec::new(),
             world_version,
             assumptions: Vec::new(),
+            steers: Vec::new(),
         });
     }
 

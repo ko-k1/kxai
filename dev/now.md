@@ -39,7 +39,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | A design decides the query, its bounds and surface, and the interruption node and edge; the user decides. | T-327 | done |
 | S2 | `koteli-cli world why <definition>` prints the chain of versions, tasks, evidence, and invalidated assumptions behind a definition two tasks changed, seen live. | T-328 | done |
-| S3 | A task redirected mid-attempt shows `interrupted_by` in the chain `world why` prints for what it changed, seen live. | to create | pending |
+| S3 | A task redirected mid-attempt shows `interrupted_by` in the chain `world why` prints for what it changed, seen live. | T-329 | done |
 
 ## Last closed
 

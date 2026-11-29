@@ -288,10 +288,16 @@ impl Runtime {
             .get(&agent_id)
             .cloned()
             .ok_or(RuntimeError::AgentNotFound(agent_id))?;
+        // WHY kept before the send: the mailbox takes the message.
+        let steer = matches!(message, Message::Steer(_)).then(|| message.clone());
         sender.try_send(message).map_err(|error| match error {
             mpsc::error::TrySendError::Full(_) => RuntimeError::AgentMailboxFull(agent_id),
             mpsc::error::TrySendError::Closed(_) => RuntimeError::AgentMailboxClosed(agent_id),
-        })
+        })?;
+        if let Some(steer) = steer {
+            self.record_steer(agent_id, &steer).await;
+        }
+        Ok(())
     }
 
     async fn signal_agent_shutdown(&self) {

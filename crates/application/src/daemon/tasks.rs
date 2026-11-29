@@ -379,6 +379,24 @@ impl TaskService {
             .into_iter()
             .map(|reading| {
                 let task = reading.task;
+                let attempts = reading
+                    .timing
+                    .map(|timing| timing.attempts)
+                    .unwrap_or_default();
+                // WHY numbered as the runtime numbers them: the edge names
+                // `steer:<task>/<attempt>/<k>`, both 1-based (I-079 S3).
+                let steers = attempts
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(at, attempt)| {
+                        attempt.steers.iter().enumerate().map(move |(k, steer)| {
+                            (
+                                format!("steer:{}/{}/{}", task.id, at + 1, k + 1),
+                                steer.label(at + 1),
+                            )
+                        })
+                    })
+                    .collect();
                 let facts = koteli_core::causal_query::TaskFacts {
                     label: task
                         .description
@@ -388,16 +406,11 @@ impl TaskService {
                         .to_owned(),
                     state: format!("{:?}", task.state),
                     parent: task.parent,
-                    assumptions: reading
-                        .timing
-                        .map(|timing| {
-                            timing
-                                .attempts
-                                .into_iter()
-                                .flat_map(|attempt| attempt.assumptions)
-                                .collect()
-                        })
-                        .unwrap_or_default(),
+                    assumptions: attempts
+                        .into_iter()
+                        .flat_map(|attempt| attempt.assumptions)
+                        .collect(),
+                    steers,
                 };
                 (task.id, facts)
             })
@@ -931,6 +944,15 @@ fn task_attempt(attempt: &AttemptTiming, prices: &PriceTable) -> WireAttempt {
             })
             .collect(),
         assumptions: attempt.assumptions.iter().map(wire_assumption).collect(),
+        steers: attempt
+            .steers
+            .iter()
+            .map(|steer| koteli_protocol::TaskSteer {
+                action: steer.action.clone(),
+                text: steer.text.clone(),
+                at: steer.at.to_rfc3339(),
+            })
+            .collect(),
     }
 }
 
@@ -1178,6 +1200,7 @@ mod tests {
             chat_stale: Vec::new(),
             world_version: None,
             assumptions: Vec::new(),
+            steers: Vec::new(),
         };
         let reading = |state, last: &str| {
             let mut task = build_task(TaskRequest::new("work", ["src/a.rs"], "implement")).unwrap();
@@ -1585,6 +1608,7 @@ mod tests {
             chat_stale: Vec::new(),
             world_version: None,
             assumptions: Vec::new(),
+            steers: Vec::new(),
         };
         let timing = TaskTiming {
             queued: None,
@@ -1657,6 +1681,7 @@ mod tests {
                 chat_stale: Vec::new(),
                 world_version: None,
                 assumptions: Vec::new(),
+                steers: Vec::new(),
             }],
         };
         let reading = |parent: Option<TaskId>, timing: Option<TaskTiming>| TaskReading {
@@ -1747,6 +1772,7 @@ mod tests {
                     }],
                     world_version: Some(4),
                     assumptions: Vec::new(),
+                    steers: Vec::new(),
                 },
                 AttemptTiming {
                     agent: Some(Duration::from_secs(2)),
@@ -1782,6 +1808,7 @@ mod tests {
                     chat_stale: Vec::new(),
                     world_version: None,
                     assumptions: Vec::new(),
+                    steers: Vec::new(),
                 },
             ],
         };

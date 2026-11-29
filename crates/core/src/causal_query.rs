@@ -43,6 +43,9 @@ pub struct TaskFacts {
     pub parent: Option<TaskId>,
     /// Every assumption its attempts held, for naming one an edge points at.
     pub assumptions: Vec<Assumption>,
+    /// Each steer that changed an attempt's course, by its node id
+    /// (`steer:<task>/<attempt>/<k>`), with its label (I-079 S3).
+    pub steers: Vec<(String, String)>,
 }
 
 /// Where a query starts.
@@ -60,10 +63,11 @@ pub enum WhyTarget {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WhyNode {
     /// `entity:…`, `world:<v>`, `task:<id>`, `chat:<session>`, `outside`,
-    /// `evidence:<id>`, `attempt:<task>/<n>`, `assumption:<id>`.
+    /// `evidence:<id>`, `attempt:<task>/<n>`, `assumption:<id>`,
+    /// `steer:<task>/<n>/<k>`.
     pub id: String,
     /// `entity`, `version`, `task`, `chat`, `outside`, `evidence`,
-    /// `attempt`, or `assumption`.
+    /// `attempt`, `assumption`, or `steer`.
     pub kind: &'static str,
     pub label: String,
     /// 0 for the target.
@@ -103,6 +107,7 @@ pub fn edge_name(kind: CausalKind) -> &'static str {
         CausalKind::TriggeredBy => "triggered_by",
         CausalKind::Supersedes => "supersedes",
         CausalKind::InvalidatedBy => "invalidated_by",
+        CausalKind::InterruptedBy => "interrupted_by",
     }
 }
 
@@ -354,6 +359,36 @@ impl<'a> Walk<'a> {
                     depth + 1,
                 );
             }
+        }
+        // Interruptions: `attempt:<task>/<n>` interrupted_by `steer:…`,
+        // shown under the task, each labelled with its attempt.
+        let mut steered: Vec<(&str, &str)> = self
+            .inputs
+            .edges
+            .iter()
+            .filter(|edge| edge.kind == CausalKind::InterruptedBy && edge.from.starts_with(&prefix))
+            .map(|edge| (edge.from.as_str(), edge.to.as_str()))
+            .collect();
+        steered.sort_unstable();
+        steered.dedup();
+        for (attempt, steer) in steered {
+            let label = self
+                .inputs
+                .tasks
+                .get(&task)
+                .and_then(|facts| facts.steers.iter().find(|(id, _)| id == steer))
+                .map(|(_, label)| label.clone())
+                .unwrap_or_else(|| format!("{steer} (no record kept)"));
+            self.graph
+                .edges
+                .push((attempt.to_owned(), "interrupted_by", steer.to_owned()));
+            self.push(
+                steer.to_owned(),
+                "steer",
+                label,
+                depth,
+                Some("interrupted_by"),
+            );
         }
         self.invalidated(&node, depth);
         if let Some(parent) = self.inputs.tasks.get(&task).and_then(|facts| facts.parent) {

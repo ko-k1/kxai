@@ -59,6 +59,7 @@ mod tests {
             stale: Vec::new(),
             questions: Vec::new(),
             assumptions: Vec::new(),
+            steers: Vec::new(),
             chat_stale: Vec::new(),
         }
     }
@@ -1286,6 +1287,36 @@ pub struct TaskAttempt {
     /// when it assumed nothing or the daemon is older.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumptions: Vec<TaskAssumption>,
+    /// How a human changed the attempt's course while it ran (I-079 S3),
+    /// in order; absent when no one did or the daemon is older.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steers: Vec<TaskSteer>,
+}
+
+/// One steer that changed an attempt's course (I-079 S3).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskSteer {
+    /// `interrupt`, `take_control`, `ask`, or `deny`.
+    pub action: String,
+    /// An ask's words or a denial's reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// RFC 3339.
+    pub at: String,
+}
+
+impl TaskSteer {
+    /// `steered: ask "use seconds"`.
+    pub fn label(&self) -> String {
+        match &self.text {
+            Some(text) => format!(
+                "steered: {} {:?}",
+                self.action,
+                koteli_shared::context::truncate_chars(text, QUESTION_LINE_CHARS)
+            ),
+            None => format!("steered: {}", self.action),
+        }
+    }
 }
 
 /// One assumption an attempt's worker stated.
@@ -1737,6 +1768,7 @@ impl TaskAttempt {
         }
         parts.extend(self.questions.iter().map(TaskQuestion::label));
         parts.extend(self.assumptions.iter().map(TaskAssumption::label));
+        parts.extend(self.steers.iter().map(TaskSteer::label));
         if let Some(used) = self.change_checks.filter(|used| used.calls > 0) {
             parts.push(format!(
                 "check_change {}: {} passed, {} failed",

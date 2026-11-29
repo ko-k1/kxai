@@ -32,6 +32,11 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Interruptions as causes, and `world_why` for the chat agent (I-079 S3)**: a human's pause, take-control,
+  steering message or chat redirect, or denial is kept with the attempt it changed (`steered: …` in `task
+  status`, `steers` in its JSON) and recorded as `interrupted_by`, so `world why` shows when a human changed a
+  task's course. The chat agent gets a read-only `world_why` tool, so "why did this change" is answered from
+  the world.
 - **`koteli-cli world why` (I-079 S2)**: asks why a definition, file, or task is the way it is and prints
   the chain the world keeps: the versions that changed it, the task, chat turn, or outside edit that made
   each, their evidence and retries, the assumptions they invalidated, and the task's parent; bounded to

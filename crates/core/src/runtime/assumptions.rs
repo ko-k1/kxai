@@ -106,7 +106,7 @@ pub(super) async fn revalidate(
             });
         }
     }
-    if let Err(error) = world.record_invalidations(edges).await {
+    if let Err(error) = world.record_edges(edges).await {
         warn!(task = %to.task_id, %error, "invalidated_by edges not recorded");
     }
     if notices.is_empty() {
@@ -345,7 +345,7 @@ impl Runtime {
         if edges.is_empty() {
             return assumptions;
         }
-        if let Err(error) = world.record_invalidations(edges).await {
+        if let Err(error) = world.record_edges(edges).await {
             warn!(task = %task_id, %error, "invalidated_by edges not recorded");
         }
         if let Some(attempt) = self

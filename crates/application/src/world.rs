@@ -645,6 +645,7 @@ fn causal_name(kind: CausalKind) -> &'static str {
         CausalKind::TriggeredBy => "triggered_by",
         CausalKind::Supersedes => "supersedes",
         CausalKind::InvalidatedBy => "invalidated_by",
+        CausalKind::InterruptedBy => "interrupted_by",
     }
 }
 
@@ -912,7 +913,7 @@ impl koteli_core::assumption::AssumptionWorld for WorldService {
             })
     }
 
-    async fn record_invalidations(&self, edges: Vec<CausalEdge>) -> Result<(), WorldError> {
+    async fn record_edges(&self, edges: Vec<CausalEdge>) -> Result<(), WorldError> {
         if edges.is_empty() {
             return Ok(());
         }
