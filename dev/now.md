@@ -15,7 +15,31 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-078
+- **Status**: proposed
+- **Outcome**: **a root of the agent hierarchy that hands work down semantically**: the single-process daemon has a decided root of the hierarchy (S1 decides which: the delegating chat turn, a coordinator per conversation, or one per daemon), and a handoff from a parent to a child task (a coordinator's step, a Domain Lead's step, a worker's `spawn_subtask`) passes by reference what the child would otherwise rebuild: the parent's intent and acceptance criteria, the unknowns it recorded, and its open assumptions about the child's targets. The child's worker sees them as compiled context, `task status` lists what a child inherited and from whom, and a change that invalidates an inherited assumption is told to the child and recorded against the parent's too. Seen live with the stub: a coordinated task whose step inherits its parent's assumption, then a commit invalidating it.
+- **Why now**: every row is Partial and only the user's 2026-11-28 groups are in scope; the Root Coordinator row is in "routing and hierarchy". I-077 ranked it next because "its generic hierarchy hands off assumptions, so it builds on this", and assumptions now exist (I-077 S3). It enables several capabilities: the Root Coordinator row, the agent model's semantic handoff ([agent model](../docs/agents/agent-model.md#semantic-extension)), and the Cognitive state row's "carrying assumptions across … a handoff". Ranked over: causal queries and interruption edges (Causal graph row; a clear user-facing query, but fewer capabilities enabled), `spawn_subtask` without waiting and counting a running attempt's spend (each enables one), rename tracking (one row).
+- **Source gaps**: Agent Hierarchy (Root Coordinator agent); Semantic World (Cognitive state and cognitive transactions: across a handoff); owning pages: [agent model](../docs/agents/agent-model.md), [cognitive state](../docs/semantic/cognitive-state.md), [adaptive orchestration](../docs/core/adaptive-orchestration.md).
+- **Scope**:
+  - S1 (design, no code): what the root of the hierarchy is in one daemon and what it owns (planning, global context, conflict resolution) against what the chat turn, the policy gateway, and the coordinator already do; whether a Domain Lead keeps anything beyond one task; the handoff record (which of task, entities, evidence, unknowns, assumptions, dependencies, and intent pass, by reference or copied, and their bounds); which handoffs carry assumptions, since coordinators and Domain Leads state none (I-077 decision 1); how an inherited assumption's invalidation reaches the child and the parent; what is built and what is deferred.
+  - S2: the handoff record built for the handoffs S1 chooses: a child's worker gets its parent's intent, unknowns, and assumptions about its targets as compiled context, and `task status` shows them as inherited; seen live.
+  - S3: an inherited assumption invalidated by a commit is told to the child, refuses the child's commit as I-077 does, and is recorded against the parent; plus the root S1 decides, if it needs code; seen live.
+- **Non-goals**: a distributed hierarchy or peers as roots; long-lived agents that outlive their tasks, unless S1 finds the root needs one; beliefs, hypotheses, plans, and intents as kinds of their own; new model calls for the root.
+- **Decisions to make**: S1's choices.
+- **First Vertical Slice**: S1.
+- **Dependencies**: I-077 (assumptions, invalidation, the `assumptions` check), I-052 (the Tester, the Planner, Domain Leads), I-060 (the Context Compiler), the handoff ledger (`koteli_core::handoff`).
+- **Verification**: unit tests seen failing first; a live check with the stub per build slice; the gate.
+- **Feedback checkpoint**: after S1.
+- **Exit criteria**: S3 seen live; the Root Coordinator row's Reality names what exists and its "Missing" only what the user agrees remains.
+- **Deferred**: none yet.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | A design decides the hierarchy's root and the handoff record, and which handoffs carry assumptions; the user decides. | to create | pending |
+| S2 | A coordinated task's step shows what it inherited from its parent (intent, unknowns, an assumption about its target) in `task status`, and its worker's context carries them, seen live. | to create | pending |
+| S3 | A commit changing a definition a step inherited an assumption about invalidates it for the step and the parent, and refuses the step's commit until it is restated or withdrawn, seen live. | to create | pending |
 
 ## Last closed
 
