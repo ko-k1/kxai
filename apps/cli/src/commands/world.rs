@@ -142,9 +142,14 @@ fn text_entity(output: &mut impl Write, entity: &WorldEntityResult) -> CliResult
                 by => format!(" by {by}"),
             })
             .unwrap_or_default();
+        let renamed = summary
+            .renamed_from
+            .as_deref()
+            .map(|from| format!(" (renamed from {from})"))
+            .unwrap_or_default();
         writeln!(
             output,
-            "  {} v{}{by}{span}{changed}",
+            "  {} v{}{by}{span}{changed}{renamed}",
             summary.id, summary.version
         )
         .map_err(CliError::internal)?;
@@ -226,6 +231,7 @@ mod tests {
                 entities: vec![
                     WorldEntitySummary {
                         changed_by: Some("outside koteli".into()),
+                        renamed_from: None,
                         id: "file:src/lib.rs".into(),
                         kind: "file".into(),
                         span: None,
@@ -234,6 +240,7 @@ mod tests {
                     },
                     WorldEntitySummary {
                         changed_by: Some("task-1".into()),
+                        renamed_from: None,
                         id: "rust:src/lib.rs::add#function".into(),
                         kind: "rust_symbol".into(),
                         span: Some([1, 3]),

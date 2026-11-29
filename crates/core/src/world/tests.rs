@@ -304,3 +304,126 @@ mod evidence {
         );
     }
 }
+#[test]
+fn a_rename_or_move_is_a_block_equal_but_for_its_name_and_nothing_else_is() {
+    use super::{EntityKind, EntityRecord, EntityTable, renames, short_name};
+    use crate::repository::content_hash;
+    use std::collections::BTreeMap;
+    let record = |kind, path: &str, block: &str| EntityRecord {
+        kind,
+        path: path.into(),
+        span: None,
+        hash: content_hash(block.as_bytes()),
+        version: 1,
+    };
+    let table = |entries: &[(&str, EntityRecord)]| EntityTable {
+        format: 1,
+        entities: entries
+            .iter()
+            .map(|(id, record)| ((*id).to_owned(), record.clone()))
+            .collect(),
+    };
+    let rust = EntityKind::RustSymbol;
+    let helper = "pub fn helper(n: u32) -> u32 {\n    if n == 0 { 0 } else { helper(n - 1) + helper_x() }\n}";
+    let before = table(&[
+        (
+            "rust:src/a.rs::helper#function",
+            record(rust, "src/a.rs", helper),
+        ),
+        (
+            "rust:src/a.rs::moved#function",
+            record(rust, "src/a.rs", "fn moved() {}"),
+        ),
+        (
+            "rust:src/a.rs::edited#function",
+            record(rust, "src/a.rs", "fn edited() { 1 }"),
+        ),
+        (
+            "file:docs/old.md",
+            record(EntityKind::File, "docs/old.md", "# Doc\n"),
+        ),
+    ]);
+    // `helper` renamed to `assist` (recursive calls too, not `helper_x`);
+    // `moved` moved to b.rs unchanged; `edited` renamed and its body changed;
+    // `docs/old.md` moved unchanged.
+    let assist = "pub fn assist(n: u32) -> u32 {\n    if n == 0 { 0 } else { assist(n - 1) + helper_x() }\n}";
+    let after = table(&[
+        (
+            "rust:src/a.rs::assist#function",
+            record(rust, "src/a.rs", assist),
+        ),
+        (
+            "rust:src/b.rs::moved#function",
+            record(rust, "src/b.rs", "fn moved() {}"),
+        ),
+        (
+            "rust:src/a.rs::changed#function",
+            record(rust, "src/a.rs", "fn changed() { 2 }"),
+        ),
+        (
+            "file:docs/new.md",
+            record(EntityKind::File, "docs/new.md", "# Doc\n"),
+        ),
+    ]);
+    let blocks: BTreeMap<String, String> = [
+        ("rust:src/a.rs::assist#function", assist),
+        ("rust:src/b.rs::moved#function", "fn moved() {}"),
+        ("rust:src/a.rs::changed#function", "fn changed() { 2 }"),
+    ]
+    .into_iter()
+    .map(|(id, block)| (id.to_owned(), block.to_owned()))
+    .collect();
+
+    assert_eq!(
+        renames(&before, &after, &blocks),
+        [
+            ("file:docs/old.md".to_owned(), "file:docs/new.md".to_owned()),
+            (
+                "rust:src/a.rs::helper#function".to_owned(),
+                "rust:src/a.rs::assist#function".to_owned()
+            ),
+            (
+                "rust:src/a.rs::moved#function".to_owned(),
+                "rust:src/b.rs::moved#function".to_owned()
+            ),
+        ]
+    );
+
+    // Two copies of one body: neither is told from the other.
+    let tie_after = table(&[
+        (
+            "rust:src/b.rs::moved#function",
+            record(rust, "src/b.rs", "fn moved() {}"),
+        ),
+        (
+            "rust:src/c.rs::moved#function",
+            record(rust, "src/c.rs", "fn moved() {}"),
+        ),
+    ]);
+    let tie_blocks: BTreeMap<String, String> = [
+        ("rust:src/b.rs::moved#function", "fn moved() {}"),
+        ("rust:src/c.rs::moved#function", "fn moved() {}"),
+    ]
+    .into_iter()
+    .map(|(id, block)| (id.to_owned(), block.to_owned()))
+    .collect();
+    assert!(renames(&before, &tie_after, &tie_blocks).is_empty());
+
+    // A different kind never continues another.
+    let other_kind = table(&[(
+        "rust:src/b.rs::moved#struct",
+        record(rust, "src/b.rs", "fn moved() {}"),
+    )]);
+    let other_blocks: BTreeMap<String, String> = [(
+        "rust:src/b.rs::moved#struct".to_owned(),
+        "fn moved() {}".to_owned(),
+    )]
+    .into();
+    assert!(renames(&before, &other_kind, &other_blocks).is_empty());
+
+    assert_eq!(
+        short_name("rust:src/a.rs::Owner::fmt#method~2"),
+        Some("fmt")
+    );
+    assert_eq!(short_name("file:src/a.rs"), None);
+}

@@ -134,6 +134,99 @@ pub fn advance(
     changed
 }
 
+/// The short name a `rust:` entity id defines: `assist` for
+/// `rust:src/a.rs::Owner::assist#method` (a `~2` copy suffix dropped).
+pub fn short_name(id: &str) -> Option<&str> {
+    let body = id.strip_prefix("rust:")?.split('#').next()?;
+    let name = body.rsplit("::").next()?;
+    Some(name.split('~').next().unwrap_or(name))
+}
+
+/// `text` with each whole-word `from` replaced by `to`: a word is a run of
+/// identifier characters.
+fn replace_word(text: &str, from: &str, to: &str) -> String {
+    let is_ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(from) {
+        let before = rest[..at].chars().next_back();
+        let after = rest[at + from.len()..].chars().next();
+        out.push_str(&rest[..at]);
+        if before.is_some_and(is_ident) || after.is_some_and(is_ident) {
+            out.push_str(from);
+        } else {
+            out.push_str(to);
+        }
+        rest = &rest[at + from.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The renames and moves one world version made (I-080 decision 1): each
+/// `(old id, new id)` where `old` vanished from `before`, `new` appeared in
+/// `after`, both of one kind, and `new`'s block, with its own name put back
+/// as `old`'s, hashes to what `before` recorded for `old` (a file: its
+/// content hash is the same). Only a match that is the only one each way
+/// counts; sorted.
+///
+/// `blocks` holds the text of each appeared Rust definition's block, by id.
+///
+/// WHY exact: a continuation binds assumptions and memory to the new id,
+/// and a wrong one would bind them to other code.
+pub fn renames(
+    before: &EntityTable,
+    after: &EntityTable,
+    blocks: &BTreeMap<String, String>,
+) -> Vec<(String, String)> {
+    let kind_of = |id: &str| id.rsplit_once('#').map(|(_, kind)| kind.to_owned());
+    let vanished: Vec<(&String, &EntityRecord)> = before
+        .entities
+        .iter()
+        .filter(|(id, _)| !after.entities.contains_key(*id))
+        .collect();
+    let appeared: Vec<(&String, &EntityRecord)> = after
+        .entities
+        .iter()
+        .filter(|(id, _)| !before.entities.contains_key(*id))
+        .collect();
+    let mut matches: Vec<(String, String)> = Vec::new();
+    for (new_id, new_record) in &appeared {
+        for (old_id, old_record) in &vanished {
+            if new_record.kind != old_record.kind {
+                continue;
+            }
+            let same = match new_record.kind {
+                EntityKind::File => new_record.hash == old_record.hash,
+                EntityKind::RustSymbol => {
+                    let (Some(new_name), Some(old_name), Some(block)) =
+                        (short_name(new_id), short_name(old_id), blocks.get(*new_id))
+                    else {
+                        continue;
+                    };
+                    kind_of(new_id) == kind_of(old_id)
+                        && crate::repository::content_hash(
+                            replace_word(block, new_name, old_name).as_bytes(),
+                        ) == old_record.hash
+                }
+            };
+            if same {
+                matches.push(((*old_id).clone(), (*new_id).clone()));
+            }
+        }
+    }
+    let count = |pick: fn(&(String, String)) -> &String, id: &String| {
+        matches.iter().filter(|pair| pick(pair) == id).count()
+    };
+    let mut kept: Vec<(String, String)> = matches
+        .iter()
+        .filter(|pair| count(|p| &p.0, &pair.0) == 1 && count(|p| &p.1, &pair.1) == 1)
+        .cloned()
+        .collect();
+    kept.sort();
+    kept
+}
+
 /// Where the world is kept.
 #[async_trait]
 pub trait WorldStore: Send + Sync {
@@ -226,11 +319,15 @@ pub enum CausalKind {
     /// An attempt by a human steer that changed its course (I-079 S3); an
     /// older daemon skips the line.
     InterruptedBy,
+    /// An entity by the one that continues it after a rename or move
+    /// (I-080): `entity:<old>` `renamed_to` `entity:<new>`; an older daemon
+    /// skips the line.
+    RenamedTo,
 }
 
 /// `from` `kind` `to`, over node ids `task:<id>`, `attempt:<task>/<n>`,
 /// `evidence:<id>`, `world:<n>`, `memory:<id>`, `assumption:<task>-a<n>`,
-/// `steer:<task>/<attempt>/<k>`.
+/// `steer:<task>/<attempt>/<k>`, `entity:<id>`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CausalEdge {

@@ -9,7 +9,7 @@ reading_order: 2
 
 # Semantic World
 
-Status: **Partial — design, proposed; [every change in the world](#every-change-in-the-world-design-i-061) accepted, outside edits observed (I-061 S2); world versions, file and Rust-symbol entities, evidence, causal edges, a commit check over touched definitions, and memory by definition are built ([what exists today](#what-exists-today), I-055); [renamed and moved definitions](#renamed-and-moved-definitions-design-i-080) designed, accepted, not yet built (I-080 S1); the rest is Future** as of 2026-11-29.
+Status: **Partial — design, proposed; [every change in the world](#every-change-in-the-world-design-i-061) accepted, outside edits observed (I-061 S2); world versions, file and Rust-symbol entities, evidence, causal edges, a commit check over touched definitions, and memory by definition are built ([what exists today](#what-exists-today), I-055); [renamed and moved definitions](#renamed-and-moved-definitions-design-i-080) designed and accepted, detected and followed by `world entity` and `world why` (I-080 S2); the rest is Future** as of 2026-11-29.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -345,7 +345,7 @@ graph (ADR-0007), the repository's commit log, and the
 
 ## Renamed and moved definitions (design, I-080)
 
-**Accepted by the user 2026-11-29 (I-080 S1), with every recommendation below; not yet built.** It designs how the world tells a
+**Accepted by the user 2026-11-29 (I-080 S1), with every recommendation below. Decisions 1, 2, and 4 are built ([built so far](#built-so-far-i-080), S2); 3 and 5 are not yet (S3).** It designs how the world tells a
 rename or move from a deletion and an addition, and which consumers follow
 it; other block types and entity state stay Future.
 
@@ -436,12 +436,36 @@ the `renamed_to` edge (K1), the causal walk and `world entity` following
 renames in S2, assumptions and memory in S3, locks and the entity-conflict
 check left conservative, and every additive change listed above.
 
+### Built so far (I-080)
+
+Since I-080 S2 every world version, a commit's (`WorldService::advance`) or
+an observed outside edit's (`observe`), compares what vanished with what
+appeared (`koteli_core::world::renames`): a Rust definition whose block,
+with each whole-word occurrence of its new name put back as the old one's,
+hashes to the vanished definition's recorded hash, of the same kind, and a
+file whose content hash is the same, each the only match both ways. Each is
+recorded as `entity:<old>` `renamed_to` `entity:<new>` in `causal.jsonl`.
+`world entity` names a definition's former id (`(renamed from rust:…)`,
+`renamed_from` in its JSON), and `world why` of an entity walks the versions
+of the ids it continues, with a `renamed_from` node for each. A rename that
+also changes the body, two candidates for one block, and a definition moved
+by an outside edit into a file the world does not track yet stay a
+deletion and an addition.
+
+Seen live with the stub (T-331): a task renamed `helper` to `assist`, body
+unchanged; `world entity src/util.rs` showed `assist … (renamed from
+rust:src/util.rs::helper#function)`, `world why src/util.rs::assist` showed
+`renamed_from src/util.rs::helper#function` and both versions, v1 made by
+the task that added `helper`, also after a daemon restart.
+
 ### Unknowns
 
-- How often a real rename keeps its body exactly: a rename of a method
-  usually changes its callers, not its body, so its block matches; a rename
-  with a doc or signature tweak does not. Counted in S2 on this repository's
-  history of renames (`git log --follow` over a sample), not on the stub.
+- How often a real rename keeps its body exactly. Measured at file grain in
+  S2: of this repository's 47 `.rs` file renames in its history, 2 were
+  byte-identical (`git log -M --diff-filter=R`), so a moved file usually
+  changed (its imports, its module path) and is not followed as a file;
+  whether the definitions inside a moved file kept their blocks, and so are
+  followed, is not measured.
 
 ## What exists today
 
@@ -468,7 +492,9 @@ World versions and entities (I-055 S2, 2026-11-26):
   id, such as two `impl`s' `fmt`, takes `~2`), each with its block (line span,
   hash of those lines). `entities.json` (format 1) keeps each id's hash and
   the world version at which its block last changed; a rename drops the old
-  id and adds a new one, a moved but unchanged block keeps its version.
+  id and adds a new one, a moved but unchanged block keeps its version, and
+  since I-080 S2 a rename or move whose block is equal but for its name is
+  recorded as `renamed_to` ([built so far](#built-so-far-i-080)).
 - **Reading**: `world.status` / `koteli-cli world status` (version, entities
   tracked, newest 10 versions) and `world.entity` / `koteli-cli world entity
   <id | path>` (the file's entities now, each with its version, 0 when no

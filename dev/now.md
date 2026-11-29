@@ -38,7 +38,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | A design decides what a rename is, where it is kept, and which consumers follow it; the user decides. | T-330 | done |
-| S2 | After a task renames `helper` to `assist`, `world entity` names the rename and `world why src/util.rs::assist` walks back to `helper`'s versions, seen live. | to create | pending |
+| S2 | After a task renames `helper` to `assist`, `world entity` names the rename and `world why src/util.rs::assist` walks back to `helper`'s versions, seen live. | T-331 | done |
 | S3 | An open assumption about `helper` stays open after the rename and is about `assist`, and memory linked to `helper` reaches a task on `assist`, seen live. | to create | pending |
 
 ## Last closed

@@ -97,6 +97,8 @@ impl WorldService {
             .await?
             .map_or(1, |last| last.world_version + 1);
         let mut table = self.store.entities().await?;
+        let before = table.clone();
+        let mut blocks = std::collections::BTreeMap::new();
         let mut changed = Vec::new();
         let mut paths = Vec::new();
         for file in files {
@@ -104,7 +106,11 @@ impl WorldService {
                 // WHY: a deleted file has no entities, so all of its vanish.
                 None => Vec::new(),
                 Some(_) => match self.repository.read_file(Path::new(&file.path)).await {
-                    Ok(content) => entities_of(&file.path, &content),
+                    Ok(content) => {
+                        let (found, text) = entities_and_blocks(&file.path, &content);
+                        blocks.extend(text);
+                        found
+                    }
                     Err(error) => {
                         warn!(path = %file.path, %error, "a committed file could not be read for the world");
                         continue;
@@ -133,7 +139,42 @@ impl WorldService {
         self.store.record(version, &table).await?;
         self.current
             .store(next, std::sync::atomic::Ordering::SeqCst);
+        self.record_renames(next, &before, &table, &blocks).await;
         Ok(next)
+    }
+
+    /// Record each rename or move version `version` made, from `before` to
+    /// `after` (I-080 decision 2).
+    ///
+    /// WHY logged, not failed: the version is recorded; a rename not kept
+    /// only loses a continuation.
+    async fn record_renames(
+        &self,
+        version: u64,
+        before: &EntityTable,
+        after: &EntityTable,
+        blocks: &std::collections::BTreeMap<String, String>,
+    ) {
+        let renamed = koteli_core::world::renames(before, after, blocks);
+        if renamed.is_empty() {
+            return;
+        }
+        info!(world_version = version, renames = ?renamed, "the world followed renamed or moved definitions");
+        let at = Utc::now();
+        let edges = renamed
+            .into_iter()
+            .map(|(old, new)| {
+                CausalEdge::new(
+                    format!("entity:{old}"),
+                    CausalKind::RenamedTo,
+                    format!("entity:{new}"),
+                    at,
+                )
+            })
+            .collect();
+        if let Err(error) = self.evidence.record_evidence(Vec::new(), edges).await {
+            warn!(world_version = version, %error, "renamed_to edges not recorded");
+        }
     }
 
     /// Observe `paths` (`/`-separated) as they are now (I-061 S2): when any
@@ -149,6 +190,8 @@ impl WorldService {
     pub async fn observe(&self, paths: &[String]) -> Result<Option<u64>, WorldError> {
         let _advancing = self.advancing.lock().await;
         let mut table = self.store.entities().await?;
+        let before = table.clone();
+        let mut blocks = std::collections::BTreeMap::new();
         let next = self
             .store
             .last()
@@ -161,7 +204,11 @@ impl WorldService {
                 continue;
             }
             let found = match self.repository.read_file(Path::new(path)).await {
-                Ok(content) => entities_of(path, &content),
+                Ok(content) => {
+                    let (found, text) = entities_and_blocks(path, &content);
+                    blocks.extend(text);
+                    found
+                }
                 Err(koteli_shared::error::RepoError::FileNotFound(_)) => Vec::new(),
                 Err(error) => {
                     warn!(path = %path, %error, "a tracked file could not be read to observe it");
@@ -192,6 +239,7 @@ impl WorldService {
         self.store.record(version, &table).await?;
         self.current
             .store(next, std::sync::atomic::Ordering::SeqCst);
+        self.record_renames(next, &before, &table, &blocks).await;
         Ok(Some(next))
     }
 
@@ -315,11 +363,24 @@ impl WorldService {
             .map_err(|error| WorldError::Read(format!("{path}: {error}")))?;
         let table = self.store.entities().await?;
         let by = self.changed_by().await?;
+        let all_edges = self.evidence.edges().await?;
+        // WHY the newest: a definition renamed back and forth continues the
+        // last id it had.
+        let renamed_from = |id: &str| {
+            let to = format!("entity:{id}");
+            all_edges
+                .iter()
+                .rev()
+                .find(|edge| edge.kind == CausalKind::RenamedTo && edge.to == to)
+                .and_then(|edge| edge.from.strip_prefix("entity:"))
+                .map(str::to_owned)
+        };
         let entities: Vec<WorldEntitySummary> = view(&table, &path, entities_of(&path, &content))
             .into_iter()
             .filter(|entity| only.as_ref().is_none_or(|id| &entity.id == id))
             .map(|mut entity| {
                 entity.changed_by = by.get(&entity.version).cloned();
+                entity.renamed_from = renamed_from(&entity.id);
                 entity
             })
             .collect();
@@ -344,10 +405,7 @@ impl WorldService {
                 nodes.push(format!("world:{}", version.world_version));
             }
         }
-        let causal = self
-            .evidence
-            .edges()
-            .await?
+        let causal = all_edges
             .into_iter()
             .filter(|edge| nodes.contains(&edge.from) || nodes.contains(&edge.to))
             .map(|edge| WorldCausalSummary {
@@ -646,6 +704,7 @@ fn causal_name(kind: CausalKind) -> &'static str {
         CausalKind::Supersedes => "supersedes",
         CausalKind::InvalidatedBy => "invalidated_by",
         CausalKind::InterruptedBy => "interrupted_by",
+        CausalKind::RenamedTo => "renamed_to",
     }
 }
 
@@ -727,6 +786,7 @@ fn view(table: &EntityTable, path: &str, found: Vec<FoundEntity>) -> Vec<WorldEn
             let stored = table.entities.get(&entity.id);
             WorldEntitySummary {
                 changed_by: None,
+                renamed_from: None,
                 kind: match entity.kind {
                     EntityKind::File => "file",
                     EntityKind::RustSymbol => "rust_symbol",
@@ -746,6 +806,16 @@ fn view(table: &EntityTable, path: &str, found: Vec<FoundEntity>) -> Vec<WorldEn
 /// The entities of `path` holding `content`: the file, and for Rust every
 /// non-test definition with its block.
 pub(crate) fn entities_of(path: &str, content: &[u8]) -> Vec<FoundEntity> {
+    entities_and_blocks(path, content).0
+}
+
+/// [`entities_of`], with each Rust definition's block text by id (I-080:
+/// a rename is told by comparing a new block with the name put back).
+pub(crate) fn entities_and_blocks(
+    path: &str,
+    content: &[u8],
+) -> (Vec<FoundEntity>, std::collections::BTreeMap<String, String>) {
+    let mut blocks = std::collections::BTreeMap::new();
     let mut found = vec![FoundEntity {
         id: format!("file:{path}"),
         kind: EntityKind::File,
@@ -753,13 +823,13 @@ pub(crate) fn entities_of(path: &str, content: &[u8]) -> Vec<FoundEntity> {
         hash: content_hash(content),
     }];
     if !path.ends_with(".rs") {
-        return found;
+        return (found, blocks);
     }
     let Ok(source) = std::str::from_utf8(content) else {
-        return found;
+        return (found, blocks);
     };
     let Ok(symbols) = extract_rust(source, PARSE_BUDGET) else {
-        return found;
+        return (found, blocks);
     };
     let lines: Vec<&str> = source.lines().collect();
     for symbol in symbols.definitions.iter().filter(|symbol| !symbol.is_test) {
@@ -785,13 +855,14 @@ pub(crate) fn entities_of(path: &str, content: &[u8]) -> Vec<FoundEntity> {
             .map(|block| block.join("\n"))
             .unwrap_or_default();
         found.push(FoundEntity {
-            id,
+            id: id.clone(),
             kind: EntityKind::RustSymbol,
             span: Some((first, last)),
             hash: content_hash(block.as_bytes()),
         });
+        blocks.insert(id, block);
     }
-    found
+    (found, blocks)
 }
 
 /// The names a `rust:` entity id answers to: its own name and, for an owned

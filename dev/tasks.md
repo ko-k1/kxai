@@ -28,6 +28,11 @@ None.
 
 ### I-080 Renamed and moved definitions keep their history
 
+#### T-331: I-080 S2 — renames detected and followed by the world views
+- **Status**: ✅ done | **Priority**: medium | **Area**: core (world renames, causal_query), application (world advance and observe, entity view), protocol (world), cli (world entity)
+- **Desc**: design decisions 1, 2, and 4: `koteli_core::world::renames` (a block equal but for its name, a file equal in content, one-to-one); `advance` and `observe` record `renamed_to` edges; `world entity` names the former id; the causal walk follows renames back with `renamed_from` nodes. Measured: 2 of 47 `.rs` file renames in history were byte-identical.
+- **Acceptance passed** (2026-11-29): live with a scratch daemon and the stub: after a task renamed `helper` to `assist`, `world entity src/util.rs` showed `assist … (renamed from rust:src/util.rs::helper#function)` and `world why src/util.rs::assist` showed `renamed_from src/util.rs::helper#function` with v1 and v2, also after a restart; `causal.jsonl` held the `renamed_to` edge. Unit tests seen failing under sabotage: the name swap in the matcher, recording on commit.
+
 #### T-330: I-080 S1 — design renamed and moved definitions
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs (semantic world)
 - **Desc**: the [design](../docs/semantic/semantic-world.md#renamed-and-moved-definitions-design-i-080): what a rename is (a block equal but for its name, a file equal in content), where it is kept (a `renamed_to` edge), and which consumers follow it (the causal walk, assumptions, memory).

@@ -29,6 +29,8 @@ pub const MAX_DEPTH: usize = 5;
 pub const MAX_VERSIONS: usize = 8;
 /// The most nodes an answer holds.
 pub const MAX_NODES: usize = 60;
+/// The most rename links a query follows back (I-080 decision 2).
+pub const MAX_RENAMES: usize = 10;
 
 /// The commit id an observed outside edit records (`koteli_application::world::OUTSIDE_COMMIT`).
 const OUTSIDE_COMMIT: &str = "outside";
@@ -108,6 +110,7 @@ pub fn edge_name(kind: CausalKind) -> &'static str {
         CausalKind::Supersedes => "supersedes",
         CausalKind::InvalidatedBy => "invalidated_by",
         CausalKind::InterruptedBy => "interrupted_by",
+        CausalKind::RenamedTo => "renamed_to",
     }
 }
 
@@ -149,7 +152,8 @@ pub fn why(target: &WhyTarget, depth: usize, inputs: &WhyInputs<'_>) -> WhyGraph
         WhyTarget::Entities { label, ids } => {
             let id = format!("entity:{label}");
             walk.push(id.clone(), "entity", label.clone(), 0, None);
-            walk.entity(&id, label, ids, 1);
+            let ids = walk.former(ids);
+            walk.entity(&id, label, &ids, 1);
         }
         WhyTarget::Task(task) => {
             let id = format!("task:{task}");
@@ -208,6 +212,50 @@ impl<'a> Walk<'a> {
     ) -> bool {
         self.graph.edges.push((from.to_owned(), kind, to.clone()));
         self.push(to, node_kind, label, depth, Some(kind))
+    }
+
+    /// `ids` with every id they were renamed or moved from (`renamed_to`
+    /// edges followed back, at most [`MAX_RENAMES`] links), each shown as a
+    /// `renamed_from` node under the target (I-080 S2).
+    fn former(&mut self, ids: &[String]) -> Vec<String> {
+        let mut all = ids.to_vec();
+        let mut frontier = ids.to_vec();
+        for _ in 0..MAX_RENAMES {
+            let mut next = Vec::new();
+            for id in &frontier {
+                let to = format!("entity:{id}");
+                let olds: Vec<String> = self
+                    .by_to
+                    .get(to.as_str())
+                    .into_iter()
+                    .flatten()
+                    .filter(|edge| edge.kind == CausalKind::RenamedTo)
+                    .filter_map(|edge| edge.from.strip_prefix("entity:").map(str::to_owned))
+                    .collect();
+                for old in olds {
+                    if all.contains(&old) {
+                        continue;
+                    }
+                    self.graph
+                        .edges
+                        .push((format!("entity:{old}"), "renamed_to", to.clone()));
+                    self.push(
+                        format!("entity:{old}"),
+                        "entity",
+                        crate::assumption::display_entity(&old).to_owned(),
+                        1,
+                        Some("renamed_from"),
+                    );
+                    all.push(old.clone());
+                    next.push(old);
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            frontier = next;
+        }
+        all
     }
 
     fn entity(&mut self, node: &str, label: &str, ids: &[String], depth: usize) {
