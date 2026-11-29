@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-080 Renamed and moved definitions keep their history
+
+#### T-330: I-080 S1 — design renamed and moved definitions
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs (semantic world)
+- **Desc**: the [design](../docs/semantic/semantic-world.md#renamed-and-moved-definitions-design-i-080): what a rename is (a block equal but for its name, a file equal in content), where it is kept (a `renamed_to` edge), and which consumers follow it (the causal walk, assumptions, memory).
+- **Acceptance passed** (2026-11-29): the user accepted every recommendation (exact name-masked detection, the `renamed_to` edge, the walk and entity view in S2, assumptions and memory in S3, locks left conservative).
+
 ### I-079 Causal queries, with interruption as a cause
 
 #### T-329: I-079 S3 — interruptions as causes, and `world_why`

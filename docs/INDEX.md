@@ -139,7 +139,7 @@ The Future Semantic World design (ADR-0010); every page labelled Future or Parti
 | [Semantic Block](semantic/semantic-block.md) | Partial | 2026-11-26 | recommended | 3 | semantic-world, semantic-block, provenance, lifecycle |
 | [Semantic Consistency](semantic/semantic-consistency.md) | Future | 2026-09-24 | recommended | 10 | semantic-world, consistency, versioning, conflict |
 | [Semantic Memory](semantic/semantic-memory.md) | Partial | 2026-11-27 | recommended | 16 | semantic-world, memory, retrieval, provenance |
-| [Semantic World](semantic/semantic-world.md) | Partial | 2026-11-27 | recommended | 2 | semantic-world, world-model, entities, state, knowledge |
+| [Semantic World](semantic/semantic-world.md) | Partial | 2026-11-29 | recommended | 2 | semantic-world, world-model, entities, state, knowledge |
 | [State Model](semantic/state-model.md) | Future | 2026-09-24 | recommended | 9 | semantic-world, state, layers |
 | [Verification Model](semantic/verification-model.md) | Future | 2026-09-24 | recommended | 15 | semantic-world, verification, evidence |
 | [World State](semantic/world-state.md) | Partial | 2026-11-26 | recommended | 5 | semantic-world, world-state, versioning, authority |
