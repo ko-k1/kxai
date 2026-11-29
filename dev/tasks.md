@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-11-20
+last_updated: 2026-11-29
 ---
 
 # Project Tasks
@@ -27,6 +27,11 @@ None.
 ## Completed
 
 ### I-082 Alpha hardening: what a user runs works, proven by linked tests
+
+#### T-337: I-082 S2 — first run works offline
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (seeded agents.toml), application (bootstrap, config sources), cli (config show/validate, linked tests)
+- **Desc**: F1, F2, F11: a profile that names no provider runs on the daemon's model (`inherit_daemon_model` at bootstrap), and the seeded `agents.toml` declares its four roles without a provider; `config show` and `config validate` read `~/.koteli/koteli.toml` when no project is found (`load_home_layered_daemon_file`); `config --help` describes both. Linked tests: `a_first_run_answers_its_first_question_offline`, `config_validate_checks_the_home_file_outside_a_project`.
+- **Acceptance passed** (2026-11-29): `cargo test -p koteli-cli --test end_to_end` → `test result: ok. 5 passed; 0 failed`. Both new linked tests seen failing on the unfixed code: `profile "build" backend creation failed: API key required for 'anthropic'` (exit 1), and `No koteli.toml found — nothing to validate.` (exit 0 on a typo). Live, fresh `HOME`, no model flags: `status` `mock`, `ask "What is 2+2?"` → `[mock response to: What is 2+2?]`, exit 0, 0 WARN lines (8 before); `config validate` with `llm_provder` → exit 2 naming the home file.
 
 #### T-336: I-082 S1 — the linked test layer
 - **Status**: ✅ done | **Priority**: high | **Area**: cli (tests), quality (testing strategy), agents (live-check stub)
