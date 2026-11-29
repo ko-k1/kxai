@@ -122,25 +122,41 @@ impl LayeredDaemonFile {
 pub fn load_layered_daemon_file(
     project_root: &Path,
 ) -> Result<LayeredDaemonFile, DaemonConfigError> {
-    load_layered_in(config_dir::home().as_deref(), project_root)
+    load_layered_in(config_dir::home().as_deref(), Some(project_root))
 }
 
-/// [`load_layered_daemon_file`] with the user's `~/.koteli` given.
+/// The user's `~/.koteli/koteli.toml` alone, as [`load_layered_daemon_file`]
+/// reports it, for a directory that belongs to no project.
+///
+/// WHY a view of its own: before `/init` no directory has a project file,
+/// and the home file is then the only one anything reads, the daemon's
+/// settings included.
+pub fn load_home_layered_daemon_file() -> Result<LayeredDaemonFile, DaemonConfigError> {
+    load_layered_in(config_dir::home().as_deref(), None)
+}
+
+/// [`load_layered_daemon_file`] with the user's `~/.koteli` given; with no
+/// `project_root`, only the home file is looked for.
 fn load_layered_in(
     koteli_home: Option<&Path>,
-    project_root: &Path,
+    project_root: Option<&Path>,
 ) -> Result<LayeredDaemonFile, DaemonConfigError> {
-    let project = config_dir::project(project_root);
-    let shared_path = project.join(config_dir::CONFIG_FILE);
-    let local_path = project.join(config_dir::LOCAL_CONFIG_FILE);
+    let project = project_root.map(config_dir::project);
+    let shared_path = project
+        .as_ref()
+        .map(|dir| dir.join(config_dir::CONFIG_FILE));
+    let local_path = project
+        .as_ref()
+        .map(|dir| dir.join(config_dir::LOCAL_CONFIG_FILE));
     let home_path = koteli_home.map(|dir| dir.join(config_dir::CONFIG_FILE));
 
-    let home = match &home_path {
-        Some(path) => read_table(path)?,
-        None => None,
+    let read = |path: &Option<PathBuf>| match path {
+        Some(path) => read_table(path),
+        None => Ok(None),
     };
-    let shared = read_table(&shared_path)?;
-    let local = read_table(&local_path)?;
+    let home = read(&home_path)?;
+    let shared = read(&shared_path)?;
+    let local = read(&local_path)?;
 
     let mut files = Vec::with_capacity(3);
     if let Some(path) = &home_path {
@@ -150,16 +166,28 @@ fn load_layered_in(
             exists: home.is_some(),
         });
     }
-    files.push(ConfigFile {
-        level: ConfigLevel::Project,
-        path: shared_path.clone(),
-        exists: shared.is_some(),
-    });
-    files.push(ConfigFile {
-        level: ConfigLevel::Local,
-        path: local_path.clone(),
-        exists: local.is_some(),
-    });
+    if let (Some(shared_path), Some(local_path)) = (&shared_path, &local_path) {
+        files.push(ConfigFile {
+            level: ConfigLevel::Project,
+            path: shared_path.clone(),
+            exists: shared.is_some(),
+        });
+        files.push(ConfigFile {
+            level: ConfigLevel::Local,
+            path: local_path.clone(),
+            exists: local.is_some(),
+        });
+    }
+    // INVARIANT: a table read from a path exists only when that path does,
+    // so these stand-ins are never reported for a file that was read.
+    let shared_path = shared_path.unwrap_or_default();
+    let local_path = local_path.unwrap_or_default();
+    // A merge error is blamed on the most specific file in play.
+    let merged_path = if project_root.is_some() {
+        shared_path.clone()
+    } else {
+        home_path.clone().unwrap_or_default()
+    };
 
     let home = home.unwrap_or_default();
     let shared = shared.unwrap_or_default();
@@ -203,7 +231,7 @@ fn load_layered_in(
         toml::Value::Table(merged)
             .try_into()
             .map_err(|source| DaemonConfigError::Parse {
-                path: shared_path.clone(),
+                path: merged_path,
                 source: Box::new(source),
             })?;
 
@@ -294,7 +322,7 @@ mod tests {
         }
 
         fn load(&self) -> Result<LayeredDaemonFile, DaemonConfigError> {
-            load_layered_in(Some(self.home.path()), self.project.path())
+            load_layered_in(Some(self.home.path()), Some(self.project.path()))
         }
     }
 
@@ -437,5 +465,30 @@ mod tests {
         assert!(!layered.any_file());
         assert!(layered.sources.is_empty());
         assert!(layered.ignored.is_empty());
+    }
+
+    /// Outside any project the home file is the only one looked for, and a
+    /// setting it does not know is blamed on it.
+    #[test]
+    fn without_a_project_only_the_home_file_is_read() {
+        let levels = Levels::new(Some("llm_provider = \"openai\"\nworkers = 4"), None, None);
+
+        let layered = load_layered_in(Some(levels.home.path()), None).unwrap();
+
+        assert_eq!(layered.files.len(), 1);
+        assert_eq!(layered.files[0].level, ConfigLevel::Home);
+        assert!(layered.files[0].exists);
+        assert_eq!(layered.config.llm_provider.as_deref(), Some("openai"));
+        assert_eq!(layered.sources.get("workers"), Some(&ConfigLevel::Home));
+        assert!(layered.ignored.is_empty());
+
+        fs::write(
+            levels.home.path().join(config_dir::CONFIG_FILE),
+            "llm_provder = \"openai\"",
+        )
+        .unwrap();
+        let unknown = load_layered_in(Some(levels.home.path()), None);
+        assert!(matches!(unknown, Err(DaemonConfigError::Parse { path, .. })
+            if path == levels.home.path().join(config_dir::CONFIG_FILE)));
     }
 }

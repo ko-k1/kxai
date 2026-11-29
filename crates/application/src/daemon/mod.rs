@@ -34,7 +34,7 @@ pub use config::{
 };
 pub use config_sources::{
     ConfigFile, ConfigLevel, IgnoredReason, IgnoredSetting, LayeredDaemonFile,
-    load_layered_daemon_file,
+    load_home_layered_daemon_file, load_layered_daemon_file,
 };
 pub use error::DaemonApplicationError;
 pub use events::{CursorEvent, EventService, EventServiceError, EventStream, EventStreamFilter};

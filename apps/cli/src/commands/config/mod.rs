@@ -2,7 +2,8 @@ use std::path::PathBuf;
 
 use clap::Args;
 use koteli_application::daemon::{
-    DaemonConfigError, LayeredDaemonFile, load_daemon_file, load_layered_daemon_file,
+    DaemonConfigError, LayeredDaemonFile, load_daemon_file, load_home_layered_daemon_file,
+    load_layered_daemon_file, load_user_daemon_file,
 };
 use koteli_client::discovery;
 use koteli_shared::config_dir;
@@ -20,7 +21,9 @@ pub struct ConfigCommand {
 
 #[derive(clap::Subcommand)]
 pub enum ConfigAction {
+    /// Show each koteli.toml read here, the merged settings, and where each came from
     Show,
+    /// Check that koteli.toml parses and uses only supported settings
     Validate,
 }
 
@@ -33,12 +36,17 @@ pub async fn handle_config(command: ConfigCommand, output: OutputFormat) -> CliR
 
 fn handle_config_show(output: OutputFormat) -> CliResult<()> {
     let current_dir = std::env::current_dir().map_err(CliError::internal)?;
+    // WHY the home file without a project: before `/init` it is the only
+    // file anything reads, the daemon's settings included.
     let layered = match discovery::find_project_root(&current_dir) {
         Some(root) => Some((
             config_dir::resolve(&root, config_dir::CONFIG_FILE),
             load_layered_daemon_file(&root).map_err(map_config_error)?,
         )),
-        None => None,
+        None => Some((
+            home_config_path(),
+            load_home_layered_daemon_file().map_err(map_config_error)?,
+        )),
     };
     let Some((path, layered)) = layered.filter(|(_, layered)| layered.any_file()) else {
         match output {
@@ -78,7 +86,16 @@ fn show_json(path: Option<PathBuf>, layered: &LayeredDaemonFile) -> serde_json::
 }
 
 fn handle_config_validate(output: OutputFormat) -> CliResult<()> {
-    let Some((root, _)) = project_config_path()? else {
+    let current_dir = std::env::current_dir().map_err(CliError::internal)?;
+    let found = match discovery::find_project_root(&current_dir) {
+        Some(root) => config_dir::resolve(&root, config_dir::CONFIG_FILE)
+            .map(|_| load_daemon_file(&root))
+            .transpose(),
+        None => home_config_path()
+            .map(|_| load_user_daemon_file())
+            .transpose(),
+    };
+    let Some(_) = found.map_err(map_config_error)? else {
         match output {
             OutputFormat::Text => println!("No koteli.toml found — nothing to validate."),
             OutputFormat::Json => print!(
@@ -91,7 +108,6 @@ fn handle_config_validate(output: OutputFormat) -> CliResult<()> {
         }
         return Ok(());
     };
-    load_daemon_file(&root).map_err(map_config_error)?;
     match output {
         OutputFormat::Text => println!("koteli.toml is valid and uses supported settings."),
         OutputFormat::Json => print!(
@@ -105,16 +121,15 @@ fn handle_config_validate(output: OutputFormat) -> CliResult<()> {
     Ok(())
 }
 
-fn project_config_path() -> CliResult<Option<(PathBuf, PathBuf)>> {
-    let current_dir = std::env::current_dir().map_err(CliError::internal)?;
-    let Some(root) = discovery::find_project_root(&current_dir) else {
-        return Ok(None);
-    };
-    // Either level counts as "found": a project inherits the user's settings
-    // for every key it omits, and reporting only the project file would call a
-    // working setup unconfigured.
-    let path = config_dir::resolve(&root, config_dir::CONFIG_FILE);
-    Ok(path.map(|path| (root, path)))
+/// The user's `~/.koteli/koteli.toml`, when it exists.
+///
+/// In a project, either level counts as "found" (`config_dir::resolve`): a
+/// project inherits the user's settings for every key it omits, and
+/// reporting only the project file would call a working setup unconfigured.
+fn home_config_path() -> Option<PathBuf> {
+    config_dir::home()
+        .map(|dir| dir.join(config_dir::CONFIG_FILE))
+        .filter(|path| path.exists())
 }
 
 fn map_config_error(error: DaemonConfigError) -> CliError {

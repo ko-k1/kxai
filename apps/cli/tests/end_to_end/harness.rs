@@ -72,11 +72,28 @@ pub struct Scenario {
     daemon: Child,
     pub model: FixtureModel,
     root: TempDir,
+    /// Whether the daemon was started on the fixture model.
+    wired: bool,
 }
 
 impl Scenario {
     /// Start a daemon whose workers rewrite each target with `edit`.
     pub fn start(edit: WorkerEdit) -> Self {
+        Self::launch(edit, true)
+    }
+
+    /// Start a daemon as a user's first run does: an empty home, no
+    /// `agents.toml`, and no model flags, only the ports a test needs. The
+    /// fixture model runs but nothing is pointed at it, so its log shows
+    /// whether anything reached for a model.
+    pub fn first_run() -> Self {
+        fn unchanged(_path: &str, content: &str) -> String {
+            content.to_owned()
+        }
+        Self::launch(unchanged, false)
+    }
+
+    fn launch(edit: WorkerEdit, wired: bool) -> Self {
         let root = TempDir::new().expect("scenario directory");
         let home = root.path().join("home");
         let project = home.join("project");
@@ -92,8 +109,11 @@ impl Scenario {
 
         let model = FixtureModel::start(edit);
         // WHY written before the daemon starts: it seeds `agents.toml` only
-        // when the file is missing, and the seeded one names real providers.
-        std::fs::write(
+        // when the file is missing. A wired scenario declares the one role
+        // it drives, with a short prompt and no web tool; a first run keeps
+        // the seeded file.
+        if wired {
+            std::fs::write(
             home.join(".koteli/agents.toml"),
             format!(
                 "[default]\nprovider = \"stub\"\napi-key = \"stub-key\"\nbase_url = \"{url}\"\nmodel = \"stub\"\n\n\
@@ -104,17 +124,21 @@ impl Scenario {
             ),
         )
         .expect("agents.toml");
+        }
 
-        let daemon = spawn_daemon(root.path(), &model.base_url());
+        let model_url = wired.then(|| model.base_url());
+        let daemon = spawn_daemon(root.path(), model_url.as_deref());
         let mut scenario = Self {
             daemon,
             model,
             root,
+            wired,
         };
         if !scenario.wait_until_serving() {
             // WHY once more: the ports were free when chosen, but another
             // process may have taken one before the daemon bound it.
-            scenario.daemon = spawn_daemon(scenario.root.path(), &scenario.model.base_url());
+            let model_url = scenario.wired.then(|| scenario.model.base_url());
+            scenario.daemon = spawn_daemon(scenario.root.path(), model_url.as_deref());
             assert!(
                 scenario.wait_until_serving(),
                 "kotelid could not bind its ports twice\n{}",
@@ -124,7 +148,8 @@ impl Scenario {
         scenario
     }
 
-    fn home(&self) -> PathBuf {
+    /// The isolated home both processes run under.
+    pub fn home(&self) -> PathBuf {
         self.root.path().join("home")
     }
 
@@ -204,11 +229,13 @@ impl Drop for Scenario {
     }
 }
 
-/// Start `kotelid` for the scenario under `root` on two free loopback ports.
+/// Start `kotelid` for the scenario under `root` on two free loopback ports,
+/// on the fixture model at `model_url` when one is given, else on the
+/// model the home configures.
 ///
 /// WHY chosen here: `kotelid` refuses port 0, so the test asks the OS for
 /// free ports and passes them.
-fn spawn_daemon(root: &Path, model_url: &str) -> Child {
+fn spawn_daemon(root: &Path, model_url: Option<&str>) -> Child {
     let home = root.join("home");
     let log = std::fs::File::create(root.join("daemon.log")).expect("daemon log");
     let (port, http_port) = (free_port(), free_port());
@@ -220,12 +247,15 @@ fn spawn_daemon(root: &Path, model_url: &str) -> Child {
             "--http-port",
             &http_port.to_string(),
         ])
-        .args(["--llm-provider", "stub", "--llm-base-url", model_url])
-        .args(["--llm-model", "stub", "--llm-api-key", "stub-key"])
         .current_dir(home.join("project"))
         .stdin(Stdio::null())
         .stdout(log.try_clone().expect("daemon log"))
         .stderr(log);
+    if let Some(model_url) = model_url {
+        command
+            .args(["--llm-provider", "stub", "--llm-base-url", model_url])
+            .args(["--llm-model", "stub", "--llm-api-key", "stub-key"]);
+    }
     isolate(&mut command, &home);
     command.spawn().expect("start kotelid")
 }

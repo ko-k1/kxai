@@ -9,7 +9,7 @@ reading_order: 7
 
 # Configuration
 
-Status: **Current** as of 2026-11-28.
+Status: **Current** as of 2026-11-29.
 
 ## Resolution and ownership
 
@@ -60,7 +60,10 @@ replaced whole rather than merged field by field, and a sandbox is never
 half one level's and half the other's.
 
 `koteli-cli config show` reports what applies from the files of the
-project it runs in. It lists the three files with any it did not find,
+project it runs in; outside any project (before `/init`) it reports
+`~/.koteli/koteli.toml` alone, the only file read there, and
+`koteli-cli config validate` checks that file, failing an unknown key with
+exit 2 (I-082 S2). It lists the three files with any it did not find,
 then each setting with the level it came from (`home`, `project`, or
 `local`), then under "Set but not applied" each setting a file holds that
 nothing applies from it, with the reason. That covers the shared file's
@@ -454,7 +457,14 @@ built-in default policy still hides secrets, keys, build output, and agent tool
 state.
 
 Agent profiles may select a provider/model, context window, prompt, and tool
-permissions. Profile resolution and backend health are application-owned.
+permissions. A profile that names no provider, itself or in `[default]`, runs
+on the daemon's own model: the `llm_provider` of `koteli.toml` or
+`--llm-provider` with its key, and that model, base URL, and temperature for
+whichever of them the profile leaves unset. The seeded `agents.toml` declares
+its roles (`build`, `planner`, `architect`, `code-reviewer`: prompts and
+tools) that way, with providers only as commented examples, so a fresh install
+answers its first question on the offline `mock` provider with no key and no
+warning (I-082 S2). Profile resolution and backend health are application-owned.
 Private profile credentials and prompt text are not returned by daemon status
 or profile RPCs.
 

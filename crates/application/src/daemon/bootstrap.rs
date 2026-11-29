@@ -486,7 +486,7 @@ pub async fn bootstrap_daemon_runtime(
 
     let mut profiles = koteli_infrastructure::agent_profiles::load_user_agent_profiles();
     for profile in profiles.values_mut() {
-        profile.context_window = profile.context_window.or(config.context_window);
+        inherit_daemon_model(profile, config);
     }
     // WHY taken now: the profiles move into the behavior factory, and the
     // workflow commits each task at its profile's level (I-056 S4).
@@ -844,6 +844,35 @@ pub async fn bootstrap_daemon_runtime(
     })
 }
 
+/// Fill what `profile` leaves unset from the daemon's own model settings:
+/// its context window always, and, when it names no provider, the provider
+/// with the model, base URL, and temperature it does not set itself.
+///
+/// WHY a provider-less profile runs on the daemon's: a role in
+/// `agents.toml` (its prompt and tools) need not choose a model, and then
+/// answers with what `koteli.toml` or the command line chose, `mock` by
+/// default, so a fresh install answers offline (I-082 F1). Its key comes
+/// from the daemon's too: the registry gives a profile on the daemon's
+/// provider the daemon's key when the profile has none.
+fn inherit_daemon_model(
+    profile: &mut koteli_core::agent::AgentProfile,
+    config: &ResolvedDaemonConfig,
+) {
+    profile.context_window = profile.context_window.or(config.context_window);
+    if !profile.provider.trim().is_empty() {
+        return;
+    }
+    profile.provider = config.llm_provider.clone();
+    if profile.model.trim().is_empty() {
+        profile.model = config.llm_model.clone().unwrap_or_default();
+    }
+    profile.base_url = profile
+        .base_url
+        .take()
+        .or_else(|| config.llm_base_url.clone());
+    profile.temperature = profile.temperature.or(config.llm_temperature);
+}
+
 async fn create_default_backend(
     config: &ResolvedDaemonConfig,
     configured_model: Option<String>,
@@ -1156,6 +1185,78 @@ async fn evict_idle_validation_slots(runtime_root: std::path::PathBuf, idle: std
 mod tests {
     use super::*;
     use crate::daemon::{DaemonConfigOverrides, DaemonFileConfig, resolve_daemon_config};
+
+    fn daemon_on(provider: &str) -> ResolvedDaemonConfig {
+        resolve_daemon_config(
+            DaemonConfigOverrides {
+                llm_provider: Some(provider.into()),
+                llm_model: Some("daemon-model".into()),
+                llm_base_url: Some("http://127.0.0.1:1/v1".into()),
+                ..DaemonConfigOverrides::default()
+            },
+            DaemonFileConfig {
+                llm_temperature: Some(0.2),
+                context_window: Some(65_536),
+                ..DaemonFileConfig::default()
+            },
+            std::env::temp_dir(),
+        )
+        .unwrap()
+    }
+
+    fn role(provider: &str, model: &str) -> koteli_core::agent::AgentProfile {
+        koteli_core::agent::AgentProfile {
+            name: "build".into(),
+            description: "Build".into(),
+            provider: provider.into(),
+            model: model.into(),
+            api_key: String::new(),
+            base_url: None,
+            temperature: None,
+            context_window: None,
+            prompt: "You build.".into(),
+            tool_permissions: Default::default(),
+            fallback: Vec::new(),
+            escalate: None,
+            budget_usd: None,
+            reasoning: Vec::new(),
+            capabilities: Vec::new(),
+            consistency: None,
+        }
+    }
+
+    #[test]
+    fn a_profile_naming_no_provider_runs_on_the_daemons_model() {
+        let config = daemon_on("lm-studio");
+
+        let mut bare = role("", "");
+        inherit_daemon_model(&mut bare, &config);
+        assert_eq!(bare.provider, "lm-studio");
+        assert_eq!(bare.model, "daemon-model");
+        assert_eq!(bare.base_url.as_deref(), Some("http://127.0.0.1:1/v1"));
+        assert_eq!(bare.temperature, Some(0.2));
+        assert_eq!(bare.context_window, Some(65_536));
+        assert_eq!(bare.prompt, "You build.");
+
+        let mut own_model = role("", "qwen");
+        inherit_daemon_model(&mut own_model, &config);
+        assert_eq!(own_model.provider, "lm-studio");
+        assert_eq!(own_model.model, "qwen");
+    }
+
+    #[test]
+    fn a_profile_naming_a_provider_keeps_its_own_model_settings() {
+        let config = daemon_on("lm-studio");
+        let mut chosen = role("openai", "");
+
+        inherit_daemon_model(&mut chosen, &config);
+
+        assert_eq!(chosen.provider, "openai");
+        assert_eq!(chosen.model, "");
+        assert_eq!(chosen.base_url, None);
+        assert_eq!(chosen.temperature, None);
+        assert_eq!(chosen.context_window, Some(65_536));
+    }
 
     #[tokio::test]
     async fn default_mock_runtime_bootstraps_and_shuts_down_cleanly() {

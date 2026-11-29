@@ -127,3 +127,7 @@ or deferred by the user; no blocking finding open.
 - 2026-11-29 S1 done (T-336): `apps/cli/tests/end_to_end/` runs three
   scenarios on the real binaries; `kotelid` refuses `--port 0`, so the
   harness picks two free ports and retries once on a bind race.
+- 2026-11-29 S2 done (T-337): the seeded `agents.toml` names no provider,
+  and a provider-less profile runs on the daemon's model; F1's root was
+  that every client sends `default_agent` (`build`), so an empty roster
+  fails too (`agent profile "build" is not configured`). F3 untouched.
