@@ -258,7 +258,7 @@ attempt starts with none, numbered on from the earlier ones. `task status`
 shows each as `assumed <entity> at world v<n>: "<statement>" (open)`, and its
 JSON as the attempt's `assumptions` list.
 
-A sub-task started with `spawn_subtask` starts each fresh attempt holding its parent worker's open assumptions, with the parent's ids, shown `inherited from T-…` (I-078 S2, [semantic handoff](../agents/agent-model.md#built-so-far)).
+A sub-task started with `spawn_subtask` starts each fresh attempt holding its parent worker's open assumptions, with the parent's ids, shown `inherited from T-…` (I-078 S2), and a staged step's assumptions roll up to the ancestor that commits, whose `assumptions` check covers them against the world and its combined change (I-078 S3, [semantic handoff](../agents/agent-model.md#built-so-far)).
 
 Since I-077 S3 the world invalidates them. When a task's or a chat turn's
 commit lands, the runtime compares every other running attempt's open

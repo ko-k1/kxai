@@ -3953,6 +3953,9 @@ mod tests {
         now: StdMutex<(u64, crate::world::EntityTable)>,
         makers: StdMutex<HashMap<u64, String>>,
         edges: StdMutex<Vec<crate::world::CausalEdge>>,
+        /// The blocks each path's content holds, by path, whatever the
+        /// content.
+        blocks: StdMutex<HashMap<String, Vec<(String, String)>>>,
     }
 
     impl FakeWorld {
@@ -3983,6 +3986,23 @@ mod tests {
                 })
                 .collect()
         }
+
+        /// `entity` last changed at `version`, holding block `hash`, and
+        /// the world at `now`.
+        fn set_hashed(&self, entity: &str, path: &str, hash: &str, version: u64, now: u64) {
+            let mut table = crate::world::EntityTable::default();
+            table.entities.insert(
+                entity.into(),
+                crate::world::EntityRecord {
+                    kind: crate::world::EntityKind::RustSymbol,
+                    path: path.into(),
+                    span: None,
+                    hash: hash.into(),
+                    version,
+                },
+            );
+            *self.now.lock().unwrap() = (now, table);
+        }
     }
 
     #[async_trait]
@@ -4006,6 +4026,15 @@ mod tests {
         ) -> Result<(), crate::world::WorldError> {
             self.edges.lock().unwrap().extend(edges);
             Ok(())
+        }
+
+        async fn blocks_in(&self, path: &str, _: &[u8]) -> Vec<(String, String)> {
+            self.blocks
+                .lock()
+                .unwrap()
+                .get(path)
+                .cloned()
+                .unwrap_or_default()
         }
     }
 
@@ -4300,6 +4329,196 @@ mod tests {
         assert_eq!(kept[0].id, id);
         assert_eq!(kept[0].state, crate::assumption::AssumptionState::Open);
         assert_eq!(kept[0].entity_version, 3);
+    }
+
+    fn writing(paths: &[&str], parent: Option<TaskId>) -> Task {
+        Task {
+            context_refs: paths
+                .iter()
+                .map(|path| koteli_shared::task::ContextRef {
+                    kind: koteli_shared::task::ContextKind::File,
+                    id: (*path).into(),
+                    scope: koteli_shared::task::Scope::ReadWrite,
+                })
+                .collect(),
+            parent,
+            ..task()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_staged_steps_assumption_rolls_up_and_a_siblings_staged_change_invalidates_it() {
+        use crate::assumption::{AssumptionState, AssumptionTally};
+        const UTIL: &str = "rust:src/util.rs::helper#function";
+        let world = Arc::new(FakeWorld::default());
+        world.set_hashed(UTIL, "src/util.rs", "h1", 1, 3);
+        let runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(AssumingFactory::default()),
+        )
+        .with_assumption_world(world.clone());
+        let root = writing(&["src/lib.rs", "src/util.rs"], None);
+        let assuming = writing(&["src/lib.rs"], Some(root.id));
+        let rewriting = writing(&["src/util.rs"], Some(root.id));
+        for task in [&root, &assuming, &rewriting] {
+            runtime.tasks.write().await.insert(task.id, (*task).clone());
+        }
+        let stated = AssumptionTally::new(assuming.id, 0);
+        stated.state(UTIL.into(), "returns 1", 3, 1).unwrap();
+        stated
+            .state("rust:src/lib.rs::run#function".into(), "its own file", 3, 1)
+            .unwrap();
+        let mut timing = TaskTiming::default();
+        timing.begin_attempt(Duration::ZERO, Some(3));
+        timing.attempts[0].assumptions = stated.snapshot();
+        runtime
+            .task_timing
+            .write()
+            .await
+            .insert(assuming.id, timing);
+        let root_tally = AssumptionTally::new(root.id, 0);
+        runtime
+            .live_assumptions
+            .write()
+            .await
+            .insert(root.id, root_tally.clone());
+
+        runtime.roll_up_assumptions(assuming.id).await;
+
+        let rolled = root_tally.snapshot();
+        assert_eq!(
+            rolled.len(),
+            1,
+            "not the one about its own file: {rolled:?}"
+        );
+        assert_eq!(rolled[0].entity, UTIL);
+        assert_eq!(rolled[0].from_step, Some(assuming.id));
+        // The root's own `assume` and `withdraw` do not reach it.
+        assert!(root_tally.withdraw(UTIL).is_err());
+
+        let mut root_timing = TaskTiming::default();
+        root_timing.begin_attempt(Duration::ZERO, Some(3));
+        root_timing.attempts[0].assumptions = rolled.clone();
+        runtime
+            .task_timing
+            .write()
+            .await
+            .insert(root.id, root_timing);
+        let change = |content: &[u8]| koteli_shared::event::FileChange {
+            path: "src/util.rs".into(),
+            old_hash: None,
+            new_content: content.to_vec(),
+            change_type: koteli_shared::event::ChangeType::Modify,
+        };
+
+        // A sibling's change that leaves the definition's block alone.
+        world
+            .blocks
+            .lock()
+            .unwrap()
+            .insert("src/util.rs".into(), vec![(UTIL.into(), "h1".into())]);
+        let kept = runtime
+            .invalidate_by_staged(root.id, AgentId::new(), &[change(b"same")], rolled.clone())
+            .await;
+        assert_eq!(kept[0].state, AssumptionState::Open);
+        assert!(world.edges().is_empty());
+
+        // One that rewrites it.
+        world
+            .blocks
+            .lock()
+            .unwrap()
+            .insert("src/util.rs".into(), vec![(UTIL.into(), "h2".into())]);
+        let marked = runtime
+            .invalidate_by_staged(root.id, AgentId::new(), &[change(b"new")], rolled)
+            .await;
+        let by = format!("task {}'s staged change", rewriting.id);
+        assert_eq!(
+            marked[0].state,
+            AssumptionState::Invalidated {
+                invalidated_at: 3,
+                by: Some(by.clone()),
+            }
+        );
+        assert_eq!(
+            world.edges(),
+            vec![(
+                format!("assumption:{}", marked[0].id),
+                format!("task:{}", rewriting.id)
+            )]
+        );
+        let recorded = runtime.task_timing.read().await[&root.id].attempts[0]
+            .assumptions
+            .clone();
+        assert_eq!(recorded, marked, "listed on the root's attempt");
+        let refused = crate::assumption::unresolved(&marked, &world.now.lock().unwrap().1, 3);
+        assert_eq!(
+            refused,
+            [format!(
+                "src/util.rs::helper#function \"returns 1\" assumed by step {} (changed at world v3 by {by})",
+                assuming.id
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn another_commit_invalidates_a_rolled_up_assumption_with_no_notice_to_the_worker() {
+        use crate::assumption::{AssumptionState, AssumptionTally};
+        let world = Arc::new(FakeWorld::default());
+        world.set(HELPER, 1);
+        let (root, step) = (TaskId::new(), TaskId::new());
+        let steps = AssumptionTally::new(step, 0);
+        steps.state(HELPER.into(), "returns u32", 1, 1).unwrap();
+        let tally = AssumptionTally::new(root, 0);
+        tally.roll_up(step, steps.snapshot());
+        let bus = EventBus::new();
+        let mut events = bus.subscribe(crate::event::EventFilter::All);
+        let (tx, mut rx) = mpsc::channel(4);
+        world.set(HELPER, 2);
+
+        super::assumptions::revalidate(
+            world.as_ref(),
+            &tally,
+            Some("task other"),
+            super::assumptions::Recipient {
+                task_id: root,
+                agent_id: AgentId::new(),
+                mailbox: &tx,
+                bus: &bus,
+            },
+        )
+        .await;
+
+        assert!(
+            rx.try_recv().is_err(),
+            "a step's assumption is not the worker's to restate"
+        );
+        assert!(matches!(
+            tally.snapshot()[0].state,
+            AssumptionState::Invalidated {
+                invalidated_at: 2,
+                ..
+            }
+        ));
+        assert_eq!(
+            world.edges(),
+            vec![(format!("assumption:{step}-a1"), "world:2".into())]
+        );
+        let published = tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                if let Ok(Event::TaskAssumptionInvalidated { task_id, .. }) = events.recv().await {
+                    break task_id;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(published, root, "published for the ancestor");
+        // A continued attempt of the root drops it; its step rolls it up again.
+        let continued = AssumptionTally::continuing(root, 0, &tally.snapshot());
+        assert!(continued.is_empty());
     }
 
     #[tokio::test]

@@ -81,6 +81,10 @@ pub struct Assumption {
     /// handed (I-078); absent for its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_task: Option<TaskId>,
+    /// The step whose worker stated it, for one a staged step rolled up to
+    /// this task (I-078 S3); absent for its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_step: Option<TaskId>,
 }
 
 impl Assumption {
@@ -94,6 +98,7 @@ impl Assumption {
             entity_version: handed.entity_version,
             state: AssumptionState::Open,
             from_task: Some(from),
+            from_step: None,
         }
     }
 
@@ -126,6 +131,10 @@ pub trait AssumptionWorld: EntityLookup {
     async fn made_by(&self, version: u64) -> Option<String>;
     /// Keep `edges` in the causal graph.
     async fn record_invalidations(&self, edges: Vec<CausalEdge>) -> Result<(), WorldError>;
+    /// The entities `content` would hold as `path`, each with its block's
+    /// hash, as the world extracts them (I-078 S3: a staged change is not
+    /// in the world until its ancestor commits).
+    async fn blocks_in(&self, path: &str, content: &[u8]) -> Vec<(String, String)>;
 }
 
 /// The world version whose change makes `assumption` out of date in
@@ -156,8 +165,16 @@ pub fn unresolved(assumptions: &[Assumption], table: &EntityTable, now: u64) -> 
                 AssumptionState::Invalidated { invalidated_at, .. } => *invalidated_at,
                 AssumptionState::Open => changed_at(assumption, table, now)?,
             };
+            let by = match &assumption.state {
+                AssumptionState::Invalidated { by: Some(by), .. } => format!(" by {by}"),
+                _ => String::new(),
+            };
+            let step = assumption
+                .from_step
+                .map(|step| format!(" assumed by step {step}"))
+                .unwrap_or_default();
             Some(format!(
-                "{} \"{}\" (changed at world v{at})",
+                "{} \"{}\"{step} (changed at world v{at}{by})",
                 display_entity(&assumption.entity),
                 assumption.statement
             ))
@@ -184,6 +201,21 @@ pub fn invalidation_edge(
         format!("assumption:{}", assumption.id),
         crate::world::CausalKind::InvalidatedBy,
         format!("world:{version}"),
+        at,
+    )
+}
+
+/// The causal edge recording that `assumption` was invalidated by `task`'s
+/// staged change: `assumption:<id>` `invalidated_by` `task:<id>` (I-078 S3).
+pub fn invalidation_by_task_edge(
+    assumption: &Assumption,
+    task: TaskId,
+    at: chrono::DateTime<chrono::Utc>,
+) -> CausalEdge {
+    CausalEdge::new(
+        format!("assumption:{}", assumption.id),
+        crate::world::CausalKind::InvalidatedBy,
+        format!("task:{task}"),
         at,
     )
 }
@@ -328,12 +360,30 @@ impl AssumptionTally {
     /// they stay in the earlier attempt's record.
     pub fn continuing(task: TaskId, earlier: usize, kept: &[Assumption]) -> Self {
         let tally = Self::new(task, earlier);
+        // WHY not rolled-up ones: a continued attempt cannot restate or
+        // withdraw a step's assumption, and its steps roll theirs up again
+        // when they run again (I-078 S3).
         tally.lock().assumptions = kept
             .iter()
-            .filter(|assumption| assumption.state != AssumptionState::Withdrawn)
+            .filter(|assumption| {
+                assumption.state != AssumptionState::Withdrawn && assumption.from_step.is_none()
+            })
             .cloned()
             .collect();
         tally
+    }
+
+    /// Add what a staged step `step` assumed, as this task's, marked
+    /// `from_step` (I-078 decision 5); one rolled up from a step of its own
+    /// keeps that step.
+    pub fn roll_up(&self, step: TaskId, assumptions: Vec<Assumption>) {
+        let mut state = self.lock();
+        for mut assumption in assumptions {
+            assumption.from_step.get_or_insert(step);
+            assumption.from_task = None;
+            state.assumptions.retain(|held| held.id != assumption.id);
+            state.assumptions.push(assumption);
+        }
     }
 
     /// Record that the worker assumes `statement` about `entity`, which last
@@ -363,7 +413,9 @@ impl AssumptionTally {
         }
         let mut state = self.lock();
         if let Some(existing) = state.assumptions.iter_mut().find(|assumption| {
-            assumption.entity == entity && assumption.state != AssumptionState::Withdrawn
+            assumption.entity == entity
+                && assumption.state != AssumptionState::Withdrawn
+                && assumption.from_step.is_none()
         }) {
             existing.statement = statement;
             existing.world_version = world_version;
@@ -374,7 +426,9 @@ impl AssumptionTally {
         let open = state
             .assumptions
             .iter()
-            .filter(|assumption| assumption.state != AssumptionState::Withdrawn)
+            .filter(|assumption| {
+                assumption.state != AssumptionState::Withdrawn && assumption.from_step.is_none()
+            })
             .count();
         if open >= MAX_OPEN_ASSUMPTIONS {
             return Err(format!(
@@ -390,6 +444,7 @@ impl AssumptionTally {
             entity_version,
             state: AssumptionState::Open,
             from_task: None,
+            from_step: None,
         };
         state.next += 1;
         state.assumptions.push(assumption.clone());
@@ -404,7 +459,9 @@ impl AssumptionTally {
     pub fn withdraw(&self, entity: &str) -> Result<Assumption, String> {
         let mut state = self.lock();
         let Some(existing) = state.assumptions.iter_mut().find(|assumption| {
-            assumption.entity == entity && assumption.state != AssumptionState::Withdrawn
+            assumption.entity == entity
+                && assumption.state != AssumptionState::Withdrawn
+                && assumption.from_step.is_none()
         }) else {
             return Err(format!("you hold no assumption about {entity}"));
         };
@@ -688,7 +745,7 @@ mod tests {
         assert_eq!(
             unresolved,
             [
-                "src/lib.rs::parse#function \"holds\" (changed at world v5)",
+                "src/lib.rs::parse#function \"holds\" (changed at world v5 by task t2)",
                 "src/lib.rs \"holds\" (changed at world v6)",
             ]
         );
@@ -747,6 +804,7 @@ mod tests {
                 by: Some("task t2".into()),
             },
             from_task: None,
+            from_step: None,
         };
         let json = serde_json::to_value(&assumption).unwrap();
         assert_eq!(

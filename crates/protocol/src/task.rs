@@ -185,6 +185,7 @@ mod tests {
             invalidated_at: None,
             invalidated_by: None,
             from_task: Some("task-p".into()),
+            from_step: None,
         };
         assert_eq!(
             inherited.label(),
@@ -217,6 +218,7 @@ mod tests {
                     invalidated_at: None,
                     invalidated_by: None,
                     from_task: None,
+                    from_step: None,
                 },
                 TaskAssumption {
                     id: "t-a2".into(),
@@ -227,6 +229,7 @@ mod tests {
                     invalidated_at: Some(14),
                     invalidated_by: Some("task t2".into()),
                     from_task: None,
+                    from_step: None,
                 },
             ],
             ..TaskAttempt::default()
@@ -1306,6 +1309,10 @@ pub struct TaskAssumption {
     /// handed (I-078).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_task: Option<String>,
+    /// The step whose worker stated it, for one a staged step rolled up to
+    /// this task (I-078 S3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_step: Option<String>,
     /// Who made that change (`task <id>`, `chat <session>`, `outside
     /// koteli`), when known (I-077 S3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1328,11 +1335,11 @@ impl TaskAssumption {
             (Some(version), None) => format!("{} by world v{version}", self.state),
             (None, _) => self.state.clone(),
         };
-        let inherited = self
-            .from_task
-            .as_ref()
-            .map(|from| format!(", inherited from {from}"))
-            .unwrap_or_default();
+        let inherited = match (&self.from_task, &self.from_step) {
+            (Some(from), _) => format!(", inherited from {from}"),
+            (None, Some(step)) => format!(", from step {step}"),
+            (None, None) => String::new(),
+        };
         format!(
             "assumed {entity} at world v{}: {statement:?} ({state}{inherited})",
             self.world_version

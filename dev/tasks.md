@@ -28,6 +28,11 @@ None.
 
 ### I-078 A hierarchy root that hands work down semantically
 
+#### T-326: I-078 S3 — staged steps' assumptions rolled up
+- **Status**: ✅ done | **Priority**: medium | **Area**: core (assumption, runtime), application (world, tasks), protocol (task), infrastructure (workflow tests)
+- **Desc**: design decisions 5 and 6: a staged step's assumptions roll up to its parent's attempt (`from_step`), kept apart from the parent's own; before the parent's workflow, its combined change's definitions (`AssumptionWorld::blocks_in`) invalidate one another step's staged change rewrote, `invalidated_by task:<step>`, published for the parent; the `assumptions` check names the step.
+- **Acceptance passed** (2026-11-29): live with a scratch daemon and the stub: a split task on `src/lib.rs src/util.rs` whose `lib.rs` step assumed `src/util.rs::helper` while the `util.rs` step rewrote it; the root's attempt 1 showed `assumed src/util.rs::helper#function at world v1: "helper returns 1" (invalidated by world v1, task …'s staged change, from step …)`, failed `assumptions` ("… assumed by step … (changed at world v1 by task …'s staged change)"), attempt 2 committed; `causal.jsonl` holds `assumption:<step>-a1 invalidated_by task:<sibling>`. Unit tests seen failing under sabotage: the block comparison, the notice skipped for a rolled-up assumption.
+
 #### T-325: I-078 S2 — the handoff record
 - **Status**: ✅ done | **Priority**: medium | **Area**: shared (task), core (assumption, runtime), agents (coordinator, spawn, assume, context), application (factory, tasks), protocol (task), cli (task status)
 - **Desc**: design decisions 3, 4, and 7: `TaskBrief::handoff` (`from`, `intent`, `unknowns`, `assumptions`); `child_for` carries handed unknowns on, the factory hands a coordinator's steps the gateway's `missing_information`, `spawn_subtask` hands the parent's words and its worker's open assumptions; a fresh attempt of a handed task starts holding them (`from_task`); the worker's `handoff from task` block; the `Handoff` row and `inherited from` in `task status`.

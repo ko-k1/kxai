@@ -794,6 +794,13 @@ impl koteli_core::assumption::AssumptionWorld for WorldService {
         }
         self.evidence.record_evidence(Vec::new(), edges).await
     }
+
+    async fn blocks_in(&self, path: &str, content: &[u8]) -> Vec<(String, String)> {
+        entities_of(path, content)
+            .into_iter()
+            .map(|entity| (entity.id, entity.hash))
+            .collect()
+    }
 }
 
 impl WorldService {

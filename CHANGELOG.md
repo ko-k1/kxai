@@ -32,6 +32,11 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **A split task checks its steps' assumptions before it lands them (I-078 S3)**: a staged step's
+  assumptions roll up to the task that commits its change; one about a definition another step's staged
+  change rewrote, or that another commit changed, refuses that commit through the `assumptions` check,
+  naming the step, and is recorded as `invalidated_by` the sibling (`task:<id>`) or the world version.
+  `task status` shows them as `(…, from step T-…)`, and its JSON `from_step`.
 - **A split task hands its steps what the world does not hold (I-078 S2)**: a coordinated task's steps
   get the policy gateway's `missing_information` as unknowns, and a `spawn_subtask` child gets the parent
   task's words and the parent worker's open assumptions, held as its own (`inherited from T-…`, invalidated

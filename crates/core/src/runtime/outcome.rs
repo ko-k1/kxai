@@ -465,6 +465,9 @@ impl Runtime {
             .and_then(|timing| timing.attempts.last())
             .map(|attempt| (attempt.world_version, attempt.assumptions.clone()))
             .unwrap_or_default();
+        let assumptions = self
+            .invalidate_by_staged(task_id, agent_id, &output.changes, assumptions)
+            .await;
         let workflow_driver = self.workflow_driver.clone();
         let outcome_tx = self.outcome_tx.clone();
         self.workflow_tasks.spawn(async move {
@@ -564,6 +567,9 @@ impl Runtime {
         task_id: TaskId,
         agent_id: AgentId,
     ) -> Result<(), SystemError> {
+        // WHY before the merge: the merge ends the step's bookkeeping, and
+        // its parent must hold what it assumed before it lands it (I-078).
+        self.roll_up_assumptions(task_id).await;
         self.merge_task(task_id).await?;
         self.publish_event(Event::TaskCompleted(task_id, Ok(())), Some(agent_id), None)
             .await;
