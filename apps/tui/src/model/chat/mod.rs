@@ -534,7 +534,7 @@ impl ChatModel {
             show_help: false,
             show_about: false,
             show_agent_picker: false,
-            current_agent: AgentType::Ask,
+            current_agent: AgentType::Auto,
             agent_picker_selection: 0,
             show_theme_picker: false,
             theme_picker_selection: 0,
@@ -824,10 +824,22 @@ mod tests {
 
     #[test]
     fn agent_type_next_in_rotation_follows_picker_order() {
+        assert_eq!(AgentType::Auto.next_in_rotation(), AgentType::Build);
         assert_eq!(AgentType::Build.next_in_rotation(), AgentType::Plan);
         assert_eq!(AgentType::Plan.next_in_rotation(), AgentType::Ask);
         assert_eq!(AgentType::Ask.next_in_rotation(), AgentType::Refactor);
-        assert_eq!(AgentType::Refactor.next_in_rotation(), AgentType::Build);
+        assert_eq!(AgentType::Refactor.next_in_rotation(), AgentType::Auto);
+    }
+
+    #[test]
+    fn auto_is_the_daemons_auto_profile_and_writes_nothing_itself() {
+        assert_eq!(AgentType::list()[0], AgentType::Auto);
+        assert_eq!(AgentType::Auto.profile_name(), koteli_protocol::AUTO_AGENT);
+        assert_eq!(
+            AgentType::from_profile(koteli_protocol::AUTO_AGENT),
+            Some(AgentType::Auto)
+        );
+        assert!(!AgentType::Auto.allows_write());
     }
 
     #[test]

@@ -259,4 +259,6 @@ UNVERIFIED: whether a real model avoids a remembered failure.
 
 ## Overrides in force
 
-None
+- 2026-11-29, user instruction ([override](../docs/quality/agent-development-flow.md#overrides) 4):
+  no agent is chosen by default; a conversation runs in auto mode (T-338), done ahead of I-082 S3,
+  which resumes next.

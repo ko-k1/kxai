@@ -231,3 +231,82 @@ fn a_change_that_breaks_a_test_is_rejected_and_left_off_disk() {
         "a change failing its test reached the disk"
     );
 }
+
+/// What the fixture model saw of chat turns: their answers and delegations,
+/// not the worker's or the gateway's calls.
+fn chat_calls(scenario: &Scenario) -> Vec<String> {
+    scenario
+        .model
+        .seen()
+        .into_iter()
+        .filter(|line| line.starts_with("chat "))
+        .collect()
+}
+
+/// With no agent named, `ask` runs in auto mode: a change naming a project
+/// file is delegated by the daemon itself, with no chat model call, and the
+/// worker's change merges.
+#[test]
+fn with_no_agent_named_a_change_is_delegated_without_a_chat_model_call() {
+    let scenario = Scenario::start(append_marker);
+
+    let run = ask(&scenario, "change src/util.rs to add a comment");
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    let task = only_task(&scenario);
+    let id = task["id"].as_str().expect("task id").to_owned();
+    assert!(run.stderr.contains(&format!("task {id} Merged")), "{run}");
+    let on_disk = std::fs::read_to_string(scenario.project().join("src/util.rs")).unwrap();
+    assert_eq!(
+        on_disk,
+        format!("{UTIL_RS}{MARKER}"),
+        "the change is not on disk"
+    );
+    assert!(
+        chat_calls(&scenario).is_empty(),
+        "auto mode asked the chat model: {:?}",
+        scenario.model.seen()
+    );
+}
+
+/// A named agent keeps today's model-led turn: the same request is handed
+/// to the model, which answers it, and no task starts.
+#[test]
+fn a_named_agent_runs_the_turn_on_its_model_as_before() {
+    let scenario = Scenario::start(append_marker);
+
+    let run = scenario.cli(
+        &[
+            "ask",
+            "--yes",
+            "--timeout",
+            ASK_TIMEOUT_SECS,
+            "--agent",
+            "build",
+            "change src/util.rs to add a comment",
+        ],
+        ASK_DEADLINE,
+    );
+
+    assert_eq!(run.code, Some(0), "{run}");
+    assert!(
+        run.stdout.contains(ANSWER_PREFIX),
+        "the build agent's model did not answer\n{run}"
+    );
+    assert_eq!(
+        chat_calls(&scenario).len(),
+        1,
+        "expected one chat model call: {:?}",
+        scenario.model.seen()
+    );
+    let tasks = scenario.cli(&["task", "list"], READ_DEADLINE);
+    assert!(
+        tasks.stdout.contains("No tasks."),
+        "a task started\n{tasks}"
+    );
+}

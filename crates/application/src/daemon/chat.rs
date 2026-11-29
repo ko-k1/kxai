@@ -129,6 +129,45 @@ fn routed_permissions(
     }
 }
 
+/// The role profile a turn runs, or `None` for auto mode: the turn's own
+/// choice, else the daemon's `default_agent`, where
+/// [`AUTO_AGENT`](koteli_protocol::AUTO_AGENT) names auto mode.
+fn turn_role<'a>(requested: Option<&'a str>, default_agent: &'a str) -> Option<&'a str> {
+    match requested.unwrap_or(default_agent) {
+        koteli_protocol::AUTO_AGENT => None,
+        name => Some(name),
+    }
+}
+
+/// What an auto turn may delegate with: the authority `run_coding_task`
+/// requires. The delegated worker's own grants, checks, review, and the
+/// user's approval of the delegation still govern what it does.
+const AUTO_DELEGATION_AUTHORITY: ToolPermissions = ToolPermissions {
+    read: true,
+    write: true,
+    bash: true,
+    web: true,
+};
+
+/// What an auto turn may do itself: read and look things up.
+///
+/// WHY no writing or shell: auto mode hands every change to the worker
+/// pipeline, which plans, checks, and reviews it. A turn that edited files
+/// itself would skip all three (I-082 F13).
+fn auto_turn_permissions() -> ToolPermissions {
+    ToolPermissions {
+        write: false,
+        bash: false,
+        ..AUTO_DELEGATION_AUTHORITY
+    }
+}
+
+/// The prompt an auto turn runs with when no profile supplies one.
+const AUTO_PROMPT: &str = "You are koteli, a coding assistant in auto mode. Answer questions \
+by reading the project. You cannot edit files or run commands yourself: hand every change to \
+files to run_coding_task, which plans, checks, and reviews it. From the conversation, decide \
+which earlier messages belong to the new request, and give run_coding_task only what it needs.";
+
 fn turn_permissions(profile_grant: Option<ToolPermissions>) -> ToolPermissions {
     profile_grant.unwrap_or(ToolPermissions {
         read: true,
@@ -266,6 +305,9 @@ pub struct ChatService {
     /// messages may name.
     router: crate::router::RouterMode,
     router_world: Option<crate::world::WorldService>,
+    /// The agent a turn that names none runs (`default_agent`);
+    /// [`AUTO_AGENT`](koteli_protocol::AUTO_AGENT) unless configured.
+    default_agent: String,
     /// Where a turn's compiled context about the files its message names
     /// comes from (I-062 S2); none, no such context.
     turn_context: Option<Arc<crate::agent::ApplicationBehaviorFactory>>,
@@ -337,6 +379,7 @@ impl ChatService {
             conversations,
             unattended: Unattended::default(),
             router: crate::router::RouterMode::default(),
+            default_agent: koteli_protocol::AUTO_AGENT.to_owned(),
             router_world: None,
             turn_context: None,
             task_ledger: None,
@@ -351,6 +394,13 @@ impl ChatService {
     ) -> Self {
         self.router = mode;
         self.router_world = world;
+        self
+    }
+
+    /// Run a turn that names no agent on `agent`, or in auto mode when it
+    /// is [`AUTO_AGENT`](koteli_protocol::AUTO_AGENT).
+    pub fn with_default_agent(mut self, agent: impl Into<String>) -> Self {
+        self.default_agent = agent.into();
         self
     }
 
@@ -573,8 +623,12 @@ impl ChatService {
     }
 
     /// The route of `params`' last user message, unless routing is off.
-    async fn route_turn(&self, params: &ChatAgentStartParams) -> Option<crate::router::Route> {
-        if self.router == crate::router::RouterMode::Off || params.retry.is_some() {
+    async fn route_turn(
+        &self,
+        params: &ChatAgentStartParams,
+        mode: crate::router::RouterMode,
+    ) -> Option<crate::router::Route> {
+        if mode == crate::router::RouterMode::Off || params.retry.is_some() {
             return None;
         }
         let message = params
@@ -867,10 +921,14 @@ impl ChatService {
         source: TurnSource,
         client: &str,
     ) -> Result<ChatSessionStartResult, ChatSessionError> {
+        let role = turn_role(params.profile.as_deref(), &self.default_agent).map(str::to_owned);
+        // WHY: with no agent named, the system decides each turn's shape
+        // from the router: a change is delegated, anything else answered.
+        let auto = role.is_none();
         let resolved = self
             .behaviors
             .resolve_chat_backend_for(
-                params.profile.as_deref(),
+                role.as_deref(),
                 params.model_profile.as_deref(),
                 params.reasoning_effort,
             )
@@ -886,12 +944,27 @@ impl ChatService {
         if let Some(retry) = &params.retry {
             validate_retry(params.history.len(), retry).map_err(invalid)?;
         }
-        let permissions = turn_permissions(resolved.permissions);
-        let route = self.route_turn(&params).await;
+        // WHY `decide` for auto whatever `[router] mode` says: auto mode is
+        // the router choosing, so it cannot be advisory or off there.
+        let router = if auto {
+            crate::router::RouterMode::Decide
+        } else {
+            self.router
+        };
+        let permissions = if auto {
+            AUTO_DELEGATION_AUTHORITY
+        } else {
+            turn_permissions(resolved.permissions)
+        };
+        let route = self.route_turn(&params, router).await;
         // WHY withheld only from the turn's own workspace: under `decide` a
         // change naming project files is delegated, so the turn may read and
         // delegate but not edit them itself (I-056 S5).
-        let workspace_permissions = routed_permissions(self.router, route.as_ref(), permissions);
+        let workspace_permissions = if auto {
+            auto_turn_permissions()
+        } else {
+            routed_permissions(router, route.as_ref(), permissions)
+        };
         // The daemon caches fetched pages itself rather than per client, in
         // the directory it keeps for this project.
         let web_cache_dir = self
@@ -977,7 +1050,9 @@ impl ChatService {
             pipeline.tool_for_turn(coding_task::DelegatingTurn {
                 root: root.clone(),
                 permissions,
-                profile: params.profile.clone(),
+                // WHY the role and not the request: `auto` names no profile
+                // a task could run on.
+                profile: role.clone(),
                 overlay: workspace.overlay().clone(),
                 delegated: delegated.clone(),
                 progress: progress.clone(),
@@ -999,9 +1074,13 @@ impl ChatService {
             root: root.clone(),
             delegated: Box::new(move || delegated_flag.committed()),
         });
+        let prompt = match resolved.prompt {
+            None if auto => Some(AUTO_PROMPT.to_owned()),
+            prompt => prompt,
+        };
         let config = agent::turn_config(
             &params,
-            resolved.prompt,
+            prompt,
             resolved.context_window,
             self.workspace.auto_compact_threshold,
         );
@@ -1036,7 +1115,7 @@ impl ChatService {
         // design's item 3).
         let backend: Arc<dyn koteli_core::model::SamplingBackend> = match route.as_ref() {
             Some(route)
-                if self.router == crate::router::RouterMode::Decide
+                if router == crate::router::RouterMode::Decide
                     && route.class == crate::router::RouteClass::NewTask
                     && params.retry.is_none() =>
             {
@@ -1579,6 +1658,27 @@ mod tests {
             all
         );
         assert_eq!(routed_permissions(RouterMode::Decide, None, all), all);
+    }
+
+    #[test]
+    fn a_turn_runs_auto_unless_it_or_the_daemon_names_an_agent() {
+        use koteli_protocol::AUTO_AGENT;
+        assert_eq!(turn_role(None, AUTO_AGENT), None);
+        assert_eq!(turn_role(Some(AUTO_AGENT), "build"), None);
+        assert_eq!(turn_role(None, "build"), Some("build"));
+        assert_eq!(turn_role(Some("planner"), AUTO_AGENT), Some("planner"));
+    }
+
+    #[test]
+    fn an_auto_turn_reads_and_delegates_but_never_edits_or_runs_commands() {
+        let own = auto_turn_permissions();
+        assert!(own.read && own.web, "{own:?}");
+        assert!(!own.write && !own.bash, "{own:?}");
+        assert!(
+            crate::chat_tools::coding_task::delegation_granted(AUTO_DELEGATION_AUTHORITY),
+            "auto mode cannot delegate"
+        );
+        assert!(!crate::chat_tools::coding_task::delegation_granted(own));
     }
 
     #[tokio::test]

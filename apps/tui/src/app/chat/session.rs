@@ -30,7 +30,7 @@ impl App {
 
     pub fn switch_to_chat(&mut self) {
         if self.chat.workspace.is_none() {
-            self.open_chat_with_agent(AgentType::Ask);
+            self.open_chat_with_agent(AgentType::Auto);
         } else {
             self.mode = Mode::Chat;
             self.set_current_session_to_focused();
@@ -191,7 +191,7 @@ impl App {
 
         let agent_type = agent_type_from_name(&info.agent)
             .or_else(|| self.chat_model().map(|chat| chat.current_agent))
-            .unwrap_or(AgentType::Ask);
+            .unwrap_or(AgentType::Auto);
         let root = self.session.current_dir.clone();
         let ChatRuntime {
             launcher,
@@ -510,6 +510,7 @@ fn agent_type_from_name(name: &str) -> Option<AgentType> {
         .copied()
         .find(|agent| agent.name().eq_ignore_ascii_case(&normalized))
         .or(match normalized.as_str() {
+            "auto" => Some(AgentType::Auto),
             "builder" | "build" => Some(AgentType::Build),
             "planner" | "plan" => Some(AgentType::Plan),
             "architect" | "ask" => Some(AgentType::Ask),

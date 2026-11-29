@@ -254,6 +254,22 @@ mod tests {
         );
     }
 
+    /// A new TUI starts with no agent chosen: a blank tab is on Auto before
+    /// and after connecting to a daemon whose `default_agent` is unset.
+    #[tokio::test]
+    async fn a_blank_tab_starts_in_auto_mode() {
+        use crate::model::chat::AgentType;
+        let mut app = App::new_disconnected();
+        assert_eq!(app.chat_model().unwrap().current_agent, AgentType::Auto);
+
+        app.chat_model_mut().unwrap().current_agent = AgentType::Plan;
+        app.apply_daemon_connection(
+            DaemonHandle::with_test_default_agent(koteli_protocol::AUTO_AGENT),
+            Vec::new(),
+        );
+        assert_eq!(app.chat_model().unwrap().current_agent, AgentType::Auto);
+    }
+
     #[tokio::test]
     async fn connecting_gives_the_graph_each_tasks_session() {
         // WHY: replayed history arrives before any refresh, and without the

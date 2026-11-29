@@ -1530,6 +1530,13 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **No agent is chosen by default: conversations run in auto mode**: with no agent named, the daemon
+  decides each turn, delegating a change that names project files to the worker pipeline without a chat
+  model call, and answering anything else with read and web tools only. `default_agent` now defaults to
+  `auto` (`koteli-cli ask` without `--agent`, a blank TUI tab, which shows **Auto**, and a new GUI
+  conversation), and `--agent auto`, the TUI picker, and GUI `/agent auto` choose it. A named agent runs
+  as before. Set `default_agent = "build"` to keep the old default; a profile named `auto` now stops
+  `kotelid` from starting ([migration](docs/migrations/2026-11-auto-mode-default.md)).
 - **The compactor leaves task outcomes to the conversation's ledger (I-069 S3)**: its instructions say
   delegated tasks' results are kept outside the summary, so a compacted conversation's summary keeps goals,
   decisions with their reasons, and outstanding requests.

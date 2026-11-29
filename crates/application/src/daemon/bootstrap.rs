@@ -163,6 +163,8 @@ pub enum DaemonBootstrapError {
     ImageGeneration(String),
     #[error("failed to open the event journal: {0}")]
     EventJournal(#[from] koteli_infrastructure::event_journal::FileEventJournalError),
+    #[error("agent profiles cannot be used: {0}")]
+    AgentProfiles(String),
 }
 
 /// Undo, or keep when complete, every commit or rollback a crash interrupted
@@ -485,6 +487,7 @@ pub async fn bootstrap_daemon_runtime(
     let staging = Arc::new(StagingRegistry::default());
 
     let mut profiles = koteli_infrastructure::agent_profiles::load_user_agent_profiles();
+    refuse_reserved_profile_names(&profiles)?;
     for profile in profiles.values_mut() {
         inherit_daemon_model(profile, config);
     }
@@ -735,6 +738,7 @@ pub async fn bootstrap_daemon_runtime(
     )
     .with_unattended(unattended)
     .with_router(config.router, world.clone())
+    .with_default_agent(config.default_agent.clone())
     .with_turn_context(behaviors.clone());
     // WHY after the chat service: a gate no turn waits on is announced in
     // its conversation, which the chat service stores (ADR-0017).
@@ -842,6 +846,22 @@ pub async fn bootstrap_daemon_runtime(
         code_graphs,
         event_journal,
     })
+}
+
+/// Refuse profiles whose names mean something else to the daemon.
+fn refuse_reserved_profile_names(
+    profiles: &HashMap<String, koteli_core::agent::AgentProfile>,
+) -> Result<(), DaemonBootstrapError> {
+    // WHY refused and not skipped: `auto` names auto mode, so a profile of
+    // that name could never be chosen, and dropping it silently would leave
+    // the user wondering where their role went.
+    if profiles.contains_key(koteli_protocol::AUTO_AGENT) {
+        return Err(DaemonBootstrapError::AgentProfiles(format!(
+            "[agent.{0}] in agents.toml: \"{0}\" names auto mode; rename the profile",
+            koteli_protocol::AUTO_AGENT
+        )));
+    }
+    Ok(())
 }
 
 /// Fill what `profile` leaves unset from the daemon's own model settings:
@@ -1223,6 +1243,16 @@ mod tests {
             capabilities: Vec::new(),
             consistency: None,
         }
+    }
+
+    #[test]
+    fn a_profile_named_auto_is_refused_and_other_names_pass() {
+        let named = |name: &str| HashMap::from([(name.to_owned(), role("", ""))]);
+
+        let refused = refuse_reserved_profile_names(&named("auto")).unwrap_err();
+        assert!(refused.to_string().contains("[agent.auto]"), "{refused}");
+        assert!(refuse_reserved_profile_names(&named("build")).is_ok());
+        assert!(refuse_reserved_profile_names(&HashMap::new()).is_ok());
     }
 
     #[test]

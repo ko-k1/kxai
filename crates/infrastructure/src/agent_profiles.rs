@@ -580,6 +580,10 @@ auto_compact_threshold = 80
 # Skip confirmation for edit_file, write_file, and bash.
 # allow_destructive = false
 
+# What new conversations start with: "auto" (the default) answers a question
+# and delegates a change; a profile from agents.toml pins that agent.
+# default_agent = "auto"
+
 # TCP port (default 42137)
 # port = 42137
 
