@@ -667,3 +667,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-29 | curate | curation: no proposals; no lessons, none misled, reproduce-provider-error unused but added 12 days ago (under 30) | used: - | helped: - | misled: - | changed: -
 - 2026-11-29 | task | closed I-077 on its exit criteria with the user | used: improve-agents, select-work | helped: - | misled: - | changed: -
 - 2026-11-29 | task | proposed and approved I-078: a hierarchy root that hands work down semantically | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-29 | task | I-078 S1: hierarchy root and semantic handoff design accepted | used: plan-change, select-work, update-docs | helped: - | misled: - | changed: -

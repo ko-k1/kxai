@@ -11,7 +11,9 @@ reading_order: 1
 
 Status: **Partial — general-agent design with a Current subset: code
 workers, coordinators, and since I-052 a Tester step, a Planner, and Domain
-Leads that coordinate one area of a large task** as of 2026-11-25.
+Leads that coordinate one area of a large task; the hierarchy's root and
+the semantic handoff are designed, accepted, not yet built ([design](#the-root-and-the-semantic-handoff-design-i-078),
+I-078 S1)** as of 2026-11-29.
 
 > **⚠️ Design document.** The general agent hierarchy (a permanent Root
 > Coordinator, long-lived Domain Leads with domain context and peer sync) and
@@ -162,6 +164,157 @@ agents gain an explicit relation to the shared world:
   [Evidence Graph](../semantic/evidence-graph.md) and may need independent or
   deterministic verification before it counts as fact.
 
+## The root and the semantic handoff (design, I-078)
+
+**Accepted by the user 2026-11-29 (I-078 S1), with every recommendation below; not yet built.** It designs the
+[hierarchy](#agent-hierarchy)'s root for one daemon and the
+[semantic handoff](#semantic-extension) between a parent task and a child
+task; long-lived Domain Leads and the other parts of the semantic extension
+stay Future.
+
+### Evidence
+
+- **What a delegation's root does today.** A chat turn's `run_coding_task`
+  submits one top-level task ([conversational
+  agent](conversational-agent.md)). The factory plans it: the policy and the
+  policy gateway (with the Planner's ordering, I-052 S3) choose the steps, and
+  a plan of several steps runs as a `CoordinatorAgent`
+  (`crates/agents/src/coordinator.rs`), which starts one child per step, a
+  Domain Lead per area on large plans (I-052 S4), and validates the combined
+  change once. Context reaches every model call compiled from the world by
+  its files (I-060, I-065), and a conversation's delegated tasks are kept in
+  its ledger (I-069, `crates/application/src/ledger.rs`). Conflicts between
+  tasks are settled deterministically by the scheduler, definition locks,
+  and the workflow's checks ([consistency model](../core/consistency-model.md)).
+  Each part the sketch gives the root coordinator (planning, global context,
+  spawning Domain Leads, resolving conflicts) already belongs to one of these,
+  per delegation; nothing plans across delegations.
+- **What a coordinator's child inherits.** `child_for` copies the parent's
+  description (`<parent's description> — <its targets>`), its whole brief
+  (acceptance criteria, constraints, risk), its retry feedback, session,
+  read-only context, and budget share; `order_children` adds which files the
+  other steps change and which earlier steps it builds on. A child compiles
+  its own memory, world facts, and recent events from its targets.
+- **What a `spawn_subtask` child inherits.** The same `child_for`, then its
+  description is replaced by the parent worker's words
+  (`crates/agents/src/worker/spawn.rs:315`), so the parent task's own words
+  are gone; the parent worker's assumptions (I-077) are not passed.
+- **Unknowns.** The policy gateway's answer carries `missing_information`
+  (`koteli_core::task_policy::GatewayAnswer`), what its model says it would
+  need to be sure; it is parsed and never read. The plan's `unresolved`
+  holds one kind, "coupling of the targets is unknown", which the gateway is
+  asked to settle, and becomes a memory `unknown` only after the task ends.
+- **Assumptions and staging.** Code workers, the Tester included, state
+  assumptions; coordinators and Domain Leads state none (I-077 decision 1).
+  In the daemon every coordinator's step stages its accepted change for the
+  coordinator instead of committing it (`factory.rs`, `with_staging`), so a
+  step's change advances no world version: a sibling's staged change to a
+  definition a step assumed invalidates nothing, and the coordinator's
+  `assumptions` check reads only its own attempt's assumptions, which are
+  always empty. A step's assumptions are recorded with its attempt and never
+  checked when its change lands.
+
+### Options
+
+| The root | For | Against |
+|---|---|---|
+| R1. The delegation's top-level task: its coordinator, when its plan splits, is the root coordinator | Every role already runs there; no new agent or model call | Nothing plans across delegations of one conversation |
+| R2. A coordinator per conversation, living while the conversation does | Could plan across delegations | A long-lived agent and new model calls (non-goals); the ledger already gives each turn the conversation's tasks |
+| R3. One per daemon | Could plan across conversations | Conversations are separate users' work; the scheduler already shares the slots |
+
+| A handoff carries | For | Against |
+|---|---|---|
+| H1. Only what the world does not hold: the parent's intent, its unknowns, and a worker parent's assumptions | Entities, evidence, memory, and dependencies are already compiled per child from its files, so nothing is duplicated | A child cannot see what its parent saw unless it is in the world |
+| H2. Everything the sketch lists, copied | One self-contained record | Duplicates the compiled context and goes stale with it |
+
+| Assumptions across a handoff | For | Against |
+|---|---|---|
+| A1. Down from a `spawn_subtask` parent, and up from every staged child to the ancestor that commits | Covers both gaps found: the lost parent's reliance, and the step whose assumptions are never checked | Up needs the combined change compared with the steps' assumptions |
+| A2. Down only | Smaller | A step's assumptions stay unchecked when its change lands |
+
+### Decisions
+
+1. **The root is the delegation's top-level task (R1).** The policy, the
+   gateway, and the Planner plan it; its coordinator, when the plan splits,
+   is the root coordinator, and Domain Leads are its nested coordinators; the
+   conversation's ledger and the compiled context are its global context;
+   the scheduler, definition locks, and the workflow resolve conflicts. No
+   permanent or per-conversation agent, and no new model call. The agent
+   model's table and glossary say so once built.
+2. **A Domain Lead keeps nothing beyond its task.** It stays a coordinator
+   for one area of one task; a long-lived lead stays Future.
+3. **The handoff record (H1).** A child task gains an optional `handoff`,
+   copied when the child is made, so a child that outlives a restart or its
+   parent's attempt still has it: `from` (the parent task), `intent` (the
+   parent's first description line, set only when the child's description
+   does not start with it, as for `spawn_subtask`), `unknowns` (the
+   gateway's `missing_information` for the parent's plan, at most 5 of 200
+   characters each), and `assumptions` (below). Its worker sees it after its
+   instruction as one untrusted block, `handoff from task T-…`, because the
+   unknowns are a model's words. Entities, evidence, memory, and dependencies
+   are not copied: the child compiles them from its own files.
+4. **Assumptions down (A1).** A `spawn_subtask` child starts with its parent
+   worker's open assumptions, at most 20, with their ids and versions and
+   marked `inherited from T-…`; the child's attempt holds them as its own, so
+   I-077's invalidation and `assumptions` check apply to it unchanged. One
+   about a definition in the child's own targets is also listed in the block
+   as "your parent relies on this; keep it true or say why not". A
+   coordinator's or a Domain Lead's child inherits none: they state none.
+5. **Assumptions up (A1).** When a staged child ends, its last attempt's open
+   and invalidated assumptions roll up to the parent, and on to the ancestor
+   that commits. That ancestor's `assumptions` check covers them with its
+   own: against the world's entity versions, as I-077 does, and against the
+   combined change, where an assumption about a definition that another
+   step's staged change rewrote, and the step itself did not, is invalidated
+   by that step. The refusal names the step and its assumption and is soft
+   and not fatal, so the ancestor retries as it does today; the retried steps
+   state their assumptions again.
+6. **Recorded against both.** The ancestor's attempt lists the rolled-up
+   assumptions as `(from step T-…)`; an invalidation keeps the step's
+   assumption id, so `assumption:<step>-a<n>` `invalidated_by` names it, by
+   the world version or, for a sibling's staged change, `task:<sibling>`
+   (`invalidated_by` gains that node kind, additive); `TaskAssumptionInvalidated`
+   is published for the ancestor.
+7. **Shown.** `task status` shows a child's `handoff from T-…: intent "…";
+   unknowns: …`, an inherited assumption's `inherited from T-…`, and an
+   ancestor's rolled-up ones; the task's wire record gains an optional
+   `handoff` and an assumption an optional `from_task`, both additive.
+8. **Not built here.** A root that plans across delegations (R2, R3);
+   long-lived Domain Leads; telling a running step when a sibling stages a
+   change (it is caught at the ancestor's commit); copying entities,
+   evidence, or memory into the handoff (H2).
+
+### Changes for the user to decide
+
+- The root as the delegation's top-level task, with no new agent (R1).
+- A persisted change, additive: the optional `handoff` on a task's record,
+  and the optional `from_task` on an assumption; the `task:` node as an
+  `invalidated_by` target.
+- A wire change, additive: `handoff` and `from_task` in `task status`.
+- The queue's acceptance, changed by decisions 4 and 5: S2 shows a
+  coordinated step's handoff (intent, unknowns) and a `spawn_subtask`
+  child's inherited assumption; S3 is the roll-up: a step's assumption that a
+  sibling's staged change or another commit broke refuses the ancestor's
+  commit, recorded against both.
+
+### Decided
+
+Decisions 1 to 8, accepted 2026-11-29: the root as the delegation's
+top-level task (R1), the handoff of only what the world does not hold (H1),
+assumptions down from `spawn_subtask` and up from every staged step (A1),
+every additive persisted and wire change listed above, and the revised
+queue (S2 the handoff shown, S3 the roll-up).
+
+### Unknowns
+
+- How often the gateway's `missing_information` says anything a worker can
+  use: the stub sends none, and no recorded real-model answer is kept.
+  Measured by S2's live check only if the user allows a real model.
+- The cost of a refused ancestor: its retry re-runs its steps, which may cost
+  more than the assumption saves; seen only in S3's live check.
+- Whether comparing a sibling's staged change needs the world's block
+  extraction on content not yet committed; S3's code reading decides where
+  it runs.
 ---
 
 ## Related documents

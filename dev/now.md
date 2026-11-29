@@ -25,7 +25,7 @@ are evidenced, this section returns to `None` and the queue is removed.
   - S2: the handoff record built for the handoffs S1 chooses: a child's worker gets its parent's intent, unknowns, and assumptions about its targets as compiled context, and `task status` shows them as inherited; seen live.
   - S3: an inherited assumption invalidated by a commit is told to the child, refuses the child's commit as I-077 does, and is recorded against the parent; plus the root S1 decides, if it needs code; seen live.
 - **Non-goals**: a distributed hierarchy or peers as roots; long-lived agents that outlive their tasks, unless S1 finds the root needs one; beliefs, hypotheses, plans, and intents as kinds of their own; new model calls for the root.
-- **Decisions to make**: S1's choices.
+- **Decisions to make**: none; S1's were accepted 2026-11-29 (R1, H1, A1, and the revised S2/S3 acceptance).
 - **First Vertical Slice**: S1.
 - **Dependencies**: I-077 (assumptions, invalidation, the `assumptions` check), I-052 (the Tester, the Planner, Domain Leads), I-060 (the Context Compiler), the handoff ledger (`koteli_core::handoff`).
 - **Verification**: unit tests seen failing first; a live check with the stub per build slice; the gate.
@@ -37,9 +37,9 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A design decides the hierarchy's root and the handoff record, and which handoffs carry assumptions; the user decides. | to create | pending |
-| S2 | A coordinated task's step shows what it inherited from its parent (intent, unknowns, an assumption about its target) in `task status`, and its worker's context carries them, seen live. | to create | pending |
-| S3 | A commit changing a definition a step inherited an assumption about invalidates it for the step and the parent, and refuses the step's commit until it is restated or withdrawn, seen live. | to create | pending |
+| S1 | A design decides the hierarchy's root and the handoff record, and which handoffs carry assumptions; the user decides. | T-324 | done |
+| S2 | A coordinated task's step shows its `handoff from T-…` (intent, unknowns) in `task status` and its worker's context carries it; a `spawn_subtask` child shows an assumption `inherited from T-…`; seen live. | to create | pending |
+| S3 | A step's assumption that a sibling's staged change (or another commit) broke refuses the committing ancestor's `assumptions` check, naming the step, with `invalidated_by` recorded for the step's assumption and listed on the ancestor, seen live. | to create | pending |
 
 ## Last closed
 
