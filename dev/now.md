@@ -15,33 +15,20 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-081
-- **Status**: approved (by the user 2026-11-29, "Approve I-081")
-- **Outcome**: **evidence from every change, not only tasks**: a chat turn's commit and an edit observed outside koteli leave evidence as a finished task does: what changed (a commit item about the definitions the version changed), the checks the chat turn ran on it when it ran any (its `bash` runs of a project's test or build command, or `[[command_tool]]` checks, as S1 decides), and, for an outside edit, that nothing koteli ran checked it. The Semantic World section a worker or reviewer reads, `world why`, and project memory then see those changes with what is known of them instead of `UNKNOWN`. Seen live with the stub: a chat turn edits a definition and runs a check, and a worker on a dependent file is told the definition changed in that chat turn, checked or not.
-- **Why now**: every row is Partial and only the user's 2026-11-28 groups are in scope; Evidence graph and verification is in "Semantic World depth". It enables several capabilities: the Semantic World section stops reading `UNKNOWN` for definitions chat turns or outside edits changed (I-060 S3), `world why` shows how a chat or outside change was checked (I-079; a chat turn as a maker is still unverified live), and memory can remember chat-turn outcomes as it does tasks' (I-054). Ranked over: `STALE` for sources other than evidence (the runner-up: one row, its sources mostly already filtered or dated), `spawn_subtask` without waiting and counting a running attempt's spend (each enables one), memory retrieval beyond one hop (a refinement of a working row).
-- **Source gaps**: Semantic World (Evidence graph and verification); owning page: [evidence graph](../docs/semantic/evidence-graph.md); related: [verification model](../docs/semantic/verification-model.md), [conversational agent](../docs/agents/conversational-agent.md), [semantic world](../docs/semantic/semantic-world.md).
-- **Scope**:
-  - S1 (design, no code): which sources leave evidence (chat-turn commits, chat-turn checks, observed outside edits, human approvals), what each item says and is about, its provenance and how far it can be trusted (a chat turn's own `bash` output is the model's choice of command), which commands count as checks, how the Semantic World section, `world why`, and memory read them, and what an older daemon reads; fix the evidence page's outdated Status line (I-070 built claims and adversarial verification).
-  - S2: chat-turn commits and observed outside edits recorded as evidence, read by the Semantic World section and `world why`; seen live.
-  - S3: the checks a chat turn ran recorded against what it committed, and memory from chat-turn outcomes as S1 decides; seen live.
-- **Non-goals**: new validation of chat turns (a chat commit stays as it is); evidence from peers; evidence a model asserts without a check.
-- **Decisions to make**: none; S1's were accepted 2026-11-29 (C1, F1, no memory from chat turns).
-- **First Vertical Slice**: S1.
-- **Dependencies**: I-055 (evidence store, world versions), I-060 S3 (the Semantic World section), I-061 (chat and outside changes advance the world), I-079 (`world why`), I-054 (memory).
-- **Verification**: unit tests seen failing first; a live check with the stub per build slice; the gate.
-- **Feedback checkpoint**: after S1.
-- **Exit criteria**: S3 seen live; the Evidence graph row's "Missing" names only what the user agrees remains.
-- **Deferred**: none yet.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | A design decides which sources leave evidence, what it says, and how far it is trusted; the user decides. | T-333 | done |
-| S2 | After a chat turn changes `helper`, `world entity` lists a commit item from that chat turn and a worker's Semantic World section shows it instead of `UNKNOWN`, seen live. | T-334 | done |
-| S3 | A chat turn's run of the project's validation command after it changed `helper` is kept as a check about it, read by `world why` and the Semantic World section, and a run its later edits made out of date is not, seen live. | T-335 | done |
+None
 
 ## Last closed
+
+I-081 (evidence from every change, not only tasks) closed 2026-11-29 on its
+exit criteria: the design (S1, T-333); a chat turn's commit and an observed
+outside edit kept as commit items with a `source`, read by the Semantic
+World section, `world entity`, and `world why` (S2, T-334); a chat turn's
+run of the project's exact validation command kept as a check of the
+committed files holding the bytes it ran on, a run its later edits made out
+of date dropped (S3, T-335), each seen live. The user agreed the Evidence
+graph row's Missing list (evidence from peers, checks for non-Cargo
+validation, no memory from chat turns). Still UNVERIFIED: whether a real
+model runs the exact validation command.
 
 I-080 (renamed and moved definitions keep their history) closed 2026-11-29
 on its exit criteria: the design (S1, T-330); renames and moves detected as
