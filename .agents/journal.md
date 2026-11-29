@@ -682,3 +682,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-29 | task | I-080 S3: assumptions and memory follow a rename; seen live with the stub | used: live-check-delegation, plan-change, select-work, verify-change | helped: - | misled: - | changed: -
 - 2026-11-29 | task | closed I-080 on its exit criteria with the user | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-29 | task | proposed and approved I-081: evidence from chat turns and outside edits | used: select-work | helped: - | misled: - | changed: -
+- 2026-11-29 | task | I-081 S1: evidence from every change design accepted | used: plan-change, select-work, update-docs | helped: - | misled: - | changed: -

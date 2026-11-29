@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-081 Evidence from every change, not only tasks
+
+#### T-333: I-081 S1 — design evidence from every change
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs (evidence graph)
+- **Desc**: the [design](../docs/semantic/evidence-graph.md#evidence-from-every-change-design-i-081): commit items from chat turns and outside edits, a chat turn's run of the project's own validation commands as a check, `Evidence` with an optional `source`, and how the Semantic World section, `world why`, and `world entity` read them; fix the evidence page's outdated Status.
+- **Acceptance passed** (2026-11-29): the user accepted every recommendation (the project's own commands as a chat turn's checks, the optional `source` on `Evidence`, no memory from chat turns).
+
 ### I-080 Renamed and moved definitions keep their history
 
 #### T-332: I-080 S3 — assumptions and memory follow a rename

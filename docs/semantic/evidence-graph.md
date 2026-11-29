@@ -9,7 +9,7 @@ reading_order: 12
 
 # Evidence Graph
 
-Status: **Partial — design, proposed; a persisted evidence store of checks, reviews, and commits linked to entities is built ([what exists today](#what-exists-today), I-055 S3); claims, required evidence, and adversarial verification are Future** as of 2026-11-26.
+Status: **Partial — design, proposed; a persisted evidence store of checks, reviews, and commits linked to entities is built ([what exists today](#what-exists-today), I-055 S3), and so are a claim per acceptance criterion and a falsifier of what only a model found met ([adaptive orchestration](../core/adaptive-orchestration.md#what-exists-today), I-070); [evidence from every change](#evidence-from-every-change-design-i-081) is designed, accepted, not yet built (I-081 S1); required evidence is Future** as of 2026-11-29.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -85,6 +85,105 @@ is preferable to fabricated certainty.
 ## Summary
 
 The Evidence Graph gives `koteli` a structured epistemic layer for deciding what is known, what is supported, and what remains uncertain.
+
+## Evidence from every change (design, I-081)
+
+**Accepted by the user 2026-11-29 (I-081 S1), with every recommendation below; not yet built.** It designs evidence from changes
+no task made: chat turns' commits and checks, and edits observed outside
+koteli.
+
+### Evidence
+
+- **Only tasks leave evidence.** `evidence_from(record, …)`
+  (`crates/core/src/world/mod.rs`) derives check, review, and commit items
+  from a finished task's record when the record store saves it
+  (`EvidenceKeepingStore`); every `Evidence` names its `task` and
+  `attempt`.
+- **Other changes advance the world only.** A chat turn's commit reaches the
+  world through the same `WorldObserver::committed(commit, files, session)`
+  a task's does (`crates/core/src/snapshot_pins.rs`), and an outside edit
+  through `WorldService::observe` (commit `outside`); both record a version
+  and its entities, nothing more.
+- **What readers then show.** The Semantic World section
+  (`crates/application/src/world_facts.rs`) names who made a block's last
+  change (`block changed at v9 by chat chat-1`) and then reads the latest
+  evidence about it: a task's, now `STALE`, or `UNKNOWN: no evidence
+  recorded`. `world why` reaches a chat turn or outside edit as a maker with
+  nothing under it.
+- **What a chat turn runs.** A turn's `bash` and `[[command_tool]]` run in
+  the turn's materialized workspace; each returns `exit code: N` and its
+  output (`crates/infrastructure/src/tools/workspace_bash.rs`). The command
+  is the model's choice. The project's own checks are the commands its
+  validation runs (`ValidationConfig`: build, lint, tests).
+- **Formats.** `Evidence` denies unknown fields and requires `task`; an
+  older daemon skips a line it cannot read, with a warning
+  (`crates/infrastructure/src/world_store.rs`).
+- **Memory.** Project memory is derived from task records (`items_from`);
+  a conversation's own continuity is its ledger (I-069).
+
+### Options
+
+| What a chat turn's check is | For | Against |
+|---|---|---|
+| C1. A `bash` or `[[command_tool]]` run whose command is exactly one of the project's validation commands, kept when no file it ran on changed before the turn committed | The outcome is the exit code of the project's own check; a check the turn's later edits made out of date is not kept | A test run with other flags (`cargo test -p x`) is not a check |
+| C2. Every `bash` run with exit 0 | Catches every test run | `ls` passes too; the model chooses what "passed" means |
+| C3. None; only the commit | Smallest | A chat-made change still reads unchecked when it was checked |
+
+| How an item without a task is kept | For | Against |
+|---|---|---|
+| F1. `task` optional and a `source` (`chat:<session>` or `outside`), on the same line format | One store, one reader; an older daemon skips the new lines | The new lines are invisible to an older daemon |
+| F2. A separate store per source | Older daemons untouched | Every reader joins two stores |
+
+### Decisions
+
+1. **Sources.** A chat turn's commit and an observed outside edit each leave
+   a commit item about the entities their version changed: `committed
+   src/util.rs (chat <session>)`, provenance `system`; `changed outside
+   koteli; no check koteli ran covers it`, provenance `system`, outcome
+   skipped. Human approvals are already a task's `gate` check and stay so.
+2. **A chat turn's checks (C1).** A `bash` or `[[command_tool]]` run whose
+   command, trimmed, equals one of the project's validation commands is kept
+   with its exit code and the hashes of the turn's staged files then. At
+   commit, each kept run whose files still hold those hashes becomes a check
+   item about the version's entities, `Tests passed (chat <session>)` or
+   `failed`, provenance `system` for the outcome and the run's command in
+   the statement; one whose files changed later is dropped, as it checked
+   other code. A run before any edit checks the files as they were and is
+   kept only for unchanged files.
+3. **Format (F1).** `Evidence` gains an optional `source` (`chat:<session>`
+   or `outside`), and `task` becomes optional when it is set; world format
+   1 stays. An older daemon skips these lines.
+4. **Readers.** The Semantic World section reads them as it reads a task's
+   (`commit (chat <session>): passed`, `… unchecked`), so a chat-made change
+   no longer reads `UNKNOWN`; `world why` lists a version's own items under
+   its chat or outside maker; `world entity` shows them with their source.
+5. **Not built here.** Memory from chat turns (their continuity is the
+   ledger, and a decision item rests on the file it changed, so it would go
+   stale at the next edit); checks other than the project's commands (C2);
+   evidence from peers; a chat commit gated on its checks (non-goal).
+
+### Changes for the user to decide
+
+- A persisted change, additive in kind: `Evidence` with an optional `source`
+  and an optional `task` (world format 1 stays; an older daemon skips those
+  lines).
+- A wire change, additive: an optional `source` on an evidence summary in
+  `world.entity`.
+- The queue's S3 acceptance, changed by decision 5: S3 records a chat turn's
+  checks; memory from chat turns is not built.
+
+### Decided
+
+Decisions 1 to 5, accepted 2026-11-29: commit items from chat turns and
+outside edits, a chat turn's run of the project's own validation commands
+as a check (C1), the optional `source` on `Evidence` (F1), the readers, and
+no memory from chat turns; S3 records a chat turn's checks.
+
+### Unknowns
+
+- How often a chat turn runs the project's exact validation command: a
+  model often runs a narrower one. Counted in S3 on the stub only; a real
+  model's habit needs a real run.
 
 ## What exists today
 
