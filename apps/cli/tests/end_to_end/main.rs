@@ -1,0 +1,167 @@
+//! Linked tests: the real `kotelid` and `koteli-cli` processes, wired to a
+//! scripted fixture model, prove that the functions each unit test covers
+//! are connected along a user's path ([testing strategy]).
+//!
+//! Each scenario owns its directory, its fixture model, and its daemon, all
+//! on OS-assigned ports with an isolated home; none reaches a real model or
+//! the user's `~/.koteli`.
+//!
+//! [testing strategy]: ../../../../docs/quality/testing-strategy.md#linked-tests
+
+mod fixture_model;
+mod harness;
+
+use std::time::Duration;
+
+use fixture_model::ANSWER_PREFIX;
+use harness::{Run, Scenario, UTIL_RS};
+
+/// A chat turn or delegation's own bound inside `ask`.
+const ASK_TIMEOUT_SECS: &str = "150";
+/// The test's bound on one `ask`, past `ask`'s own.
+const ASK_DEADLINE: Duration = Duration::from_secs(180);
+/// The bound on a read-only command.
+const READ_DEADLINE: Duration = Duration::from_secs(30);
+
+const MARKER: &str = "// edited by the fixture worker\n";
+
+fn append_marker(_path: &str, content: &str) -> String {
+    format!("{content}{MARKER}")
+}
+
+/// Breaks `lib.rs`'s test: `add(1, 2)` becomes 5.
+fn break_helper(_path: &str, content: &str) -> String {
+    content.replace("x + 1", "x + 2")
+}
+
+fn ask(scenario: &Scenario, prompt: &str) -> Run {
+    scenario.cli(
+        &["ask", "--yes", "--timeout", ASK_TIMEOUT_SECS, prompt],
+        ASK_DEADLINE,
+    )
+}
+
+/// The only task the daemon knows, from `task list --output json`.
+fn only_task(scenario: &Scenario) -> serde_json::Value {
+    let run = scenario.cli(&["--output", "json", "task", "list"], READ_DEADLINE);
+    assert_eq!(run.code, Some(0), "task list failed\n{run}");
+    let list = run.json();
+    let tasks = list
+        .as_array()
+        .or_else(|| list["tasks"].as_array())
+        .unwrap_or_else(|| panic!("task list holds no task array: {list}"));
+    assert_eq!(tasks.len(), 1, "expected one task: {list}");
+    tasks[0].clone()
+}
+
+fn task_status(scenario: &Scenario, id: &str) -> serde_json::Value {
+    let run = scenario.cli(&["--output", "json", "task", "status", id], READ_DEADLINE);
+    assert_eq!(run.code, Some(0), "task status failed\n{run}");
+    run.json()
+}
+
+#[test]
+fn a_question_is_answered_by_the_configured_model() {
+    let scenario = Scenario::start(append_marker);
+
+    let run = ask(&scenario, "What does add do?");
+
+    assert_eq!(run.code, Some(0), "{run}");
+    assert!(
+        run.stdout
+            .contains(&format!("{ANSWER_PREFIX}What does add do?")),
+        "the model's answer is not printed\n{run}"
+    );
+    assert!(
+        scenario
+            .model
+            .seen()
+            .iter()
+            .any(|line| line.starts_with("chat answers")),
+        "the fixture model answered no chat turn: {:?}",
+        scenario.model.seen()
+    );
+    let tasks = scenario.cli(&["task", "list"], READ_DEADLINE);
+    assert!(
+        tasks.stdout.contains("No tasks."),
+        "a question made a task\n{tasks}"
+    );
+}
+
+#[test]
+fn a_delegated_change_merges_and_every_record_agrees() {
+    let scenario = Scenario::start(append_marker);
+
+    let run = ask(&scenario, "TARGETS: src/util.rs");
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    let task = only_task(&scenario);
+    let id = task["id"].as_str().expect("task id").to_owned();
+    // Progress and the task's outcome go to stderr; stdout keeps the answer.
+    assert!(run.stderr.contains(&format!("task {id} Merged")), "{run}");
+
+    let on_disk = std::fs::read_to_string(scenario.project().join("src/util.rs")).unwrap();
+    assert_eq!(
+        on_disk,
+        format!("{UTIL_RS}{MARKER}"),
+        "the merged change is not on disk"
+    );
+
+    let status = task_status(&scenario, &id);
+    assert_eq!(status["verification"], "VERIFIED", "{status:#}");
+    let world = scenario.cli(&["world", "entity", "src/util.rs"], READ_DEADLINE);
+    assert!(
+        world
+            .stdout
+            .contains(&format!("file:src/util.rs v1 by {id}")),
+        "the world does not name the task as the file's maker\n{world}"
+    );
+    let memory = scenario.cli(&["memory", "list"], READ_DEADLINE);
+    assert!(
+        memory.stdout.contains(&id) && memory.stdout.contains("merged"),
+        "project memory does not record the merge\n{memory}"
+    );
+}
+
+#[test]
+fn a_change_that_breaks_a_test_is_rejected_and_left_off_disk() {
+    let scenario = Scenario::start(break_helper);
+
+    let run = ask(&scenario, "TARGETS: src/util.rs");
+
+    // 5: the operation failed (the CLI exit contract).
+    assert_eq!(run.code, Some(5), "{run}");
+    assert!(run.stderr.contains("Nothing was committed."), "{run}");
+    let task = only_task(&scenario);
+    let id = task["id"].as_str().expect("task id").to_owned();
+    let status = task_status(&scenario, &id);
+    assert_eq!(status["verification"], "FAILED", "{status:#}");
+    let attempts = status["timing"]["attempts"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no attempts: {status:#}"));
+    let last = attempts.last().expect("an attempt");
+    assert_eq!(last["outcome"], "failed", "{status:#}");
+    assert_eq!(last["failure"], "checks", "{status:#}");
+    let failed: Vec<&str> = last["checks"]
+        .as_array()
+        .expect("checks")
+        .iter()
+        .filter(|check| check["status"] == "failed")
+        .filter_map(|check| check["name"].as_str())
+        .collect();
+    assert_eq!(
+        failed,
+        ["Tests"],
+        "only the broken test should fail: {status:#}"
+    );
+    let on_disk = std::fs::read_to_string(scenario.project().join("src/util.rs")).unwrap();
+    assert_eq!(
+        on_disk, UTIL_RS,
+        "a change failing its test reached the disk"
+    );
+}
