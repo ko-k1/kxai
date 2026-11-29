@@ -828,6 +828,19 @@ pub struct InvalidatedAssumption {
     pub by: Option<String>,
 }
 
+/// An assumption a worker stated whose definition was renamed or moved
+/// (I-080 S3): it now names the new id and stays open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenamedAssumption {
+    /// `<task>-a<n>`.
+    pub id: String,
+    /// The entity it was about.
+    pub from: String,
+    /// The entity it is about now.
+    pub to: String,
+    pub statement: String,
+}
+
 /// Files an attempt read that a chat turn's commit then changed, or that
 /// depend on files it changed: the chat-turn counterpart of [`StaleRead`].
 ///

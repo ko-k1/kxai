@@ -970,8 +970,62 @@ impl koteli_core::assumption::EntityLookup for WorldService {
     }
 }
 
+impl WorldService {
+    /// `ids` followed by every id they were renamed or moved from, at most
+    /// ten links back each (I-080 S3: memory about a former id reaches its
+    /// continuation).
+    pub(crate) async fn with_former(&self, ids: Vec<String>) -> Vec<String> {
+        let Ok(edges) = self.evidence.edges().await else {
+            return ids;
+        };
+        let mut all = ids.clone();
+        let mut frontier = ids;
+        for _ in 0..koteli_core::causal_query::MAX_RENAMES {
+            let next: Vec<String> = edges
+                .iter()
+                .filter(|edge| edge.kind == CausalKind::RenamedTo)
+                .filter(|edge| {
+                    edge.to
+                        .strip_prefix("entity:")
+                        .is_some_and(|to| frontier.iter().any(|id| id == to))
+                })
+                .filter_map(|edge| edge.from.strip_prefix("entity:").map(str::to_owned))
+                .filter(|old| !all.contains(old))
+                .collect();
+            if next.is_empty() {
+                break;
+            }
+            all.extend(next.iter().cloned());
+            frontier = next;
+        }
+        all
+    }
+}
+
 #[async_trait]
 impl koteli_core::assumption::AssumptionWorld for WorldService {
+    async fn renamed(&self, entity: &str) -> Option<String> {
+        let edges = self.evidence.edges().await.ok()?;
+        let mut current = entity.to_owned();
+        let mut moved = false;
+        for _ in 0..koteli_core::causal_query::MAX_RENAMES {
+            let from = format!("entity:{current}");
+            // WHY the newest: an id renamed away, then reused and renamed
+            // again, continues as its last rename says.
+            let Some(next) = edges
+                .iter()
+                .rev()
+                .find(|edge| edge.kind == CausalKind::RenamedTo && edge.from == from)
+                .and_then(|edge| edge.to.strip_prefix("entity:"))
+            else {
+                break;
+            };
+            current = next.to_owned();
+            moved = true;
+        }
+        moved.then_some(current)
+    }
+
     async fn made_by(&self, version: u64) -> Option<String> {
         let versions = self.store.latest(usize::MAX).await.ok()?;
         let edges = self.evidence.edges().await.ok()?;

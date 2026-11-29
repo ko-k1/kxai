@@ -215,6 +215,11 @@ impl Steering {
                 .push(stale_notice(&by, &stale.paths, &stale.affected));
             return Ok(Applied::Other);
         }
+        if let MailboxMessage::AssumptionsRenamed(renamed) = &message {
+            info!(agent = %self.agent_id, task = %self.task_id, assumptions = ?renamed.iter().map(|a| &a.id).collect::<Vec<_>>(), "assumptions followed renamed definitions");
+            self.pending.push(rename_notice(renamed));
+            return Ok(Applied::Other);
+        }
         if let MailboxMessage::AssumptionsInvalidated(invalidated) = &message {
             info!(agent = %self.agent_id, task = %self.task_id, assumptions = ?invalidated.iter().map(|a| &a.id).collect::<Vec<_>>(), "assumptions invalidated");
             self.pending.push(assumption_notice(invalidated));
@@ -519,6 +524,31 @@ impl Steering {
 /// What the worker is told when `by` (`Task …` or `A turn of chat …`)
 /// committed changes to files it read, `paths`, or to files those it read
 /// depend on, `affected`.
+/// What the worker is told of assumptions whose definitions were renamed
+/// or moved (I-080 S3): they stay open, now about the new name.
+fn rename_notice(renamed: &[koteli_shared::event::RenamedAssumption]) -> String {
+    let short = |entity: &str| {
+        entity
+            .strip_prefix("rust:")
+            .or_else(|| entity.strip_prefix("file:"))
+            .unwrap_or(entity)
+            .to_owned()
+    };
+    renamed
+        .iter()
+        .map(|assumption| {
+            format!(
+                "`{}` was renamed or moved to `{}`, unchanged; your assumption {:?} now names \
+                 it and still holds.",
+                short(&assumption.from),
+                short(&assumption.to),
+                assumption.statement
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// What the worker is told of assumptions a change made out of date
 /// (I-077 S3, design decision 4).
 fn assumption_notice(invalidated: &[koteli_shared::event::InvalidatedAssumption]) -> String {
@@ -785,6 +815,35 @@ mod tests {
             next[0].starts_with("An edit outside koteli changed"),
             "{}",
             next[0]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_renamed_assumption_is_told_once_as_still_holding() {
+        let (tx, rx) = mpsc::channel(4);
+        let mut steering = Steering::new(
+            AgentId::new(),
+            TaskId::new(),
+            EventBus::new(),
+            Some(rx),
+            WaitClock::default(),
+        );
+        tx.send(MailboxMessage::AssumptionsRenamed(vec![
+            koteli_shared::event::RenamedAssumption {
+                id: "t-a1".into(),
+                from: "rust:src/util.rs::helper#function".into(),
+                to: "rust:src/util.rs::assist#function".into(),
+                statement: "returns 1".into(),
+            },
+        ]))
+        .await
+        .unwrap();
+        steering.before_model_turn().await.unwrap();
+        assert_eq!(
+            steering.take_pending(),
+            ["`src/util.rs::helper#function` was renamed or moved to \
+              `src/util.rs::assist#function`, unchanged; your assumption \"returns 1\" now \
+              names it and still holds."]
         );
     }
 

@@ -1676,7 +1676,12 @@ impl ApplicationBehaviorFactory {
                 }
             }
         }
-        let entities = self.used_entities(&targets).await;
+        let mut entities = self.used_entities(&targets).await;
+        // WHY their former ids too: an item about a definition before its
+        // rename is about the same definition (I-080 S3).
+        if let Some(world) = &self.world {
+            entities = world.with_former(entities).await;
+        }
         // WHY every item's files: one found by entity rests on a file
         // outside `files`, and staleness is judged by each of its files.
         let hashed: BTreeSet<String> = files

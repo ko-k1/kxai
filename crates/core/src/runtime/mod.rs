@@ -3957,6 +3957,8 @@ mod tests {
         /// The blocks each path's content holds, by path, whatever the
         /// content.
         blocks: StdMutex<HashMap<String, Vec<(String, String)>>>,
+        /// What each entity was renamed to.
+        renames: StdMutex<HashMap<String, String>>,
     }
 
     impl FakeWorld {
@@ -4027,6 +4029,10 @@ mod tests {
         ) -> Result<(), crate::world::WorldError> {
             self.edges.lock().unwrap().extend(edges);
             Ok(())
+        }
+
+        async fn renamed(&self, entity: &str) -> Option<String> {
+            self.renames.lock().unwrap().get(entity).cloned()
         }
 
         async fn blocks_in(&self, path: &str, _: &[u8]) -> Vec<(String, String)> {
@@ -4606,6 +4612,78 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(world.edges.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_assumption_follows_a_renamed_definition_and_stays_open() {
+        use crate::assumption::{AssumptionState, AssumptionTally};
+        const ASSIST: &str = "rust:src/x.rs::assist#function";
+        let world = Arc::new(FakeWorld::default());
+        world.set(HELPER, 1);
+        let task = TaskId::new();
+        let tally = AssumptionTally::new(task, 0);
+        tally.state(HELPER.into(), "returns u32", 1, 1).unwrap();
+        // The rename: helper gone, assist made at v2.
+        world.set(ASSIST, 2);
+        world
+            .renames
+            .lock()
+            .unwrap()
+            .insert(HELPER.into(), ASSIST.into());
+        let bus = EventBus::new();
+        let (tx, mut rx) = mpsc::channel(4);
+
+        super::assumptions::revalidate(
+            world.as_ref(),
+            &tally,
+            Some("task renamer"),
+            super::assumptions::Recipient {
+                task_id: task,
+                agent_id: AgentId::new(),
+                mailbox: &tx,
+                bus: &bus,
+            },
+        )
+        .await;
+
+        let held = tally.snapshot();
+        assert_eq!(held[0].entity, ASSIST);
+        assert_eq!(held[0].entity_version, 2);
+        assert_eq!(held[0].state, AssumptionState::Open);
+        assert_eq!(held[0].id, format!("{task}-a1"), "the same assumption");
+        match rx.try_recv() {
+            Ok(Message::AssumptionsRenamed(renamed)) => {
+                assert_eq!(
+                    (renamed[0].from.as_str(), renamed[0].to.as_str()),
+                    (HELPER, ASSIST)
+                );
+            }
+            other => panic!("told of the rename once: {other:?}"),
+        }
+        assert!(rx.try_recv().is_err(), "nothing invalidated");
+        assert!(world.edges.lock().unwrap().is_empty());
+
+        // Without a recorded rename it vanished, and is invalidated.
+        let other = AssumptionTally::new(task, 1);
+        other
+            .state("rust:src/x.rs::gone#function".into(), "is pure", 1, 1)
+            .unwrap();
+        super::assumptions::revalidate(
+            world.as_ref(),
+            &other,
+            None,
+            super::assumptions::Recipient {
+                task_id: task,
+                agent_id: AgentId::new(),
+                mailbox: &tx,
+                bus: &bus,
+            },
+        )
+        .await;
+        assert!(matches!(
+            other.snapshot()[0].state,
+            AssumptionState::Invalidated { .. }
+        ));
     }
 
     #[tokio::test]

@@ -132,6 +132,9 @@ pub trait AssumptionWorld: EntityLookup {
     /// Keep `edges` in the causal graph: assumptions' invalidations
     /// (I-077) and attempts' interruptions (I-079).
     async fn record_edges(&self, edges: Vec<CausalEdge>) -> Result<(), WorldError>;
+    /// The id `entity` continues as after its renames or moves, at most
+    /// ten links (I-080 S3); `None` when it was never renamed.
+    async fn renamed(&self, entity: &str) -> Option<String>;
     /// The entities `content` would hold as `path`, each with its block's
     /// hash, as the world extracts them (I-078 S3: a staged change is not
     /// in the world until its ancestor commits).
@@ -493,6 +496,24 @@ impl AssumptionTally {
             }
         }
         marked
+    }
+
+    /// Move the open assumption about `from` to `to`, whose block last
+    /// changed at `entity_version`, keeping its id and statement (I-080
+    /// decision 3); the moved one, or `None` when none is open about `from`.
+    ///
+    /// WHY open stays open: the rename changed the name, not what the
+    /// worker relied on, which the name-masked match checked.
+    pub fn follow(&self, from: &str, to: &str, entity_version: u64) -> Option<Assumption> {
+        let mut state = self.lock();
+        let assumption = state.assumptions.iter_mut().find(|assumption| {
+            assumption.entity == from
+                && assumption.state == AssumptionState::Open
+                && assumption.from_step.is_none()
+        })?;
+        assumption.entity = to.to_owned();
+        assumption.entity_version = entity_version;
+        Some(assumption.clone())
     }
 
     /// Name who made the change that invalidated `id` at `version`.

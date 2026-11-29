@@ -9,7 +9,7 @@ reading_order: 2
 
 # Semantic World
 
-Status: **Partial — design, proposed; [every change in the world](#every-change-in-the-world-design-i-061) accepted, outside edits observed (I-061 S2); world versions, file and Rust-symbol entities, evidence, causal edges, a commit check over touched definitions, and memory by definition are built ([what exists today](#what-exists-today), I-055); [renamed and moved definitions](#renamed-and-moved-definitions-design-i-080) designed and accepted, detected and followed by `world entity` and `world why` (I-080 S2); the rest is Future** as of 2026-11-29.
+Status: **Partial — design, proposed; [every change in the world](#every-change-in-the-world-design-i-061) accepted, outside edits observed (I-061 S2); world versions, file and Rust-symbol entities, evidence, causal edges, a commit check over touched definitions, and memory by definition are built ([what exists today](#what-exists-today), I-055); [renamed and moved definitions](#renamed-and-moved-definitions-design-i-080) detected and followed by `world entity`, `world why`, assumptions, and memory (I-080); the rest is Future** as of 2026-11-29.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -345,7 +345,7 @@ graph (ADR-0007), the repository's commit log, and the
 
 ## Renamed and moved definitions (design, I-080)
 
-**Accepted by the user 2026-11-29 (I-080 S1), with every recommendation below. Decisions 1, 2, and 4 are built ([built so far](#built-so-far-i-080), S2); 3 and 5 are not yet (S3).** It designs how the world tells a
+**Accepted by the user 2026-11-29 (I-080 S1), with every recommendation below. Decisions 1 to 5 are built ([built so far](#built-so-far-i-080), S2 and S3); 6 names what is not.** It designs how the world tells a
 rename or move from a deletion and an addition, and which consumers follow
 it; other block types and entity state stay Future.
 
@@ -457,6 +457,28 @@ unchanged; `world entity src/util.rs` showed `assist … (renamed from
 rust:src/util.rs::helper#function)`, `world why src/util.rs::assist` showed
 `renamed_from src/util.rs::helper#function` and both versions, v1 made by
 the task that added `helper`, also after a daemon restart.
+
+Since I-080 S3 assumptions and memory follow. When revalidation finds an
+open assumption's definition gone and `renamed_to` names its continuation
+(`AssumptionWorld::renamed`, at most 10 links), the assumption moves to the
+new id at its version and stays open; the worker is told once ("`helper` was
+renamed or moved to `assist`, unchanged; your assumption … now names it and
+still holds") and no `invalidated_by` is written. A rename that also changed
+the body has no `renamed_to`, so the assumption is invalidated as before. A
+change whose worker ended before the rename is refused once by the
+`assumptions` check, and its continued attempt follows the rename when it
+starts. Memory retrieval adds the former ids of the definitions a task uses
+(`WorldService::with_former`), so an item about `helper` reaches a task on
+`assist`. It matters only for an item resting on other files: a decision
+rests on the file that defines what it changed, so the rename's own commit
+makes it stale, as any later commit to that file does.
+
+Seen live with the stub (T-332): a task holding an assumption about
+`src/util.rs::helper` while another renamed it was told of the rename,
+listed `assumed src/util.rs::assist#function … (open)`, and committed; a
+failure item about `helper` resting on a file no target depends on reached
+the worker of a task on `src/other.rs` (which names only `assist`), and an
+item about an unrelated definition did not.
 
 ### Unknowns
 

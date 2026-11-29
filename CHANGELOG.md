@@ -32,6 +32,9 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Assumptions and memory follow a rename (I-080 S3)**: an open assumption about a definition that was
+  renamed or moved with its body unchanged now names the new definition and stays open, and the worker is
+  told once; project memory about the old name reaches tasks on the new one.
 - **Renamed and moved definitions are followed (I-080 S2)**: when a commit or an outside edit renames or
   moves a Rust definition without changing its body (or moves a file unchanged), the world records it as
   `renamed_to`; `koteli-cli world entity` names the former id, and `world why` walks back across it.

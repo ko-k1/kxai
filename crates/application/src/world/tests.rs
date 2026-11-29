@@ -653,3 +653,52 @@ async fn a_renamed_definition_continues_its_old_id_in_the_entity_view_and_why() 
         1
     );
 }
+
+#[tokio::test]
+async fn a_rename_chain_is_followed_forward_for_assumptions_and_back_for_memory() {
+    use koteli_core::assumption::AssumptionWorld;
+    let world = world();
+    commit(
+        &world,
+        "src/util.rs",
+        "pub fn helper() -> u32 {\n    1\n}\n",
+    )
+    .await;
+    commit(
+        &world,
+        "src/util.rs",
+        "pub fn assist() -> u32 {\n    1\n}\n",
+    )
+    .await;
+    commit(&world, "src/util.rs", "pub fn aid() -> u32 {\n    1\n}\n").await;
+
+    assert_eq!(
+        world
+            .service
+            .renamed("rust:src/util.rs::helper#function")
+            .await
+            .as_deref(),
+        Some("rust:src/util.rs::aid#function"),
+        "followed to the newest name"
+    );
+    assert_eq!(
+        world
+            .service
+            .renamed("rust:src/util.rs::aid#function")
+            .await,
+        None
+    );
+    let mut former = world
+        .service
+        .with_former(vec!["rust:src/util.rs::aid#function".into()])
+        .await;
+    former.sort();
+    assert_eq!(
+        former,
+        [
+            "rust:src/util.rs::aid#function",
+            "rust:src/util.rs::assist#function",
+            "rust:src/util.rs::helper#function",
+        ]
+    );
+}

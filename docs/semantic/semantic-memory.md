@@ -191,6 +191,9 @@ superseded layers (Global, Domain, Task, Ephemeral).
 
 ## What exists today
 
+An item about a definition reaches a task on the definition it was renamed
+or moved to (I-080 S3, [renamed definitions](semantic-world.md#built-so-far-i-080)).
+
 The project memory records and lists (I-054 S2, 2026-11-26):
 
 - **Items** (`koteli-core::memory`): `items_from` derives a `failure` per
