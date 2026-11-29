@@ -32,6 +32,9 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Renamed and moved definitions are followed (I-080 S2)**: when a commit or an outside edit renames or
+  moves a Rust definition without changing its body (or moves a file unchanged), the world records it as
+  `renamed_to`; `koteli-cli world entity` names the former id, and `world why` walks back across it.
 - **Interruptions as causes, and `world_why` for the chat agent (I-079 S3)**: a human's pause, take-control,
   steering message or chat redirect, or denial is kept with the attempt it changed (`steered: …` in `task
   status`, `steers` in its JSON) and recorded as `interrupted_by`, so `world why` shows when a human changed a

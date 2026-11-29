@@ -53,6 +53,10 @@ pub struct WorldEntitySummary {
     /// koteli` (I-061 S3); absent when unknown or never changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_by: Option<String>,
+    /// The id it continues after a rename or move (I-080 S2); absent when
+    /// none, and from older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renamed_from: Option<String>,
 }
 
 /// One piece of evidence about entities (I-055 S3).
@@ -172,6 +176,7 @@ mod tests {
             path: "src/lib.rs".into(),
             entities: vec![WorldEntitySummary {
                 changed_by: None,
+                renamed_from: None,
                 id: "rust:src/lib.rs::add#function".into(),
                 kind: "rust_symbol".into(),
                 span: Some([1, 3]),

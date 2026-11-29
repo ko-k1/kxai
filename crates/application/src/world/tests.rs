@@ -577,3 +577,79 @@ async fn a_task_s_changes_are_its_version_s_definitions_and_whether_they_moved_o
     assert!(ours[1].entity.ends_with("::sub#function"));
     assert_eq!((ours[1].version, ours[1].now), (1, None), "sub did not");
 }
+
+#[tokio::test]
+async fn a_renamed_definition_continues_its_old_id_in_the_entity_view_and_why() {
+    let world = world();
+    commit(
+        &world,
+        "src/util.rs",
+        "pub fn helper() -> u32 {\n    1\n}\n",
+    )
+    .await;
+    commit(
+        &world,
+        "src/util.rs",
+        "pub fn assist() -> u32 {\n    1\n}\n",
+    )
+    .await;
+
+    let edges = world.service.evidence.edges().await.unwrap();
+    let renamed: Vec<(&str, &str)> = edges
+        .iter()
+        .filter(|edge| edge.kind == koteli_core::world::CausalKind::RenamedTo)
+        .map(|edge| (edge.from.as_str(), edge.to.as_str()))
+        .collect();
+    assert_eq!(
+        renamed,
+        [(
+            "entity:rust:src/util.rs::helper#function",
+            "entity:rust:src/util.rs::assist#function"
+        )]
+    );
+
+    let entity = world.service.entity("src/util.rs").await.unwrap();
+    let assist = entity
+        .entities
+        .iter()
+        .find(|summary| summary.id == "rust:src/util.rs::assist#function")
+        .unwrap();
+    assert_eq!(
+        assist.renamed_from.as_deref(),
+        Some("rust:src/util.rs::helper#function")
+    );
+
+    let why = world
+        .service
+        .why("src/util.rs::assist", Some(1), &Default::default())
+        .await
+        .unwrap();
+    let shape: Vec<(String, Option<String>)> = why
+        .nodes
+        .iter()
+        .map(|node| (node.id.clone(), node.via.clone()))
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            ("entity:src/util.rs::assist#function".to_owned(), None),
+            (
+                "entity:rust:src/util.rs::helper#function".to_owned(),
+                Some("renamed_from".to_owned())
+            ),
+            ("world:2".to_owned(), Some("changed_in".to_owned())),
+            ("world:1".to_owned(), Some("changed_in".to_owned())),
+        ]
+    );
+
+    // A rename that also changes the body is a deletion and an addition.
+    commit(&world, "src/util.rs", "pub fn other() -> u32 {\n    2\n}\n").await;
+    let later = world.service.evidence.edges().await.unwrap();
+    assert_eq!(
+        later
+            .iter()
+            .filter(|edge| edge.kind == koteli_core::world::CausalKind::RenamedTo)
+            .count(),
+        1
+    );
+}
