@@ -15,7 +15,31 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-077
+- **Status**: approved (by the user 2026-11-29, "approve")
+- **Outcome**: **a task's assumptions, kept and revalidated against the world**: a worker states what it assumes about definitions it did not change (for example "`parse_config` still returns `Result<Config>`"), each assumption bound to the world version and entity versions it was made at; when a commit (another task's, a chat turn's, or an outside edit) changes an entity an open assumption names, the runtime marks it invalidated with an `invalidated_by` causal edge, tells the worker before its next turn, and refuses that attempt's commit until the worker re-observes or withdraws it. `task status` lists each assumption with `open`, `invalidated`, or `withdrawn`. Seen live with the stub: two tasks, the second's commit invalidating the first's assumption.
+- **Why now**: every row is Partial and only the user's 2026-11-28 groups are in scope. Cognitive state is the one Semantic World design labelled Future with nothing built ([cognitive state](../docs/semantic/cognitive-state.md)), and three other rows wait on it: the cognitive transaction's preconditions on assumptions, the causal graph's `invalidated_by` and interruption edges, and the semantic handoff of assumptions that a generic root hierarchy would use ([agent model](../docs/agents/agent-model.md#semantic-extension)). Ranked over: the Root Coordinator row (its generic hierarchy hands off assumptions, so it builds on this), causal queries and rename tracking (fewer capabilities enabled), `spawn_subtask` without waiting and counting a running attempt's spend (each enables one).
+- **Source gaps**: Semantic World (Cognitive state and cognitive transactions; Causal graph); owning pages: [cognitive state](../docs/semantic/cognitive-state.md), [cognitive transaction](../docs/semantic/cognitive-transaction.md), [causal graph](../docs/semantic/causal-graph.md).
+- **Scope**:
+  - S1 (design, no code): how an assumption is stated (a worker tool, or derived from the claims in its report), what it may name (definitions, files, evidence), where it is kept (per attempt, persisted beside `causal.jsonl`), how a world version invalidates it, what the worker is told, the commit precondition and its outcome (re-observe, withdraw, or retry), and what survives a retry or restart.
+  - S2: assumptions stated, kept, and listed in `task status`; seen live.
+  - S3: invalidation by another commit, the notice, the `invalidated_by` edge, and the commit precondition; seen live.
+- **Non-goals**: beliefs, hypotheses, plans, and intents as separate kinds (the design may name them, but only assumptions are built); preconditions on capabilities; a distributed world.
+- **Decisions to make**: S1's choices.
+- **First Vertical Slice**: S1.
+- **Dependencies**: I-055 (entities, world versions, causal edges), I-061 (outside edits advance the world), the stale-read notice (`TaskStale`).
+- **Verification**: unit tests seen failing first; a live check with the stub per build slice; the gate.
+- **Feedback checkpoint**: after S1.
+- **Exit criteria**: S3 seen live; the Cognitive state row's "Missing" names only what the user agrees remains.
+- **Deferred**: none yet.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | A design decides how assumptions are stated, kept, invalidated, and enforced; the user decides. | to create | pending |
+| S2 | A task's stated assumption shows `open` in `task status` with its world version, seen live. | to create | pending |
+| S3 | A second task's commit changing that definition shows the first task's assumption `invalidated` with an `invalidated_by` edge, and its commit refused until re-observed, seen live. | to create | pending |
 
 ## Last closed
 

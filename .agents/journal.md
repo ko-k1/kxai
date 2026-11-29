@@ -660,3 +660,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-29 | task | proposed and approved I-076: non-Rust public-API and coverage-gap factors | used: select-work | helped: - | misled: - | changed: -
 - 2026-11-29 | task | I-076 S1: non-Rust factors design accepted | used: plan-change, update-docs | helped: - | misled: - | changed: -
 - 2026-11-29 | task | I-076 S2: non-Rust public API and coverage gap built and seen live with the stub; I-076 closed, Complexity scoring row Done | used: live-check-delegation, plan-change, select-work, verify-change | helped: - | misled: - | changed: -
+- 2026-11-29 | task | proposed and approved I-077: a task's assumptions kept and revalidated | used: select-work | helped: - | misled: - | changed: -
