@@ -25,7 +25,7 @@ are evidenced, this section returns to `None` and the queue is removed.
   - S2: the query and `koteli-cli world why`, over the edges that exist; seen live.
   - S3: interruption nodes and edges, shown in the chain; plus the chat-agent use S1 chooses; seen live.
 - **Non-goals**: new edge kinds beyond interruption unless S1 finds one the query cannot do without; a graph database or a query language; distributed graphs; causal inference from text.
-- **Decisions to make**: S1's choices.
+- **Decisions to make**: none; S1's were accepted 2026-11-29 (Q1, I1, C1).
 - **First Vertical Slice**: S1.
 - **Dependencies**: I-055 (world versions, evidence, causal edges), I-061 S4 (exact `caused_by`), I-074 (pause, resume, redirect), I-077 and I-078 (`invalidated_by`).
 - **Verification**: unit tests seen failing first; a live check with the stub per build slice; the gate.
@@ -37,7 +37,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | A design decides the query, its bounds and surface, and the interruption node and edge; the user decides. | to create | pending |
+| S1 | A design decides the query, its bounds and surface, and the interruption node and edge; the user decides. | T-327 | done |
 | S2 | `koteli-cli world why <definition>` prints the chain of versions, tasks, evidence, and invalidated assumptions behind a definition two tasks changed, seen live. | to create | pending |
 | S3 | A task redirected mid-attempt shows `interrupted_by` in the chain `world why` prints for what it changed, seen live. | to create | pending |
 

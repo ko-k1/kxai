@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-079 Causal queries, with interruption as a cause
+
+#### T-327: I-079 S1 — design causal queries and interruption
+- **Status**: ✅ done | **Priority**: medium | **Area**: docs (causal graph)
+- **Desc**: the [design](../docs/semantic/causal-graph.md#causal-queries-and-interruption-design-i-079): the bounded backward query (`world.why`, `koteli-cli world why`), its answer and bounds, the `steer:` node and `interrupted_by` edge kept with each attempt, and the chat agent's read-only `world_why` tool.
+- **Acceptance passed** (2026-11-29): the user accepted every recommendation (the typed, bounded query; interruptions kept with the attempt; the chat agent's read-only `world_why` tool).
+
 ### I-078 A hierarchy root that hands work down semantically
 
 #### T-326: I-078 S3 — staged steps' assumptions rolled up

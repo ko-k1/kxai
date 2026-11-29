@@ -9,7 +9,7 @@ reading_order: 13
 
 # Causal Graph
 
-Status: **Partial — design, proposed; five typed edge kinds the runtime writes are built ([what exists today](#what-exists-today), I-055 S3, I-077 S3); the other kinds, interruption, and causal queries are Future** as of 2026-11-26.
+Status: **Partial — design, proposed; five typed edge kinds the runtime writes are built ([what exists today](#what-exists-today), I-055 S3, I-077 S3); causal queries and interruption are designed, accepted, not yet built ([design](#causal-queries-and-interruption-design-i-079), I-079 S1); the other kinds are Future** as of 2026-11-29.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -81,6 +81,127 @@ Replan
 
 The Causal Graph complements the event journal by preserving causal relationships needed for reasoning and recovery.
 
+## Causal queries and interruption (design, I-079)
+
+**Accepted by the user 2026-11-29 (I-079 S1), with every recommendation below; not yet built.** It designs a bounded "why"
+query over the world and the interruption node; the other edge kinds and
+node types above stay Future.
+
+### Evidence
+
+- **What is kept.** `causal.jsonl` holds typed edges, `from kind to`
+  (`crates/core/src/world/mod.rs`, written by
+  `crates/infrastructure/src/world_store.rs`): `world:<v>` `caused_by`
+  `task:<id>`; `task:` `verified_by` `evidence:`; `attempt:<task>/<n>`
+  `triggered_by` `evidence:`; `memory:` `supersedes` `memory:`; and
+  `assumption:<task>-a<n>` `invalidated_by` `world:<v>` or `task:<id>`
+  (I-077, I-078). Every line is appended; nothing removes one.
+- **What is not an edge.** Which entities a world version changed is in
+  `world.jsonl` (each `WorldVersion`'s `entities`, its `session` for a chat
+  turn, `commit: outside` for an observed edit), at most 2000 versions. What
+  evidence says and which task and attempt it is from are in the evidence
+  items. A task's description, state, parent, and attempts (with their
+  assumptions) are in its task record. So a "why" walk joins the edges with
+  three stores the world already reads.
+- **What the user can ask today.** `world.status` (the version and newest
+  steps) and `world.entity <target>` (a file's entities, the evidence about
+  them, and the edges touching that evidence or the versions that changed
+  them, unordered and one hop; an edge ending at a task is left out).
+  `changed_by` (`crates/application/src/world.rs`) already names who made
+  each version.
+- **Interruption today.** A human steers a running worker through one point:
+  every steer, from chat (I-074's pause, resume, and redirect, which is an
+  `Ask`) or from `agent.steer` (the TUI, the GUI, `koteli-cli agent steer`),
+  reaches the runtime as `RuntimeCommand::SendToAgent` and
+  `deliver_agent_message`, which knows the agent, its task, and the running
+  attempt. A pause is kept across a restart (I-072 S3) and an ask in the
+  resume store (I-059 S4b), but neither is a node in the world: nothing says
+  which attempt a human changed the course of.
+
+### Options
+
+| The query | For | Against |
+|---|---|---|
+| Q1. Backward from one target, typed and bounded: a definition or file to the versions that changed it, each version to its maker, a task to its evidence, retries, interruptions, and parent; plus the assumptions those versions invalidated | Answers "why" with what the world holds, in a fixed order, cheaply | Only the edge kinds that exist |
+| Q2. A general graph walk over every edge, both ways, to a depth | Finds any connection | Unordered and large; an answer a user cannot read |
+| Q3. A query language | Any question | A product of its own (non-goal) |
+
+| An interruption | For | Against |
+|---|---|---|
+| I1. A node per steer that changes the course, kept with the attempt (`steers`, like `questions`), and an edge `attempt:<task>/<n>` `interrupted_by` `steer:<task>/<n>/<k>` | The attempt record says what the human did; the edge puts it in the chain; both survive a restart | A persisted change (additive) |
+| I2. Read interruptions from the event journal at query time | Nothing new kept | The journal is trimmed and keyed by agent, not attempt; a query would scan it |
+
+| The chat agent | For | Against |
+|---|---|---|
+| C1. A read-only `world_why` tool for the chat agent, the same query, its answer as untrusted data | Answers "why did X change" from the world, only when asked | One more tool in every chat turn's list |
+| C2. A compiled section in every turn | No tool call | Costs tokens on every turn, asked or not |
+| C3. None yet | Smallest | The chat agent still answers from history |
+
+### Decisions
+
+1. **The query (Q1).** `world.why {target, depth?}` resolves `target` as
+   `world.entity` does (an entity id, `<path>::<name>`, or a path), or as a
+   task id, and walks backward:
+   - an entity or file → the world versions whose `entities` name it (for
+     a path, any of its entities), newest first;
+   - a version → who made it: `caused_by` task, a chat session, or an edit
+     outside koteli; and the assumptions it invalidated (`invalidated_by`
+     ending at it);
+   - a task → its evidence (`verified_by`), its retries and what triggered
+     them (`triggered_by`), its interruptions (`interrupted_by`, below),
+     the assumptions it invalidated through a staged change, and its parent.
+   Each node is labelled from its store (a task's first description line
+   and state, an evidence statement, an assumption's statement and step, a
+   steer's action and text). Bounds: depth 3 by default and at most 5, at
+   most 8 versions per entity and 60 nodes in all; what a bound cuts is
+   counted, never dropped silently (`… 4 older versions`).
+2. **The answer.** `WorldWhyResult { target, nodes, edges, cut }`, nodes
+   with `id`, `kind`, and `label`, edges `from kind to`, in walk order; the
+   CLI prints it as an indented tree, newest version first, with `--depth`
+   and `--output json`. The edge kinds are named as `causal.jsonl` names
+   them; one the query does not know is listed, not followed.
+3. **The interruption (I1).** A steer that changes an attempt's course is
+   kept with the attempt as `steers` (at most 20, text cut to 200
+   characters): `Interrupt`, `TakeControl`, an `Ask` (a typed steer, an
+   injected message, or a chat redirect), and a `Deny`. `Release` and
+   `Approve` let it go on and are not kept. Each is recorded when the
+   runtime delivers it to a running attempt, with its action, its words for
+   an `Ask` or a `Deny` reason, the chat session when chat sent it, and the
+   time; the runtime writes `attempt:<task>/<n>` `interrupted_by`
+   `steer:<task>/<n>/<k>`. A steer to an agent with no running attempt
+   records nothing.
+4. **The chat agent (C1), in S3.** A read-only `world_why` tool, offered
+   only when the project has a world, with the same bounds; its answer is
+   wrapped as untrusted data, since labels quote task descriptions and
+   human words.
+5. **Not built here.** Edges `depends_on`, `observed_after`, and
+   `derived_from`; forward queries ("what did this cause") beyond the
+   assumptions a version invalidated; `world entity` listing task-ended
+   edges (`world why` covers them); a query across peers.
+
+### Changes for the user to decide
+
+- A wire change, additive: the `world.why` RPC and its result;
+  `koteli-cli world why`.
+- A persisted change, additive: the optional `steers` on an attempt's
+  record, the `steer:` node and `interrupted_by` edge in `causal.jsonl`
+  (world format 1 stays; an older daemon skips the line).
+- A model-facing tool for the chat agent, `world_why` (S3).
+
+### Decided
+
+Decisions 1 to 5, accepted 2026-11-29: the typed, bounded backward query
+(Q1), interruptions kept with the attempt (I1), the chat agent's read-only
+`world_why` tool (C1, in S3), and every additive wire and persisted change
+listed above.
+
+### Unknowns
+
+- How long a walk takes on a large `causal.jsonl`: edges are never trimmed,
+  and the query reads the whole file each time. Measured in S2 on a
+  generated file of 100,000 edges; an index waits on that number.
+- Whether a real model asks `world_why` when a user asks "why"; only the
+  stub is scripted to.
 ## What exists today
 
 The [event journal](../core/event-system.md) records what happened, in
