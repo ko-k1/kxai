@@ -60,6 +60,72 @@ fn task_status(scenario: &Scenario, id: &str) -> serde_json::Value {
     run.json()
 }
 
+/// A fresh install, no flags, no key: the first question is answered by
+/// the offline `mock` provider through the seeded `agents.toml` (I-082 F1).
+#[test]
+fn a_first_run_answers_its_first_question_offline() {
+    let scenario = Scenario::first_run();
+
+    let run = ask(&scenario, "What does add do?");
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(
+        run.stdout.contains("[mock response to: What does add do?]"),
+        "the mock provider did not answer\n{run}"
+    );
+    assert!(
+        scenario.home().join(".koteli/agents.toml").is_file(),
+        "the daemon seeded no agents.toml"
+    );
+    assert!(
+        scenario.model.seen().is_empty(),
+        "a first run reached for a model: {:?}",
+        scenario.model.seen()
+    );
+    let log = scenario.daemon_log();
+    assert!(
+        !log.contains("API key"),
+        "a first run warns about API keys\n{log}"
+    );
+}
+
+/// Before `/init` the home `koteli.toml` is the only file read, so
+/// `config validate` checks it: the seeded file passes and a typo fails
+/// with exit 2, naming the file (I-082 F2).
+#[test]
+fn config_validate_checks_the_home_file_outside_a_project() {
+    let scenario = Scenario::first_run();
+    let home_file = scenario.home().join(".koteli/koteli.toml");
+
+    let seeded = scenario.cli(&["config", "validate"], READ_DEADLINE);
+    assert_eq!(seeded.code, Some(0), "{seeded}");
+    assert!(seeded.stdout.contains("is valid"), "{seeded}");
+
+    let mut contents = std::fs::read_to_string(&home_file).expect("seeded koteli.toml");
+    contents.push_str("llm_provder = \"openai\"\n");
+    std::fs::write(&home_file, contents).expect("home koteli.toml");
+
+    let typo = scenario.cli(&["config", "validate"], READ_DEADLINE);
+    assert_eq!(typo.code, Some(2), "{typo}");
+    assert!(
+        typo.stderr.contains("unknown field `llm_provder`")
+            && typo.stderr.contains(&home_file.display().to_string()),
+        "the typo or its file is not named\n{typo}"
+    );
+
+    let show = scenario.cli(&["config", "show"], READ_DEADLINE);
+    assert_eq!(
+        show.code,
+        Some(2),
+        "config show hid the broken home file\n{show}"
+    );
+}
+
 #[test]
 fn a_question_is_answered_by_the_configured_model() {
     let scenario = Scenario::start(append_marker);

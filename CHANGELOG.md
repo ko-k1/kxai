@@ -2013,6 +2013,15 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A fresh install answers its first question offline**: the seeded `~/.koteli/agents.toml` named
+  `anthropic`, `openai`, `lm-studio`, and `opencode-zen`, so the first chat turn failed with "API key
+  required for 'anthropic'" while `status` said `mock`, and startup warned about four missing keys. A
+  profile that names no provider now runs on the daemon's own model (`llm_provider`, `mock` by
+  default), and the seeded file declares its roles that way, with providers as commented examples.
+  An existing `agents.toml` is not rewritten.
+- **`config show` and `config validate` read the home `koteli.toml` outside a project**: before
+  `/init` they reported "No koteli.toml found" and passed a home file with an unknown key; they now
+  show and check `~/.koteli/koteli.toml`, a typo failing with exit 2. `config --help` describes both.
 - **A common word no longer names a definition in chat routing**: a plain word shorter than three characters, or a
   common English or generic name (`the`, `new`, `main`, …), no longer matches a definition of that name, so "what is
   a trait?" stays an ephemeral question in a project with `fn a`; a name in backticks, or with `::`, `_`, `()`, or an
