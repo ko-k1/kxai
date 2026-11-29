@@ -18,13 +18,13 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **ID**: I-082
 - **Status**: proposed
 - **Outcome**: **alpha hardening: what a user runs works, proven by linked tests**: koteli is exercised as a user runs it (CLI, TUI, the local LM Studio model), each defect found is fixed at its root, and each fix is held by a unit test of the function and a linked test that runs the real `kotelid` and `koteli-cli` together. Full plan and the first run's findings: [I-082 plan](../.agents/plans/2026-11-29-i082-alpha-hardening.md).
-- **Why now**: the user's request (2026-11-29), an [override](../docs/quality/agent-development-flow.md#overrides): the pre-release nears, every row is Partial or Done, and a first exploratory run found a fresh install cannot answer its first chat turn (F1) plus 11 other defects across the CLI and TUI.
+- **Why now**: the user's request (2026-11-29), an [override](../docs/quality/agent-development-flow.md#overrides): the pre-release nears, every row is Partial or Done, and exploratory runs on the stub and on the local LM Studio model found 18 defects, among them a fresh install that cannot answer its first chat turn (F1) and a real model that edits code itself instead of delegating, skipping validation (F13).
 - **Source gaps**: none new; Partial rows move toward Done only where a found defect lives. Owning pages: [testing strategy](../docs/quality/testing-strategy.md), [configuration](../docs/architecture/configuration.md), [release](../docs/operations/release.md).
-- **Scope**: S1 the linked test layer; S2 first run works offline; S3 TUI readability; S4 what a status says; S5 a live run on LM Studio, whose findings queue the next slices.
+- **Scope**: S1 the linked test layer; S2 first run works offline; S3 TUI readability; S4 what a status says; S5 the real-model path, checked live on LM Studio, whose findings queue the next slices.
 - **Non-goals**: new systems; cleanup a found defect does not touch; assertions on model output quality.
-- **Decisions to make**: S4's wording (F7, F8, F9); where the linked layer lives if not `apps/cli/tests/`.
+- **Decisions to make**: S4's wording (F7, F8, F9); S5's route for a coding request with a real model (F13) and whether a chat turn's targeted test run counts as evidence (F14); where the linked layer lives if not `apps/cli/tests/`.
 - **First Vertical Slice**: S1.
-- **Dependencies**: S5 needs LM Studio reachable at `192.168.0.200:1234` (closed on 2026-11-29).
+- **Dependencies**: S5's live run needs LM Studio at `192.168.0.200:1234` (reachable since 2026-11-29).
 - **Verification**: unit and linked tests, each seen failing first; the pty TUI check; the gate.
 - **Feedback checkpoint**: after S2 (first run fixed and held by a linked test).
 - **Exit criteria**: the linked layer in the gate; S2–S4 fixed and held; S5 run with every finding fixed or deferred by the user.
@@ -36,9 +36,9 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | `cargo test -p koteli-cli --test end_to_end` runs a question, a merged delegation, and a rejected breaking change on the real binaries, each seen failing under sabotage. | to create | pending |
 | S2 | With a fresh `HOME` and no flags, the first question is answered by `mock`; a home `koteli.toml` typo fails `config validate`, held by a linked test. | to create | pending |
-| S3 | TUI help, task list, and task detail render untruncated at 80 and 140 columns, and task detail shows the task's events, seen in the pty check. | to create | pending |
+| S3 | TUI help, task list, and task detail render untruncated at 80 and 140 columns, task detail shows the task's events, and a delegation's approval is not called destructive, seen in the pty check. | to create | pending |
 | S4 | The CLI, TUI, and GUI state an unchecked claim, a merge, and a task's cost in the words the user chose. | to create | pending |
-| S5 | The S1 scenarios and a TUI session run on the local LM Studio model; each finding is fixed or deferred with the user. | to create | pending |
+| S5 | On the local LM Studio model, a plain coding request runs through the worker pipeline as the user chose, and the attempt names the world version it read; each new finding is fixed or deferred with the user. | to create | pending |
 
 ## Last closed
 

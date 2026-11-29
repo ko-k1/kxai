@@ -47,6 +47,27 @@ live-check stub; the TUI driven through a pty and rendered with `pyte`.
 | F11 | `config` help | `show` and `validate` have no description in `config --help`. | low |
 | F12 | test tooling | The live-check stub crashes on any prompt without `TARGETS:` (`AttributeError`), so a plain chat question retries 6 times and fails; manual TUI runs on the stub cannot ask questions. | tooling |
 
+### Live run on LM Studio (2026-11-29)
+
+`qwen3.6-35b-a3b-uncensored-hauhaucs-aggressive` at
+`http://192.168.0.200:1234/v1`, context 65,536, same scratch setup. Worked:
+a question (two `read_file` calls, correct answer, 28 s, CLI and TUI); a
+delegation asked for by name (`run_coding_task`) merged VERIFIED in 1 m 44 s
+with all checks passing and a memory item; the model's own chat-turn edit was
+correct (5 tests pass).
+
+| # | Where | Seen | Severity |
+|---|---|---|---|
+| F13 | routing, chat | "Add a public function sub … with a unit test" was routed `new_task with targets src/util.rs`, but the model edited the file itself (`edit_file`, `bash`): no task, no validation pipeline, no claims, no memory. Delegation ran only when the message named `run_coding_task`. With a real model the worker pipeline is skipped by default. | high |
+| F14 | evidence | That chat turn ran `cargo test --lib util::tests`, not the exact validation command, so no check evidence was kept. Answers I-081's UNVERIFIED: a real model does not run the exact command. | decision |
+| F15 | TUI delegation | Handing work to a validated worker asks "Destructive command required / Allow destructive tool?"; the "Delegating … 2m 12s" timer counts while the dialog waits; the composer shows `Thinking…` while waiting on the human. | medium |
+| F16 | `koteli-cli ask` stream | A tool marker is glued to the text: `Let me show you what was added:⚙ read_file`. | low |
+| F17 | task status | The attempt says `read at world v1`, though the outside edit observed at its start made v2. | medium |
+| F18 | world attribution | After a fresh world, `helper` is shown `v1 by chat …` though that chat turn only added `sub`: the first version claims every definition it first saw. | medium |
+
+F6 refined: `ctx 0/?` shows only when no profile declares a context window;
+with `context-window = 65536` the TUI showed `3309/65.5K`.
+
 Not a defect: `ask --output json` prints its error on stderr in text; the
 [CLI exit contract](../rules/architecture.md) keeps errors on stderr.
 
@@ -67,22 +88,27 @@ Not a defect: `ask --output json` prints its error on stderr in text; the
   providers as commented examples; `config show`/`validate` read the home
   file without a project. Linked test: a fresh `HOME`, no flags, a question is
   answered by `mock`; a home typo fails `config validate` with exit 2.
-- **S3 — TUI readability (F4, F5, F6).** Help, task list, and task detail
-  render without overflow or truncation at 140 and 80 columns; task detail
-  loads the task's events. Unit render tests per view, and the pty check.
-- **S4 — what a status says (F7, F8, F9, F10).** The user decides the words:
-  an unchecked claim's state, "committed" vs. applied to the working tree,
-  `task cost <id>`; the `ask` stream shows each lifecycle step. One renderer
-  per fact where the CLI, TUI, and GUI disagree (refactor-safely, own commit).
-- **S5 — live run on the local model.** A `lmstudio-local` profile
-  (`base_url http://192.168.0.200:1234/v1`, context 65,536); the S1 scenarios
-  plus a TUI session (question, delegation, steer, cancel, retry, resume)
-  run on it; each defect found is added here as F13+ and queued as a slice
-  or deferred with the user. Blocked: the host answered ping on 2026-11-29
-  but TCP 1234 was closed (LM Studio not serving on the LAN interface).
+- **S3 — TUI readability (F4, F5, F6, F15).** Help, task list, and task
+  detail render without overflow or truncation at 140 and 80 columns; task
+  detail loads the task's events; the delegation approval is not called
+  destructive, and its wait is shown as a wait. Unit render tests per view,
+  and the pty check.
+- **S4 — what a status says (F7, F8, F9, F10, F16).** The user decides the
+  words: an unchecked claim's state, "committed" vs. applied to the working
+  tree, `task cost <id>`; the `ask` stream shows each lifecycle step and
+  keeps tool markers on their own line. One renderer per fact where the CLI,
+  TUI, and GUI disagree (refactor-safely, own commit).
+- **S5 — the real-model path (F13, F14, F17, F18).** The user decides how a
+  coding request reaches the worker pipeline with a real model (the router's
+  default mode, or the chat prompt and tools); an attempt names the world
+  version it actually read; a fresh world attributes a definition only to a
+  version that changed it. Linked tests with the fixture model, then a live
+  run on LM Studio (`#[ignore]`, `base_url http://192.168.0.200:1234/v1`,
+  context 65,536): question, a coding request, steer, cancel, retry, resume
+  in the CLI and the TUI; each new defect is added here as F19+ and queued or
+  deferred with the user.
 
-Later slices come from S5's findings; refactoring stays inside the slice
-whose fix needs it.
+Refactoring stays inside the slice whose fix needs it.
 
 ## Non-goals
 
