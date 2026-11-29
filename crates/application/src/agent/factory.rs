@@ -39,6 +39,7 @@ use koteli_shared::task::{RiskLevel, Task, ToolPermissions};
 use tracing::{info, warn};
 
 use super::backend_registry::{BackendRegistry, BackendResolutionError};
+use super::non_rust_structure::{self, NON_RUST_EXTENSIONS, NonRustStructure};
 use super::plan_log::{PLAN_LOG_CAPACITY, PlanLog, PlanRecord};
 use super::policy_gateway::{self, GATEWAY_WAIT, MAX_TARGETS};
 use super::profile_resolver::{AgentProfileResolver, ProfileResolutionError};
@@ -195,12 +196,6 @@ const CHAT_CONTEXT_BYTES: usize = koteli_core::context::MIN_BUDGET_BYTES;
 
 /// The most files the non-Rust dependents scan reads (I-053 S5).
 const NON_RUST_SCAN_MAX_FILES: usize = 2_000;
-
-/// The non-Rust languages whose imports the reference scanner reads.
-const NON_RUST_EXTENSIONS: &[&str] = &[
-    "py", "js", "jsx", "mjs", "ts", "tsx", "go", "c", "h", "cc", "cpp", "hpp", "java", "kt", "kts",
-    "rb",
-];
 
 /// Application-owned composition of profiles, providers, repositories, and
 /// agent-owned behavior factories.
@@ -1294,8 +1289,8 @@ impl ApplicationBehaviorFactory {
         };
         // WHY a scan of their own: the code graph indexes Rust; other
         // languages' imports are read by the reference scanner (I-053 S5).
-        let other_dependents = self.non_rust_dependents(&targets).await;
-        let dependents = rust_dependents.union(&other_dependents).count();
+        let other = self.non_rust_structure(&targets).await;
+        let dependents = rust_dependents.union(&other.dependents).count();
         // WHY from the plan log: a retry is scored by what its rejected
         // attempt changed; a first attempt has nothing there.
         let retry = self.plans.retry_measure(task.id);
@@ -1304,8 +1299,8 @@ impl ApplicationBehaviorFactory {
             &ComplexityInputs {
                 dependents,
                 coupled_pairs,
-                public_api,
-                untested,
+                public_api: public_api + other.public_api,
+                untested: untested + other.untested,
                 lines_changed: retry.lines_changed,
                 public_api_break: retry.public_api_break,
             },
@@ -2395,11 +2390,12 @@ impl BehaviorFactory for ApplicationBehaviorFactory {
 }
 
 impl ApplicationBehaviorFactory {
-    /// The project's files that import one of `targets` that is not Rust,
-    /// found by the reference scanner over the files of those targets'
-    /// languages: at most [`NON_RUST_SCAN_MAX_FILES`] files, each at most
-    /// [`REFERENCE_SCAN_MAX_BYTES`] (I-053 S5).
-    async fn non_rust_dependents(&self, targets: &[String]) -> BTreeSet<String> {
+    /// What the files importing `targets` that are not Rust add to the
+    /// score: dependents, public API, and coverage gap, from one scan by the
+    /// reference scanner over the files of those targets' languages, at
+    /// most [`NON_RUST_SCAN_MAX_FILES`] files, each at most
+    /// [`REFERENCE_SCAN_MAX_BYTES`] (I-053 S5, I-076).
+    async fn non_rust_structure(&self, targets: &[String]) -> NonRustStructure {
         let scanned: Vec<&String> = targets
             .iter()
             .filter(|target| !target.ends_with(".rs") && !target.ends_with('/'))
@@ -2410,14 +2406,14 @@ impl ApplicationBehaviorFactory {
             })
             .collect();
         if scanned.is_empty() {
-            return BTreeSet::new();
+            return NonRustStructure::default();
         }
         let extensions: BTreeSet<&str> = scanned
             .iter()
             .filter_map(|target| target.rsplit_once('.').map(|(_, extension)| extension))
             .collect();
         let mut files = Vec::new();
-        'globs: for extension in extensions {
+        'globs: for extension in &extensions {
             let Ok(paths) = self.repository.glob(&format!("**/*.{extension}")).await else {
                 continue;
             };
@@ -2429,10 +2425,9 @@ impl ApplicationBehaviorFactory {
                     );
                     break 'globs;
                 }
+                // WHY targets are read too: a test the task writes beside
+                // its target covers it (I-076 decision 4).
                 let name = path.to_string_lossy().replace('\\', "/");
-                if targets.contains(&name) {
-                    continue;
-                }
                 let Ok(bytes) = self.repository.read_file(&path).await else {
                     continue;
                 };
@@ -2444,12 +2439,28 @@ impl ApplicationBehaviorFactory {
                 }
             }
         }
+        let globs: BTreeSet<&str> = extensions
+            .iter()
+            .flat_map(|extension| non_rust_structure::manifest_globs(extension))
+            .copied()
+            .collect();
+        let mut manifests = Vec::new();
+        for glob in globs {
+            if let Ok(paths) = self.repository.glob(glob).await {
+                manifests.extend(
+                    paths
+                        .into_iter()
+                        .map(|path| path.to_string_lossy().replace('\\', "/")),
+                );
+            }
+        }
         let wanted: Vec<String> = scanned.into_iter().cloned().collect();
-        reference_coupling::references(&files, &wanted)
+        let imports: Vec<(String, String)> = reference_coupling::references(&files, &wanted)
             .into_iter()
-            .filter(|edge| wanted.contains(&edge.callee) && !targets.contains(&edge.caller))
-            .map(|edge| edge.caller)
-            .collect()
+            .filter(|edge| wanted.contains(&edge.callee))
+            .map(|edge| (edge.caller, edge.callee))
+            .collect();
+        non_rust_structure::measure(&imports, targets, &manifests)
     }
 
     /// How many extra links `task`'s retries moved up for what they spent.
@@ -5552,18 +5563,20 @@ fn helper() {}
         let factory = factory(repository, HashMap::new());
 
         let ruby = factory
-            .non_rust_dependents(&["lib/shop/price.rb".to_owned()])
-            .await;
+            .non_rust_structure(&["lib/shop/price.rb".to_owned()])
+            .await
+            .dependents;
         assert_eq!(
             ruby.into_iter().collect::<Vec<_>>(),
             ["lib/shop/cart.rb", "lib/shop/order.rb"]
         );
         let with_a_dependent_target = factory
-            .non_rust_dependents(&[
+            .non_rust_structure(&[
                 "lib/shop/price.rb".to_owned(),
                 "lib/shop/cart.rb".to_owned(),
             ])
-            .await;
+            .await
+            .dependents;
         assert_eq!(
             with_a_dependent_target.into_iter().collect::<Vec<_>>(),
             ["lib/shop/order.rb"],
@@ -5571,8 +5584,9 @@ fn helper() {}
         );
         assert!(
             factory
-                .non_rust_dependents(&["src/lib.rs".to_owned()])
+                .non_rust_structure(&["src/lib.rs".to_owned()])
                 .await
+                .dependents
                 .is_empty()
         );
 
@@ -5591,6 +5605,58 @@ fn helper() {}
                 .factors
                 .iter()
                 .any(|factor| factor.to_string().starts_with("dependents"))
+        );
+    }
+
+    /// A TypeScript target another package imports counts as public API,
+    /// and one no test imports as a coverage gap (I-076 S2).
+    #[tokio::test]
+    async fn a_non_rust_target_scores_its_public_api_and_coverage_gap() {
+        let repository = Arc::new(InMemoryRepository::new());
+        for (path, contents) in [
+            ("web/package.json", "{}\n"),
+            ("api/package.json", "{}\n"),
+            ("web/price.ts", "export const price = 1;\n"),
+            (
+                "api/server.ts",
+                "import { price } from '../web/price';\nexport const p = price;\n",
+            ),
+            ("web/tax.ts", "export const tax = 1;\n"),
+            (
+                "web/tax.test.ts",
+                "import { tax } from './tax';\ntest('tax', () => tax);\n",
+            ),
+        ] {
+            repository
+                .write_file(Path::new(path), contents.as_bytes())
+                .await
+                .unwrap();
+        }
+        let factory = factory(repository, HashMap::new());
+        let names = |complexity: &Complexity| -> Vec<String> {
+            complexity.factors.iter().map(ToString::to_string).collect()
+        };
+
+        let exposed = names(&factory.complexity(&task(&["web/price.ts"]), 0).await);
+        assert!(
+            exposed
+                .iter()
+                .any(|factor| factor.starts_with("public API 1 ")),
+            "{exposed:?}"
+        );
+        assert!(
+            exposed
+                .iter()
+                .any(|factor| factor.starts_with("coverage gap 1 ")),
+            "{exposed:?}"
+        );
+
+        let tested = names(&factory.complexity(&task(&["web/tax.ts"]), 0).await);
+        assert!(
+            !tested.iter().any(
+                |factor| factor.starts_with("public API") || factor.starts_with("coverage gap")
+            ),
+            "a same-package test is no public API and covers its target: {tested:?}"
         );
     }
 

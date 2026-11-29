@@ -1,7 +1,7 @@
 ---
 title: Now
 description: The single active development Initiative and its slice queue, or None.
-last_updated: 2026-11-27
+last_updated: 2026-11-29
 ---
 
 # Now
@@ -15,31 +15,13 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-076
-- **Status**: approved (by the user 2026-11-29, "Approve")
-- **Outcome**: **the public-API and coverage-gap factors for non-Rust targets**: for a TypeScript, JavaScript, or Python target, the complexity score's public-API factor counts the files of other packages (the nearest `package.json`, or `pyproject.toml` / `setup.py`, as a package's root) that import it, and its coverage-gap factor counts the targets no test file imports (`*.test.*`, `*.spec.*`, `test_*.py`, `*_test.py`, or a file under `tests/` / `__tests__/`), both from the importers the reference scanner already finds (I-053 S5); `task status` shows them as it does Rust's. Seen live with the stub on a small mixed project.
-- **Why now**: chosen by the user 2026-11-29 (group B); the "Complexity scoring (10 factors)" row lists "the public-API and coverage-gap factors for non-Rust targets" as missing.
-- **Source gaps**: Model Router (Complexity scoring); owning page: [model router](../docs/operations/model-router.md).
-- **Scope**:
-  - S1 (design, no code): the package roots per language, what counts as a test file, how an import names a target (the scanner's rules), the bounds (files scanned), and how Rust and non-Rust counts combine for a mixed task.
-  - S2: both factors built and seen live.
-- **Non-goals**: running other languages' test suites; other languages' symbol-level coverage.
-- **Decisions to make**: S1's choices.
-- **First Vertical Slice**: S1.
-- **Dependencies**: I-031 (the factors for Rust), I-053 S5 (the non-Rust reference scanner).
-- **Verification**: unit tests seen failing first; a live check with the stub; the gate.
-- **Feedback checkpoint**: after S1.
-- **Exit criteria**: S2 seen live; the row's "Missing" is empty or what remains is agreed.
-- **Deferred**: none yet.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | A design decides package roots, test files, bounds, and the mixed case; the user decides. | T-319 | done |
-| S2 | A TypeScript target imported from another package and by no test shows both factors in `task status`, seen live. | to create | pending |
+None
 
 ## Last closed
+
+I-076 (the public-API and coverage-gap factors for non-Rust targets) closed
+2026-11-29 on its exit criteria: the design (S1, T-319) and the build seen
+live (S2, T-320); the Complexity scoring row is Done.
 
 I-075 (re-routing a stalled attempt) closed 2026-11-29 on its exit criteria:
 the design (S1, T-317) and the build seen live (S2, T-318). Refined with the
@@ -203,4 +185,4 @@ UNVERIFIED: whether a real model avoids a remembered failure.
 
 ## Overrides in force
 
-None.
+None

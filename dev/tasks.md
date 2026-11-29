@@ -28,6 +28,11 @@ None.
 
 ### I-076 Non-Rust public-API and coverage-gap factors
 
+#### T-320: I-076 S2 — the non-Rust factors built
+- **Status**: ✅ done | **Priority**: medium | **Area**: application (factory, non_rust_structure)
+- **Desc**: `agent::non_rust_structure` (package roots by manifest, test files by language, `measure`); the factory's `non_rust_structure` scans once, targets included, globs the manifests of the targets' ecosystems, and adds public API and untested to the Rust counts.
+- **Acceptance passed** (2026-11-29): live with a scratch daemon and the stub on a project with `web/` and `api/` packages: `task status` for `web/price.ts` (imported by `api/server.ts`, no test) showed `public API 1 (+0.02), coverage gap 1 (+0.01)`; `web/tax.ts` (imported by `web/tax.test.ts`) neither; `web/price.ts main.rs` showed `coverage gap 2 (+0.03)`, Rust and TypeScript combined. The workers failed as the stub edits only `.rs` and `.md`; the score is the plan's. Unit tests seen failing under sabotage: test files per language, package roots, public API, untested, a test the task writes, the factory's sum.
+
 #### T-319: I-076 S1 — design the non-Rust factors
 - **Status**: ✅ done | **Priority**: medium | **Area**: docs (model router)
 - **Desc**: the [design](../docs/operations/model-router.md#public-api-and-coverage-gap-for-non-rust-targets-design-i-076): from the I-053 S5 importer scan; package roots by each ecosystem's manifest; other-package importers as public API; test files by language, a target no test imports as untested; for every language the scanner reads.

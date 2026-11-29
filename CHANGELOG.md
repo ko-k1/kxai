@@ -32,6 +32,11 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Public API and coverage gap for non-Rust targets (I-076 S2)**: a delegated task's Python,
+  JavaScript/TypeScript, Go, Java/Kotlin, or Ruby target now scores the files of other packages
+  that import it (the nearest `package.json`, `pyproject.toml`, `go.mod`, `pom.xml`, `Gemfile`, …
+  as a package's root) as public API, and counts as a coverage gap when no test file imports it,
+  both added to its Rust targets' counts and shown in `task status` as before.
 - **A stalled attempt moves to a stronger tier (I-075 S2)**: a worker whose tool calls fail four turns in a row, that
   repeats one call three times, or that writes nothing for twelve turns continues from its checkpoint on the next
   declared tier (`fast` → `balanced` → `powerful`), once per task, and `task status` says why; without a stronger
