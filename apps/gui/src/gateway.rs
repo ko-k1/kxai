@@ -72,6 +72,13 @@ pub trait DaemonGateway: Send + Sync {
         Ok(None)
     }
 
+    /// The models the daemon's usable providers serve (`model.list`, I-082
+    /// S8c). WHY defaulted: a gateway without it lists none, and turns run
+    /// on the daemon's model.
+    async fn list_models(&self) -> Result<koteli_protocol::ModelListResult, ClientError> {
+        Ok(koteli_protocol::ModelListResult::default())
+    }
+
     async fn cancel_task(&self, task_id: &TaskId) -> Result<(), ClientError>;
 
     async fn retry_task(&self, task_id: &TaskId) -> Result<(), ClientError>;
@@ -310,6 +317,23 @@ impl DaemonGateway for ClientDaemonGateway {
         params: koteli_protocol::SessionSendParams,
     ) -> Result<ChatSessionStartResult, ClientError> {
         self.client.lock().await.session_send(params).await
+    }
+
+    async fn list_models(&self) -> Result<koteli_protocol::ModelListResult, ClientError> {
+        match self
+            .client
+            .lock()
+            .await
+            .list_models(koteli_protocol::ModelListParams::default())
+            .await
+        {
+            // An older daemon lists no models; its own model still answers.
+            Err(ClientError::Daemon {
+                code: Some(ProtocolErrorCode::MethodNotFound),
+                ..
+            }) => Ok(koteli_protocol::ModelListResult::default()),
+            other => other,
+        }
     }
 
     async fn latest_turn(

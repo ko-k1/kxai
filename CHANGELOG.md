@@ -32,6 +32,9 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **`/model` in the GUI (I-082 S8c)**: `/model provider/model` chooses the session's model, completing
+  from every model your providers serve by any words typed after it; `/model` alone shows the current
+  one and refreshes the list, `/model default` goes back to the daemon's.
 - **`/login` and `/logout` in the TUI (I-082 S8b)**: pick a provider by typing, give its key (shown
   only as dots) or base URL, and `/models` lists its models at once; the same file and rules as
   `koteli-cli login`, which now shares them.

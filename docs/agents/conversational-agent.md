@@ -202,8 +202,9 @@ ignores both start fields, so a client offers the choice only when the field
 is present. The TUI offers the choice through `/models`
 ([interaction model](interaction-model.md)), which also offers every model a
 usable provider serves, sent as `model` (`provider/model`, I-082 S8), where
-any level is passed on; `koteli-cli ask --model` names one too, and the GUI
-does not yet.
+any level is passed on; `koteli-cli ask --model` names one too, and so does
+the GUI's `/model provider/model`, which completes from `model.list` by every
+word typed after it and `/model default` resets (I-082 S8c).
 
 Each provider adapter sends the level in its own request, and sends nothing
 for `off` or no level (I-043 S2):
