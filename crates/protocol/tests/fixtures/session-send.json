@@ -1,0 +1,11 @@
+{
+  "id": 12,
+  "method": "session.send",
+  "protocol_version": 1,
+  "params": {
+    "session_id": "c-stored",
+    "root": ".",
+    "messages": [{"role": "user", "content": "next question"}],
+    "unattended": "automate"
+  }
+}

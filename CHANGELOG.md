@@ -1530,6 +1530,15 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **The wire names a session `session`**: the methods that address the unit of work are
+  `session.*` (`session.create`, `.list`, `.messages`, `.send`, `.compact`, `.rename`, `.delete`,
+  `.permissions`, `.attach`, `.cancel`, `.run`, `.confirm`, `.input`, `.undo`, `.import`), naming
+  the session `session_id` and a turn's run `run_id`; "conversation" stays the word for the chat
+  inside a session. The daemon lists `session_methods` in `daemon_status.features` and answers the
+  old names (`conversation.*`, `chat_session.attach|get|resolve|cancel`,
+  `chat_agent.start|confirm|input|undo`) in their old shapes for one migration release, logging
+  each once; `koteli-client` uses the new names only with a daemon that lists the feature. See the
+  [session namespace migration](docs/migrations/2026-12-session-namespace.md).
 - **"Allow for this session" lasts for the session**: answering a destructive tool's confirmation
   with it used to allow only the rest of that turn, so the next turn asked again. The daemon now
   keeps the allow on the session's record (`destructive_allowed`, an optional field; records

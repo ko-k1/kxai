@@ -3,6 +3,7 @@ mod client_token;
 mod conversation;
 mod dispatch;
 mod response;
+mod session;
 mod subscription;
 mod workspace;
 
@@ -287,6 +288,9 @@ async fn serve_request(
         Ok(ticket) => ticket,
         Err(response) => return send_response(writer, &response).await.is_ok(),
     };
+    if let Ok(method) = request.method.parse::<RpcMethod>() {
+        session::note_legacy_call(method, client);
+    }
     let response = match request.method.parse::<RpcMethod>() {
         Ok(RpcMethod::Subscribe) => {
             let (response, prepared) = match subscriptions.prepare(request, state.events()).await {
@@ -304,7 +308,10 @@ async fn serve_request(
             chat::complete_stream(request, state.chat(), writer).await
         }
         Ok(RpcMethod::ChatSessionAttach) => {
-            chat::attach_session(request, state.chat(), writer).await
+            chat::attach_session(request, state.chat(), writer, false).await
+        }
+        Ok(method) if koteli_protocol::session_wire::is_session_method(method) => {
+            session::respond(method, request, state, writer, client).await
         }
         Ok(
             method @ (RpcMethod::ClientTokenIssue
@@ -338,7 +345,12 @@ async fn serve_request(
 
 /// The methods whose repeats an idempotency key answers here;
 /// `peer.run_task` answers its own, once the request is verified.
-const IDEMPOTENT_METHODS: [RpcMethod; 2] = [RpcMethod::ChatAgentStart, RpcMethod::ConversationSend];
+const IDEMPOTENT_METHODS: [RpcMethod; 4] = [
+    RpcMethod::ChatAgentStart,
+    RpcMethod::ConversationSend,
+    RpcMethod::SessionImport,
+    RpcMethod::SessionSend,
+];
 
 /// For a keyed request to an idempotent method: the ticket to run it, or the
 /// response to send instead (the kept answer, or an invalid key's refusal).
@@ -568,6 +580,160 @@ mod tests {
     /// A slot in a set of its own, which nothing else can fill.
     fn slot() -> WaitingSlot {
         WaitingConnections::new(ListenerKind::Tcp, 1).admit()
+    }
+
+    /// Every `session.*` method answers over a connection, naming the
+    /// session `session_id` and its run `run_id`; the old spelling still
+    /// answers in its old shape.
+    #[tokio::test]
+    async fn the_session_spelling_answers_every_session_method() {
+        let (project, _runtime, application) = test_support::daemon().await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+        let server_application = application.clone();
+        let _server = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(handle_connection(
+                    stream,
+                    server_application.clone(),
+                    test_support::authenticator(),
+                    shutdown_rx.clone(),
+                    slot(),
+                ));
+            }
+        });
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        test_support::authenticate(&mut stream).await;
+        let mut next_id = 10;
+        // The response to one request, and the delta frames sent before it.
+        let mut ask = async |method: &str, params: serde_json::Value, key: Option<&str>| {
+            next_id += 1;
+            let mut request = RequestEnvelope::new(next_id, method, params);
+            request.idempotency_key = key.map(str::to_owned);
+            frame::send_frame(&mut stream, &request).await.unwrap();
+            let mut frames = Vec::new();
+            loop {
+                let value = frame::recv_frame(&mut stream).await.unwrap().unwrap();
+                if value.get("request_id").is_some() {
+                    frames.push(value);
+                    continue;
+                }
+                let answer: ResponseEnvelope = serde_json::from_value(value).unwrap();
+                return (answer, frames);
+            }
+        };
+        let ok = |(answer, _): (ResponseEnvelope, Vec<serde_json::Value>)| {
+            assert!(answer.error.is_none(), "{:?}", answer.error);
+            answer.result.unwrap()
+        };
+        let json = |value| -> serde_json::Value { value };
+
+        let created = ok(ask("session.create", serde_json::Value::Null, None).await);
+        let id = created["session_id"].as_str().unwrap().to_owned();
+        assert!(created.get("conversation_id").is_none(), "{created}");
+        let send = json(serde_json::json!({
+            "session_id": id,
+            "root": project.path(),
+            "messages": [{"role": "user", "content": "once"}],
+        }));
+        let started = ok(ask("session.send", send.clone(), Some("send-1")).await);
+        let run = started["run_id"].as_str().unwrap().to_owned();
+        let (attached, frames) = ask(
+            "session.attach",
+            serde_json::json!({"session_id": id, "cursor": 0}),
+            None,
+        )
+        .await;
+        let repeat = ok(ask("session.send", send, Some("send-1")).await);
+        let listed = ok(ask("session.list", serde_json::Value::Null, None).await);
+        let page = ok(ask(
+            "session.messages",
+            serde_json::json!({"session_id": id}),
+            None,
+        )
+        .await);
+        let renamed = ok(ask(
+            "session.rename",
+            serde_json::json!({"session_id": id, "title": "S2"}),
+            None,
+        )
+        .await);
+        let permitted = ok(ask(
+            "session.permissions",
+            serde_json::json!({"session_id": id, "destructive_allowed": true}),
+            None,
+        )
+        .await);
+        let newest = ok(ask("session.run", serde_json::json!({"session_id": id}), None).await);
+        let by_run = ok(ask("session.run", serde_json::json!({"run_id": run}), None).await);
+        let confirmed = ok(ask(
+            "session.confirm",
+            serde_json::json!({"session_id": id, "confirmation_id": "none",
+                "action": {"action": "allow_once"}}),
+            None,
+        )
+        .await);
+        let cancelled = ok(ask(
+            "session.cancel",
+            serde_json::json!({"session_id": id}),
+            None,
+        )
+        .await);
+        let undone = ask(
+            "session.undo",
+            serde_json::json!({"session_id": id, "run_id": run}),
+            None,
+        )
+        .await;
+        let old = ok(ask("conversation.list", serde_json::Value::Null, None).await);
+        let (nameless, _) = ask("session.attach", serde_json::json!({"cursor": 0}), None).await;
+        let deleted = ok(ask(
+            "session.delete",
+            serde_json::json!({"session_id": id}),
+            None,
+        )
+        .await);
+        let (gone, _) = ask(
+            "session.messages",
+            serde_json::json!({"session_id": id}),
+            None,
+        )
+        .await;
+
+        assert!(attached.error.is_none(), "{:?}", attached.error);
+        assert!(!frames.is_empty(), "the run's deltas stream");
+        for frame in &frames {
+            assert_eq!(frame["run_id"], run.as_str(), "{frame}");
+            assert!(frame.get("session_id").is_none(), "{frame}");
+        }
+        assert_eq!(
+            repeat["run_id"],
+            run.as_str(),
+            "a keyed repeat gets the first run"
+        );
+        assert_eq!(listed["sessions"][0]["session_id"], id.as_str());
+        assert!(listed.get("conversations").is_none(), "{listed}");
+        assert_eq!(page["summary"]["session_id"], id.as_str());
+        assert_eq!(page["summary"]["message_count"], 2);
+        assert_eq!(renamed["title"], "S2");
+        assert_eq!(permitted["destructive_allowed"], true);
+        assert_eq!(
+            (newest["session_id"].as_str(), newest["run_id"].as_str()),
+            (Some(id.as_str()), Some(run.as_str()))
+        );
+        assert_eq!(by_run["run_id"], run.as_str());
+        assert_eq!(confirmed["delivered"], false, "nothing waits on that id");
+        assert_eq!(cancelled["cancelled"], false, "the run already ended");
+        assert!(undone.0.error.is_none(), "{:?}", undone.0.error);
+        assert_eq!(
+            old["conversations"][0]["conversation_id"],
+            id.as_str(),
+            "the old shape"
+        );
+        assert_eq!(nameless.error_code, Some(ProtocolErrorCode::InvalidRequest));
+        assert_eq!(deleted["deleted"], true);
+        assert_eq!(gone.error_code, Some(ProtocolErrorCode::NotFound));
     }
 
     #[tokio::test]

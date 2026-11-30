@@ -94,6 +94,41 @@ pub enum RpcMethod {
     ConversationDelete,
     /// Set or revoke a stored session's standing permissions.
     ConversationPermissions,
+    /// Store a new, empty session (was `conversation.create`).
+    SessionCreate,
+    /// List the project's sessions (was `conversation.list`).
+    SessionList,
+    /// Read a page of a session's conversation (was `conversation.get`).
+    SessionMessages,
+    /// Run a turn on a session with only its new messages (was
+    /// `conversation.send`).
+    SessionSend,
+    /// Summarize a session's older turns (was `conversation.compact`).
+    SessionCompact,
+    /// Retitle a session (was `conversation.rename`).
+    SessionRename,
+    /// Delete a session (was `conversation.delete`).
+    SessionDelete,
+    /// Set or revoke a session's standing permissions (was
+    /// `conversation.permissions`).
+    SessionPermissions,
+    /// Follow a session's run (was `chat_session.attach`).
+    SessionAttach,
+    /// Cancel a session's running turn (was `chat_session.cancel`).
+    SessionCancel,
+    /// A run's state: by `run_id` (was `chat_session.get`), or a session's
+    /// newest run by `session_id` (was `chat_session.resolve`).
+    SessionRun,
+    /// Answer a prompt of a session's run (was `chat_agent.confirm`).
+    SessionConfirm,
+    /// Type a line into a session's running interactive command (was
+    /// `chat_agent.input`).
+    SessionInput,
+    /// Take back a session's last turn (was `chat_agent.undo`).
+    SessionUndo,
+    /// Run a turn with a client-held history that replaces the session's
+    /// conversation (was `chat_agent.start`; kept for the import release).
+    SessionImport,
     /// Fetch a coherent daemon status snapshot.
     DaemonStatus,
     /// Issue a named client token with an expiry (ADR-0016); answered only
@@ -164,6 +199,21 @@ impl RpcMethod {
             Self::ConversationRename => "conversation.rename",
             Self::ConversationDelete => "conversation.delete",
             Self::ConversationPermissions => "conversation.permissions",
+            Self::SessionCreate => "session.create",
+            Self::SessionList => "session.list",
+            Self::SessionMessages => "session.messages",
+            Self::SessionSend => "session.send",
+            Self::SessionCompact => "session.compact",
+            Self::SessionRename => "session.rename",
+            Self::SessionDelete => "session.delete",
+            Self::SessionPermissions => "session.permissions",
+            Self::SessionAttach => "session.attach",
+            Self::SessionCancel => "session.cancel",
+            Self::SessionRun => "session.run",
+            Self::SessionConfirm => "session.confirm",
+            Self::SessionInput => "session.input",
+            Self::SessionUndo => "session.undo",
+            Self::SessionImport => "session.import",
             Self::DaemonStatus => "daemon_status",
             Self::ClientTokenIssue => "client_token.issue",
             Self::ClientTokenList => "client_token.list",
@@ -253,6 +303,21 @@ impl FromStr for RpcMethod {
             "conversation.rename" => Ok(Self::ConversationRename),
             "conversation.delete" => Ok(Self::ConversationDelete),
             "conversation.permissions" => Ok(Self::ConversationPermissions),
+            "session.create" => Ok(Self::SessionCreate),
+            "session.list" => Ok(Self::SessionList),
+            "session.messages" => Ok(Self::SessionMessages),
+            "session.send" => Ok(Self::SessionSend),
+            "session.compact" => Ok(Self::SessionCompact),
+            "session.rename" => Ok(Self::SessionRename),
+            "session.delete" => Ok(Self::SessionDelete),
+            "session.permissions" => Ok(Self::SessionPermissions),
+            "session.attach" => Ok(Self::SessionAttach),
+            "session.cancel" => Ok(Self::SessionCancel),
+            "session.run" => Ok(Self::SessionRun),
+            "session.confirm" => Ok(Self::SessionConfirm),
+            "session.input" => Ok(Self::SessionInput),
+            "session.undo" => Ok(Self::SessionUndo),
+            "session.import" => Ok(Self::SessionImport),
             "daemon_status" => Ok(Self::DaemonStatus),
             "client_token.issue" => Ok(Self::ClientTokenIssue),
             "client_token.list" => Ok(Self::ClientTokenList),
@@ -317,6 +382,21 @@ mod tests {
             RpcMethod::ConversationRename,
             RpcMethod::ConversationDelete,
             RpcMethod::ConversationPermissions,
+            RpcMethod::SessionCreate,
+            RpcMethod::SessionList,
+            RpcMethod::SessionMessages,
+            RpcMethod::SessionSend,
+            RpcMethod::SessionCompact,
+            RpcMethod::SessionRename,
+            RpcMethod::SessionDelete,
+            RpcMethod::SessionPermissions,
+            RpcMethod::SessionAttach,
+            RpcMethod::SessionCancel,
+            RpcMethod::SessionRun,
+            RpcMethod::SessionConfirm,
+            RpcMethod::SessionInput,
+            RpcMethod::SessionUndo,
+            RpcMethod::SessionImport,
             RpcMethod::DaemonStatus,
             RpcMethod::ClientTokenIssue,
             RpcMethod::ClientTokenList,

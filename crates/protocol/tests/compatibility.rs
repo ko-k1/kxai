@@ -352,3 +352,88 @@ fn client_token_messages_keep_their_field_names() {
         pinned["revoke_result"]
     );
 }
+
+const SESSION_LIST_RESULT: &str = include_str!("fixtures/session-list-result.json");
+const SESSION_SEND: &str = include_str!("fixtures/session-send.json");
+const SESSION_RUN_IDS: &str = include_str!("fixtures/session-run-ids.json");
+
+/// The `session.*` spelling of a list is the legacy list renamed, both
+/// ways, field for field (`docs/migrations/2026-12-session-namespace.md`).
+#[test]
+fn a_session_list_is_the_conversation_list_renamed() {
+    use koteli_protocol::session_wire::{result_from_legacy, result_to_legacy};
+    let legacy: serde_json::Value = serde_json::from_str(CONVERSATION_LIST_RESULT).unwrap();
+    let session: serde_json::Value = serde_json::from_str(SESSION_LIST_RESULT).unwrap();
+
+    assert_eq!(
+        result_from_legacy(RpcMethod::ConversationList, legacy.clone()),
+        session
+    );
+    assert_eq!(
+        result_to_legacy(RpcMethod::ConversationList, session),
+        legacy
+    );
+}
+
+/// `session.send` is `conversation.send` with the session named
+/// `session_id`; the envelope is unchanged.
+#[test]
+fn a_session_send_is_the_conversation_send_renamed() {
+    use koteli_protocol::session_wire::{request_from_legacy, request_to_legacy};
+    let legacy: RequestEnvelope = serde_json::from_str(CONVERSATION_SEND).unwrap();
+    let session: RequestEnvelope = serde_json::from_str(SESSION_SEND).unwrap();
+
+    let (method, params) =
+        request_from_legacy(RpcMethod::ConversationSend, legacy.params.clone()).unwrap();
+    assert_eq!(method.as_str(), session.method);
+    assert_eq!(params, session.params);
+    assert_eq!(
+        request_to_legacy(RpcMethod::SessionSend, session.params),
+        Some((RpcMethod::ConversationSend, legacy.params))
+    );
+}
+
+/// Where a request or answer names a run, the legacy `session_id` is
+/// `run_id`, and a session is `session_id`.
+#[test]
+fn a_run_is_run_id_and_a_session_is_session_id() {
+    use koteli_protocol::session_wire::{
+        delta_frame_from_legacy, delta_frame_to_legacy, request_from_legacy, request_to_legacy,
+        result_from_legacy, result_to_legacy,
+    };
+    let pinned: serde_json::Value = serde_json::from_str(SESSION_RUN_IDS).unwrap();
+    for (name, legacy_method) in [
+        ("undo", RpcMethod::ChatAgentUndo),
+        ("confirm", RpcMethod::ChatAgentConfirm),
+    ] {
+        let legacy = &pinned[name]["legacy"];
+        let session = &pinned[name]["session"];
+        let (method, params) =
+            request_from_legacy(legacy_method, legacy["params"].clone()).unwrap();
+        assert_eq!(method.as_str(), session["method"], "{name}");
+        assert_eq!(params, session["params"], "{name}");
+        assert_eq!(
+            request_to_legacy(method, params),
+            Some((legacy_method, legacy["params"].clone())),
+            "{name}"
+        );
+    }
+    let started = &pinned["started"];
+    assert_eq!(
+        result_from_legacy(RpcMethod::ConversationSend, started["legacy"].clone()),
+        started["session"]
+    );
+    assert_eq!(
+        result_to_legacy(RpcMethod::ConversationSend, started["session"].clone()),
+        started["legacy"]
+    );
+    let frame = &pinned["frame"];
+    assert_eq!(
+        delta_frame_from_legacy(frame["legacy"].clone()),
+        frame["session"]
+    );
+    assert_eq!(
+        delta_frame_to_legacy(frame["session"].clone()),
+        frame["legacy"]
+    );
+}
