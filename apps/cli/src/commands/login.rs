@@ -5,7 +5,8 @@
 use std::io::{BufRead, IsTerminal, Write};
 
 use clap::Args;
-use koteli_infrastructure::model::provider::{self, CredentialStore, CredentialStoreError};
+use koteli_application::provider_login::{self, LoginError};
+use koteli_infrastructure::model::provider::{CredentialStore, CredentialStoreError};
 use serde::Serialize;
 
 use crate::error::{CliError, CliResult};
@@ -69,7 +70,7 @@ pub fn handle_login(command: LoginCommand, output: OutputFormat) -> CliResult<()
         OutputFormat::Json => write_json(&entry, &mut stdout),
         OutputFormat::Text => writeln!(
             stdout,
-            "Logged in to {}. kotelid reads it when it starts; restart a running daemon to use it.",
+            "Logged in to {}. `koteli-cli models` lists its models, and `ask --model` uses one now.",
             entry.provider
         )
         .map_err(CliError::internal),
@@ -96,55 +97,37 @@ pub fn handle_logout(command: LogoutCommand, output: OutputFormat) -> CliResult<
     }
 }
 
-/// Whether `provider` needs a key, or why it cannot be logged in to.
+/// The shared login rules ([`provider_login`]), the CLI naming its own flag.
 fn key_needed(provider: &str, base_url: Option<&str>) -> CliResult<bool> {
-    let provider = provider.trim();
-    if provider.is_empty() {
-        return Err(CliError::InvalidInput("name a provider".into()));
-    }
-    if provider == "mock" {
-        return Err(CliError::InvalidInput(
-            "'mock' is the offline provider and needs no login".into(),
-        ));
-    }
-    match provider::provider_defaults(provider) {
-        Some(defaults) => Ok(defaults.needs_key),
-        // WHY a base URL for any other name: without a preset koteli cannot
-        // know where the server is, and calls it as OpenAI-compatible.
-        None if base_url.is_some_and(|url| !url.trim().is_empty()) => Ok(true),
-        None => Err(CliError::InvalidInput(format!(
-            "'{provider}' is not a known provider; give its OpenAI-compatible server with --base-url"
-        ))),
-    }
+    provider_login::key_needed(provider, base_url).map_err(login_error)
 }
 
-/// Store the login, refusing a provider that needs a key without one.
 fn login(
     store: &mut CredentialStore,
     provider: &str,
     key: Option<&str>,
     base_url: Option<&str>,
 ) -> CliResult<()> {
-    let needs_key = key_needed(provider, base_url)?;
-    let key = key.map(str::trim).filter(|key| !key.is_empty());
-    if needs_key && key.is_none() && provider::provider_defaults(provider.trim()).is_some() {
-        return Err(CliError::InvalidInput(format!(
-            "'{}' needs an API key",
-            provider.trim()
-        )));
+    provider_login::login_into(store, provider, key, base_url).map_err(login_error)
+}
+
+fn login_error(error: LoginError) -> CliError {
+    match error {
+        LoginError::UnknownWithoutBaseUrl(provider) => CliError::InvalidInput(format!(
+            "'{provider}' is not a known provider; give its OpenAI-compatible server with --base-url"
+        )),
+        LoginError::Store(message) => CliError::OperationFailed(message),
+        other => CliError::InvalidInput(other.to_string()),
     }
-    store.login(provider, key, base_url);
-    Ok(())
 }
 
 fn list(store: &CredentialStore) -> Vec<LoggedIn> {
-    store
-        .providers
-        .iter()
-        .map(|(provider, stored)| LoggedIn {
-            provider: provider.clone(),
-            has_key: stored.api_key.is_some(),
-            base_url: stored.base_url.clone(),
+    provider_login::logged_in_from(store)
+        .into_iter()
+        .map(|entry| LoggedIn {
+            provider: entry.provider,
+            has_key: entry.has_key,
+            base_url: entry.base_url,
         })
         .collect()
 }

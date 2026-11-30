@@ -28,6 +28,11 @@ None.
 
 ### I-082 S6–S10: log in to a provider, pick any model
 
+#### T-343: I-082 S8b — log in from the TUI
+- **Status**: ✅ done | **Priority**: high | **Area**: application (`provider_login`: the login rules), cli (login uses them), tui (`/login` and `/logout` panes, `login_dir`), docs (interaction model, configuration)
+- **Desc**: `/login` lists the presets (marked when logged in) and another OpenAI-compatible server, filtered by typing; the form asks a preset's key (shown as `•`), a local server's base URL (default to edit), or a server's name, base URL, and optional key; a refused login stays open with the reason. `/logout` lists logins; `/logout <provider>` forgets one. The rules moved from the CLI to `koteli_application::provider_login`, shared by both. The TUI writes `~/.koteli` (none under `cfg(test)`) and notes that a remote daemon reads its own logins. The GUI picker is S8c.
+- **Acceptance passed** (2026-12-01): `cargo test -p koteli` → `817 passed`; the masking view test failed with the key drawn in clear. Live in a pty (pyte, 80x24) on a scratch daemon on `mock` with no CLI login: `/login` → another server → `stub`, `http://127.0.0.1:47581/v1`, key shown `••••••••` → "Logged in to stub. /models lists its models."; `credentials.json` mode `600`; `/models` listed `stub/stub-large` with no daemon restart; the question was answered `stub stub-large answers: which model are you?`.
+
 #### T-342: I-082 S8a — the TUI `/models` pane lists every model
 - **Status**: ✅ done | **Priority**: high | **Area**: tui (model picker model, update, view, session index `model_id`, turn `model`, `model.list` read), docs (interaction model, conversational agent)
 - **Desc**: `/models` lists the agent's model, recent session choices, declared profiles, and each usable provider's models from `model.list` (asked when the pane opens, filled when it answers, with each unreadable provider named); typing filters, arrows pick and set the level, Esc clears the filter then closes; `/model provider/model` chooses without the pane. The choice is sent as `model` and saved with the TUI session (`model_id`). S8 split: `/login` and the GUI picker are S8b.

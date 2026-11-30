@@ -120,6 +120,7 @@ pub fn handle_paste(text: &str, app: &mut App) {
             }
         } else if chat.show_agent_picker
             || chat.model_picker.is_some()
+            || chat.login_pane.is_some()
             || chat.show_theme_picker
             || chat.show_help
             || chat.show_about

@@ -728,6 +728,9 @@ koteli-cli login                        # lists logins, never their keys
 koteli-cli logout openai
 ```
 
+The TUI's `/login` and `/logout` keep logins in the same file under the same
+rules (I-082 S8b, [interaction model](../agents/interaction-model.md)).
+
 A preset that needs a key refuses a login without one; any other name needs
 `--base-url` and is called as an OpenAI-compatible server; `mock` needs no
 login. The file is `~/.koteli/credentials.json`, version 1, owner-only (mode

@@ -603,9 +603,17 @@ narrows it, `Ctrl+R` or `↑` steps to an older match and `↓` to a newer one,
 composer unsent. `Ctrl+W`, `Ctrl+B`,
 `Ctrl+F`, and `Ctrl+H/J/K/L` keep their workspace meaning (close tab,
 sidebar, find, focus).
-Names for features koteli lacks (`/btw`, `/plugins`, `/mcp`, `/memory`,
-`/login`, `/logout`) answer with a notice naming koteli's way instead of an
-unknown command. `/permissions` (alias `/approvals`) says whether the session
+Names for features koteli lacks (`/btw`, `/plugins`, `/mcp`, `/memory`)
+answer with a notice naming koteli's way instead of an unknown command.
+`/login` opens a pane (I-082 S8b): type to filter the provider presets
+(each marked when already logged in) or pick another OpenAI-compatible
+server, then give its API key (shown only as `•`), a local server's base URL
+(its preset's default to edit), or a server's name, base URL, and optional
+key; Enter moves to the next field and logs in on the last, Esc goes back.
+It keeps the login where `koteli-cli login` does, in this machine's
+`~/.koteli/credentials.json`, under the same rules, and says so when the TUI
+follows a remote daemon, which reads its own logins. `/logout` lists the
+logins to forget one; `/logout <provider>` forgets it at once. `/permissions` (alias `/approvals`) says whether the session
 runs destructive tools unasked — an earlier `This session` answer to a
 confirmation, kept with the session in the daemon — and `/permissions reset`
 revokes it (`session.permissions`), so the next destructive tool asks
@@ -686,6 +694,8 @@ rest take no argument unless one is shown):
 | `/status` | Show agent, model, project, and session |
 | `/preferences` (alias `/statusbar`) | Configure rendering and status-bar metrics |
 | `/models` | Choose any model your providers serve, and its thinking level |
+| `/login` | Log in to a model provider with its key or base URL |
+| `/logout [provider]` | Forget a provider's login |
 | `/unattended` [`wait`\|`automate`] | Show or set what prompts do while no client answers |
 | `/theme` [*name* \| `create` *name*] | List, select, or create a color theme |
 | `/sessions` | Open the session picker |

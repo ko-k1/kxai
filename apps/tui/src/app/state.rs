@@ -34,6 +34,10 @@ pub struct ConnectionState {
     /// The remote daemon `--daemon` or `KOTELI_DAEMON` named (ADR-0016);
     /// the default connection and every reconnect go to it.
     pub remote: Option<String>,
+    /// The `.koteli` whose `credentials.json` `/login` writes: the user's
+    /// `~/.koteli`, where the daemon reads logins (I-082 S8b). WHY none
+    /// under test: a test must never write the developer's logins.
+    pub login_dir: Option<std::path::PathBuf>,
     pub(super) result_rx: Option<tokio::sync::oneshot::Receiver<connection::ConnectionResult>>,
     pub(super) task: Option<OwnedTask>,
     pub(super) initial: bool,
@@ -50,6 +54,11 @@ impl ConnectionState {
             ),
             daemon: DaemonHandle::disconnected(),
             chat_daemon_endpoint: SharedDaemonEndpoint::default(),
+            login_dir: if cfg!(test) {
+                None
+            } else {
+                koteli_shared::config_dir::home()
+            },
             manual_port: String::new(),
             manual_path: String::new(),
             manual_focus: ManualConnectField::Port,

@@ -26,6 +26,16 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
         return false;
     }
 
+    if input == "/login" || input == "/logout" {
+        super::login::open_login_pane(app, input == "/logout");
+        return false;
+    }
+
+    if let Some(provider) = input.strip_prefix("/logout ") {
+        super::login::logout_named(app, provider);
+        return false;
+    }
+
     // `/model provider/model` arrives here as `/models provider/model`.
     if let Some(model) = input.strip_prefix("/models ") {
         super::model_picker::choose_named_model(app, model);

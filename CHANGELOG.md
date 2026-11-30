@@ -32,6 +32,9 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **`/login` and `/logout` in the TUI (I-082 S8b)**: pick a provider by typing, give its key (shown
+  only as dots) or base URL, and `/models` lists its models at once; the same file and rules as
+  `koteli-cli login`, which now shares them.
 - **`/models` lists every model your providers serve (I-082 S8)**: the TUI pane lists, under headings,
   the agent's model, recent choices, declared profiles, and each logged-in provider's models; typing
   filters it, and `/model provider/model` chooses one directly. The choice is sent as `provider/model`
