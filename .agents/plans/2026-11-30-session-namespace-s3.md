@@ -1,6 +1,6 @@
 # S3 — everything else names a session `session`
 
-Status: draft — 2026-11-30, awaiting agreement.
+Status: agreed — 2026-11-30 (user: "approve"); S3a in progress.
 
 Part of [one session namespace](2026-11-30-session-namespace.md) (S1 #570,
 #571; the session-wide allow #572; S2 the wire, #574). The user's terms: a
