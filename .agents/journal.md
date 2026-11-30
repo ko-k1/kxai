@@ -691,3 +691,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-29 | task | I-082 S2: first run answers offline (provider-less profiles run on the daemon's model; seeded agents.toml names no provider); config show/validate read the home file outside a project; 2 linked tests seen failing first | used: verify-change | helped: - | misled: - | changed: -
 - 2026-11-29 | task | auto mode by default (T-338): no agent chosen; auto turns route as decide, read-only, delegate; gate stopped at step 5 by low memory | used: plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-30 | task | TUI rename/delete routed through the daemon; session-namespace plan recorded (S1 done, live-checked) | used: plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-11-30 | task | /rename routed through the daemon (follow-up to #570); S3 plan covers slash commands | used: verify-change | helped: - | misled: - | changed: -

@@ -29,9 +29,10 @@ daemon's copy, so it does not come back or keep its old title.
 
 | Step | Outcome | PR |
 |---|---|---|
-| S1 | TUI rename/delete go through `conversation.rename`/`conversation.delete` | this plan, below |
+| S1 | TUI rename/delete (picker F2/Ctrl+D and `/rename`) go through `conversation.rename`/`conversation.delete` | #570 |
 | S2 | Wire: `session.*` methods replace `conversation.*` and `chat_session.*`; old names accepted as aliases for one release; migration guide | plan before code |
 | S3 | Storage, CLI (`koteli-cli session …`, `conversation` alias), clients, docs, glossary | plan before code |
+| S3 (clients) | Slash commands and UI words for the unit: `/sessions` becomes the picker's own name (today an alias of `/conversations`, which becomes the alias), `/new` "Start a new session", `/rename` "Rename this session", picker title, notices ("Deleted session: …", "Session no longer exists."), GUI commands and labels, `koteli-cli chat --resume` help; "conversation" stays only where the messages are meant (`/compact`, `/export`, history) | with S3 |
 | S4 | Aliases removed after one release | — |
 
 ## S1 plan
