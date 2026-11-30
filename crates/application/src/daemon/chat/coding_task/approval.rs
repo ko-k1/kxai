@@ -680,7 +680,7 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::*;
-    use crate::daemon::chat::conversations::ConversationStore;
+    use crate::daemon::chat::session_store::SessionStore;
     use crate::daemon::tasks::{TaskRequest, build_task};
 
     fn high_risk() -> Task {
@@ -941,10 +941,10 @@ mod tests {
 
     /// Approvals that park gates no turn waits on, announcing them in a
     /// stored conversation; with that conversation's id.
-    fn parking(limit: Duration) -> (tempfile::TempDir, ChatApprovals, ConversationStore, String) {
+    fn parking(limit: Duration) -> (tempfile::TempDir, ChatApprovals, SessionStore, String) {
         let directory = tempfile::tempdir().unwrap();
-        let store = ConversationStore::new(directory.path().join("conversations"));
-        let conversation = store.create(None, None).unwrap().conversation_id;
+        let store = SessionStore::new(directory.path().join("conversations"));
+        let conversation = store.create(None, None).unwrap().session_id;
         let approvals = ChatApprovals::default().with_park_limit(limit);
         approvals.install_notices(NoticeBoard::new(
             store.clone(),
@@ -954,7 +954,7 @@ mod tests {
     }
 
     /// The notices conversation `id` holds.
-    fn notices(store: &ConversationStore, id: &str) -> Vec<String> {
+    fn notices(store: &SessionStore, id: &str) -> Vec<String> {
         store
             .load(id)
             .unwrap()
@@ -1185,15 +1185,15 @@ mod tests {
     #[tokio::test]
     async fn in_automate_mode_the_gate_and_questions_are_decided_unasked() {
         use crate::daemon::chat::unattended::{
-            AUTOMATED_QUESTION_REPLY, AutomateMerge, ConversationSettings, Unattended,
+            AUTOMATED_QUESTION_REPLY, AutomateMerge, SessionSettings, Unattended,
         };
         use koteli_protocol::UnattendedMode;
 
         for merge in [AutomateMerge::Merge, AutomateMerge::Refuse] {
             let bus = Arc::new(EventBus::new());
-            let unattended = Unattended::new(ConversationSettings {
+            let unattended = Unattended::new(SessionSettings {
                 automate_merge: merge,
-                ..ConversationSettings::default()
+                ..SessionSettings::default()
             });
             let approvals = ChatApprovals::default()
                 .with_events(bus.clone())
@@ -1294,11 +1294,11 @@ mod tests {
 
     #[test]
     fn a_worker_question_waits_as_long_as_its_prompt_can() {
-        use crate::daemon::chat::unattended::{ConversationSettings, Unattended};
+        use crate::daemon::chat::unattended::{SessionSettings, Unattended};
         let approvals =
-            ChatApprovals::default().with_unattended(Unattended::new(ConversationSettings {
+            ChatApprovals::default().with_unattended(Unattended::new(SessionSettings {
                 unattended_wait: Duration::from_secs(3_600),
-                ..ConversationSettings::default()
+                ..SessionSettings::default()
             }));
         assert_eq!(approvals.question_limit, Duration::from_secs(3_600 + 300));
     }

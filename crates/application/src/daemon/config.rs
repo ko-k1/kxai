@@ -250,7 +250,7 @@ pub struct EventsFileConfig {
 /// (ADR-0015 Decision 4).
 #[derive(Debug, Clone, Copy, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
-pub struct ConversationsFileConfig {
+pub struct SessionsFileConfig {
     /// `wait` (the default) or `automate`, for a conversation that never
     /// chose a mode.
     pub unattended: Option<koteli_protocol::UnattendedMode>,
@@ -389,10 +389,10 @@ pub struct DaemonFileConfig {
     /// Where traces are exported.
     pub telemetry: Option<TelemetryFileConfig>,
     /// What a prompt does while no client can answer it (`[sessions]`).
-    pub sessions: Option<ConversationsFileConfig>,
+    pub sessions: Option<SessionsFileConfig>,
     /// `[sessions]` by its name before 2026-12, read with a warning for one
     /// migration release ([`session_table`]).
-    pub conversations: Option<ConversationsFileConfig>,
+    pub conversations: Option<SessionsFileConfig>,
     /// The opt-in TLS listener for clients on other machines.
     pub remote: Option<RemoteFileConfig>,
 }
@@ -538,7 +538,7 @@ pub struct ResolvedDaemonConfig {
     /// nothing and starts nothing.
     pub otlp_endpoint: Option<String>,
     /// What a prompt does while no client can answer it.
-    pub conversations: super::chat::ConversationSettings,
+    pub conversations: super::chat::SessionSettings,
     /// The TLS listener for remote clients; `None` binds nothing beyond
     /// loopback.
     pub remote: Option<RemoteListenerSettings>,
@@ -1009,9 +1009,9 @@ fn otlp_endpoint(
 /// WHY `[sessions]` wins when both are set: it is the name a user writes
 /// today, and a `[conversations]` beside it is a leftover, not a choice.
 pub fn session_table(
-    sessions: Option<ConversationsFileConfig>,
-    conversations: Option<ConversationsFileConfig>,
-) -> (Option<ConversationsFileConfig>, Vec<String>) {
+    sessions: Option<SessionsFileConfig>,
+    conversations: Option<SessionsFileConfig>,
+) -> (Option<SessionsFileConfig>, Vec<String>) {
     match (sessions, conversations) {
         (Some(sessions), Some(_)) => (
             Some(sessions),
@@ -1034,9 +1034,9 @@ pub fn session_table(
 }
 
 fn conversation_settings(
-    config: ConversationsFileConfig,
-) -> Result<super::chat::ConversationSettings, DaemonConfigError> {
-    let defaults = super::chat::ConversationSettings::default();
+    config: SessionsFileConfig,
+) -> Result<super::chat::SessionSettings, DaemonConfigError> {
+    let defaults = super::chat::SessionSettings::default();
     let unattended_wait = match config.unattended_wait {
         Some(0) => {
             return Err(DaemonConfigError::Invalid(
@@ -1046,7 +1046,7 @@ fn conversation_settings(
         Some(seconds) => std::time::Duration::from_secs(seconds),
         None => defaults.unattended_wait,
     };
-    Ok(super::chat::ConversationSettings {
+    Ok(super::chat::SessionSettings {
         unattended: config.unattended.unwrap_or(defaults.unattended),
         unattended_wait,
         automate_merge: config.automate_merge.unwrap_or(defaults.automate_merge),
@@ -1672,7 +1672,7 @@ mod tests {
 
     #[test]
     fn the_sessions_section_sets_what_an_unanswered_prompt_does() {
-        use super::super::chat::{AutomateMerge, ConversationSettings};
+        use super::super::chat::{AutomateMerge, SessionSettings};
         use koteli_protocol::UnattendedMode;
         let resolve_with = |section: &str| {
             let file: DaemonFileConfig = toml::from_str(section).map_err(|_| ())?;
@@ -1680,7 +1680,7 @@ mod tests {
                 .map(|config| config.conversations)
                 .map_err(|_| ())
         };
-        let set = ConversationSettings {
+        let set = SessionSettings {
             unattended: UnattendedMode::Automate,
             unattended_wait: std::time::Duration::from_secs(600),
             automate_merge: AutomateMerge::Merge,
@@ -1689,7 +1689,7 @@ mod tests {
         // migration release.
         for table in ["[sessions]", "[conversations]"] {
             let cases = [
-                ("", Ok(ConversationSettings::default())),
+                ("", Ok(SessionSettings::default())),
                 (
                     "\nunattended = \"automate\"\nunattended_wait = 600\nautomate_merge = \"merge\"",
                     Ok(set),
@@ -1715,7 +1715,7 @@ mod tests {
             "[sessions] wins over its old name"
         );
         assert_eq!(
-            ConversationSettings::default().unattended_wait,
+            SessionSettings::default().unattended_wait,
             std::time::Duration::from_secs(86_400)
         );
     }
@@ -1724,7 +1724,7 @@ mod tests {
     /// new name alone is not.
     #[test]
     fn the_old_sessions_table_name_is_warned_about() {
-        let table = |text: &str| -> Option<ConversationsFileConfig> {
+        let table = |text: &str| -> Option<SessionsFileConfig> {
             let file: DaemonFileConfig = toml::from_str(text).unwrap();
             file.sessions.or(file.conversations)
         };

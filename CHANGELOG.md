@@ -1530,6 +1530,14 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **The daemon keeps sessions in `sessions/`**: a project's sessions move from
+  `~/.koteli/runtime/<project-hash>/conversations/` to `sessions/`, and a record names its id
+  `session_id` (`schema_version` 2). The move is automatic at the first start: the old directory is
+  copied once to `conversations.v1-backup/` and renamed; a version-1 record is read as it is and
+  written as version 2 at its next change. If the move fails, the daemon uses `conversations/` for
+  that run and tries again next start. An older daemon no longer finds the sessions; the
+  [migration guide](docs/migrations/2026-12-session-namespace.md) says how to restore from the
+  backup.
 - **`koteli-cli session` and `[sessions]`**: `koteli-cli session [list]` lists the daemon's sessions
   (`--output json` names each `session_id`); `koteli-cli conversation` still runs it for one
   release, with a notice on stderr and its old `conversation_id` JSON. In `koteli.toml`,

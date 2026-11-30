@@ -25,8 +25,8 @@ use koteli_shared::event::{
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 use super::coding_task::{DelegatedWork, GATE_CONFIRMATION, ProgressSink};
-use super::conversations::{TurnEnd, TurnRecorder};
 use super::session::ChatSession;
+use super::session_store::{TurnEnd, TurnRecorder};
 use super::usage::ChatUsageTotals;
 use crate::protocol_conversion::{
     chat_agent_event_from_core, chat_failure_from_core, chat_message_from_core,
@@ -1625,18 +1625,18 @@ mod tests {
     /// with `action`; the record the session keeps afterwards.
     async fn answered_with(
         action: ChatConfirmationAction,
-    ) -> super::super::conversations::ConversationRecord {
+    ) -> super::super::session_store::SessionRecord {
         let root = tempfile::tempdir().unwrap();
         let state = tempfile::tempdir().unwrap();
         let store =
-            super::super::conversations::ConversationStore::new(state.path().join("conversations"));
-        let id = store.create(None, None).unwrap().conversation_id;
+            super::super::session_store::SessionStore::new(state.path().join("conversations"));
+        let id = store.create(None, None).unwrap().session_id;
         let bus = Arc::new(koteli_core::event::EventBus::new());
         let session = announced_session(&bus);
         let pending: PendingConfirmations = Arc::new(Mutex::new(HashMap::new()));
         let prepared = turn(&root, false).with_recorder(Some(TurnRecorder {
             store: store.clone(),
-            conversation_id: id.clone(),
+            session_id: id.clone(),
         }));
         let running = tokio::spawn({
             let session = session.clone();

@@ -9,16 +9,16 @@ use koteli_protocol::{
 };
 use tracing::warn;
 
-use super::conversations::{ConversationError, TurnRecorder, TurnStart, valid_id};
+use super::session_store::{SessionError, TurnRecorder, TurnStart, valid_id};
 use super::{ChatService, ChatSessionError, TurnSource};
 
 /// Run a store operation on the blocking pool: it reads and writes files.
 pub(super) async fn blocking<T: Send + 'static>(
-    operation: impl FnOnce() -> Result<T, ConversationError> + Send + 'static,
-) -> Result<T, ConversationError> {
+    operation: impl FnOnce() -> Result<T, SessionError> + Send + 'static,
+) -> Result<T, SessionError> {
     tokio::task::spawn_blocking(operation)
         .await
-        .map_err(|error| ConversationError::Task(error.to_string()))?
+        .map_err(|error| SessionError::Task(error.to_string()))?
 }
 
 impl ChatService {
@@ -26,18 +26,18 @@ impl ChatService {
     pub async fn create_conversation(
         &self,
         params: ConversationCreateParams,
-    ) -> Result<ConversationSummary, ConversationError> {
+    ) -> Result<ConversationSummary, SessionError> {
         let store = self.conversations.clone();
         blocking(move || {
             let record = store.create(params.title, params.unattended)?;
-            let (record, size) = store.load(&record.conversation_id)?;
+            let (record, size) = store.load(&record.session_id)?;
             Ok(record.summary(size))
         })
         .await
     }
 
     /// Every stored conversation, most recently updated first.
-    pub async fn list_conversations(&self) -> Result<ConversationListResult, ConversationError> {
+    pub async fn list_conversations(&self) -> Result<ConversationListResult, SessionError> {
         let store = self.conversations.clone();
         let mut listed = blocking(move || store.list()).await?;
         // WHY from the live session, not the record: a waiting prompt does
@@ -67,7 +67,7 @@ impl ChatService {
     pub async fn get_conversation(
         &self,
         params: ConversationGetParams,
-    ) -> Result<ConversationGetResult, ConversationError> {
+    ) -> Result<ConversationGetResult, SessionError> {
         let store = self.conversations.clone();
         blocking(move || store.page(&params.conversation_id, params.offset, params.limit)).await
     }
@@ -75,7 +75,7 @@ impl ChatService {
     pub async fn rename_conversation(
         &self,
         params: ConversationRenameParams,
-    ) -> Result<ConversationSummary, ConversationError> {
+    ) -> Result<ConversationSummary, SessionError> {
         let store = self.conversations.clone();
         blocking(move || {
             store.rename(&params.conversation_id, params.title)?;
@@ -94,7 +94,7 @@ impl ChatService {
     pub async fn set_conversation_permissions(
         &self,
         params: ConversationPermissionsParams,
-    ) -> Result<ConversationSummary, ConversationError> {
+    ) -> Result<ConversationSummary, SessionError> {
         let store = self.conversations.clone();
         blocking(move || {
             store.set_destructive_allowed(&params.conversation_id, params.destructive_allowed)?;
@@ -108,14 +108,14 @@ impl ChatService {
     pub async fn delete_conversation(
         &self,
         conversation_id: String,
-    ) -> Result<ConversationDeletedResult, ConversationError> {
+    ) -> Result<ConversationDeletedResult, SessionError> {
         // WHY under the binding lock: a turn starting at the same moment
         // would otherwise record into a conversation just deleted.
         let bindings = self.conversation_sessions.lock().await;
         if let Some(current) = bindings.get(&conversation_id)
             && self.agent_turn_running(current).await
         {
-            return Err(ConversationError::TurnInProgress {
+            return Err(SessionError::TurnInProgress {
                 id: conversation_id,
             });
         }
@@ -134,7 +134,7 @@ impl ChatService {
     pub async fn compact_conversation(
         &self,
         params: ConversationCompactParams,
-    ) -> Result<ConversationCompactResult, ConversationError> {
+    ) -> Result<ConversationCompactResult, SessionError> {
         use crate::compaction::{
             accepts_summary, estimate_messages_tokens, llm_extract::extract_session_summary,
             local_structured_summary, summary_output_limit, whole_turn_split,
@@ -147,7 +147,7 @@ impl ChatService {
             if let Some(current) = bindings.get(&id)
                 && self.agent_turn_running(current).await
             {
-                return Err(ConversationError::TurnInProgress { id });
+                return Err(SessionError::TurnInProgress { id });
             }
         }
         let store = self.conversations.clone();
@@ -156,7 +156,7 @@ impl ChatService {
         if params.expected_message_count.is_some_and(|expected| {
             expected != u64::try_from(record.messages.len()).unwrap_or(u64::MAX)
         }) {
-            return Err(ConversationError::Changed { id });
+            return Err(SessionError::Changed { id });
         }
         let nothing = |summary: ConversationSummary, reason: &str| ConversationCompactResult {
             summary,
@@ -266,7 +266,7 @@ impl ChatService {
             match &record.failed_turn {
                 Some(turn) if record.retry_available() => Some(turn.clone()),
                 _ => {
-                    return Err(ConversationError::NoRetry {
+                    return Err(SessionError::NoRetry {
                         id: params.conversation_id,
                     }
                     .into());
@@ -364,7 +364,7 @@ impl ChatService {
             Ok(record) => Ok((
                 Some(TurnRecorder {
                     store: self.conversations.clone(),
-                    conversation_id: params.conversation_id.clone(),
+                    session_id: params.conversation_id.clone(),
                 }),
                 record.unattended,
                 // WHY the stored allow: an "allow for this session" the
@@ -626,18 +626,14 @@ mod tests {
         assert!(
             matches!(
                 unknown,
-                Err(ChatSessionError::Conversation(ConversationError::NotFound(
-                    _
-                )))
+                Err(ChatSessionError::Conversation(SessionError::NotFound(_)))
             ),
             "{unknown:?}"
         );
         assert!(
             matches!(
                 no_retry,
-                Err(ChatSessionError::Conversation(
-                    ConversationError::NoRetry { .. }
-                ))
+                Err(ChatSessionError::Conversation(SessionError::NoRetry { .. }))
             ),
             "{no_retry:?}"
         );
@@ -814,7 +810,7 @@ mod tests {
         let cancelled = chat.cancel_session(&id).await.unwrap();
 
         assert!(
-            matches!(refused, Err(ConversationError::TurnInProgress { .. })),
+            matches!(refused, Err(SessionError::TurnInProgress { .. })),
             "{refused:?}"
         );
         assert!(cancelled.cancelled);
@@ -848,7 +844,7 @@ mod tests {
     /// result says what the summary replaced, for the client to do the same.
     #[tokio::test]
     async fn compaction_leaves_ephemeral_exchanges_out_of_the_summary() {
-        use super::super::conversations::{TurnEnd, TurnStart};
+        use super::super::session_store::{TurnEnd, TurnStart};
         let project = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
         let runtime = daemon(project.path(), home.path()).await;
@@ -923,7 +919,7 @@ mod tests {
 
     #[tokio::test]
     async fn compaction_rewrites_the_stored_conversation() {
-        use super::super::conversations::{TurnEnd, TurnStart};
+        use super::super::session_store::{TurnEnd, TurnStart};
         let project = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
         let runtime = daemon(project.path(), home.path()).await;
@@ -1088,7 +1084,7 @@ mod tests {
                 destructive_allowed: false,
             })
             .await;
-        assert!(matches!(unknown, Err(ConversationError::NotFound(_))));
+        assert!(matches!(unknown, Err(SessionError::NotFound(_))));
         runtime.shutdown().await.unwrap();
     }
 

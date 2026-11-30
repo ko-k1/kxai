@@ -1,6 +1,6 @@
 //! TCP adaptation for `conversation.*` (ADR-0015).
 
-use koteli_application::daemon::{ChatService, ConversationError};
+use koteli_application::daemon::{ChatService, SessionError};
 use koteli_protocol::{
     ConversationCreateParams, ConversationGetParams, ConversationIdParams,
     ConversationPermissionsParams, ConversationRenameParams, ConversationSendParams,
@@ -109,21 +109,21 @@ pub(super) async fn delete(request: &RequestEnvelope, service: &ChatService) -> 
 /// Map a store refusal to the category a client acts on.
 pub(super) fn conversation_error_response(
     request_id: u64,
-    error: &ConversationError,
+    error: &SessionError,
 ) -> ResponseEnvelope {
     let code = match error {
-        ConversationError::NotFound(_) => ProtocolErrorCode::NotFound,
-        ConversationError::InvalidId(_) | ConversationError::NoRetry { .. } => {
+        SessionError::NotFound(_) => ProtocolErrorCode::NotFound,
+        SessionError::InvalidId(_) | SessionError::NoRetry { .. } => {
             ProtocolErrorCode::InvalidRequest
         }
         // A state the client can wait out or resolve by reading again.
-        ConversationError::Changed { .. } | ConversationError::TurnInProgress { .. } => {
+        SessionError::Changed { .. } | SessionError::TurnInProgress { .. } => {
             ProtocolErrorCode::Conflict
         }
-        ConversationError::UnsupportedVersion { .. }
-        | ConversationError::Damaged { .. }
-        | ConversationError::Task(_)
-        | ConversationError::Io { .. } => ProtocolErrorCode::Internal,
+        SessionError::UnsupportedVersion { .. }
+        | SessionError::Damaged { .. }
+        | SessionError::Task(_)
+        | SessionError::Io { .. } => ProtocolErrorCode::Internal,
     };
     ResponseEnvelope::coded_err(request_id, code, error.to_string())
 }

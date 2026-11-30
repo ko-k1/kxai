@@ -1,8 +1,11 @@
-//! The conversations a daemon keeps for its project (ADR-0015 Decision 1).
+//! The sessions a daemon keeps for its project (ADR-0015 Decision 1).
 //!
-//! One JSON record per conversation under
-//! `~/.koteli/runtime/<project>/conversations/<id>.json`, rewritten whole
-//! after each change through a temp file, sync, and rename.
+//! One JSON record per session under
+//! `~/.koteli/runtime/<project>/sessions/<id>.json`, rewritten whole after
+//! each change through a temp file, sync, and rename. Before 2026-12 the
+//! directory was `conversations/` and a record named its id
+//! `conversation_id` (`schema_version` 1); the store moves the directory on
+//! first use ([`migrate`]) and reads a v1 record as it is.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,7 +21,17 @@ use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 /// The record version this daemon writes and the newest it reads.
-pub(crate) const CONVERSATION_SCHEMA_VERSION: u32 = 1;
+///
+/// 2: the id is `session_id`. 1 (before 2026-12): `conversation_id`, read as
+/// it is and written as 2 on the next change.
+pub(crate) const SESSION_SCHEMA_VERSION: u32 = 2;
+
+/// The sessions directory's name before 2026-12, beside the one the store
+/// is given; [`migrate`] moves it.
+const LEGACY_DIR: &str = "conversations";
+
+/// Where [`migrate`] copies [`LEGACY_DIR`] before moving it, once.
+const LEGACY_BACKUP_DIR: &str = "conversations.v1-backup";
 
 /// The longest title derived from a first message.
 const DERIVED_TITLE_CHARS: usize = 80;
@@ -31,9 +44,11 @@ const MAX_ID_LEN: usize = 128;
 /// WHY whole: one turn's end is the only regular writer and a conversation
 /// is read whole to resume it (ADR-0015 Decision 1).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct ConversationRecord {
+pub(crate) struct SessionRecord {
     pub schema_version: u32,
-    pub conversation_id: String,
+    /// WHY the alias: a v1 record names it `conversation_id`.
+    #[serde(alias = "conversation_id")]
+    pub session_id: String,
     /// Bumped by every write, so a send built from one read cannot start on
     /// a conversation another turn changed since.
     pub revision: u64,
@@ -90,12 +105,12 @@ pub(crate) struct TurnMark {
 /// per conversation, so an older turn could not be undone anyway.
 const KEPT_TURN_MARKS: usize = 20;
 
-impl ConversationRecord {
+impl SessionRecord {
     fn new(conversation_id: String) -> Self {
         let now = now();
         Self {
-            schema_version: CONVERSATION_SCHEMA_VERSION,
-            conversation_id,
+            schema_version: SESSION_SCHEMA_VERSION,
+            session_id: conversation_id,
             revision: 0,
             title: None,
             created_at: now.clone(),
@@ -130,7 +145,7 @@ impl ConversationRecord {
 
     pub fn summary(&self, size_bytes: u64) -> ConversationSummary {
         ConversationSummary {
-            conversation_id: self.conversation_id.clone(),
+            conversation_id: self.session_id.clone(),
             title: self.title.clone(),
             created_at: self.created_at.clone(),
             updated_at: self.updated_at.clone(),
@@ -147,7 +162,7 @@ impl ConversationRecord {
 
 /// Why a conversation operation failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ConversationError {
+pub enum SessionError {
     #[error("no conversation {0:?} is stored")]
     NotFound(String),
     #[error(
@@ -156,8 +171,8 @@ pub enum ConversationError {
     )]
     InvalidId(String),
     #[error(
-        "conversation {id:?} was written with schema_version {found}; this daemon reads up to \
-         {CONVERSATION_SCHEMA_VERSION}: upgrade koteli to open it"
+        "session {id:?} was written with schema_version {found}; this daemon reads up to \
+         {SESSION_SCHEMA_VERSION}: upgrade koteli to open it"
     )]
     UnsupportedVersion { id: String, found: u64 },
     #[error("conversation {id:?} is damaged: {reason}")]
@@ -211,10 +226,12 @@ pub(crate) struct TurnEnd {
 /// end into a lost update. The methods block on file I/O; async callers run
 /// them on the blocking pool.
 #[derive(Clone, Debug)]
-pub(crate) struct ConversationStore {
+pub(crate) struct SessionStore {
     directory: PathBuf,
-    /// `true` once records a previous daemon left `running` were settled.
-    recovered: Arc<Mutex<bool>>,
+    /// The directory in use, once [`migrate`] ran and the records a
+    /// previous daemon left `running` were settled: `directory`, or the
+    /// pre-2026-12 one when moving it failed this run.
+    active: Arc<Mutex<Option<PathBuf>>>,
     /// Notices that arrived while their conversation's turn ran, appended
     /// when it ends. WHY not written at once: a turn's end replaces the
     /// record's messages with its own, which would drop them.
@@ -234,7 +251,7 @@ pub(crate) fn task_notice(text: impl Into<String>) -> ChatMessage {
     notice
 }
 
-/// Where [`ConversationStore::append_notice`] put a notice.
+/// Where [`SessionStore::append_notice`] put a notice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NoticePlaced {
     /// Written to the record now.
@@ -243,11 +260,11 @@ pub(crate) enum NoticePlaced {
     Queued,
 }
 
-impl ConversationStore {
+impl SessionStore {
     pub fn new(directory: PathBuf) -> Self {
         Self {
             directory,
-            recovered: Arc::new(Mutex::new(false)),
+            active: Arc::new(Mutex::new(None)),
             queued: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -259,7 +276,7 @@ impl ConversationStore {
         &self,
         id: &str,
         notice: ChatMessage,
-    ) -> Result<NoticePlaced, ConversationError> {
+    ) -> Result<NoticePlaced, SessionError> {
         self.locked(|directory| {
             let (mut record, _) = read(directory, id)?;
             if record.last_outcome == Some(ConversationOutcome::Running) {
@@ -291,44 +308,27 @@ impl ConversationStore {
     /// the recovery runs, because both happen under this lock.
     fn locked<T>(
         &self,
-        operation: impl FnOnce(&Path) -> Result<T, ConversationError>,
-    ) -> Result<T, ConversationError> {
-        let mut recovered = self
-            .recovered
+        operation: impl FnOnce(&Path) -> Result<T, SessionError>,
+    ) -> Result<T, SessionError> {
+        let mut active = self
+            .active
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !*recovered {
-            self.recover();
-            *recovered = true;
-        }
-        operation(&self.directory)
-    }
-
-    /// Settle every record a stopped daemon left `running` as `interrupted`.
-    ///
-    /// WHY here: this process has run no turn yet, so any `running` record
-    /// belongs to a daemon that stopped mid-turn (a crash or a shutdown that
-    /// aborted it). Its `failed_turn` already holds the replay.
-    fn recover(&self) {
-        for (id, read) in read_all(&self.directory) {
-            let Ok((mut record, _)) = read else { continue };
-            if record.last_outcome != Some(ConversationOutcome::Running) {
-                continue;
-            }
-            record.last_outcome = Some(ConversationOutcome::Interrupted);
-            if let Err(error) = write(&self.directory, &mut record) {
-                warn!(conversation = %id, %error, "could not mark an interrupted turn");
-            }
-        }
+        let directory = active.get_or_insert_with(|| {
+            let directory = migrate(&self.directory);
+            recover(&directory);
+            directory
+        });
+        operation(directory)
     }
 
     pub fn create(
         &self,
         title: Option<String>,
         unattended: Option<UnattendedMode>,
-    ) -> Result<ConversationRecord, ConversationError> {
+    ) -> Result<SessionRecord, SessionError> {
         self.locked(|directory| {
-            let mut record = ConversationRecord::new(uuid::Uuid::now_v7().to_string());
+            let mut record = SessionRecord::new(uuid::Uuid::now_v7().to_string());
             record.title = title.filter(|title| !title.trim().is_empty());
             record.unattended = unattended;
             write(directory, &mut record)?;
@@ -336,7 +336,7 @@ impl ConversationStore {
         })
     }
 
-    pub fn list(&self) -> Result<ConversationListResult, ConversationError> {
+    pub fn list(&self) -> Result<ConversationListResult, SessionError> {
         self.locked(|directory| {
             let mut listed = ConversationListResult::default();
             for (id, read) in read_all(directory) {
@@ -356,7 +356,7 @@ impl ConversationStore {
     }
 
     /// The whole record and its size on disk.
-    pub fn load(&self, id: &str) -> Result<(ConversationRecord, u64), ConversationError> {
+    pub fn load(&self, id: &str) -> Result<(SessionRecord, u64), SessionError> {
         self.locked(|directory| read(directory, id))
     }
 
@@ -366,7 +366,7 @@ impl ConversationStore {
         id: &str,
         offset: u64,
         limit: Option<u64>,
-    ) -> Result<ConversationGetResult, ConversationError> {
+    ) -> Result<ConversationGetResult, SessionError> {
         let (record, size) = self.load(id)?;
         let limit = limit
             .unwrap_or(koteli_protocol::CONVERSATION_PAGE_MAX)
@@ -385,7 +385,7 @@ impl ConversationStore {
         })
     }
 
-    pub fn rename(&self, id: &str, title: String) -> Result<ConversationRecord, ConversationError> {
+    pub fn rename(&self, id: &str, title: String) -> Result<SessionRecord, SessionError> {
         self.locked(|directory| {
             let (mut record, _) = read(directory, id)?;
             record.title = Some(title).filter(|title| !title.trim().is_empty());
@@ -399,7 +399,7 @@ impl ConversationStore {
         &self,
         id: &str,
         allowed: bool,
-    ) -> Result<ConversationRecord, ConversationError> {
+    ) -> Result<SessionRecord, SessionError> {
         self.locked(|directory| {
             let (mut record, _) = read(directory, id)?;
             if record.destructive_allowed != allowed {
@@ -411,7 +411,7 @@ impl ConversationStore {
     }
 
     /// Remove a conversation; `false` when none was stored.
-    pub fn delete(&self, id: &str) -> Result<bool, ConversationError> {
+    pub fn delete(&self, id: &str) -> Result<bool, SessionError> {
         self.locked(|directory| {
             let path = record_path(directory, id)?;
             match std::fs::remove_file(&path) {
@@ -424,21 +424,21 @@ impl ConversationStore {
 
     /// Record that a turn starts: the history it runs on, and its own
     /// messages as the replay a cancel or a daemon stop would leave.
-    pub fn begin_turn(&self, start: TurnStart) -> Result<ConversationRecord, ConversationError> {
+    pub fn begin_turn(&self, start: TurnStart) -> Result<SessionRecord, SessionError> {
         self.locked(|directory| {
             let mut record = match read(directory, &start.conversation_id) {
                 Ok((record, _)) => record,
                 // WHY create: an import names a conversation a client held
                 // until now, which the daemon has never seen.
-                Err(ConversationError::NotFound(_)) if start.import.is_some() => {
-                    ConversationRecord::new(start.conversation_id.clone())
+                Err(SessionError::NotFound(_)) if start.import.is_some() => {
+                    SessionRecord::new(start.conversation_id.clone())
                 }
                 Err(error) => return Err(error),
             };
             if let Some(expected) = start.expected_revision
                 && expected != record.revision
             {
-                return Err(ConversationError::Changed {
+                return Err(SessionError::Changed {
                     id: start.conversation_id.clone(),
                 });
             }
@@ -479,11 +479,11 @@ impl ConversationStore {
         revision: u64,
         split: usize,
         summary: ChatMessage,
-    ) -> Result<ConversationRecord, ConversationError> {
+    ) -> Result<SessionRecord, SessionError> {
         self.locked(|directory| {
             let (mut record, _) = read(directory, id)?;
             if record.revision != revision || split > record.messages.len() {
-                return Err(ConversationError::Changed { id: id.to_owned() });
+                return Err(SessionError::Changed { id: id.to_owned() });
             }
             let removed = len_u64(split);
             // INVARIANT: every offset into `messages` moves with them; one
@@ -513,7 +513,7 @@ impl ConversationStore {
     /// after `chat_agent.undo` took back its files. Returns the length the
     /// conversation was cut to, or `None` when the record does not know
     /// where that turn began.
-    pub fn undo_turn(&self, id: &str, turn_id: &str) -> Result<Option<u64>, ConversationError> {
+    pub fn undo_turn(&self, id: &str, turn_id: &str) -> Result<Option<u64>, SessionError> {
         self.locked(|directory| {
             let (mut record, _) = read(directory, id)?;
             let Some(position) = record.turns.iter().position(|mark| mark.turn_id == turn_id)
@@ -545,7 +545,7 @@ impl ConversationStore {
 
     /// A running turn may have had side effects (it called a tool), so a
     /// cancel or a daemon stop must not offer to replay it.
-    pub fn mark_retry_uncertain(&self, id: &str) -> Result<(), ConversationError> {
+    pub fn mark_retry_uncertain(&self, id: &str) -> Result<(), SessionError> {
         self.locked(|directory| {
             let (mut record, _) = read(directory, id)?;
             match &mut record.failed_turn {
@@ -557,13 +557,13 @@ impl ConversationStore {
     }
 
     /// Store how a turn ended.
-    pub fn finish_turn(&self, id: &str, end: TurnEnd) -> Result<(), ConversationError> {
+    pub fn finish_turn(&self, id: &str, end: TurnEnd) -> Result<(), SessionError> {
         self.locked(|directory| {
             let mut record = match read(directory, id) {
                 Ok((record, _)) => record,
                 // Deleted while the turn ran is refused, but a record removed
                 // by hand still gets the turn's result rather than losing it.
-                Err(ConversationError::NotFound(_)) => ConversationRecord::new(id.to_owned()),
+                Err(SessionError::NotFound(_)) => SessionRecord::new(id.to_owned()),
                 Err(error) => return Err(error),
             };
             record.messages = end.messages;
@@ -583,11 +583,11 @@ impl ConversationStore {
         &self,
         id: &str,
         outcome: ConversationOutcome,
-    ) -> Result<(), ConversationError> {
+    ) -> Result<(), SessionError> {
         self.locked(|directory| {
             let (mut record, _) = match read(directory, id) {
                 Ok(read) => read,
-                Err(ConversationError::NotFound(_)) => return Ok(()),
+                Err(SessionError::NotFound(_)) => return Ok(()),
                 Err(error) => return Err(error),
             };
             if record.last_outcome != Some(ConversationOutcome::Running) {
@@ -607,17 +607,15 @@ impl ConversationStore {
 /// ran. The log names the conversation, and the next write retries whole.
 #[derive(Clone, Debug)]
 pub(crate) struct TurnRecorder {
-    pub store: ConversationStore,
-    pub conversation_id: String,
+    pub store: SessionStore,
+    pub session_id: String,
 }
 
 impl TurnRecorder {
     pub async fn mark_retry_uncertain(&self) {
         let recorder = self.clone();
         let written = tokio::task::spawn_blocking(move || {
-            recorder
-                .store
-                .mark_retry_uncertain(&recorder.conversation_id)
+            recorder.store.mark_retry_uncertain(&recorder.session_id)
         })
         .await;
         self.log("mark the turn unsafe to replay", written);
@@ -630,7 +628,7 @@ impl TurnRecorder {
         let written = tokio::task::spawn_blocking(move || {
             recorder
                 .store
-                .set_destructive_allowed(&recorder.conversation_id, true)
+                .set_destructive_allowed(&recorder.session_id, true)
                 .map(|_| ())
         })
         .await;
@@ -640,27 +638,114 @@ impl TurnRecorder {
     pub async fn finish(&self, end: TurnEnd) {
         let recorder = self.clone();
         let written = tokio::task::spawn_blocking(move || {
-            recorder.store.finish_turn(&recorder.conversation_id, end)
+            recorder.store.finish_turn(&recorder.session_id, end)
         })
         .await;
         self.log("store the turn's end", written);
     }
 
-    fn log(
-        &self,
-        what: &str,
-        written: Result<Result<(), ConversationError>, tokio::task::JoinError>,
-    ) {
+    fn log(&self, what: &str, written: Result<Result<(), SessionError>, tokio::task::JoinError>) {
         match written {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
-                warn!(conversation = %self.conversation_id, %error, "could not {what}");
+                warn!(session = %self.session_id, %error, "could not {what}");
             }
             Err(error) => {
-                warn!(conversation = %self.conversation_id, %error, "could not {what}");
+                warn!(session = %self.session_id, %error, "could not {what}");
             }
         }
     }
+}
+
+/// Settle every record a stopped daemon left `running` in `directory` as
+/// `interrupted`.
+///
+/// WHY at the store's first use: this process has run no turn yet, so any
+/// `running` record belongs to a daemon that stopped mid-turn (a crash or a
+/// shutdown that aborted it). Its `failed_turn` already holds the replay.
+fn recover(directory: &Path) {
+    for (id, read) in read_all(directory) {
+        let Ok((mut record, _)) = read else { continue };
+        if record.last_outcome != Some(ConversationOutcome::Running) {
+            continue;
+        }
+        record.last_outcome = Some(ConversationOutcome::Interrupted);
+        if let Err(error) = write(directory, &mut record) {
+            warn!(session = %id, %error, "could not mark an interrupted turn");
+        }
+    }
+}
+
+/// The directory the store uses this run: `directory`, after moving the
+/// pre-2026-12 `conversations/` beside it there; that old directory itself
+/// when the move failed.
+///
+/// WHY a copy first, kept: the move changes where a user's sessions live, and
+/// an older daemon no longer finds them there; `conversations.v1-backup/` is
+/// what a downgrade restores from. Made once: a later start finds it.
+///
+/// INVARIANT: never loses a session. A failure before the rename leaves
+/// `conversations/` where it was, and the store uses it until the next start
+/// tries again; the rename itself is one step on one filesystem.
+fn migrate(directory: &Path) -> PathBuf {
+    let Some(parent) = directory.parent() else {
+        return directory.to_path_buf();
+    };
+    let legacy = parent.join(LEGACY_DIR);
+    if !legacy.is_dir() {
+        return directory.to_path_buf();
+    }
+    if directory.exists() {
+        warn!(
+            sessions = %directory.display(),
+            legacy = %legacy.display(),
+            "both the sessions directory and its pre-2026-12 name exist; using sessions/ and \
+             leaving conversations/ as it is"
+        );
+        return directory.to_path_buf();
+    }
+    let backup = parent.join(LEGACY_BACKUP_DIR);
+    match back_up(&legacy, &backup).and_then(|()| std::fs::rename(&legacy, directory)) {
+        Ok(()) => {
+            tracing::info!(
+                sessions = %directory.display(),
+                backup = %backup.display(),
+                "moved the sessions from conversations/ (their pre-2026-12 directory)"
+            );
+            directory.to_path_buf()
+        }
+        Err(error) => {
+            warn!(
+                legacy = %legacy.display(),
+                %error,
+                "could not move the sessions from conversations/; using them there until the \
+                 next start"
+            );
+            legacy
+        }
+    }
+}
+
+/// Copy the record files of `from` to `to`, unless `to` exists already.
+///
+/// WHY through a staging directory: a copy cut short must not pass for the
+/// backup at the next start.
+fn back_up(from: &Path, to: &Path) -> std::io::Result<()> {
+    if to.exists() {
+        return Ok(());
+    }
+    let staging = to.with_extension("v1-backup-partial");
+    if staging.exists() {
+        std::fs::remove_dir_all(&staging)?;
+    }
+    koteli_infrastructure::execution_store::create_private_dir(&staging)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            std::fs::copy(entry.path(), staging.join(entry.file_name()))?;
+        }
+    }
+    std::fs::rename(&staging, to)
 }
 
 /// Whether `id` can name a record file.
@@ -676,9 +761,9 @@ pub(crate) fn valid_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
-fn record_path(directory: &Path, id: &str) -> Result<PathBuf, ConversationError> {
+fn record_path(directory: &Path, id: &str) -> Result<PathBuf, SessionError> {
     if !valid_id(id) {
-        return Err(ConversationError::InvalidId(id.to_owned()));
+        return Err(SessionError::InvalidId(id.to_owned()));
     }
     Ok(directory.join(format!("{id}.json")))
 }
@@ -688,7 +773,7 @@ fn read(directory: &Path, id: &str) -> ReadRecord {
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(ConversationError::NotFound(id.to_owned()));
+            return Err(SessionError::NotFound(id.to_owned()));
         }
         Err(error) => return Err(io_error("read", &path, &error)),
     };
@@ -700,8 +785,8 @@ fn read(directory: &Path, id: &str) -> ReadRecord {
 ///
 /// WHY the version first: a newer daemon's record may decode by accident
 /// with fields missing, and rewriting it would drop what this one cannot see.
-pub(crate) fn decode(id: &str, bytes: &[u8]) -> Result<ConversationRecord, ConversationError> {
-    let damaged = |reason: String| ConversationError::Damaged {
+pub(crate) fn decode(id: &str, bytes: &[u8]) -> Result<SessionRecord, SessionError> {
+    let damaged = |reason: String| SessionError::Damaged {
         id: id.to_owned(),
         reason,
     };
@@ -711,40 +796,37 @@ pub(crate) fn decode(id: &str, bytes: &[u8]) -> Result<ConversationRecord, Conve
         .get("schema_version")
         .and_then(serde_json::Value::as_u64)
         .ok_or_else(|| damaged("it has no schema_version".into()))?;
-    if found > u64::from(CONVERSATION_SCHEMA_VERSION) || found == 0 {
-        return Err(ConversationError::UnsupportedVersion {
+    if found > u64::from(SESSION_SCHEMA_VERSION) || found == 0 {
+        return Err(SessionError::UnsupportedVersion {
             id: id.to_owned(),
             found,
         });
     }
-    let record: ConversationRecord =
+    let record: SessionRecord =
         serde_json::from_value(value).map_err(|error| damaged(error.to_string()))?;
-    if record.conversation_id != id {
-        return Err(damaged(format!(
-            "it names conversation {:?}",
-            record.conversation_id
-        )));
+    if record.session_id != id {
+        return Err(damaged(format!("it names session {:?}", record.session_id)));
     }
     Ok(record)
 }
 
-fn write(directory: &Path, record: &mut ConversationRecord) -> Result<(), ConversationError> {
-    let path = record_path(directory, &record.conversation_id)?;
-    record.schema_version = CONVERSATION_SCHEMA_VERSION;
+fn write(directory: &Path, record: &mut SessionRecord) -> Result<(), SessionError> {
+    let path = record_path(directory, &record.session_id)?;
+    record.schema_version = SESSION_SCHEMA_VERSION;
     record.revision = record.revision.saturating_add(1);
     record.updated_at = now();
     // WHY private: a conversation holds project content and tool output.
     koteli_infrastructure::execution_store::create_private_dir(directory)
         .map_err(|error| io_error("create", directory, &error))?;
-    let bytes = serde_json::to_vec_pretty(record).map_err(|error| ConversationError::Damaged {
-        id: record.conversation_id.clone(),
+    let bytes = serde_json::to_vec_pretty(record).map_err(|error| SessionError::Damaged {
+        id: record.session_id.clone(),
         reason: error.to_string(),
     })?;
     crate::atomic_file::write(&path, &bytes).map_err(|error| io_error("write", &path, &error))
 }
 
 /// A record read from disk, with its size, or why it could not be read.
-type ReadRecord = Result<(ConversationRecord, u64), ConversationError>;
+type ReadRecord = Result<(SessionRecord, u64), SessionError>;
 
 /// Every record file in `directory`, read; an absent directory has none.
 fn read_all(directory: &Path) -> Vec<(String, ReadRecord)> {
@@ -794,8 +876,8 @@ fn derive_title(history: &[ChatMessage], turn: &[ChatMessage]) -> Option<String>
     Some(title)
 }
 
-fn io_error(operation: &'static str, path: &Path, error: &std::io::Error) -> ConversationError {
-    ConversationError::Io {
+fn io_error(operation: &'static str, path: &Path, error: &std::io::Error) -> SessionError {
+    SessionError::Io {
         operation,
         path: path.to_path_buf(),
         reason: error.to_string(),
@@ -814,9 +896,117 @@ fn len_u64(len: usize) -> u64 {
 mod tests {
     use super::*;
 
-    fn store() -> (tempfile::TempDir, ConversationStore) {
+    /// A runtime directory holding a pre-2026-12 `conversations/` with one
+    /// v1 record, `old-1`.
+    fn v1_runtime() -> tempfile::TempDir {
+        let runtime = tempfile::tempdir().unwrap();
+        let legacy = runtime.path().join("conversations");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(
+            legacy.join("old-1.json"),
+            r#"{"schema_version": 1, "conversation_id": "old-1", "revision": 3,
+                "title": "from v1", "created_at": "2026-11-01T00:00:00Z",
+                "updated_at": "2026-11-01T00:00:00Z", "messages": []}"#,
+        )
+        .unwrap();
+        runtime
+    }
+
+    fn ids(store: &SessionStore) -> Vec<String> {
+        store
+            .list()
+            .unwrap()
+            .conversations
+            .into_iter()
+            .map(|summary| summary.conversation_id)
+            .collect()
+    }
+
+    /// A v1 `conversations/` is backed up once and moved to `sessions/`; its
+    /// record reads as it is and is written as v2 on its next change; a
+    /// second start finds nothing to do.
+    #[test]
+    fn a_v1_directory_moves_to_sessions_with_a_backup() {
+        let runtime = v1_runtime();
+        let sessions = runtime.path().join("sessions");
+        let store = SessionStore::new(sessions.clone());
+
+        assert_eq!(ids(&store), ["old-1"]);
+        assert!(sessions.join("old-1.json").is_file(), "moved");
+        assert!(!runtime.path().join("conversations").exists());
+        let backup = runtime.path().join("conversations.v1-backup/old-1.json");
+        let kept: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&backup).unwrap()).unwrap();
+        assert_eq!(kept["schema_version"], 1, "the backup is the v1 record");
+        let on_disk = |path: &Path| -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+        };
+        assert_eq!(on_disk(&sessions.join("old-1.json"))["schema_version"], 1);
+
+        store.rename("old-1", "renamed".into()).unwrap();
+        let written = on_disk(&sessions.join("old-1.json"));
+        assert_eq!(written["schema_version"], 2);
+        assert_eq!(written["session_id"], "old-1");
+        assert!(written.get("conversation_id").is_none(), "{written}");
+
+        let again = SessionStore::new(sessions.clone());
+        assert_eq!(ids(&again), ["old-1"], "a second start does nothing");
+        assert_eq!(
+            on_disk(&backup)["schema_version"],
+            1,
+            "the backup stays as made"
+        );
+    }
+
+    /// With both directories, `sessions/` is used and `conversations/` is
+    /// left as it is.
+    #[test]
+    fn with_both_directories_sessions_is_used_and_the_old_one_left() {
+        let runtime = v1_runtime();
+        let sessions = runtime.path().join("sessions");
+        let store = SessionStore::new(sessions.clone());
+        let created = store.create(None, None).unwrap().session_id;
+        std::fs::create_dir_all(runtime.path().join("conversations")).unwrap();
+        std::fs::write(runtime.path().join("conversations/late.json"), "{}").unwrap();
+
+        let reopened = SessionStore::new(sessions);
+
+        let mut listed = ids(&reopened);
+        listed.sort();
+        let mut expected = vec![created, "old-1".to_owned()];
+        expected.sort();
+        assert_eq!(listed, expected, "sessions/ only: not `late`");
+        assert!(runtime.path().join("conversations/late.json").is_file());
+    }
+
+    /// A backup that cannot be made leaves the sessions where they were, and
+    /// usable this run; the next start tries again.
+    #[test]
+    fn a_failed_move_keeps_the_sessions_usable() {
+        let runtime = v1_runtime();
+        // A file where the backup's staging directory would go: the copy
+        // fails before anything moves.
+        std::fs::write(runtime.path().join("conversations.v1-backup-partial"), "x").unwrap();
+        let sessions = runtime.path().join("sessions");
+        let store = SessionStore::new(sessions.clone());
+
+        assert_eq!(ids(&store), ["old-1"], "read where they are");
+        store.rename("old-1", "still works".into()).unwrap();
+        assert!(runtime.path().join("conversations/old-1.json").is_file());
+        assert!(!sessions.exists(), "nothing moved");
+
+        std::fs::remove_file(runtime.path().join("conversations.v1-backup-partial")).unwrap();
+        let next_start = SessionStore::new(sessions.clone());
+        assert_eq!(ids(&next_start), ["old-1"]);
+        assert!(
+            sessions.join("old-1.json").is_file(),
+            "moved at the next start"
+        );
+    }
+
+    fn store() -> (tempfile::TempDir, SessionStore) {
         let directory = tempfile::tempdir().unwrap();
-        let store = ConversationStore::new(directory.path().join("conversations"));
+        let store = SessionStore::new(directory.path().join("conversations"));
         (directory, store)
     }
 
@@ -825,10 +1015,10 @@ mod tests {
     #[test]
     fn a_sessions_allow_survives_a_restart_and_old_records_ask() {
         let (directory, store) = store();
-        let id = store.create(None, None).unwrap().conversation_id;
+        let id = store.create(None, None).unwrap().session_id;
         store.set_destructive_allowed(&id, true).unwrap();
 
-        let reopened = ConversationStore::new(directory.path().join("conversations"));
+        let reopened = SessionStore::new(directory.path().join("conversations"));
         assert!(reopened.load(&id).unwrap().0.destructive_allowed);
 
         let old = r#"{"schema_version": 1, "conversation_id": "old", "revision": 1,
@@ -877,18 +1067,16 @@ mod tests {
             .create(Some("Parser".into()), Some(UnattendedMode::Automate))
             .unwrap();
 
-        let (loaded, size) = store.load(&created.conversation_id).unwrap();
+        let (loaded, size) = store.load(&created.session_id).unwrap();
 
         assert_eq!(loaded, created);
         assert!(size > 0);
-        let raw = std::fs::read(
-            store
-                .directory
-                .join(format!("{}.json", created.conversation_id)),
-        )
-        .unwrap();
+        let raw =
+            std::fs::read(store.directory.join(format!("{}.json", created.session_id))).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&raw).unwrap();
-        assert_eq!(value["schema_version"], 1);
+        assert_eq!(value["schema_version"], 2);
+        assert_eq!(value["session_id"], created.session_id.as_str());
+        assert!(value.get("conversation_id").is_none(), "{value}");
         assert_eq!(value["unattended"], "automate");
     }
 
@@ -909,26 +1097,24 @@ mod tests {
 
     #[test]
     fn a_record_this_daemon_cannot_read_is_refused_by_name() {
-        type Expected = fn(&ConversationError) -> bool;
+        type Expected = fn(&SessionError) -> bool;
         let cases: [(&str, Expected); 5] = [
-            (r#"{"schema_version": 2, "conversation_id": "c"}"#, |e| {
-                matches!(e, ConversationError::UnsupportedVersion { found: 2, .. })
+            (r#"{"schema_version": 3, "session_id": "c"}"#, |e| {
+                matches!(e, SessionError::UnsupportedVersion { found: 3, .. })
                     && e.to_string().contains("upgrade koteli")
             }),
             (r#"{"schema_version": 0, "conversation_id": "c"}"#, |e| {
-                matches!(e, ConversationError::UnsupportedVersion { found: 0, .. })
+                matches!(e, SessionError::UnsupportedVersion { found: 0, .. })
             }),
             (
                 r#"{"conversation_id": "c"}"#,
-                |e| matches!(e, ConversationError::Damaged { reason, .. } if reason.contains("schema_version")),
+                |e| matches!(e, SessionError::Damaged { reason, .. } if reason.contains("schema_version")),
             ),
-            ("not json", |e| {
-                matches!(e, ConversationError::Damaged { .. })
-            }),
+            ("not json", |e| matches!(e, SessionError::Damaged { .. })),
             (
                 r#"{"schema_version": 1, "conversation_id": "other", "revision": 1,
                     "created_at": "x", "updated_at": "x"}"#,
-                |e| matches!(e, ConversationError::Damaged { reason, .. } if reason.contains("other")),
+                |e| matches!(e, SessionError::Damaged { reason, .. } if reason.contains("other")),
             ),
         ];
         for (bytes, expected) in cases {
@@ -949,10 +1135,7 @@ mod tests {
         let listed = store.list().unwrap();
 
         assert_eq!(listed.conversations.len(), 1);
-        assert_eq!(
-            listed.conversations[0].conversation_id,
-            kept.conversation_id
-        );
+        assert_eq!(listed.conversations[0].conversation_id, kept.session_id);
         assert_eq!(listed.unreadable.len(), 1);
         assert_eq!(listed.unreadable[0].conversation_id, "c-future");
         assert_eq!(
@@ -974,8 +1157,8 @@ mod tests {
         ] {
             assert!(!valid_id(id), "{id:?} must be refused");
             assert!(matches!(
-                ConversationStore::new(PathBuf::from("unused")).load(id),
-                Err(ConversationError::InvalidId(_))
+                SessionStore::new(PathBuf::from("unused")).load(id),
+                Err(SessionError::InvalidId(_))
             ));
         }
         for id in ["c1", "0193-abc_def.v2", &"x".repeat(128)] {
@@ -1024,7 +1207,7 @@ mod tests {
     fn a_notice_is_appended_to_an_idle_conversation_as_data() {
         let (_dir, store) = store();
         let created = store.create(None, None).unwrap();
-        let id = created.conversation_id;
+        let id = created.session_id;
 
         let placed = store
             .append_notice(&id, task_notice("task merged"))
@@ -1043,7 +1226,7 @@ mod tests {
         assert!(record.revision > created.revision);
         assert!(matches!(
             store.append_notice("missing", task_notice("x")),
-            Err(ConversationError::NotFound(_))
+            Err(SessionError::NotFound(_))
         ));
     }
 
@@ -1097,17 +1280,15 @@ mod tests {
     fn a_send_from_a_stale_read_is_refused() {
         let (_dir, store) = store();
         let created = store.create(None, None).unwrap();
-        store
-            .rename(&created.conversation_id, "renamed".into())
-            .unwrap();
+        store.rename(&created.session_id, "renamed".into()).unwrap();
 
-        let mut stale = start(&created.conversation_id, None, "hi");
+        let mut stale = start(&created.session_id, None, "hi");
         stale.expected_revision = Some(created.revision);
         let refused = store.begin_turn(stale);
 
-        assert!(matches!(refused, Err(ConversationError::Changed { .. })));
-        let mut fresh = start(&created.conversation_id, None, "hi");
-        fresh.expected_revision = Some(store.load(&created.conversation_id).unwrap().0.revision);
+        assert!(matches!(refused, Err(SessionError::Changed { .. })));
+        let mut fresh = start(&created.session_id, None, "hi");
+        fresh.expected_revision = Some(store.load(&created.session_id).unwrap().0.revision);
         assert!(store.begin_turn(fresh).is_ok());
     }
 
@@ -1117,7 +1298,7 @@ mod tests {
 
         assert!(matches!(
             store.begin_turn(start("unknown", None, "hi")),
-            Err(ConversationError::NotFound(_))
+            Err(SessionError::NotFound(_))
         ));
         assert!(
             store
@@ -1147,7 +1328,7 @@ mod tests {
             }
 
             let reopened = if restart {
-                ConversationStore::new(store.directory.clone())
+                SessionStore::new(store.directory.clone())
             } else {
                 store
                     .settle_running("c1", ConversationOutcome::Cancelled)
@@ -1183,7 +1364,7 @@ mod tests {
         store
             .settle_running("c1", ConversationOutcome::Cancelled)
             .unwrap();
-        let reopened = ConversationStore::new(store.directory.clone());
+        let reopened = SessionStore::new(store.directory.clone());
         assert_eq!(
             reopened.load("c1").unwrap().0.last_outcome,
             Some(ConversationOutcome::Completed)
@@ -1213,16 +1394,16 @@ mod tests {
         let (_dir, store) = store();
         let created = store.create(None, None).unwrap();
 
-        assert!(store.delete(&created.conversation_id).unwrap());
-        assert!(!store.delete(&created.conversation_id).unwrap());
+        assert!(store.delete(&created.session_id).unwrap());
+        assert!(!store.delete(&created.session_id).unwrap());
         assert!(matches!(
-            store.load(&created.conversation_id),
-            Err(ConversationError::NotFound(_))
+            store.load(&created.session_id),
+            Err(SessionError::NotFound(_))
         ));
     }
 
     /// Two finished turns, `t1` (first / one) and `t2` (second / two).
-    fn two_turns(store: &ConversationStore) {
+    fn two_turns(store: &SessionStore) {
         let texts = [("t1", "first", "one"), ("t2", "second", "two")];
         let mut messages = Vec::new();
         for (turn, asked, answered) in texts {
@@ -1245,7 +1426,7 @@ mod tests {
         }
     }
 
-    fn contents(record: &ConversationRecord) -> Vec<&str> {
+    fn contents(record: &SessionRecord) -> Vec<&str> {
         record.messages.iter().map(|m| m.content.as_str()).collect()
     }
 
@@ -1291,7 +1472,7 @@ mod tests {
                 2,
                 ChatMessage::assistant("summary")
             ),
-            Err(ConversationError::Changed { .. })
+            Err(SessionError::Changed { .. })
         ));
         store
             .compact("c1", read.revision, 2, ChatMessage::assistant("summary"))

@@ -5,18 +5,18 @@
 use koteli_shared::event::Event;
 use tracing::{info, warn};
 
-use super::conversations::{self, ConversationStore, NoticePlaced};
+use super::session_store::{self, NoticePlaced, SessionStore};
 use crate::daemon::EventService;
 
 /// Adds notices to stored conversations and tells their clients.
 #[derive(Clone)]
 pub(crate) struct NoticeBoard {
-    store: ConversationStore,
+    store: SessionStore,
     events: EventService,
 }
 
 impl NoticeBoard {
-    pub(crate) fn new(store: ConversationStore, events: EventService) -> Self {
+    pub(crate) fn new(store: SessionStore, events: EventService) -> Self {
         Self { store, events }
     }
 
@@ -27,7 +27,7 @@ impl NoticeBoard {
         let store = self.store.clone();
         let id = session.to_owned();
         let placed = tokio::task::spawn_blocking(move || {
-            store.append_notice(&id, conversations::task_notice(text))
+            store.append_notice(&id, session_store::task_notice(text))
         })
         .await;
         match placed {
