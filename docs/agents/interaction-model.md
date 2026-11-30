@@ -170,6 +170,7 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `graph.snapshot` | — | `next_cursor`, `complete`, `sessions`, `nodes`: the daemon's agent graph as cards ([node graph](../operations/node-graph.md#the-daemons-graph)) |
 | `graph.node` | `id` (an agent id), `min_cursor?` (wait up to 2 s for the graph to reach it) | `next_cursor`, `card`, `timeline`; `NotFound` when the graph has no such agent |
 | `get_agent_profiles` | — | `Map<String, AgentProfileEntry>` |
+| `model.list` | `provider?`, `refresh?` (default false) | `providers` sorted by name, each `provider`, `source` (`builtin`, `daemon`, `login`, `environment`), `default`, `models` (sorted ids), `origin` (`provider` when its own list was read, `known` when not), `error?` (why not, with no URL or key); `NotFound` naming `koteli-cli login` for a provider that is not usable ([models](../architecture/configuration.md#listing-models)) |
 | `chat_completion` / `chat_completion_stream` | conversation, backend | response / deltas |
 | `chat_session.start` | conversation | opaque session ID |
 | `chat_session.attach` | session ID, cursor, optional `events` (`user_message`, `prompt`, `prompt_resolved`; unknown names ignored) | replayed + live deltas; an agent turn opens with `UserMessage` (its messages and the sending connection's label, `client-<n>`), and a settled prompt is `PromptResolved` (answer, or none when it expired, and who: a label or `automation`); a prompt is the typed `Prompt` (`id`, `kind`: `tool_permission { tool }`, `merge_gate { task_id }`, or `worker_question { task_id }`, `title`, `details`, the `answers` that apply, `accepts_text`) for an attachment that names `prompt`, and the `ConfirmRequest` it always was for others; it is answered with `chat_agent.confirm`, text as `ask_agent`; an attachment that does not name one gets an empty delta at its cursor, so the sequence stays unbroken ([ADR-0015](../adr/0015-daemon-owned-conversations.md)) |
@@ -297,6 +298,8 @@ System:
   koteli-cli --daemon <name> <command>  # any command against a stored remote (or KOTELI_DAEMON=<name>)
   koteli-cli config show | koteli-cli config validate | koteli-cli metrics
   koteli-cli login [<provider> [--key <key>|-] [--base-url <url>]] | koteli-cli logout <provider>
+  koteli-cli models [--provider <name>] [--refresh]
+                                       # every usable provider's models as provider/model
                                        # store or forget a provider's key or base URL (needs no daemon)
 
 Output:

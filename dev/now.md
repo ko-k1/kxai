@@ -40,7 +40,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S4 | The CLI, TUI, and GUI state an unchecked claim, a merge, and a task's cost in the words the user chose. | to create | pending |
 | S5 | On the local LM Studio model, a plain coding request runs through the worker pipeline as the user chose, and the attempt names the world version it read; each new finding is fixed or deferred with the user. | to create | pending |
 | S6 | `koteli-cli login <provider>` stores a key or base URL in `~/.koteli/credentials.json` (0600), `login --list` and `logout` manage it, and the daemon resolves flag → env → store, held by a linked test ([plan](../.agents/plans/2026-11-30-connect-and-models.md)). | T-339 | done |
-| S7 | `koteli-cli models` lists `provider/model` from each connected provider's `/models` endpoint (preset defaults offline) through new `model.list` and `provider.list` RPCs. | to create | pending |
+| S7 | `koteli-cli models` lists `provider/model` from each usable provider's `/models` endpoint (known models when it cannot be asked) through the new `model.list` request. | T-340 | done |
 | S8 | TUI `/login` pane; `/models` filters every connected model by typing, grouped by provider, recent first; `/model <provider/model>`; seen in the pty check. | to create | pending |
 | S9 | The conversation keeps its `provider/model` daemon-side and the last pick is the default; GUI picker; `ask --model provider/model`. | to create | pending |
 | S10 | `llm_*` keys leave `koteli.toml` (the user chose removal), with a migration guide and CHANGELOG entry. | to create | pending |

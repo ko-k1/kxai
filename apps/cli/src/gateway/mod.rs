@@ -229,6 +229,15 @@ pub trait WorldGateway: Send {
     ) -> CliResult<koteli_protocol::WorldWhyResult>;
 }
 
+/// Lists the models usable providers serve (I-082 S7).
+#[async_trait]
+pub trait ModelGateway: Send {
+    async fn list_models(
+        &mut self,
+        params: koteli_protocol::ModelListParams,
+    ) -> CliResult<koteli_protocol::ModelListResult>;
+}
+
 /// Reads the project memory (I-054).
 #[async_trait]
 pub trait MemoryGateway: Send {

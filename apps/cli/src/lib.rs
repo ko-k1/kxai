@@ -64,6 +64,9 @@ pub enum Command {
     /// Forget a provider's stored key and base URL
     Logout(commands::login::LogoutCommand),
 
+    /// List the models your providers serve, as provider/model
+    Models(commands::models::ModelsCommand),
+
     /// Show system status
     Status,
 
@@ -136,6 +139,7 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         }
         Some(Command::Login(command)) => commands::login::handle_login(command, output),
         Some(Command::Logout(command)) => commands::login::handle_logout(command, output),
+        Some(Command::Models(command)) => commands::models::handle_models(command, output).await,
         Some(Command::Status) => commands::status::handle_status(output).await,
         Some(Command::Dashboard) => commands::dashboard::handle_dashboard(output).await,
         Some(Command::Trace(command)) => commands::trace::handle_trace(command, output).await,
@@ -218,6 +222,7 @@ mod tests {
                 "start",
                 "login",
                 "logout",
+                "models",
                 "status",
                 "dashboard",
                 "trace",

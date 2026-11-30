@@ -32,6 +32,10 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **`koteli-cli models` (I-082 S7)**: lists every model your providers serve as `provider/model`, read
+  from each provider's own model list (the offline `mock`, the daemon's provider, your logins, and
+  presets keyed in the environment), cached for 10 minutes, with the reason when a provider cannot be
+  asked; served by the new `model.list` request.
 - **`koteli-cli login` and `logout` (I-082 S6)**: log in to a model provider once and koteli keeps its
   key or base URL in `~/.koteli/credentials.json` (owner-only), used by the daemon and by agent
   profiles after any key a flag, `koteli.toml`, or the provider's environment variables give;

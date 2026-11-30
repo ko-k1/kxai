@@ -299,6 +299,14 @@ impl DaemonClient {
 
     /// The project memory, newest first; only items resting on `file`
     /// when given (I-054).
+    /// The models each usable provider serves (`model.list`, I-082 S7).
+    pub async fn list_models(
+        &mut self,
+        params: koteli_protocol::ModelListParams,
+    ) -> Result<koteli_protocol::ModelListResult, ClientError> {
+        self.call(RpcMethod::ModelList, params).await
+    }
+
     pub async fn list_memory(
         &mut self,
         file: Option<&str>,

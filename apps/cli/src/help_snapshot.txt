@@ -11,6 +11,7 @@ Commands:
   start      Run runtime in daemon mode
   login      Log in to a model provider (stores its key or base URL), or list the ones you are in
   logout     Forget a provider's stored key and base URL
+  models     List the models your providers serve, as provider/model
   status     Show system status
   dashboard  Print a login link for the daemon's web dashboard
   trace      Show trace for a task
